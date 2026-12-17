@@ -1,4 +1,5 @@
 #include "SnapmakerLan.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "FilamentCommands.hpp"
 
 #include "GUI_App.hpp"
@@ -170,7 +171,7 @@ std::string host_of(const std::string& address)
 
 static std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -214,7 +215,7 @@ bool is_lan_host(const std::string& host_in)
     const std::string host = host_of(host_in);
     if (host.empty() || host.size() > 253 || is_cloud_host(host)) return false;
     for (char c : host)
-        if (!(std::isalnum((unsigned char) c) || c == '.' || c == '-' || c == '_' || c == ':' || c == '%'))
+        if (!(Slic3r::is_ascii_alnum((unsigned char) c) || c == '.' || c == '-' || c == '_' || c == ':' || c == '%'))
             return false;
     return true;
 }
@@ -265,10 +266,10 @@ bool match_host(const std::vector<Device>& list, const std::string& address, Dev
 {
     std::string host = host_of(address);
     if (host.empty() || is_cloud_host(host)) return false;
-    for (char& c : host) c = (char) std::tolower((unsigned char) c);
+    for (char& c : host) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     for (const Device& d : list) {
         std::string ip = host_of(d.ip);
-        for (char& c : ip) c = (char) std::tolower((unsigned char) c);
+        for (char& c : ip) c = (char) Slic3r::ascii_tolower((unsigned char) c);
         if (!ip.empty() && ip == host) { out = d; return true; }
     }
     return false;
@@ -802,7 +803,7 @@ static Probe probe(const Device& d, bool ask_access)
     if (get_json(base_url(d) +
                      "/printer/objects/query?print_stats&display_status&virtual_sdcard&heater_bed&" +
                      DeviceControls::klipper_extruders_query(TOOLHEAD_COUNT) + "&print_task_config&" +
-                     DeviceControls::moonraker_controls_query(),
+                     DeviceControls::moonraker_controls_query() + "&" + SkipObjects::moonraker_query(),
                  q, qerror, 3, 2) &&
         q.contains("result") && q["result"].contains("status")) {
         r.queried      = true;
@@ -840,6 +841,9 @@ static Probe probe(const Device& d, bool ask_access)
         // Limits: the U1's own (bed 100 C, toolheads 300 C); Klipper refuses anything past its
         // configured max_temp in any case, and says so in the command's answer.
         s.caps = DeviceControls::moonraker_caps(st, 100, 300, TOOLHEAD_COUNT);
+        // The print's objects, for the phone's Skip objects (the row's skip_objects).
+        s.skip = SkipObjects::parse_status(st);
+        s.bed  = SkipObjects::parse_bed(st);
     }
     return r;
 }
@@ -1150,6 +1154,13 @@ void list_printers(json& printers)
             p["print_error"] = json { { "code", "error" }, { "message", s.message } };
         else
             p["print_error"] = nullptr;
+        // Whether the phone may skip objects of the running print (skip objects v1).
+        if (!s.online)
+            p["skip_objects"] = SkipObjects::unavailable_json("offline", SkipObjects::Msg::OFFLINE);
+        else if (s.login_required)
+            p["skip_objects"] = SkipObjects::unavailable_json("unsupported", SkipObjects::Msg::LOGIN_REQUIRED);
+        else
+            p["skip_objects"] = SkipObjects::row_json(s.state, s.skip);
         printers.push_back(p);
     }
 }
@@ -1338,7 +1349,7 @@ static double color_distance(const std::string& a, const std::string& b)
 static std::string upper_hex(const std::string& s)
 {
     std::string out = s;
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return (char) std::toupper(c); });
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return (char) Slic3r::ascii_toupper(c); });
     return out;
 }
 

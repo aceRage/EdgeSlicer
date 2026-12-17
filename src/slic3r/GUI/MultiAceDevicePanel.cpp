@@ -1,4 +1,5 @@
 #include "MultiAceDevicePanel.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -516,7 +517,7 @@ MultiAcePreflightPanel::MultiAcePreflightPanel(wxWindow* parent) : wxPanel(paren
     });
     m_btn_browser->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         if (!m_url.empty())
-            wxLaunchDefaultBrowser(from_u8(m_url));
+            Slic3r::GUI::launch_default_browser(from_u8(m_url));
     });
 }
 
@@ -533,7 +534,7 @@ void MultiAcePreflightPanel::open(const std::string& page_url)
         m_view = WebView::CreateWebView(this, from_u8(page_url), "SM-Slicer", false);
         if (m_view == nullptr) {
             BOOST_LOG_TRIVIAL(error) << "multiACE preflight: could not create a web view, opening the browser";
-            wxLaunchDefaultBrowser(from_u8(page_url));
+            Slic3r::GUI::launch_default_browser(from_u8(page_url));
             return;
         }
         // A theme change must not reload it: that would ask the inbox again.
@@ -557,7 +558,7 @@ void MultiAcePreflightPanel::on_new_window(wxWebViewEvent& evt)
     if (!origin.empty() && url.rfind(origin + "/", 0) == 0 && m_view != nullptr)
         m_view->LoadURL(evt.GetURL());
     else if (!url.empty())
-        wxLaunchDefaultBrowser(evt.GetURL());
+        Slic3r::GUI::launch_default_browser(evt.GetURL());
 }
 
 void MultiAcePreflightPanel::sys_color_changed()

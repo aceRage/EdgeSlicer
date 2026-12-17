@@ -9,6 +9,7 @@
 #endif
 
 #include "PluginImportStaging.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "PluginFsUtils.hpp"
 
@@ -66,7 +67,7 @@ fs::path& test_imports_root()
 std::string to_lower(std::string s)
 {
     for (char& c : s)
-        c = char(std::tolower(static_cast<unsigned char>(c)));
+        c = char(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return s;
 }
 

@@ -1,4 +1,5 @@
 #include "PluginHostClient.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "PluginHostProcess.hpp"
 #include "PluginHostRpc.hpp"
@@ -2109,7 +2110,7 @@ bool PluginHostClient::lifecycle_event_visible_to(const std::string& plugin_key,
             // file:///C:/x -> C:/x, file:///home/x -> /home/x
             if (text.size() >= 2 && text.compare(0, 2, "//") == 0)
                 text.erase(0, 2);
-            if (text.size() >= 3 && text[0] == '/' && std::isalpha(static_cast<unsigned char>(text[1])) && text[2] == ':')
+            if (text.size() >= 3 && text[0] == '/' && Slic3r::is_ascii_alpha(static_cast<unsigned char>(text[1])) && text[2] == ':')
                 text.erase(0, 1);
         }
         boost::filesystem::path path;

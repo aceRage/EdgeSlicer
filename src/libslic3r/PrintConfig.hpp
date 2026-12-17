@@ -55,7 +55,7 @@ enum class FuzzySkinMode {
     Combined,
 };
 
-// ORCA: direction in which top_surface_expansion grows the top surfaces.
+// ORCA: direction in which top_surface_expansion and bottom_surface_expansion grow their surfaces.
 enum class TopSurfaceExpansionDirection {
     InwardAndOutward,
     Inward,
@@ -1682,6 +1682,26 @@ std::vector<std::vector<float>> flush_matrix_for_changes(const std::vector<doubl
 double flush_volume_for_change(const std::vector<double> &values, size_t nozzle_nums, const std::vector<int> &filament_map,
                               size_t from, size_t to, size_t filaments = 0);
 
+// What the GUI does with a flush_volumes_matrix it loads (from a project or the per-printer app config), for a
+// project of `filaments` filaments on a printer of `nozzle_nums` nozzles. The GUI edits one filaments x filaments
+// matrix, so:
+// - Bambu Studio's per-nozzle list (nozzle_nums blocks of filaments x filaments, a length that is not a perfect
+//   square) becomes one matrix with the larger value of the blocks per pair, diagonal 0 (H2C design D3). It used to
+//   be read as one floor(sqrt(size)) square, which scrambled it (values on the wrong pairs, non-zero diagonal).
+// - A filaments x filaments matrix with a non-zero diagonal is damaged: no writer of this app, Orca or Bambu Studio
+//   puts anything but 0 there (the dialog's diagonal is read-only, Re-calculate and every resize write 0), and the
+//   scramble above always did. Its values are left as they are and the caller recalculates them (design D4).
+// Any other length is left alone for the resize in update_multi_material_filament_presets(), as before.
+enum class FlushMatrixLoad
+{
+    Clean,     // left as it was
+    Collapsed, // a clean per-nozzle list made one matrix
+    Damaged,   // to be recalculated from the colours: a non-zero diagonal (in the matrix or in a per-nozzle block)
+};
+FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments);
+// A diagonal entry above this (mm3) counts as non-zero; below it is float noise (Bambu files carry denormals).
+constexpr double FLUSH_MATRIX_DIAGONAL_EPSILON = 0.5;
+
 // Ultra (dual-nozzle): slice one nozzle's sub-matrix out of a packed multi-nozzle flush matrix.
 // extruder_id == size_t(-1) (or nozzle_nums == 1) returns the whole (single-nozzle) matrix unchanged.
 // With filament_nums given, a list of exactly filament_nums x filament_nums values is the one matrix every
@@ -2482,6 +2502,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, top_surface_expansion))
     ((ConfigOptionFloat, top_surface_expansion_margin))
     ((ConfigOptionEnum<TopSurfaceExpansionDirection>, top_surface_expansion_direction))
+    ((ConfigOptionFloat, bottom_surface_expansion))
+    ((ConfigOptionFloat, bottom_surface_expansion_margin))
+    ((ConfigOptionEnum<TopSurfaceExpansionDirection>, bottom_surface_expansion_direction))
     ((ConfigOptionInt, top_color_penetration_layers))
     ((ConfigOptionFloats, top_surface_speed))
     //BBS
@@ -2506,6 +2529,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     //SoftFever
     ((ConfigOptionFloatOrPercent,       min_width_top_surface))
     ((ConfigOptionBool,                 only_one_wall_first_layer))
+    ((ConfigOptionBool,                 only_one_wall_bottom))
     ((ConfigOptionFloat,                print_flow_ratio))
     ((ConfigOptionFloatOrPercent,       seam_gap))
     ((ConfigOptionBool,                 role_based_wipe_speed))
@@ -2964,6 +2988,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     // (see VolumetricSpeedFit). Here for the same macro nesting limit.
     ((ConfigOptionBoolsNullable,      filament_adaptive_volumetric_speed))
     ((ConfigOptionStrings,            volumetric_speed_coefficients))
+    // Edge (tower cool phase 3): printer, cap of the outgoing tool's computed cool-down dwell on the Type 2 tower (s).
+    // Here for the same macro nesting limit.
+    ((ConfigOptionFloat,              tower_precool_max_time))
 )
 
 // BBS 2.9.2 P3C idle-nozzle floor, a class of its own: GCodeConfig and PrintConfig are at
@@ -3211,6 +3238,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               wipe_tower_material_blocks))
     // Edge: flush into the Type 1 prime tower instead of the purge chute (tests/design_tower_only_flush.md).
     ((ConfigOptionBool,               flush_into_prime_tower))
+    // Edge: the shared tool pass for objects of different layer heights (tests/spike_shared_tool_pass.md).
+    ((ConfigOptionBool,               mixed_layering_shared_pass))
     // Tower interface options (GCode/WipeTowerInterface.hpp), each off by default.
     ((ConfigOptionBool,               wipe_tower_interface_temp))
     ((ConfigOptionBool,               wipe_tower_interface_run_in))
@@ -3579,6 +3608,28 @@ size_t physical_extruder_for_filament(const PrintConfig &config, unsigned int fi
 // printer (a single-extruder multi-material printer, or a map no longer than the nozzle list, as on Bambu Lab printers).
 size_t virtual_tool_count(const ConfigBase &config);
 inline bool has_virtual_tools(const ConfigBase &config) { return virtual_tool_count(config) > 0; }
+// Edge (U1 pre-cool design, tests/design_u1_precool_preheat.md section 6): a printer whose Type 2 prime tower can pre-cool
+// the outgoing tool. Not a Bambu Lab printer, more than one extruder, not single-extruder multi-material, no virtual
+// tools (U1 multiACE, D12), wipe_tower_type Type 2. The other conditions (enable_pre_heating, ooze prevention, the tower,
+// a target) are checked where it is used.
+bool tower_precool_printer(const ConfigBase &config, bool is_bbl_printer);
+// Edge (D7): which filament precooling fields the slicer reads on this printer, for the filament Multimaterial page.
+struct PreCoolFieldUse
+{
+    // "Extruder change" precooling target: enable_pre_heating on a Bambu Lab multi-nozzle printer (two nozzles, or rack
+    // hotends driven as extruders) or on a tower_precool_printer().
+    bool extruder_change_target = false;
+    // "Extruder change" travel time after ramming: a Bambu Lab multi-nozzle printer always (its tower reads it without the
+    // switch), a tower_precool_printer() with enable_pre_heating.
+    bool extruder_change_travel = false;
+    // "Hotend change" target and travel time: a Bambu Lab rack not driven as separate extruders (H2C).
+    bool hotend_change = false;
+    // Edge (tower cool phase 3, tests/design_u1_tower_cool_phase3.md 5.3): the printer's hotend_cooling_rate and
+    // tower_precool_max_time, which size the outgoing tool's dwell on the tower: enable_pre_heating on a
+    // tower_precool_printer(). (Bambu Lab printers keep their per-variant rate hidden.)
+    bool tower_dwell = false;
+};
+PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer);
 // The same mapping from the raw values, for callers that only hold a DynamicPrintConfig or the
 // preset bundle (the support overhang highlight in the 3D view).
 // `assignment` is filament_nozzle_assignment (per-nozzle process P2): a filament with an entry 1..nozzle_count

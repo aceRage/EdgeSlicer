@@ -172,6 +172,7 @@ protected:
 	ScalableButton*		m_btn_delete_preset;
 	// Filament and Process tabs only: stars the selected preset (favourite filaments / process presets), next to the preset combo.
 	ScalableButton*		m_btn_favorite {nullptr};
+	bool				m_searching {false};
 	int					m_favorite_subscription {0};
 	void				update_favorite_button();
 	//ScalableButton*		m_btn_edit_ph_printer {nullptr};
@@ -393,6 +394,8 @@ public:
 	wxString	title()	 const { return m_title; }
 	// Ultra: the phone API mirrors this tab's pages / option groups / lines.
 	const std::vector<PageShp>& get_pages() const { return m_pages; }
+	// Edge MCP (settings_list_pages / settings_page_select): the strip of page tabs (Quality, Strength, ...).
+	TabCtrl*	page_strip() const { return m_tabctrl; }
 	std::string	name()	 const { return m_presets->name(); }
     Preset::Type type()  const { return m_type; }
     // The tab is already constructed.
@@ -771,6 +774,8 @@ protected:
 	virtual void    on_value_change(const std::string& opt_key, const boost::any& value) override;
 
 	virtual void    notify_changed(ObjectBase * object) = 0;
+	// The object config behind an entry's own config (a part's object), or nullptr.
+	virtual const DynamicPrintConfig* parent_object_config(ObjectBase* /*entry*/) const { return nullptr; }
 
 	virtual void	reload_config();
 
@@ -822,6 +827,7 @@ public:
 	~TabPrintPart() {}
 protected:
 	virtual void    notify_changed(ObjectBase * object) override;
+	const DynamicPrintConfig* parent_object_config(ObjectBase* entry) const override;
 };
 
 class TabPrintLayer : public TabPrintModel

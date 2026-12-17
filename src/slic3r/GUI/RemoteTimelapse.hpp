@@ -25,7 +25,10 @@
 
 #include <boost/asio/ip/tcp.hpp>
 
+#include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace Slic3r { namespace GUI { namespace RemoteTimelapse {
 
@@ -44,6 +47,23 @@ Answer thumbnail(const std::string& printer, const std::string& name);
 // header value ("" when it had none).
 void   video(boost::asio::ip::tcp::socket& client, const std::string& printer, const std::string& name,
              const std::string& range, bool download);
+
+// ---- a Bambu printer's storage, for skip objects P2 (SkipObjectsFetch.hpp) ----
+
+enum class StorageAccess { Ok, SlicerBusy, NoPrinter, NoTunnel, NotConnected, NoLan, NoBrowsing, Downloading, NoStorage };
+struct BambuStorage
+{
+    std::string              name;     // the printer's name (for logs)
+    std::string              url;      // the tunnel URL (Ok only). Carries the access code: never logged
+    std::vector<std::string> storages; // "" = the SD card, "internal" on a printer that prints from it
+};
+// Request / worker thread, never the GUI one (it asks the GUI thread). The printer's LAN storage, with
+// the timelapse routes' refusals: no tunnel library, not connected, no LAN address or access code,
+// firmware without storage browsing, busy downloading, no storage at all.
+StorageAccess                     bambu_storage(const std::string& printer, BambuStorage& out);
+// The lock every storage conversation of this process with that printer holds (the timelapse routes'
+// own), so a fetch never opens a second one beside a timelapse list or download.
+std::shared_ptr<std::timed_mutex> bambu_session_lock(const std::string& printer);
 
 // Forget the cached Bambu copies of this process (best effort; files still being read stay).
 void   shutdown();

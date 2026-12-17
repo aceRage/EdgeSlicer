@@ -1,4 +1,5 @@
 #include "MixedFilament.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "filament_mixer.h"
 #include "libslic3r.h"
 
@@ -432,14 +433,14 @@ static void parse_row_sublayer_tokens(const std::string &row, int &sublayer_meth
     std::string       tok;
     while (std::getline(ss, tok, ',')) {
         size_t lo = 0;
-        while (lo < tok.size() && std::isspace(static_cast<unsigned char>(tok[lo])))
+        while (lo < tok.size() && Slic3r::is_ascii_space(static_cast<unsigned char>(tok[lo])))
             ++lo;
         tok = tok.substr(lo);
-        while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back())))
+        while (!tok.empty() && Slic3r::is_ascii_space(static_cast<unsigned char>(tok.back())))
             tok.pop_back();
         if (tok.size() < 3 || (tok[0] != 's' && tok[0] != 'S'))
             continue;
-        const char kind = char(std::tolower(static_cast<unsigned char>(tok[1])));
+        const char kind = char(Slic3r::ascii_tolower(static_cast<unsigned char>(tok[1])));
         const std::string body = tok.substr(2);
         if (body.empty() || body.find_first_not_of("0123456789") != std::string::npos)
             continue;
@@ -613,7 +614,7 @@ static MixedGradientCurve decode_curve_with(const std::string &encoded, char xy_
         const double y  = std::strtod(ys.c_str(), &end_y);
         auto only_space = [](const char *p) {
             while (p && *p) {
-                if (!std::isspace(static_cast<unsigned char>(*p)))
+                if (!Slic3r::is_ascii_space(static_cast<unsigned char>(*p)))
                     return false;
                 ++p;
             }
@@ -864,11 +865,11 @@ static MixedGradientStops row_gradient_stops(const std::string &row)
     std::string       tok;
     while (std::getline(ss, tok, ',')) {
         size_t lo = 0;
-        while (lo < tok.size() && std::isspace(static_cast<unsigned char>(tok[lo])))
+        while (lo < tok.size() && Slic3r::is_ascii_space(static_cast<unsigned char>(tok[lo])))
             ++lo;
         if (tok.size() >= lo + 2 && (tok[lo] == 'r' || tok[lo] == 'R') && (tok[lo + 1] == 's' || tok[lo + 1] == 'S')) {
             std::string body = tok.substr(lo + 2);
-            while (!body.empty() && std::isspace(static_cast<unsigned char>(body.back())))
+            while (!body.empty() && Slic3r::is_ascii_space(static_cast<unsigned char>(body.back())))
                 body.pop_back();
             return decode_mixed_gradient_stops(body);
         }
@@ -900,14 +901,14 @@ static void apply_row_gradient_curve_tokens(const std::string &row, MixedFilamen
     std::string       tok;
     while (std::getline(ss, tok, ',')) {
         size_t lo = 0;
-        while (lo < tok.size() && std::isspace(static_cast<unsigned char>(tok[lo])))
+        while (lo < tok.size() && Slic3r::is_ascii_space(static_cast<unsigned char>(tok[lo])))
             ++lo;
         tok = tok.substr(lo);
-        while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back())))
+        while (!tok.empty() && Slic3r::is_ascii_space(static_cast<unsigned char>(tok.back())))
             tok.pop_back();
         if (tok.size() < 2 || (tok[0] != 'r' && tok[0] != 'R'))
             continue;
-        const char kind = char(std::tolower(static_cast<unsigned char>(tok[1])));
+        const char kind = char(Slic3r::ascii_tolower(static_cast<unsigned char>(tok[1])));
         if (kind == 'c')
             mf.gradient_curve = decode_mixed_gradient_curve(tok.substr(2));
         else if (kind == 'p')
@@ -973,9 +974,9 @@ static bool parse_row_definition(const std::string &row,
     auto trim_copy = [](const std::string &s) {
         size_t lo = 0;
         size_t hi = s.size();
-        while (lo < hi && std::isspace(static_cast<unsigned char>(s[lo])))
+        while (lo < hi && Slic3r::is_ascii_space(static_cast<unsigned char>(s[lo])))
             ++lo;
-        while (hi > lo && std::isspace(static_cast<unsigned char>(s[hi - 1])))
+        while (hi > lo && Slic3r::is_ascii_space(static_cast<unsigned char>(s[hi - 1])))
             --hi;
         return s.substr(lo, hi - lo);
     };
@@ -1126,7 +1127,7 @@ static bool parse_row_definition(const std::string &row,
             continue;
         }
         if ((tok[0] == 'x' || tok[0] == 'X') && tok.size() >= 3) {
-            const char component = char(std::tolower(static_cast<unsigned char>(tok[1])));
+            const char component = char(Slic3r::ascii_tolower(static_cast<unsigned char>(tok[1])));
             if (component == 'a' || component == 'b') {
                 float parsed_offset = component == 'a' ? component_a_surface_offset : component_b_surface_offset;
                 if (parse_float_token(tok.substr(2), parsed_offset)) {

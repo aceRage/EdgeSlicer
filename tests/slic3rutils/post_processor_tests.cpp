@@ -14,6 +14,7 @@
 #include <boost/filesystem.hpp>
 #include <wx/event.h>
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/GCode/PostProcessor.hpp"
@@ -54,6 +55,46 @@ SlicingProcessCompletedEvent completed(SlicingProcessCompletedEvent::StatusType 
 }
 
 } // namespace
+
+TEST_CASE("Agent test mode refuses a script and a slicing pipeline plugin before either runs", "[PostProcessor][AgentTestMode]")
+{
+    const boost::filesystem::path gcode = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("pp_agent_%%%%-%%%%.gcode");
+    {
+        std::ofstream out(gcode.string());
+        out << "G1 X10 Y10\n";
+    }
+    bool plugin_ran = false;
+    set_gcode_post_process_plugin_fn([&](const std::string&, const std::string&, const std::string&, const DynamicPrintConfig&,
+                                         const std::function<bool()>&) { plugin_ran = true; });
+    auto run = [&](const DynamicPrintConfig& config) {
+        std::string path = gcode.string(), output_name = gcode.string(), what;
+        try {
+            run_post_process_scripts(path, false, "File", output_name, config);
+        } catch (const std::exception& e) {
+            what = e.what();
+        }
+        return what;
+    };
+    DynamicPrintConfig plugin_only;
+    plugin_only.set_key_value("slicing_pipeline_plugin", new ConfigOptionStrings({"some_plugin"}));
+    DynamicPrintConfig script_only;
+    script_only.set_key_value("post_process", new ConfigOptionStrings({"no_such_program_for_this_test"}));
+    {
+        AgentTestMode::ScopedForTests on;
+        CHECK(run(plugin_only).find("Refused in agent test mode") != std::string::npos);
+        CHECK_FALSE(plugin_ran);
+        CHECK(run(script_only).find("Refused in agent test mode") != std::string::npos);
+    }
+    {
+        // Off, the plugin path runs as before.
+        AgentTestMode::ScopedForTests off(false);
+        CHECK(run(plugin_only).empty());
+        CHECK(plugin_ran);
+    }
+    set_gcode_post_process_plugin_fn({});
+    boost::system::error_code ec;
+    boost::filesystem::remove(gcode, ec);
+}
 
 TEST_CASE("A post-processing script that cannot run fails the export, not the slice", "[PostProcessor]")
 {

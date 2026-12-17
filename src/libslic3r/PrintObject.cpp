@@ -18,6 +18,7 @@
 #include "PrintConfig.hpp"
 #include "NozzleProcess.hpp"
 #include "Support/SupportMaterial.hpp"
+#include "Support/SupportOverlapCheck.hpp"
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
 #include "Surface.hpp"
@@ -157,6 +158,10 @@ PrintBase::ApplyStatus PrintObject::set_instances(PrintInstances &&instances)
         if ((support_follows_instances && this->invalidate_step(posSupportMaterial)) ||
             m_print->invalidate_steps({ psSkirtBrim, psGCodeExport }) ||
             (! equal_length && m_print->invalidate_step(psWipeTower)))
+            status = PrintBase::APPLY_STATUS_INVALIDATED;
+        // Shared tool pass S3: the plate ordering's groups were planned with the objects where they stood (the clearance
+        // between them and to the tower), so they are planned again.
+        if (m_print->tool_ordering().shared_pass().watches_positions && m_print->invalidate_step(psWipeTower))
             status = PrintBase::APPLY_STATUS_INVALIDATED;
         m_instances = std::move(instances);
 	    for (PrintInstance &i : m_instances)
@@ -1172,6 +1177,20 @@ void PrintObject::generate_support_material()
 
             this->_generate_support_material();
             m_print->throw_if_canceled();
+
+            // EdgeSlicer (#1431): support the generators printed inside the part itself. Checked on what the
+            // generators made, before fins, fin walls, stabilizers and anchors, which may meet the part on purpose.
+            // A warning only; the support is left as it is.
+            if (! m_shared_object) {
+                const auto t0 = std::chrono::steady_clock::now();
+                const support_overlap::Report overlap = support_overlap::check(*this);
+                BOOST_LOG_TRIVIAL(info) << "Support overlap check: " << overlap.layers << " layer(s), took "
+                    << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() << " ms";
+                if (! overlap.empty())
+                    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                        support_overlap::warning_text(overlap, this->model_object()->name),
+                        PrintStateBase::SlicingSupportOverlapsModel);
+            }
         }
         // Orca: the tree support collision/avoidance caches and support nodes are only used while this step runs
         // (detect_overhangs() rebuilds them from scratch), so don't keep them resident until the next slice.
@@ -1385,38 +1404,7 @@ void PrintObject::generate_support_material()
         if (m_config.support_anchors.value != samOff && this->has_support() && m_layers.size() > 1 && !m_shared_object) {
             m_print->set_status(50, L("Generating support anchors"));
             const anchors::AnchorReport ar = anchors::generate_support_anchors(*this, [this]() { this->throw_if_canceled(); });
-            if (ar.weld)
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    ar.weld_any_filament ?
-                        (m_config.support_filament_matching.value ?
-                            Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) and support filament "
-                                                "matching is on, so they may print in any of the object's filaments and weld to the "
-                                                "part. Removing them leaves small pips. Turn matching off and set a support interface "
-                                                "filament of another material to avoid that."),
-                                           this->model_object()->name) :
-                            Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) and no support interface filament "
-                                                "is set, so they print in whatever filament is loaded, which may be any of the object's "
-                                                "filaments, and weld to the part. Removing them leaves small pips. Set a support interface "
-                                                "filament of another material to avoid that."),
-                                           this->model_object()->name)) :
-                        Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) in the same material as the part, "
-                                            "so they weld to it. Removing them leaves small pips. Use a support interface filament of "
-                                            "another material to avoid that."),
-                                       this->model_object()->name),
-                    PrintStateBase::SlicingSupportAnchorsWeld);
-            if (ar.painted_unreachable > 0)
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    Slic3r::format(_u8L("Object %1%: %2% painted anchor point(s) got no anchor, because no support stands under them "
-                                        "within reach (the first at Z %3% mm). Paint a support enforcer under them."),
-                                   this->model_object()->name, ar.painted_unreachable, Slic3r::float_to_string_decimal_point(ar.first_unreachable_z, 2)),
-                    PrintStateBase::SlicingSupportAnchorsUnreachable);
-            if (ar.no_side)
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    Slic3r::format(_u8L("Object %1%: no horizontal support anchors could be made, because no support stands beside "
-                                        "its lowest layers (a flat bottom has support only under it). Vertical anchors still hold it "
-                                        "when the anchor direction is Both."),
-                                   this->model_object()->name),
-                    PrintStateBase::SlicingSupportAnchorsNoSide);
+            BOOST_LOG_TRIVIAL(info) << "Support anchors on " << this->model_object()->name << ": " << ar.tines << " tines at " << ar.sites << " sites, " << ar.dropped << " dropped";
         }
         // Ultra (support groups, plan 2026-09-02 3.7): both this feature and support filament
         // matching (Chameleon) write SupportLayer::interface_by_extruder, so running both would
@@ -1844,11 +1832,8 @@ void PrintObject::remember_first_layer_for_release()
         return;
     // As get_first_layer_bbox() computes it from the layers (the brim bbox it may return instead is kept anyway).
     const Layer *layer = get_layer(0);
-    const Point  shift = instances()[0].shift_without_plate_offset();
-    for (BoundingBox bb : layer->lslices_bboxes) {
-        bb.translate(shift.x(), shift.y());
-        m_released_first_layer.bbox.merge(bb);
-    }
+    // Orca #17885: all instances, by the same helper get_first_layer_bbox() uses.
+    m_released_first_layer.bbox = first_layer_instances_bbox(*layer);
     // Summed exactly as there (float += double), so the area is the same to the last bit.
     float a = 0;
     for (const ExPolygon &slice : layer->lslices)
@@ -1951,6 +1936,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_one_wall_type"
             || opt_key == "min_width_top_surface"
             || opt_key == "only_one_wall_first_layer"
+            || opt_key == "only_one_wall_bottom"
             || opt_key == "extra_perimeters_on_overhangs"
             || opt_key == "detect_overhang_wall"
             || opt_key == "initial_layer_line_width"
@@ -2198,9 +2184,12 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_anchor_gap"
             || opt_key == "support_anchor_count"
             || opt_key == "support_anchor_spacing") {
-            // Support anchors (Support/SupportAnchors.hpp) are added to the support layers after the generators;
-            // nothing at slice time reads them.
+            // Support anchors (Support/SupportAnchors.hpp) are added to the support layers after the generators.
             steps.emplace_back(posSupportMaterial);
+            // Off or not decides whether the anchor paint is a support enforcer (append_anchor_paint_enforcers), which
+            // the over-support classifier reads at slice time (slice_support_annotations): re-slice for it.
+            if (opt_key == "support_anchors" && this->any_region_over_support())
+                steps.emplace_back(posSlice);
         } else if (
                opt_key == "brim_fins"
             || opt_key == "brim_fin_radius"
@@ -2267,6 +2256,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_layer_direction"
             || opt_key == "top_surface_expansion_margin"
             || opt_key == "top_surface_expansion_direction"
+            || opt_key == "bottom_surface_expansion"
+            || opt_key == "bottom_surface_expansion_margin"
+            || opt_key == "bottom_surface_expansion_direction"
             || opt_key == "bottom_layer_direction"
             || opt_key == "align_infill_direction_to_model" 
             || opt_key == "extra_solid_infills"
@@ -2578,6 +2570,49 @@ bool PrintObject::invalidate_all_steps()
 	return result;
 }
 
+// ORCA: the area top_surface_expansion or bottom_surface_expansion adds to `surfaces`, by `distance` in `direction`.
+// Each island of `slices` is grown and clipped separately, inside the island less its walls (`wall_band`) and `margin`:
+// growing one island's surface across a gap into another - which may have no such surface at all, leaving a partially
+// filled layer - is never allowed. An island whose surface is nowhere wider than `min_width` is left alone.
+static ExPolygons expand_surfaces_by_island(const ExPolygons &surfaces, const ExPolygons &slices, double distance, double wall_band,
+                                            double margin, float min_width, TopSurfaceExpansionDirection direction)
+{
+    ExPolygons grown;
+    for (const ExPolygon &island : union_ex(slices)) {
+        // The infill only exists inside the perimeters, so seed and measure from the infill region (the island minus
+        // the wall band), not the raw slice: a section whose exposed surface is just the walls themselves is then
+        // skipped instead of being flooded inward. Clip the layer's surfaces to the island first, to keep the boolean
+        // ops proportional to the island.
+        const ExPolygons infill_region  = wall_band > 0. ? offset_ex(island, -float(wall_band)) : ExPolygons{ island };
+        const ExPolygons island_surface = intersection_ex(
+            ClipperUtils::clip_clipper_polygons_with_subject_bbox(surfaces, get_extents(island).inflated(SCALED_EPSILON)),
+            infill_region);
+        if (opening_ex(island_surface, min_width).empty())
+            continue; // no real surface infill in this section - never expand into it
+
+        // Grow, then keep only what the configured direction allows, using the surface's own filled outline (same
+        // outer edge, holes closed) to tell the two apart.
+        // EdgeSlicer: upstream grows with Clipper2 (offset_ex_2, miter joins); we have no
+        // Clipper2Utils, so this is the Clipper1 offset with miter joins and Clipper2's default
+        // miter limit of 2.
+        ExPolygons expanded = offset_ex(island_surface, float(distance), ClipperLib::jtMiter, 2.);
+        if (direction != TopSurfaceExpansionDirection::InwardAndOutward) {
+            ExPolygons outline;
+            outline.reserve(island_surface.size());
+            for (const ExPolygon &ex : island_surface)
+                outline.emplace_back(ex.contour);
+            outline = union_ex(outline);
+            expanded = direction == TopSurfaceExpansionDirection::Inward ?
+                intersection_ex(expanded, outline) :                  // only growth into the holes
+                diff_ex(expanded, diff_ex(outline, island_surface));  // only growth past the outer edge
+        }
+        // hold the expansion clear of the walls by the configured margin
+        const ExPolygons allowed = margin > 0. ? offset_ex(infill_region, -float(margin)) : infill_region;
+        append(grown, intersection_ex(expanded, allowed));
+    }
+    return grown;
+}
+
 // This function analyzes slices of a region (SurfaceCollection slices).
 // Each region slice (instance of Surface) is analyzed, whether it is supported or whether it is the top surface.
 // Initially all slices are of type stInternal.
@@ -2653,9 +2688,30 @@ void PrintObject::slice_support_annotations(std::vector<Polygons> &enforcers, st
     this->project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers);
     // The overhangs the fin walls hold get no support (no-op with the walls off).
     this->append_fin_wall_blockers(blockers);
+    // Painted anchor points enforce support too (as in the generators).
+    this->append_anchor_paint_enforcers(enforcers);
     for (Polygons &blocker : blockers)
         if (! blocker.empty())
             blocker = expand(union_(blocker), float(1000. * SCALED_EPSILON));
+}
+
+void PrintObject::append_anchor_paint_enforcers(std::vector<Polygons> &enforcers) const
+{
+    // Off: the anchor paint does nothing at all, as before.
+    if (m_config.support_anchors.value == samOff)
+        return;
+    std::vector<Polygons> painted;
+    this->project_and_append_custom_facets(false, EnforcerBlockerType::ANCHOR, painted);
+    if (painted.empty())
+        return;
+    // Exactly like enforcer paint (owner 2026-12-16): no blocker is taken out here. The generators add the enforcer
+    // areas after they have removed the blockers from the overhangs, so anchor paint wins over support blockers,
+    // blocker paint and the fin walls' held areas, as enforcer paint does.
+    if (enforcers.size() < painted.size())
+        enforcers.resize(painted.size());
+    for (size_t i = 0; i < painted.size(); ++ i)
+        if (! painted[i].empty())
+            polygons_append(enforcers[i], std::move(painted[i]));
 }
 
 // Ultra (over-support surfaces, Stage 5): over_support_surfaces moved to PrintRegionConfig so a
@@ -3080,66 +3136,64 @@ void PrintObject::detect_surfaces_type()
                         }
                     }
 
+                    const PrintRegionConfig &region_config = layerm->region().config();
+                    // Walls are laid out on spacing, not width; and the one-wall options leave a single wall over the
+                    // surfaces they act on, which is exactly the situation handled by the expansions below.
+                    auto wall_band_of = [layerm, &region_config](bool only_one_wall) {
+                        const int wall_loops = only_one_wall ? std::min(region_config.wall_loops.value, 1) : region_config.wall_loops.value;
+                        return wall_loops <= 0 ? 0. :
+                            double(layerm->flow(frExternalPerimeter).scaled_width()) +
+                            double(layerm->flow(frPerimeter).scaled_spacing()) * double(wall_loops - 1);
+                    };
+
+                    // ORCA: Grow the bottom surfaces above the first layer by bottom_surface_expansion, so the bottom or
+                    // bridge infill runs across the parts a bottom surface rests on. A piece no wider than ~2 infill lines,
+                    // as an overhanging slope leaves on each layer, is not grown, and a top surface is never claimed.
+                    const double bottom_expansion = region_config.bottom_surface_expansion.value;
+                    if (bottom_expansion > 0. && lower_layer != nullptr && region_config.bottom_shell_layers.value > 0 && ! bottom.empty()) {
+                        const float min_bottom = float(layerm->flow(frSolidInfill).scaled_width());
+                        ExPolygons  claimed    = union_ex(to_expolygons(top), to_expolygons(bottom));
+                        Surfaces    grown_bottom;
+                        // EdgeSlicer: also grow stBottomOverSupport (bottoms that land on support when
+                        // Over-support surfaces is on). Upstream only has stBottomBridge / stBottom; those
+                        // ledges are retyped here before expansion, so leaving them out would skip the
+                        // case this setting is for.
+                        for (const SurfaceType type : { stBottomBridge, stBottom, stBottomOverSupport }) {
+                            ExPolygons seeds;
+                            for (const Surface &surface : bottom)
+                                if (surface.surface_type == type && ! opening_ex(ExPolygons{ surface.expolygon }, min_bottom).empty())
+                                    seeds.emplace_back(surface.expolygon);
+                            if (seeds.empty())
+                                continue;
+                            ExPolygons grown = diff_ex(expand_surfaces_by_island(union_ex(seeds), layerm_slices_surfaces, scale_(bottom_expansion),
+                                                                                 wall_band_of(region_config.only_one_wall_bottom.value),
+                                                                                 scale_(region_config.bottom_surface_expansion_margin.value), min_bottom,
+                                                                                 region_config.bottom_surface_expansion_direction.value),
+                                                       claimed);
+                            if (grown.empty())
+                                continue;
+                            claimed = union_ex(claimed, grown);
+                            surfaces_append(grown_bottom, std::move(grown), type);
+                        }
+                        append(bottom, std::move(grown_bottom));
+                    }
+
                     // ORCA: Grow the top surfaces by top_surface_expansion, so the top solid infill also covers the
                     // material left by features rising from the middle of a top surface (filling the holes and
-                    // joining the tops, so the features rest on solid infill). Each connected island is grown and
-                    // clipped separately: growing one island's top across a gap into another - which may have no top
-                    // surface at all, leaving a partially filled layer - is never allowed. The original top is
-                    // unioned back in and bottom surfaces are never claimed, so this can only add area.
-                    const PrintRegionConfig &region_config  = layerm->region().config();
-                    const double             top_expansion  = region_config.top_surface_expansion.value;
+                    // joining the tops, so the features rest on solid infill). The original top is unioned back in
+                    // and bottom surfaces are never claimed, so this can only add area.
+                    const double top_expansion = region_config.top_surface_expansion.value;
                     // Nothing to expand without a top fill: a 0% top surface density leaves the top layer with
                     // walls only, and zero top shell layers retypes it as internal in prepare_fill_surfaces().
                     if (top_expansion > 0. && region_config.top_shell_layers.value > 0 &&
                         region_config.top_surface_density.value > 0. && ! top.empty()) {
-                        const double     d = scale_(top_expansion);
                         const ExPolygons T = union_ex(to_expolygons(top));
-                        // Walls are laid out on spacing, not width; and only_one_wall_top leaves a single wall over
-                        // a top surface, which is exactly the situation handled here.
-                        const int    wall_loops = region_config.only_one_wall_top.value ? std::min(region_config.wall_loops.value, 1)
-                                                                                        : region_config.wall_loops.value;
-                        const double wall_band  = wall_loops <= 0 ? 0. :
-                            double(layerm->flow(frExternalPerimeter).scaled_width()) +
-                            double(layerm->flow(frPerimeter).scaled_spacing()) * double(wall_loops - 1);
-                        const double margin     = scale_(region_config.top_surface_expansion_margin.value);
                         // minimum real top to act on: ignore anything thinner than ~2 top-infill lines
-                        const float  min_top    = float(layerm->flow(frTopSolidInfill).scaled_width());
-                        const auto   direction  = region_config.top_surface_expansion_direction.value;
-
-                        ExPolygons grown;
-                        for (const ExPolygon &island : union_ex(layerm_slices_surfaces)) {
-                            // The top infill only exists inside the perimeters, so seed and measure from the infill
-                            // region (the island minus the wall band), not the raw slice: a section whose exposed top
-                            // is just the walls themselves is then skipped instead of being flooded inward. Clip the
-                            // layer's tops to the island first, to keep the boolean ops proportional to the island.
-                            const ExPolygons infill_region = wall_band > 0. ? offset_ex(island, -float(wall_band)) : ExPolygons{ island };
-                            const ExPolygons island_top    = intersection_ex(
-                                ClipperUtils::clip_clipper_polygons_with_subject_bbox(T, get_extents(island).inflated(SCALED_EPSILON)),
-                                infill_region);
-                            if (opening_ex(island_top, min_top).empty())
-                                continue; // no real top infill in this section - never expand into it
-
-                            // Grow, then keep only what the configured direction allows, using the top's own filled
-                            // outline (same outer edge, holes closed) to tell the two apart.
-                            // EdgeSlicer: upstream grows with Clipper2 (offset_ex_2, miter joins); we have no
-                            // Clipper2Utils, so this is the Clipper1 offset with miter joins and Clipper2's default
-                            // miter limit of 2.
-                            ExPolygons expanded = offset_ex(island_top, float(d), ClipperLib::jtMiter, 2.);
-                            if (direction != TopSurfaceExpansionDirection::InwardAndOutward) {
-                                ExPolygons outline;
-                                outline.reserve(island_top.size());
-                                for (const ExPolygon &ex : island_top)
-                                    outline.emplace_back(ex.contour);
-                                outline = union_ex(outline);
-                                expanded = direction == TopSurfaceExpansionDirection::Inward ?
-                                    intersection_ex(expanded, outline) :              // only growth into the holes
-                                    diff_ex(expanded, diff_ex(outline, island_top));  // only growth past the outer edge
-                            }
-                            // hold the expansion clear of the walls by the configured margin
-                            const ExPolygons allowed = margin > 0. ? offset_ex(infill_region, -float(margin)) : infill_region;
-                            append(grown, intersection_ex(expanded, allowed));
-                        }
-
+                        const ExPolygons grown = expand_surfaces_by_island(T, layerm_slices_surfaces, scale_(top_expansion),
+                                                                           wall_band_of(region_config.only_one_wall_top.value),
+                                                                           scale_(region_config.top_surface_expansion_margin.value),
+                                                                           float(layerm->flow(frTopSolidInfill).scaled_width()),
+                                                                           region_config.top_surface_expansion_direction.value);
                         ExPolygons new_top = diff_ex(union_ex(T, grown), to_expolygons(bottom));
                         top.clear();
                         surfaces_append(top, std::move(new_top), stTop);
@@ -5565,6 +5619,49 @@ static void apply_to_print_region_config(PrintRegionConfig &out, const DynamicPr
             }
 }
 
+// The feature filament keys a non-zero "extruder" resets in apply_to_print_region_config().
+static constexpr const std::initializer_list<const std::string_view> keys_feature_filaments {
+    "wall_filament"sv, "outer_wall_filament"sv, "sparse_infill_filament"sv, "solid_infill_filament"sv,
+    "top_surface_filament"sv, "bottom_surface_filament"sv, "ironing_filament"sv };
+
+// Filament for Features set on an object applies to every part of it (owner 2026-12-12). A part's own
+// "extruder" (the filament of the part, which a multi-part object always carries per part, and which a
+// single part carries in a session until the project is saved and reloaded) used to reset every feature
+// filament the object had just chosen, so walls / infill set on an assembly never reached the G-code.
+// Precedence now: process < object "extruder" < object feature keys; a part's "extruder" only fills the
+// features its object leaves unset; the part's own feature keys win over all of them. Modifiers and
+// height ranges keep their "extruder" overriding everything below them.
+static void keep_object_feature_filaments(PrintRegionConfig &out, const DynamicPrintConfig &object_config,
+                                          std::initializer_list<const DynamicPrintConfig *> part_configs)
+{
+    bool part_sets_extruder = false;
+    for (const DynamicPrintConfig *cfg : part_configs)
+        if (cfg != nullptr)
+            if (const auto *opt = cfg->opt<ConfigOptionInt>(key_extruder); opt != nullptr && opt->value != 0)
+                part_sets_extruder = true;
+    if (! part_sets_extruder)
+        return;
+    for (const std::string_view key_view : keys_feature_filaments) {
+        const std::string key(key_view);
+        const auto *opt = object_config.opt<ConfigOptionInt>(key);
+        if (opt == nullptr)
+            continue;
+        // As apply_to_print_region_config(): 0 is "default" for these, and is not a choice.
+        if (one_of(key, keys_extruders) && opt->value <= 0)
+            continue;
+        bool part_sets_key = false;
+        // Any value the part sets counts, Default (0) included: a part's Default drops the object's choice and
+        // the part's filament prints the feature (has_explicit_sparse_infill_filament(), PrintApply.cpp, agrees).
+        for (const DynamicPrintConfig *cfg : part_configs)
+            if (cfg != nullptr && cfg->has(key))
+                part_sets_key = true;
+        if (part_sets_key)
+            continue;
+        if (ConfigOption *dst = out.option(key, false); dst != nullptr)
+            dst->setInt(opt->value);
+    }
+}
+
 // A modifier is only able to change the slice if PrintApply gave it a PrintRegion distinct from
 // its parent's. That is exactly the test the region builder itself applies
 // (generate_print_object_regions(), PrintApply.cpp): it creates a new region for a modifier only
@@ -5684,6 +5781,9 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
     apply_to_print_region_config(config, volume.config.get());
     if (! volume.material_id().empty())
         apply_to_print_region_config(config, volume.material()->config.get());
+    if (volume.is_model_part())
+        keep_object_feature_filaments(config, volume.get_object()->config.get(),
+                                      { &volume.config.get(), volume.material_id().empty() ? nullptr : &volume.material()->config.get() });
     if (layer_range_config != nullptr) {
         // Not applicable to modifiers.
         assert(volume.is_model_part());

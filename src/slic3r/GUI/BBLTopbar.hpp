@@ -48,6 +48,8 @@ public:
     void AddDropDownSubMenu(wxMenu* sub_menu, const wxString& title);
     void AddDropDownMenuItem(wxMenuItem* menu_item);
     wxMenu *GetTopMenu();
+    // MCP port: the File menu, for the inspector's list of the main menus. Null until SetFileMenu().
+    wxMenu *GetFileMenu() const { return m_file_menu; }
     wxMenu *GetCalibMenu();
     void SetTitle(wxString title);
     void SetMaximizedSize();

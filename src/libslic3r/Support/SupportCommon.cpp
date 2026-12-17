@@ -888,7 +888,9 @@ void tree_supports_generate_paths(
                             }
                         }
                     }
-                if (d2min < sqr(flow.scaled_width() * 3.)) {
+                // shrink_ex already negates delta. A loop that does not survive shrinking by two
+                // line widths is too small for an anchor (BambuStudio #13635 / STUDIO-12170).
+                if (d2min < sqr(flow.scaled_width() * 3.) && !shrink_ex({expoly}, 2.*flow.scaled_width()).empty()) {
                     // Try to cut an anchor from the closest_contour.
                     // Both closest_contour and pl are CW oriented.
                     pl.points.emplace_back(closest_point.cast<coord_t>());

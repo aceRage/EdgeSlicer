@@ -888,7 +888,7 @@ void open_project(PresetBundle &bundle, const std::string &path)
 
 } // namespace
 
-TEST_CASE("G-code sync: a 3MF project's printer G-code against the shipped texts", "[GcodeSync][3MF]")
+TEST_CASE("G-code sync: a 3MF project's printer G-code against the shipped texts", "[GcodeSync][3MF][slow]")
 {
     ScratchDir scratch;
     fs::create_directories(scratch.root / "dd");

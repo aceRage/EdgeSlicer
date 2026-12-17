@@ -805,7 +805,7 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
         }
         m_objects_model->SetExtruder(extruder, item);
 
-        static const char *keys[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament",
+        static const char *keys[] = {"wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
                                      "support_filament", "support_interface_filament", "brim_filament_id"};
         for (auto key : keys)
@@ -998,7 +998,7 @@ void ObjectList::update_filament_values_for_items_when_delete_filament(const siz
         }
         m_objects_model->SetExtruder(extruder, item);
 
-        static const char* keys[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament",
+        static const char* keys[] = {"wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
                                      "support_filament", "support_interface_filament", "brim_filament_id"};
         for (auto key : keys) {
@@ -4706,8 +4706,17 @@ wxDataViewItemArray ObjectList::add_volumes_to_object_in_list(size_t obj_idx, st
     return items;
 }
 
+// Orca #18227: the renderer keeps the edited item and reads it back when the editor loses focus, also after its node is deleted.
+void ObjectList::cancel_item_editing()
+{
+    for (unsigned int col = 0; col < GetColumnCount(); ++col)
+        if (wxDataViewRenderer* renderer = GetColumn(col)->GetRenderer(); renderer && renderer->GetEditorCtrl())
+            renderer->CancelEditing();
+}
+
 void ObjectList::delete_object_from_list()
 {
+    cancel_item_editing();
     auto item = GetSelection();
     if (!item)
         return;
@@ -4719,16 +4728,19 @@ void ObjectList::delete_object_from_list()
 
 void ObjectList::delete_object_from_list(const size_t obj_idx)
 {
+    cancel_item_editing();
     select_item([this, obj_idx]() { return m_objects_model->Delete(m_objects_model->GetItemById(obj_idx)); });
 }
 
 void ObjectList::delete_volume_from_list(const size_t obj_idx, const size_t vol_idx)
 {
+    cancel_item_editing();
     select_item([this, obj_idx, vol_idx]() { return m_objects_model->Delete(m_objects_model->GetItemByVolumeId(obj_idx, vol_idx)); });
 }
 
 void ObjectList::delete_instance_from_list(const size_t obj_idx, const size_t inst_idx)
 {
+    cancel_item_editing();
     select_item([this, obj_idx, inst_idx]() { return m_objects_model->Delete(m_objects_model->GetItemByInstanceId(obj_idx, inst_idx)); });
 }
 
@@ -4760,6 +4772,7 @@ void ObjectList::delete_from_model_and_list(const std::vector<ItemForDelete>& it
     if (items_for_delete.empty())
         return;
 
+    cancel_item_editing();
     m_prevent_list_events = true;
     //BBS
     bool need_update = false;
@@ -7818,8 +7831,8 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
     auto column = GetColumn(col);
     const auto renderer = column->GetRenderer();
     if (!renderer->GetEditorCtrl()) {
-        renderer->StartEditing(item, GetItemRect(item, column));
-        if (col == colName) // TODO: for colName editing, disable shortcuts
+        // Orca #18226: layers and ranges open no editor, so no EDITING_DONE would restore the shortcuts.
+        if (renderer->StartEditing(item, GetItemRect(item, column)) && col == colName)
             SetAcceleratorTable(wxNullAcceleratorTable);
     }
 #ifdef __WXOSX__
@@ -7838,8 +7851,8 @@ void ObjectList::OnEditingDone(wxDataViewEvent &event)
             int plate_idx = -1;
             m_objects_model->GetItemType(event.GetItem(), plate_idx);
             if (plate_idx >= 0) {
-                auto plate = wxGetApp().plater()->get_partplate_list().get_plate(plate_idx);
-                m_objects_model->SetCurSelectedPlateFullName(plate_idx, plate->get_plate_name());
+                if (auto plate = wxGetApp().plater()->get_partplate_list().get_plate(plate_idx))
+                    m_objects_model->SetCurSelectedPlateFullName(plate_idx, plate->get_plate_name());
             }
         }
     }
@@ -7953,6 +7966,7 @@ void ObjectList::on_plate_added(PartPlate* part_plate)
 
 void ObjectList::on_plate_deleted(int plate_idx)
 {
+    cancel_item_editing();
     m_objects_model->DeletePlate(plate_idx);
 
     wxDataViewItemArray top_list;
@@ -7964,6 +7978,7 @@ void ObjectList::on_plate_deleted(int plate_idx)
 
 void ObjectList::reload_all_plates(bool notify_partplate)
 {
+    cancel_item_editing();
     m_prevent_canvas_selection_update = true;
 
     // Unselect all objects before deleting them, so that no change of selection is emitted during deletion.

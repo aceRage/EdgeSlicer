@@ -1,4 +1,5 @@
 #include "LayerlingPanel.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "LayerlingBrowser.hpp"
 #include "LayerlingServer.hpp"
@@ -442,7 +443,7 @@ void LayerlingPanel::Impl::rebuild_funding_row()
         // Always the system browser, never a view of ours.
         link->Bind(wxEVT_HYPERLINK, [url = l.url](wxHyperlinkEvent &) {
             if (untrusted::is_safe_to_open_externally(url))
-                wxLaunchDefaultBrowser(from_u8(url));
+                Slic3r::GUI::launch_default_browser(from_u8(url));
         });
         get_funding_row->Add(link, 0, wxRIGHT, owner->FromDIP(16));
     }
@@ -1448,7 +1449,7 @@ void LayerlingPanel::Impl::on_support_button()
     const int     chosen = toolbar->GetPopupMenuSelectionFromUser(menu, where);
     auto          it     = urls.find(chosen);
     if (it != urls.end() && untrusted::is_safe_to_open_externally(it->second))
-        wxLaunchDefaultBrowser(from_u8(it->second));
+        Slic3r::GUI::launch_default_browser(from_u8(it->second));
 }
 
 void LayerlingPanel::Impl::on_about_button()
@@ -1480,9 +1481,9 @@ void LayerlingPanel::Impl::on_about_button()
     const wxPoint where  = btn_about->GetPosition() + wxPoint(0, btn_about->GetSize().y);
     const int     chosen = toolbar->GetPopupMenuSelectionFromUser(menu, where);
     if (chosen == id_source)
-        wxLaunchDefaultBrowser(layerling::REPO_URL);
+        Slic3r::GUI::launch_default_browser(layerling::REPO_URL);
     else if (chosen == id_licence)
-        wxLaunchDefaultBrowser(layerling::LICENSE_URL);
+        Slic3r::GUI::launch_default_browser(layerling::LICENSE_URL);
     else if (chosen == id_check)
         check_for_update(true);
     else if (chosen == id_reset)

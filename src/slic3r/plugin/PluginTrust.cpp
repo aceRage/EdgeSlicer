@@ -1,4 +1,5 @@
 #include "PluginTrust.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "ipc/PluginSandbox.hpp"
 
 #include "PluginAuditManager.hpp"
@@ -62,7 +63,7 @@ std::mutex& trust_mutex()
 std::string ascii_lower(std::string value)
 {
     for (char& ch : value)
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        ch = static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(ch)));
     return value;
 }
 

@@ -1,4 +1,5 @@
 #include "Tab.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "Project.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Model.hpp"
@@ -105,7 +106,7 @@ void ProjectPanel::onWebNavigating(wxWebViewEvent& evt)
     if (boost::starts_with(tmpUrl, "http://") || boost::starts_with(tmpUrl, "https://")) {
         m_browser->Stop();
         evt.Veto();
-        wxLaunchDefaultApplication(tmpUrl);
+        Slic3r::GUI::launch_default_application(tmpUrl);
     }
 }
 

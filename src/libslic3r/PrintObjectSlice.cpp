@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -2896,6 +2897,21 @@ static void export_local_z_plan_debug(const PrintObject &print_object, coordf_t 
     }
 }
 
+// "Filament for Features" with a mixed row on the walls only (wall_filament on a mixed row, the solid infill on
+// another filament): the row prints the walls on whole layers (LayerTools::wall_filament resolves it per layer), and
+// the region is not a mixed region for the whole-object Local-Z plan, whose passes would take the region's infill
+// along. A region whose walls and solid infill share the row (a part or object on the row, or paint) is planned as
+// before, and so is a row the walls list never offers (pointillism, image rows). A colour-stop gradient's walls
+// follow its stops on whole layers (MixedFilamentManager::resolve_z_gradient).
+static bool region_walls_only_on_mixed_row(const PrintRegionConfig &config, const MixedFilamentManager &mixed_mgr, size_t num_physical)
+{
+    const int wall = config.wall_filament.value;
+    if (wall <= 0 || config.solid_infill_filament.value == wall)
+        return false;
+    const MixedFilament *mf = mixed_mgr.mixed_filament_from_id(unsigned(wall), num_physical);
+    return mf != nullptr && mixed_row_is_wall_feature_filament(*mf);
+}
+
 static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by_mixed_wall(const PrintObject &print_object)
 {
     std::vector<std::vector<ExPolygons>> segmentation;
@@ -2926,6 +2942,8 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by
             if (!mixed_mgr.is_mixed(filament_id, num_physical))
                 continue;
             if (filament_id >= segmentation[layer_id].size())
+                continue;
+            if (region_walls_only_on_mixed_row(layerm->region().config(), mixed_mgr, num_physical))
                 continue;
 
             ExPolygons state_masks = to_expolygons(layerm->slices.surfaces);
@@ -2959,8 +2977,8 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by
     return segmentation;
 }
 
-// True when a region of this object prints its walls with a multi-colour (colour stops) gradient row. Such a
-// row only exists through the Local-Z Ratio plan (its third and later colours have no whole-layer pick), so the
+// True when a region of this object prints with a multi-colour (colour stops) gradient row. On a part such a
+// row prints through the Local-Z Ratio plan (the whole-layer pick of a walls-only region is not used there), so the
 // object gets the whole-object plan even with dithering_local_z_whole_objects off. Two-colour gradient rows are
 // left to the routing of #1371: whole-layer picks (MixedFilamentManager::resolve_z_gradient) with the mixed colour
 // sublayer off, ramped Ratio passes (whole_object_local_z_segmentation_for_ratio_gradients) with it on.
@@ -2977,7 +2995,10 @@ static bool object_has_whole_object_gradient_row(const PrintObject &print_object
             continue;
         const unsigned int filament_id = unsigned(std::max(0, region->config().wall_filament.value));
         const MixedFilament *mf = mixed_mgr.mixed_filament_from_id(filament_id, num_physical);
-        if (mf != nullptr && mf->gradient_enabled && mf->has_gradient_stops())
+        // A region with only its walls on the row ("Filament for Features") is not planned: its walls follow the
+        // stops on whole layers (MixedFilamentManager::resolve_z_gradient).
+        if (mf != nullptr && mf->gradient_enabled && mf->has_gradient_stops() &&
+            !region_walls_only_on_mixed_row(region->config(), mixed_mgr, num_physical))
             return true;
     }
     return false;
@@ -5838,8 +5859,10 @@ static bool apply_surface_emboss_mixed_region_override(PrintObject &print_object
     return true;
 }
 
+// Returns whether any geometry moved to a fuzzy skin region, which is what makes an object print
+// painted fuzzy skin.
 template<typename ThrowOnCancel>
-void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel throw_on_cancel)
+bool apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel throw_on_cancel)
 {
     // Returns fuzzy skin segmentation based on painting in the fuzzy skin painting gizmo.
     std::vector<std::vector<ExPolygons>> segmentation = fuzzy_skin_segmentation_by_painting(print_object, throw_on_cancel);
@@ -5851,7 +5874,9 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
         bool       needs_merge { false };
     };
 
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, segmentation.size(), std::max(segmentation.size() / 128, size_t(1))), [&print_object, &segmentation, throw_on_cancel](const tbb::blocked_range<size_t> &range) {
+    std::atomic<bool> any_geometry_moved { false };
+
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, segmentation.size(), std::max(segmentation.size() / 128, size_t(1))), [&print_object, &segmentation, &any_geometry_moved, throw_on_cancel](const tbb::blocked_range<size_t> &range) {
         const auto &layer_ranges   = print_object.shared_regions()->layer_ranges;
         auto        it_layer_range = layer_range_first(layer_ranges, print_object.get_layer(int(range.begin()))->slice_z);
 
@@ -5903,6 +5928,7 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
                     const int  target_region_id = it_fuzzy_skin_region->region->print_object_region_id();
                     ExPolygons stolen           = intersection_ex(parent_layer_region.slices.surfaces, fuzzy_skin_segmentation);
                     if (!stolen.empty()) {
+                        any_geometry_moved.store(true, std::memory_order_relaxed);
                         ByRegion &dst = by_region[target_region_id];
                         if (dst.expolygons.empty()) {
                             dst.expolygons = std::move(stolen);
@@ -5944,6 +5970,8 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
             }
         }
     }); // end of parallel_for
+
+    return any_geometry_moved.load(std::memory_order_relaxed);
 }
 
 // 1) Decides Z positions of the layers,
@@ -6035,15 +6063,17 @@ void PrintObject::slice_volumes()
 
     this->apply_conical_overhang();
 
-    // Is any ModelVolume multi-material painted?
-    if (const auto& volumes = this->model_object()->volumes;
-        m_print->config().filament_diameter.size() > 1 && // BBS
-        ! m_print->print_mode().forced() && // EdgeSlicer print modes: Single / Copy / Mirror ignore the colour paint
-        std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume* v) { return !v->mmu_segmentation_facets.empty(); }) != volumes.end()) {
+    // Painting splits its regions from the uncompensated slices, so XY size compensation is
+    // dropped where painting applies. PrintObject::is_mm_painted() is already false in Single /
+    // Copy / Mirror, which ignore colour paint.
+    const bool mm_painting_applies    = print->config().filament_diameter.size() > 1 && this->is_mm_painted();
+    const bool has_xy_compensation    = m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f;
+    bool       fuzzy_painting_applies = false;
 
-        // If XY Size compensation is also enabled, notify the user that XY Size compensation
-        // would not be used because the object is multi-material painted.
-        if (m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f) {
+    if (mm_painting_applies) {
+        const auto& volumes = this->model_object()->volumes;
+
+        if (has_xy_compensation) {
             this->active_step_add_warning(
                 PrintStateBase::WarningLevel::CRITICAL,
                 L("An object's XY size compensation will not be used because it is also color-painted.\nXY Size "
@@ -6103,20 +6133,17 @@ void PrintObject::slice_volumes()
             build_local_z_plan(*this, ratio_gradient_segmentation, [print]() { print->throw_if_canceled(); });
     }
 
-    // Is any ModelVolume fuzzy skin painted?
-    if (this->model_object()->is_fuzzy_skin_painted()) {
-        // If XY Size compensation is also enabled, notify the user that XY Size compensation
-        // would not be used because the object has custom fuzzy skin painted.
-        if (m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f) {
+    if (this->is_fuzzy_skin_painted()) {
+        BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - Fuzzy skin segmentation";
+        fuzzy_painting_applies = apply_fuzzy_skin_segmentation(*this, [print]() { print->throw_if_canceled(); });
+
+        if (fuzzy_painting_applies && has_xy_compensation) {
             this->active_step_add_warning(
                 PrintStateBase::WarningLevel::CRITICAL,
                 _u8L("An object has enabled XY Size compensation which will not be used because it is also fuzzy skin painted.\nXY Size "
                      "compensation cannot be combined with fuzzy skin painting.") +
                     "\n" + (_u8L("Object name")) + ": " + this->model_object()->name);
         }
-
-        BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - Fuzzy skin segmentation";
-        apply_fuzzy_skin_segmentation(*this, [print]() { print->throw_if_canceled(); });
     }
 
     apply_surface_emboss_mixed_region_override(*this, [print]() { print->throw_if_canceled(); });
@@ -6126,10 +6153,9 @@ void PrintObject::slice_volumes()
 
     BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - make_slices in parallel - begin";
     {
-        // Compensation value, scaled. Only applying the negative scaling here, as the positive scaling has already been applied during slicing.
-        const size_t num_extruders = print->config().filament_diameter.size();
-        const auto   xy_hole_scaled = (num_extruders > 1 && this->is_mm_painted()) ? scaled<float>(0.f) : scaled<float>(m_config.xy_hole_compensation.value);
-        const auto   xy_contour_scaled            = (num_extruders > 1 && this->is_mm_painted()) ? scaled<float>(0.f) : scaled<float>(m_config.xy_contour_compensation.value);
+        const bool drop_xy_compensation = mm_painting_applies || fuzzy_painting_applies;
+        const auto xy_hole_scaled       = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_hole_compensation.value);
+        const auto xy_contour_scaled    = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_contour_compensation.value);
         const float  elephant_foot_compensation_scaled = (m_config.raft_layers == 0) ?
         	// Only enable Elephant foot compensation if printing directly on the print bed.
             float(scale_(m_config.elefant_foot_compensation.value)) :

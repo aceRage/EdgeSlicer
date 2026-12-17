@@ -1,4 +1,5 @@
 #include "OptionsGroup.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "ConfigExceptions.hpp"
 #include "Plater.hpp"
 #include "GUI_App.hpp"
@@ -1713,7 +1714,7 @@ wxString OptionsGroup::get_url(const std::string& path_end)
 
 bool OptionsGroup::launch_browser(const std::string& path_end)
 {
-    return wxLaunchDefaultBrowser(OptionsGroup::get_url(path_end));
+    return Slic3r::GUI::launch_default_browser(OptionsGroup::get_url(path_end));
 }
 
 

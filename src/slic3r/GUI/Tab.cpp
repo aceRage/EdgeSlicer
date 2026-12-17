@@ -432,12 +432,14 @@ void Tab::create_preset_tab()
         if (m_presets_choice) m_presets_choice->Show();
 
         m_btn_save_preset->Show();
-        m_btn_delete_preset->Show(); // ORCA: fixes delete preset button visible while search box focused
         if (m_btn_favorite)
             m_btn_favorite->Show();
         m_undo_btn->Show();          // ORCA: fixes revert preset button visible while search box focused
         m_btn_search->Show();
         m_search_item->Hide();
+        // Orca #18357: show the delete button only when the preset can be deleted (not for system presets)
+        m_searching = false;
+        update_btns_enabling();
 
         m_search_item->Refresh();
         m_search_item->Update();
@@ -470,6 +472,7 @@ void Tab::create_preset_tab()
          m_undo_btn->Hide();          // ORCA: fixes revert preset button visible while search box focused
          m_btn_search->Hide();
          m_search_item->Show();
+         m_searching = true;
 
          this->GetParent()->Refresh();
          this->GetParent()->Update();
@@ -2341,6 +2344,7 @@ void Tab::update_tab_ui(bool update_plater_presets)
 {
     if (m_presets_choice) {
         m_presets_choice->update();
+        update_btns_enabling();
         if (update_plater_presets)
             on_presets_changed();
     }
@@ -3723,6 +3727,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("only_one_wall_top", "quality_settings_wall_and_surfaces#only-one-wall");
         optgroup->append_single_option_line("min_width_top_surface", "quality_settings_wall_and_surfaces#threshold");
         optgroup->append_single_option_line("only_one_wall_first_layer", "quality_settings_wall_and_surfaces#only-one-wall");
+        optgroup->append_single_option_line("only_one_wall_bottom", "quality_settings_wall_and_surfaces#only-one-wall");
         optgroup->append_single_option_line("reduce_crossing_wall", "quality_settings_wall_and_surfaces#avoid-crossing-walls");
         optgroup->append_single_option_line("max_travel_detour_distance", "quality_settings_wall_and_surfaces#max-detour-length");
 
@@ -3782,6 +3787,9 @@ void TabPrint::build()
         optgroup->append_single_option_line("bottom_shell_layers");
         optgroup->append_single_option_line("bottom_shell_thickness");
         optgroup->append_single_option_line("bottom_layer_direction", "strength_settings_infill#direction");
+        optgroup->append_single_option_line("bottom_surface_expansion", "strength_settings_top_bottom_shells#surface-expansion");
+        optgroup->append_single_option_line("bottom_surface_expansion_margin", "strength_settings_top_bottom_shells#surface-expansion-margin");
+        optgroup->append_single_option_line("bottom_surface_expansion_direction", "strength_settings_top_bottom_shells#surface-expansion-direction");
         optgroup->append_single_option_line("center_of_surface_pattern", "strength_settings_top_bottom_shells#center-surface-pattern-on");
         optgroup->append_single_option_line("bottom_color_penetration_layers");
         optgroup->append_single_option_line("top_bottom_infill_wall_overlap");
@@ -4151,6 +4159,9 @@ void TabPrint::build()
         optgroup->append_single_option_line("wipe_tower_max_purge_speed", "multimaterial_settings_prime_tower#maximum-wipe-tower-print-speed");
         // Edge (tests/design_tower_only_flush.md): the chute flush on the tower; X1 / P1 / A1 families and H2S only (ConfigManipulation).
         optgroup->append_single_option_line("flush_into_prime_tower", "multimaterial_settings_prime_tower");
+        // Edge (tests/spike_shared_tool_pass.md): on by default since S3; it applies to plates without a tower too, so it
+        // is not hidden with the tower.
+        optgroup->append_single_option_line("mixed_layering_shared_pass", "multimaterial_settings_prime_tower");
         // Bambu Studio 2.9.1 (Tab.cpp:3415-3419).
         optgroup->append_single_option_line("prime_tower_acceleration", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_tower_line_width", "multimaterial_settings_prime_tower");
@@ -4650,6 +4661,10 @@ void TabPrint::use_one_process()
     m_preset_bundle->clear_nozzle_processes();
     m_tools_expanded = false;
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: one process for every nozzle again (per-nozzle choices and changes cleared)";
+    // Owner bug 2026-12-14: the Plate's process now prints every nozzle. Made for another size than the project's nozzles (a 0.4
+    // process on an H2D set to two 0.8), it is replaced by one of their size, with a notification, as a nozzle size change does.
+    if (wxGetApp().plater() != nullptr)
+        wxGetApp().plater()->replace_incompatible_nozzle_processes();
     refresh_tool_selector();
     toggle_options();
     if (wxGetApp().plater() != nullptr) {
@@ -5583,28 +5598,33 @@ static std::vector<std::string> substruct(std::vector<std::string> const& l, std
     return t;
 }
 
-static DynamicPrintConfig resolved_model_config_for_tab(const DynamicPrintConfig& config)
+// `object_config`: the parent object's config when `config` is a part's. A part's filament fills only the
+// feature filaments its object leaves unset (keep_object_feature_filaments(), PrintObject.cpp); the others
+// show the object's choice, which the part tab inherits from the object tab.
+static DynamicPrintConfig resolved_model_config_for_tab(const DynamicPrintConfig& config, const DynamicPrintConfig* object_config = nullptr)
 {
     DynamicPrintConfig resolved(config);
 
     if (const auto* extruder_opt = config.option<ConfigOptionInt>("extruder"); extruder_opt != nullptr && extruder_opt->value > 0) {
         const int extruder = extruder_opt->value;
-        if (!resolved.has("wall_filament"))
-            resolved.set_key_value("wall_filament", new ConfigOptionInt(extruder));
-        if (!resolved.has("outer_wall_filament"))
-            resolved.set_key_value("outer_wall_filament", new ConfigOptionInt(0));
-        if (!resolved.has("sparse_infill_filament"))
-            resolved.set_key_value("sparse_infill_filament", new ConfigOptionInt(extruder));
-        if (!resolved.has("solid_infill_filament"))
-            resolved.set_key_value("solid_infill_filament", new ConfigOptionInt(extruder));
+        // 1-based keys: 0 there is "default", not a choice of the object.
+        auto object_sets = [object_config](const char* key, bool one_based) {
+            const auto* opt = object_config != nullptr ? object_config->option<ConfigOptionInt>(key) : nullptr;
+            return opt != nullptr && (!one_based || opt->value > 0);
+        };
+        auto fill = [&resolved, &object_sets](const char* key, int value, bool one_based) {
+            if (!resolved.has(key) && !object_sets(key, one_based))
+                resolved.set_key_value(key, new ConfigOptionInt(value));
+        };
+        fill("wall_filament", extruder, true);
+        fill("outer_wall_filament", 0, false);
+        fill("sparse_infill_filament", extruder, true);
+        fill("solid_infill_filament", extruder, true);
         // EdgeSlicer surface filaments: the object's filament resets them to "Same as walls"
         // (apply_to_print_region_config(), PrintObject.cpp).
-        if (!resolved.has("top_surface_filament"))
-            resolved.set_key_value("top_surface_filament", new ConfigOptionInt(0));
-        if (!resolved.has("bottom_surface_filament"))
-            resolved.set_key_value("bottom_surface_filament", new ConfigOptionInt(0));
-        if (!resolved.has("ironing_filament"))
-            resolved.set_key_value("ironing_filament", new ConfigOptionInt(0));
+        fill("top_surface_filament", 0, false);
+        fill("bottom_surface_filament", 0, false);
+        fill("ironing_filament", 0, false);
     }
 
     if (!resolved.has("solid_infill_filament") && resolved.has("sparse_infill_filament"))
@@ -5698,14 +5718,14 @@ void TabPrintModel::update_model_config()
     m_null_keys.clear();
     if (!m_object_configs.empty()) {
         DynamicPrintConfig const & global_config= *m_config;
-        const DynamicPrintConfig local_config = resolved_model_config_for_tab(m_object_configs.begin()->second->get());
+        const DynamicPrintConfig local_config = resolved_model_config_for_tab(m_object_configs.begin()->second->get(), this->parent_object_config(m_object_configs.begin()->first));
         DynamicPrintConfig diff_config;
         std::vector<std::string> all_keys = local_config.keys(); // at least one has these keys
         std::vector<std::string> local_keys = intersect(m_keys, all_keys); // all equal on these keys
         if (m_object_configs.size() > 1) {
             std::vector<std::string> global_keys = m_keys; // all equal with global on these keys
             for (auto & config : m_object_configs) {
-                const DynamicPrintConfig resolved_config = resolved_model_config_for_tab(config.second->get());
+                const DynamicPrintConfig resolved_config = resolved_model_config_for_tab(config.second->get(), this->parent_object_config(config.first));
                 auto equals = global_config.equal(resolved_config);
                 global_keys = intersect(global_keys, equals);
                 diff_config.apply_only(resolved_config, substruct(resolved_config.keys(), equals));
@@ -6177,6 +6197,14 @@ TabPrintPart::TabPrintPart(ParamsPanel* parent) :
     m_parent_tab = wxGetApp().get_model_tab();
 }
 
+// A part entry is always a ModelVolume (ObjectSettings::update_settings_list). Its object's feature filaments
+// win over the part's own filament (keep_object_feature_filaments(), PrintObject.cpp).
+const DynamicPrintConfig* TabPrintPart::parent_object_config(ObjectBase* entry) const
+{
+    const auto* volume = dynamic_cast<const ModelVolume*>(entry);
+    return volume != nullptr && volume->get_object() != nullptr ? &volume->get_object()->config.get() : nullptr;
+}
+
 void TabPrintPart::notify_changed(ObjectBase * object)
 {
     auto vol = dynamic_cast<ModelVolume*>(object);
@@ -6573,7 +6601,10 @@ void TabFilament::update_filament_overrides_page(const DynamicPrintConfig* print
     for (const std::string& opt_key : opt_keys)
     {
         const int option_index = is_filament_flow_variant_option(opt_key) ? flow_index : extruder_idx;
-        bool is_checked = opt_key=="filament_retraction_length" ? true : have_retract_length;
+        // Orca #18278: the toolchange retraction overrides stay editable when ordinary retraction is 0
+        // (a toolchange can still retract on its own).
+        bool is_checked = have_retract_length || opt_key == "filament_retraction_length" ||
+                          opt_key == "filament_retract_length_toolchange" || opt_key == "filament_retract_restart_extra_toolchange";
         m_overrides_options[opt_key]->Enable(is_checked);
 
         const ConfigOptionVectorBase* option = dynamic_cast<const ConfigOptionVectorBase*>(m_config->option(opt_key));
@@ -7742,6 +7773,15 @@ void TabFilament::toggle_options()
         toggle_line("filament_prime_volume_nc", is_BBL_printer && rack && !hotend_as_extruder);
         toggle_option("filament_prime_volume", !prime_saving);
         toggle_option("filament_prime_volume_nc", !prime_saving);
+
+        // Edge (U1 pre-cool design, D7): the precooling target and travel time after ramming are greyed, not hidden, where
+        // the slicer does not read them (precool_field_use(): the printer's Enable pre-heating, Bambu Lab multi-nozzle or
+        // rack, or another tool changer on the Type 2 tower).
+        const PreCoolFieldUse precool = precool_field_use(cfg, is_BBL_printer);
+        toggle_option("filament_pre_cooling_temperature", precool.extruder_change_target);
+        toggle_option("filament_ramming_travel_time", precool.extruder_change_travel);
+        toggle_option("filament_pre_cooling_temperature_nc", precool.hotend_change);
+        toggle_option("filament_ramming_travel_time_nc", precool.hotend_change);
     }
 
     // Per-nozzle process P5: with a nozzle size selected, only the values that can differ per nozzle are editable.
@@ -8564,6 +8604,14 @@ if (is_marlin_flavor)
         optgroup->append_single_option_line("machine_unload_filament_time");
         optgroup->append_single_option_line("machine_tool_change_time");
         optgroup->append_single_option_line("tool_change_temprature_wait");
+        // Edge (U1 pre-cool design, D2): Bambu multi-nozzle pre-cooling / pre-heating, and on other tool changers the
+        // prime tower pre-cool of the outgoing tool. The filament Multimaterial page greys its fields by this switch.
+        optgroup->append_single_option_line("enable_pre_heating");
+        // Edge (tower cool phase 3, D2/D3): how long the outgoing tool cools on the tower. hotend_cooling_rate shows its
+        // first value, which the tower reads for every tool unless the profile lists one per tool or extruder variant
+        // (Bambu Lab printers keep one per extruder variant: hidden there).
+        optgroup->append_single_option_line("hotend_cooling_rate", "", 0);
+        optgroup->append_single_option_line("tower_precool_max_time");
 
         m_pages.insert(m_pages.end() - n_after_single_extruder_MM, page);
     }
@@ -9678,6 +9726,14 @@ void TabPrinter::toggle_options()
         toggle_option("tool_change_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1);
         // Orca #15144: same scope as the option above.
         toggle_option("wait_for_temp_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1);
+
+        // Edge (tower cool phase 3, 5.3): the tower dwell's rate and cap are shown on other printers and live where the
+        // tower reads them (precool_field_use(): Enable pre-heating on a tool changer with the Type 2 tower).
+        const bool dwell = precool_field_use(*m_config, is_BBL_printer).tower_dwell;
+        toggle_line("hotend_cooling_rate#0", !is_BBL_printer);
+        toggle_line("tower_precool_max_time", !is_BBL_printer);
+        toggle_option("hotend_cooling_rate", dwell, 0);
+        toggle_option("tower_precool_max_time", dwell);
     }
     wxString extruder_number;
     long val = 1;
@@ -10131,8 +10187,11 @@ void Tab::update_btns_enabling()
     // we can delete any preset from the physical printer
     // and any user preset
     const Preset& preset = m_presets->get_edited_preset();
-    m_btn_delete_preset->Show((m_type == Preset::TYPE_PRINTER && m_preset_bundle->physical_printers.has_selection())
-                              || (!preset.is_default && !preset.is_system));
+    const bool can_delete = (m_type == Preset::TYPE_PRINTER && m_preset_bundle->physical_printers.has_selection())
+                            || (!preset.is_default && !preset.is_system);
+    // A hidden button has no room in the sizer until the toolbar is laid out again.
+    if (m_btn_delete_preset->Show(can_delete && !m_searching))
+        m_top_panel->Layout();
     update_favorite_button();
 
     //if (m_btn_edit_ph_printer)
@@ -10399,6 +10458,8 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
         	       on_page                                ? PresetSelectCompatibleType::Never  :
         	       show_incompatible_presets              ? PresetSelectCompatibleType::OnlyIfWasCompatible : PresetSelectCompatibleType::Always;
         };
+        // Owner report 2026-12-09: the filaments ahead of a printer switch, to say which ones only had the generic "@System" left.
+        const std::vector<std::string> filaments_before_switch = printer_tab ? m_preset_bundle->filament_presets : std::vector<std::string>();
         if (current_dirty || delete_current || print_tab || printer_tab)
             m_preset_bundle->update_compatible(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
@@ -10500,6 +10561,16 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
 
                 wxGetApp().plater()->sidebar().on_filaments_change(m_preset_bundle->filament_presets.size());
             }
+        }
+
+        // Owner report 2026-12-09: a filament the new printer has no profile of its own for falls back to the generic
+        // library "@System" one, which is usually less tuned. Say so instead of switching silently.
+        if (printer_tab && !filaments_before_switch.empty()) {
+            const std::vector<PresetBundle::FilamentGenericFallback> fallbacks = m_preset_bundle->filament_generic_fallbacks(filaments_before_switch);
+            const std::string printer_name = m_presets->get_edited_preset().name;
+            for (const PresetBundle::FilamentGenericFallback &fb : fallbacks)
+                m_carry_notes.emplace_back((boost::format(_u8L("Filament %1% now uses the generic \"%2%\": there is no profile of it for %3%.")) %
+                                            (fb.slot + 1) % fb.to % printer_name).str());
         }
 
         // Ultra: carry the previous process settings onto the process preset the new printer ended
@@ -11068,6 +11139,8 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         detach = detach || dlg.get_detach_value(m_type);
     }
 
+    // Edge: the system process the Save dialog re-parents the preset onto (empty: keep its parent).
+    std::string new_parent;
     if (name.empty()) {
         SavePresetDialog dlg(m_parent, m_type, m_mode, detach ? _u8L("Detached") : "");
         // Just-edit mode (filament editor from a filament's Edit button) saves a user preset under its own name
@@ -11082,6 +11155,8 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         project_printers = dlg.get_project_printers_selection(m_type);
         // Edge: the detach button asked for a detached copy already; the dialog only adds to that.
         detach           = detach || dlg.get_detach_value(m_type);
+        if (!detach)
+            new_parent = dlg.get_new_parent(m_type);
     }
 
 #ifdef EDGE_PYTHON_PLUGINS
@@ -11108,7 +11183,11 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     const bool tool_view = m_type == Preset::TYPE_PRINT && m_preset_bundle->nozzle_tool_view() >= 0;
     if (tool_view)
         m_preset_bundle->nozzle_tool_view_before_save();
-    m_presets->save_current_preset(name, detach, save_to_project, nullptr, _current_printer, project_printers);
+    // Edge: "Use for every printer" unticked on a user preset binds it to the selected printer's system base,
+    // the same one-printer list a new user filament gets above.
+    const std::string bind_printer = project_printers == ProjectPresetPrinters::ThisPrinter ?
+                                         wxGetApp().preset_bundle->printers.get_selected_preset_base().name : std::string();
+    m_presets->save_current_preset(name, detach, save_to_project, nullptr, _current_printer, project_printers, bind_printer, new_parent);
     if (tool_view)
         m_preset_bundle->nozzle_tool_view_after_save();
 
@@ -11148,14 +11227,13 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     }
 
     // If current profile is saved, "delete preset" button have to be enabled
-    m_btn_delete_preset->Show();
-    m_btn_delete_preset->GetParent()->Layout();
+    update_btns_enabling();
 
     if (m_type == Preset::TYPE_PRINTER)
         static_cast<TabPrinter*>(this)->m_initial_extruders_count = static_cast<TabPrinter*>(this)->m_extruders_count;
 
     // Parent preset is "default" after detaching, so we should to update UI values, related on parent preset
-    if (detach)
+    if (detach || !new_parent.empty())
         update_ui_items_related_on_parent_preset(m_presets->get_selected_preset_parent());
 
     update_changed_ui();

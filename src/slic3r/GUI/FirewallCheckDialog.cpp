@@ -1,4 +1,5 @@
 #include "FirewallCheckDialog.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -381,6 +382,7 @@ void FirewallCheckDialog::update_public_hint()
 
 void FirewallCheckDialog::open_network_settings()
 {
+    if (Slic3r::AgentTestMode::refuse("opening the system network settings")) return;
     BOOST_LOG_TRIVIAL(warning) << "[Firewall] opening Settings > Network (ms-settings:network-status)";
 #ifdef _WIN32
     ::ShellExecuteW(nullptr, L"open", L"ms-settings:network-status", nullptr, nullptr, SW_SHOWNORMAL);

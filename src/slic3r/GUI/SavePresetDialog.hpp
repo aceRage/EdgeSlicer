@@ -17,6 +17,7 @@ class wxStaticText;
 class wxComboBox;
 class wxStaticBitmap;
 class wxCheckBox;
+class wxChoice;
 
 #define SAVE_PRESET_DIALOG_DEF_COLOUR wxColour(255, 255, 255)
 #define SAVE_PRESET_DIALOG_INPUT_SIZE wxSize(FromDIP(360), FromDIP(24))
@@ -62,6 +63,8 @@ class SavePresetDialog : public DPIDialog
         bool save_to_project() const { return m_save_to_project; }
         // Ultra: "Use for every printer", offered for process and filament presets saved to the project.
         ProjectPresetPrinters project_printers() const;
+        // Edge: the system process picked to re-parent the preset onto; empty when not asked for.
+        std::string new_parent() const;
         // Orca #7071: "Detach from parent" (Develop mode)
         bool is_detached() const { return m_detach; }
 
@@ -81,6 +84,13 @@ class SavePresetDialog : public DPIDialog
         bool                m_save_to_project {false};
         RadioGroup*         m_radio_group; // ORCA
         wxCheckBox*         m_every_printer {nullptr};
+        // Edge: the tick "Use for every printer" opened with (the preset's own state).
+        bool                m_every_printer_initial {false};
+        // Edge: "Change parent to" a system process that fits the current printer (process presets whose
+        // system parent does not fit it).
+        wxCheckBox*         m_reparent {nullptr};
+        wxChoice*           m_reparent_choice {nullptr};
+        std::vector<std::string> m_reparent_names;
         bool                m_detach{false};
 
         void update();
@@ -116,6 +126,8 @@ public:
     //BBS: add project embedded preset relate logic
     bool get_save_to_project_selection(Preset::Type type);
     ProjectPresetPrinters get_project_printers_selection(Preset::Type type);
+    // Edge: the system preset to re-parent onto (see Item::new_parent); empty for none.
+    std::string get_new_parent(Preset::Type type);
     // Orca #7071: the "Detach from parent" choice
     bool get_detach_value(Preset::Type type);
 

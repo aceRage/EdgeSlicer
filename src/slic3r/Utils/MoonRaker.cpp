@@ -1,5 +1,6 @@
 // Implementation of Moonraker printer host communication
 #include "MoonRaker.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "MQTT.hpp"
 #include "StatusResubscribe.hpp"
 #include "CameraMonitorGate.hpp"
@@ -850,9 +851,9 @@ bool Moonraker::retry_on_port_8080(unsigned status)
 std::string Moonraker::url_on_port_8080(const std::string& host, const std::string& path)
 {
     std::string h = host;
-    while (!h.empty() && (h.back() == '/' || std::isspace((unsigned char) h.back())))
+    while (!h.empty() && (h.back() == '/' || Slic3r::is_ascii_space((unsigned char) h.back())))
         h.pop_back();
-    while (!h.empty() && std::isspace((unsigned char) h.front()))
+    while (!h.empty() && Slic3r::is_ascii_space((unsigned char) h.front()))
         h.erase(h.begin());
     std::string scheme = "http://";
     if (const size_t sep = h.find("://"); sep != std::string::npos) {

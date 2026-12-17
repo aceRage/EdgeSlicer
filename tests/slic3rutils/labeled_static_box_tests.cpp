@@ -17,6 +17,8 @@
 #include <wx/region.h>
 #include <wx/window.h>
 
+#include <chrono>
+
 namespace {
 
 // A plain wxApp, not GUI_App: only window creation is needed, not the slicer.
@@ -74,17 +76,39 @@ TEST_CASE("Group-box repainting preserves visible controls and repaints hidden-c
         captured_region   = wxRegion(reinterpret_cast<WXHRGN>(region));
         event.Skip(false);
     });
+    // PickDC always sets a clip region on a sized box, so capture_status stays 0 only when no paint
+    // reached the probe. Refresh()+Update() alone is not enough: on a busy desktop the WM_PAINT after
+    // dialog.Move + Show was once not delivered by Update() (edgebuild job 3252). Force a synchronous
+    // paint with RedrawWindow(RDW_UPDATENOW) and pump this thread's queued messages between tries,
+    // within a bounded wait, until the probe has seen one.
+    int paint_attempts = 0;
     const auto repaint = [&] {
         capture_status = 0;
+        paint_attempts = 0;
         box->PushEventHandler(&probe);
-        box->Refresh(false);
-        box->Update();
+        const HWND hwnd     = reinterpret_cast<HWND>(box->GetHWND());
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        do {
+            ++paint_attempts;
+            ::RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+            if (capture_status != 0)
+                break;
+            MSG msg;
+            while (capture_status == 0 && ::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                ::TranslateMessage(&msg);
+                ::DispatchMessageW(&msg);
+            }
+            if (capture_status != 0)
+                break;
+            ::Sleep(10);
+        } while (std::chrono::steady_clock::now() < deadline);
         box->PopEventHandler();
     };
 
     dialog.ShowWithoutActivating();
     repaint();
 
+    CAPTURE(paint_attempts);
     REQUIRE(capture_status == 1);
     const auto center_in_box = [box](wxWindow* control) {
         const wxRect rect = control->GetScreenRect();
@@ -100,6 +124,7 @@ TEST_CASE("Group-box repainting preserves visible controls and repaints hidden-c
     dialog.Move(wxPoint(350, 320));
     hidden->Show();
     repaint();
+    CAPTURE(paint_attempts);
     REQUIRE(capture_status == 1);
     CHECK(captured_region.Contains(center_in_box(sibling)) == wxOutRegion);
     CHECK(captured_region.Contains(center_in_box(child)) == wxOutRegion);

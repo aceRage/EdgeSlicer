@@ -21,6 +21,7 @@
 #include <set>
 #include "LocalZOrderOptimizer.hpp"
 #include "MixedSublayer.hpp"
+#include "ParallelForFirstError.hpp"
 #include "ShortestPath.hpp"
 #include "Thread.hpp"
 #include "Time.hpp"
@@ -29,6 +30,8 @@
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
+#include "GCode/MixedLayeringTower.hpp"
+#include "MixedFilamentCliGates.hpp"
 #include "Geometry.hpp"
 #include "Utils.hpp"
 #include "PrintConfig.hpp"
@@ -1050,6 +1053,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             // These options only affect G-code export or they are just notes without influence on the generated G-code,
             // so there is nothing to invalidate.
             steps.emplace_back(psGCodeExport);
+            // Edge (U1 tower pre-cool): with enable_pre_heating the Type 2 tower reads whether ooze prevention has a
+            // standby target (WipeTower2::tower_precool_target()). Gating on the old config is safe: the switch
+            // invalidates psWipeTower itself when it is part of the same diff.
+            if (opt_key == "standby_temperature_delta" && m_config.enable_pre_heating.value)
+                steps.emplace_back(psWipeTower);
         } else if (steps_ignore.find(opt_key) != steps_ignore.end()) {
             // These steps have no influence on the G-code whatsoever. Just ignore them.
         } else if (
@@ -1099,8 +1107,18 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             // choice into it (WipeTower2::toolchange_Change), so regenerate the tower when it moves.
             // Gating on the old config is safe: both inputs of wait_for_temp_enabled invalidate
             // psWipeTower themselves when they are part of the same diff.
+            // Shared tool pass S3: the groups were planned with the tower where it stood (objects near it group with
+            // nothing), so they are planned again when it moves.
             if ((opt_key == "wipe_tower_x" || opt_key == "wipe_tower_y" || opt_key == "wipe_tower_rotation_angle")
-                && WipeTower2::wait_for_temp_enabled(m_config))
+                && (WipeTower2::wait_for_temp_enabled(m_config) || m_tool_ordering.shared_pass().watches_positions))
+                steps.emplace_back(psWipeTower);
+            // Edge (U1 tower pre-cool): the Type 2 tower pre-cools only with ooze prevention on
+            // (WipeTower2::tower_precool_target()); same old-config gating as above.
+            else if (opt_key == "ooze_prevention" && m_config.enable_pre_heating.value)
+                steps.emplace_back(psWipeTower);
+            // S3 review (c): a skirt over more than one layer or a draft shield refuses the groups (decision 14).
+            else if ((opt_key == "skirt_loops" || opt_key == "skirt_height" || opt_key == "draft_shield")
+                     && m_tool_ordering.shared_pass().watches_config)
                 steps.emplace_back(psWipeTower);
             steps.emplace_back(psSkirtBrim);
         } else if (
@@ -1231,6 +1249,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "filament_pre_cooling_temperature"
             || opt_key == "filament_pre_cooling_temperature_nc"
             || opt_key == "hotend_cooling_rate"
+            || opt_key == "tower_precool_max_time" // Edge: tower cool phase 3, the dwell WipeTower2 writes
             || opt_key == "wipe_tower_cone_angle"
             || opt_key == "wipe_tower_extra_spacing"
             || opt_key == "wipe_tower_max_purge_speed"
@@ -1267,6 +1286,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "wipe_tower_stagger_toolchange_start"
             || opt_key == "wipe_tower_material_blocks"
             || opt_key == "flush_into_prime_tower"
+            || opt_key == "mixed_layering_shared_pass"
             || opt_key == "wipe_tower_interface_temp"
             || opt_key == "wipe_tower_interface_run_in"
             || opt_key == "wipe_tower_interface_extra_prime"
@@ -2826,6 +2846,17 @@ static Polygons grown_by(Polygons polygons, double distance)
     return polygons;
 }
 
+static bool objects_layering_differs(const Print &print);
+
+// Mixed layer heights with a prime tower: why the tower came out deeper than on a plate of one layer height.
+static std::string mixed_layering_tower_depth_hint(const Print &print)
+{
+    if (! objects_layering_differs(print))
+        return {};
+    return std::string(L("The prime tower is deeper when the objects have different layer heights. Move it further from "
+                         "the edge of the bed, or give all objects the same layer height.")) + "\n";
+}
+
 // Orca #15146: a tower placed where the bed has no corner (delta, circular or custom beds) is reported
 // before slicing instead of only once the tower is generated (the exact check in _make_wipe_tower()).
 // Only the body is tested here: the brim estimate can overshoot the generated brim and must not
@@ -2849,7 +2880,7 @@ std::string Print::prime_tower_off_bed_error() const
     bed.translate(Point(scale_(plate_origin.x()), scale_(plate_origin.y())));
     if (diff(body, Polygons{bed}).empty())
         return {};
-    return L("Prime Tower") + L(" is partially outside the printable area, and it cannot be printed.\n");
+    return L("Prime Tower") + L(" is partially outside the printable area, and it cannot be printed.\n") + mixed_layering_tower_depth_hint(print);
 }
 
 // Dual-nozzle (H2D / H2C / X2D): every nozzle that prints on the prime tower must reach it. Which nozzles
@@ -3239,28 +3270,161 @@ static std::string extruder_reach_error(const Print &print, const ModelObject **
     return text;
 }
 
+static std::vector<unsigned int> used_mixed_filament_ids(const Print &print);
+
+// Mixed layer heights with a prime tower: each object's layer_height, and when an object has a variable layer height
+// profile or height range modifiers every object's profile (as its slicing uses it), the inputs of mixed_layering_differs().
+static void objects_layering(const Print &print, std::vector<double> &layer_heights, std::vector<std::vector<double>> &profiles)
+{
+    const auto objects = print.objects();
+    layer_heights.clear();
+    profiles.clear();
+    for (const PrintObject *object : objects)
+        layer_heights.emplace_back(object->slicing_parameters().layer_height);
+    if (objects.size() < 2 ||
+        std::none_of(objects.begin(), objects.end(), [](const PrintObject *object) { return object->model_object()->has_custom_layering(); }))
+        return;
+    profiles.resize(objects.size());
+    for (size_t i = 0; i < objects.size(); ++i)
+        PrintObject::update_layer_height_profile(*objects[i]->model_object(), objects[i]->slicing_parameters(), profiles[i], objects[i]);
+}
+
+// Mixed layer heights with a prime tower: whether the objects' layering differs in what the plate tower can follow
+// (PR 1: layer_height; PR 3: variable layer height profiles and height range modifiers): mixed_layering_differs(), the
+// comparisons validate_wipe_tower_layering() has always refused on, and the test the pre-slice estimate makes too. False
+// on every plate whose objects share their layers, so those keep the old check line for line.
+static bool objects_layering_differs(const Print &print)
+{
+    std::vector<double>              layer_heights;
+    std::vector<std::vector<double>> profiles;
+    objects_layering(print, layer_heights, profiles);
+    return mixed_layering_differs(layer_heights, profiles);
+}
+
+// Whether the printer holds nozzles of more than one size: its extruders' sizes
+// and every rack nozzle (the project's rack, the preset's, or the machine's default rack of the extruder's size).
+static bool printer_has_mixed_nozzle_sizes(const PrintConfig &config)
+{
+    std::vector<double> sizes = config.nozzle_diameter.values; // Print::apply already put nozzle_diameter_override over it
+    for (const std::vector<RackNozzle> &rack : extruder_rack_nozzles(config))
+        for (const RackNozzle &nozzle : rack)
+            sizes.emplace_back(nozzle.diameter);
+    return has_mixed_nozzle_diameters(sizes);
+}
+
+// Mixed layer heights with a prime tower, v1 (design D4-D9, D13): the plates that keep refusing a tower over objects of
+// different layer heights, each with its reason. Empty when such a plate may print one. Reads config and model state
+// only, never sliced layers, so validate() before slicing and ToolOrdering after it get the same answer.
+static StringObjectException mixed_layering_tower_exclusion(const Print &print)
+{
+    const PrintConfig &config  = print.config();
+    const auto         objects = print.objects();
+    const PrintObject *first   = objects.front();
+    for (const PrintObject *object : objects)
+        if (std::abs(object->slicing_parameters().first_print_layer_height - first->slicing_parameters().first_print_layer_height) > EPSILON)
+            return {L("The prime tower can print objects with different layer heights only when they share the first layer "
+                      "height. Set an initial layer height above 0, or give all objects the same layer height."),
+                    object, "initial_layer_print_height"};
+    for (const PrintObject *object : objects)
+        if (object->slicing_parameters().raft_layers() > 0)
+            return {L("The prime tower cannot yet print objects with different layer heights over a raft. Remove the raft, "
+                      "or give all objects the same layer height."),
+                    object, "raft_layers"};
+    // PR 3: variable layer height profiles and height range modifiers are no longer refused; the tower threshold then
+    // follows the objects' layers locally (wipe_tower_mixed_layering_local()).
+    // Every nozzle the printer can print with, rack nozzles included (H3C: one nozzle_diameter entry and a rack of nine;
+    // H2C: a rack on one extruder), and the sizes the plate's filaments land on: the slab tower and AdaptiveLayerMerge
+    // take over on such plates (Print::uses_multiple_nozzle_diameters()).
+    if (printer_has_mixed_nozzle_sizes(config) || print.uses_multiple_nozzle_diameters())
+        return {L("The prime tower cannot print objects with different layer heights on a printer with nozzles of different "
+                  "sizes. Give all objects the same layer height."),
+                nullptr, "layer_height"};
+    if (wipe_tower_sparse_layers_skipped(config))
+        return {L("The prime tower cannot yet print objects with different layer heights with \"No sparse layers\" on. "
+                  "Turn it off, or give all objects the same layer height."),
+                nullptr, "wipe_tower_no_sparse_layers"};
+    if (config.timelapse_type.value == TimelapseType::tlSmooth)
+        return {L("The prime tower cannot yet print objects with different layer heights with a smooth timelapse. Use the "
+                  "traditional timelapse, or give all objects the same layer height."),
+                nullptr, "timelapse_type"};
+    if (config.wipe_tower_sparse_layers_combination.value)
+        return {L("The prime tower cannot yet print objects with different layer heights with \"Combine sparse layers\" on. "
+                  "Turn it off, or give all objects the same layer height."),
+                nullptr, "wipe_tower_sparse_layers_combination"};
+    if (config.dithering_local_z_mode.value || ! used_mixed_filament_ids(print).empty())
+        return {L("The prime tower cannot yet print objects with different layer heights when the plate uses a mixed "
+                  "filament (Local-Z or mixed color sublayers). Give all objects the same layer height."),
+                nullptr, "layer_height"};
+    if (config.print_sequence == PrintSequence::ByObject)
+        return {L("The prime tower cannot print objects with different layer heights by object. Turn on a prime tower per "
+                  "object, print by layer, or give all objects the same layer height."),
+                nullptr, "print_sequence"};
+    return {};
+}
+
+bool Print::wipe_tower_mixed_layering() const
+{
+    // The plate tower only: a copy's own tower (per-object prime towers) never runs the plate-wide check.
+    return this->has_wipe_tower() && objects_layering_differs(*this) && this->validate_wipe_tower_layering().string.empty();
+}
+
+bool Print::wipe_tower_mixed_layering_local() const
+{
+    return std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->model_object()->has_custom_layering(); }) &&
+           this->wipe_tower_mixed_layering();
+}
+
+bool Print::shared_pass_layering_without_tower() const
+{
+    // The cheap tests first: most plates stop here.
+    if (this->has_wipe_tower() || m_objects.size() < 2 || m_config.print_sequence == PrintSequence::ByObject ||
+        m_config.timelapse_type.value == TimelapseType::tlSmooth || this->extruders().size() < 2)
+        return false;
+    if (! objects_layering_differs(*this))
+        return false;
+    // The limits a tower plate has for the groups too (mixed_layering_tower_exclusion(), less the tower's own): the
+    // first layer shared, no raft, one nozzle size, no Local-Z or mixed filament.
+    const PrintObject *first = m_objects.front();
+    for (const PrintObject *object : m_objects)
+        if (std::abs(object->slicing_parameters().first_print_layer_height - first->slicing_parameters().first_print_layer_height) > EPSILON ||
+            object->slicing_parameters().raft_layers() > 0)
+            return false;
+    if (printer_has_mixed_nozzle_sizes(m_config) || this->uses_multiple_nozzle_diameters())
+        return false;
+    return ! m_config.dithering_local_z_mode.value && used_mixed_filament_ids(*this).empty();
+}
+
+double Print::wipe_tower_mixed_layering_height() const
+{
+    double finest = 0.;
+    for (const PrintObject *object : m_objects)
+        if (const double height = object->slicing_parameters().layer_height; height > EPSILON && (finest == 0. || height < finest))
+            finest = height;
+    return finest;
+}
+
 // Orca: the layering a prime tower needs, all objects sharing their layers over the height they have in common.
+// Mixed layer heights (design_mixed_layer_heights_tower.md): objects may differ in layer_height when no v1 exclusion
+// applies; the tower then follows the finest object's layers (ToolOrdering::fill_wipe_tower_partitions()).
 StringObjectException Print::validate_wipe_tower_layering() const
 {
     if (m_objects.size() < 2)
         return {};
-    const bool has_custom_layering = std::any_of(m_objects.begin(), m_objects.end(),
-        [](const PrintObject *object) { return object->model_object()->has_custom_layering(); });
-    std::vector<std::vector<coordf_t>> layer_height_profiles(m_objects.size());
-    auto layer_height_profile = [this, &layer_height_profiles](const size_t print_object_idx) -> const std::vector<coordf_t>& {
-        std::vector<coordf_t> &profile = layer_height_profiles[print_object_idx];
-        if (profile.empty())
-            PrintObject::update_layer_height_profile(*m_objects[print_object_idx]->model_object(),
-                                                     m_objects[print_object_idx]->slicing_parameters(), profile,
-                                                     m_objects[print_object_idx]);
-        return profile;
-    };
+    // PR 1 / PR 3: objects whose layer_height or variable layer height profiles differ may share a plate tower when no v1
+    // exclusion applies. Every other rule below stays; a plate whose objects share their layers runs it as before.
+    const bool layering_differs = objects_layering_differs(*this);
+    if (layering_differs)
+        if (StringObjectException error = mixed_layering_tower_exclusion(*this); ! error.string.empty())
+            return error;
 
     const SlicingParameters &slicing_params0 = m_objects.front()->slicing_parameters();
-    size_t                  tallest_object_idx = 0;
     for (size_t i = 1; i < m_objects.size(); ++ i) {
         const PrintObject       *object         = m_objects[i];
-        const SlicingParameters &slicing_params = object->slicing_parameters();
+        // On a plate whose layering differs (and passed the exclusions above), the rest of the layering is compared
+        // as if this object had the first one's layer_height.
+        SlicingParameters slicing_params = object->slicing_parameters();
+        if (layering_differs)
+            slicing_params.layer_height = slicing_params0.layer_height;
         if (std::abs(slicing_params.first_print_layer_height - slicing_params0.first_print_layer_height) > EPSILON ||
             std::abs(slicing_params.layer_height             - slicing_params0.layer_height            ) > EPSILON)
             return {L("The prime tower requires that all objects have the same layer heights."), object, "initial_layer_print_height"};
@@ -3274,46 +3438,17 @@ StringObjectException Print::validate_wipe_tower_layering() const
 #endif
         // Per-nozzle process P2 / Orca #17000: objects printed through nozzles of different sizes carry their
         // own nozzles' min / max layer height limits, which only clamp a variable layer height profile; the
-        // layers the tower shares are compared below (has_custom_layering) and by layer_height above.
-        // equal_layering() itself no longer compares the limits.
+        // layers the tower shares are compared by layer_height above and, for variable profiles, by
+        // objects_layering_differs(). equal_layering() itself no longer compares the limits.
         if (!equal_layering(slicing_params, slicing_params0))
             return  { L("The prime tower requires that all objects are sliced with the same layer heights."), object };
-        if (has_custom_layering) {
-            auto &lh         = layer_height_profile(i);
-            auto &lh_tallest = layer_height_profile(tallest_object_idx);
-            if (*(lh.end() - 2) > *(lh_tallest.end() - 2))
-                tallest_object_idx = i;
-        }
     }
 
     // BBS: remove obsolete logics and _L()
-    if (has_custom_layering) {
-        std::vector<std::vector<coordf_t>> layer_z_series;
-        layer_z_series.assign(m_objects.size(), std::vector<coordf_t>());
-
-        for (size_t idx_object = 0; idx_object < m_objects.size(); ++idx_object) {
-            layer_z_series[idx_object] = generate_object_layers(m_objects[idx_object]->slicing_parameters(), layer_height_profile(idx_object), m_objects[idx_object]->config().precise_z_height.value);
-        }
-
-        for (size_t idx_object = 0; idx_object < m_objects.size(); ++idx_object) {
-            if (idx_object == tallest_object_idx) continue;
-            // Check that the layer height profiles are equal. This will happen when one object is
-            // a copy of another, or when a layer height modifier is used the same way on both objects.
-            // The latter case might create a floating point inaccuracy mismatch, so compare
-            // element-wise using an epsilon check.
-            size_t         i   = 0;
-            const coordf_t eps = 0.5 * EPSILON; // layers closer than EPSILON will be merged later. Let's make
-            // this check a bit more sensitive to make sure we never consider two different layers as one.
-            while (i < layer_height_profiles[idx_object].size() && i < layer_height_profiles[tallest_object_idx].size()) {
-                // BBS: remove the break condition, because a variable layer height object and a new object will not be checked when slicing
-                //if (i % 2 == 0 && layer_height_profiles[tallest_object_idx][i] > layer_height_profiles[idx_object][layer_height_profiles[idx_object].size() - 2])
-                //    break;
-                if (std::abs(layer_height_profiles[idx_object][i] - layer_height_profiles[tallest_object_idx][i]) > eps)
-                    return {L("The prime tower is only supported if all objects have the same variable layer height.")};
-                ++i;
-            }
-        }
-    }
+    // The variable layer height comparison (all profiles equal to the tallest object's) used to follow here with the
+    // error "The prime tower is only supported if all objects have the same variable layer height.". It is
+    // objects_layering_differs() now: a plate it finds different is a mixed layering plate (PR 3), checked by
+    // the exclusions above; any other plate passes it, as it did here.
     return {};
 }
 
@@ -3476,6 +3611,17 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    // Ooze prevention does not act with single extruder multi-material or on a Bambu Lab printer (Bambu's own idle-nozzle
+    // pre-cooling covers it); the G-code generator ignores it there. Refuse it here so an old project or preset that has
+    // it on does not slice as if it did something: on a Bambu Lab printer always (H2D, H2D Pro, H2C and X2D keep SEMM 0),
+    // and with single extruder multi-material only with the prime tower, as before. Several shipped non-Bambu processes
+    // turn it on for SEMM single-nozzle printers (Lulzbot Taz Pro S, FELIX), which must keep slicing without a tower.
+    if (m_config.ooze_prevention &&
+        (this->is_BBL_printer() || (m_config.single_extruder_multi_material && this->has_wipe_tower())))
+        return { L("Ooze prevention is not supported on this printer (single-extruder multi-material or Bambu Lab). "
+                   "Turn off Process > Multimaterial > Ooze prevention > Enable."),
+                 nullptr, "ooze_prevention" };
 
     // EdgeSlicer print modes: Single prints with the filament of its tool's slot, which the project must have.
     if (m_print_mode.mode == pmSingle && size_t(m_print_mode.filament) >= m_config.filament_diameter.size())
@@ -3942,6 +4088,53 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                    "the filaments to that nozzle when you send the print."), "filament_nozzle_assignment");
     }
 
+    // Edge (U1 tower pre-cool, D6): the switch and a precooling target are set on a tool changer, but the tower pre-cool
+    // cannot act (WipeTower2::tower_precool_target(): it needs ooze prevention, and the prime tower to cool on).
+    if (m_config.enable_pre_heating.value && extruders.size() > 1 && tower_precool_printer(m_config, this->is_BBL_printer()) &&
+        std::any_of(extruders.begin(), extruders.end(), [this](unsigned int e) {
+            return !m_config.filament_pre_cooling_temperature.values.empty() && m_config.filament_pre_cooling_temperature.get_at(e) > 0;
+        })) {
+        std::vector<std::string> missing;
+        if (!m_config.ooze_prevention.value)
+            missing.emplace_back(_u8L("Ooze prevention (Process > Multimaterial)"));
+        if (!this->has_wipe_tower())
+            missing.emplace_back(_u8L("the prime tower"));
+        if (!missing.empty())
+            warn(Slic3r::format(_u8L("Enable pre-heating and a filament precooling target are set, but the outgoing tool is not "
+                                     "pre-cooled on the prime tower without %1%."),
+                                missing.size() == 1 ? missing.front() : missing.front() + _u8L(" and ") + missing.back()),
+                 m_config.ooze_prevention.value ? "enable_prime_tower" : "ooze_prevention");
+    }
+
+    // Edge (tower cool phase 3, D14): one notice per filament whose computed cool-down on the tower is cut by
+    // tower_precool_max_time (the first layer's temperature too, where it is higher).
+    if (m_config.enable_pre_heating.value && extruders.size() > 1 && this->has_wipe_tower() &&
+        tower_precool_printer(m_config, this->is_BBL_printer())) {
+        for (unsigned int e : extruders) {
+            const int target = WipeTower2::tower_precool_target(m_config, e);
+            if (target <= 0)
+                continue;
+            float needed = 0.f, capped = 0.f;
+            int   from   = 0;
+            for (int temp : { int(get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, e)),
+                              int(get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, e)) }) {
+                float n = 0.f;
+                const float c = WipeTower2::tower_precool_dwell(m_config, e, temp, &n);
+                if (n > needed) {
+                    needed = n;
+                    capped = c;
+                    from   = temp;
+                }
+            }
+            if (needed > capped + 0.05f)
+                warn(Slic3r::format(_u8L("Filament %1%: cooling from %2% °C to its precooling target on the prime tower needs "
+                                         "about %3% s at the hotend cooling rate; it is limited to %4% s (Maximum tower "
+                                         "cool-down time), so the tool may not reach the target before it is put away."),
+                                    e + 1, from, int(std::lround(needed)), int(std::lround(capped))),
+                     "tower_precool_max_time");
+        }
+    }
+
     if (this->has_wipe_tower() && ! m_objects.empty()) {
         // Make sure all extruders use same diameter filament.
         // 10 % tolerance is used for filaments.
@@ -4002,9 +4195,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
         if (! m_config.use_relative_e_distances)
             return { L("The Wipe Tower is currently only supported with the relative extruder addressing (use_relative_e_distances=1).") };
-
-        if (m_config.ooze_prevention && m_config.single_extruder_multi_material)
-            return {L("Ooze prevention is only supported with the wipe tower when 'single_extruder_multi_material' is off.")};
             
 #if 0
         if (m_config.gcode_flavor != gcfRepRapSprinter && m_config.gcode_flavor != gcfRepRapFirmware &&
@@ -4536,34 +4726,35 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
     assert(bed_type_def != nullptr);
 
-	    // ORCA: check if bed type is compatible with all selected filaments
+	    // ORCA: a bed temperature of 0 marks the plate type as unsupported, but other printers also use it for an
+	    // unheated bed (Orca #18109): refused on Bambu Lab printers only, a warning elsewhere.
 	    if (is_BBL_printer() || m_config.support_multi_bed_types.value) {
 	    const t_config_enum_values* bed_type_keys_map = bed_type_def->enum_keys_map;
+	    const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
 	    for (unsigned int extruder_id : extruders) {
-	        const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
-	        for (unsigned int extruder_id : extruders) {
-	            int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
-	            if (curr_bed_temp == 0 && bed_type_keys_map != nullptr) {
-	                std::string bed_type_name;
-	                for (auto item : *bed_type_keys_map) {
-	                    if (item.second == m_config.curr_bed_type) {
-	                        bed_type_name = item.first;
-	                        break;
-	                    }
+	        int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
+	        if (curr_bed_temp == 0 && bed_type_keys_map != nullptr) {
+	            std::string bed_type_name;
+	            for (auto item : *bed_type_keys_map) {
+	                if (item.second == m_config.curr_bed_type) {
+	                    bed_type_name = item.first;
+	                    break;
 	                }
+	            }
 
-	                StringObjectException except;
-	                except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
-	                except.string += "\n";
-	                except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
-	                except.params.push_back(std::to_string(this->get_plate_index() + 1));
-	                except.params.push_back(L(bed_type_name));
-	                except.params.push_back(std::to_string(extruder_id+1));
-	                except.object = nullptr;
+	            StringObjectException except;
+	            except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
+	            except.string += "\n";
+	            except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
+	            except.params.push_back(std::to_string(this->get_plate_index() + 1));
+	            except.params.push_back(L(bed_type_name));
+	            except.params.push_back(std::to_string(extruder_id+1));
+	            except.object = nullptr;
+	            if (is_BBL_printer())
 	                return except;
-	           }
-            }
-        }
+	            add_warning(std::move(except));
+	        }
+	    }
     }
 
     // check if print speed/accel/jerk is higher than the maximum speed of the printer
@@ -5022,6 +5213,24 @@ void  PrintObject::copy_layers_overhang_from_shared_object()
 }
 
 
+// Orca #17885: the first layer's bbox over all instances. Instances share the same slices, but have different
+// positions on the plate (before, only instances()[0] was counted). Shared by get_first_layer_bbox() and the Low RAM
+// copy remember_first_layer_for_release(), so the two cannot drift apart.
+BoundingBox PrintObject::first_layer_instances_bbox(const Layer &layer) const
+{
+    BoundingBox bbox;
+    BoundingBox layer_bbox;
+    for (const BoundingBox &bb : layer.lslices_bboxes)
+        layer_bbox.merge(bb);
+    if (layer_bbox.defined)
+        for (const PrintInstance &instance : instances()) {
+            BoundingBox bb = layer_bbox;
+            bb.translate(instance.shift_without_plate_offset());
+            bbox.merge(bb);
+        }
+    return bbox;
+}
+
 // BBS
 BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)
 {
@@ -5036,13 +5245,7 @@ BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std
     } else if (layer_count() > 0) {
         auto layer = get_layer(0);
         layer_height = layer->height;
-        // only work for object with single instance
-        auto shift = instances()[0].shift_without_plate_offset();
-        for (auto bb : layer->lslices_bboxes)
-        {
-            bb.translate(shift.x(), shift.y());
-            bbox.merge(bb);
-        }
+        bbox = first_layer_instances_bbox(*layer);
         for (auto slice : layer->lslices) {
             a += area(slice);
         }
@@ -7215,6 +7418,32 @@ ToolOrdering Print::by_object_tool_ordering(const PrintObject &object, unsigned 
     return ToolOrdering(object, first_extruder);
 }
 
+// Shared tool pass (mixed_layering_shared_pass on): the groups planned and whether the G-code prints them, for gate logs.
+static void log_shared_pass(const MixedLayeringSharedPlan &plan)
+{
+    if (! plan.requested)
+        return;
+    BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights, shared tool pass (%1%%2%): %3% printed layers -> %4% "
+                                                "groups, %5% of more than one layer (%6% layers, widest %7% mm); tool changes %8% -> %9% "
+                                                "by the model, %10% -> %11% built%12%") %
+                                      (plan.applied ? "printed" : "not printed") % (plan.without_tower ? ", no prime tower" : "") %
+                                      plan.layers % plan.groups % plan.shared_groups % plan.shared_layers % plan.widest %
+                                      plan.model.without % plan.model.with % plan.without % plan.with %
+                                      (plan.refused.empty() ? std::string() : "; refused: " + plan.refused);
+}
+
+// Shared tool pass S3: the slicing note's sentence for a plate whose layers print grouped.
+static std::string shared_pass_note(const MixedLayeringSharedPlan &plan)
+{
+    // TRN %1%: object layers printed together with another object's layer; %2%: all object layers of the plate. %3% and
+    // %4%: numbers of tool changes.
+    return (boost::format(L("The objects have different layer heights. Where their layers are less than the finest layer height apart, "
+                            "they print in one pass per filament and share their tool changes: %1% of %2% layers share, and "
+                            "the plate makes %3% tool changes instead of %4%.")) %
+            plan.shared_layers % plan.layers % plan.with % plan.without)
+        .str();
+}
+
 void Print::process(long long *time_cost_with_cache, bool use_cache)
 {
     long long start_time = 0, end_time = 0;
@@ -7360,6 +7589,53 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": total object counts %1% in current print, need to slice %2%")%m_objects.size()%need_slicing_objects.size();
     BOOST_LOG_TRIVIAL(info) << "Starting the slicing process." << log_memory_info();
+
+    // OrcaSlicer #17335: runs a step on the objects `needs` selects and `skip` on the others. A step of an object reads
+    // that object and the print's configuration only, which the support step has always relied on, so the objects run
+    // the step together: one after another, each object's serial parts and slowest layers kept most of the cores idle.
+    // Each object's step runs isolated in the TBB arena; the first failing object's error is rethrown, as before.
+    // Nothing enforces that rule. In particular, the PrintObjects made from one ModelObject, one per distinct instance
+    // transformation, share its ModelVolumes, whose lazily filled caches are not all guarded: a step must not fill them
+    // (ModelVolume::is_splittable() and get_extruders() are the exceptions, under a lock; ModelObject::min_z() and max_z()
+    // are filled below, before the steps).
+    // EdgeSlicer keeps the objects in m_objects order, one after another, as before:
+    // - with a slicing pipeline plugin active: its hooks run between the objects;
+    // - in Low RAM mode: objects slicing at the same time would hold their working data at the same time;
+    // - on a plate printed through several nozzle diameters: the plate's bed slab plan (AdaptiveLayerMerge) and the
+    //   support merge plan read other objects' first layers and plate-wide state while the objects slice.
+    const bool objects_in_order = m_pipeline_plugin_active || low_memory_mode() || this->uses_multiple_nozzle_diameters();
+    BOOST_LOG_TRIVIAL(info) << "Slicing steps run " << (objects_in_order ? "object by object" : "on the objects together");
+    auto for_each_object_step = [this, objects_in_order](auto &&needs, auto &&process, auto &&skip) {
+        if (objects_in_order) {
+            for (PrintObject *obj : m_objects)
+                if (needs(obj))
+                    process(obj);
+                else
+                    skip(obj);
+            return;
+        }
+        std::vector<PrintObject*> objects;
+        for (PrintObject *obj : m_objects)
+            if (needs(obj))
+                objects.push_back(obj);
+        if (objects.size() == 1)
+            process(objects.front());
+        else if (objects.size() > 1)
+            parallel_for_first_error(objects.size(), 1, [&process, &objects](size_t i) { process(objects[i]); });
+        // EdgeSlicer: the objects that take another object's layers are marked after the others ran the step, not
+        // before (as upstream does): the infill step warns from the first layer of the object they share.
+        for (PrintObject *obj : m_objects)
+            if (! needs(obj))
+                skip(obj);
+    };
+    if (! objects_in_order)
+        // Filled lazily and unguarded; the objects of one ModelObject would fill them at once (Auto-Drop's floating gap).
+        for (PrintObject *obj : m_objects)
+            if (! obj->model_object()->instances.empty()) {
+                obj->model_object()->min_z();
+                obj->model_object()->max_z();
+            }
+
     if (!use_cache) {
         // Fire the SlicingPipeline hook for `obj` iff it just (re)computed `pstep` this pass.
         auto hook_after = [this](PrintObject* obj, bool was_done, PrintObjectStep pstep, SlicingPipelineStepPlugin sstep) {
@@ -7393,8 +7669,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                         obj->invalidate_step_from_worker(step);
         }
 
-        for (PrintObject *obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+        auto needs_slicing = [&need_slicing_objects](PrintObject *obj) { return need_slicing_objects.count(obj) != 0; };
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 if (m_pipeline_plugin_active) {
                     // Slice on its own first so the Slice boundary is hookable before the perimeters.
                     // Same object order as without a plugin: this object's slices, then its perimeters.
@@ -7410,27 +7686,21 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 const bool was_done = obj->is_step_done(posPerimeters);
                 obj->make_perimeters();   // slices first unless posSlice is already done
                 hook_after(obj, was_done, posPerimeters, SlicingPipelineStepPlugin::posPerimeters);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posSlice))
                     obj->set_done(posSlice);
                 if (obj->set_started(posPerimeters))
                     obj->set_done(posPerimeters);
-            }
-        }
-        for (PrintObject *obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+            });
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 const bool was_done = obj->is_step_done(posEstimateCurledExtrusions);
                 obj->estimate_curled_extrusions();
                 hook_after(obj, was_done, posEstimateCurledExtrusions, SlicingPipelineStepPlugin::posEstimateCurledExtrusions);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posEstimateCurledExtrusions))
                     obj->set_done(posEstimateCurledExtrusions);
-            }
-        }
-        for (PrintObject *obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+            });
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 if (m_pipeline_plugin_active) {
                     // infill() prepares first; run that step on its own so its boundary is hookable.
                     const bool prepare_was_done = obj->is_step_done(posPrepareInfill);
@@ -7440,32 +7710,29 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 const bool was_done = obj->is_step_done(posInfill);
                 obj->infill();
                 hook_after(obj, was_done, posInfill, SlicingPipelineStepPlugin::posInfill);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posPrepareInfill))
                     obj->set_done(posPrepareInfill);
                 if (obj->set_started(posInfill)) {
-                    // A sharing object follows its source in m_objects, so the source's
-                    // first layer is filled by now; warn on this copy too, by its own name.
+                    // A sharing object follows its source in m_objects, and for_each_object_step() marks it after
+                    // the objects that ran the step, so the source's first layer is filled by now; warn on this
+                    // copy too, by its own name.
                     if (const PrintObject *src = obj->get_shared_object())
                         obj->warn_if_first_layer_prints_nothing(*src);
                     obj->set_done(posInfill);
                 }
-            }
-        }
-        for (PrintObject *obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+            });
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 const bool was_done = obj->is_step_done(posIroning);
                 obj->ironing();
                 hook_after(obj, was_done, posIroning, SlicingPipelineStepPlugin::posIroning);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posIroning))
                     obj->set_done(posIroning);
-            }
-        }
+            });
 
-        // ZAA (Z contouring): after infill and ironing, before path simplification.
+        // ZAA (Z contouring): after infill and ironing, before path simplification. OrcaSlicer #17335 keeps Z contouring
+        // object by object, and so does EdgeSlicer (curved tops share this step).
         // EdgeSlicer, curved tops (P2): an object with curved tops on runs this step after its supports
         // (below), so the curved block is checked against the final support layers.
         for (PrintObject *obj : m_objects) {
@@ -7519,17 +7786,14 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 hook_after(obj, was_done, posContouring, SlicingPipelineStepPlugin::posContouring);
             }
 
-        for (PrintObject* obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 const bool was_done = obj->is_step_done(posDetectOverhangsForLift);
                 obj->detect_overhangs_for_lift();
                 hook_after(obj, was_done, posDetectOverhangsForLift, SlicingPipelineStepPlugin::posDetectOverhangsForLift);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posDetectOverhangsForLift))
                     obj->set_done(posDetectOverhangsForLift);
-            }
-        }
+            });
     }
     else {
         for (PrintObject *obj : m_objects) {
@@ -7640,11 +7904,19 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         if (this->has_wipe_tower()) {
             this->_make_wipe_tower(m_wipe_tower_data, nullptr, this->plate_wipe_tower_position());
             this->warn_if_tower_flush_large();
+            this->warn_mixed_layering();
         } else if (this->config().print_sequence != PrintSequence::ByObject) {
         	// Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and filament switches.
-        	m_tool_ordering = ToolOrdering(*this, -1, false);
+            // Shared tool pass S3 (owner D5): the export prints this ordering, grouped when that saves tool changes.
+        	m_tool_ordering = ToolOrdering(*this, -1, false, true);
             if (m_tool_ordering.empty() || m_tool_ordering.last_extruder() == unsigned(-1))
                 throw Slic3r::SlicingError("The print is empty. The model is not printable with current print settings.");
+            if (const MixedLayeringSharedPlan &plan = m_tool_ordering.shared_pass(); plan.watches_positions) {
+                log_shared_pass(plan);
+                if (plan.applied)
+                    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, shared_pass_note(plan),
+                                                  PrintStateBase::SlicingMixedLayeringToolChanges);
+            }
         }
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
@@ -7954,6 +8226,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 
         this->finalize_first_layer_convex_hull();
         this->check_brim_fin_neighbours();
+        // Mixed layer heights (PR 3): the tower made against the objects where they stand now. Here and not in psWipeTower:
+        // moving the tower or an object re-runs this step only.
+        if (this->has_wipe_tower() && m_wipe_tower_data.tool_ordering.mixed_layering())
+            this->warn_mixed_layering_tower_placement(this->estimate_plate_wipe_tower_footprint());
         this->set_done(psSkirtBrim);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psSkirtBrim, nullptr);
 
@@ -7963,23 +8239,21 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
     }
     //BBS
-    for (PrintObject *obj : m_objects) {
-        if (((!use_cache)&&(need_slicing_objects.count(obj) != 0))
-            || (use_cache &&(re_slicing_objects.count(obj) != 0))){
+    for_each_object_step([&](PrintObject *obj) {
+            return (!use_cache && need_slicing_objects.count(obj) != 0) || (use_cache && re_slicing_objects.count(obj) != 0);
+        }, [&](PrintObject *obj) {
             const bool was_done = obj->is_step_done(posSimplifyPath);
             obj->simplify_extrusion_path();
             if (m_pipeline_plugin_active && !was_done && obj->is_step_done(posSimplifyPath))
                 run_pipeline_hook(SlicingPipelineStepPlugin::posSimplifyPath, obj);
-        }
-        else {
+        }, [](PrintObject *obj) {
             if (obj->set_started(posSimplifyPath))
                 obj->set_done(posSimplifyPath);
             if (obj->set_started(posSimplifyInfill))
                 obj->set_done(posSimplifyInfill);
             if (obj->set_started(posSimplifySupportPath))
                 obj->set_done(posSimplifySupportPath);
-        }
-    }
+        });
 
     // BBS
     bool has_adaptive_layer_height = false;
@@ -9167,16 +9441,9 @@ const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const
     if (is_step_done(psWipeTower) || filaments_cnt == 0)
         return m_wipe_tower_data;
 
-    double max_height   = 0.;
-    double layer_height = std::numeric_limits<double>::max();
-    for (const PrintObject *object : m_objects) {
-        max_height   = std::max(max_height, unscale_(double(object->size().z())));
-        layer_height = std::min(layer_height, object->config().layer_height.value);
-    }
-    if (max_height < EPSILON)
+    const WipeTowerFootprint footprint = this->estimate_plate_wipe_tower_footprint();
+    if (footprint.height < EPSILON)
         return m_wipe_tower_data;
-
-    const WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), this->extruders(true), layer_height, max_height);
     WipeTowerData &data = const_cast<Print *>(this)->m_wipe_tower_data;
     data.depth      = float(footprint.depth);
     data.width      = float(footprint.width);
@@ -9184,17 +9451,158 @@ const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const
     return m_wipe_tower_data;
 }
 
+// The print_z of the layers generate_object_layers() makes from a layer height profile (it returns each layer's bottom and
+// top; the layers start above the raft).
+static std::vector<double> layer_zs_from_profile(const SlicingParameters &slicing_params, const std::vector<coordf_t> &profile, bool precise_z_height)
+{
+    std::vector<double> zs;
+    if (profile.empty())
+        return zs;
+    const std::vector<coordf_t> series = generate_object_layers(slicing_params, profile, precise_z_height);
+    zs.reserve(series.size() / 2);
+    for (size_t i = 1; i < series.size(); i += 2)
+        zs.emplace_back(slicing_params.object_print_z_min + series[i]);
+    return zs;
+}
+
+Vec3d planned_shrinkage_compensation(const DynamicPrintConfig &full_config, const std::vector<unsigned int> &filaments)
+{
+    const auto *xy = full_config.option<ConfigOptionPercents>("filament_shrink");
+    const auto *z  = full_config.option<ConfigOptionPercents>("filament_shrinkage_compensation_z");
+    if (xy == nullptr || z == nullptr || xy->values.empty() || z->values.empty())
+        return Vec3d::Ones();
+    std::vector<unsigned int> ids = filaments;
+    if (ids.empty())
+        for (unsigned int i = 0; i < unsigned(xy->values.size()); ++i)
+            ids.push_back(i);
+    // Print::update_shrinkage_compensation(): the compensation of the filaments printed when they all agree.
+    const unsigned int first = ids.front();
+    for (unsigned int id : ids)
+        if (xy->get_at(id) != xy->get_at(first) || z->get_at(id) != z->get_at(first))
+            return Vec3d::Ones();
+    const double xy_compensation = 100.0 / xy->get_at(first);
+    const double z_compensation  = 100.0 / z->get_at(first);
+    return { xy_compensation, xy_compensation, z_compensation };
+}
+
+PlannedObjectLayering planned_object_layering(const DynamicPrintConfig &full_config, const ModelObject &object,
+                                              const std::vector<unsigned int> &filaments, bool with_profile)
+{
+    PlannedObjectLayering out;
+    const bool custom = object.has_custom_layering();
+    if ((!custom && !with_profile) || object.instances.empty())
+        return out;
+    // PrintObject::update_slicing_parameters(): the object's top as ModelObject::max_z() gives it (the first instance; a
+    // sunk object's part above the bed), and the plate's shrinkage compensation.
+    const double object_max_z = object.max_z();
+    if (object_max_z < EPSILON)
+        return out;
+    const SlicingParameters slicing_params = PrintObject::slicing_parameters(full_config, object, float(object_max_z),
+                                                                             planned_shrinkage_compensation(full_config, filaments));
+    std::vector<coordf_t>   profile;
+    PrintObject::update_layer_height_profile(object, slicing_params, profile);
+    if (custom) {
+        bool precise_z_height = false;
+        if (const ConfigOption *opt = object.config.option("precise_z_height"); opt != nullptr)
+            precise_z_height = opt->getBool();
+        else if (full_config.has("precise_z_height"))
+            precise_z_height = full_config.opt_bool("precise_z_height");
+        out.layer_zs = layer_zs_from_profile(slicing_params, profile, precise_z_height);
+    }
+    if (with_profile)
+        out.profile = std::move(profile);
+    return out;
+}
+
+std::vector<MixedLayeringObject> Print::mixed_layering_objects() const
+{
+    // The plater's estimate (PartPlate::estimate_wipe_tower_footprint()) takes the same inputs: each object's layer_height,
+    // its height and its filaments from the model, read by append_object_plate_filament_ids() off the full config.
+    // PR 3: an object with a variable layer height profile or height range modifiers also gives the layers it will print,
+    // from the profile its slicing uses (the same calls as PrintObject::slice()).
+    // Every object's profile once one has custom layering: mixed_layering_heights_differ() then makes the test
+    // wipe_tower_mixed_layering() makes (objects_layering_differs()).
+    const bool any_custom = std::any_of(m_objects.begin(), m_objects.end(),
+                                        [](const PrintObject *object) { return object->model_object()->has_custom_layering(); });
+    std::vector<MixedLayeringObject> objects;
+    for (const PrintObject *object : m_objects) {
+        objects.push_back({object->config().layer_height.value, unscale_(double(object->size().z())), {}, {}, {}});
+        if (any_custom) {
+            std::vector<coordf_t> profile;
+            PrintObject::update_layer_height_profile(*object->model_object(), object->slicing_parameters(), profile, object);
+            if (object->model_object()->has_custom_layering())
+                objects.back().layer_zs = layer_zs_from_profile(object->slicing_parameters(), profile, object->config().precise_z_height.value);
+            objects.back().profile = std::move(profile);
+        }
+    }
+    if (! mixed_layering_heights_differ(objects))
+        return objects;
+    for (size_t i = 0; i < m_objects.size(); ++i) {
+        std::vector<int> ids;
+        append_object_plate_filament_ids(*m_objects[i]->model_object(), m_full_print_config, ids);
+        for (int id : ids)
+            if (id > 0)
+                objects[i].filaments.push_back(unsigned(id - 1));
+        sort_remove_duplicates(objects[i].filaments);
+    }
+    return objects;
+}
+
+WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) const
+{
+    double max_height   = 0.;
+    double layer_height = std::numeric_limits<double>::max();
+    for (const PrintObject *object : m_objects) {
+        max_height   = std::max(max_height, unscale_(double(object->size().z())));
+        layer_height = std::min(layer_height, object->config().layer_height.value);
+    }
+    if (max_height < EPSILON)
+        return {};
+    // Mixed layer heights with a prime tower (PR 2): the tower layers hold the tool changes of several object layers;
+    // 1 on a plate whose objects share one layer height, which keeps the estimate as it was.
+    const std::vector<MixedLayeringObject> objects_unshared = this->mixed_layering_objects();
+    const double                           purge_factor     = mixed_layering_purge_factor(m_config, objects_unshared);
+    const std::vector<unsigned int>        filaments    = this->extruders(true);
+    WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height,
+                                                                 true, purge_factor);
+    // Shared tool pass S3: the tower layers of the groups, when the slice is sure to make them all. The objects are tested
+    // against the box above (PR 3's), the box ToolOrdering::plan_shared_pass() tests them against too.
+    if (shared_pass && purge_factor > 1. && footprint.depth > EPSILON && m_config.mixed_layering_shared_pass.value) {
+        const Vec3d   origin = this->get_plate_origin();
+        const Polygon tower  = placed_wipe_tower_footprint(m_config, footprint,
+                                                           this->plate_wipe_tower_position() + Vec2d(origin.x(), origin.y()));
+        // Each instance's footprint on the plate (the frame of get_plate_origin() + wipe_tower_x / y; the model's convex
+        // hull), and whether the object prints supports, a raft or support add-ons. Only here: plates of one layer height
+        // never get this far.
+        std::vector<MixedLayeringObject> objects = objects_unshared;
+        for (size_t i = 0; i < m_objects.size() && i < objects.size(); ++i) {
+            const ModelObject *model_object = m_objects[i]->model_object();
+            for (const PrintInstance &instance : m_objects[i]->instances())
+                if (Polygon hull = model_object->convex_hull_2d(instance.model_instance->get_matrix()); ! hull.empty())
+                    objects[i].hulls.emplace_back(std::move(hull));
+            objects[i].supports = m_objects[i]->uses_support_filament() || model_object->is_fdm_support_painted();
+        }
+        if (mixed_layering_shared_estimate(m_config, objects, this->is_BBL_printer(),
+                                           ! this->model().get_curr_plate_custom_gcodes().gcodes.empty(), tower))
+            footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height, true,
+                                                      mixed_layering_purge_factor(m_config, objects, true));
+    }
+    return footprint;
+}
+
 bool Print::enable_timelapse_print() const
 {
     return m_config.timelapse_type.value == TimelapseType::tlSmooth;
 }
 
-// print_z of the tower's own last active layer, which is usually below the object's top layer.
+// The Z of the tower layer the tower's own last active layer prints on, which is usually below the object's top layer.
+// A layer that joined the tower layer below (a Precise Z sliver, or mixed layer heights) is above it by less than the
+// minimum layer height or the finest object layer height; any other layer prints on its own print_z.
 static coordf_t last_active_wipe_tower_layer_z(ToolOrdering &tool_ordering)
 {
     for (auto it = tool_ordering.layer_tools().rbegin(); it != tool_ordering.layer_tools().rend(); ++it)
         if (it->has_wipe_tower && it->wipe_tower_partitions > 0)
-            return it->print_z;
+            return it->wipe_tower_print_z > EPSILON ? it->wipe_tower_print_z : it->print_z;
     return tool_ordering.back().print_z;
 }
 
@@ -9241,7 +9649,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     // layers merged in.
     auto tower_layers_to_print = [&]() -> std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> {
         if (plate_tower)
-            return GCode::collect_layers_to_print(*this);
+            return GCode::collect_layers_to_print(*this, &data.tool_ordering);
         std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> layers;
         for (const GCode::LayerToPrint &layer : GCode::collect_layers_to_print(*tower_object, true, &data))
             layers.emplace_back(layer.print_z(), std::vector<GCode::LayerToPrint>{ layer });
@@ -9307,7 +9715,9 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     unsigned int loaded_extruder = (unsigned int) -1;
     if (plate_tower) {
         // Let the ToolOrdering class know there will be initial priming extrusions at the start of the print.
-        data.tool_ordering = ToolOrdering(*this, (unsigned int) -1, bUseWipeTower2);
+        // Shared tool pass (S2): with mixed_layering_shared_pass on, the layers are grouped when that saves tool changes;
+        // the tower plans and the G-code export prints the grouped layers.
+        data.tool_ordering = ToolOrdering(*this, (unsigned int) -1, bUseWipeTower2, true);
     } else {
         // A copy's tower plans from the ordering the copy prints with: its block's chained ordering in the by-object
         // plan (the one the export prints it with), or the copy's own ordering when the plate has no plan.
@@ -9352,6 +9762,14 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     if (plate_tower && ! this->wipe_tower_certain_before_slicing())
         if (StringObjectException error = this->validate_wipe_tower_layering(); ! error.string.empty())
             throw Slic3r::SlicingError(error.string, error.object ? error.object->id().id : 0);
+    // Mixed layer heights v1 (D9): a Local-Z sublayer plan is a slicing result the pre-slice exclusion cannot see.
+    if (plate_tower && data.tool_ordering.mixed_layering())
+        for (const PrintObject *object : m_objects)
+            if (! object->local_z_sublayer_plan().empty())
+                throw Slic3r::SlicingError(L("The prime tower cannot yet print objects with different layer heights when the "
+                                             "plate uses a mixed filament (Local-Z or mixed color sublayers). Give all "
+                                             "objects the same layer height."),
+                                           object->id().id);
 
     // Check whether there are any layers in m_tool_ordering, which are marked with has_wipe_tower,
     // they print neither object, nor support. These layers are above the raft and below the object, and they
@@ -9770,6 +10188,15 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // final_purge never reaches G-code. Left on the pre-#15917 object-top path to keep
         // BBL G-code byte-identical to main. WipeTower2 (non-BBL) is the live path below.
         coordf_t layer_height = tower_object->config().layer_height.value;
+        // Mixed layer heights: the first object's layer height says nothing about the tower's last layer, which follows
+        // the finest object's grid, and the last print layer may have joined the tower layer below it.
+        const bool mixed_layering   = plate_tower && data.tool_ordering.mixed_layering();
+        const LayerTools &last_layer = data.tool_ordering.back();
+        const coordf_t last_tower_z  = mixed_layering && last_layer.has_wipe_tower && last_layer.wipe_tower_print_z > EPSILON ?
+                                           last_layer.wipe_tower_print_z : last_layer.print_z;
+        if (mixed_layering)
+            if (const coordf_t height = last_active_wipe_tower_layer_height(data.tool_ordering); height > EPSILON)
+                layer_height = height;
         if (! plate_tower) {
             // A copy's tower ends with its block (per-object prime towers): no final purge, which would also count in
             // its used filament.
@@ -9779,8 +10206,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
             if (wipe_tower.layer_finished()) {
                 // The wipe tower is printed to the top of the print and it has no space left for the final extruder purge.
                 // Lift Z to the next layer.
-                wipe_tower.set_layer(float(data.tool_ordering.back().print_z + layer_height), float(layer_height), 0, false,
-                                     true);
+                wipe_tower.set_layer(float(last_tower_z + layer_height), float(layer_height), 0, false, true);
             } else {
                 // There is yet enough space at this layer of the wipe tower for the final purge.
             }
@@ -10017,8 +10443,13 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
             // resets m_num_layer_changes (is_first_layer stays true), so the no-drop copy
             // uses set_suppress_ramming instead.
             coordf_t     layer_height = last_active_wipe_tower_layer_height(data.tool_ordering);
+            // Mixed layer heights: the fallback is the finest object's height, which the tower follows, not the first object's.
+            const bool mixed_layering = data.tool_ordering.mixed_layering();
             if (layer_height <= EPSILON)
-                layer_height = tower_object->config().layer_height.value;
+                layer_height = mixed_layering ? this->wipe_tower_mixed_layering_height() : tower_object->config().layer_height.value;
+            // The Z of the tower layer the last active layer prints on, on every plate (review (h)): a Precise Z sliver
+            // that joined the tower layer below is above it by less than the minimum layer height, and the purge layer
+            // goes on the real tower top. The same Z as before wherever the last active layer starts its own tower layer.
             const coordf_t last_z = last_active_wipe_tower_layer_z(data.tool_ordering);
             data.final_purge_last_z        = last_z;
             data.final_purge_layer_height  = layer_height;
@@ -10069,7 +10500,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
             BOOST_LOG_TRIVIAL(error) << boost::format("wipe tower footprint [%1%,%2%]-[%3%,%4%] leaves printable [%5%,%6%]-[%7%,%8%]") %
                 unscaled(fp.min.x()) % unscaled(fp.min.y()) % unscaled(fp.max.x()) % unscaled(fp.max.y()) %
                 unscaled(pr.min.x()) % unscaled(pr.min.y()) % unscaled(pr.max.x()) % unscaled(pr.max.y());
-            throw Slic3r::SlicingError(L("Prime Tower") + L(" is partially outside the printable area, and it cannot be printed.\n"));
+            throw Slic3r::SlicingError(L("Prime Tower") + L(" is partially outside the printable area, and it cannot be printed.\n") +
+                                       mixed_layering_tower_depth_hint(*this));
         }
         // Keep the existing msgid (do not add "an").
         if (!intersection(get_bed_excluded_area(m_config), Polygons{footprint}).empty())
@@ -10187,6 +10619,205 @@ void Print::warn_if_tower_flush_large()
                               int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
                                  .str();
     this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingTowerFlushLarge);
+}
+
+size_t Print::mixed_layering_extra_tool_changes() const
+{
+    // The tool changes made on layers that join the tower layer below: with one layer height they would have fallen on a
+    // tower layer of their own, shared with the other objects' changes (design 3.2: 66 of 229 on the X1C 0.12 + 0.20
+    // plate, whose all-0.12 version makes 163).
+    const ToolOrdering &ordering = m_wipe_tower_data.tool_ordering;
+    if (! ordering.mixed_layering())
+        return 0;
+    size_t       changes = 0;
+    unsigned int current = (unsigned int) -1;
+    for (const LayerTools &lt : ordering)
+        for (const unsigned int extruder : lt.extruders) {
+            if (current != (unsigned int) -1 && extruder != current && lt.joins_wipe_tower_layer_below())
+                ++changes;
+            current = extruder;
+        }
+    return changes;
+}
+
+std::string Print::mixed_layering_height_hint() const
+{
+    // Objects with a variable layer height profile or height range modifiers have no one height to change: no hint.
+    std::vector<double> heights;
+    for (const PrintObject *object : m_objects) {
+        if (object->model_object()->has_custom_layering())
+            return {};
+        heights.push_back(object->slicing_parameters().layer_height);
+    }
+    const auto [min_height, max_height]                  = nozzle_layer_height_limits(m_config);
+    const std::vector<std::pair<double, double>> changes = mixed_layering_whole_multiples(heights, min_height, max_height);
+    if (changes.empty())
+        return {};
+    // 0.2 reads 0.20, 0.125 keeps its third decimal.
+    auto mm = [](double height) {
+        std::string s = float_to_string_decimal_point(height, 3);
+        while (s.size() > 4 && s.back() == '0' && s[s.size() - 3] != '.')
+            s.pop_back();
+        return s;
+    };
+    double finest = heights.front();
+    for (double height : heights)
+        if (height > EPSILON)
+            finest = std::min(finest, height);
+    std::string list;
+    for (const auto &[height, suggestion] : changes) {
+        if (! list.empty())
+            list += ", ";
+        // TRN A suggested object layer height: %1% the suggested one, %2% the one the objects use now (both in mm).
+        list += (boost::format(L("%1% mm instead of %2% mm")) % mm(suggestion) % mm(height)).str();
+    }
+    // TRN %1%: the finest object layer height in mm. %2%: a list of "0.24 mm instead of 0.20 mm".
+    return (boost::format(L("Layer heights that are whole multiples of %1% mm would share every tool change: %2%.")) % mm(finest) % list).str();
+}
+
+// Mixed layer heights (PR 3 review (c)): the plater placed the tower by the pre-slice estimate, and on a plate with a
+// variable layer height profile the conflict checker is off, so nothing else compares the tower made with the objects.
+// The generated tower (brim included, at its position) against every object instance's outline: a NON_CRITICAL warning
+// (SlicingMixedLayeringTowerPlacement) when it overlaps one, or else when it came out larger than the box shown before
+// slicing. Warnings only: the G-code is the same. Run in psSkirtBrim, which moving the tower or an object re-runs.
+void Print::warn_mixed_layering_tower_placement(const WipeTowerFootprint &estimate)
+{
+    const WipeTowerData &data = m_wipe_tower_data;
+    if (data.width <= 0.f || data.depth <= 0.f)
+        return;
+    WipeTowerFootprint made;
+    made.width       = double(data.width);
+    made.depth       = double(data.depth);
+    made.height      = double(data.height);
+    made.brim_width  = double(data.brim_width);
+    const Vec3d origin = this->get_plate_origin();
+    const Polygon tower = placed_wipe_tower_footprint(m_config, made, Vec2d(m_config.wipe_tower_x.get_at(m_plate_index) + origin.x(),
+                                                                            m_config.wipe_tower_y.get_at(m_plate_index) + origin.y()));
+    if (tower.empty())
+        return;
+    std::string overlapping;
+    for (const PrintObject *object : m_objects) {
+        for (const PrintInstance &instance : object->instances()) {
+            const Polygon hull = object->model_object()->convex_hull_2d(instance.model_instance->get_matrix());
+            if (!hull.empty() && !intersection(Polygons{ tower }, Polygons{ hull }).empty()) {
+                overlapping = object->model_object()->name;
+                break;
+            }
+        }
+        if (!overlapping.empty())
+            break;
+    }
+    // Larger than the box by more than this in width or depth (the estimate rounds to whole loops).
+    const double tolerance = 0.5;
+    const bool   larger    = made.width > estimate.width + tolerance || made.depth > estimate.depth + tolerance;
+    std::string  text;
+    if (!overlapping.empty())
+        // TRN %1%: an object's name.
+        text = (boost::format(L("The prime tower as sliced overlaps \"%1%\". Move the prime tower or the object "
+                                "before printing.")) %
+                overlapping)
+                   .str();
+    else if (larger)
+        // TRN %1% x %2%: the tower's size; %3% x %4%: the size shown before slicing (mm).
+        text = (boost::format(L("The prime tower came out larger than shown before slicing (%1% x %2% mm instead of %3% x %4% mm). "
+                                "Check that it stays clear of the objects.")) %
+                int(std::ceil(made.width)) % int(std::ceil(made.depth)) % int(std::ceil(estimate.width)) % int(std::ceil(estimate.depth)))
+                   .str();
+    if (!text.empty())
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingMixedLayeringTowerPlacement);
+}
+
+void Print::warn_mixed_layering()
+{
+    const WipeTowerData &data = m_wipe_tower_data;
+    if (! data.tool_ordering.mixed_layering())
+        return;
+    // The pre-slice box against the tower made (the estimate's accuracy, for gate logs); S3: with and without the shared
+    // tool pass.
+    const WipeTowerFootprint estimate  = this->estimate_plate_wipe_tower_footprint();
+    const WipeTowerFootprint unshared  = this->estimate_plate_wipe_tower_footprint(false);
+    BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights: prime tower estimated %1% x %2% mm (brim %3%; %9% x %10% without "
+                                                "the shared tool pass), generated %4% x %5% mm (brim %6%), at %7%, %8%") %
+                                      estimate.width % estimate.depth % estimate.brim_width % data.width % data.depth % data.brim_width %
+                                      m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index) %
+                                      unshared.width % unshared.depth;
+    const MixedLayeringSharedPlan &plan = data.tool_ordering.shared_pass();
+    log_shared_pass(plan);
+    const size_t extra = this->mixed_layering_extra_tool_changes();
+    std::string  text;
+    if (plan.applied) {
+        // S3: the plate shares its tool changes; any left over still join the tower layer below.
+        text = shared_pass_note(plan);
+        if (extra > 0) {
+            // S3 review (f2): the changes the groups could not take, one or more.
+            if (extra == 1)
+                text += " " + std::string(L("1 tool change could not be shared."));
+            else
+                // TRN %1%: a number of tool changes, more than one.
+                text += " " + (boost::format(L("%1% tool changes could not be shared.")) % extra).str();
+            if (plan.close_pairs > 0 || plan.near_tower > 0)
+                text += " " + std::string(L("Some objects stand too close to each other or to the prime tower to share them."));
+        }
+    } else if (extra > 0) {
+        size_t       all     = 0;
+        unsigned int current = (unsigned int) -1;
+        for (const LayerTools &lt : data.tool_ordering)
+            for (const unsigned int extruder : lt.extruders) {
+                if (current != (unsigned int) -1 && extruder != current)
+                    ++all;
+                current = extruder;
+            }
+        // TRN %1% and %2%: numbers of tool changes.
+        text = (boost::format(L("The objects have different layer heights, so they cannot share their tool changes. "
+                                "This plate needs %1% extra tool changes (%2% in all), which add purging and make the "
+                                "prime tower larger.")) %
+                extra % all)
+                   .str();
+        // S3: the shared tool pass is on but the objects stand too close to share.
+        if (plan.requested && plan.members.empty() && (plan.close_pairs > 0 || plan.near_tower > 0)) {
+            const std::vector<double> &nozzles = m_config.nozzle_diameter.values;
+            const double clearance = mixed_layering_shared_clearance(nozzles.empty() ? 0. : *std::max_element(nozzles.begin(), nozzles.end()));
+            // TRN %1%: a distance in mm.
+            text += " " + (boost::format(L("Objects at least %1% mm apart from each other and from the prime tower would share them.")) %
+                           float_to_string_decimal_point(clearance))
+                              .str();
+        }
+    }
+    // Ladder L2 (D10): the whole-multiple heights that would share every change. Only while changes are left over.
+    if (extra > 0)
+        if (const std::string hint = this->mixed_layering_height_hint(); ! hint.empty())
+            text += " " + hint;
+    if (! text.empty())
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingMixedLayeringToolChanges);
+    if (data.width <= 0.f || data.depth <= 0.f)
+        return;
+    // The tower-only flush warning's measure (warn_if_tower_flush_large()), which already speaks for a tower holding the
+    // flush.
+    const double tower_w  = double(data.width) + 2. * double(data.brim_width);
+    const double tower_d  = double(data.depth) + 2. * double(data.brim_width);
+    const auto  &bed      = m_config.printable_area.values;
+    double       bed_area = 0.;
+    for (size_t i = 0; i < bed.size(); ++i) {
+        const Vec2d &a = bed[i];
+        const Vec2d &b = bed[(i + 1) % bed.size()];
+        bed_area += a.x() * b.y() - b.x() * a.y();
+    }
+    bed_area = std::abs(bed_area) * 0.5;
+    if (data.flush_into_tower || ! tower_flush_tower_too_large(tower_w * tower_d, bed_area))
+        return;
+    // S3 review (f1): a grouped plate shares what it can; the tower is large for the changes left.
+    const std::string large = plan.applied ?
+        (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm). The objects have different layer heights "
+                         "and share the tool changes they can. Give the objects the same layer height, or use fewer colours "
+                         "per layer.")) %
+         int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
+            .str() :
+        (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm) because the objects have different "
+                         "layer heights and do not share their tool changes. Give the objects the same layer "
+                         "height, or use fewer colours per layer.")) %
+         int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
+            .str();
+    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, large, PrintStateBase::SlicingMixedLayeringTowerLarge);
 }
 
 bool Print::set_gcode_filament_prices(bool include)

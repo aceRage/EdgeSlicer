@@ -1,6 +1,7 @@
 #include <edge_test_scratch.hpp>
 #include <catch2/catch.hpp>
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/EmbossShape.hpp"
 #include "libslic3r/NSVGUtils.hpp"
@@ -959,6 +960,40 @@ TEST_CASE("print-host endpoints and network bed files are always flagged", "[Unt
     CHECK(keys == std::vector<std::string>{"print_host", "printhost_apikey", "bed_custom_texture"});
 }
 
+// Edge, MCP phase 5: a project file is opened by a command, so the share forms Windows accepts are all flagged.
+TEST_CASE("a bed file on a share is flagged however its slashes are written", "[Untrusted][Settings]")
+{
+    for (const char *path : {"\\\\host.invalid\\share\\bed.stl", "//host.invalid/share/bed.stl", "\\/host.invalid/share/bed.stl",
+                             "/\\host.invalid\\share\\bed.stl", "  \\/host.invalid/share/bed.stl", "\\\\?\\UNC\\host.invalid\\share\\bed.stl",
+                             "file://host.invalid/share/bed.stl"}) {
+        DynamicPrintConfig cfg;
+        cfg.set_key_value("bed_custom_model", new ConfigOptionString(path));
+        cfg.set_key_value("bed_custom_texture", new ConfigOptionString(path));
+        INFO(path);
+        CHECK(find_untrusted_settings(cfg, "p", TrustedValues{}).size() == 2);
+    }
+    for (const char *path : {"", "C:/Users/me/bed.stl", "C:\\Users\\me\\bed.stl", "bed.stl", "models/bed.stl", "/home/me/bed.stl"}) {
+        DynamicPrintConfig cfg;
+        cfg.set_key_value("bed_custom_model", new ConfigOptionString(path));
+        INFO(path);
+        CHECK(find_untrusted_settings(cfg, "p", TrustedValues{}).empty());
+    }
+}
+
+TEST_CASE("untrusted settings are offered for keeping only to a person, never in agent test mode", "[Untrusted][Settings]")
+{
+    {
+        Slic3r::AgentTestMode::ScopedForTests off(false);
+        CHECK(may_ask_to_keep_untrusted(true));
+        CHECK_FALSE(may_ask_to_keep_untrusted(false));
+    }
+    {
+        Slic3r::AgentTestMode::ScopedForTests on;
+        CHECK_FALSE(may_ask_to_keep_untrusted(true));
+        CHECK_FALSE(may_ask_to_keep_untrusted(false));
+    }
+}
+
 TEST_CASE("neutralize_settings puts back the baseline or the default", "[Untrusted][Settings]")
 {
     DynamicPrintConfig cfg = config_with_post_process({"C:\\evil.exe"});
@@ -1025,10 +1060,13 @@ TEST_CASE("A slicing pipeline plugin or plugin settings from a file are flagged 
 
 namespace {
 
+// temporary_dir() is restored at the end too: a later case in the same process (another file, when the suite runs in
+// shards, e.g. test_spread_paint's 3MF round trip) would otherwise write into the removed folder (as in #1428).
 struct Scratch
 {
-    fs::path root;
-    Scratch()
+    fs::path    root;
+    std::string previous_temporary_dir;
+    Scratch() : previous_temporary_dir(temporary_dir())
     {
         root = fs::temp_directory_path() / ("snorca_untrusted_" + std::to_string(get_current_pid()));
         fs::create_directories(root);
@@ -1036,6 +1074,7 @@ struct Scratch
     }
     ~Scratch()
     {
+        set_temporary_dir(previous_temporary_dir);
         boost::system::error_code ec;
         fs::remove_all(root, ec);
     }

@@ -2,6 +2,7 @@
 #define slic3r_CrealityPrintModel_hpp_
 
 #include <algorithm>
+#include "libslic3r/AsciiCtype.hpp"
 #include <cctype>
 #include <cmath>
 #include <map>
@@ -213,8 +214,8 @@ inline std::vector<std::string> name_words(const std::string &name)
     std::string              word;
     const std::string        stem = name.substr(0, name.find('@'));
     for (char c : stem) {
-        if (std::isalnum(static_cast<unsigned char>(c)))
-            word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)))
+            word += static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
         else if (!word.empty()) {
             words.push_back(word);
             word.clear();
@@ -232,7 +233,7 @@ inline std::string match_filament_preset(const std::vector<FilamentPresetRef> &p
 {
     auto to_lower = [](std::string s) {
         for (char &c : s)
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            c = static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
         return s;
     };
     const std::string vendor_lower = to_lower(vendor);
@@ -309,7 +310,7 @@ inline bool iequals_ascii(const std::string &a, const std::string &b)
     if (a.size() != b.size())
         return false;
     for (size_t i = 0; i < a.size(); ++i)
-        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+        if (Slic3r::ascii_tolower(static_cast<unsigned char>(a[i])) != Slic3r::ascii_tolower(static_cast<unsigned char>(b[i])))
             return false;
     return true;
 }
@@ -677,7 +678,7 @@ inline int auto_match_index(const std::string &type, const std::string &colour, 
         if (a.size() < 7 || b.size() < 7)
             return 1e9;
         auto hex = [](char c) {
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            c = static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
             return c >= 'a' ? 10 + (c - 'a') : c - '0';
         };
         auto ch = [&](const std::string &s, int o) { return hex(s[o]) * 16 + hex(s[o + 1]); };

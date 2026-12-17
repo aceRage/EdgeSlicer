@@ -471,3 +471,64 @@ TEST_CASE("Subtracting a far expansion gives the same polygons as diff with expa
         CHECK(unsupported > 0);
     }
 }
+
+// Organic tree support trims each branch slice with diff_clipped(slice, collision, ApplySafetyOffset::Yes). The bbox
+// clip may leave a collision path crossing itself outside the box with its overall orientation flipped, and the
+// safety offset then treated it as a hole: the collision inside the box was lost and the branch printed through the
+// part (owner's support_collision.3mf, plate 1, layers 196-198, 2026-12-11).
+TEST_CASE("Clipped booleans with a safety offset keep a clipping path that flips when clipped", "[ClipperUtils][TreeSupport]")
+{
+    auto mm_polygon = [](std::initializer_list<std::pair<double, double>> pts) {
+        Polygon out;
+        for (const auto &p : pts)
+            out.points.emplace_back(scaled<coord_t>(p.first), scaled<coord_t>(p.second));
+        return out;
+    };
+    auto mm2 = [](double scaled_area) { return scaled_area * SCALING_FACTOR * SCALING_FACTOR; };
+
+    // A simple CCW path covering a sliver of the 10 x 10 mm square. Clipped to the square's box, its vertices
+    // left of and above the box are dropped, and what is left crosses itself and has a negative area.
+    const Polygon  clip_path = mm_polygon({ { 95, 162 }, { 14, 36 }, { -8, 84 }, { 14, 19 }, { 14, 17 }, { -18, -2 }, { 11, 14 }, { 104, -119 } });
+    const Polygons subject   = { mm_polygon({ { 0, 0 }, { 10, 0 }, { 10, 10 }, { 0, 10 } }) };
+    const Polygons clip      = { clip_path };
+    REQUIRE(clip_path.area() > 0.);
+    const double covered = mm2(area(intersection(subject, clip)));
+    REQUIRE(covered > 1.);
+
+    const BoundingBox bbox = get_extents(subject).inflated(SCALED_EPSILON);
+    const Polygons plain = ClipperUtils::clip_clipper_polygons_with_subject_bbox(clip, bbox);
+    REQUIRE(plain.size() == 1);
+    // The precondition of the bug: the plainly clipped path is reversed.
+    REQUIRE(plain.front().area() < 0.);
+    // Inside the box it still covers what the path covers (a nonzero boolean is right).
+    CHECK(mm2(area(intersection(subject, plain))) == Approx(covered).epsilon(1e-6));
+    // ... but with the safety offset the reversed path is offset as a hole and the covered part survives the
+    // difference: what diff_clipped() did before the fix.
+    CHECK(mm2(area(intersection(diff(subject, plain, ApplySafetyOffset::Yes), clip))) > 1.);
+
+    const Polygons kept = ClipperUtils::clip_clipper_polygons_with_subject_bbox_keep_orientation(clip, bbox);
+    REQUIRE(kept.size() == 1);
+    CHECK(kept.front().area() > 0.);
+
+    SECTION("diff_clipped trims the covered part") {
+        const Polygons expected = diff(subject, clip, ApplySafetyOffset::Yes);
+        const Polygons got      = diff_clipped(subject, clip, ApplySafetyOffset::Yes);
+        INFO("covered " << covered << " mm2, left inside the clipping path " << mm2(area(intersection(got, clip))) << " mm2");
+        CHECK(mm2(area(intersection(got, clip))) < 1e-3);
+        CHECK(mm2(area(got)) == Approx(mm2(area(expected))).epsilon(1e-6));
+    }
+    SECTION("diff_clipped on ExPolygons trims the covered part") {
+        const ExPolygons got = diff_clipped(union_ex(subject), union_ex(clip), ApplySafetyOffset::Yes);
+        CHECK(mm2(area(intersection(to_polygons(got), clip))) < 1e-3);
+        const ExPolygons got2 = diff_clipped(union_ex(subject), clip, ApplySafetyOffset::Yes);
+        CHECK(mm2(area(intersection(to_polygons(got2), clip))) < 1e-3);
+    }
+    SECTION("intersection_clipped keeps the covered part") {
+        const Polygons got = intersection_clipped(subject, clip, ApplySafetyOffset::Yes);
+        CHECK(mm2(area(got)) == Approx(mm2(area(intersection(subject, clip, ApplySafetyOffset::Yes)))).epsilon(1e-6));
+    }
+    SECTION("without a safety offset nothing changes") {
+        CHECK(mm2(area(diff_clipped(subject, clip))) == Approx(mm2(area(diff(subject, clip)))).epsilon(1e-6));
+        CHECK(mm2(area(intersection_clipped(subject, clip))) == Approx(covered).epsilon(1e-6));
+    }
+}

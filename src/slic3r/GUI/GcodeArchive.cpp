@@ -1,4 +1,5 @@
 #include "GcodeArchive.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
@@ -75,6 +76,12 @@ int max_records()
         } catch (...) { n = 100; }
     }
     return std::max(1, std::min(10000, n));
+}
+
+std::string mode_on_preprint_close(bool send_page, bool finished, bool archived_this_send)
+{
+    if (!finished || archived_this_send) return "";
+    return send_page ? "upload" : "print";
 }
 
 // ----------------------------------------------------------------- helpers ----
@@ -595,7 +602,7 @@ bool remove(const std::string& id)
 
 static std::string lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -656,7 +663,7 @@ bool name_is_address(const std::string& name)
 {
     std::string word;
     for (size_t i = 0; i <= name.size(); ++i) {
-        if (i == name.size() || std::isspace((unsigned char) name[i])) {
+        if (i == name.size() || Slic3r::is_ascii_space((unsigned char) name[i])) {
             if (word_is_address(word)) return true;
             word.clear();
         } else {
@@ -771,7 +778,7 @@ std::string model_key(const std::string& canonical)
 {
     std::string key;
     for (char c : lower_ascii(trimmed(canonical))) {
-        if (std::isspace((unsigned char) c)) {
+        if (Slic3r::is_ascii_space((unsigned char) c)) {
             if (!key.empty() && key.back() != ' ') key += ' ';
         } else {
             key += c;

@@ -1,4 +1,5 @@
 #include "ShowcaseMaterialGlsl.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -25,14 +26,14 @@ std::string glsl_unix_newlines(const std::string &s)
 std::string glsl_trim(const std::string &s)
 {
     size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b]))
+    while (b < e && Slic3r::is_ascii_space((unsigned char) s[b]))
         ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1]))
+    while (e > b && Slic3r::is_ascii_space((unsigned char) s[e - 1]))
         --e;
     return s.substr(b, e - b);
 }
 
-bool glsl_is_ident_char(char c) { return std::isalnum((unsigned char) c) || c == '_'; }
+bool glsl_is_ident_char(char c) { return Slic3r::is_ascii_alnum((unsigned char) c) || c == '_'; }
 
 // The identifiers of a line, in order (numbers and operators dropped).
 std::vector<std::string> glsl_identifiers(const std::string &line)
@@ -130,7 +131,7 @@ std::vector<std::string> glsl_global_names(const std::string &source)
     while (std::getline(in, line)) {
         const size_t comment = line.find("//");
         std::string  code    = comment == std::string::npos ? line : line.substr(0, comment);
-        const bool   at_top  = depth == 0 && !code.empty() && !std::isspace((unsigned char) code[0]) && code[0] != '#';
+        const bool   at_top  = depth == 0 && !code.empty() && !Slic3r::is_ascii_space((unsigned char) code[0]) && code[0] != '#';
         if (at_top) {
             const std::vector<std::string> ids = glsl_identifiers(code);
             size_t                          k   = 0;
@@ -159,7 +160,7 @@ std::vector<std::string> glsl_global_names(const std::string &source)
                             break;
                         else if (c == ',' && paren == 0) {
                             size_t j = i + 1;
-                            while (j < code.size() && std::isspace((unsigned char) code[j]))
+                            while (j < code.size() && Slic3r::is_ascii_space((unsigned char) code[j]))
                                 ++j;
                             size_t e = j;
                             while (e < code.size() && glsl_is_ident_char(code[e]))
@@ -173,7 +174,7 @@ std::vector<std::string> glsl_global_names(const std::string &source)
                 // A function: "<type> <name>(".
                 const size_t at = code.find(ids[1], code.find(ids[0]) + ids[0].size());
                 size_t       p  = at + ids[1].size();
-                while (p < code.size() && std::isspace((unsigned char) code[p]))
+                while (p < code.size() && Slic3r::is_ascii_space((unsigned char) code[p]))
                     ++p;
                 if (p < code.size() && code[p] == '(')
                     names.push_back(ids[1]);

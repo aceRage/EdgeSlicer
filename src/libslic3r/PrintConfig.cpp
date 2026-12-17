@@ -706,6 +706,40 @@ size_t virtual_tool_count(const ConfigBase &config)
     return map->values.size() > nozzle->values.size() ? map->values.size() : 0;
 }
 
+bool tower_precool_printer(const ConfigBase &config, bool is_bbl_printer)
+{
+    if (is_bbl_printer)
+        return false;
+    const auto *nozzle = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *semm   = config.option<ConfigOptionBool>("single_extruder_multi_material");
+    const auto *tower  = config.option<ConfigOptionEnum<WipeTowerType>>("wipe_tower_type");
+    return nozzle != nullptr && nozzle->values.size() > 1 && (semm == nullptr || !semm->value) && !has_virtual_tools(config) &&
+           (tower == nullptr || tower->value == WipeTowerType::Type2);
+}
+
+PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer)
+{
+    const auto *pre_heating = printer.option<ConfigOptionBool>("enable_pre_heating");
+    const auto *nozzles     = printer.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *rack_counts = printer.option<ConfigOptionInts>("extruder_max_nozzle_count");
+    const auto *as_extruder = printer.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    const bool  switch_on   = pre_heating != nullptr && pre_heating->value;
+    const bool  two_nozzles = nozzles != nullptr && nozzles->values.size() > 1;
+    const bool  rack        = rack_counts != nullptr && std::any_of(rack_counts->values.begin(), rack_counts->values.end(), [](int c) { return c > 1; });
+    // hotend_as_extruder(const PrintConfig &) from the raw values: the rack hotends of one extruder each keep a filament.
+    const bool hotend_as_extruder = (as_extruder != nullptr && as_extruder->value) ||
+                                    (rack && nozzles != nullptr && nozzles->values.size() == 1 && rack_counts->values.size() == 1);
+    const bool bbl_multi_nozzle   = is_bbl_printer && (two_nozzles || hotend_as_extruder);
+    const bool tool_changer       = tower_precool_printer(printer, is_bbl_printer);
+
+    PreCoolFieldUse use;
+    use.extruder_change_target = switch_on && (bbl_multi_nozzle || tool_changer);
+    use.extruder_change_travel = bbl_multi_nozzle || (switch_on && tool_changer);
+    use.hotend_change          = is_bbl_printer && rack && !hotend_as_extruder;
+    use.tower_dwell            = switch_on && tool_changer;
+    return use;
+}
+
 bool flush_into_prime_tower_supported(const std::string &printer_model)
 {
     // PR 2: the A1 and A1 mini, experimental (their flush is slicer G-code like the X1's, but the template also hands the
@@ -998,6 +1032,47 @@ std::vector<std::vector<float>> flush_matrix_for_changes(const std::vector<doubl
         for (size_t to = 0; to < n; ++to)
             table[from][to] = float(flush_volume_for_change(values, nozzle_nums, filament_map, from, to, filaments));
     return table;
+}
+
+FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments)
+{
+    if (filaments == 0 || values.empty())
+        return FlushMatrixLoad::Clean;
+    // Any entry [i][i] of `blocks` blocks of m x m above the epsilon. One filament never flushes, so its single
+    // entry is meaningless and never counts.
+    auto dirty_diagonal = [&values](size_t m, size_t blocks) {
+        if (m < 2)
+            return false;
+        for (size_t b = 0; b < blocks; ++b)
+            for (size_t i = 0; i < m; ++i)
+                if (std::abs(values[b * m * m + i * m + i]) > FLUSH_MATRIX_DIAGONAL_EPSILON)
+                    return true;
+        return false;
+    };
+    // Per nozzle only when the length decides it (the filaments == 0 form): nozzle_nums equal squares and not one
+    // square. 2 x m x m never is a perfect square; 4 x m x m always is and stays one matrix (a U1's 4 x 4 for two
+    // filaments). A list of another filament count than the project's is made one m x m all the same, so the resize
+    // after it keeps each value on its pair instead of scrambling the list.
+    const FlushMatrixLayout layout = flush_matrix_layout(values.size(), nozzle_nums);
+    if (layout.per_nozzle()) {
+        const size_t        m     = layout.filaments;
+        const bool          dirty = dirty_diagonal(m, layout.blocks);
+        std::vector<double> one(m * m, 0.);
+        for (size_t i = 0; i < m; ++i)
+            for (size_t j = 0; j < m; ++j) {
+                if (i == j)
+                    continue;
+                double v = 0.;
+                for (size_t b = 0; b < layout.blocks; ++b)
+                    v = std::max(v, values[b * m * m + i * m + j]);
+                one[i * m + j] = v;
+            }
+        values = std::move(one);
+        return dirty ? FlushMatrixLoad::Damaged : FlushMatrixLoad::Collapsed;
+    }
+    if (values.size() == filaments * filaments && dirty_diagonal(filaments, 1))
+        return FlushMatrixLoad::Damaged;
+    return FlushMatrixLoad::Clean;
 }
 
 // Parse the per-extruder nozzle-stat encoding "VolumeType#count|VolumeType#count|..." into a map per extruder.
@@ -1983,6 +2058,15 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Only one wall on first layer");
     def->category = L("Quality");
     def->tooltip = L("Use only one wall on first layer, to give more space to the bottom infill pattern.");
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("only_one_wall_bottom", coBool);
+    def->label = L("Only one wall on bottom surfaces");
+    def->category = L("Quality");
+    def->tooltip = L("Use only one wall on bottom surfaces above the first layer, such as the underside of a part or a ledge printed on "
+                     "supports, to give more space to the bottom infill pattern. Overhangs printed without supports lose their inner walls "
+                     "too.\n\nBottom surfaces narrower than the one wall threshold keep their walls.");
+    def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("extra_perimeters_on_overhangs", coBool);
@@ -3089,6 +3173,47 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<TopSurfaceExpansionDirection>(TopSurfaceExpansionDirection::InwardAndOutward));
 
+    def = this->add("bottom_surface_expansion", coFloat);
+    def->label = L("Bottom surface expansion");
+    def->category = L("Strength");
+    def->tooltip = L("Expands the bottom surfaces above the first layer, bridges included, by this distance to connect distinct bottom surfaces and fill gaps.\n"
+                     "Useful for cases where a bottom surface is interrupted by the part it rests on, such as a plate printed over posts. "
+                     "Expanding it lets the bottom or bridge infill run across the posts as one continuous layer, anchored on them.\n"
+                     "A bottom surface never grows into a top surface.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("bottom_surface_expansion_margin", coFloat);
+    def->label = L("Bottom expansion wall margin");
+    def->category = L("Strength");
+    def->tooltip = L("Using “Bottom surface expansion” may cause a surface that did not previously touch the model's outer walls to now do so.\n"
+                     "This can cause contraction marks on the outer walls.\n"
+                     "By adding a small margin, this contraction will not occur directly on the walls, thereby preventing a visible mark.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("bottom_surface_expansion_direction", coEnum);
+    def->label = L("Bottom expansion direction");
+    def->category = L("Strength");
+    def->tooltip = L("Direction in which the bottom surface expansion grows.\n"
+                     " - Inward grows into the holes and gaps left by the parts a bottom surface rests on, such as posts under a plate.\n"
+                     " - Outward grows the outer edge of the surface further over the part it rests on, connecting surfaces that part separates.\n"
+                     " - Inward and Outward does both.");
+    def->enum_keys_map = &ConfigOptionEnum<TopSurfaceExpansionDirection>::get_enum_values();
+    def->enum_values.push_back("inward_and_outward");
+    def->enum_values.push_back("inward");
+    def->enum_values.push_back("outward");
+    def->enum_labels.push_back(L("Inward and Outward"));
+    def->enum_labels.push_back(L("Inward"));
+    def->enum_labels.push_back(L("Outward"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<TopSurfaceExpansionDirection>(TopSurfaceExpansionDirection::InwardAndOutward));
+
     def = this->add("bottom_surface_pattern", coEnum);
     def->label = L("Bottom surface pattern");
     def->category = L("Strength");
@@ -3793,7 +3918,9 @@ void PrintConfigDef::init_fff_params()
     // pre-cool itself does not need it. Read only when the printer sets enable_pre_heating.
     def = this->add("filament_pre_cooling_temperature", coInts);
     def->label = L("Extruder change");
-    def->tooltip = L("To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled.");
+    def->tooltip = L("To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled. "
+                     "Other tool changers (Enable pre-heating and Ooze prevention on): the outgoing tool is set to this temperature "
+                     "when it starts ramming on the prime tower, never below its standby temperature.");
     def->sidetext = "°C";
     def->min = 0;
     def->mode = comAdvanced;
@@ -3821,7 +3948,9 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_travel_time", coFloats);
     def->label    = L("Extruder change");
     def->tooltip  = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
-                      "the ramming is complete. The setting define the travel time.");
+                      "the ramming is complete. The setting define the travel time. "
+                      "Other tool changers: used with the precooling target, the outgoing tool travels over the prime tower "
+                      "for this time while it cools, and a tool without ramming then visits the tower too.");
     def->sidetext = L("s");
     def->min      = 0;
     def->mode     = comAdvanced;
@@ -5842,9 +5971,35 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionFloats({ 0 }));
 
+    // Edge (tower cool phase 3, D2): also sizes the outgoing tool's dwell on the Type 2 prime tower of other tool changers
+    // (WipeTower2), with tower_precool_max_time. Shown in Printer > Multimaterial > Advanced there (index 0, read for
+    // every tool when the list has one value; a profile listing one per tool or variant, such as the Sovol M1D, keeps
+    // the others); Bambu Lab printers keep one value per extruder variant and do not show it.
     def = this->add("hotend_cooling_rate", coFloats);
+    def->label = L("Hotend cooling rate");
+    def->tooltip = L("How fast an idle hotend cools, in degrees per second.\n"
+                     "Tool changers with Enable pre-heating: the outgoing tool stays over the prime tower after its ram "
+                     "for (print temperature - precooling target) / this rate seconds while it cools, at most the "
+                     "Maximum tower cool-down time, plus the filament's Travel time after ramming. 0 means no computed time.");
+    def->sidetext = "°C/s"; // no translation, as "°C"
+    def->min = 0;
+    def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{ 2 });
+
+    // Edge (tower cool phase 3, D3): the cap of the computed dwell above. 0 keeps the tower pre-cool of PR 2 (the
+    // filament's travel time only).
+    def = this->add("tower_precool_max_time", coFloat);
+    def->label = L("Maximum tower cool-down time");
+    def->tooltip = L("Tool changers with Enable pre-heating: the longest time the outgoing tool waits over the prime "
+                     "tower, moving, for its nozzle to cool to the filament's precooling target (computed from the "
+                     "Hotend cooling rate). Slicing shows a notice when this limit cuts the time. The filament's Travel "
+                     "time after ramming is added on top. 0 means no computed cool-down time.");
+    def->sidetext = L("s");
+    def->min = 0;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(15.));
 
     def = this->add("hotend_heating_rate", coFloats);
     def->nullable = true;
@@ -5859,10 +6014,16 @@ void PrintConfigDef::init_fff_params()
     // BBS: BambuStudio PrintConfig.cpp:2642. The printer cools an idle nozzle between uses and
     // heats it back in time for its next use (GCode/PreCoolingInjector: "M104 T<hotend> S<t> N0
     // ;Multi extruder pre cooling/heating"). Set by the Bambu H2D, H2D Pro, H2C and X2D profiles.
+    // Edge (U1 pre-cool design, D2): shown in Printer > Multimaterial > Advanced. On a non-Bambu tool
+    // changer it turns on the prime tower pre-cool of the outgoing tool (WipeTower2, with ooze prevention).
     def = this->add("enable_pre_heating", coBool);
-    def->label = "Enable pre-heating";
-    def->tooltip = "Cool an idle nozzle between uses and heat it back before it prints again.";
-    def->mode = comDevelop;
+    def->label = L("Enable pre-heating");
+    def->tooltip = L("Bambu Lab printers with several nozzles: the printer cools an idle nozzle between uses and heats it back "
+                     "before it prints again.\n"
+                     "Other tool changers: the outgoing tool starts cooling to its filament's precooling target "
+                     "(Filament > Multimaterial) while it rams on the prime tower, before it is put away. This needs the "
+                     "prime tower and Ooze prevention, which still sets the standby temperature and heats the tool back.");
+    def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("nozzle_flush_dataset", coInts);
@@ -10441,8 +10602,10 @@ void PrintConfigDef::init_fff_params()
                      "(lifted above the bed, or resting on it on a point or a sliver), plus every patch painted with "
                      "\"Paint anchor points\" in Support painting. A tine needs an underside wider than its tip, so a "
                      "rounded or steep bottom (a ball) gets no vertical tine; horizontal ones (Anchor direction) can hold it.\n"
-                     "Painted: only the painted patches. A painted patch with no support under it gets no anchor "
-                     "(paint a support enforcer there).\n\n"
+                     "Painted: only the painted patches.\n"
+                     "With Auto or Painted the painted patches also act as support enforcers: support is made under "
+                     "them, exactly as under enforcer paint (which also wins over support blockers), so they need no "
+                     "enforcer paint of their own.\n\n"
                      "Each layer that holds tines gets one more visit by each interface filament they print with that "
                      "would not print there otherwise (a tool change on multi-filament printers; support groups may "
                      "each have their own interface filament).");
@@ -11669,6 +11832,21 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // Edge (tests/spike_shared_tool_pass.md, decision 4): the shared tool pass for objects of different layer heights.
+    // S1 plans the groups (ToolOrdering::shared_pass()), S2 prints them (GCode::process_layer), S3 turns it on by default,
+    // shows it outside Developer mode and groups plates without a prime tower too (owner D5).
+    def = this->add("mixed_layering_shared_pass", coBool);
+    def->label = L("Share tool changes between objects");
+    def->tooltip = L("On a plate whose objects have different layer heights, prints layers of different objects that lie less "
+                     "than the finest layer height apart in one pass per filament, so they share their tool changes: fewer "
+                     "filament changes, less purging and a smaller prime tower. The nozzle rises above the higher object "
+                     "between the objects. Only for objects at least 2 mm (or 3 nozzle diameters) apart from each other and "
+                     "from the prime tower that share a filament, and only when it saves tool changes; plates without a prime "
+                     "tower too (tool changers, filament changes between objects). Plates whose objects share one layer "
+                     "height print as before.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
     def = this->add("wipe_tower_extra_flow", coPercent);
     def->label = L("Extra flow for purging");
     def->tooltip = L("Extra flow used for the purging lines on the wipe tower. This makes the purging lines thicker or narrower "
@@ -12037,7 +12215,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Drop centre lines shorter than");
     def->category = L("Quality");
     def->tooltip = L("Arachne only. Open centre lines shorter than this many times their own width are not printed, which "
-    "saves short starts and stops. Higher values remove more and longer lines.\n\n"
+    "saves short starts and stops. Higher values remove more and longer lines. "
+    "A short wall that is all there is of an island, such as the tip of a spike, is always kept.\n\n"
     "NOTE: Bottom and top surfaces always use 0.5 to prevent visual gaps on the outside of the model. "
     "Adjust 'One wall threshold' in the Advanced settings below to adjust the sensitivity of what is considered a top-surface. "
     "'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled.");
@@ -15880,6 +16059,20 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->cli_params = "option";
     def->set_default_value(new ConfigOptionBool(false));
 
+    // MCP port (OrcaSlicer #17819). Both are read from the raw command line before anything else
+    // (common::mcp_launch_refusal()); they are defined here so the parser accepts them.
+    def = this->add("mcp", coBool);
+    def->label = L("Serve the MCP endpoint (agent test mode)");
+    def->tooltip = L("For automated tests only. Starts the MCP endpoint on 127.0.0.1 and puts this copy in agent test mode: nothing is sent to a printer, no other computer is contacted and no browser or other program is opened. Needs --datadir with a scratch folder; refused on the default data folder.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("mcp_port", coInt);
+    def->label = L("MCP endpoint port");
+    def->tooltip = L("The loopback port of the MCP endpoint; 0 or left out lets the system pick one, which <datadir>/mcp/server.json then names. Implies --mcp.");
+    def->cli_params = "port";
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("take_hub", coBool);
     def->label = L("Start or take over the hub");
     def->tooltip = L("Normal hub behaviour even when EDGESLICER_NO_HUB or an edgeslicer_no_hub marker file asks for none. Also set by EDGESLICER_TAKE_HUB=1.");
@@ -16666,17 +16859,24 @@ float get_real_skirt_dist(const DynamicPrintConfig& cfg) {
         loops = 1;
     }
 
-    float width = cfg.opt_float("initial_layer_line_width");
+    float nozzle = 0.4f;
+    auto* nd = cfg.opt<ConfigOptionFloats>("nozzle_diameter");
+    if (nd && !nd->values.empty())
+        nozzle = *std::max_element(nd->values.begin(), nd->values.end());
+
+    // Orca #17416: a line width can be a percent of the nozzle diameter ("120%" is not 120 mm).
+    auto line_width = [&](const char *key) -> float {
+        const ConfigOption *opt = cfg.option(key);
+        if (const auto *width = dynamic_cast<const ConfigOptionFloatOrPercent *>(opt))
+            return float(width->get_abs_value(nozzle));
+        return opt ? float(opt->getFloat()) : 0.f;
+    };
+    float width = line_width("initial_layer_line_width");
     if (width <= 0.f) {
-        width = cfg.opt_float("line_width");
+        width = line_width("line_width");
     }
     if (width <= 0.f) {
-        auto* nd = cfg.opt<ConfigOptionFloats>("nozzle_diameter");
-        if (nd && !nd->values.empty()) {
-            width = *std::max_element(nd->values.begin(), nd->values.end());
-        } else {
-            width = 0.4f;
-        }
+        width = nozzle;
     }
 
     return dist + loops * width;

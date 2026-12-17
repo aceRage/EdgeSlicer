@@ -2,6 +2,7 @@
 #define slic3r_Config_hpp_
 
 #include <assert.h>
+#include "libslic3r/AsciiCtype.hpp"
 #include <map>
 #include <climits>
 #include <cfloat>
@@ -105,10 +106,10 @@ namespace ConfigHelpers {
 	inline bool looks_like_enum_value(std::string value)
 	{
 		boost::trim(value);
-		if (value.empty() || value.size() > 64 || ! isalpha(value.front()))
+		if (value.empty() || value.size() > 64 || ! Slic3r::is_ascii_alpha(value.front()))
 			return false;
 		for (const char c : value)
-			if (! (isalnum(c) || c == '_' || c == '-'))
+			if (! (Slic3r::is_ascii_alnum(c) || c == '_' || c == '-'))
 				return false;
 		return true;
 	}
@@ -764,7 +765,7 @@ public:
     {
         // should only have number and commas
         return std::all_of(str.begin(), str.end(), [](char c) {
-            return std::isdigit(c) || c == ','|| std::isspace(c);
+            return std::isdigit(c) || c == ','|| Slic3r::is_ascii_space(c);
         });
     }
 

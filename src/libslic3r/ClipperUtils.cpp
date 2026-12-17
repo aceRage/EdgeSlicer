@@ -672,13 +672,48 @@ Slic3r::Polygons diff(const Slic3r::Polygon &subject, const Slic3r::Polygon &cli
     { return _clipper(ClipperLib::ctDifference, ClipperUtils::SinglePathProvider(subject.points), ClipperUtils::SinglePathProvider(clip.points), do_safety_offset); }
 Slic3r::Polygons diff(const Slic3r::Polygons &subject, const Slic3r::Polygons &clip, ApplySafetyOffset do_safety_offset)
     { return _clipper(ClipperLib::ctDifference, ClipperUtils::PolygonsProvider(subject), ClipperUtils::PolygonsProvider(clip), do_safety_offset); }
-Slic3r::Polygons diff_clipped(const Slic3r::Polygons &subject, const Slic3r::Polygons &clip, ApplySafetyOffset do_safety_offset) 
-    { return diff(subject, ClipperUtils::clip_clipper_polygons_with_subject_bbox(clip, get_extents(subject).inflated(SCALED_EPSILON)), do_safety_offset); }
+namespace ClipperUtils {
+// EdgeSlicer: the clipping polygons of the *_clipped() booleans when a safety offset is applied to them.
+// clip_clipper_polygon_with_subject_bbox() drops runs of vertices outside one side of the box. That keeps a path's
+// winding inside the box, but outside it the shortened path may cross itself, and its overall orientation (the sign
+// of its area) may flip. A nonzero boolean does not care, the safety offset does: raw_offset() offsets every path by
+// its overall orientation, so a flipped path is offset as a hole and its area inside the box drops out of the clip.
+// Organic tree branches trimmed by such a collision printed through the part. A path whose clipped copy changed
+// orientation is kept whole; every other path is clipped as before.
+Polygons clip_clipper_polygons_with_subject_bbox_keep_orientation(const Polygons &src, const BoundingBox &bbox)
+{
+    Polygons out;
+    out.reserve(src.size());
+    for (const Polygon &path : src) {
+        Polygon clipped = clip_clipper_polygon_with_subject_bbox(path, bbox);
+        if (clipped.empty())
+            continue;
+        if (clipped.size() >= 3 && (clipped.area() > 0.) == (path.area() > 0.))
+            out.emplace_back(std::move(clipped));
+        else
+            out.emplace_back(path);
+    }
+    return out;
+}
+} // namespace ClipperUtils
+
+static Polygons clip_for_clipped_boolean(const Polygons &clip, const BoundingBox &subject_bbox, ApplySafetyOffset do_safety_offset)
+{
+    const BoundingBox bbox = subject_bbox.inflated(SCALED_EPSILON);
+    return do_safety_offset == ApplySafetyOffset::Yes ?
+        ClipperUtils::clip_clipper_polygons_with_subject_bbox_keep_orientation(clip, bbox) :
+        ClipperUtils::clip_clipper_polygons_with_subject_bbox(clip, bbox);
+}
+
+Slic3r::Polygons diff_clipped(const Slic3r::Polygons &subject, const Slic3r::Polygons &clip, ApplySafetyOffset do_safety_offset)
+    { return diff(subject, clip_for_clipped_boolean(clip, get_extents(subject), do_safety_offset), do_safety_offset); }
 Slic3r::ExPolygons diff_clipped(const Slic3r::ExPolygons &subject, const Slic3r::Polygons &clip, ApplySafetyOffset do_safety_offset)
-    { return diff_ex(subject, ClipperUtils::clip_clipper_polygons_with_subject_bbox(clip, get_extents(subject).inflated(SCALED_EPSILON)), do_safety_offset); }
+    { return diff_ex(subject, clip_for_clipped_boolean(clip, get_extents(subject), do_safety_offset), do_safety_offset); }
 Slic3r::ExPolygons diff_clipped(const Slic3r::ExPolygons & subject, const Slic3r::ExPolygons & clip, ApplySafetyOffset do_safety_offset)
 {
-    return diff_ex(subject, ClipperUtils::clip_clipper_polygons_with_subject_bbox(clip, get_extents(subject).inflated(SCALED_EPSILON)), do_safety_offset);
+    return diff_ex(subject, do_safety_offset == ApplySafetyOffset::Yes ?
+        clip_for_clipped_boolean(to_polygons(clip), get_extents(subject), do_safety_offset) :
+        ClipperUtils::clip_clipper_polygons_with_subject_bbox(clip, get_extents(subject).inflated(SCALED_EPSILON)), do_safety_offset);
 }
 Slic3r::Polygons diff(const Slic3r::Polygons &subject, const Slic3r::ExPolygons &clip, ApplySafetyOffset do_safety_offset)
     { return _clipper(ClipperLib::ctDifference, ClipperUtils::PolygonsProvider(subject), ClipperUtils::ExPolygonsProvider(clip), do_safety_offset); }
@@ -709,7 +744,7 @@ Slic3r::Polygons diff_expanded(const Slic3r::Polygons &subject, const Slic3r::Po
 Slic3r::Polygons intersection(const Slic3r::Polygon &subject, const Slic3r::Polygon &clip, ApplySafetyOffset do_safety_offset)
     { return _clipper(ClipperLib::ctIntersection, ClipperUtils::SinglePathProvider(subject.points), ClipperUtils::SinglePathProvider(clip.points), do_safety_offset); }
 Slic3r::Polygons intersection_clipped(const Slic3r::Polygons &subject, const Slic3r::Polygons &clip, ApplySafetyOffset do_safety_offset) 
-    { return intersection(subject, ClipperUtils::clip_clipper_polygons_with_subject_bbox(clip, get_extents(subject).inflated(SCALED_EPSILON)), do_safety_offset); }
+    { return intersection(subject, clip_for_clipped_boolean(clip, get_extents(subject), do_safety_offset), do_safety_offset); }
 Slic3r::Polygons intersection(const Slic3r::Polygons &subject, const Slic3r::ExPolygon &clip, ApplySafetyOffset do_safety_offset)
     { return _clipper(ClipperLib::ctIntersection, ClipperUtils::PolygonsProvider(subject), ClipperUtils::ExPolygonProvider(clip), do_safety_offset); }
 Slic3r::Polygons intersection(const Slic3r::Polygons &subject, const Slic3r::Polygons &clip, ApplySafetyOffset do_safety_offset)

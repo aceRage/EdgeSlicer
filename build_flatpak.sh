@@ -211,22 +211,22 @@ echo -e "${GREEN}All required dependencies found${NC}"
 # Install runtime and SDK if requested
 if [[ "$INSTALL_RUNTIME" == true ]]; then
     echo -e "${YELLOW}Installing GNOME runtime and SDK...${NC}"
-    flatpak install --user -y flathub org.gnome.Platform//49
-    flatpak install --user -y flathub org.gnome.Sdk//49
+    flatpak install --user -y flathub org.gnome.Platform//51
+    flatpak install --user -y flathub org.gnome.Sdk//51
 fi
 
 # Check if required runtime is available
-if ! flatpak info --user org.gnome.Platform//49 &> /dev/null; then
-    echo -e "${RED}Error: GNOME Platform 49 runtime is not installed.${NC}"
+if ! flatpak info --user org.gnome.Platform//51 &> /dev/null; then
+    echo -e "${RED}Error: GNOME Platform 51 runtime is not installed.${NC}"
     echo "Run with -i flag to install it automatically, or install manually:"
-    echo "flatpak install --user flathub org.gnome.Platform//49"
+    echo "flatpak install --user flathub org.gnome.Platform//51"
     exit 1
 fi
 
-if ! flatpak info --user org.gnome.Sdk//49 &> /dev/null; then
-    echo -e "${RED}Error: GNOME SDK 49 is not installed.${NC}"
+if ! flatpak info --user org.gnome.Sdk//51 &> /dev/null; then
+    echo -e "${RED}Error: GNOME SDK 51 is not installed.${NC}"
     echo "Run with -i flag to install it automatically, or install manually:"
-    echo "flatpak install --user flathub org.gnome.Sdk//49"
+    echo "flatpak install --user flathub org.gnome.Sdk//51"
     exit 1
 fi
 
@@ -341,7 +341,7 @@ FLATHUB_RUNTIME_REPO="https://flathub.org/repo/flathub.flatpakrepo"
 echo -e "${YELLOW}Creating Flatpak bundle...${NC}"
 echo -e "${BLUE}Using --runtime-repo (GNOME Platform from Flathub, not embedded in the .flatpak).${NC}"
 echo -e "${BLUE}Expected bundle size ~130-180MB after manifest strips static deps from /app.${NC}"
-echo -e "${BLUE}Users must have Flathub and org.gnome.Platform//49 installed (use -i or flatpak install).${NC}"
+echo -e "${BLUE}Users must have Flathub and org.gnome.Platform//51 installed (use -i or flatpak install).${NC}"
 if ! flatpak build-bundle \
     --runtime-repo="$FLATHUB_RUNTIME_REPO" \
     --arch="$ARCH" \
@@ -361,9 +361,9 @@ if [[ "$FORCE_CLEAN" != true ]]; then
     echo -e "Build cache: ${GREEN}$CACHE_DIR${NC} (preserved for faster future builds)"
 fi
 echo ""
-echo -e "${BLUE}To install the Flatpak (Flathub + GNOME 49 runtime required):${NC}"
+echo -e "${BLUE}To install the Flatpak (Flathub + GNOME 51 runtime required):${NC}"
 echo -e "flatpak remote-add --if-not-exists flathub $FLATHUB_RUNTIME_REPO"
-echo -e "flatpak install --user flathub org.gnome.Platform//49 org.gnome.Sdk//49  # if missing"
+echo -e "flatpak install --user flathub org.gnome.Platform//51 org.gnome.Sdk//51  # if missing"
 echo -e "flatpak install --user $BUNDLE_NAME"
 echo ""
 echo -e "${BLUE}To run EdgeSlicer:${NC}"

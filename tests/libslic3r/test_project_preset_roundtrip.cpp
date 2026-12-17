@@ -51,22 +51,26 @@ std::string scratch_dir()
 }
 
 // A fresh bundle with the BBL system presets: what a new session (or another PC) starts with.
+// Loading the BBL profiles is most of what a case here costs, so they are loaded once per run into a bundle
+// no case ever sees, and every call returns its own copy of it (the copy re-points the presets' vendor
+// pointers to its own vendor map, as the GUI's copies do). A case can change its copy as it likes: the next
+// call starts from the untouched bundle again.
 std::unique_ptr<PresetBundle> bbl_bundle()
 {
-    static std::unique_ptr<PresetBundle> library;
-    const std::string saved_data_dir = data_dir();
-    set_data_dir((boost::filesystem::path(scratch_dir()) / "datadir").string());
-    const std::string profiles = (boost::filesystem::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles").string();
-    if (!library) {
-        library = std::make_unique<PresetBundle>();
-        library->load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
-                                               ForwardCompatibilitySubstitutionRule::EnableSilent);
-    }
-    auto bundle = std::make_unique<PresetBundle>();
-    bundle->load_vendor_configs_from_json(profiles, "BBL", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
-                                          library.get());
-    set_data_dir(saved_data_dir);
-    return bundle;
+    static const std::unique_ptr<const PresetBundle> pristine = [] {
+        const std::string saved_data_dir = data_dir();
+        set_data_dir((boost::filesystem::path(scratch_dir()) / "datadir").string());
+        const std::string profiles = (boost::filesystem::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles").string();
+        static PresetBundle library; // kept alive, as before: the BBL presets may point into it
+        library.load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                              ForwardCompatibilitySubstitutionRule::EnableSilent);
+        auto bundle = std::make_unique<PresetBundle>();
+        bundle->load_vendor_configs_from_json(profiles, "BBL", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+                                              &library);
+        set_data_dir(saved_data_dir);
+        return std::unique_ptr<const PresetBundle>(std::move(bundle));
+    }();
+    return std::make_unique<PresetBundle>(*pristine);
 }
 
 // Printer + process + two filament slots, the way the sidebar holds them.
@@ -589,7 +593,7 @@ TEST_CASE("Edited system process, filament and printer keep their changes throug
 
 // The CLI's side: a setting given on the command line over a named system process. Without a
 // record the GUI loader resets it; with the record_cli_overrides_as_different() entry it stays.
-TEST_CASE("A CLI project's command-line setting survives opening it in the GUI", "[Preset][Bundle][ProjectPreset]")
+TEST_CASE("A CLI project's command-line setting survives opening it in the GUI", "[Preset][Bundle][ProjectPreset][slow]")
 {
     DynamicPrintConfig project;
     {
@@ -815,7 +819,7 @@ std::unique_ptr<PresetBundle> x1c_loader(bool user_process)
 } // namespace
 
 TEST_CASE("A script-made project's unnamed values: kept on matching profiles, reported and keepable otherwise",
-          "[Preset][Bundle][ProjectPreset][ProjectValues]")
+          "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
 {
     const bool user_process = GENERATE(true, false);
     INFO("same-named user process: " << user_process);
@@ -882,7 +886,7 @@ TEST_CASE("A script-made project's unnamed values: kept on matching profiles, re
 }
 
 TEST_CASE("A project with its list filled in opens as before; an unnamed value still follows the system preset",
-          "[Preset][Bundle][ProjectPreset][ProjectValues]")
+          "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
 {
     DynamicPrintConfig project;
     int                system_walls = 0;
@@ -932,6 +936,35 @@ TEST_CASE("A project with its list filled in opens as before; an unnamed value s
         auto loader = x1c_loader(false);
         loader->load_config_model("purge.3mf", DynamicPrintConfig(project));
         CHECK(opt_string(loader->prints.get_edited_preset().config, "prime_volume_mode") == other_mode);
+        CHECK(loader->project_value_resets().empty());
+    }
+    SECTION("shared tool pass S3: a project saved with the key off, when off was the default, stays off")
+    for (const bool erase : { false, true }) {
+        INFO("fingerprint erased: " << erase);
+        // Saved on an S1/S2 build: "0" was the default, so the list does not name the key.
+        DynamicPrintConfig file = project;
+        if (erase)
+            file.erase("profile_vendor_versions");
+        REQUIRE(file.opt_bool("mixed_layering_shared_pass"));
+        file.set_key_value("mixed_layering_shared_pass", new ConfigOptionBool(false));
+        auto loader = x1c_loader(false);
+        REQUIRE(loader->prints.find_preset(X1C_PROC, false)->config.opt_bool("mixed_layering_shared_pass"));
+        loader->load_config_model("shared_off.3mf", std::move(file));
+        CHECK_FALSE(loader->prints.get_edited_preset().config.opt_bool("mixed_layering_shared_pass"));
+        CHECK(loader->project_value_resets().empty());
+    }
+    SECTION("shared tool pass S3: a project that never had the key takes the new default, on")
+    {
+        DynamicPrintConfig file = project;
+        file.erase("profile_vendor_versions");
+        file.erase("mixed_layering_shared_pass");
+        const t_config_option_keys file_keys = file.keys();
+        DynamicPrintConfig config;
+        config.apply(static_cast<const ConfigBase &>(FullPrintConfig::defaults()));
+        config += std::move(file);
+        auto loader = x1c_loader(false);
+        loader->load_config_model("shared_nokey.3mf", std::move(config), Semver(), &file_keys);
+        CHECK(loader->prints.get_edited_preset().config.opt_bool("mixed_layering_shared_pass"));
         CHECK(loader->project_value_resets().empty());
     }
     SECTION("a key the file does not hold takes the system value, kept profiles or not, and is not reported")
@@ -1092,7 +1125,7 @@ TEST_CASE("The profile fingerprint tells profile versions apart down to the last
     CHECK(a->to_string() == Semver::parse(a->to_string())->to_string());
 }
 
-TEST_CASE("Keep project values is refused after a printer switch, and forgotten on save", "[Preset][Bundle][ProjectPreset][ProjectValues]")
+TEST_CASE("Keep project values is refused after a printer switch, and forgotten on save", "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
 {
     DynamicPrintConfig project = script_project(false);
     project.erase("profile_vendor_versions");
@@ -1255,4 +1288,59 @@ TEST_CASE("Keep project values still works after the app switched to the preferr
     REQUIRE(loader->keep_project_values());
     CHECK(loader->printers.get_selected_preset_name() == X1C);
     CHECK(loader->prints.get_edited_preset().config.opt_int("top_shell_layers") == 9);
+}
+
+// H2C flush fix PR 2: a project's flush_volumes_matrix as the GUI loader leaves it (PresetBundle::load_config_model,
+// before update_multi_material_filament_presets() resizes it). Bambu Studio writes one 3 x 3 block per nozzle on a
+// two-extruder printer; earlier versions read that as one 4 x 4 square and saved the scramble.
+TEST_CASE("A project's flush matrix loads per its layout and a scrambled one is flagged", "[Preset][Bundle][FlushMatrixLoad]")
+{
+    DynamicPrintConfig project;
+    {
+        auto bundle = bbl_bundle();
+        select_machine(*bundle, H2D, "0.20mm Standard @BBL H2D", "Bambu PLA Basic @BBL H2D");
+        bundle->set_num_filaments(3, std::vector<std::string>{ "#E01919", "#1943E0", "#FFFFFF" });
+        bundle->filament_presets = { "Bambu PLA Basic @BBL H2D", "Bambu PLA Basic @BBL H2D", "Bambu PLA Basic @BBL H2D" };
+        bundle->update_compatible(PresetSelectCompatibleType::Never);
+        project = bundle->full_config_secure();
+    }
+    REQUIRE(project.option<ConfigOptionStrings>("filament_colour")->values.size() == 3);
+    REQUIRE(project.option<ConfigOptionFloats>("nozzle_diameter")->values.size() == 2);
+
+    auto open_with_matrix = [&project](const std::vector<double> &matrix) {
+        DynamicPrintConfig file = project;
+        file.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = matrix;
+        auto bundle = bbl_bundle();
+        select_machine(*bundle, H2D, "0.20mm Standard @BBL H2D", "Bambu PLA Basic @BBL H2D");
+        bundle->load_config_model("flush.3mf", std::move(file));
+        return bundle;
+    };
+    auto matrix_of = [](const PresetBundle &bundle) { return bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values; };
+
+    SECTION("Bambu's 2 x 3 x 3 list becomes one 3 x 3 with the larger value per pair")
+    {
+        // block 0 [from][to], then block 1
+        const std::vector<double> list = { 0, 500, 120, 130, 0, 610, 140, 150, 0,
+                                           0, 110, 520, 530, 0, 160, 540, 550, 0 };
+        auto bundle = open_with_matrix(list);
+        CHECK_FALSE(bundle->flush_matrix_needs_recalc());
+        CHECK(matrix_of(*bundle) == std::vector<double>{ 0, 500, 520, 530, 0, 610, 540, 550, 0 });
+    }
+    SECTION("a clean 3 x 3 is untouched")
+    {
+        const std::vector<double> clean = { 0, 210, 220, 230, 0, 240, 250, 260, 0 };
+        auto bundle = open_with_matrix(clean);
+        CHECK_FALSE(bundle->flush_matrix_needs_recalc());
+        CHECK(matrix_of(*bundle) == clean);
+    }
+    SECTION("the scramble of that list (read as one 4 x 4) is flagged for the recalculation, values as they were")
+    {
+        const std::vector<double> scrambled = { 0, 500, 120, 0, 0, 610, 0, 110, 520 }; // non-zero diagonal 0 / 0 / 520
+        auto bundle = open_with_matrix(scrambled);
+        CHECK(bundle->flush_matrix_needs_recalc());
+        CHECK(matrix_of(*bundle) == scrambled);
+        // The flag belongs to that load only.
+        bundle->load_config_model("flush2.3mf", DynamicPrintConfig(project));
+        CHECK_FALSE(bundle->flush_matrix_needs_recalc());
+    }
 }

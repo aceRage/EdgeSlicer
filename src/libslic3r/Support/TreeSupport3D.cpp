@@ -234,6 +234,8 @@ static std::vector<std::pair<TreeSupportSettings, std::vector<size_t>>> group_me
     print_object.project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers_layers);
     // The overhangs the fin walls hold (Support/FinWalls.hpp) get no support. No-op with the walls off.
     print_object.append_fin_wall_blockers(blockers_layers);
+    // Painted anchor points enforce support too, like enforcer paint (added after the blockers, so they win). No-op with Support anchors Off.
+    print_object.append_anchor_paint_enforcers(enforcers_layers);
     const int                support_threshold      = config.support_threshold_angle.value;
     const bool               support_threshold_auto = support_threshold == 0;
     // +1 makes the threshold inclusive
@@ -1347,7 +1349,9 @@ static void generate_initial_areas(
     //FIXME Vojtech: This is not sufficient for support enforcers to work.
     //FIXME There is no account for the support overhang angle.
     //FIXME There is no account for the width of the collision regions.
-    const coord_t extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + (min_xy_dist ? config.support_line_width / 2 : 0)
+    // Orca #18228 (Bambu 119d51b3b6): not reduced without min_xy_dist, as the lag insertion below that made up for it
+    // is disabled (#if 0).
+    const coord_t extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + config.support_line_width / 2
         //FIXME this is a heuristic value for support enforcers to work.
 //        + 10 * config.support_line_width;
         ;

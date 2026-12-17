@@ -1,4 +1,5 @@
 #include "WebViewDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "I18N.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
@@ -484,7 +485,7 @@ void WebViewPanel::OpenModelDetail(std::string id, NetworkAgent *agent)
             url += "?from=EdgeSlicer";
         }
         
-        wxLaunchDefaultBrowser(url); 
+        Slic3r::GUI::launch_default_browser(url); 
     }
 }
 
@@ -662,7 +663,7 @@ void WebViewPanel::OnNewWindow(wxWebViewEvent& evt)
     const std::string target = evt.GetURL().ToUTF8().data();
     if (!wxGetApp().is_own_page_url(target)) {
         if (untrusted::is_safe_to_open_externally(target))
-            wxLaunchDefaultBrowser(evt.GetURL());
+            Slic3r::GUI::launch_default_browser(evt.GetURL());
         else
             BOOST_LOG_TRIVIAL(warning) << "WebViewPanel: refused a new window for a non-web URL";
     } else if (m_tools_handle_new_window->IsChecked())

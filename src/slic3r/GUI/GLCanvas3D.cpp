@@ -1,6 +1,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Airbrush/AirbrushBake.hpp"
 #include "GLCanvas3D.hpp"
+#include "SelectionHighlightStyle.hpp"
 #include "RightUpSelect.hpp"
 #include "SequentialPrintClearance.hpp"
 #include "slic3r/Utils/ToolbarScaleLogic.hpp"
@@ -36,6 +37,7 @@
 #include "MainFrame.hpp"
 #include "GUI_App.hpp"
 #include "MixedSublayerUi.hpp"
+#include "SurfaceCollisionView.hpp"
 #include "Theme.hpp"
 #include "GUI_ObjectList.hpp"
 #include "ParamsPanel.hpp"
@@ -142,6 +144,8 @@ constexpr float SELECTION_GLOW_STRENGTH_MAX_PERCENT = 200.0f;
 // Darkening fill over the selected silhouette (mix toward 40 % grey).
 constexpr float SELECTION_FILL_ALPHA_GLOW = 0.4f;
 constexpr float SELECTION_FILL_ALPHA_THIN = 0.25f;
+// "No outline": only this faint fill marks the selection, light enough not to hide colour views.
+constexpr float SELECTION_FILL_ALPHA_NONE = 0.2f;
 // Thin style: outline and dark rim widths in logical pixels (multiplied by the DPI scale).
 constexpr float SELECTION_THIN_OUTLINE_WIDTH = 1.5f;
 constexpr float SELECTION_THIN_RIM_WIDTH = 1.0f;
@@ -2110,7 +2114,9 @@ GLCanvas3D::SelectionHighlightStyle GLCanvas3D::ReadSelectionHighlightStyle() co
     if (config == nullptr)
         return style;
 
-    style.thin = config->get("selection_highlight_style") == "thin";
+    const SelectionHighlightKind kind = parse_selection_highlight_kind(config->get("selection_highlight_style"));
+    style.thin = kind == SelectionHighlightKind::Thin;
+    style.none = kind == SelectionHighlightKind::None;
     float strengthPercent = 100.0f;
     const std::string strength = config->get("selection_glow_strength");
     if (!strength.empty())
@@ -2127,7 +2133,7 @@ GLCanvas3D::SelectionHighlightStyle GLCanvas3D::ReadSelectionHighlightStyle() co
     if (!std::isfinite(strengthPercent))
         strengthPercent = 100.0f;
     strengthPercent = std::clamp(strengthPercent, 0.0f, SELECTION_GLOW_STRENGTH_MAX_PERCENT);
-    style.glowIntensity = style.thin ? 0.0f : SELECTION_GLOW_INTENSITY * strengthPercent / 100.0f;
+    style.glowIntensity = (style.thin || style.none) ? 0.0f : SELECTION_GLOW_INTENSITY * strengthPercent / 100.0f;
     return style;
 }
 
@@ -2151,7 +2157,8 @@ GLCanvas3D::ESelectionHighlightMode GLCanvas3D::ResolveSelectionHighlightMode()
         return ESelectionHighlightMode::UnifiedFramebuffer;
     }
 
-    if (maskShader != nullptr && m_stencilFallbackAvailable)
+    // The stencil fallback only draws an outline, so "No outline" has nothing to draw there.
+    if (maskShader != nullptr && m_stencilFallbackAvailable && !m_selectionHighlightStyle.none)
         return ESelectionHighlightMode::StencilFallback;
 
     return ESelectionHighlightMode::Disabled;
@@ -2292,7 +2299,7 @@ bool GLCanvas3D::RenderSelectionHighlightMask()
     // Neighbour coverage (red channel): every visible unselected object or part, so the Glow can
     // be kept off them - adjacent parts of an assembly stay readable, the halo only lights the
     // background. Only needed while a Glow is drawn.
-    if (!m_selectionHighlightStyle.thin && m_selectionHighlightStyle.glowIntensity > 0.0f)
+    if (!m_selectionHighlightStyle.thin && !m_selectionHighlightStyle.none && m_selectionHighlightStyle.glowIntensity > 0.0f)
     {
         glsafe(::glColorMask(GL_TRUE, GL_FALSE, GL_FALSE, GL_FALSE));
         for (unsigned int volumeIdx = 0; volumeIdx < static_cast<unsigned int>(m_volumes.volumes.size()); ++volumeIdx)
@@ -2641,9 +2648,10 @@ void GLCanvas3D::CompositeSelectionHighlight()
         RestoreCompositeRenderState(previousState);
     });
 
-    // Thin draws its outline straight from the full-resolution mask: no Edge or Glow passes.
+    // Thin draws its outline straight from the full-resolution mask: no Edge or Glow passes. None
+    // draws no outline or halo at all (edge and glow strength are 0 below), only the grey fill.
     const SelectionHighlightStyle& style = m_selectionHighlightStyle;
-    if (!style.thin && !RenderSelectionOutlineTextures())
+    if (!style.thin && !style.none && !RenderSelectionOutlineTextures())
         return;
 
     glsafe(::glDisable(GL_DEPTH_TEST));
@@ -2659,9 +2667,10 @@ void GLCanvas3D::CompositeSelectionHighlight()
     const ColorRGB outlineColor = m_canvas_type == ECanvasType::CanvasAssembleView ?
                                       ASSEMBLE_VIEW_SELECTION_OUTLINE_COLOR : SELECTION_OUTLINE_COLOR;
     shader->set_uniform("outline_color", outlineColor);
-    shader->set_uniform("fill_alpha", style.thin ? SELECTION_FILL_ALPHA_THIN : SELECTION_FILL_ALPHA_GLOW);
-    shader->set_uniform("edge_strength", SELECTION_EDGE_STRENGTH);
-    shader->set_uniform("glow_strength", style.thin ? 0.0f : style.glowIntensity);
+    shader->set_uniform("fill_alpha", style.none ? SELECTION_FILL_ALPHA_NONE :
+                                      (style.thin ? SELECTION_FILL_ALPHA_THIN : SELECTION_FILL_ALPHA_GLOW));
+    shader->set_uniform("edge_strength", style.none ? 0.0f : SELECTION_EDGE_STRENGTH);
+    shader->set_uniform("glow_strength", (style.thin || style.none) ? 0.0f : style.glowIntensity);
     shader->set_uniform("thin_outline_width", style.thin ? SELECTION_THIN_OUTLINE_WIDTH * style.pixelScale : 0.0f);
     shader->set_uniform("thin_rim_width", SELECTION_THIN_RIM_WIDTH * style.pixelScale);
     shader->set_uniform("thin_rim_alpha", SELECTION_THIN_RIM_ALPHA);
@@ -3763,6 +3772,10 @@ void GLCanvas3D::render(bool only_init)
         return;
     }
 
+    // Edge, MCP port: render_and_capture()'s frame goes to a framebuffer object, not to the window.
+    if (m_frame_capture != nullptr && !_begin_frame_capture())
+        return;
+
     const Size& cnv_size = get_canvas_size();
     // Probably due to different order of events on Linux/GTK2, when one switched from 3D scene
     // to preview, this was called before canvas had its final size. It reported zero width
@@ -3794,7 +3807,9 @@ void GLCanvas3D::render(bool only_init)
     camera.UpdateFrustum();
     wxGetApp().imgui()->new_frame();
 
-    if (m_picking_enabled) {
+    // Edge, MCP port: no picking in a captured frame. It reads single pixels back, which a multisampled
+    // framebuffer object does not allow, and a capture must not change what is hovered.
+    if (m_picking_enabled && m_frame_capture == nullptr) {
         if (m_rectangle_selection.is_dragging())
             // picking pass using rectangle selection
             _rectangular_selection_picking_pass();
@@ -3953,6 +3968,7 @@ void GLCanvas3D::render(bool only_init)
     }
 
     _render_sequential_clearance();
+    _render_surface_collision();
     _render_color_pattern_overlay();
 #if ENABLE_RENDER_SELECTION_CENTER
     _render_selection_center();
@@ -4122,6 +4138,15 @@ void GLCanvas3D::render(bool only_init)
     // logged too, so a user log shows the renderer came up without errors.
     report_frame_gl_errors("frame");
 
+    // Edge, MCP port: a captured frame is read back and never presented.
+    if (m_frame_capture != nullptr) {
+        _end_frame_capture();
+        report_frame_gl_errors("frame capture");
+        if (show_render_stats)
+            m_frame_profiler->end_frame();
+        return;
+    }
+
     // Code run from inside this frame - a modal dialog a gizmo opened from its ImGui panel, a
     // synchronous paint of another canvas - may have made a different surface current. Bind this one
     // again before presenting, so the swap is not issued against a window the context no longer
@@ -4144,6 +4169,161 @@ void GLCanvas3D::render(bool only_init)
         if (show_render_stats)
             m_frame_profiler->end_frame();
     }
+}
+
+bool GLCanvas3D::render_and_capture(std::vector<unsigned char>& rgb, int& width, int& height, std::string& err)
+{
+    rgb.clear();
+    width = height = 0;
+    if (m_in_render) {
+        err = "The 3D view is in the middle of drawing a frame (a dialog was opened from it); capture the window instead";
+        return false;
+    }
+    if (m_canvas == nullptr || !_is_shown_on_screen()) {
+        err = "The 3D view is not shown; switch to its tab first";
+        return false;
+    }
+    if (m_canvas_type == ECanvasType::CanvasShowcase) {
+        err = "The Showcase view draws its own frame, which is not captured yet";
+        return false;
+    }
+    // A change that takes more than one frame to show (an ImGui window sizing itself to new content, a camera
+    // that was asked to zoom) is drawn by the idle loop's next frames. A capture is often the first frame after
+    // the change, so two ordinary frames go to the window first.
+    render();
+    render();
+    FrameCapture capture;
+    capture.rgb     = &rgb;
+    m_frame_capture = &capture;
+    Slic3r::ScopeGuard reset([this, &capture]() {
+        m_frame_capture = nullptr;
+        // A frame that threw between _begin_frame_capture() and _end_frame_capture() left the capture's buffer
+        // bound: the frames after it would be drawn into it and never reach the window.
+        if (capture.fbo != 0) {
+            ::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            ::glDeleteRenderbuffers(1, &capture.color);
+            ::glDeleteRenderbuffers(1, &capture.depth);
+            ::glDeleteFramebuffers(1, &capture.fbo);
+            capture.fbo = capture.color = capture.depth = 0;
+        }
+    });
+    render();
+    if (!capture.done) {
+        err = capture.error.empty() ? "The 3D view did not draw a frame" : capture.error;
+        rgb.clear();
+        return false;
+    }
+    width  = capture.width;
+    height = capture.height;
+    return true;
+}
+
+bool GLCanvas3D::_begin_frame_capture()
+{
+    FrameCapture& c = *m_frame_capture;
+    if (OpenGLManager::get_framebuffers_type() != OpenGLManager::EFramebufferType::Arb) {
+        c.error = "This OpenGL has no framebuffer objects; the 3D view cannot be captured";
+        return false;
+    }
+    const Size size = get_canvas_size();
+    c.width  = size.get_width();
+    c.height = size.get_height();
+    if (c.width < 10 || c.height < 10) {
+        c.error = "The 3D view has no size yet";
+        return false;
+    }
+    c.multisample = OpenGLManager::can_multisample();
+    GLint max_samples = 0;
+    glsafe(::glGetIntegerv(GL_MAX_SAMPLES, &max_samples));
+    const GLsizei samples = std::max<GLint>(1, std::min<GLint>(max_samples, 4));
+
+    GLuint fbo = 0, color = 0, depth = 0;
+    glsafe(::glGenFramebuffers(1, &fbo));
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, fbo));
+    glsafe(::glGenRenderbuffers(1, &color));
+    glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, color));
+    if (c.multisample)
+        glsafe(::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, c.width, c.height));
+    else
+        glsafe(::glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, c.width, c.height));
+    glsafe(::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color));
+    glsafe(::glGenRenderbuffers(1, &depth));
+    glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, depth));
+    if (c.multisample)
+        glsafe(::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, c.width, c.height));
+    else
+        glsafe(::glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, c.width, c.height));
+    glsafe(::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth));
+    glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, 0));
+    c.fbo   = fbo;
+    c.color = color;
+    c.depth = depth;
+    if (::glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        c.error = "The framebuffer for the capture is not complete";
+        glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
+        glsafe(::glDeleteRenderbuffers(1, &color));
+        glsafe(::glDeleteRenderbuffers(1, &depth));
+        glsafe(::glDeleteFramebuffers(1, &fbo));
+        c.fbo = c.color = c.depth = 0;
+        return false;
+    }
+    return true;
+}
+
+void GLCanvas3D::_end_frame_capture()
+{
+    FrameCapture& c = *m_frame_capture;
+    const int     w = c.width, h = c.height;
+    std::vector<unsigned char> pixels(size_t(w) * size_t(h) * 4);
+    GLuint fbo = c.fbo, color = c.color, depth = c.depth;
+    bool   read = false;
+    if (c.multisample) {
+        // A multisampled buffer is not read directly: resolve it into a plain one first.
+        GLuint resolve_fbo = 0, resolve_color = 0;
+        glsafe(::glGenFramebuffers(1, &resolve_fbo));
+        glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, resolve_fbo));
+        glsafe(::glGenRenderbuffers(1, &resolve_color));
+        glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, resolve_color));
+        glsafe(::glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h));
+        glsafe(::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, resolve_color));
+        glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, 0));
+        if (::glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo));
+            glsafe(::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_fbo));
+            glsafe(::glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST));
+            glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve_fbo));
+            glsafe(::glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void*)pixels.data()));
+            read = true;
+        } else
+            c.error = "The framebuffer for the capture's resolve is not complete";
+        glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
+        glsafe(::glDeleteRenderbuffers(1, &resolve_color));
+        glsafe(::glDeleteFramebuffers(1, &resolve_fbo));
+    } else {
+        // Read from the capture's buffer whatever the frame left bound for reading.
+        glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo));
+        glsafe(::glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void*)pixels.data()));
+        read = true;
+    }
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
+    glsafe(::glDeleteRenderbuffers(1, &color));
+    glsafe(::glDeleteRenderbuffers(1, &depth));
+    glsafe(::glDeleteFramebuffers(1, &fbo));
+    c.fbo = c.color = c.depth = 0;
+    if (!read)
+        return;
+    // OpenGL rows run bottom-up.
+    c.rgb->resize(size_t(w) * size_t(h) * 3);
+    unsigned char* rgb = c.rgb->data();
+    for (int y = 0; y < h; ++y) {
+        const unsigned char* src = pixels.data() + size_t(h - 1 - y) * size_t(w) * 4;
+        for (int x = 0; x < w; ++x, src += 4, rgb += 3) {
+            rgb[0] = src[0];
+            rgb[1] = src[1];
+            rgb[2] = src[2];
+        }
+    }
+    c.done = true;
 }
 
 static const char* gl_canvas_type_name(GLCanvas3D::ECanvasType type)
@@ -8537,6 +8717,12 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
                         []() { return wxGetApp().show_center_of_mass(); },
                         []() { return true; },
                         []() { wxGetApp().toggle_show_center_of_mass(); } });
+    options.push_back({ _L("Surface Collision"),
+                        _L("Show where the surfaces of two parts touch (blue) or cross into each other (red), like the outline drawn where an object meets the bed. Prepare only."),
+                        std::string(),
+                        []() { return wxGetApp().show_surface_collision(); },
+                        [this]() { return m_canvas_type != ECanvasType::CanvasPreview; },
+                        []() { wxGetApp().toggle_show_surface_collision(); } });
     return options;
 }
 
@@ -11588,6 +11774,25 @@ void GLCanvas3D::_render_sequential_clearance()
         || can_sequential_clearance_show_in_gizmo()) {
         m_sequential_print_clearance.render();
     }
+}
+
+// Edge: Surface Collision. Prepare only: Preview shows the sliced result, and the Assembly view
+// explodes parts apart, so its contacts are not the real ones. Not while a gizmo that hides or
+// cuts the objects is open (the same list as the center of mass markers).
+void GLCanvas3D::_render_surface_collision()
+{
+    const GLGizmosManager::EType gizmo = m_gizmos.get_current_type();
+    const bool active = m_canvas_type == ECanvasType::CanvasView3D && m_model != nullptr && wxGetApp().show_surface_collision() &&
+                        !m_gizmos.is_hiding_instances() &&
+                        (gizmo == GLGizmosManager::Undefined || gizmo == GLGizmosManager::Move || gizmo == GLGizmosManager::Rotate ||
+                         gizmo == GLGizmosManager::Scale || gizmo == GLGizmosManager::Flatten);
+    if (!active && !m_surface_collision)
+        return;
+    if (!m_surface_collision)
+        m_surface_collision = std::make_unique<SurfaceCollisionView>();
+    if (m_surface_collision->render(m_volumes, *m_model, active))
+        // A result for this scene is still being computed: look again shortly.
+        schedule_extra_frame(50);
 }
 
 #if ENABLE_RENDER_SELECTION_CENTER

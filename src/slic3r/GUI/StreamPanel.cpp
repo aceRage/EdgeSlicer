@@ -20,6 +20,7 @@
 #include <wx/uri.h>
 #include <wx/weakref.h>
 
+#include <cstdlib>
 #include <thread>
 
 #include <nlohmann/json.hpp>
@@ -35,6 +36,12 @@ StreamPanel::StreamPanel(wxWindow* parent)
     const std::string seed = wxGetApp().app_config->get("hd_camera_host");
     if (!seed.empty())
         path += "?seed=" + wxURI(wxString::FromUTF8(seed)).BuildURI().ToStdString(wxConvUTF8);
+    // Agent GUI checks (tools/mcp, gui-self-check) can picture a web page but not click in it: with
+    // this set the page opens its "+ Discovered" dialog by itself. Nothing is added without a click.
+    if (const char* v = std::getenv("EDGESLICER_TEST_OPEN_DISCOVERED"); v != nullptr && std::string(v) == "1") {
+        BOOST_LOG_TRIVIAL(warning) << "EDGESLICER_TEST_OPEN_DISCOVERED is set: the Stream tab opens its \"+ Discovered\" dialog by itself (agent GUI checks only)";
+        path += std::string(path.find('?') == std::string::npos ? "?" : "&") + "open=discovered";
+    }
     wxString url = wxString::FromUTF8(wxGetApp().page_url(path));
 
     m_browser = WebView::CreateWebView(this, url);
@@ -173,11 +180,85 @@ void StreamPanel::OnScriptMessage(wxWebViewEvent& evt)
                 WebView::RunScript(weak->m_browser, wxString::Format("if (window.__hubState) window.__hubState(%s);", wxString::FromUTF8(arg)));
             });
         }).detach();
+    } else if (msg == "cams_discover") {
+        // "+ Discovered": the printers the hub could add a camera for (no address, no code).
+        wxWeakRef<StreamPanel> weak(this);
+        std::thread([weak]() {
+            // The hub may not run yet (an empty Stream tab never asked for it): start it as hub_start
+            // does. A --no-hub copy only looks for the owner's hub.
+            RemoteHub::ensure_running("", false);
+            const auto res = RemoteHub::discover_cameras();
+            wxGetApp().CallAfter([weak, res]() {
+                if (weak == nullptr || weak->m_browser == nullptr)
+                    return;
+                std::string arg = "null";
+                try {
+                    if (res.first == 200) arg = nlohmann::json::parse(res.second).dump(); // re-dumped: never raw text into the script
+                } catch (...) {}
+                WebView::RunScript(weak->m_browser, wxString::Format("if (window.__camsDiscovered) window.__camsDiscovered(%d, %s);",
+                                                                     res.first, wxString::FromUTF8(arg)));
+            });
+        }).detach();
+    } else if (msg.StartsWith("cams_keep:")) {
+        // "+ Discovered" add: the hub puts each printer's camera on the Stream tab (as "+ Add" would)
+        // and this page then reads the hub's list again, so the new tiles appear here at once.
+        std::vector<std::string> ids;
+        try {
+            const nlohmann::json j = nlohmann::json::parse(msg.Mid(10).ToStdString(wxConvUTF8));
+            if (j.is_array())
+                for (const auto& v : j)
+                    if (v.is_string() && !v.get<std::string>().empty()) ids.push_back(v.get<std::string>());
+        } catch (...) {}
+        if (ids.empty())
+            return;
+        wxWeakRef<StreamPanel> weak(this);
+        std::thread([weak, ids]() {
+            RemoteHub::ensure_running("", false);
+            const auto        res   = RemoteHub::keep_cameras(ids);
+            const std::string state = RemoteHub::saved_state();
+            wxGetApp().CallAfter([weak, res, state]() {
+                if (weak == nullptr || weak->m_browser == nullptr)
+                    return;
+                std::string st = "null", body = "null";
+                try {
+                    if (!state.empty()) st = nlohmann::json::parse(state).dump();
+                } catch (...) {}
+                try {
+                    body = nlohmann::json::parse(res.second).dump();
+                } catch (...) {}
+                WebView::RunScript(weak->m_browser, wxString::Format("if (window.__hubState) window.__hubState(%s); if (window.__camsKept) window.__camsKept(%d, %s);",
+                                                                     wxString::FromUTF8(st), res.first, wxString::FromUTF8(body)));
+            });
+        }).detach();
     } else if (msg.StartsWith("stream_state:")) {
         // The page's full camera list (with credentials): the hub keeps it for the phone and
         // for streams that outlive this window. Remembered here if no hub runs yet.
-        const std::string state = msg.Mid(13).ToStdString(wxConvUTF8);
-        std::thread([state]() { RemoteHub::post_state(state); }).detach();
+        // The hub answers with the list's new revision, or 409 stale when another window saved (or
+        // a camera was kept from the hub page) since this page read the list: the page then reads
+        // the hub's list and re-applies its own change on top (window.__hubStale).
+        const std::string      state = msg.Mid(13).ToStdString(wxConvUTF8);
+        wxWeakRef<StreamPanel> weak(this);
+        std::thread([weak, state]() {
+            const auto  res = RemoteHub::post_state_answer(state);
+            // Every save is answered, so the page's one-save-in-flight queue never sticks.
+            std::string script = "if (window.__hubSaved) window.__hubSaved(null);";
+            try {
+                if (res.first == 200) {
+                    const nlohmann::json j = nlohmann::json::parse(res.second);
+                    if (j.contains("rev") && j["rev"].is_number_integer())
+                        script = "if (window.__hubSaved) window.__hubSaved(" + std::to_string(j["rev"].get<long long>()) + ");";
+                } else if (res.first == 409 && nlohmann::json::parse(res.second).value("code", std::string()) == "stale") {
+                    const std::string now = RemoteHub::saved_state();
+                    if (!now.empty())
+                        script = "if (window.__hubStale) window.__hubStale(" + nlohmann::json::parse(now).dump() + ");";
+                }
+            } catch (...) {}
+            wxGetApp().CallAfter([weak, script]() {
+                if (weak == nullptr || weak->m_browser == nullptr)
+                    return;
+                WebView::RunScript(weak->m_browser, wxString::FromUTF8(script));
+            });
+        }).detach();
     } else if (msg == "remote_on" || msg == "remote_off" || msg == "remote_info" || msg == "remote_newlink") {
         // The toggle is remembered, and so is the link: the same one comes back after off/on and
         // after a restart, because it is in QR codes people scanned and icons they installed.

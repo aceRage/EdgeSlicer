@@ -2,6 +2,7 @@
 #define slic3r_GUI_NotificationManager_hpp_
 
 #include "GUI_App.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "Plater.hpp"
 #include "GLCanvas3D.hpp"
 #include "Event.hpp"
@@ -178,6 +179,9 @@ enum class NotificationType
     MixedSublayerVariableLayerHeight,
     // EdgeSlicer: a Bambu Studio project's mixed filament slots were converted to mixed rows on open. Appended.
     MixedSublayerBambuImport,
+    // EdgeSlicer: a project's flushing volumes were damaged (a scrambled Bambu per-nozzle list) and were recalculated
+    // from the filament colours on open (H2C flush fix PR 2). One at a time. Appended.
+    FlushVolumesRepaired,
 };
 
 class NotificationManager
@@ -1002,7 +1006,7 @@ private:
 			_u8L("The number of user presets cached in the cloud has exceeded the upper limit, newly created user presets can only be used locally."), 
 			_u8L("Wiki"),
                          [](wxEvtHandler* evnthndlr) {
-				wxLaunchDefaultBrowser("https://wiki.bambulab.com/en/software/bambu-studio/3rd-party-printer-profile#cloud-user-presets-limit");
+				Slic3r::GUI::launch_default_browser("https://wiki.bambulab.com/en/software/bambu-studio/3rd-party-printer-profile#cloud-user-presets-limit");
 				return false;
              }},
 

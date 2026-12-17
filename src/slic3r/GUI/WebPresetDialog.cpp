@@ -1,4 +1,5 @@
 #include "WebPresetDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/NozzleSync.hpp"
 #include "ConfigWizard.hpp"
 
@@ -373,7 +374,7 @@ void WebPresetDialog::OnNewWindow(wxWebViewEvent& evt)
     wxString flag = " (other)";
 
     wxString NewUrl = evt.GetURL();
-    wxLaunchDefaultBrowser(NewUrl);
+    Slic3r::GUI::launch_default_browser(NewUrl);
     // if (evt.GetNavigationAction() == wxWEBVIEW_NAV_ACTION_USER) { flag = " (user)"; }
     //  wxLogMessage("%s", "New window; url='" + evt.GetURL() + "'" + flag);
 
@@ -563,7 +564,7 @@ void WebPresetDialog::OnScriptMessage(wxWebViewEvent& evt)
            
             std::string url = j["url"];
             if (!url.empty()) {
-                wxLaunchDefaultBrowser(url);
+                Slic3r::GUI::launch_default_browser(url);
             }
         } else if (strCmd == "network_plugin_install") {
             std::string sAction = j["data"]["action"];

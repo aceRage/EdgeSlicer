@@ -14,6 +14,8 @@ inline const std::vector<std::string> &mixed_filament_feature_keys()
 {
     static const std::vector<std::string> keys = {
         "wall_filament",
+        // 0 (= follow the walls) is never remapped; a deleted filament or mixed row erases the key.
+        "outer_wall_filament",
         "sparse_infill_filament",
         "solid_infill_filament",
         // EdgeSlicer surface filaments: 0 (= follow the outer wall) is never remapped; a deleted filament

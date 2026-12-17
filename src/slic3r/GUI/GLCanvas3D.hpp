@@ -67,6 +67,7 @@ namespace GUI {
 class Bed3D;
 class PartPlateList;
 class FrameProfiler;
+class SurfaceCollisionView;
 
 class ShowcaseRenderer;
 
@@ -621,11 +622,12 @@ private:
 
     /**
      * @brief Look of the selected-object highlight, from Preferences
-     *        ("selection_highlight_style" = glow | thin, "selection_glow_strength" = 0..200 %).
+     *        ("selection_highlight_style" = glow | thin | none, unknown = glow, "selection_glow_strength" = 0..200 %).
      */
     struct SelectionHighlightStyle
     {
         bool thin{ false };
+        bool none{ false };           // no outline and no halo, only the faint fill
         float glowIntensity{ 1.0f };  // additive Glow multiplier; 0 skips the Glow passes
         float pixelScale{ 1.0f };     // framebuffer pixels per logical pixel (DPI scaling)
     };
@@ -650,6 +652,22 @@ private:
 #endif
     unsigned int m_last_w, m_last_h;
     bool m_in_render;
+    // Edge, MCP port: set for the one frame render_and_capture() draws.
+    struct FrameCapture
+    {
+        std::vector<unsigned char>* rgb{ nullptr };
+        int          width{ 0 };
+        int          height{ 0 };
+        bool         done{ false };
+        std::string  error;
+        unsigned int fbo{ 0 };
+        unsigned int color{ 0 };
+        unsigned int depth{ 0 };
+        bool         multisample{ false };
+    };
+    FrameCapture* m_frame_capture{ nullptr };
+    bool _begin_frame_capture();
+    void _end_frame_capture();
     // EDGE (core profile): set once this canvas has rendered a frame with no GL error; see report_frame_gl_errors().
     bool m_gl_clean_frame_logged{ false };
     // How many canvases are inside render() right now - see is_frame_in_progress().
@@ -765,6 +783,9 @@ private:
 
     Labels m_labels;
     CenterOfMass m_center_of_mass;
+    // Edge: Surface Collision view option; made on first use (destroyed with the canvas, which
+    // joins its worker thread).
+    std::unique_ptr<SurfaceCollisionView> m_surface_collision;
     Tooltip m_tooltip;
     bool m_tooltip_enabled{ true };
     Slope m_slope;
@@ -1119,6 +1140,14 @@ public:
     bool has_mouse_capture() const;
 
     void render(bool only_init = false);
+    // Edge, MCP port (OrcaSlicer #17819, adapted): draws this canvas's frame as render() does - scene,
+    // bed, gizmos, toolbars and ImGui panels, with the current camera - into a framebuffer object of the canvas's
+    // size instead of the window, and gives its pixels as packed RGB, rows top to bottom. Nothing is presented:
+    // the window keeps the frame it shows. Upstream reads the window's back buffer; a framebuffer object does not
+    // depend on the window being composed on a screen, which a test copy's window on a private desktop is not.
+    // Left out of the frame: the picking pass (hover highlights stay as the last frame had them). False with
+    // `err` when the canvas is not shown, is mid-frame, is the Showcase view, or no frame was drawn.
+    bool render_and_capture(std::vector<unsigned char>& rgb, int& width, int& height, std::string& err);
     // EDGE (core profile): reads the GL error flag after a frame or thumbnail pass and logs it with the canvas
     // and the open gizmo (OpenGLManager::report_gl_errors()).
     void report_frame_gl_errors(const char* pass);
@@ -1554,6 +1583,7 @@ private:
     void _render_plane() const;
     void _render_selection();
     void _render_sequential_clearance();
+    void _render_surface_collision();
 #if ENABLE_RENDER_SELECTION_CENTER
     void _render_selection_center();
 #endif // ENABLE_RENDER_SELECTION_CENTER

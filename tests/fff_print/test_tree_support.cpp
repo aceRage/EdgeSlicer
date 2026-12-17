@@ -452,6 +452,25 @@ TEST_CASE("Tree support resting on the model gets every bottom interface layer a
     CHECK(between_plates == 0);
 }
 
+// Ported from OrcaSlicer #18228 (Bambu 119d51b3b6). A cube tipped onto an edge has a steep underside, which
+// overhangs each layer below by a narrow strip only.
+TEST_CASE("Organic support reaches a steep underside when the XY distance is at most half the outer wall", "[TreeSupport][Regression]")
+{
+    // Half of the 0.42 mm outer wall is 0.21 mm: 0.2 is below it, 0.3 above it.
+    const double xy_distance = GENERATE(0.2, 0.3);
+    CAPTURE(xy_distance);
+    TriangleMesh mesh = make_cube(20, 20, 20);
+    mesh.rotate_y(float(35. * PI / 180.));
+    Slic3r::Print print;
+    slice_with_tree_support(mesh, print, "organic", 60, 0, 0, {
+        // The test print is centred on the origin, and tree support drops nodes off the bed.
+        { "printable_area",             "-100x-100,100x-100,100x100,-100x100" },
+        { "outer_wall_line_width",      0.42 },
+        { "support_object_xy_distance", xy_distance },
+    });
+    CHECK(support_points(print).size() > 1000);
+}
+
 // Ported from OrcaSlicer #17700. Hybrid tree support grows its first layer by
 // raft_first_layer_expansion after the support was clipped to the bed, so the grown
 // footprint must be clipped again.

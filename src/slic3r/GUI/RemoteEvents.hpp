@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include "libslic3r/AsciiCtype.hpp"
 #include <cctype>
 #include <cstdlib>
 #include <map>
@@ -100,7 +101,7 @@ inline bool is_user_cancel_code(const std::string& code)
     std::string c;
     for (char ch : code) {
         if (ch == ' ' || ch == '-' || ch == '_') continue;
-        c.push_back((char) std::toupper((unsigned char) ch));
+        c.push_back((char) Slic3r::ascii_toupper((unsigned char) ch));
     }
     if (c.compare(0, 2, "0X") == 0) c.erase(0, 2);
     if (c == "0300400C" || c == "0500400E") return true;

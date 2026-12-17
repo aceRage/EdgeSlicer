@@ -1,4 +1,5 @@
 #include "PluginIpcProtocol.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <slic3r/plugin/PluginFsUtils.hpp>
 
@@ -499,7 +500,7 @@ bool permissions_from_json(const nlohmann::json& value, PluginPermissions& out, 
 
 namespace {
 
-bool is_key_char(unsigned char c) { return std::isalnum(c) != 0 || c == '_' || c == '-' || c == '.'; }
+bool is_key_char(unsigned char c) { return Slic3r::is_ascii_alnum(c) != 0 || c == '_' || c == '-' || c == '.'; }
 
 bool is_space(unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
@@ -707,7 +708,7 @@ std::string redact_secrets(const std::string& in)
 
 bool looks_like_local_path(const std::string& text)
 {
-    if (text.size() >= 3 && std::isalpha(static_cast<unsigned char>(text[0])) != 0 && text[1] == ':' &&
+    if (text.size() >= 3 && Slic3r::is_ascii_alpha(static_cast<unsigned char>(text[0])) != 0 && text[1] == ':' &&
         (text[2] == '\\' || text[2] == '/'))
         return true;
     if (text.size() >= 2 && ((text[0] == '\\' && text[1] == '\\') || (text[0] == '/' && text[1] == '/')))

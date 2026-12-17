@@ -1,4 +1,6 @@
 #include "PluginLocalhostRelay.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <boost/asio/ip/address.hpp>
 
@@ -87,7 +89,7 @@ constexpr std::size_t                                    k_max_staged_per_plugin
 
 std::string ascii_lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -141,9 +143,9 @@ bool split_host_port(const std::string& entry, HostPort& out)
 {
     out          = {};
     std::string s = entry;
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
+    while (!s.empty() && Slic3r::is_ascii_space(static_cast<unsigned char>(s.front())))
         s.erase(s.begin());
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
+    while (!s.empty() && Slic3r::is_ascii_space(static_cast<unsigned char>(s.back())))
         s.pop_back();
     if (s.empty())
         return false;
@@ -158,7 +160,7 @@ bool split_host_port(const std::string& entry, HostPort& out)
         const auto comma = s.find(',', e);
         if (comma != std::string::npos) {
             std::size_t i = comma + 1;
-            while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i])))
+            while (i < s.size() && Slic3r::is_ascii_space(static_cast<unsigned char>(s[i])))
                 ++i;
             int p = 0, digits = 0;
             while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i])) && digits < 6)
@@ -342,7 +344,7 @@ std::string latin1_to_utf8(const std::string& in)
 
 bool is_tchar(unsigned char c)
 {
-    return std::isalnum(c) || std::string("!#$%&'*+-.^_`|~").find(char(c)) != std::string::npos;
+    return Slic3r::is_ascii_alnum(c) || std::string("!#$%&'*+-.^_`|~").find(char(c)) != std::string::npos;
 }
 
 // ---- staged files --------------------------------------------------------------------------
@@ -1070,7 +1072,7 @@ bool relay_prepare(const std::string&       plugin_key,
         return false;
     }
     out.method = method_it->get<std::string>();
-    std::transform(out.method.begin(), out.method.end(), out.method.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    std::transform(out.method.begin(), out.method.end(), out.method.begin(), [](unsigned char c) { return char(Slic3r::ascii_toupper(c)); });
     if (!relay_method_allowed(out.method)) {
         error = "method " + out.method.substr(0, 32) + " is not relayed";
         return false;
@@ -1147,6 +1149,11 @@ bool relay_prepare(const std::string&       plugin_key,
 
 bool relay_perform(const RelayRequest& request, const std::string& storage_dir, const std::function<bool()>& cancelled, json& reply, std::string& error)
 {
+    // Agent test mode: a plug-in's relayed request does not go through Http, so it is refused here.
+    if (Slic3r::AgentTestMode::refuse("plug-in relay request")) {
+        error = Slic3r::AgentTestMode::refusal("plug-in relay request");
+        return false;
+    }
     const RelayLimits limits = relay_limits();
     Transfer          t;
     t.limits    = &limits;

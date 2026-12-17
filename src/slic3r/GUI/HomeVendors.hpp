@@ -68,7 +68,8 @@ private:
     void             set_secret(const std::string& id, const std::string& key, const std::string& value);
     void             forget_secrets(const Vendors::Spec& spec);
 
-    void sync(const std::string& id, bool full);
+    // quiet: a sync the user did not start (dead thumbnails); its errors are only logged.
+    void sync(const std::string& id, bool full, bool quiet = false);
     void test(const nlohmann::json& spec_json);
     void save_connector(const nlohmann::json& spec_json);
     void delete_connector(const std::string& id);
@@ -102,6 +103,8 @@ private:
     std::shared_ptr<bool>              m_alive { std::make_shared<bool>(true) };
     std::shared_ptr<std::atomic<bool>> m_cancel { std::make_shared<std::atomic<bool>>(false) };
     std::set<std::string>              m_thumbs_asked;
+    // Connectors whose dead thumbnail URLs already started a full read this session.
+    std::set<std::string>              m_gone_refreshed;
     bool                               m_thumbs_busy { false };
     bool                               m_import_busy { false }; // a link is being fetched
     std::vector<std::string>           m_thumbs_queue;

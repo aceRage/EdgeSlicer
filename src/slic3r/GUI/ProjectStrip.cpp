@@ -576,6 +576,20 @@ void ProjectStrip::open_project(const wxString &file_in)
     after_switch(id, started, 0, "open");
 }
 
+bool ProjectStrip::copy_slot(int id)
+{
+    // As Save as: a hidden project is shown first, then the copy is written from it.
+    if (id != m_sessions.active_id() && !select_project(id))
+        return false;
+    Plater *p = plater();
+    if (p == nullptr)
+        return false;
+    const bool ok = p->copy_project() == wxID_YES;
+    sync_active();
+    Refresh();
+    return ok;
+}
+
 bool ProjectStrip::save_slot(int id, bool save_as)
 {
     // A project saves with its own presets in the bundle: a hidden one is shown first.
@@ -1448,11 +1462,12 @@ void ProjectStrip::show_item_menu(int id)
     if (slot == nullptr)
         return;
     wxMenu    menu;
-    const int id_save = wxWindow::NewControlId(), id_save_as = wxWindow::NewControlId(), id_send = wxWindow::NewControlId(),
+    const int id_save = wxWindow::NewControlId(), id_save_as = wxWindow::NewControlId(), id_copy = wxWindow::NewControlId(), id_send = wxWindow::NewControlId(),
               id_close = wxWindow::NewControlId(), id_close_others = wxWindow::NewControlId(), id_reveal = wxWindow::NewControlId(),
               id_window = wxWindow::NewControlId();
     menu.Append(id_save, _L("Save"));
     menu.Append(id_save_as, _L("Save as..."));
+    menu.Append(id_copy, _L("Copy to..."));
     menu.AppendSeparator();
     // P2: switch to it, then the print / send of its plate (as Ctrl+Shift+G).
     menu.Append(id_send, _L("Send..."));
@@ -1474,6 +1489,8 @@ void ProjectStrip::show_item_menu(int id)
         save_slot(id, false);
     else if (chosen == id_save_as)
         save_slot(id, true);
+    else if (chosen == id_copy)
+        copy_slot(id);
     else if (chosen == id_send)
         send_project(id);
     else if (chosen == id_close)

@@ -22,6 +22,7 @@
 #endif /* WIN32 */
 
 #include <cstdio>
+#include "libslic3r/AsciiCtype.hpp"
 #include <string>
 #include <cstring>
 #include <iostream>
@@ -1680,7 +1681,7 @@ int CLI::run(int argc, char **argv)
         }
         const std::string dev_id = parts.size() > 0 ? parts[0] : std::string();
         std::string       code   = parts.size() > 1 ? parts[1] : std::string();
-        for (char& c : code) c = (char) ::toupper((unsigned char) c);
+        for (char& c : code) c = (char) Slic3r::ascii_toupper((unsigned char) c);
         const std::string lang = parts.size() > 2 && !parts[2].empty() ? parts[2] : std::string("en");
         Slic3r::GUI::HMSQuery q;
         wxString text;
@@ -2080,6 +2081,9 @@ int CLI::run(int argc, char **argv)
         params.start_hidden = m_config.opt_bool("hidden");
         params.no_hub_flag   = m_config.opt_bool("no_hub");
         params.take_hub_flag = m_config.opt_bool("take_hub");
+        // MCP port: main() already refused a start that may not serve (common::mcp_launch_refusal()).
+        params.mcp      = common::mcp_requested();
+        params.mcp_port = common::mcp_port();
 
         std::vector<std::string>    gcode_files;
         std::vector<std::string>    non_gcode_files;
@@ -8797,6 +8801,14 @@ extern "C" {
         for (size_t i = 0; i < argc; ++ i)
             argv_ptrs[i] = argv_narrow[i].data();
 
+        // MCP port: this library has its own copy of common_func, which the executable's check did not fill.
+        // Read --mcp here too and refuse again, so the library never serves on a real profile whatever loads it.
+        common::read_mcp_from_command_line(argc, argv_ptrs.data());
+        if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+            std::fprintf(stderr, "%s\n", refused.c_str());
+            return 2;
+        }
+
         // Dump before unwinding, while the stack still names what asked for the memory. Throwing
         // std::bad_alloc is standard-permitted here and is what reaches generic_exception_handle()
         // (GUI: "running out of memory" dialog), or std::terminate -> abort -> the Sentry crash handler.
@@ -8832,6 +8844,11 @@ int main(int argc, char **argv)
     // A relaunch waits for the instance it replaces first (see common_func.hpp).
     common::wait_for_relaunch_parent(argc, argv);
     common::set_datadir_from_command_line(argc, argv);
+    // MCP port: --mcp never runs on a real profile. Refused before anything reads a data folder.
+    if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+        std::fprintf(stderr, "%s\n", refused.c_str());
+        return 2;
+    }
     initSentry();
     auto soft_start_time = get_time_timestamp();    
     // Parse from copies, then blank secret option values in the originals: those sit at the

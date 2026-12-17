@@ -2,6 +2,7 @@
 #define slic3r_GUI_App_hpp_
 
 #include <memory>
+#include "Mcp/AutomationRuntimePtr.hpp"
 #include <string>
 #include "ImGuiWrapper.hpp"
 #include "ConfigWizard.hpp"
@@ -241,6 +242,8 @@ public:
         return -1;
     }
 };
+
+namespace Mcp { class McpEndpoint; }
 
 class GUI_App : public wxApp
 {
@@ -545,6 +548,9 @@ public:
     // Orca #16291: center of mass markers in Prepare and Preview.
     bool show_center_of_mass() const { return app_config->get_bool("show_center_of_mass"); }
     void toggle_show_center_of_mass() const { app_config->set_bool("show_center_of_mass", !show_center_of_mass()); }
+    // Edge: Surface Collision, where two parts' surfaces touch or cross (Prepare only).
+    bool show_surface_collision() const { return app_config->get_bool("show_surface_collision"); }
+    void toggle_show_surface_collision() const { app_config->set_bool("show_surface_collision", !show_surface_collision()); }
 
     wxString get_inf_dialog_contect () {return m_info_dialog_content;};
 
@@ -987,6 +993,25 @@ public:
 
     // Parameters extracted from the command line to be passed to GUI after initialization.
     GUI_InitParams* init_params { nullptr };
+
+    // MCP port (OrcaSlicer #17819), agent test mode only (--mcp): the automation runtime and the endpoint
+    // that serves it on 127.0.0.1. Both null otherwise.
+    Mcp::McpEndpoint*       mcp_endpoint() const { return m_mcp_endpoint; }
+    Mcp::AutomationRuntime* automation() const { return m_automation.get(); }
+    // The main frame is closing (MainFrame::shutdown): for a quit the endpoint closes and the runtime stops,
+    // for a rebuild (language change) the runtime is suspended until recreate_GUI() resumes it.
+    void                    mcp_frame_closing(bool recreate);
+
+private:
+    // Starts the runtime and opens the endpoint; called at the end of post_init() in agent test mode.
+    void                      mcp_start();
+    // Ends both for good; OnExit().
+    void                      mcp_stop();
+    Mcp::AutomationRuntimePtr m_automation;
+    // Owned; a raw pointer because one whose requests have not returned at exit is left in place.
+    Mcp::McpEndpoint*         m_mcp_endpoint { nullptr };
+
+public:
 
     AppConfig*      app_config{ nullptr };
     PresetBundle*   preset_bundle{ nullptr };

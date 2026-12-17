@@ -988,7 +988,8 @@ static void paint_surface_filaments(PrintRegionConfig &cfg, int painted_extruder
 // replace the sparse infill filament before that config's own feature keys are applied (Orca keeps an
 // explicit feature filament over the base extruder instead). So an "extruder" clears an earlier
 // explicit choice here too; otherwise a process choice would keep the object's filament, which is
-// neither the choice nor the paint.
+// neither the choice nor the paint. Exception (keep_object_feature_filaments(), PrintObject.cpp): a
+// part's "extruder" does not clear its object's own choice.
 static bool has_explicit_sparse_infill_filament(const PrintObjectRegions::LayerRangeRegions &layer_range, int region_id,
                                                const PrintRegionConfig &default_region_config)
 {
@@ -1011,9 +1012,19 @@ static bool has_explicit_sparse_infill_filament(const PrintObjectRegions::LayerR
                     explicit_choice = choice->value > 0;
             };
             apply(&volume.get_object()->config.get());
+            const bool object_choice = explicit_choice;
             apply(&volume.config.get());
             if (! volume.material_id().empty())
                 apply(&volume.material()->config.get());
+            // keep_object_feature_filaments() (PrintObject.cpp): a part's own "extruder" no longer clears
+            // the object's choice; only the part's own sparse_infill_filament (Default included) replaces it.
+            if (object_choice && volume.get_object()->config.get().has(key)) {
+                const DynamicPrintConfig *material = volume.material_id().empty() ? nullptr : &volume.material()->config.get();
+                const bool part_filament = sets_base_filament(volume.config.get()) || (material != nullptr && sets_base_filament(*material));
+                const bool part_key      = volume.config.get().has(key) || (material != nullptr && material->has(key));
+                if (part_filament && ! part_key)
+                    explicit_choice = true;
+            }
             apply(layer_range.config);
             return explicit_choice;
         }
@@ -2182,7 +2193,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 // Tool change G-codes are applied as color changes for a single extruder printer, no need to invalidate tool ordering.
                 //FIXME The tool ordering may be invalidated unnecessarily if the custom_gcode_per_print_z.mode is not applicable
                 // to the active print / model state, and then it is reset, so it is being applicable, but empty, thus the effect is the same.
-                (num_extruders > 1 && custom_per_printz_gcodes_tool_changes_differ(m_model.get_curr_plate_custom_gcodes().gcodes, model.get_curr_plate_custom_gcodes().gcodes)) ?
+                (num_extruders > 1 && custom_per_printz_gcodes_tool_changes_differ(m_model.get_curr_plate_custom_gcodes().gcodes, model.get_curr_plate_custom_gcodes().gcodes)) ||
+                // Shared tool pass S3 review (c): a Z holding a custom G-code is never grouped, so the groups are planned again.
+                m_tool_ordering.shared_pass().watches_config ?
                 // The Tool Ordering and the Wipe Tower are no more valid.
                 this->invalidate_steps({ psWipeTower, psGCodeExport }) :
                 // There is no change in Tool Changes stored in custom_gcode_per_print_z, therefore there is no need to update Tool Ordering.

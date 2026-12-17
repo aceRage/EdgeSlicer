@@ -1,4 +1,5 @@
 #include "RemoteSend.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "BambuReprint.hpp"
 #include "BambuSendMapping.hpp"
@@ -15,6 +16,7 @@
 #include "RemoteControl.hpp" // speaks_sdcp
 #include "RemoteSliceV1.hpp"   // slice_v1 send preview sheet
 #include "SelectMachine.hpp" // CloudTaskNozzleId
+#include "SkipObjects.hpp" // record_send
 #include "SpoolmanDialog.hpp" // deduct_after_send_async
 #include "Jobs/PrintJob.hpp" // PrintPrepareData
 #include "libslic3r/AppConfig.hpp" // DeviceInfo
@@ -2063,6 +2065,13 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
         return;
     }
     archive_sent(p, p->params.filename, result);
+    // Skip objects: the plate send and the reprint alike leave the skip index entry the hub answers a
+    // skip from (SkipObjects::Bambu::record_send: a copy and a thread, never a failed send).
+    {
+        std::string sent_name = p->params.project_name;
+        if (!boost::iends_with(sent_name, ".3mf")) sent_name += ".gcode.3mf";
+        SkipObjects::Bambu::record_send(p->printer_id, p->params.filename, sent_name, p->params.plate_index);
+    }
     if (upload_only) { sink.done(true, "", result); return; }
 
     // The command left the PC; the printer may still refuse it (an H2-series printer that is not in
@@ -2543,6 +2552,11 @@ Sink with_lifecycle_events(const Prepared& p, Sink sink)
 
 void run(std::shared_ptr<Prepared> p, Sink sink)
 {
+    // Agent test mode: no send leaves the test copy.
+    if (Slic3r::AgentTestMode::refuse("send to a printer")) {
+        sink.done(false, Slic3r::AgentTestMode::refusal("send to a printer"), json::object());
+        return;
+    }
     // Plugin lifecycle events (flag ON only; an OFF build passes the sink on untouched).
     EDGE_LIFECYCLE_ONLY(if (p) sink = with_lifecycle_events(*p, std::move(sink));)
     try {

@@ -1,4 +1,5 @@
 #include "AMSMaterialsSetting.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "ExtrusionCalibration.hpp"
 #include "MsgDialog.hpp"
 #include "GUI_App.hpp"
@@ -10,7 +11,10 @@
 #include <wx/colordlg.h>
 #include <wx/dcgraph.h>
 #include "CalibUtils.hpp"
+#include "AmsDialogPlacement.hpp"
 #include "../Utils/ColorSpaceConvert.hpp"
+#include <wx/display.h>
+#include <chrono>
 namespace Slic3r { namespace GUI {
 
 wxDEFINE_EVENT(EVT_SELECTED_COLOR, wxCommandEvent);
@@ -331,7 +335,7 @@ void AMSMaterialsSetting::create_panel_kn(wxWindow* parent)
     m_ratio_text->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) {SetCursor(wxCURSOR_ARROW); });
 
     m_ratio_text->Bind(wxEVT_LEFT_DOWN, [this](auto& e) {
-        wxLaunchDefaultBrowser(wxT("https://wiki.bambulab.com/en/software/bambu-studio/calibration_pa"));
+        Slic3r::GUI::launch_default_browser(wxT("https://wiki.bambulab.com/en/software/bambu-studio/calibration_pa"));
     });
 
 
@@ -454,12 +458,12 @@ void AMSMaterialsSetting::enable_confirm_button(bool en)
 {
     m_tip_readonly->SetLabelText(wxEmptyString);
 
-    if (!en) {
-        m_button_confirm->Show(obj->is_support_filament_setting_inprinting);
-    }
-    else {
-        m_button_confirm->Show(en);
-    }
+    // As Bambu Studio's update_filament_editing: while printing (en false) the filament list, Confirm
+    // and Reset are offered only when the firmware allows slot edits while printing.
+    const bool editable = en || obj->is_support_filament_setting_inprinting;
+    m_button_confirm->Show(editable);
+    m_button_reset->Show(editable);
+    m_comboBox_filament->Enable(editable);
 
     if (!m_is_third) {
         m_tip_readonly->Hide();
@@ -476,6 +480,7 @@ void AMSMaterialsSetting::enable_confirm_button(bool en)
         m_tip_readonly->Wrap(FromDIP(380));
         m_tip_readonly->Show(!en);
     }
+    Layout();
 }
 
 void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
@@ -561,6 +566,7 @@ void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
             CalibUtils::select_PA_calib_result(select_index_info);
         }
     }
+    m_close_reason = "reset";
     Close();
 }
 
@@ -737,11 +743,13 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
             obj->command_extrusion_cali_set(cali_tray_id, "", "", k, n);
         }
     }
+    m_close_reason = "confirm";
     Close();
 }
 
 void AMSMaterialsSetting::on_select_close(wxCommandEvent &event)
 {
+    m_close_reason = "close";
     Close();
 }
 
@@ -777,11 +785,27 @@ void AMSMaterialsSetting::on_picker_color(wxCommandEvent& event)
 
 void AMSMaterialsSetting::on_clr_picker(wxMouseEvent &event)
 {
-    if(!m_is_third)
+    if (!m_is_third) {
+        BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: colour not offered, read-only RFID spool (ams " << ams_id << " slot " << slot_id << ")";
+        MessageDialog msg_dlg(this, _L("This Bambu spool's colour and type are read from its RFID tag and cannot be changed here."),
+                              wxEmptyString, wxICON_INFORMATION | wxOK);
+        msg_dlg.ShowModal();
         return;
+    }
 
+    // Bambu Studio's rule (AMSMaterialsSetting::update_filament_editing): while the printer prints or
+    // is paused, slot settings are editable only when the firmware says so (flag3 bit 3,
+    // is_support_filament_setting_inprinting), for every slot alike. It used to return here without
+    // a word, so the click looked like a popup that flashed and vanished: say why instead.
     if (obj->is_in_printing() || obj->can_resume()) {
         if (!obj->is_support_filament_setting_inprinting) {
+            BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: colour not offered while printing (ams " << ams_id << " slot " << slot_id
+                                    << ", status " << obj->print_status << ", firmware allows edits while printing: no)";
+            MessageDialog msg_dlg(this,
+                                  is_virtual_tray() ? _L("Setting Virtual slot information while printing is not supported") :
+                                                      _L("Setting AMS slot information while printing is not supported"),
+                                  wxEmptyString, wxICON_INFORMATION | wxOK);
+            msg_dlg.ShowModal();
             return;
         }
     }
@@ -801,6 +825,24 @@ void AMSMaterialsSetting::on_clr_picker(wxMouseEvent &event)
     m_color_picker_popup.Position(popup_pos, wxSize(0, 0));
     m_color_picker_popup.set_ams_colours(ams_colors);
     m_color_picker_popup.set_def_colour(m_clr_picker->m_colour);
+
+    // The popup opens to the left of the swatch by its own width + 95. With the dialog by the AMS
+    // panel near the left edge of a screen (the painted AMS view of the H2D / H2C / H3C) that is off
+    // the display, where the popup opens and closes unseen. Keep it whole on the dialog's display,
+    // with the size it has now that its colours are set.
+    {
+        int display = wxDisplay::GetFromWindow(this);
+        const wxRect area   = wxDisplay(display == wxNOT_FOUND ? 0u : unsigned(display)).GetClientArea();
+        const wxRect wanted = m_color_picker_popup.GetRect();
+        const wxRect placed = AmsDialogPlacement::clamp_to_area(wanted, area);
+        if (placed.GetPosition() != wanted.GetPosition())
+            m_color_picker_popup.Move(placed.GetPosition());
+        BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: colour popup with " << ams_colors.size() << " AMS colours at " << placed.x << ","
+                                << placed.y << " size " << placed.width << "x" << placed.height
+                                << (placed.GetPosition() != wanted.GetPosition() ?
+                                        " (moved on screen from " + std::to_string(wanted.x) + "," + std::to_string(wanted.y) + ")" :
+                                        std::string());
+    }
     m_color_picker_popup.Popup();
 }
 
@@ -1082,7 +1124,34 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
     update();
     Layout();
     Fit();
-    ShowModal();
+
+    // Keep the whole dialog on a screen: the caller places it by the AMS panel, with the size it had
+    // the last time it was open. A dialog moved off every display opens where nobody sees it.
+    {
+        int display = wxDisplay::GetFromWindow(this);
+        if (display == wxNOT_FOUND && GetParent())
+            display = wxDisplay::GetFromWindow(GetParent());
+        const wxRect area = wxDisplay(display == wxNOT_FOUND ? 0u : unsigned(display)).GetClientArea();
+        const wxRect placed = AmsDialogPlacement::clamp_to_area(GetRect(), area);
+        if (placed.GetPosition() != GetPosition())
+            Move(placed.GetPosition());
+    }
+
+    const wxRect rect = GetRect();
+    BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: ams " << ams_id << " slot " << slot_id << ", " << (m_is_third ? "editable" : "read-only RFID spool")
+                            << ", " << order_entries.size() << " filaments listed, at " << rect.x << "," << rect.y << " size " << rect.width
+                            << "x" << rect.height;
+    m_close_reason.clear();
+    const auto opened_at = std::chrono::steady_clock::now();
+    const int  result    = ShowModal();
+    const long long open_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - opened_at).count();
+    // A dialog that closes at once without a button pressed is the "it flashes and is gone" report.
+    if (m_close_reason.empty() && open_ms < 1000)
+        BOOST_LOG_TRIVIAL(warning) << "AMS slot dialog: closed after " << open_ms << " ms without a button (result " << result << ")";
+    else
+        BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: closed after " << open_ms << " ms by "
+                                << (m_close_reason.empty() ? std::string("the window") : m_close_reason);
 }
 
 const AMSMaterialsSetting::FilamentInfos *AMSMaterialsSetting::selected_filament_info() const

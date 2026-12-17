@@ -1,4 +1,5 @@
 #include "GLGizmoRotate.hpp"
+#include "GizmoViewSize.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 
@@ -138,7 +139,9 @@ void GLGizmoRotate::on_render()
     const Selection& selection = m_parent.get_selection();
     if (selection.is_empty())
         return;
-    if (m_hover_id != 0 && !m_grabbers.front().dragging)
+    // Edge: also while the grabber is only hovered, so a wheel zoom over it resizes the ring at once (the
+    // ring's size follows the view, see view_ring_radius()). The drag keeps the size it started with.
+    if (!m_grabbers.front().dragging)
         init_data_from_selection(selection);
 
     const double grabber_radius = (double)m_radius * (1.0 + (double)GrabberOffset);
@@ -203,6 +206,15 @@ void GLGizmoRotate::on_render()
     render_grabber(m_bounding_box);
 }
 
+float GLGizmoRotate::view_ring_radius(double bounding_sphere_radius, const Vec3d& center)
+{
+    // Edge: Offset beyond the bounding sphere as before, but at most GizmoRotateMaxRadiusFraction of the smaller
+    // side of the 3D view and at least GizmoRotateMinRadiusPx, so a big part seen up close keeps its ring, grabber
+    // and snap marks on screen. The snap radii and the grabber derive from m_radius, so picking and snapping follow.
+    return float(view_clamped_length(double(Offset) + bounding_sphere_radius, center, GizmoRotateMaxRadiusFraction,
+                                     GizmoRotateMinRadiusPx));
+}
+
 void GLGizmoRotate::init_data_from_selection(const Selection& selection)
 {
     const auto [box, box_trafo] = m_force_local_coordinate ?
@@ -210,7 +222,7 @@ void GLGizmoRotate::init_data_from_selection(const Selection& selection)
     m_bounding_box = box;
     const std::pair<Vec3d, double> sphere = selection.get_bounding_sphere();
     m_center = sphere.first;
-    m_radius = Offset + sphere.second;
+    m_radius = view_ring_radius(sphere.second, m_center);
     m_orient_matrix = box_trafo;
     m_orient_matrix.translation() = m_center;
     m_snap_coarse_in_radius = m_radius / 3.0f;

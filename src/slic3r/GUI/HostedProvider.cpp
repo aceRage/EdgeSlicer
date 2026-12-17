@@ -1,6 +1,7 @@
 // The EdgeSlicer push service as a third Provider (see HostedPush.hpp and
 // edgeslicer-push/docs/PROTOCOL.md). Hub process only; wx-free, like the rest of the push plane.
 #include "HostedPush.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "RemoteHub.hpp"
 #include "slic3r/Utils/Http.hpp"
@@ -32,7 +33,7 @@ static const long T_MAX     = 20;
 
 static std::string lower(std::string s)
 {
-    for (char& c : s) c = (char) std::tolower((unsigned char) c);
+    for (char& c : s) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     return s;
 }
 

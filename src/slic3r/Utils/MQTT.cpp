@@ -1,4 +1,5 @@
 #include "MQTT.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "MqttReconnectPolicy.hpp"
 #include "MqttLogRedact.hpp"
 #include <thread>
@@ -236,6 +237,11 @@ MqttClient::MqttClient(const std::string& server_address,
 // @return: true if connection successful, false otherwise
 bool MqttClient::Connect(std::string& msg)
 {
+    // Agent test mode: no broker but one on this computer.
+    if (Slic3r::AgentTestMode::refuse_url(server_address_, "MQTT connection")) {
+        msg = Slic3r::AgentTestMode::refusal("MQTT connection");
+        return false;
+    }
     // The owner wants this session up: from here a system resume may bounce
     // it, and a fresh outage may be reported once more.
     wants_connection_.store(true, std::memory_order_release);

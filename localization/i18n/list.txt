@@ -240,3 +240,4 @@ src/slic3r/plugin/PluginLoader.cpp
 src/slic3r/plugin/PluginHooks.cpp
 src/slic3r/GUI/PluginWarnings.cpp
 src/slic3r/GUI/HomePlugins.cpp
+src/slic3r/GUI/SkipObjectsDialog.cpp

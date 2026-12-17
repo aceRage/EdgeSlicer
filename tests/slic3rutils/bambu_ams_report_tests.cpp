@@ -9,6 +9,7 @@
 #include "slic3r/GUI/BambuSendMapping.hpp"
 #include "slic3r/GUI/BambuReprint.hpp"
 #include "slic3r/GUI/FilamentCommands.hpp"
+#include "slic3r/GUI/AmsDialogPlacement.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/RemoteControl.hpp"
 #include "libslic3r/BambuExtruderMap.hpp"
@@ -915,4 +916,47 @@ TEST_CASE("AMS Slots picker stays on the screen", "[BambuAmsReport][MappingPopup
         const ScreenPoint p = mapping_popup_origin({100, 200, 60, 40}, 2000, 260, work);
         CHECK(p.x == 0);
     }
+}
+
+TEST_CASE("The AMS slot dialog is kept whole on the screen", "[BambuAmsReport][AmsFilamentSetting]")
+{
+    using GUI::AmsDialogPlacement::clamp_to_area;
+    const wxRect screen(0, 0, 1920, 1040);
+    // Already on screen: unchanged.
+    CHECK(clamp_to_area(wxRect(100, 200, 400, 500), screen) == wxRect(100, 200, 400, 500));
+    // Placed above the top (AMS panel near the top, y - 40) or past the right / bottom edge.
+    CHECK(clamp_to_area(wxRect(100, -30, 400, 500), screen) == wxRect(100, 0, 400, 500));
+    CHECK(clamp_to_area(wxRect(1800, 900, 400, 500), screen) == wxRect(1520, 540, 400, 500));
+    // Off every display (a monitor that was unplugged): pulled back onto this one.
+    CHECK(clamp_to_area(wxRect(-3000, 5000, 400, 500), screen) == wxRect(0, 540, 400, 500));
+    // A second display to the left, at negative coordinates.
+    CHECK(clamp_to_area(wxRect(-100, 10, 400, 500), wxRect(-1920, 0, 1920, 1040)) == wxRect(-400, 10, 400, 500));
+    // Taller than the screen: the top stays visible.
+    CHECK(clamp_to_area(wxRect(10, 10, 400, 2000), screen).y == 0);
+    // No area known: left alone.
+    CHECK(clamp_to_area(wxRect(5, 6, 7, 8), wxRect()) == wxRect(5, 6, 7, 8));
+}
+
+TEST_CASE("A failed PA table answer settles the cali version, so it is not asked for again every push", "[BambuAmsReport]")
+{
+    MachineObject obj { nullptr, "fake-h3c", "FAKEN100000009", "127.0.0.1" };
+    obj.printer_type = "N10";
+    obj.cali_version = 3;
+    CHECK(obj.pa_tab_request_due());
+
+    // The H3C answers the panel's request with result "fail" / "Cann't find".
+    obj.note_pa_tab_reply(false);
+    CHECK_FALSE(obj.pa_tab_request_due());
+    CHECK_FALSE(obj.has_get_pa_calib_tab);
+
+    // A new calibration version asks again; a successful answer marks the table as read.
+    obj.cali_version = 4;
+    CHECK(obj.pa_tab_request_due());
+    obj.note_pa_tab_reply(true);
+    CHECK_FALSE(obj.pa_tab_request_due());
+    CHECK(obj.has_get_pa_calib_tab);
+
+    // Selecting the printer again (MonitorPanel) resets last_cali_version and asks once more.
+    obj.last_cali_version = -1;
+    CHECK(obj.pa_tab_request_due());
 }

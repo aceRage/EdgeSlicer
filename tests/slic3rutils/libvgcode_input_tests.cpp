@@ -585,3 +585,82 @@ TEST_CASE("libvgcode input: Low RAM draws no line across a left-out travel", "[l
     CHECK(drawn_extrusion_lines(lowram, false).size() == full_lines.size() + 4);
     CHECK(drawn_extrusion_lines(lowram, false) != full_lines);
 }
+
+// OrcaSlicer #18185: a layer keeps its filament colours when its pause is part of a filament change.
+namespace {
+
+using VMove = libvgcode::EMoveType;
+
+// The given moves, in order, each on its layer: an extrusion opens the print on layer 0.
+libvgcode::Layers layers_of(const std::vector<std::pair<uint32_t, VMove>>& moves)
+{
+    libvgcode::Layers layers;
+    uint32_t id = 0;
+    for (const auto& [layer, type] : moves) {
+        libvgcode::PathVertex v;
+        v.layer_id = layer;
+        v.position = { 0.0f, 0.0f, 0.2f * static_cast<float>(layer + 1) };
+        v.type = type;
+        v.role = type == VMove::Extrude ? libvgcode::EGCodeExtrusionRole::ExternalPerimeter : libvgcode::EGCodeExtrusionRole::None;
+        layers.update(v, id++);
+    }
+    return layers;
+}
+
+} // namespace
+
+// A pause added at a layer, where the user may swap the filament by hand, with no tool change after it.
+TEST_CASE("A pause or custom G-code between extrusions of one tool leaves the color of its layer unknown", "[libvgcode][Regression]")
+{
+    const VMove option = GENERATE(VMove::PausePrint, VMove::CustomGCode);
+    const VMove next = GENERATE(VMove::Travel, VMove::Retract, VMove::Unretract, VMove::Extrude);
+    const libvgcode::Layers layers = layers_of({ { 0, VMove::Extrude }, { 0, option }, { 0, next }, { 0, VMove::Extrude } });
+    CHECK(layers.layer_contains_colorprint_options(0));
+}
+
+// The processor stores the pause of a filament change G-code just before the next extrusion, after the tool change.
+TEST_CASE("A pause or custom G-code stored after its tool change keeps the layer's colors", "[libvgcode][Regression]")
+{
+    const VMove option = GENERATE(VMove::PausePrint, VMove::CustomGCode);
+    const libvgcode::Layers layers = layers_of({ { 0, VMove::Extrude }, { 0, VMove::ToolChange }, { 0, VMove::Travel },
+                                                 { 0, VMove::Unretract }, { 0, option }, { 0, VMove::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+}
+
+TEST_CASE("A pause or custom G-code before a tool change keeps the layer's colors", "[libvgcode][Regression]")
+{
+    const VMove option = GENERATE(VMove::PausePrint, VMove::CustomGCode);
+    const libvgcode::Layers layers = layers_of({ { 0, VMove::Extrude }, { 0, option }, { 0, VMove::Travel }, { 0, VMove::ToolChange },
+                                                 { 0, VMove::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+}
+
+// The start G-code loads the first filament with the filament change G-code.
+TEST_CASE("A pause with the first tool change before the first extrusion keeps the layer's colors", "[libvgcode][Regression]")
+{
+    const libvgcode::Layers layers = layers_of({ { 0, VMove::ToolChange }, { 0, VMove::Travel }, { 0, VMove::PausePrint },
+                                                 { 0, VMove::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+}
+
+TEST_CASE("A pause at the end of a layer is part of the tool change that opens the next one", "[libvgcode][Regression]")
+{
+    const libvgcode::Layers layers = layers_of({ { 0, VMove::Extrude }, { 0, VMove::PausePrint }, { 1, VMove::ToolChange },
+                                                 { 1, VMove::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+    CHECK_FALSE(layers.layer_contains_colorprint_options(1));
+}
+
+TEST_CASE("A tool change before the extrusion that precedes a pause is not part of it", "[libvgcode][Regression]")
+{
+    const libvgcode::Layers layers = layers_of({ { 0, VMove::ToolChange }, { 0, VMove::Extrude }, { 0, VMove::PausePrint },
+                                                 { 0, VMove::Extrude } });
+    CHECK(layers.layer_contains_colorprint_options(0));
+}
+
+TEST_CASE("Of two pauses on a layer only the one at a tool change is part of it", "[libvgcode][Regression]")
+{
+    const libvgcode::Layers layers = layers_of({ { 0, VMove::Extrude }, { 0, VMove::PausePrint }, { 0, VMove::Extrude },
+                                                 { 0, VMove::PausePrint }, { 0, VMove::ToolChange }, { 0, VMove::Extrude } });
+    CHECK(layers.layer_contains_colorprint_options(0));
+}

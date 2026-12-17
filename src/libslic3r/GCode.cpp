@@ -1,4 +1,5 @@
 #include "BoundingBox.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "Config.hpp"
 #include "LifecycleFire.hpp"
 #include "GCode/WipePathHelpers.hpp"
@@ -574,7 +575,7 @@ static bool custom_gcode_changes_tool(const std::string& custom_gcode, const std
         const size_t number_pos = pos + tch_prefix.size();
         // only whitespace is allowed before the command
         while (--pos < custom_gcode.size() && custom_gcode[pos] != '\n') {
-            if (!std::isspace(custom_gcode[pos]))
+            if (!Slic3r::is_ascii_space(custom_gcode[pos]))
                 goto NEXT;
         }
         {
@@ -603,15 +604,13 @@ static int physical_heater_for(const ConfigOptionInts &pem, int filament_id)
     return pem.values[size_t(filament_id)];
 }
 
-std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
+std::optional<int> OozePrevention::standby_temperature(GCode& gcodegen, double print_z) const
 {
-    std::string gcode;
-
     // U1 multiACE: tools T4 and up share the four heads, and the printer decides at print time which head and slot serves
     // each tool. A standby or "last use" temperature for the tool just put down could be the head the next tool prints
     // with, so the head temperatures are left to the tool change G-code (M109 for the incoming tool) and the printer.
     if (has_virtual_tools(gcodegen.config()))
-        return gcode;
+        return std::nullopt;
 
     unsigned int extruder_id        = gcodegen.writer().extruder()->id();
 
@@ -623,8 +622,8 @@ std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
     // ooze_prevention enabled), plus the shared-heater case below when
     // physical_extruder_map maps several filaments onto one heater. SEMM/AMS/MMU
     // never reach here: init_ooze_prevention() only sets m_ooze_prevention.enable
-    // when single_extruder_multi_material is off, so (like upstream bcbb8746)
-    // there is no separate SEMM check below.
+    // when single_extruder_multi_material is off and the printer is not a Bambu Lab
+    // one, so (like upstream bcbb8746) there is no separate SEMM check below.
     //  - Bambu (H2/H2C/H2D) printers are excluded outright: they map filaments to
     //    physical nozzles through a separate grouping/virtual-filament layer
     //    (MultiNozzleUtils::LayeredNozzleGroupResult, MixedFilamentManager) where
@@ -655,23 +654,9 @@ std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
                 is_last_use = tool_ordering.is_last_extrusion_layer(print_z, f);
     }
 
-    // From upstream c93acbd2 (bcbb8746 went back to a bare pop_back()): never pop_back() on an
-    // empty set_temperature() result and never assume the trailing newline. With wait == false
-    // the writer always returns "M104 ...\n" (or G10 on RRF), so the output is the same as
-    // upstream's; the guard only keeps a future empty return from being undefined behaviour.
-    auto append_cooldown = [&gcode](std::string temp_cmd) {
-        if (temp_cmd.empty())
-            return;
-        if (temp_cmd.back() == '\n')
-            temp_cmd.pop_back();
-        temp_cmd += " ;cooldown\n"; // marker for GCodeProcessor so it can suppress the commands when needed
-        gcode += temp_cmd;
-    };
-
     if (is_last_use) {
         // Toolhead has finished its last layer -> turn off heater completely (0 °C)
-        append_cooldown(gcodegen.writer().set_temperature(0, false, extruder_id));
-        return gcode;
+        return 0;
     }
 
     const auto&  filament_idle_temp = gcodegen.config().idle_temperature;
@@ -680,14 +665,67 @@ std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
         // Use the delta value from print config.
         if (gcodegen.config().standby_temperature_delta.value != 0) {
             // we assume that heating is always slower than cooling, so no need to block
-            append_cooldown(gcodegen.writer().set_temperature(this->_get_temp(gcodegen) + gcodegen.config().standby_temperature_delta.value,
-                                                              false, extruder_id));
+            return this->_get_temp(gcodegen) + gcodegen.config().standby_temperature_delta.value;
         }
-    } else {
-        // Use the value from filament settings. That one is absolute, not delta.
-        append_cooldown(gcodegen.writer().set_temperature(filament_idle_temp.get_at(extruder_id), false, extruder_id));
+        return std::nullopt;
     }
+    // Use the value from filament settings. That one is absolute, not delta.
+    return filament_idle_temp.get_at(extruder_id);
+}
 
+// From upstream c93acbd2 (bcbb8746 went back to a bare pop_back()): never pop_back() on an
+// empty set_temperature() result and never assume the trailing newline. With wait == false
+// the writer always returns "M104 ...\n" (or G10 on RRF), so the output is the same as
+// upstream's; the guard only keeps a future empty return from being undefined behaviour.
+// The ";cooldown" marker lets GCodeProcessor suppress the command when the tool is needed again soon.
+static std::string cooldown_line(std::string temp_cmd, const char *marker)
+{
+    if (temp_cmd.empty())
+        return temp_cmd;
+    if (temp_cmd.back() == '\n')
+        temp_cmd.pop_back();
+    temp_cmd += marker;
+    temp_cmd += '\n';
+    return temp_cmd;
+}
+
+std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
+{
+    const std::optional<int> standby = this->standby_temperature(gcodegen, print_z);
+    if (!standby)
+        return {};
+    // The int goes to set_temperature()'s unsigned parameter as it always did.
+    return cooldown_line(gcodegen.writer().set_temperature(*standby, false, gcodegen.writer().extruder()->id()), " ;cooldown");
+}
+
+std::string OozePrevention::tower_precool(GCode& gcodegen, double print_z) const
+{
+    // Edge (U1 tower pre-cool, design 6.2-6.4): fills the Type 2 tower's [tower_precool_gcode] at the start of the outgoing
+    // tool's unload. The tower writes the placeholder only for a real tool change of a tool changer with
+    // enable_pre_heating, ooze prevention, a standby line and a target below the print temperature
+    // (WipeTower2::tower_precool_target()); this side adds the GCode state: the current print temperature (first layer
+    // too) and the standby target that follows at the change (D3: P = max(target, standby), the target alone on the
+    // tool's last use), so the standby line can only keep or lower the temperature.
+    const PrintConfig &config = gcodegen.config();
+    if (!this->enable || gcodegen.is_BBL_Printer() || !config.enable_pre_heating.value || has_virtual_tools(config) ||
+        gcodegen.writer().extruder() == nullptr)
+        return {};
+    const unsigned int extruder_id = gcodegen.writer().extruder()->id();
+    const int target = config.filament_pre_cooling_temperature.values.empty() ? 0 : config.filament_pre_cooling_temperature.get_at(extruder_id);
+    const int print_temp = this->_get_temp(gcodegen);
+    if (target <= 0 || target >= print_temp)
+        return {};
+    const std::optional<int> standby = this->standby_temperature(gcodegen, print_z);
+    if (!standby)
+        return {};
+    const int temperature = *standby == 0 ? target : std::max(target, *standby);
+    if (temperature >= print_temp)
+        return {};
+    // M400 first, as Bambu's nozzle-change block does, so the cool-down does not start during the travel to the tower.
+    std::string gcode = "M400\n";
+    gcode += cooldown_line(gcodegen.writer().set_temperature(temperature, false, extruder_id), " ;cooldown tower pre-cool");
+    if (!gcode.empty() && gcode.back() == '\n')
+        gcode.pop_back(); // the tower's placeholder line ends it
     return gcode;
 }
 
@@ -1292,7 +1330,13 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
         gcode += gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, start_pos + plate_origin_2d), erMixed,
                                     "Travel to a Wipe Tower");
-        gcode += gcodegen.unretract();
+        // Shared tool pass (S2 review leftover): a grouped layer reaches the tower above its planned Z and goes down to it
+        // next ("Travel down to the last wipe tower layer" below, retracted). Un-retracting here only to retract again
+        // before that descent wasted a G1 E / G1 E- pair; the descent un-retracts at the tower Z. Decided once the lift
+        // is undone, with the descent's own test, so the filament is never left retracted.
+        gcode += gcodegen.writer().unlift();
+        if (! (gcodegen.m_shared_pass_layer.active && z != -1. && ! is_approx(z, gcodegen.writer().get_position().z())))
+            gcode += gcodegen.writer().unretract();
     }
 
     // BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
@@ -1311,6 +1355,8 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     const bool will_go_down = !is_approx(z, current_z);
     // A layer joined to the tower layer below descends to it the same way, by less than a layer.
     const bool joined_below_layer      = m_layer_joined && !tcr.priming && (current_z - z) > EPSILON;
+    // Set when the nozzle-change run-in already came down to the joined tower layer (below).
+    bool       run_in_at_tower_z       = false;
     const bool defer_compacted_descend = (m_sparse_layers_skipped || joined_below_layer)
         && !tcr.priming && !tcr.is_finish_first && (current_z - z) > EPSILON;
     if (will_go_down && !defer_compacted_descend) {
@@ -1765,6 +1811,15 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
             toolchange_gcode_str += gcodegen.writer().unlift_and_unretract(side_scrape_extra_unretract,
                                                                            toolchange_deretract_speed(gcodegen.config(), new_extruder_id));
             check_add_eol(toolchange_gcode_str);
+            // A layer joined to the tower layer below (mixed layer heights, Precise Z): the unlift returned to the
+            // object layer's Z. Come down to the tower layer here, outside the wall over the run-in's reserved room,
+            // so the run-in line is laid on the tower layer and not up to a layer height above it.
+            if (joined_below_layer && will_go_down) {
+                std::string down = gcodegen.writer().travel_to_z(z, "Down to the joined wipe tower layer for the run-in");
+                check_add_eol(down);
+                toolchange_gcode_str += down;
+                run_in_at_tower_z = true;
+            }
             toolchange_gcode_str += run_in_line();
         } else
             toolchange_gcode_str += gcodegen.unretract(side_scrape_extra_unretract, toolchange_deretract_speed(gcodegen.config(), new_extruder_id));
@@ -1801,7 +1856,9 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     };
     std::string deretraction_str;
     if (will_go_down) {
-        deretraction_str += descend_to_tower(z, "Restore wipe tower layer Z after toolchange", true);
+        // After a run-in on the tower layer the head is already there, as on a layer that did not join.
+        if (! run_in_at_tower_z)
+            deretraction_str += descend_to_tower(z, "Restore wipe tower layer Z after toolchange", true);
         Vec3d position{gcodegen.writer().get_position()};
         position.z() = z;
         gcodegen.writer().set_position(position);
@@ -1996,10 +2053,12 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
 
     const bool needs_toolchange = gcodegen.writer().need_toolchange(new_extruder_id);
     const bool will_go_down     = !is_approx(z, current_z);
+    // Edge (U1 tower pre-cool, D5): a tool with no ram that travels on the tower while it pre-cools goes there first too.
     const bool is_ramming       = (gcodegen.config().single_extruder_multi_material) ||
                             (!gcodegen.config().single_extruder_multi_material &&
                              get_value_at(gcodegen.config(), gcodegen.config().filament_multitool_ramming,
-                                          ConfigFlowDomain::Filament, (unsigned int) tcr.initial_tool));
+                                          ConfigFlowDomain::Filament, (unsigned int) tcr.initial_tool)) ||
+                            tcr.precool_visit;
     // Orca #13703: user-facing override (Printer Settings > Multimaterial > Wipe tower > "Tool change on wipe tower").
     // Forces the toolhead to travel over the wipe tower before issuing Tx even on multi-toolhead
     // printers without ramming, where the tool change would otherwise be emitted in place (potentially over the part).
@@ -2045,8 +2104,6 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         // Orca #15035: with wall gaps, approach around the tower and enter through this tcr's opening.
         if (!tcr.priming && gcodegen.last_pos_defined())
             gcode += travel_to_tower_gap(gcodegen, gcodegen.last_pos(), start_wipe_pos, gap_entry_pos);
-        gcode += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
-        gcode += gcodegen.unretract();
     } else {
         // When this is multiextruder printer without any ramming, we can just change
         // the tool without travelling to the tower. The tower entry travel then lives inside the
@@ -2067,6 +2124,15 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     const bool no_ram_before_change = !tcr.priming && new_extruder_id >= 0 && needs_toolchange && !is_ramming &&
                                       gcodegen.prime_tower_takes_changes();
     const bool goes_down_before_change = will_go_down && !changes_in_place && !no_ram_before_change;
+    if (travel_to_tower_now) {
+        gcode += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
+        // Shared tool pass (S2 review leftover, as in append_tcr): the descent below un-retracts at the tower Z, so a
+        // grouped layer does not un-retract here only to retract again before it.
+        if (gcodegen.m_shared_pass_layer.active && goes_down_before_change)
+            gcode += gcodegen.writer().unlift();
+        else
+            gcode += gcodegen.unretract();
+    }
     if (goes_down_before_change) {
         gcode += gcodegen.writer().retract();
         gcode += gcodegen.writer().travel_to_z(z, "Travel down to the last wipe tower layer.");
@@ -2098,6 +2164,7 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     gcode += tower_acceleration();
 
     std::string toolchange_gcode_str;
+    std::string tower_precool_str;
     std::string deretraction_str;
     std::string restore_layer_z_str;
     if (tcr.priming || (new_extruder_id >= 0 && needs_toolchange)) {
@@ -2116,6 +2183,10 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
             restore_layer_z_str += gcodegen.writer().unretract();
             check_add_eol(restore_layer_z_str);
         }
+        // Edge (U1 tower pre-cool): the outgoing tool's pre-cool at the start of its unload, while it is still the
+        // writer's tool (set_extruder() below writes its standby line).
+        if (!tcr.priming && tcr_rotated_gcode.find("[tower_precool_gcode]") != std::string::npos)
+            tower_precool_str = gcodegen.m_ooze_prevention.tower_precool(gcodegen, tcr.print_z);
         // Orca #15035: where the head is before the tool change; set_extruder() may leave the last position
         // undefined (Edge), and the in-place entry routing below starts from here then.
         const bool  pos_before_toolchange_defined = gcodegen.last_pos_defined();
@@ -2175,6 +2246,8 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     config.set_key_value("change_filament_gcode", new ConfigOptionString(toolchange_gcode_str));
     config.set_key_value("deretraction_from_wipe_tower_generator", new ConfigOptionString(deretraction_str));
     config.set_key_value("restore_layer_z_before_toolchange", new ConfigOptionString(restore_layer_z_str));
+    // Edge (U1 tower pre-cool): WipeTower2::toolchange_Unload() writes [tower_precool_gcode] only where it may act.
+    config.set_key_value("tower_precool_gcode", new ConfigOptionString(tower_precool_str));
     config.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
     config.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
     config.set_key_value("toolchange_z", new ConfigOptionFloat(z));
@@ -2763,6 +2836,10 @@ std::string WipeTowerIntegration::finalize(GCode& gcodegen)
             // Tall object near the tower, or SEMM with ramming off: unload at the current
             // (object-top) height. The TCR was generated without on-tower ramming.
             purge_z = current_z;
+            // Shared tool pass (S2 review (f)): a grouped last layer ends lifted above its group top; unload at the top,
+            // as after an ungrouped last layer.
+            if (gcodegen.m_shared_pass_last_top > 0.)
+                purge_z = std::min(current_z, gcodegen.m_shared_pass_last_top);
         } else {
             float alpha     = m_wipe_tower_rotation / 180.f * float(M_PI);
             Vec2f start_pos = m_final_purge.start_pos;
@@ -3067,7 +3144,7 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
 // Prepare for non-sequential printing of multiple objects: Support resp. object layers with nearly identical print_z
 // will be printed for  all objects at once.
 // Return a list of <print_z, per object LayerToPrint> items.
-std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collect_layers_to_print(const Print& print)
+std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collect_layers_to_print(const Print& print, const ToolOrdering* ordering)
 {
     struct OrderingItem
     {
@@ -3077,7 +3154,7 @@ std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collec
     };
 
     std::vector<std::vector<LayerToPrint>> per_object(print.objects().size(), std::vector<LayerToPrint>());
-    std::vector<OrderingItem>              ordering;
+    std::vector<OrderingItem>              ordering_items;
 
     std::vector<Slic3r::SlicingError> errors;
 
@@ -3090,12 +3167,12 @@ std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collec
         }
         OrderingItem ordering_item;
         ordering_item.object_idx = i;
-        ordering.reserve(ordering.size() + per_object[i].size());
+        ordering_items.reserve(ordering_items.size() + per_object[i].size());
         const LayerToPrint& front = per_object[i].front();
         for (const LayerToPrint& ltp : per_object[i]) {
             ordering_item.print_z   = ltp.print_z();
             ordering_item.layer_idx = &ltp - &front;
-            ordering.emplace_back(ordering_item);
+            ordering_items.emplace_back(ordering_item);
         }
     }
 
@@ -3103,24 +3180,36 @@ std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collec
         throw Slic3r::SlicingErrors(errors);
     }
 
-    std::sort(ordering.begin(), ordering.end(), [](const OrderingItem& oi1, const OrderingItem& oi2) { return oi1.print_z < oi2.print_z; });
+    std::sort(ordering_items.begin(), ordering_items.end(), [](const OrderingItem& oi1, const OrderingItem& oi2) { return oi1.print_z < oi2.print_z; });
 
     std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print;
 
+    // Shared tool pass (S2): a group's members print in its anchor's layer. A group is a run of consecutive printed Zs
+    // holding each object once (mixed_layering_shared_groups()), so its members follow each other in `ordering` and
+    // take one slot each.
+    const bool shared_groups = ordering != nullptr && ordering->has_shared_pass_groups();
+    auto       group_z       = [ordering, shared_groups](coordf_t z) { return shared_groups ? ordering->shared_pass_anchor_z(z) : z; };
+
     // Merge numerically very close Z values.
-    for (size_t i = 0; i < ordering.size();) {
+    for (size_t i = 0; i < ordering_items.size();) {
         // Find the last layer with roughly the same print_z.
         size_t   j    = i + 1;
-        coordf_t zmax = ordering[i].print_z + EPSILON;
-        for (; j < ordering.size() && ordering[j].print_z <= zmax; ++j)
+        coordf_t zmax = group_z(ordering_items[i].print_z) + EPSILON;
+        for (; j < ordering_items.size() && group_z(ordering_items[j].print_z) <= zmax; ++j)
             ;
         // Merge into layers_to_print.
         std::pair<coordf_t, std::vector<LayerToPrint>> merged;
-        // Assign an average print_z to the set of layers with nearly equal print_z.
-        merged.first = 0.5 * (ordering[i].print_z + ordering[j - 1].print_z);
+        // Assign an average print_z to the set of layers with nearly equal print_z. A shared pass group is keyed by its
+        // anchor's print_z (LayerTools::print_z), which the export looks the layer up by.
+        const coordf_t first_z = ordering_items[i].print_z, last_z = ordering_items[j - 1].print_z;
+        merged.first = shared_groups && last_z - first_z > EPSILON ? ordering->tools_for_layer(first_z).print_z : 0.5 * (first_z + last_z);
         merged.second.assign(print.objects().size(), LayerToPrint());
         for (; i < j; ++i) {
-            const OrderingItem& oi = ordering[i];
+            const OrderingItem& oi = ordering_items[i];
+            if (shared_groups && merged.second[oi.object_idx].layer() != nullptr)
+                // The grouping rule never puts an object twice in a group; were it to, a layer would be lost here.
+                throw Slic3r::RuntimeError(Slic3r::format("Shared tool pass: object %1% has two layers in the group at Z %2%",
+                                                          oi.object_idx + 1, merged.first));
             assert(merged.second[oi.object_idx].layer() == nullptr);
             merged.second[oi.object_idx] = std::move(per_object[oi.object_idx][oi.layer_idx]);
         }
@@ -3678,6 +3767,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
 
     // BBS
     m_curr_print = print;
+    m_overhang_layers_cache.valid = false;
     m_skirt_group_done.clear();
 
     GCodeWriter::full_gcode_comment = print->config().gcode_comments;
@@ -4033,7 +4123,9 @@ static void init_gcode_processor(const PrintConfig& config, GCodeProcessor& proc
 
 static void init_ooze_prevention(const Print& print, OozePrevention& ooze_prevention)
 {
-    ooze_prevention.enable = print.config().ooze_prevention.value && !print.config().single_extruder_multi_material;
+    // Off with single extruder multi-material and on every Bambu Lab printer (H2D, H2D Pro, H2C and X2D keep SEMM 0):
+    // those use their own idle-nozzle pre-cooling. Print::validate() refuses the setting there too.
+    ooze_prevention.enable = print.config().ooze_prevention.value && !print.ooze_prevention_unsupported();
 }
 
 // Count tool/filament changes across the print from the tool ordering. Used as a fallback when no
@@ -4395,6 +4487,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                  zs.end());
         if (zs.empty())
             return 0u;
+        // Shared tool pass (S2): a group's members print in its anchor's layer, one layer change for the group.
+        if (tool_ordering.has_shared_pass_groups())
+            for (coordf_t &z : zs)
+                z = tool_ordering.shared_pass_anchor_z(z);
         std::sort(zs.begin(), zs.end());
         // BBS: merge numerically very close Z values.
         auto         end_it      = std::unique(zs.begin(), zs.end());
@@ -5562,7 +5658,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             size_t e = b + 1;
             while (e < line.size() && std::isdigit(static_cast<unsigned char>(line[e])))
                 ++e;
-            if (e == b + 1 || (e < line.size() && !std::isspace(static_cast<unsigned char>(line[e])) && line[e] != ';'))
+            if (e == b + 1 || (e < line.size() && !Slic3r::is_ascii_space(static_cast<unsigned char>(line[e])) && line[e] != ';'))
                 continue;
             const int t = std::atoi(line.substr(b + 1, e - b - 1).c_str());
             if (t >= 0 && t < 255)
@@ -5822,7 +5918,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                     // m_max_layer_z is the top of the layers without the Z offset, which every layer is
                     // printed with (change_layer): with an offset above 0 the nozzle went down into the
                     // copy just finished.
-                    file.write(m_writer.travel_to_z(m_max_layer_z + m_config.z_offset.value));
+                    // EDGE: never down, though. A filament change template can leave the head higher (the A2L's lifts
+                    // to max_layer_z + 3) while the writer still has the X/Y of the copy just finished: going down
+                    // to the tallest top there, before the travel away, could touch it. The first layer of the next
+                    // copy brings the head down once it is over that copy.
+                    file.write(m_writer.travel_to_z(std::max(double(m_max_layer_z) + m_config.z_offset.value,
+                                                             m_writer.get_position().z())));
                     file.write(this->travel_to(Point(0, 0), erNone, "move to origin position for next object"));
                     if (object_tower != nullptr && wipe_tower_type2)
                         // Per-object prime towers, Type 2: that travel took the pending z-hop, so the writer counts the
@@ -5905,7 +6006,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         } else {
             // Sort layers by Z.
             // All extrusion moves with the same top layer height are extruded uninterrupted.
-            std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print = collect_layers_to_print(print);
+            std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print = collect_layers_to_print(print, &tool_ordering);
             // Prusa Multi-Material wipe tower.
             if (has_wipe_tower && !layers_to_print.empty()) {
                 // Fresh pick immediately before construction. WipeTowerIntegration holds a
@@ -5998,10 +6099,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // the trash-bin macros) before they raise Z, so the head can hit an object printed earlier. Rise above
     // the tallest object first, as the travel between objects does. Written after the object's end label,
     // so it is not skipped with the object, and before the end G-code, so the time estimate counts it.
-    // The margin is the Z hop the travel between objects adds above the tallest top, at least 0.4 mm (what the
-    // Bambu end templates add to max_layer_z) for a filament with no hop.
+    // The margin is the Z hop, at least BY_OBJECT_END_LIFT_MARGIN (3 mm): the end templates run firmware macros at
+    // this height (the A2L's filament cut and trash-bin moves), and 0.4 mm above the tallest top was not enough
+    // there (an A2L touched the front object at the very end). The A2L's own filament change lifts to
+    // max_layer_z + 3 before the same cutter moves. Any last layer below the plate maximum lifts, however little.
     if (sequential_instances_printed > 1 && m_last_layer_z < m_max_layer_z - EPSILON && m_writer.extruder() != nullptr) {
-        const double margin = std::max(EXTRUDER_CONFIG(z_hop), 0.4);
+        const double margin = std::max(EXTRUDER_CONFIG(z_hop), BY_OBJECT_END_LIFT_MARGIN);
         const double clear_z = std::min(double(m_max_layer_z) + m_config.z_offset.value + margin, print.config().printable_height.value);
         if (clear_z > m_writer.get_position().z() + EPSILON) {
             file.write(m_writer.travel_to_z(clear_z, "lift above the printed objects before the end G-code"));
@@ -6280,9 +6383,10 @@ GCode::TimelapseGCodeResult GCode::generate_timelapse_gcode(const Print &print, 
     }
 
     const double z_before_timelapse = m_writer.get_position()(2);
-    // Only the safe-position branch moves the head (in the firmware, M9711). The inline photo only
-    // triggers the shutter where the head already is, so the tracked position stays valid.
-    if (!skip_pos_pick)
+    // Only g-code that actually moves the toolhead can make the last commanded position unusable.
+    // Inert timelapse (comments, M971 shutter, M622/M623 flags) used to clear the position here
+    // and skip avoid-crossing on the layer's first travel. M9711 / G0-G3 / G28 still clear it.
+    if (GCodeProcessor::gcode_moves_toolhead(timelapse_gcode))
         m_writer.set_current_position_clear(false);
 
     double z_after_timelapse;
@@ -6574,8 +6678,14 @@ void GCode::process_layers(const Print&                                         
             if (m_wipe_tower && layer_tools.has_wipe_tower) {
                 if (layer_tools.joins_wipe_tower_layer_below())
                     m_wipe_tower->join_layer();
-                else
+                else {
                     m_wipe_tower->next_layer();
+                    // Shared tool pass (S2): a group's members stand above its tower layer, as a joined layer does. Its
+                    // tool changes take the joined path: the tower prints at its planned Z (Type 1 too), and the nozzle
+                    // comes down to it over the tower, never where it is (append_tcr / append_tcr2).
+                    if (layer_tools.shared_pass())
+                        m_wipe_tower->join_layer();
+                }
             }
             // BBS
             check_placeholder_parser_failed();
@@ -7222,7 +7332,8 @@ void GCode::_print_first_layer_extruder_temperatures(
                     target_temp = temp;
                     continue;
                 }
-                if (print.config().ooze_prevention.value) {
+                // Same rule as init_ooze_prevention() (m_ooze_prevention is not set up yet when the start G-code runs).
+                if (print.config().ooze_prevention.value && !print.ooze_prevention_unsupported()) {
                     if (print.config().idle_temperature.get_at(tool_id) == 0)
                         temp += print.config().standby_temperature_delta.value;
                     else
@@ -8435,6 +8546,15 @@ LayerResult GCode::process_layer(const Print& print,
         }
     }
 
+    // Shared tool pass (S2): a grouped layer prints several member Zs; its layer is the anchor's (the lowest member,
+    // LayerTools::print_z), the Z the layer change and the tower take.
+    const bool shared_layer = layer_tools.shared_pass();
+    if (shared_layer)
+        for (const LayerToPrint& l : layers)
+            if (l.object_layer && std::abs(l.object_layer->print_z - layer_tools.print_z) < EPSILON) {
+                object_layer = l.object_layer;
+                break;
+            }
     const Layer* layer_ptr = nullptr;
     if (object_layer != nullptr)
         layer_ptr = object_layer;
@@ -8449,6 +8569,9 @@ LayerResult GCode::process_layer(const Print& print,
 
     // Extract 1st object_layer and support_layer of this set of layers with an equal print_z.
     coordf_t print_z = layer.print_z;
+    // The Z the layer reports (Z_HEIGHT, the layer height, layer_z / max_layer_z, the timelapse): a grouped layer's is
+    // its highest member's, so the preview and the photos see the whole group. print_z everywhere else.
+    const coordf_t reported_z = shared_layer ? layer_tools.top_z() : print_z;
     // BBS: using layer id to judge whether the layer is first layer is wrong. Because if the normal
     // support is attached above the object, and support layers has independent layer height, then the lowest support
     // interface layer id is 0.
@@ -8489,14 +8612,14 @@ LayerResult GCode::process_layer(const Print& print,
     ++ m_gcode_layer_count;
     // export layer z
     char buf[64];
-    sprintf(buf, print.is_BBL_printer() ? "; Z_HEIGHT: %g\n" : ";Z:%g\n", print_z);
+    sprintf(buf, print.is_BBL_printer() ? "; Z_HEIGHT: %g\n" : ";Z:%g\n", reported_z);
     gcode += buf;
     // export layer height
-    float height = first_layer ? static_cast<float>(print_z) : static_cast<float>(print_z) - m_last_layer_z;
+    float height = first_layer ? static_cast<float>(reported_z) : static_cast<float>(reported_z) - m_last_layer_z;
     sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), height);
     gcode += buf;
     // update caches
-    m_last_layer_z = static_cast<float>(print_z);
+    m_last_layer_z = static_cast<float>(reported_z);
     m_max_layer_z  = std::max(m_max_layer_z, m_last_layer_z);
     m_last_height  = height;
 
@@ -8504,7 +8627,7 @@ LayerResult GCode::process_layer(const Print& print,
     if (!m_config.before_layer_change_gcode.value.empty()) {
         DynamicConfig config;
         config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index + 1));
-        config.set_key_value("layer_z", new ConfigOptionFloat(print_z));
+        config.set_key_value("layer_z", new ConfigOptionFloat(reported_z));
         config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
         gcode += this->placeholder_parser_process("before_layer_change_gcode", print.config().before_layer_change_gcode.value,
                                                   m_writer.extruder()->id(), &config) +
@@ -8557,16 +8680,20 @@ LayerResult GCode::process_layer(const Print& print,
         return case_b ? !timelapse_on_photo_head() : timelapse_on_photo_head();
     };
     bool has_insert_timelapse_gcode = false;
+    // Whether this layer visits the prime tower: a layer joined to the tower layer below that changes no filament
+    // and does not finish the tower layer has a tower but makes no visit, so the photo taken before a tower visit
+    // is not taken (mixed layer heights, Precise Z). It then takes the layer-end photo instead.
+    bool visited_wipe_tower = false;
     bool has_wipe_tower             = (layer_tools.has_wipe_tower && m_wipe_tower);
 
-    auto insert_timelapse_gcode = [this, print_z, &print]() -> std::string {
+    auto insert_timelapse_gcode = [this, reported_z, &print]() -> std::string {
         // BBL: BambuStudio's generate_timelapse_gcode, safe position and Z restore included.
         if (is_BBL_Printer())
-            return generate_timelapse_gcode(print, print_z, m_timelapse_photo_extruder).gcode;
+            return generate_timelapse_gcode(print, reported_z, m_timelapse_photo_extruder).gcode;
         std::string gcode_res;
         if (!m_config.time_lapse_gcode.value.empty() && m_writer.extruder() != nullptr) {
             // Orca #16680: the snapshot placeholders on every printer, not only the layer ones.
-            const DynamicConfig config = timelapse_gcode_config(print, print_z, m_timelapse_photo_extruder, false, false);
+            const DynamicConfig config = timelapse_gcode_config(print, reported_z, m_timelapse_photo_extruder, false, false);
             gcode_res = this->placeholder_parser_process("time_lapse_gcode", print.config().time_lapse_gcode.value,
                                                          m_writer.extruder()->id(), &config) +
                         "\n";
@@ -8577,6 +8704,19 @@ LayerResult GCode::process_layer(const Print& print,
     // BBS: don't use lazy_raise when enable spiral vase
     gcode += this->change_layer(print_z); // this will increase m_layer_index
     m_layer                  = &layer;
+    // Shared tool pass (S2): the group top every move between two visits rises to, with the highest z hop of the
+    // layer's filaments on top.
+    m_shared_pass_layer = SharedPassLayer();
+    m_shared_pass_last_top = 0.;
+    if (shared_layer) {
+        double z_hop = 0.;
+        for (const unsigned int extruder_id : layer_tools.extruders)
+            if (extruder_id < m_config.z_hop.values.size())
+                z_hop = std::max(z_hop, m_config.z_hop.get_at(extruder_id));
+        m_shared_pass_layer.active = true;
+        m_shared_pass_layer.safe_z = reported_z + m_config.z_offset.value + z_hop;
+        m_shared_pass_last_top     = reported_z + m_config.z_offset.value;
+    }
     m_object_layer_over_raft = false;
     // Mixed first slab (review S3): note the G-code layers a filament is still in its first layer phase on, for the
     // processor's tool change pre-heat. Nothing without a bed slab.
@@ -8590,7 +8730,8 @@ LayerResult GCode::process_layer(const Print& print,
             std::string timepals_gcode = insert_timelapse_gcode();
             if (!timepals_gcode.empty()) {
                 gcode += timepals_gcode;
-                m_writer.set_current_position_clear(false);
+                if (GCodeProcessor::gcode_moves_toolhead(timepals_gcode))
+                    m_writer.set_current_position_clear(false);
                 // BBS: check whether custom gcode changes the z position. Update if changed
                 double temp_z_after_timepals_gcode;
                 if (GCodeProcessor::get_last_z_from_gcode(timepals_gcode, temp_z_after_timepals_gcode, m_writer.get_position()(2))) {
@@ -8608,7 +8749,8 @@ LayerResult GCode::process_layer(const Print& print,
             std::string timepals_gcode = insert_timelapse_gcode();
             if (!timepals_gcode.empty()) {
                 gcode += timepals_gcode;
-                m_writer.set_current_position_clear(false);
+                if (GCodeProcessor::gcode_moves_toolhead(timepals_gcode))
+                    m_writer.set_current_position_clear(false);
                 double temp_z_after_timepals_gcode;
                 if (GCodeProcessor::get_last_z_from_gcode(timepals_gcode, temp_z_after_timepals_gcode, m_writer.get_position()(2))) {
                     Vec3d pos = m_writer.get_position();
@@ -8623,7 +8765,7 @@ LayerResult GCode::process_layer(const Print& print,
         // timelapse insertion below), so writing it here too took two photos per layer.
         if (!need_insert_timelapse_gcode_for_traditional && !m_config.time_lapse_gcode.value.empty()) {
             // Orca #16680: the snapshot placeholders on every printer, not only the layer ones.
-            const DynamicConfig config = timelapse_gcode_config(print, print_z, m_timelapse_photo_extruder, false, false);
+            const DynamicConfig config = timelapse_gcode_config(print, reported_z, m_timelapse_photo_extruder, false, false);
             gcode += this->placeholder_parser_process("time_lapse_gcode", print.config().time_lapse_gcode.value, m_writer.extruder()->id(),
                                                       &config) +
                      "\n";
@@ -8632,7 +8774,7 @@ LayerResult GCode::process_layer(const Print& print,
     if (!m_config.layer_change_gcode.value.empty()) {
         DynamicConfig config;
         config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
-        config.set_key_value("layer_z", new ConfigOptionFloat(print_z));
+        config.set_key_value("layer_z", new ConfigOptionFloat(reported_z));
         // Bambu two-extruder printer without a rack (X2D, H2D): the active nozzle is the current filament's
         // extruder. The global shim's 0 made the X2D's chamber autocooling pick by the left nozzle's size
         // ({if (nozzle_diameter_at_nozzle_id[current_nozzle_id] == 0.2)}). Rack printers keep the shim.
@@ -10765,8 +10907,19 @@ LayerResult GCode::process_layer(const Print& print,
                 if (group.skirt.empty())
                     continue;
 
+                // Shared tool pass (S2): the skirt is a visit at the anchor Z, left by a lift; nothing if it prints nothing.
+                const SharedPassLayer saved_shared_pass = m_shared_pass_layer;
+                const coordf_t        saved_nominal_z   = m_nominal_z;
+                this->shared_pass_visit(print_z);
                 std::string skirt_gcode = generate_skirt(print, group.skirt, Point(0, 0), layer.object()->config().skirt_start_angle,
                                                          layer_tools, layer, extruder_id, m_skirt_group_done[group_idx]);
+                if (m_shared_pass_layer.active) {
+                    if (skirt_gcode.empty()) {
+                        m_shared_pass_layer = saved_shared_pass;
+                        m_nominal_z         = saved_nominal_z;
+                    } else
+                        skirt_gcode += this->shared_pass_lift();
+                }
                 gcode += std::move(skirt_gcode);
             }
         }
@@ -10776,6 +10929,8 @@ LayerResult GCode::process_layer(const Print& print,
         if (has_wipe_tower) {
             const bool finish_tower_layer = extruder_id == layer_extruders.back() && layer_tools.wipe_tower_layer_ends;
             if (!m_wipe_tower->is_empty_wipe_tower_gcode(*this, extruder_id, finish_tower_layer)) {
+                // Shared tool pass (S2): to the tower (and any photo before it) from the group top.
+                gcode += this->shared_pass_lift();
                 if (need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode && !farthest_inline_photo() &&
                     (!bbl_dual_nozzle_timelapse || timelapse_head_ok())) {
                     gcode += this->retract(false, false, LiftType::NormalLift);
@@ -10784,7 +10939,8 @@ LayerResult GCode::process_layer(const Print& print,
                     std::string timepals_gcode = insert_timelapse_gcode();
                     if (!timepals_gcode.empty()) {
                         gcode += timepals_gcode;
-                        m_writer.set_current_position_clear(false);
+                        if (GCodeProcessor::gcode_moves_toolhead(timepals_gcode))
+                            m_writer.set_current_position_clear(false);
                         // BBS: check whether custom gcode changes the z position. Update if changed
                         double temp_z_after_timepals_gcode;
                         if (GCodeProcessor::get_last_z_from_gcode(timepals_gcode, temp_z_after_timepals_gcode, m_writer.get_position()(2))) {
@@ -10796,8 +10952,11 @@ LayerResult GCode::process_layer(const Print& print,
                     has_insert_timelapse_gcode = true;
                 }
                 gcode_toolchange = m_wipe_tower->tool_change(*this, extruder_id, finish_tower_layer);
+                visited_wipe_tower = true;
             }
         } else {
+            if (m_shared_pass_layer.active && m_writer.need_toolchange(extruder_id))
+                gcode += this->shared_pass_lift();
             if (bbl_dual_nozzle_timelapse && need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode &&
                 !farthest_inline_photo() && m_writer.need_toolchange(extruder_id) && timelapse_head_ok()) {
                 gcode += this->retract(false, false, LiftType::NormalLift);
@@ -10805,7 +10964,8 @@ LayerResult GCode::process_layer(const Print& print,
                 std::string timepals_gcode = insert_timelapse_gcode();
                 if (!timepals_gcode.empty()) {
                     gcode += timepals_gcode;
-                    m_writer.set_current_position_clear(false);
+                    if (GCodeProcessor::gcode_moves_toolhead(timepals_gcode))
+                        m_writer.set_current_position_clear(false);
                     double temp_z_after_timepals_gcode;
                     if (GCodeProcessor::get_last_z_from_gcode(timepals_gcode, temp_z_after_timepals_gcode, m_writer.get_position()(2))) {
                         Vec3d pos = m_writer.get_position();
@@ -10816,6 +10976,9 @@ LayerResult GCode::process_layer(const Print& print,
                 has_insert_timelapse_gcode = true;
             }
             gcode_toolchange = this->set_extruder(extruder_id, print_z);
+            // S3 review (a): the first travel after a change without a tower keeps the clearance key off had.
+            if (m_shared_pass_layer.active && ! gcode_toolchange.empty())
+                m_shared_pass_layer.after_change = true;
         }
         if (!gcode_toolchange.empty()) {
             // Disable vase mode for layers that has toolchange
@@ -10965,6 +11128,7 @@ LayerResult GCode::process_layer(const Print& print,
             m_object_layer_over_raft = false;
             for (const PrintInstance& instance : obj.instances()) {
                 this->set_origin(unscale(instance.shift));
+                this->shared_pass_visit(ltp.print_z());
                 // Mirror the normal per-instance loop's gcode_label_objects comment idiom
                 // (~6542-6545 start / ~6697-6700 end) so comment-parsing cancel-object
                 // tools (OctoPrint style) can attribute these partition extrusions too.
@@ -11099,6 +11263,21 @@ LayerResult GCode::process_layer(const Print& print,
         } else {
             instances_to_print = sort_print_object_instances(objects_by_extruder_it->second, layers, ordering, single_object_instance_idx);
         }
+        // Shared tool pass (S2): a grouped layer visits its members from the lowest up.
+        // (InstanceToPrint holds references, so it is ordered by index and rebuilt, not sorted in place.)
+        if (shared_layer) {
+            std::vector<size_t> order(instances_to_print.size());
+            for (size_t i = 0; i < order.size(); ++i)
+                order[i] = i;
+            std::stable_sort(order.begin(), order.end(), [&layers, &instances_to_print](size_t a, size_t b) {
+                return layers[instances_to_print[a].layer_id].print_z() < layers[instances_to_print[b].layer_id].print_z() - EPSILON;
+            });
+            std::vector<InstanceToPrint> sorted;
+            sorted.reserve(order.size());
+            for (const size_t i : order)
+                sorted.push_back(instances_to_print[i]);
+            instances_to_print.swap(sorted);
+        }
         // Orca #17655: chosen brims of this filament on instances the pass will not visit.
         gcode += emit_chosen_filament_brims(&instances_to_print);
 
@@ -11124,6 +11303,8 @@ LayerResult GCode::process_layer(const Print& print,
                 m_object_layer_over_raft = object_layer_over_raft;
                 if (m_config.reduce_crossing_wall)
                     m_avoid_crossing_perimeters.init_layer(*m_layer);
+                // Shared tool pass (S2): the instance prints at its own member Z, reached from the group top.
+                this->shared_pass_visit(layer_to_print.print_z());
 
                 // Orca #14333: the object's skirt group and brim print right before the object.
                 // Edge: after the object's config and layer are set, so the skirt and brim keep this
@@ -11241,12 +11422,21 @@ LayerResult GCode::process_layer(const Print& print,
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode &&
                             printer_structure == PrinterStructure::psI3 && has_infill(by_region_specific)) {
+                            // Shared tool pass (S2 review (k)): the photo leaves from inside a visit and its template
+                            // comes back at the member's Z. Go up to the group top first, and make the next travel a
+                            // visit again (up, level, down), whatever was printed above this member already.
+                            const double visit_z = m_nominal_z - m_config.z_offset.value;
                             gcode += this->retract(false, false, LiftType::NormalLift);
+                            if (m_shared_pass_layer.active) {
+                                gcode += m_writer.travel_to_z(m_shared_pass_layer.safe_z, "shared tool pass: up to the group top", true);
+                                m_writer.cancel_pending_lift();
+                            }
 
                             std::string timepals_gcode = insert_timelapse_gcode();
                             if (!timepals_gcode.empty()) {
                                 gcode += timepals_gcode;
-                                m_writer.set_current_position_clear(false);
+                                if (GCodeProcessor::gcode_moves_toolhead(timepals_gcode))
+                                    m_writer.set_current_position_clear(false);
                                 // BBS: check whether custom gcode changes the z position. Update if changed
                                 double temp_z_after_timepals_gcode;
                                 if (GCodeProcessor::get_last_z_from_gcode(timepals_gcode, temp_z_after_timepals_gcode, m_writer.get_position()(2))) {
@@ -11255,6 +11445,7 @@ LayerResult GCode::process_layer(const Print& print,
                                     m_writer.set_position(pos);
                                 }
                             }
+                            this->shared_pass_visit(visit_z);
                             has_insert_timelapse_gcode = true;
                         }
                         // Then print infill
@@ -11323,6 +11514,8 @@ LayerResult GCode::process_layer(const Print& print,
     // It goes after the layer's last extrusion and before any end-of-layer timelapse photo and the next layer's
     // layer change, so the Bambu layer-change / timelapse / tool-change sequences stay as they are. Not after
     // the first or the last layer, and never in spiral vase mode.
+    // Shared tool pass (S2): the layer ends at the group top, before the pause park, the photo and the next layer.
+    gcode += this->shared_pass_lift();
     if (object_layer != nullptr && !first_layer && !last_layer && !m_spiral_vase && m_writer.extruder() != nullptr) {
         double pause_target = 0.;
         for (const LayerToPrint &l : layers)
@@ -11346,14 +11539,16 @@ LayerResult GCode::process_layer(const Print& print,
         has_insert_timelapse_gcode = true;
     }
 
-    if ((!has_wipe_tower || bbl_dual_nozzle_timelapse) && need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode) {
+    const bool joined_without_tower_visit = has_wipe_tower && !visited_wipe_tower && layer_tools.joins_wipe_tower_layer_below();
+    if ((!has_wipe_tower || bbl_dual_nozzle_timelapse || joined_without_tower_visit) && need_insert_timelapse_gcode_for_traditional &&
+        !has_insert_timelapse_gcode) {
         if (bbl_dual_nozzle_timelapse) {
             // BambuStudio: a traditional photo taken on the other head, with no tower to hide the
             // head swap, can mark the surface.
             if (m_support_traditional_timelapse && m_config.timelapse_type.value == TimelapseType::tlTraditional &&
                 !has_wipe_tower && !timelapse_on_photo_head())
                 m_support_traditional_timelapse = false;
-        } else if (m_support_traditional_timelapse)
+        } else if (m_support_traditional_timelapse && !joined_without_tower_visit)
             m_support_traditional_timelapse = false;
 
         gcode += this->retract(false, false, LiftType::NormalLift);
@@ -11362,7 +11557,8 @@ LayerResult GCode::process_layer(const Print& print,
         std::string timepals_gcode = insert_timelapse_gcode();
         if (!timepals_gcode.empty()) {
             gcode += timepals_gcode;
-            m_writer.set_current_position_clear(false);
+            if (GCodeProcessor::gcode_moves_toolhead(timepals_gcode))
+                m_writer.set_current_position_clear(false);
             // BBS: check whether custom gcode changes the z position. Update if changed
             double temp_z_after_timepals_gcode;
             if (GCodeProcessor::get_last_z_from_gcode(timepals_gcode, temp_z_after_timepals_gcode, m_writer.get_position()(2))) {
@@ -11384,6 +11580,7 @@ LayerResult GCode::process_layer(const Print& print,
                                    << " split_fallbacks=" << pointillism_path_split_fallbacks;
     }
 
+    m_shared_pass_layer = SharedPassLayer();
     result.gcode                = std::move(gcode);
     result.cooling_buffer_flush = object_layer || raft_layer || last_layer;
     return result;
@@ -12700,6 +12897,12 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         m_height_slowdown_travel = height_slowdown;
     }
 
+    // Shared tool pass (S2): the first path of a visit is reached from the group top, straight down onto its start (the
+    // curved tops safe Z when that is higher; curved_tops_travel_to() then has no XY move left).
+    if (m_shared_pass_layer.pending)
+        gcode += this->shared_pass_travel_to(path.first_point(), path.role(), "move to first " + description + " point",
+                                             curved_top ? curved_safe_z :
+                                             sloped != nullptr ? get_sloped_z(sloped->slope_begin.z_ratio) : zaa_first_z);
     if (curved_top && !path.z_contour->block_comment.empty())
         gcode += path.z_contour->block_comment;
     if (curved_top)
@@ -14015,6 +14218,9 @@ double GCode::first_layer_travel_acceleration_override() const
 
 std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string comment, double z /* = DBL_MAX*/)
 {
+    // Shared tool pass (S2): the first travel of a visit goes up to the group top, level, and down.
+    if (m_shared_pass_layer.pending)
+        return this->shared_pass_travel_to(point, role, comment, z == DBL_MAX ? m_nominal_z : z);
     /*  Define the travel move as a line between current position and the taget point.
         This is expressed in print coordinates, so it will need to be translated by
         this->origin in order to get G-code coordinates.  */
@@ -14242,6 +14448,83 @@ std::string GCode::curved_tops_travel_to(const Point& point, ExtrusionRole role,
     return gcode;
 }
 
+// Shared tool pass (S2): see GCode.hpp. The next visit prints at member_print_z.
+void GCode::shared_pass_visit(double member_print_z)
+{
+    if (! m_shared_pass_layer.active)
+        return;
+    m_nominal_z                 = member_print_z + m_config.z_offset.value;
+    m_shared_pass_layer.pending = true;
+}
+
+// Shared tool pass (S2): retract and close the label block where the nozzle is, then straight up to the group top.
+// The Z move is forced (absolute): after a block the firmware skipped, the writer's Z need not be the nozzle's.
+std::string GCode::shared_pass_lift(ExtrusionRole role)
+{
+    std::string gcode;
+    if (! m_shared_pass_layer.active || m_writer.extruder() == nullptr)
+        return gcode;
+    gcode += this->retract(false, false, LiftType::NormalLift, role);
+    m_writer.add_object_end_labels(gcode);
+    gcode += m_writer.travel_to_z(m_shared_pass_layer.safe_z, "shared tool pass: up to the group top", true);
+    m_writer.cancel_pending_lift();
+    m_nominal_z                 = m_shared_pass_layer.safe_z;
+    m_need_change_layer_lift_z  = false;
+    m_shared_pass_layer.pending = false;
+    return gcode;
+}
+
+// Shared tool pass (S2): the first travel of a visit. Retract and wipe in the block being left, open the visit's block,
+// then (all inside it) straight up to the group top, level in XY, straight down to target_z.
+std::string GCode::shared_pass_travel_to(const Point& point, ExtrusionRole role, const std::string& comment, double target_z)
+{
+    std::string gcode;
+    m_shared_pass_layer.pending = false;
+    m_need_change_layer_lift_z  = false;
+    double safe_z               = std::max(m_shared_pass_layer.safe_z, target_z);
+    // S3 review (a): right after a tool change without a tower, do not come down to the group top before the travel.
+    // Travel at the Z the change template left (an absolute Z the writer read, e.g. Bambu's max_layer_z + 3) and at
+    // least a fixed clearance over the group top (templates that lift relatively, e.g. the U1's G91 Z1.5), capped by
+    // the printable height. Key off travels at the template's Z too, so no clearance is lost.
+    if (m_shared_pass_layer.after_change) {
+        m_shared_pass_layer.after_change = false;
+        double clear = std::max(m_writer.get_position().z(), m_shared_pass_layer.safe_z + SharedPassChangeClearance);
+        clear        = std::min(clear, double(m_config.printable_height.value) + m_config.z_offset.value);
+        safe_z       = std::max(safe_z, clear);
+    }
+
+    // Travel acceleration and jerk, as travel_to() sets them.
+    unsigned int acceleration_to_set = 0;
+    double       jerk_to_set         = 0.;
+    if (this->process_flow_value(m_config.default_acceleration) > 0 && this->process_flow_value(m_config.travel_acceleration) > 0)
+        acceleration_to_set = (unsigned int) floor(this->process_flow_value(m_config.travel_acceleration) + 0.5);
+    if (this->process_flow_value(m_config.default_jerk) > 0 && this->process_flow_value(m_config.travel_jerk) > 0)
+        jerk_to_set = this->process_flow_value(m_config.travel_jerk);
+    if (m_writer.get_gcode_flavor() == gcfKlipper) {
+        gcode += m_writer.set_accel_and_jerk(acceleration_to_set, jerk_to_set);
+    } else {
+        gcode += m_writer.set_travel_acceleration(acceleration_to_set);
+        gcode += m_writer.set_jerk_xy(jerk_to_set);
+    }
+
+    // 1. Retract and wipe where the nozzle is, in the block being left.
+    gcode += this->retract(false, false, LiftType::NormalLift, role);
+    // 2. The visit's own label block holds its up, level and down moves.
+    m_writer.add_object_change_labels(gcode);
+    gcode += m_writer.travel_to_z(safe_z, "shared tool pass: up to the group top", true);
+    // The group top is the hop: drop the one retract() asked for.
+    m_writer.cancel_pending_lift();
+    m_avoid_crossing_perimeters.reset_once_modifiers();
+    // 3. Level, straight.
+    const Vec2d dest = this->point_to_gcode(point);
+    if (! m_last_pos_defined || m_last_pos != point)
+        gcode += m_writer.travel_to_xyz(Vec3d(dest.x(), dest.y(), safe_z), comment);
+    // 4. Straight down to the visit's Z.
+    gcode += m_writer.travel_to_z(target_z, "shared tool pass: down to the layer", true);
+    this->set_last_pos(point);
+    return gcode;
+}
+
 // EdgeSlicer, curved tops (design R5): the nozzle ends the block's last path at the surface, maybe
 // at the rim with the high part of the surface under the head. Whatever comes next (the end G-code,
 // a travel to another island) must not start from there: retract and wipe in place (the wipe runs
@@ -14295,13 +14578,26 @@ bool GCode::needs_retraction(const Polyline& travel, ExtrusionRole role, LiftTyp
         std::pair<float, float> z_range;
         z_range.second = m_layer ? m_layer->print_z : 0.f;
         z_range.first  = std::max(0.f, z_range.second - protect_z);
-        std::vector<LayerPtrs>   layers_of_objects;
-        std::vector<BoundingBox> boundingBox_for_objects;
-        VecOfPoints              objects_instances_shift;
-        std::vector<size_t> idx_of_object_sorted = m_curr_print->layers_sorted_for_object(z_range.first, z_range.second, layers_of_objects,
-                                                                                          boundingBox_for_objects, objects_instances_shift);
-
-        std::vector<bool> is_layers_of_objects_sorted(layers_of_objects.size(), false);
+        // OrcaSlicer #17335: the layers in the z range, collected and sorted once per range rather than once per travel.
+        // The sort is the one each object got before when a travel first crossed its box: the same input in the same
+        // order, so the same order of the layers.
+        OverhangLayersCache &cache = m_overhang_layers_cache;
+        if (!cache.valid || cache.z_min != z_range.first || cache.z_max != z_range.second) {
+            cache.layers_of_objects.clear();
+            cache.boundingBox_for_objects.clear();
+            cache.idx_of_object_sorted = m_curr_print->layers_sorted_for_object(z_range.first, z_range.second, cache.layers_of_objects,
+                                                                                cache.boundingBox_for_objects, cache.objects_instances_shift);
+            for (LayerPtrs &layers : cache.layers_of_objects)
+                std::sort(layers.begin(), layers.end(),
+                          [](auto left, auto right) { return left->loverhangs_bbox.area() > right->loverhangs_bbox.area(); });
+            cache.z_min = z_range.first;
+            cache.z_max = z_range.second;
+            cache.valid = true;
+        }
+        const std::vector<LayerPtrs>   &layers_of_objects       = cache.layers_of_objects;
+        const std::vector<BoundingBox> &boundingBox_for_objects = cache.boundingBox_for_objects;
+        const VecOfPoints              &objects_instances_shift = cache.objects_instances_shift;
+        const std::vector<size_t>      &idx_of_object_sorted    = cache.idx_of_object_sorted;
 
         for (size_t idx : idx_of_object_sorted) {
             for (const Point& instance_shift : objects_instances_shift[idx]) {
@@ -14318,12 +14614,6 @@ bool GCode::needs_retraction(const Polyline& travel, ExtrusionRole role, LiftTyp
                 temp.emplace_back(std::move(instance_bbox.polygon()));
                 if (intersection_pl(travel, temp).empty())
                     continue;
-
-                if (!is_layers_of_objects_sorted[idx]) {
-                    std::sort(layers_of_objects[idx].begin(), layers_of_objects[idx].end(),
-                              [](auto left, auto right) { return left->loverhangs_bbox.area() > right->loverhangs_bbox.area(); });
-                    is_layers_of_objects_sorted[idx] = true;
-                }
 
                 for (const auto& layer : layers_of_objects[idx]) {
                     for (ExPolygon overhang : layer->loverhangs) {
@@ -14469,6 +14759,10 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
     }
 
     if (needs_lift && can_lift) {
+        // Shared tool pass (S2 review (b)): in a grouped layer the hop inside a visit stays below a neighbour's top for its
+        // first part, and a spiral or slope lift swings outside the object while it rises. Straight up instead.
+        if (m_shared_pass_layer.active)
+            lift_type = LiftType::NormalLift;
         gcode += m_writer.lift(lift_type, m_spiral_vase != nullptr);
     }
 

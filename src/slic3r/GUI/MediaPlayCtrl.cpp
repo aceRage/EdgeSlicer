@@ -1,4 +1,5 @@
 #include "MediaPlayCtrl.h"
+#include "libslic3r/AgentTestMode.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/Label.hpp"
@@ -1063,6 +1064,7 @@ void MediaPlayCtrl::media_proc()
 
 bool MediaPlayCtrl::start_stream_service(bool *need_install)
 {
+    if (Slic3r::AgentTestMode::refuse("starting the camera stream tools")) return false;
 #ifdef __WIN32__
     auto tools_dir = boost::nowide::widen(data_dir())  + L"\\cameratools\\";
     auto file_source = tools_dir + L"bambu_source.exe";

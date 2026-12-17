@@ -1,4 +1,5 @@
 #include <wx/button.h>
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "GUI_AuxiliaryList.hpp"
 #include "I18N.hpp"
 #include "wxExtensions.hpp"
@@ -66,7 +67,7 @@ AuxiliaryList::AuxiliaryList(wxWindow* parent)
 		wxDataViewItem sel_item = this->GetSelection();
 		AuxiliaryModelNode* sel = (AuxiliaryModelNode*)sel_item.GetID();
 		if (sel != nullptr && !sel->IsContainer()) {
-			wxLaunchDefaultApplication(sel->path, 0);
+			Slic3r::GUI::launch_default_application(sel->path, 0);
 		}
 		else {
 			evt.Skip();
@@ -219,7 +220,7 @@ void AuxiliaryList::on_context_menu(wxDataViewEvent& evt)
 		append_menu_item(menu, wxID_ANY, _L("Open"), wxEmptyString,
 			[this, node](wxCommandEvent&)
 			{
-				wxLaunchDefaultApplication(node->path, 0);
+				Slic3r::GUI::launch_default_application(node->path, 0);
 			});
 		append_menu_item(menu, wxID_ANY, _L("Delete"), wxEmptyString,
 			[this, item](wxCommandEvent&)
@@ -285,7 +286,7 @@ void AuxiliaryList::on_left_dclick(wxMouseEvent& evt)
 	wxDataViewItem sel_item = this->GetSelection();
 	AuxiliaryModelNode* sel = (AuxiliaryModelNode*)sel_item.GetID();
 	if (sel != nullptr && !sel->IsContainer()) {
-		wxLaunchDefaultApplication(sel->path, 0);
+		Slic3r::GUI::launch_default_application(sel->path, 0);
 	}
 	else {
 		evt.Skip();

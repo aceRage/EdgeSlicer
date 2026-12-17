@@ -271,6 +271,9 @@ void AppConfig::set_defaults()
     // Orca #16291: center of mass markers in Prepare and Preview.
     if (get("show_center_of_mass").empty())
         set_bool("show_center_of_mass", false);
+    // Edge: Surface Collision view option (Prepare), off by default.
+    if (get("show_surface_collision").empty())
+        set_bool("show_surface_collision", false);
 
     if (get("zoom_to_mouse").empty())
         set_bool("zoom_to_mouse", false);
@@ -415,6 +418,11 @@ void AppConfig::set_defaults()
     // Orca
     if(get("show_splash_screen").empty()) {
         set_bool("show_splash_screen", true);
+    }
+
+    // Orca #16467: 24-hour clock stays the default; Preferences > General can switch to 12-hour.
+    if (get("use_12h_time_format").empty()) {
+        set_bool("use_12h_time_format", false);
     }
 
     if(get("auto_arrange").empty()) {

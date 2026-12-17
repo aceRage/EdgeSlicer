@@ -3,6 +3,7 @@
 
 #include <iomanip>
 #include <locale>
+#include <sstream>
 #include <utility>
 #include <functional>
 #include <type_traits>
@@ -10,6 +11,7 @@
 #include <regex>
 #include <string_view>
 #include <algorithm>
+#include <ctime>
 
 #include <boost/system/error_code.hpp>
 #include <boost/algorithm/string.hpp>
@@ -93,6 +95,10 @@ extern std::string log_memory_info(bool ignore_loglevel = false);
 // Debug-level log line "memory step [where] WorkingSet ...; PrivateBytes ...; Pagefile(peak) ..." (Windows: the
 // peak is the peak commit so far). Nothing below debug level. Marks step boundaries of a slice for memory traces.
 extern void log_memory_step(const char *where);
+// Windows: the process's private bytes, and the live bytes of the process heap (the CRT's malloc; tbbmalloc's pools
+// are outside it). 0 where not measured (other platforms, or the call failed).
+extern size_t current_process_private_bytes();
+extern size_t current_process_heap_live_bytes();
 extern void disable_multi_threading();
 // Returns the size of physical memory (RAM) in bytes.
 extern size_t total_physical_memory();
@@ -194,6 +200,8 @@ void set_log_observer(std::function<void(int severity, const std::string& messag
  * TODO : This interface may have truncation issues.
  */
 void flush_logs();
+// MCP port (OrcaSlicer #17819): the log file being written, UTF-8, or "" when no log file is open.
+std::string get_log_file_name();
 
 // A special type for strings encoded in the local Windows 8-bit code page.
 // This type is only needed for Perl bindings to relay to Perl that the string is raw, not UTF-8 encoded.
@@ -750,20 +758,22 @@ inline std::string get_bbl_monitor_time_dhm(float time_in_secs)
     return buffer;
 }
 
-inline std::string get_bbl_monitor_end_time_dhm(float time_in_secs)
+// Clock time as "HH:MM" (24 h) or "hh:MM AM/PM" (12 h).
+inline std::string format_clock_time(int hour, int minute, bool use_12h_format)
 {
-    if (time_in_secs == 0.0f)
-        return {};
-
-    std::stringstream stream;
-    boost::posix_time::ptime now = boost::posix_time::second_clock::local_time();
-    auto endTime = now + boost::posix_time::seconds(static_cast<int>(time_in_secs));
-    auto facet = new boost::posix_time::time_facet("%H:%M");//%Y-%m-%d %H:%M:%S
-    stream.imbue(std::locale(std::locale::classic(), facet));
-    stream << endTime;
-
+    std::ostringstream stream;
+    stream << std::setfill('0') << std::setw(2) << (use_12h_format ? (hour % 12 == 0 ? 12 : hour % 12) : hour)
+           << ':' << std::setw(2) << minute;
+    if (use_12h_format)
+        stream << (hour >= 12 ? " PM" : " AM");
     return stream.str();
 }
+
+// The time of day a print ends (24 h, or 12 h when `use_12h_format`), followed by "+N" when that is N days
+// after `now`, e.g. "14:30 +1".
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format, std::time_t now);
+
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format = false);
 
 inline std::string get_bbl_remain_time_dhms(float time_in_secs)
 {

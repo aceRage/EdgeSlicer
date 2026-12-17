@@ -33,8 +33,11 @@ set(lisbslic3r_sources
     Algorithm/RegionExpansion.cpp
     Algorithm/RegionExpansion.hpp
     AnyPtr.hpp
+    AgentTestMode.cpp
+    AgentTestMode.hpp
     AppConfig.cpp
     AppConfig.hpp
+    AsciiCtype.hpp
     BambuConfigCompat.cpp
     BambuConfigCompat.hpp
     PresetQuarantine.cpp
@@ -417,6 +420,8 @@ set(lisbslic3r_sources
     GCode/LayerTimeSpeedSmoothingFilter.hpp
     GCode/MinLayerTimePause.cpp
     GCode/MinLayerTimePause.hpp
+    GCode/MixedLayeringTower.cpp
+    GCode/MixedLayeringTower.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/ElegooGCodeProcessorHelper.cpp
@@ -622,6 +627,7 @@ set(lisbslic3r_sources
     Optimize/Optimizer.hpp
     Orient.cpp
     Orient.hpp
+    ParallelForFirstError.hpp
     ParameterUtils.cpp
     ParameterUtils.hpp
     pchheader.cpp
@@ -672,6 +678,7 @@ set(lisbslic3r_sources
     MemoryMode.cpp
     MemoryMode.hpp
     PrintBase.hpp
+    WarningText.hpp
     SlicingStatusCollector.hpp
     PrintConfig.cpp
     PrintConfig.hpp
@@ -768,6 +775,8 @@ set(lisbslic3r_sources
     Support/SupportMergePlan.hpp
     Support/SupportOverhangDetect.cpp
     Support/SupportOverhangDetect.hpp
+    Support/SupportOverlapCheck.cpp
+    Support/SupportOverlapCheck.hpp
     Support/SupportOverhangHighlight.cpp
     Support/SupportOverhangHighlight.hpp
     Support/SupportParameters.hpp
@@ -878,6 +887,8 @@ set(lisbslic3r_sources
     ZipWorkCleaner.hpp
     CoalescingWorker.cpp
     CoalescingWorker.hpp
+    SurfaceCollision.cpp
+    SurfaceCollision.hpp
 )
 
 if (APPLE)
@@ -894,6 +905,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
 # -DSLIC3R_UNITY_BUILD=ON: these sources do not survive being merged with their batch neighbours
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r SKIP
+    AgentTestMode.cpp               # tests/automation links it alone; a batch would pull its neighbours' dependencies
     Config.cpp                      # CEREAL_REGISTER_TYPE binds to every archive included before it
     Model.cpp                       # CEREAL_REGISTER_TYPE binds to every archive included before it
     ObjectID.cpp                    # CEREAL_REGISTER_TYPE binds to every archive included before it

@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "slic3r/Utils/PrintHost.hpp"
+#include "SkipObjects.hpp"
 
 namespace Slic3r {
 class MachineObject;
@@ -51,6 +52,8 @@ struct Request
     // load_filament / unload_filament: ams=<AMS id, 128+ for an AMS HT, 254 / 255 for an external
     // spool>&slot=<0..3> on a Bambu printer; slot=<toolhead 0..3> (no ams) on a Snapmaker U1.
     std::string ams, slot;
+    // skip_objects (SkipObjects.hpp): ids=<id>,<id>,... as GET /api/printers/{id}/objects names them.
+    std::string ids;
 };
 
 // Everything prepare() worked out on the GUI thread; run() only sends the command.
@@ -110,6 +113,10 @@ struct Prepared
     bool           cc2 { false };
     int            cc2_method { -1 };
     std::string    cc2_token;
+    // skip_objects: the objects, in the printer's own spelling, that `script` excludes (a Bambu
+    // printer: the identify_ids, as strings here and as the numbers command_task_partskip sends).
+    std::vector<std::string> skip_ids;
+    std::vector<int>         skip_int_ids;
 };
 
 struct Sink
@@ -155,6 +162,51 @@ bool speaks_sdcp(const std::string& host_type_key, const std::string& printer_mo
 // The Centauri Carbon 2 / Centauri 2 on "elegoolink": its live state comes from the hub's MQTT
 // connection to it (ElegooCc2Monitor).
 bool speaks_cc2(const std::string& host_type_key, const std::string& printer_model);
+
+// ---- skip objects v1 (SkipObjects.hpp), Moonraker printers: sm:<id>, host, connect (a ph:<id>
+// device is read-only here: 501 unsupported) ----
+//
+// Unlike prepare(), both of these run on the request thread: they read the printer's exclude_object
+// status fresh over HTTP (the GUI thread must not wait on the network) and only ask the GUI thread
+// for the lists that live there. A Bambu printer (P1) is read from its MachineObject on the GUI
+// thread and from the job's skip index entry (or archived file) on this one.
+
+// action=skip_objects: every check of the contract's section 4, against that fresh reading, then the
+// one /printer/gcode/script run() sends (or, on a dry run, does not). A refusal is
+// {error, code, message} (SkipObjects::error_json).
+SkipObjects::Refusal prepare_skip_objects(const Request& req, std::shared_ptr<Prepared>& out);
+
+// GET /api/printers/{id}/objects: the 200 body (SkipObjects::objects_json) or the error.
+struct ObjectsAnswer
+{
+    int         status { 200 };
+    std::string body;
+};
+ObjectsAnswer objects(const std::string& printer);
+
+// P1, Bambu printers (SkipObjects::Bambu): the job is found by what the printer's push says it runs,
+// first in the skip index every Bambu send leaves, then in the G-code archive (cached per job). The command
+// goes over the connection the PC already has, through MachineObject::command_task_partskip.
+//
+// describe_bambu() leaves the push it read in the row's BAMBU_SKIP_PUSH field (GUI thread); the
+// request thread then answers the row's skip_objects with bambu_skip_row() - which may read the
+// skip index or the archive - and removes the field.
+constexpr const char* BAMBU_SKIP_PUSH = "_skip_objects_push";
+nlohmann::json bambu_skip_row(const nlohmann::json& push);
+
+// ---- the desktop's Skip objects window and buttons (SkipObjectsDialog.hpp) ----
+//
+// They go through the same calls as the phone: objects() for the list, the control route
+// (RemoteAccess::monitor_skip_objects -> prepare_skip_objects -> run) for the skip, and for a button's
+// state the same skip_objects a row of /api/printers carries.
+
+// GUI thread: what a Bambu printer's push says, as bambu_skip_row(push_to_json(...)) answers from.
+SkipObjects::Bambu::Push bambu_skip_push(MachineObject* m);
+// Request / worker thread, never the GUI one: one printer's row skip_objects ({available, total,
+// skipped} or {available false, reason, message}). A Moonraker printer (sm:<id>, host, connect; a
+// ph:<id> device is read-only) is read fresh over HTTP; a Bambu one from its MachineObject (on the GUI
+// thread) and the skip index.
+nlohmann::json skip_row(const std::string& printer);
 
 // Whether an action is one of the settings verbs (set_temp, set_speed, set_light, set_fan).
 bool is_setting_verb(const std::string& action);

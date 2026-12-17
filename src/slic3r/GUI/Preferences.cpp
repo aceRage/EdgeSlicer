@@ -1,6 +1,7 @@
 #include "Preferences.hpp"
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
+#include "SelectionHighlightStyle.hpp"
 #include "CostsDialog.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
@@ -45,6 +46,7 @@
 #include "libslic3r/ZipWorkCleaner.hpp"
 #include "ModelBrowserPanel.hpp"
 #include "LayerlingPanel.hpp"
+#include "WebViewDialog.hpp"
 #include "slic3r/Utils/DiscordPresence.hpp"
 
 #ifdef __WINDOWS__
@@ -310,13 +312,16 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
 
             m_current_language_selected = combobox->GetSelection();
             if (m_current_language_selected >= 0 && m_current_language_selected < vlist.size()) {
-                app_config->set(param, vlist[m_current_language_selected]->CanonicalName.ToUTF8().data());
+                m_pending_language = vlist[m_current_language_selected]->CanonicalName.ToUTF8().data();
+                m_recreate_GUI = true;
 
-                wxGetApp().load_language(vlist[m_current_language_selected]->CanonicalName, false);
-                Close();
-                // Reparent(nullptr);
-                GetParent()->RemoveChild(this);
-                wxGetApp().recreate_GUI(_L("Changing application language"));
+                // The custom dropdown is still unwinding its selection event when this
+                // handler runs. Ending the modal dialog now can destroy the dialog and
+                // dropdown before their event handlers finish. GUI_App::open_preferences()
+                // applies the language change after this stack dialog is destroyed.
+                CallAfter([this]() {
+                    EndModal(wxID_OK);
+                });
             }
         }
 
@@ -376,15 +381,9 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
                 return;
-            } else {
-                wxGetApp().sm_request_user_logout();
-                config->set("region", region.ToStdString());
-                EndModal(wxID_CANCEL);
             }
-
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
+            wxGetApp().sm_request_user_logout();
+            config->set("region", region.ToStdString());
         } else {
             MessageDialog msg_wingow(nullptr,
                                      _L("Switching the region requires application restart.\n") + "\n" + _L("Do you want to continue?"),
@@ -394,12 +393,15 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
                 return;
             }
             config->set("region", region.ToStdString());
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
         }
 
-        wxGetApp().update_publish_status();
+        // Same shape as the language combobox (Snapmaker #1331): do not recreate while
+        // this modal PreferencesDialog and its dropdown are still on the stack.
+        // GUI_App::open_preferences() recreates after EndModal returns and dlg is destroyed.
+        m_recreate_GUI = true;
+        CallAfter([this]() {
+            EndModal(wxID_OK);
+        });
         e.Skip();
     });
 
@@ -1268,7 +1270,8 @@ wxBoxSizer *PreferencesDialog::create_item_gizmo_panel_opacity(wxWindow *parent,
 }
 
 // Selected-object highlight. "selection_highlight_style": "glow" (default: white/yellow edge with
-// a soft halo that stays off neighbouring parts) or "thin" (a crisp 1-2 px outline, no halo).
+// a soft halo that stays off neighbouring parts), "thin" (a crisp 1-2 px outline, no halo) or
+// "none" (no outline and no halo; only the faint fill over the selection). Unknown = glow.
 // "selection_glow_strength": 0-200 % of the default halo. Both are read by GLCanvas3D every
 // highlighted frame, so redrawing the 3D views is all a change needs.
 wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
@@ -1299,21 +1302,22 @@ wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
         return title;
     };
 
-    const bool thin = app_config->get(style_param) == "thin";
-    const wxString style_tooltip = _L("How selected objects and parts are outlined in the 3D view.\nGlow: a white edge (yellow in the assembly view) with a soft halo over the background; the halo never covers neighbouring parts.\nThin outline: a crisp thin line around the selection, no halo - best for assemblies with touching parts.");
+    const SelectionHighlightKind kind = parse_selection_highlight_kind(app_config->get(style_param));
+    const wxString style_tooltip = _L("How selected objects and parts are outlined in the 3D view.\nGlow: a white edge (yellow in the assembly view) with a soft halo over the background; the halo never covers neighbouring parts.\nThin outline: a crisp thin line around the selection, no halo - best for assemblies with touching parts.\nNo outline: no line and no halo at all, only a faint grey tint over the selection - best for colour views where an outline would cover touching parts.");
     wxBoxSizer *style_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto style_combo = new ::ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, DESIGN_LARGE_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     style_combo->SetFont(::Label::Body_13);
     style_combo->GetDropDown().SetFont(::Label::Body_13);
     style_combo->Append(_L("Glow"));
     style_combo->Append(_L("Thin outline"));
-    style_combo->SetSelection(thin ? 1 : 0);
+    style_combo->Append(_L("No outline"));
+    style_combo->SetSelection(kind == SelectionHighlightKind::None ? 2 : (kind == SelectionHighlightKind::Thin ? 1 : 0));
     style_combo->SetToolTip(style_tooltip);
     style_sizer->Add(0, 0, 0, wxEXPAND | wxLEFT, 23);
     style_sizer->Add(make_title(_L("Selection highlight"), style_tooltip), 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     style_sizer->Add(style_combo, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
 
-    const wxString strength_tooltip = _L("Strength of the Glow halo around the selection, in percent of the default. 0 % leaves only the edge line. Only used by the Glow style.");
+    const wxString strength_tooltip = _L("Strength of the Glow halo around the selection, in percent of the default. 0 % leaves only the edge line. Only used by the Glow style (the box stays editable for the other styles; the value is kept).");
     float strength = 100.0f;
     try {
         strength = std::clamp(std::stof(app_config->get(strength_param)), 0.0f, 200.0f);
@@ -1356,8 +1360,10 @@ wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
 
     // Bound on the combo itself: it re-sends both a drop-down pick and an arrow-key change there.
     style_combo->Bind(wxEVT_COMBOBOX, [this, style_param, style_combo, redraw_3d_views](wxCommandEvent &e) {
-        const bool thin_selected = style_combo->GetSelection() == 1;
-        app_config->set(style_param, thin_selected ? "thin" : "glow");
+        const int  selected = style_combo->GetSelection();
+        const auto picked   = selected == 2 ? SelectionHighlightKind::None :
+                              (selected == 1 ? SelectionHighlightKind::Thin : SelectionHighlightKind::Glow);
+        app_config->set(style_param, selection_highlight_kind_value(picked));
         app_config->save();
         redraw_3d_views();
         e.Skip();
@@ -1658,6 +1664,12 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         if (param == "model_browser_beta") {
             if (MainFrame* mf = wxGetApp().mainframe; mf != nullptr && mf->m_home != nullptr)
                 mf->m_home->refresh_models_entry();
+        }
+
+        // Recent-project timestamps on the start page follow the clock format.
+        if (param == "use_12h_time_format") {
+            if (MainFrame* mf = wxGetApp().mainframe; mf != nullptr && mf->m_webview != nullptr)
+                mf->m_webview->SendRecentList(-1);
         }
 
         #ifdef __WXMSW__
@@ -2138,7 +2150,9 @@ void PreferencesDialog::finish_row(PrefSection *sec, wxSizer *content, bool inde
     auto *outer = new wxBoxSizer(wxVERTICAL);
     outer->Add(line, 1, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(3));
     panel->SetSizer(outer);
-    panel->SetMinSize(wxSize(-1, FromDIP(36)));
+    // At least 36 DIP, but never less than the content: a row with two lines (selection highlight)
+    // needs both, and a fixed minimum height hides everything below the first line.
+    panel->SetMinSize(wxSize(-1, std::max(FromDIP(36), outer->CalcMin().y)));
 
     pref_paint_row(panel, panel->GetBackgroundColour());
 
@@ -2478,6 +2492,10 @@ wxWindow* PreferencesDialog::create_page_general()
     std::vector<wxString> DefaultPage = {_L("Home"), _L("Prepare")};
     add_row(sec, create_item_combobox(_L("Default Page"), row(sec), _L("Set the page opened on startup."), "default_page", DefaultPage));
     add_row(sec, create_item_checkbox(_L("Show splash screen"), row(sec), _L("Show the splash screen during startup."), 50, "show_splash_screen"));
+    add_row(sec, create_item_checkbox(_L("Use 12-hour time format"), row(sec),
+        _L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+           "24-hour format."),
+        50, "use_12h_time_format"));
     add_row(sec, create_item_checkbox(_L("Show \"Tip of the day\" notification after start"), row(sec), _L("If enabled, useful hints are displayed at startup."), 50, "show_hints"));
     add_row(sec, create_item_checkbox(_L("Allow only one EdgeSlicer instance"), row(sec),
     #if __APPLE__

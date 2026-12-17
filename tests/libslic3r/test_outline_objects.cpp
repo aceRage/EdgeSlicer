@@ -693,7 +693,7 @@ TEST_CASE("Clicker fit test", "[OutlineObjects]")
 }
 
 // The whole way the dialog goes: image -> trace -> silhouette -> object
-TEST_CASE("Objects from a traced image", "[OutlineObjects]")
+TEST_CASE("Objects from a traced image", "[OutlineObjects][slow]")
 {
     // A wavy blob with an eye and a mouth in other colours on a transparent background
     TraceImage img;

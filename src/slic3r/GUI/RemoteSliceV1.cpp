@@ -1,4 +1,5 @@
 #include "RemoteSliceV1.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/CostEstimate.hpp"
 #include "libslic3r/CostPricing.hpp"
@@ -332,7 +333,7 @@ nlohmann::json sheet_json(const Sheet& s)
 
 static std::string upper(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::toupper(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_toupper(c); });
     return s;
 }
 

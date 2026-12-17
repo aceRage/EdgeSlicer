@@ -1,4 +1,5 @@
 #include "U1LocalFirst.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_generators.hpp>
@@ -82,7 +83,7 @@ bool is_method_not_found(const json& response)
     }
     if (e.contains("message") && e["message"].is_string()) {
         std::string msg = e["message"].get<std::string>();
-        std::transform(msg.begin(), msg.end(), msg.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+        std::transform(msg.begin(), msg.end(), msg.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
         return msg.find("method not found") != std::string::npos || msg.find("not registered") != std::string::npos;
     }
     return false;

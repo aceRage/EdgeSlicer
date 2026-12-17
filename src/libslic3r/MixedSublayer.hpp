@@ -79,6 +79,16 @@ struct MixedRatioRowState
 // Returns an empty list when the row has fewer than two usable components.
 std::vector<MixedRatioComponent> mixed_ratio_components(const MixedFilament &row, size_t num_physical, double gradient_t = -1.);
 
+// A colour-stop gradient row (3+ stops) on whole layers ("Filament for Features": walls on the row, infill on
+// another filament): the 1-based filament each of the first `count` layers prints with (0 where the row has no
+// usable components). Layer i of the N layers sits at t = (2i + 1) / (2N), as the two-colour whole-layer ramp
+// (mixed_z_gradient_layer_picks); its shares are mixed_ratio_components(row, num_physical, t), the ones the Ratio
+// planner gives a part on the row. Every filament accrues its share of the layer height and the one owed the most
+// prints the layer and pays the height back (ties: the earlier stop), the same deficit rule as
+// mixed_z_gradient_layer_picks, so the bands follow the stops. `count` larger than the layer count: all layers.
+std::vector<unsigned int> mixed_z_gradient_stop_layer_picks(const MixedFilament &row, size_t num_physical,
+                                                            const std::vector<double> &layer_heights, size_t count = size_t(-1));
+
 // The Ratio passes of one layer, bottom to top. The heights always sum to `layer_height`.
 //   * Each component wants ratio x lh plus its carry. A component whose want is below its floor gets no pass;
 //     its share carries to the next layer (D5, Bambu Studio has no floor). The others are scaled so the layer

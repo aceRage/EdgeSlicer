@@ -1926,6 +1926,20 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     const double        global_layer_height = layer_height_opt != nullptr ? layer_height_opt->getFloat() : 0.08;
     double              max_height          = 0.;
     double              layer_height        = std::numeric_limits<double>::max();
+    // Mixed layer heights with a prime tower: each object as Print::mixed_layering_objects() sees it.
+    std::vector<MixedLayeringObject> mixed_objects;
+    std::vector<const ModelObject *> mixed_model_objects;
+    std::vector<int>                 mixed_object_indices; // S3: their indices in the model
+    std::vector<unsigned int> filament_ids;
+    for (int id : plate_extruders)
+        if (id > 0)
+            filament_ids.push_back(static_cast<unsigned int>(id - 1));
+    // PR 3: once an object of the plate has custom layering, every object's profile, so mixed_layering_heights_differ()
+    // makes Print's test (mixed_layering_differs()).
+    bool any_custom_layering = false;
+    for (int obj_idx = 0; obj_idx < int(m_model->objects.size()); ++obj_idx)
+        if ((use_global_objects || contain_any_instance_totally(obj_idx)) && m_model->objects[obj_idx]->has_custom_layering())
+            any_custom_layering = true;
     for (int obj_idx = 0; obj_idx < int(m_model->objects.size()); ++obj_idx) {
         const ModelObject *object = m_model->objects[obj_idx];
         if (!use_global_objects && !contain_any_instance_totally(obj_idx))
@@ -1933,22 +1947,77 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         // Per instance, to match PrintObject::size(); the union over instances differs once
         // they are rotated apart. The cached convex hull has the mesh's z extent and is cheap
         // enough for every scene reload.
+        double object_height = 0.;
         for (int inst_idx = 0; inst_idx < int(object->instances.size()); ++inst_idx) {
             if (!use_global_objects && !contain_instance_totally(obj_idx, inst_idx))
                 continue;
-            max_height = std::max(max_height, object->instance_convex_hull_bounding_box(inst_idx, true).size().z());
+            object_height = std::max(object_height, object->instance_convex_hull_bounding_box(inst_idx, true).size().z());
         }
+        max_height = std::max(max_height, object_height);
         const ConfigOption *object_layer_height = object->config.option("layer_height");
-        layer_height = std::min(layer_height, object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height);
+        const double        object_layer        = object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height;
+        layer_height = std::min(layer_height, object_layer);
+        // PR 3: a variable layer height profile or height range modifiers: the layers it will print, as Print reads them.
+        PlannedObjectLayering planned = planned_object_layering(config, *object, filament_ids, any_custom_layering);
+        mixed_objects.push_back({object_layer, object_height, {}, std::move(planned.layer_zs), std::move(planned.profile)});
+        mixed_model_objects.push_back(object);
+        mixed_object_indices.push_back(obj_idx);
     }
     if (layer_height == std::numeric_limits<double>::max())
         layer_height = global_layer_height;
 
-    std::vector<unsigned int> filament_ids;
-    for (int id : plate_extruders)
-        if (id > 0)
-            filament_ids.push_back(static_cast<unsigned int>(id - 1));
-    return Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height);
+    // Mixed layer heights with a prime tower (PR 2): the tool changes its tower layers hold, from each object's filaments
+    // (read off the passed config, as Print reads them off its full config). 1 when the objects share one layer height.
+    double purge_factor = 1.;
+    if (mixed_layering_heights_differ(mixed_objects)) {
+        for (size_t i = 0; i < mixed_objects.size(); ++i) {
+            std::vector<int> ids;
+            append_object_plate_filament_ids(*mixed_model_objects[i], config, ids);
+            for (int id : ids)
+                if (id > 0)
+                    mixed_objects[i].filaments.push_back(unsigned(id - 1));
+            sort_remove_duplicates(mixed_objects[i].filaments);
+        }
+        purge_factor = mixed_layering_purge_factor(config, mixed_objects);
+    }
+    WipeTowerFootprint footprint = Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height,
+                                                                         max_height, true, purge_factor);
+    // Shared tool pass S3: the tower layers of the groups when the slice is sure to make them all
+    // (Print::estimate_plate_wipe_tower_footprint() makes the same test with the same box).
+    const auto *tower_x = dynamic_cast<const ConfigOptionFloats *>(config.option("wipe_tower_x"));
+    const auto *tower_y = dynamic_cast<const ConfigOptionFloats *>(config.option("wipe_tower_y"));
+    if (purge_factor > 1. && footprint.depth > EPSILON && tower_x != nullptr && tower_y != nullptr) {
+        const Polygon tower = placed_wipe_tower_footprint(config, footprint,
+                                                          Vec2d(tower_x->get_at(m_plate_index) + m_origin.x(), tower_y->get_at(m_plate_index) + m_origin.y()));
+        // Print::is_BBL_printer() is the vendor's flag; the printer model says the same for the printers decision 9 needs
+        // it on (the H2D and H2C), and a printer it misses only keeps the larger box.
+        const auto *printer_model = dynamic_cast<const ConfigOptionString *>(config.option("printer_model"));
+        const bool  bambu         = printer_model != nullptr && boost::algorithm::starts_with(printer_model->value, "Bambu Lab");
+        bool        custom_gcode  = false;
+        if (const auto it = m_model->plates_custom_gcodes.find(m_plate_index); it != m_model->plates_custom_gcodes.end())
+            custom_gcode = !it->second.gcodes.empty();
+        // Each instance's footprint on the bed, and whether the object prints supports, a raft or support add-ons, as
+        // Print's estimate takes them (PrintObject::uses_support_filament(), from the object's config over the preset).
+        std::vector<MixedLayeringObject> shared_objects = mixed_objects;
+        for (size_t i = 0; i < shared_objects.size() && i < mixed_model_objects.size(); ++i) {
+            const ModelObject *object = mixed_model_objects[i];
+            for (int inst_idx = 0; inst_idx < int(object->instances.size()); ++inst_idx) {
+                if (!use_global_objects && !contain_instance_totally(mixed_object_indices[i], inst_idx))
+                    continue;
+                if (Polygon hull = object->convex_hull_2d(object->instances[inst_idx]->get_matrix()); !hull.empty())
+                    shared_objects[i].hulls.emplace_back(std::move(hull));
+            }
+            PrintObjectConfig resolved;
+            resolved.apply(config, true);
+            resolved.apply(object->config.get(), true);
+            shared_objects[i].supports = PrintObject::has_support_material(resolved) || PrintObject::has_support_addons(resolved) ||
+                                         object->is_fdm_support_painted();
+        }
+        if (mixed_layering_shared_estimate(config, shared_objects, bambu, custom_gcode, tower))
+            footprint = Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height,
+                                                              true, mixed_layering_purge_factor(config, shared_objects, true));
+    }
+    return footprint;
 }
 
 arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, int plate_extruder_size, bool use_global_objects) const
@@ -4685,6 +4754,7 @@ int PartPlateList::delete_plate(int index)
 		BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(":plate %1%, has an invalid index %2%") % index % plate->get_index();
 		return -1;
 	}
+	const std::vector<ObjectID> plate_ids_before = get_plate_ids();
 
 	if (m_plater) {
 		// In GUI mode
@@ -4705,6 +4775,8 @@ int PartPlateList::delete_plate(int index)
 	int old_cols = compute_colum_count(m_plate_list.size());
 
 	m_plate_list.erase(m_plate_list.begin() + index);
+	// Orca #17569: custom G-codes are keyed by plate index, so re-key them for the plates after it.
+	remap_custom_gcodes(plate_ids_before);
 	update_plate_cols();
 	//update this plate
 	//move this plate's instance to the end
@@ -5043,6 +5115,24 @@ int PartPlateList::move_plate_to_index(int old_index, int new_index)
 		delta = -1;
 	}
 
+	const std::vector<ObjectID> plate_ids_before = get_plate_ids();
+
+	// Orca #17569: wipe tower positions are stored per plate index, so move them with the plate.
+	if (m_plater) {
+		DynamicConfig& proj_cfg = wxGetApp().preset_bundle->project_config;
+		for (const char* key : { "wipe_tower_x", "wipe_tower_y" }) {
+			ConfigOptionFloats* opt = proj_cfg.opt<ConfigOptionFloats>(key);
+			if (opt == nullptr || opt->empty())
+				continue;
+			// Missing entries fall back to the first one; resize() fills them in with it.
+			if (opt->size() < m_plate_list.size())
+				opt->resize(m_plate_list.size());
+			const double moved = opt->values[old_index];
+			opt->values.erase(opt->values.begin() + old_index);
+			opt->values.insert(opt->values.begin() + new_index, moved);
+		}
+	}
+
 	PartPlate* plate = m_plate_list[old_index];
 	//update the plates between old_index and new_index
 	for (unsigned int i = (unsigned int)old_index; i != (unsigned int)new_index; i = i + delta)
@@ -5061,7 +5151,48 @@ int PartPlateList::move_plate_to_index(int old_index, int new_index)
 	//update the new plate index
 	m_current_plate = new_index;
 
+	remap_custom_gcodes(plate_ids_before);
+
 	return ret;
+}
+
+std::vector<ObjectID> PartPlateList::get_plate_ids() const
+{
+	std::vector<ObjectID> ids;
+	for (const PartPlate* plate : m_plate_list)
+		ids.push_back(plate->id());
+	return ids;
+}
+
+// Orca #17569: custom G-codes live in Model::plates_custom_gcodes keyed by plate index. After plates are reordered,
+// deleted, or swapped by undo/redo, re-key them by plate ID so they follow their plate.
+void PartPlateList::remap_custom_gcodes(const std::vector<ObjectID>& plate_ids_before)
+{
+	if (!m_model)
+		return;
+
+	// Move each plate's entry into the map keyed by plate ID; entries without a plate keep their index.
+	std::map<int, CustomGCode::Info> remapped;
+	for (auto& [idx, info] : m_model->plates_custom_gcodes) {
+		if (idx >= 0 && idx < (int)plate_ids_before.size())
+			m_custom_gcodes_by_plate_id[plate_ids_before[idx]] = std::move(info);
+		else
+			remapped[idx] = std::move(info);
+	}
+
+	// Put back the entries of plates that exist now.
+	for (auto it = m_custom_gcodes_by_plate_id.begin(); it != m_custom_gcodes_by_plate_id.end();) {
+		const ObjectID plate_id = it->first;
+		auto plate = std::find_if(m_plate_list.begin(), m_plate_list.end(), [plate_id](const PartPlate* p) { return p->id() == plate_id; });
+		if (plate == m_plate_list.end()) {
+			++it;
+			continue;
+		}
+		remapped[int(plate - m_plate_list.begin())] = std::move(it->second);
+		it = m_custom_gcodes_by_plate_id.erase(it);
+	}
+
+	m_model->plates_custom_gcodes = std::move(remapped);
 }
 
 //lock plate

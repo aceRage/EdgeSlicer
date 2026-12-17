@@ -50,3 +50,4 @@ src/ultranet/
 
 # Nightly builds: CI writes the version suffix here (see CMakeLists.txt); never committed.
 /version_suffix.txt
+tools/mcp/__pycache__/

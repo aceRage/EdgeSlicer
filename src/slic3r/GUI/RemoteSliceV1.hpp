@@ -35,8 +35,9 @@ const std::vector<std::string>& pair_features();
 // objects/duplicate, project/save; /plates adds project_dirty, bed_types and each plate's bed_type);
 // 8: paint_v1 (H1), tablet paint sessions read side (paint/objects, paint/sessions, a session's
 // state, mesh and painting; RemotePaintV1.hpp); 9: paint_v1 apply (H2, paint/sessions/{id}/apply, the
-// hub's spooled /i/<pid>/paint/{id}/apply).
-constexpr int INSTANCE_API_VERSION = 9;
+// hub's spooled /i/<pid>/paint/{id}/apply); 10: paint_v1_spray (Airbrush P1 H1, paint/sessions/{id}/spray:
+// GET the part's spray field, POST the hub's spooled /i/<pid>/paint/{id}/spray).
+constexpr int INSTANCE_API_VERSION = 10;
 
 // One filament slot of the project, as the sidebar shows it.
 struct SlotInfo

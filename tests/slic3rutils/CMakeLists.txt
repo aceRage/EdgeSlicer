@@ -2,6 +2,10 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests_main.cpp
     printhost_devices_tests.cpp
+    agent_test_mode_http_tests.cpp
+    mcp_ui_refs_tests.cpp
+    mcp_setting_rules_tests.cpp
+    mcp_reach_tools_tests.cpp
     post_processor_tests.cpp
     creality_discovery_tests.cpp
     qidi_send_policy_tests.cpp
@@ -66,6 +70,7 @@ add_executable(${_TEST_NAME}_tests
     hub_mosaic_tests.cpp
     hub_handover_tests.cpp
     hub_quit_tests.cpp
+    hub_pairing_tests.cpp
     web_load_retry_tests.cpp
     webview2_args_tests.cpp
     webview2_userdata_tests.cpp
@@ -81,6 +86,7 @@ add_executable(${_TEST_NAME}_tests
     account_providers_tests.cpp
     library_index_tests.cpp
     vendor_connector_tests.cpp
+    ascii_ctype_tests.cpp
     vault_provider_tests.cpp
     vendor_csv_split_tests.cpp
     step_mesh_tests.cpp
@@ -137,12 +143,15 @@ add_executable(${_TEST_NAME}_tests
     remote_error_actions_tests.cpp
     plate_focus_hide_tests.cpp
     dialog_work_area_tests.cpp
+    window_aspect_tests.cpp
     gizmo_volume_refs_tests.cpp
     gizmo_rectangle_selection_tests.cpp
+    gizmo_view_size_tests.cpp
     camera_projection_type_tests.cpp
     plate_print_slots_tests.cpp
     plate_cut_membership_tests.cpp
     plate_duplicate_tests.cpp
+    plate_custom_gcode_remap_tests.cpp
     preset_mirror_tests.cpp
     preset_mirror_skip_tests.cpp
     vendor_install_stamp_tests.cpp
@@ -153,6 +162,7 @@ add_executable(${_TEST_NAME}_tests
     preset_quarantine_tests.cpp
     test_flow_variant_edit.cpp
     change_opt_value_tests.cpp
+    test_config_value_formatter.cpp
     option_group_line_tests.cpp
     test_field_number_text.cpp
     layer_range_edit_tests.cpp
@@ -181,6 +191,10 @@ add_executable(${_TEST_NAME}_tests
     bambu_fans_tests.cpp
     bambu_ams_report_tests.cpp
     printer_timelapse_tests.cpp
+    skip_objects_tests.cpp
+    skip_objects_desk_tests.cpp
+    skip_objects_fetch_tests.cpp
+    skip_objects_sample_tests.cpp
     chamber_lights_tests.cpp
     filament_commands_tests.cpp
     ams_dual_layout_tests.cpp
@@ -192,6 +206,8 @@ add_executable(${_TEST_NAME}_tests
     emboss_free_transform_tests.cpp
     dark_mode_background_tests.cpp
     labeled_static_box_tests.cpp
+    job_worker_tests.cpp
+    selection_local_displacement_tests.cpp
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
@@ -206,6 +222,7 @@ add_executable(${_TEST_NAME}_tests
     emboss_font_search_tests.cpp
     imgui_font_ranges_tests.cpp
     imgui_tooltip_utf8_tests.cpp
+    imgui_decimal_separator_tests.cpp
     emboss_style_preview_tests.cpp
     printers_monitor_tests.cpp
     moonraker_progress_tests.cpp
@@ -234,6 +251,7 @@ add_executable(${_TEST_NAME}_tests
     mixed_sublayer_ui_tests.cpp
     flushing_volumes_dialog_tests.cpp
     streamer_mode_tests.cpp
+    selection_highlight_style_tests.cpp
     # The crash-report scrubber is plain C++ with no library of its own; the test compiles
     # the very file the app does.
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/sentry_wrapper/SentryScrub.cpp

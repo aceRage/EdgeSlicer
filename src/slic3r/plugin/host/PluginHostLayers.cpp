@@ -1,4 +1,5 @@
 #include "PluginHostLayers.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "slic3r/plugin/EdgePythonInclude.hpp"
 #include <pybind11/pybind11.h>
@@ -66,7 +67,7 @@ std::string to_base64(const std::string& raw)
 bool from_base64(const std::string& text, std::string& raw)
 {
     for (const char c : text)
-        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '+' || c == '/' || c == '='))
+        if (!(Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)) || c == '+' || c == '/' || c == '='))
             return false;
     raw.resize(boost::beast::detail::base64::decoded_size(text.size()));
     // decode() stops at the padding and does not count it as read.
