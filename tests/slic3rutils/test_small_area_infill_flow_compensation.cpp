@@ -110,3 +110,30 @@ TEST_CASE("Curve entries reach the config as they are, blank ones included", "[S
     CHECK(edited.config.option<ConfigOptionStrings>(key)->values == parameters);
     CHECK(PresetCollection::dirty_options(&edited, &saved, true).empty());
 }
+
+// Edge: the revert arrows of the curve row. The row is a widget without a Field, so the group has
+// to write the preset's entries into the edited config itself.
+TEST_CASE("Reverting the curve row restores the preset's model in the edited config", "[SmallAreaInfillFlowCompensation][Regression][Edge]")
+{
+    const std::string key = "small_area_infill_flow_compensation_model";
+    const std::vector<std::string> preset_model = {"0,0", "\n10,1"};
+    const auto edited_model = GENERATE(std::vector<std::string>{"0,0", "\n5,0.5", "\n10,1"}, std::vector<std::string>{"0,0"},
+                                       std::vector<std::string>{});
+    DynamicPrintConfig preset, edited;
+    preset.set_key_value(key, new ConfigOptionStrings(preset_model));
+    edited.set_key_value(key, new ConfigOptionStrings(edited_model));
+
+    GUI::ConfigOptionsGroup group(nullptr, wxEmptyString, &edited, true);
+    // As Tab::create_line_with_widget does: the row's option is registered, but no Field is built.
+    group.get_option(key);
+    REQUIRE(group.opt_map().count(key) == 1);
+    int changes = 0;
+    group.m_on_change = [&changes, &key](const t_config_option_key& changed, const boost::any&) {
+        if (changed == key)
+            ++changes;
+    };
+
+    group.back_to_config_value(preset, key);
+    CHECK(edited.option<ConfigOptionStrings>(key)->values == preset_model);
+    CHECK(changes == 1);
+}
