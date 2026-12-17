@@ -3098,7 +3098,7 @@ void multiline_outlines(Polylines &polylines, const FillParams &params, float sp
         }
         const float delta = float(scale_(t));
         // Mitered corners keep the lines parallel.
-        for (const Polygon &ring : offset(polylines, delta, ClipperLib::jtMiter, DefaultMiterLimit, ClipperLib::etOpenRound, 0.002 * delta))
+        for (const Polygon &ring : offset(polylines, delta, jtMiter, DefaultMiterLimit, etOpenRound, 0.002 * delta))
             if (ring.size() >= 3)
                 all_polylines.emplace_back(ring.split_at_first_point());
     }

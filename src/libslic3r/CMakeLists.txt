@@ -192,6 +192,7 @@ set(lisbslic3r_sources
     Clipper2Probe.hpp
     ClipperUtils.cpp
     ClipperUtils.hpp
+    ClipperZUtils.cpp
     ClipperZUtils.hpp
     Color.cpp
     Color.hpp

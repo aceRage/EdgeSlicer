@@ -20,4 +20,5 @@ Marked with `Orca:` in the sources:
 
 ## Edge stack note
 
-PR1 of the Clipper2 upgrade vendors and builds this library. Production geometry still goes through Clipper1 (`deps_src/clipper` + `src/libslic3r/clipper.*` + `ClipperUtils`) until a later PR in the series migrates `ClipperUtils`.
+PR1 vendored this library. PR2 migrates production `ClipperUtils` / `ClipperZUtils` onto Clipper2.
+Clipper1 remains linked for a few dual-stack call sites (SVG Path draw, ShortestPath PolyNodes, Arrange/libnest2d) until a later retire-C1 PR.
