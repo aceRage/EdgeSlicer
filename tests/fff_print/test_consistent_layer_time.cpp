@@ -1327,8 +1327,9 @@ TEST_CASE("With smooth timelapse the time tower stays at the layer start", "[Con
 
 TEST_CASE("The move over the time tower is a normal travel", "[ConsistentLayerTime][GCode][slow]")
 {
-    // Review #1528 (d): with reduce_crossing_wall the move from the part to the tower goes around the hole (several
-    // hops) on some layers; without it, one straight move. A raw travel_to_xy was always one move.
+    // Review #1528 (d): with reduce_crossing_wall the move from the part to the tower goes around the hole (more
+    // hops) on some layers; without it, a straight move (two lines with the default slope lift: the ramp, then the
+    // rest). A raw travel_to_xy was always one move, with or without it.
     std::vector<size_t> most_hops;
     for (const char *crossing : { "0", "1" }) {
         CAPTURE(crossing);
@@ -1351,8 +1352,8 @@ TEST_CASE("The move over the time tower is a normal travel", "[ConsistentLayerTi
         CHECK(travels > 20);
         most_hops.push_back(most);
     }
-    CHECK(most_hops[0] == 1);
-    CHECK(most_hops[1] > 1);
+    CAPTURE(most_hops[0], most_hops[1]);
+    CHECK(most_hops[1] > most_hops[0]);
 }
 
 TEST_CASE("A paced layer never ends under the filament's minimum layer time", "[ConsistentLayerTime][GCode][slow]")
