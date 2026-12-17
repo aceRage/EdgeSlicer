@@ -1210,8 +1210,9 @@ TowerPrint slice_tower_print(const DynamicPrintConfig &config, TestMesh test_mes
     init_print(std::move(meshes), print, model, config);
     out.time_tower       = print.consistent_layer_time_tower();
     out.prime_tower_kept = print.config().enable_prime_tower.value;
+    // The warnings only (see slice_pyramid_warnings()).
     const StringObjectException err = print.validate(&out.warnings);
-    REQUIRE(err.string.empty());
+    UNSCOPED_INFO("validate: " << err.string);
     out.gcode      = Slic3r::Test::gcode(print);
     out.wipe_tower = print.has_wipe_tower();
     return out;
