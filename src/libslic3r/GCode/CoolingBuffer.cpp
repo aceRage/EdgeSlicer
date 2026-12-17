@@ -2,6 +2,8 @@
 #include "CoolingBuffer.hpp"
 #include "../ContourZ.hpp"
 #include "../LocalesUtils.hpp"
+#include "../ConsistentLayerTime.hpp"
+#include "../ExtrusionEntity.hpp"
 #include "MinLayerTimePause.hpp"
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
@@ -28,6 +30,23 @@
 
 namespace Slic3r {
 
+// Edge (consistent layer time): the role a ";TYPE:" (or Bambu's "; FEATURE: ") tag line sets, or erNone.
+static ExtrusionRole role_of_tag_line(const std::string &sline)
+{
+    for (const char *tag : { ";TYPE:", "; FEATURE: " })
+        if (boost::starts_with(sline, tag))
+            return ExtrusionEntity::string_to_role(boost::trim_copy(sline.substr(strlen(tag))));
+    return erNone;
+}
+
+// Edge (consistent layer time): the inner features the mode may retime (design 6.2). Everything else keeps its
+// speed: outer walls above all, and overhangs, bridges, top and bottom surfaces, gap fill, ironing, support
+// interface, skirt, brim and the prime tower.
+static bool consistent_layer_time_role(ExtrusionRole role)
+{
+    return role == erPerimeter || role == erInternalInfill || role == erSolidInfill || role == erSupportMaterial;
+}
+
 CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_toolchange_prefix(gcodegen.writer().toolchange_prefix()), m_current_extruder(0),
     m_layer_timer_config(static_cast<const PrintConfig &>(gcodegen.config()))
 {
@@ -48,6 +67,8 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_t
         m_num_extruders = std::max(ex.id() + 1, m_num_extruders);
         m_extruder_ids.emplace_back(ex.id());
     }
+    m_clt_target      = consistent_layer_time_effective_target(m_config, m_extruder_ids);
+    m_clt_start_layer = size_t(std::max(1, m_config.consistent_layer_time_start_layer.value));
 
     // EdgeSlicer, part fan per tool: on Klipper with at least two different fan names. The fans are written from the
     // highest tool down, each name once (Sovol M1D: fan1 of T1-T6, then fan0 of T0, as SovolSlicer writes them).
@@ -173,6 +194,10 @@ struct CoolingLine
     bool    slowdown;
     // TYPE_MIN_LAYER_PAUSE: the minimum layer time in seconds.
     float   pause_target { 0.f };
+    // Edge (consistent layer time): a speed block of an inner feature (inner wall, sparse or internal solid infill,
+    // support body) the mode may retime, and the filament the block extrudes (mm of E), for its volumetric cap.
+    bool    clt_eligible { false };
+    float   extruded { 0.f };
 };
 
 // Calculate the required per extruder time stretches.
@@ -490,6 +515,23 @@ std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, b
         // This is either an object layer or the very last print layer. Calculate cool down over the collected support layers
         // and one object layer.
         std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(m_gcode, m_current_pos);
+        // Edge (consistent layer time): a controlled layer is brought to the target by its inner features instead of
+        // being slowed down to the minimum layer time (which also slows the outer walls), and its fan follows the
+        // target, so every controlled layer gets the same fan.
+        if (this->consistent_layer_time_controls(layer_id) && m_timed_from != std::string::npos) {
+            std::string comment;
+            const float layer_time   = this->consistent_layer_time(m_gcode, per_extruder_adjustments, comment);
+            m_last_layer_slowed_down = std::any_of(per_extruder_adjustments.begin(), per_extruder_adjustments.end(),
+                                                   [](const PerExtruderAdjustments &adj) {
+                                                       return std::any_of(adj.lines.begin(), adj.lines.end(),
+                                                                          [](const CoolingLine &line) { return line.slowdown; });
+                                                   });
+            m_last_layer_paused = false;
+            out = comment + this->apply_layer_cooldown(m_gcode, layer_id, layer_time, per_extruder_adjustments, m_clt_target);
+            m_last_layer_slowed_down = m_last_layer_slowed_down || m_last_layer_paused;
+            m_gcode.clear();
+            return out;
+        }
         // Orca #17534: resonance avoidance moved the outer walls out of its range when the G-code was written;
         // the slowdown below does not know the range and may bring them back into it.
         const float ra_min          = float(m_config.min_resonance_avoidance_speed.value);
@@ -666,6 +708,9 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             }
         }
         this->remember_motion_setting(sline);
+        if (sline.size() > 1 && sline.front() == ';')
+            if (const ExtrusionRole role = role_of_tag_line(sline); role != erNone)
+                m_parse_role = uint8_t(role);
         if (boost::starts_with(sline, "G0 "))
             line.type = CoolingLine::TYPE_G0;
         else if (boost::starts_with(sline, "G1 "))
@@ -748,6 +793,9 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 // so the slowdown must scale it rather than cap it. See CoolingLine::TYPE_ZAA_SCALED.
                 if (boost::contains(sline, ZAA_COOLING_MARKER))
                     line.type |= CoolingLine::TYPE_ZAA_SCALED;
+                // Edge (consistent layer time): never an outer wall or a ZAA block, whatever the role says.
+                line.clt_eligible = ! external_perimeter && ! (line.type & CoolingLine::TYPE_ZAA_SCALED) &&
+                                    consistent_layer_time_role(ExtrusionRole(m_parse_role));
                 active_speed_modifier = adjustment->lines.size();
             }
             if ((line.type & CoolingLine::TYPE_G92) == 0) {
@@ -776,6 +824,8 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                     line.length = std::abs(dif[3]);
                 }
                 line.feedrate = new_pos[4];
+                // Edge (consistent layer time): the filament this move extrudes.
+                line.extruded = std::max(0.f, dif[3]);
                 assert((line.type & CoolingLine::TYPE_ADJUSTABLE) == 0 || line.feedrate > 0.f);
                 if (line.length > 0)
                     line.time = line.length / line.feedrate;
@@ -792,6 +842,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                     assert(sm.feedrate > 0.f);
                     sm.length   += line.length;
                     sm.time     += line.time;
+                    sm.extruded += line.extruded;
                     if (sm.time_max != FLT_MAX) {
                         if (line.time_max == FLT_MAX)
                             sm.time_max = FLT_MAX;
@@ -1064,6 +1115,82 @@ float CoolingBuffer::estimate_layer_time(const std::string &gcode, const std::ve
     return std::max(0.f, m_layer_timer.get_planning_time(PrintEstimatedStatistics::ETimeMode::Normal) - 0.001f);
 }
 
+float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments, std::string &comment)
+{
+    // The speed blocks the mode may retime, with their own speed (mm/s), the filament's maximum volumetric speed as a
+    // speed cap for a speed-up, and its minimum print speed as a floor for a slowdown. A block already at or below that
+    // floor is left alone, as the cooling slowdown leaves it. Blocks before the timed part (a filament change before
+    // the layer's first extrusion) take no layer time and are left alone too.
+    struct Eligible
+    {
+        CoolingLine *line;
+        float        speed;
+        float        cap;
+        float        floor;
+    };
+    std::vector<Eligible> eligible;
+    for (PerExtruderAdjustments &adj : per_extruder_adjustments) {
+        const unsigned int filament = adj.extruder_id;
+        const double       max_vol  = get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
+        const double       diameter = m_config.filament_diameter.get_at(filament);
+        const double       area     = 0.25 * PI * diameter * diameter;
+        for (CoolingLine &line : adj.lines) {
+            if (! line.clt_eligible || ! (line.type & CoolingLine::TYPE_ADJUSTABLE) || line.length <= 0.f || line.feedrate <= 0.f ||
+                line.time <= 0.f || line.line_start < m_timed_from)
+                continue;
+            if (adj.slow_down_min_speed > 0.f && line.feedrate <= adj.slow_down_min_speed + 1e-3f)
+                continue;
+            float cap = FLT_MAX;
+            if (max_vol > 0. && area > 0. && line.extruded > 0.f) {
+                const double mm3_per_mm = double(line.extruded) * area / double(line.length);
+                if (mm3_per_mm > 0.)
+                    cap = std::max(line.feedrate, float(max_vol / mm3_per_mm));
+            }
+            eligible.push_back({ &line, line.feedrate, cap, adj.slow_down_min_speed });
+        }
+    }
+
+    const auto set_factor = [&eligible](double factor) {
+        for (Eligible &e : eligible) {
+            float speed = e.speed;
+            if (factor > 1.)
+                speed = std::min(float(e.speed * factor), e.cap);
+            else if (factor < 1.)
+                speed = std::max(float(e.speed * factor), e.floor > 0.f ? e.floor : 0.1f);
+            CoolingLine &line = *e.line;
+            // A block whose F word stays the same is not rewritten.
+            line.slowdown = std::lround(60. * speed) != std::lround(60. * e.speed);
+            line.feedrate = line.slowdown ? speed : e.speed;
+            line.time     = line.length / line.feedrate;
+        }
+    };
+    const auto time_at = [&](double factor) {
+        set_factor(factor);
+        return double(this->estimate_layer_time(gcode, per_extruder_adjustments));
+    };
+
+    const double t_raw = time_at(1.);
+    ConsistentLayerTimeParams params;
+    params.target        = m_clt_target;
+    params.tolerance     = m_config.consistent_layer_time_tolerance.value;
+    params.max_speedup   = m_config.consistent_layer_time_max_speedup.value / 100.;
+    params.max_slowdown  = m_config.consistent_layer_time_max_slowdown.value / 100.;
+    params.cooling_floor = longest_minimum_layer_time(per_extruder_adjustments);
+    ConsistentLayerTimeResult result;
+    result.time = t_raw;
+    if (! eligible.empty() && t_raw > 0.)
+        result = solve_consistent_layer_time(t_raw, time_at, params);
+    else if (t_raw > 0.) {
+        // Nothing to retime: the layer is reported as it is.
+        result.status = t_raw > m_clt_target + params.tolerance ? ConsistentLayerTimeStatus::Long :
+                        t_raw < m_clt_target - params.tolerance ? ConsistentLayerTimeStatus::Short :
+                                                                  ConsistentLayerTimeStatus::Ok;
+    }
+    set_factor(result.factor);
+    comment = consistent_layer_time_comment(t_raw, m_clt_target, result);
+    return float(result.time);
+}
+
 float CoolingBuffer::slow_down_layer(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments)
 {
     float time_at_feed_rates = 0.f;
@@ -1155,7 +1282,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
     // Total time of this layer after slow down, used to control the fan.
     float                                   layer_time,
     // Per extruder list of G-code lines and their cool down attributes.
-    std::vector<PerExtruderAdjustments>    &per_extruder_adjustments)
+    std::vector<PerExtruderAdjustments>    &per_extruder_adjustments,
+    // Edge (consistent layer time): >= 0, the time the fan follows instead of layer_time.
+    float                                   fan_layer_time)
 {
     // First sort the adjustment lines by of multiple extruders by their position in the source G-code.
     std::vector<const CoolingLine*> lines;
@@ -1186,7 +1315,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
     // Bambu Studio 02.09.01.70 (GCodeEditor.cpp): start the part fan this many seconds before an overhang. EDGE: only
     // when the printer's own fan_speedup_time (FanMover) is 0, so the fan command is not moved twice.
     float pre_start_overhang_fan_time = 0.f;
-    auto change_extruder_set_fan = [ this, sliced_layer_id = layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm,
+    auto change_extruder_set_fan = [ this, sliced_layer_id = layer_id, layer_time = fan_layer_time >= 0.f ? fan_layer_time : layer_time, &new_gcode, part_cooling_fan_min_pwm,
         &overhang_fan_control, &overhang_fan_speed,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,

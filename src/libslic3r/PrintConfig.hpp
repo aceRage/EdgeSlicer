@@ -2736,6 +2736,13 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,             layer_time_speed_max_slowdown))
     ((ConfigOptionPercent,             layer_time_speed_max_time_increase))
     ((ConfigOptionEnum<LayerTimeSlowdownScope>, layer_time_speed_slowdown_scope))
+    // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2). G-code export only.
+    ((ConfigOptionBool,                consistent_layer_time))
+    ((ConfigOptionFloat,               consistent_layer_time_target))
+    ((ConfigOptionFloat,               consistent_layer_time_tolerance))
+    ((ConfigOptionInt,                 consistent_layer_time_start_layer))
+    ((ConfigOptionPercent,             consistent_layer_time_max_speedup))
+    ((ConfigOptionPercent,             consistent_layer_time_max_slowdown))
     // Edge: where a minimum layer time pause waits (min_layer_time_pause is per region). G-code export only.
     ((ConfigOptionEnum<MinLayerTimePausePark>, min_layer_time_pause_park))
     ((ConfigOptionFloat,               min_layer_time_pause_park_x))

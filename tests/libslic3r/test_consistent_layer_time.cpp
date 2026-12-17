@@ -1,0 +1,232 @@
+// EDGE (consistent layer time PR 2, tests/design_consistent_layer_time.md 6.2 and 9.3): the per-layer solver on its
+// own, with model layers whose time is fixed + flexible / factor (the shape the real timer has: an eligible line takes
+// length / (F f)), clamped where the lines hit their volumetric cap or their minimum print speed.
+#include <catch2/catch.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+#include "libslic3r/ConsistentLayerTime.hpp"
+#include "libslic3r/PrintConfig.hpp"
+
+using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+// A layer: `fixed` seconds nothing may change (outer walls, travel, top surfaces) and `flexible` seconds of inner
+// features at factor 1. The inner lines stop at hi_clamp x their speed (volumetric cap) and at lo_clamp x (their
+// minimum print speed). accel adds a term that grows with speed, as acceleration does on short moves.
+struct ModelLayer
+{
+    double fixed    = 0.;
+    double flexible = 0.;
+    double hi_clamp = 1e9;
+    double lo_clamp = 0.;
+    double accel    = 0.;
+    int    runs     = 0;
+
+    double operator()(double f)
+    {
+        ++runs;
+        const double g = std::clamp(f, lo_clamp, hi_clamp);
+        return fixed + flexible / g + accel * (g - 1.);
+    }
+};
+
+ConsistentLayerTimeParams params_for(double target)
+{
+    ConsistentLayerTimeParams p;
+    p.target       = target;
+    p.tolerance    = 2.;
+    p.max_speedup  = 0.5;
+    p.max_slowdown = 1.0;
+    return p;
+}
+
+} // namespace
+
+TEST_CASE("Consistent layer time: a layer within the tolerance is left alone", "[ConsistentLayerTime]")
+{
+    ModelLayer layer{ 10., 10. };
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params_for(21.5));
+    CHECK(res.factor == 1.);
+    CHECK(res.estimates == 0);
+    CHECK(res.status == ConsistentLayerTimeStatus::Ok);
+    CHECK_FALSE(res.cooling_floor);
+}
+
+TEST_CASE("Consistent layer time: a long layer is sped up to the target", "[ConsistentLayerTime]")
+{
+    // 30 s; the target needs the inner features at 20 / 14 = 1.43 x, under the 1.5 x cap.
+    ModelLayer layer{ 10., 20. };
+    const double t_raw = layer(1.);
+    const auto   res   = solve_consistent_layer_time(t_raw, std::ref(layer), params_for(24.));
+    CHECK(res.status == ConsistentLayerTimeStatus::Ok);
+    CHECK_THAT(res.time, WithinAbs(24., 0.5));
+    CHECK(res.factor > 1.);
+    CHECK(res.factor <= 1.5);
+    // The factor's time is the time the timer gave for it.
+    CHECK_THAT(layer(res.factor), WithinAbs(res.time, 1e-9));
+    CHECK(res.estimates <= 9);
+}
+
+TEST_CASE("Consistent layer time: a long layer beyond the speed-up cap is left at the cap", "[ConsistentLayerTime]")
+{
+    ModelLayer layer{ 10., 20. };
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params_for(15.));
+    CHECK(res.status == ConsistentLayerTimeStatus::Long);
+    CHECK_THAT(res.factor, WithinAbs(1.5, 1e-12));
+    CHECK_THAT(res.time, WithinAbs(10. + 20. / 1.5, 1e-9));
+    CHECK(res.estimates == 1);
+}
+
+TEST_CASE("Consistent layer time: the volumetric cap limits a speed-up", "[ConsistentLayerTime]")
+{
+    // The lines reach their volumetric cap at 1.2 x, so the 1.5 x cap buys nothing more.
+    ModelLayer layer{ 10., 20. };
+    layer.hi_clamp = 1.2;
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params_for(20.));
+    CHECK(res.status == ConsistentLayerTimeStatus::Long);
+    CHECK_THAT(res.time, WithinAbs(10. + 20. / 1.2, 1e-9));
+}
+
+TEST_CASE("Consistent layer time: a layer with nothing to retime is reported, not changed", "[ConsistentLayerTime]")
+{
+    ModelLayer layer{ 30., 0. };
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params_for(20.));
+    CHECK(res.status == ConsistentLayerTimeStatus::Long);
+    CHECK(res.factor == 1.);
+    CHECK_THAT(res.time, WithinAbs(30., 1e-12));
+}
+
+TEST_CASE("Consistent layer time: a short layer is slowed down to the target", "[ConsistentLayerTime]")
+{
+    // 10 s; the target needs the inner features at 5 / 9 = 0.56 x, above the 0.5 x cap.
+    ModelLayer layer{ 5., 5. };
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params_for(14.));
+    CHECK(res.status == ConsistentLayerTimeStatus::Ok);
+    CHECK_THAT(res.time, WithinAbs(14., 0.5));
+    CHECK(res.factor < 1.);
+    CHECK(res.factor >= 0.5);
+}
+
+TEST_CASE("Consistent layer time: a short layer beyond the slowdown cap is left at the cap", "[ConsistentLayerTime]")
+{
+    ModelLayer layer{ 5., 5. };
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params_for(20.));
+    CHECK(res.status == ConsistentLayerTimeStatus::Short);
+    CHECK_THAT(res.factor, WithinAbs(0.5, 1e-12));
+    CHECK_THAT(res.time, WithinAbs(15., 1e-9));
+    CHECK_FALSE(res.cooling_floor);
+}
+
+TEST_CASE("Consistent layer time: the cooling floor slows a short layer past the cap", "[ConsistentLayerTime]")
+{
+    // 4 s, 6 s at the 0.5 x cap, still under the filament's 8 s minimum layer time: the inner lines are slowed
+    // further (they stop at 0.1 x, their minimum print speed) to reach 8 s, never more than a little past it.
+    ModelLayer layer{ 2., 2. };
+    layer.lo_clamp = 0.1;
+    auto params          = params_for(20.);
+    params.cooling_floor = 8.;
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params);
+    CHECK(res.cooling_floor);
+    CHECK(res.status == ConsistentLayerTimeStatus::Short);
+    CHECK(res.time >= 8.);
+    CHECK(res.time <= 8.5);
+    CHECK(res.factor < 0.5);
+}
+
+TEST_CASE("Consistent layer time: the cooling floor cannot be reached when the lines are at their minimum speed", "[ConsistentLayerTime]")
+{
+    ModelLayer layer{ 2., 2. };
+    layer.lo_clamp = 0.4;
+    auto params          = params_for(20.);
+    params.cooling_floor = 8.;
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params);
+    // As slow as the lines go: 2 + 2 / 0.4 = 7 s.
+    CHECK(res.cooling_floor);
+    CHECK_THAT(res.time, WithinAbs(7., 1e-9));
+    CHECK(res.status == ConsistentLayerTimeStatus::Short);
+}
+
+TEST_CASE("Consistent layer time: a speed-up never takes a layer under the cooling floor", "[ConsistentLayerTime]")
+{
+    // 13 s; the aim band is [10, 10.5], not [9.5, 10.5].
+    ModelLayer layer{ 2., 11. };
+    auto params          = params_for(10.);
+    params.cooling_floor = 10.;
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params);
+    CHECK(res.status == ConsistentLayerTimeStatus::Ok);
+    CHECK(res.time >= 10.);
+    CHECK(res.time <= 10.5);
+}
+
+TEST_CASE("Consistent layer time: acceleration-like curvature still converges within the run budget", "[ConsistentLayerTime]")
+{
+    ModelLayer layer{ 8., 30. };
+    layer.accel = 3.;
+    const double t_raw = layer(1.);
+    layer.runs         = 0;
+    const auto res = solve_consistent_layer_time(t_raw, std::ref(layer), params_for(32.));
+    CHECK(res.status == ConsistentLayerTimeStatus::Ok);
+    CHECK_THAT(res.time, WithinAbs(32., 0.5));
+    CHECK(res.estimates == layer.runs);
+    CHECK(res.estimates <= 9);
+}
+
+TEST_CASE("Consistent layer time: the per-layer comment", "[ConsistentLayerTime]")
+{
+    ConsistentLayerTimeResult res;
+    res.factor = 0.6123;
+    res.time   = 20.104;
+    res.status = ConsistentLayerTimeStatus::Ok;
+    CHECK(consistent_layer_time_comment(12.3, 20., res) ==
+          "; CONSISTENT_LAYER_TIME t_raw=12.30 t_out=20.10 target=20.00 speed=0.612 status=ok\n");
+    res.status        = ConsistentLayerTimeStatus::Short;
+    res.cooling_floor = true;
+    const std::string line = consistent_layer_time_comment(4., 20., res);
+    CHECK(line.find("status=short cooling_floor=1\n") != std::string::npos);
+    // Not a "; key = value" config line.
+    CHECK(line.find(" = ") == std::string::npos);
+}
+
+TEST_CASE("Consistent layer time: the effective target", "[ConsistentLayerTime]")
+{
+    DynamicPrintConfig dyn = DynamicPrintConfig::full_print_config();
+    dyn.set_deserialize_strict({ { "consistent_layer_time", "1" },
+                                 { "consistent_layer_time_target", "6" },
+                                 { "slow_down_for_layer_cooling", "1,1" },
+                                 { "slow_down_layer_time", "4,9" },
+                                 { "filament_diameter", "1.75,1.75" } });
+    PrintConfig config;
+    config.apply(dyn, true);
+
+    SECTION("raised to the longest minimum layer time of the filaments in use")
+    {
+        CHECK(consistent_layer_time_effective_target(config, { 0 }) == 6.f);
+        CHECK(consistent_layer_time_effective_target(config, { 0, 1 }) == 9.f);
+    }
+    SECTION("a filament without the cooling slowdown does not raise it")
+    {
+        config.slow_down_for_layer_cooling.values = { 1, 0 };
+        CHECK(consistent_layer_time_effective_target(config, { 0, 1 }) == 6.f);
+    }
+    SECTION("off, target 0, spiral vase and by object do nothing")
+    {
+        config.consistent_layer_time.value = false;
+        CHECK(consistent_layer_time_effective_target(config, { 0 }) == 0.f);
+        config.consistent_layer_time.value        = true;
+        config.consistent_layer_time_target.value = 0.;
+        CHECK(consistent_layer_time_effective_target(config, { 0 }) == 0.f);
+        config.consistent_layer_time_target.value = 6.;
+        config.spiral_mode.value                  = true;
+        CHECK(consistent_layer_time_effective_target(config, { 0 }) == 0.f);
+        config.spiral_mode.value    = false;
+        config.print_sequence.value = PrintSequence::ByObject;
+        CHECK(consistent_layer_time_effective_target(config, { 0 }) == 0.f);
+        config.print_sequence.value = PrintSequence::ByLayer;
+        CHECK(consistent_layer_time_effective_target(config, { 0 }) == 6.f);
+    }
+}

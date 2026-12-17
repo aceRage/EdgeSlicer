@@ -3918,6 +3918,13 @@ void TabPrint::build()
         optgroup->append_single_option_line("layer_time_speed_max_slowdown");
         optgroup->append_single_option_line("layer_time_speed_max_time_increase");
         optgroup->append_single_option_line("layer_time_speed_slowdown_scope");
+        // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2).
+        optgroup->append_single_option_line("consistent_layer_time");
+        optgroup->append_single_option_line("consistent_layer_time_target");
+        optgroup->append_single_option_line("consistent_layer_time_tolerance");
+        optgroup->append_single_option_line("consistent_layer_time_start_layer");
+        optgroup->append_single_option_line("consistent_layer_time_max_speedup");
+        optgroup->append_single_option_line("consistent_layer_time_max_slowdown");
         optgroup->append_single_option_line("min_layer_time_pause");
         optgroup->append_single_option_line("min_layer_time_pause_park");
         optgroup->append_single_option_line("min_layer_time_pause_park_x");

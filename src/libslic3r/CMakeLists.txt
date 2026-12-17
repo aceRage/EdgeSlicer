@@ -695,6 +695,8 @@ set(lisbslic3r_sources
     NozzleStripModel.hpp
     ToolSlots.cpp
     ToolSlots.hpp
+    ConsistentLayerTime.cpp
+    ConsistentLayerTime.hpp
     LayerTimeSpeedSmoothing.cpp
     LayerTimeSpeedSmoothing.hpp
     Print.cpp

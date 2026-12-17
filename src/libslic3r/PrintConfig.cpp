@@ -7737,6 +7737,78 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<LayerTimeSlowdownScope>(ltssExcludeOuterWalls));
 
+    // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2). The G-code stage brings every
+    // controlled layer to one target time by retiming inner features only; outer walls keep their speed.
+    def = this->add("consistent_layer_time", coBool);
+    def->label = L("Consistent layer time");
+    def->category = L("Speed");
+    def->tooltip = L("Bring every layer to the same print time, for glossy and silk filaments whose sheen changes "
+                     "with layer time. Only inner walls, sparse and internal solid infill and support are sped up "
+                     "or slowed down; outer walls are never retimed, and the part fan runs at the one speed the "
+                     "filament's fan settings give for the target time. Layers that cannot reach the target are "
+                     "left as close as the limits allow and reported in the G-code. Overhang, small perimeter and "
+                     "curled perimeter slowdowns still change outer-wall speed by geometry. While this is on, "
+                     "layer time speed smoothing is ignored. Not in spiral vase mode or when printing by object. "
+                     "Recommended with the inner/outer wall order.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("consistent_layer_time_target", coFloat);
+    def->label = L("Target layer time");
+    def->category = L("Speed");
+    def->tooltip = L("The print time every layer is brought to. It is raised to the longest minimum layer time "
+                     "(\"Slow printing down for better layer cooling\") of the filaments in use. 0 = automatic, "
+                     "which is not available yet: with 0 this mode does nothing.");
+    def->sidetext = "s";
+    def->min = 0;
+    def->max = 600;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("consistent_layer_time_tolerance", coFloat);
+    def->label = L("Tolerance");
+    def->category = L("Speed");
+    def->tooltip = L("A layer within this many seconds of the target is left as it is.");
+    def->sidetext = "s";
+    def->min = 0.5;
+    def->max = 30;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2));
+
+    def = this->add("consistent_layer_time_start_layer", coInt);
+    def->label = L("Start at layer");
+    def->category = L("Speed");
+    def->tooltip = L("The first layer brought to the target time (the first layer is 1). Set it above the solid "
+                     "bottom layers and any wide base, which usually cannot be made fast enough.");
+    def->min = 2;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(2));
+
+    def = this->add("consistent_layer_time_max_speedup", coPercent);
+    def->label = L("Max inner speed-up");
+    def->category = L("Speed");
+    def->tooltip = L("How much faster inner walls, infill and support may print on a layer longer than the target. "
+                     "50% means up to 1.5 times their speed, never above the filament's maximum volumetric speed.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(50));
+
+    def = this->add("consistent_layer_time_max_slowdown", coPercent);
+    def->label = L("Max inner slowdown");
+    def->category = L("Speed");
+    def->tooltip = L("How much slower inner walls, infill and support may print on a layer shorter than the target. "
+                     "100% means down to half their speed, never below the filament's minimum print speed. A layer "
+                     "still shorter than the filament's minimum layer time is slowed further, down to the minimum "
+                     "print speed, to keep its cooling.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 500;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
     // Edge: minimum layer time pause. The filament's cooling slowdown cannot stretch a very small layer
     // (a thin spike) past its minimum print speed; this parks the head and waits for the rest.
     def = this->add("min_layer_time_pause", coFloat);

@@ -4723,7 +4723,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // keeps today's streaming path (no extra layer buffer). The TBB filter is still
     // present as a no-op identity when this pointer is null. spiral_mode is identity
     // inside the filter (no buffer / no F rewrite).
-    if (m_config.layer_time_speed_smoothing.value != ltssmOff)
+    // Edge (consistent layer time, design D13): ignored while consistent layer time is on, which replaces it.
+    if (m_config.layer_time_speed_smoothing.value != ltssmOff && ! m_config.consistent_layer_time.value)
         m_layer_time_speed_smoothing = make_unique<LayerTimeSpeedSmoothingFilter>(m_config);
 
     // Orca: Initialise AdaptivePA processor filter
