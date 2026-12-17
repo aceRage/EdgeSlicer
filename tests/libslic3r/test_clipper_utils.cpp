@@ -784,7 +784,11 @@ TEST_CASE("Loops of a correctly nested union chain in the order of its tree", "[
         Polygon({ { 32000000, 12000000 }, { 20000000, 12000000 }, { 20000000, 0 }, { 32000000, 0 } }),
         Polygon({ { 31000000, 1000000 }, { 31000000, 11000000 }, { 21000000, 11000000 }, { 21000000, 1000000 } }),
     };
-    CHECK(union_pt_chained_outside_in(loops) == expected);
+    // EdgeSlicer: the loops of one level are ordered by chain_points(), which upstream replaced with an exact
+    // chainer we do not have. Ours may start with either group; inside a group the order is the tree's.
+    const Polygons chained = union_pt_chained_outside_in(loops);
+    const Polygons swapped{ expected[3], expected[4], expected[0], expected[1], expected[2] };
+    CHECK((chained == expected || chained == swapped));
 }
 
 TEST_CASE("Rounding leaves no clockwise sliver beside a boolean result", "[ClipperUtils]") {
@@ -939,6 +943,10 @@ TEST_CASE("Clipped booleans with a safety offset keep a clipping path that flips
     // ... but with the safety offset the reversed path is offset as a hole and the covered part survives the
     // difference: what diff_clipped() did before the fix.
     CHECK(mm2(area(intersection(diff(subject, plain, ApplySafetyOffset::Yes), clip))) > 1.);
+
+    const Polygons kept = ClipperUtils::clip_clipper_polygons_with_subject_bbox_keep_orientation(clip, bbox);
+    REQUIRE(kept.size() == 1);
+    CHECK(kept.front().area() > 0.);
 
     SECTION("diff_clipped trims the covered part") {
         const Polygons expected = diff(subject, clip, ApplySafetyOffset::Yes);

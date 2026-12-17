@@ -336,6 +336,10 @@ namespace ClipperUtils {
     [[nodiscard]] Polygons clip_clipper_polygons_with_subject_bbox(const Polygons &src, const BoundingBox &bbox);
     [[nodiscard]] Polygons clip_clipper_polygons_with_subject_bbox(const ExPolygon &src, const BoundingBox &bbox, const bool get_entire_polygons = false);
     [[nodiscard]] Polygons clip_clipper_polygons_with_subject_bbox(const ExPolygons &src, const BoundingBox &bbox, const bool get_entire_polygons = false);
+    // EdgeSlicer: as clip_clipper_polygons_with_subject_bbox(), but a path whose clipped copy changed orientation
+    // (possible when the dropped vertices leave it crossing itself outside the box) is kept whole. For clipping
+    // polygons that get a safety offset, which offsets each path by its overall orientation.
+    [[nodiscard]] Polygons clip_clipper_polygons_with_subject_bbox_keep_orientation(const Polygons &src, const BoundingBox &bbox);
 
     // Splits ExPolygons into tiles by the centres of their boxes, about `per_tile` of them to a tile, to run Clipper on a
     // layer of many pieces tile by tile. Returns the non-empty tiles, each with the indices of its ExPolygons and their box.
