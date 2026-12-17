@@ -2,6 +2,7 @@
 #include <boost/any.hpp>
 #include <string>
 #include <vector>
+#include <wx/log.h>
 #include <wx/sizer.h>
 
 #include "libslic3r/GCode/SmallAreaInfillFlowCompensationModel.hpp"
@@ -123,6 +124,8 @@ TEST_CASE("Reverting the curve row restores the preset's model in the edited con
     preset.set_key_value(key, new ConfigOptionStrings(preset_model));
     edited.set_key_value(key, new ConfigOptionStrings(edited_model));
 
+    // A value change that throws is logged through wx; without an application that must not block.
+    wxLogNull no_wx_log;
     GUI::ConfigOptionsGroup group(nullptr, wxEmptyString, &edited);
     // As Tab::create_line_with_widget does: the row's option is registered, but no Field is built.
     group.get_option(key);
@@ -136,4 +139,24 @@ TEST_CASE("Reverting the curve row restores the preset's model in the edited con
     group.back_to_config_value(preset, key);
     CHECK(edited.option<ConfigOptionStrings>(key)->values == preset_model);
     CHECK(changes == 1);
+}
+
+// Edge: post_process is the other list kept as one value. It has a text Field, so only the diff and
+// the text shown for it change with the curve option.
+TEST_CASE("Post-processing scripts stay one dirty key and show every script", "[SmallAreaInfillFlowCompensation][Regression][Edge]")
+{
+    const std::string key = "post_process";
+    Preset saved(Preset::TYPE_PRINT, "saved");
+    saved.config.set_key_value(key, new ConfigOptionStrings{"first.py"});
+    Preset edited = saved;
+    edited.config.set_key_value(key, new ConfigOptionStrings{"first.py", "second.py"});
+
+    CHECK(PresetCollection::dirty_options(&edited, &saved, true) == std::vector<std::string>{key});
+    CHECK(GUI::get_string_value(key, saved.config) == "first.py;");
+    CHECK(GUI::get_string_value(key, edited.config) == "first.py;second.py;");
+    CHECK(GUI::get_string_value(key + "#1", edited.config) == "second.py");
+
+    // The text box hands the scripts back as one string.
+    GUI::change_opt_value(edited.config, key, std::string("first.py;"));
+    CHECK(PresetCollection::dirty_options(&edited, &saved, true).empty());
 }
