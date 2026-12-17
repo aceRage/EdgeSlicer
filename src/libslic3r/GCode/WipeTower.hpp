@@ -338,11 +338,15 @@ public:
     // the last between CLT_PACE tags (the G-code stage slows them down to spend the time a layer lacks), the last at
     // conditioning_mm3_per_s (the part's outer-wall flow rate; 0 = the tower's wall speed). On a layer with tool changes
     // only the outer wall is paced; the purges never are.
-    void set_time_tower(int loops, float conditioning_mm3_per_s)
+    // conditioning: (print_z, mm3/s) of the part's outer walls, the slowest of the objects and regions printing an
+    // outer wall at that height (review #1528 (f)); a tower layer takes the slowest entry it covers, else the slowest
+    // of all (empty = the tower's wall speed).
+    void set_time_tower(int loops, std::vector<std::pair<float, float>> conditioning)
     {
         m_time_tower              = true;
         m_time_tower_loops        = std::max(0, loops);
-        m_time_tower_conditioning = std::max(0.f, conditioning_mm3_per_s);
+        m_time_tower_conditioning = std::move(conditioning);
+        std::sort(m_time_tower_conditioning.begin(), m_time_tower_conditioning.end());
     }
     bool time_tower() const { return m_time_tower; }
     // Bambu Studio 2.9.1 (Print.cpp:4220, set_first_layer_flow_ratio): the process' initial_layer_flow_ratio, which
@@ -689,7 +693,9 @@ private:
 	// Edge (consistent layer time PR 4): see set_time_tower().
 	bool   m_time_tower              = false;
 	int    m_time_tower_loops        = 0;
-	float  m_time_tower_conditioning = 0.f;
+	std::vector<std::pair<float, float>> m_time_tower_conditioning;
+	// The conditioning rate (mm3/s) for the tower layer at m_z_pos, 0 when unknown.
+	float  time_tower_conditioning_rate() const;
 	bool   m_semm               = true; // Are we using a single extruder multimaterial printer?
 	bool   m_purge_in_prime_tower = false; // Do we purge in the prime tower?
     Vec2f  m_wipe_tower_pos; 			// Left front corner of the wipe tower in mm.

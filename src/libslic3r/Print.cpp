@@ -9664,10 +9664,30 @@ WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) 
 bool Print::consistent_layer_time_tower() const
 {
     // The Bambu-style (Type 1) tower only: Type 2 is a later step (design PR 5). Not with per-object towers, and not
-    // with sparse tower layers skipped or combined (the time tower needs every layer).
-    return consistent_layer_time_tower_requested(m_config) && m_config.enable_prime_tower.value &&
-           this->wipe_tower_type() == WipeTowerType::Type1 && !this->object_towers_requested() &&
-           !wipe_tower_sparse_layers_skipped(m_config) && !wipe_tower_sparse_layers_combined(m_config);
+    // with sparse tower layers skipped or combined (the time tower needs every layer). One filament only (owner
+    // 2026-12-17): on a multi-filament print the tower is the normal one. The rule is consistent_layer_time_tower_possible(),
+    // which normalize_fdm_2 uses too; the filament count is taken last, so a print without the mode pays nothing.
+    if (!consistent_layer_time_tower_requested(m_config) || !m_config.enable_prime_tower.value ||
+        this->wipe_tower_type() != WipeTowerType::Type1 || this->object_towers_requested())
+        return false;
+    return consistent_layer_time_tower_possible(m_config, true, this->consistent_layer_time_filament_count());
+}
+
+size_t Print::consistent_layer_time_filament_count() const
+{
+    // Print::extruders(true) without the wipe tower filament: extruders() reaches has_wipe_tower(), which asks
+    // consistent_layer_time_tower(). The tower filament is only added when two are already in use, so "one filament"
+    // reads the same as extruders(true).size() == 1 (normalize_fdm_2's count).
+    if (m_print_mode.forced())
+        return 1;
+    std::vector<unsigned int> filaments = this->object_extruders();
+    append(filaments, this->support_material_extruders());
+    this->append_brim_filament_extruders(filaments);
+    this->append_tool_change_extruders(filaments);
+    sort_remove_duplicates(filaments);
+    m_mixed_filament_mgr.expand_0based_extruder_ids(filaments, m_config.filament_diameter.size());
+    sort_remove_duplicates(filaments);
+    return filaments.size();
 }
 
 bool Print::enable_timelapse_print() const
@@ -9912,19 +9932,25 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // the way the export's GCodeProcessor reads it (";TYPE:" rather than "; FEATURE: "), or the
         // preview and the statistics lose the tower. Bambu Lab printers keep the Bambu tags.
         wipe_tower.set_bbl_gcode_tags(is_BBL_printer());
-        // Edge (consistent layer time PR 4): the time tower, its loops ending at the part's outer-wall flow rate (the
-        // first object's first region: outer wall speed times its flow).
+        // Edge (consistent layer time PR 4): the time tower, its loops ending at the part's outer-wall flow rate. Review
+        // #1528 (f): per layer height, the slowest outer wall printed there (every object and region with walls on
+        // that layer), its speed read at the printing filament's process variant, as the G-code reads it.
         if (this->consistent_layer_time_tower()) {
-            float conditioning = 0.f;
-            if (!m_objects.empty() && m_objects.front()->num_printing_regions() > 0) {
-                const PrintObject &object = *m_objects.front();
-                const PrintRegion &region = object.printing_region(0);
-                const Flow         flow   = region.flow(object, frExternalPerimeter, object.config().layer_height.value);
-                const auto        &speeds = region.config().outer_wall_speed.values;
-                if (!speeds.empty())
-                    conditioning = float(flow.mm3_per_mm() * speeds.front());
-            }
-            wipe_tower.set_time_tower(m_config.consistent_layer_time_tower_loops.value, conditioning);
+            std::vector<std::pair<float, float>> conditioning;
+            const std::vector<unsigned int>      filaments = this->object_extruders();
+            const unsigned int                   filament  = filaments.empty() ? 0u : filaments.front();
+            for (const PrintObject *object : m_objects)
+                for (const Layer *layer : object->layers())
+                    for (const LayerRegion *layerm : layer->regions()) {
+                        if (layerm->perimeters.empty())
+                            continue;
+                        const PrintRegion &region = layerm->region();
+                        const Flow  flow  = region.flow(*object, frExternalPerimeter, layer->height, layer->id() == 0);
+                        const double speed = get_value_at(m_config, region.config().outer_wall_speed, ConfigFlowDomain::Process, filament);
+                        if (speed > 0. && flow.mm3_per_mm() > 0.)
+                            conditioning.emplace_back(float(layer->print_z), float(flow.mm3_per_mm() * speed));
+                    }
+            wipe_tower.set_time_tower(m_config.consistent_layer_time_tower_loops.value, std::move(conditioning));
         }
         // Orca #10780 / #14685: the plate's per-layer nozzle grouping, for an extruder's last tower layer and its
         // printable height (extruder_printable_height).

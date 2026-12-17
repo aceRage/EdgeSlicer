@@ -4335,7 +4335,8 @@ int CLI::run(int argc, char **argv)
     }
     if (disable_wipe_tower_after_mapping) {
         // Edge (consistent layer time PR 4): the single-filament time tower keeps the prime tower, as smooth timelapse.
-        if (consistent_layer_time_tower_requested(m_print_config) && resolve_wipe_tower_type(m_print_config) == WipeTowerType::Type1) {
+        // Every filament is mapped to one here; the same rule as Print::consistent_layer_time_tower() and normalize_fdm_2.
+        if (consistent_layer_time_tower_possible(m_print_config, resolve_wipe_tower_type(m_print_config) == WipeTowerType::Type1, 1)) {
             disable_wipe_tower_after_mapping = false;
             BOOST_LOG_TRIVIAL(info) << boost::format("%1%: disable_wipe_tower_after_mapping: set back to false for the consistent layer time tower")%__LINE__;
         }

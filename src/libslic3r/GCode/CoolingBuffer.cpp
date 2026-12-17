@@ -1267,14 +1267,30 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
     }
     set_factor(result.factor);
 
+    // A paced layer still under its cooling floor with no wait to follow is slowed down to the floor by its inner
+    // features, as before the tower (never by the outer wall); the tower keeps its pace.
+    const auto floor_redo = [&]() {
+        ConsistentLayerTimeParams floor_params = params;
+        floor_params.cooling_floor             = floor_time;
+        const double                    t_one   = time_at(1.);
+        const ConsistentLayerTimeResult floored = solve_consistent_layer_time(t_one, time_at, floor_params);
+        set_factor(floored.factor);
+        const double pace_now = result.pace;
+        const double wait_now = result.wait;
+        result                = floored;
+        result.pace           = pace_now;
+        result.wait           = wait_now;
+    };
+
     if (! paced.empty() && pace_normal > 0.f && result.time > 0.) {
         const double min_speed = std::max(1., m_config.consistent_layer_time_tower_min_speed.value);
         const auto   time_at_pace = [&](double f) {
             set_pace(f * pace_normal);
             return double(this->estimate_layer_time(gcode, per_extruder_adjustments));
         };
+        // Review #1528 (e): the pace never ends under the filament's minimum layer time.
         const ConsistentLayerTimePace pace = solve_consistent_layer_time_pace(result.time, min_speed / pace_normal, time_at_pace, m_clt_target,
-                                                                              params.tolerance);
+                                                                              params.tolerance, floor_time);
         set_pace(pace.factor * pace_normal);
         if (pace.factor < 1. - 1e-9) {
             result.time   = pace.time;
@@ -1282,16 +1298,8 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
             result.status = consistent_layer_time_status(result.time, m_clt_target, params.tolerance);
         }
         // Without a wait to follow, a layer still under its cooling floor is slowed down to it as before.
-        if (blocks.empty() && floor_time > 0. && result.time < floor_time - 1e-6 && ! eligible.empty()) {
-            ConsistentLayerTimeParams floor_params = params;
-            floor_params.cooling_floor             = floor_time;
-            const double                    t_one   = time_at(1.);
-            const ConsistentLayerTimeResult floored = solve_consistent_layer_time(t_one, time_at, floor_params);
-            set_factor(floored.factor);
-            const double pace_now = result.pace;
-            result                = floored;
-            result.pace           = pace_now;
-        }
+        if (blocks.empty() && floor_time > 0. && result.time < floor_time - 1e-6 && ! eligible.empty())
+            floor_redo();
     }
 
     if (wait_mode) {
@@ -1315,6 +1323,10 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
                 result.time = t_kept;
             }
         }
+        // Review #1528 (e): a paced layer the wait leaves under the cooling floor (short of it by less than a park is
+        // worth, or the park dropped) is slowed down to the floor by its inner features.
+        if (! keep && ! paced.empty() && floor_time > 0. && result.time < floor_time - 1e-6 && ! eligible.empty())
+            floor_redo();
         for (size_t i = 0; i < blocks.size(); ++i) {
             blocks[i]->clt_wait_state = keep && i == 0 ? 1 : 2;
             blocks[i]->clt_wait       = float(result.wait);

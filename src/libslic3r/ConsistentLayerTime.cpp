@@ -39,6 +39,22 @@ bool consistent_layer_time_tower_requested(const ConfigBase &config)
     return sequence == nullptr || sequence->getInt() != int(PrintSequence::ByObject);
 }
 
+bool consistent_layer_time_tower_possible(const ConfigBase &config, bool type1_tower, size_t used_filaments)
+{
+    if (!type1_tower || used_filaments != 1 || !consistent_layer_time_tower_requested(config))
+        return false;
+    const auto on = [&config](const char *key) {
+        const ConfigOption *opt = config.option(key);
+        return opt != nullptr && opt->getBool();
+    };
+    // wipe_tower_sparse_layers_skipped() / wipe_tower_sparse_layers_combined() on any config.
+    const ConfigOption *timelapse = config.option("timelapse_type");
+    const bool          smooth    = timelapse != nullptr && timelapse->getInt() == int(TimelapseType::tlSmooth);
+    const bool          skipped   = on("wipe_tower_no_sparse_layers") && !smooth;
+    const bool          combined  = on("wipe_tower_sparse_layers_combination") && !skipped && !smooth;
+    return !skipped && !combined;
+}
+
 namespace {
 
 struct Sample
@@ -188,15 +204,19 @@ ConsistentLayerTimeResult solve_consistent_layer_time(double t_raw, const std::f
 }
 
 ConsistentLayerTimePace solve_consistent_layer_time_pace(double t_now, double f_min, const std::function<double(double)> &time_at_pace,
-                                                         double target, double tolerance, int max_estimates)
+                                                         double target, double tolerance, double cooling_floor, int max_estimates)
 {
     ConsistentLayerTimePace res;
     res.time = t_now;
     const double tol = std::max(0., tolerance);
     const double acc = std::max(0.05, 0.25 * tol);
+    // Review #1528 (e): one-sided at the cooling floor, so a paced layer never ends under the filament's minimum layer
+    // time (with the target at that minimum, the usual case, the band is [T, T + acc]).
+    const double lo  = std::max(target - acc, std::min(std::max(0., cooling_floor), target));
+    const double hi  = target + acc;
     f_min            = std::clamp(f_min, 1e-3, 1.);
     int budget       = std::max(0, max_estimates);
-    if (target <= 0. || t_now >= target - acc || f_min > 1. - 1e-9 || budget <= 0)
+    if (target <= 0. || t_now >= lo || f_min > 1. - 1e-9 || budget <= 0)
         return res;
     const auto eval = [&](double f) {
         ++res.estimates;
@@ -207,13 +227,14 @@ ConsistentLayerTimePace solve_consistent_layer_time_pace(double t_now, double f_
     if (slow.t <= t_now + 1e-6)
         // The loops are no slower at the cap (already at or under the slowest speed): nothing to pace.
         return res;
-    if (slow.t <= target + acc) {
+    if (slow.t <= hi) {
         // Still short (or just in reach) at the slowest pace: the wait covers the rest.
         res.factor = slow.f;
         res.time   = slow.t;
         return res;
     }
-    const Sample found = bracket_solve(slow, Sample{ 1., t_now }, target, target - acc, target + acc, false, budget, eval);
+    // Out of runs: the long end (over the band rather than under the floor).
+    const Sample found = bracket_solve(slow, Sample{ 1., t_now }, 0.5 * (lo + hi), lo, hi, true, budget, eval);
     res.factor = found.f;
     res.time   = found.t;
     return res;

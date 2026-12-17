@@ -19,6 +19,7 @@
 //    lines are slowed further, down to their minimum print speed, until the floor is reached. That keeps the cooling
 //    the filament's slowdown gives today, without the outer wall (which today's slowdown also slows).
 
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <vector>
@@ -33,6 +34,12 @@ class PrintConfig;
 // normalize_fdm_2 too). Whether the plate then gets one also needs enable_prime_tower and a Type 1 tower
 // (Print::consistent_layer_time_tower()).
 bool consistent_layer_time_tower_requested(const ConfigBase &config);
+
+// The one rule that decides whether a plate prints the time tower (review #1528 (c)): requested, a Type 1 tower
+// (type1_tower, as the caller resolves it), exactly one filament in use (stage 1, owner 2026-12-17: never on a
+// multi-filament print), and every tower layer printed (sparse layers neither skipped nor combined). Print::
+// consistent_layer_time_tower() and normalize_fdm_2's keep-the-tower rule both call it.
+bool consistent_layer_time_tower_possible(const ConfigBase &config, bool type1_tower, size_t used_filaments);
 
 // PR 4: the comment lines around the time tower's paced loops. Between them, every extrusion move that names a feed
 // rate may be slowed down to the pace (F = min(own, pace)); moves without one follow it. The tower writes the first
@@ -114,10 +121,13 @@ struct ConsistentLayerTimePace
 // PR 4: the pace of the time tower's loops for a layer that takes t_now seconds with them at their normal speed and is
 // still short of the target. time_at_pace(f) is the layer time with the loops capped at f times their normal speed;
 // f_min is the slowest share allowed (the slowest tower speed over the normal one). The pace aims inside a quarter of
-// the tolerance of the target, as the inner-feature solve does; a layer that is still short at f_min is left there
-// (the wait covers the rest), a layer already within reach is left at 1.
+// the tolerance of the target, as the inner-feature solve does, but never under cooling_floor (the filament's minimum
+// layer time, <= target): the band is [max(target - acc, cooling_floor), target + acc], and out of runs the search
+// keeps its long end. A layer that is still short at f_min is left there (the wait covers the rest), a layer already
+// in the band or longer is left at 1.
 ConsistentLayerTimePace solve_consistent_layer_time_pace(double t_now, double f_min, const std::function<double(double)> &time_at_pace,
-                                                         double target, double tolerance, int max_estimates = 6);
+                                                         double target, double tolerance, double cooling_floor = 0.,
+                                                         int max_estimates = 6);
 
 // t_raw: the layer time at factor 1. time_at_factor(f): the layer time with the eligible lines at factor f.
 ConsistentLayerTimeResult solve_consistent_layer_time(double t_raw, const std::function<double(double)> &time_at_factor,

@@ -5061,9 +5061,11 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
         const DynamicPrintConfig &dconfig           = wxGetApp().preset_bundle->prints.get_edited_preset().config;
         auto timelapse_type = dconfig.option<ConfigOptionEnum<TimelapseType>>("timelapse_type");
         bool timelapse_enabled = timelapse_type ? (timelapse_type->value == TimelapseType::tlSmooth) : false;
-        // Edge (consistent layer time PR 4): the single-filament time tower (a Type 1 tower).
-        if (wt && !timelapse_enabled && filaments_count <= 1 && consistent_layer_time_tower_requested(dconfig))
-            timelapse_enabled = resolve_wipe_tower_type(wxGetApp().preset_bundle->full_config()) == WipeTowerType::Type1;
+        // Edge (consistent layer time PR 4): the single-filament time tower (a Type 1 tower), by the slicer's rule.
+        if (wt && !timelapse_enabled && filaments_count <= 1 && consistent_layer_time_tower_requested(dconfig)) {
+            const DynamicPrintConfig full = wxGetApp().preset_bundle->full_config();
+            timelapse_enabled = consistent_layer_time_tower_possible(full, resolve_wipe_tower_type(full) == WipeTowerType::Type1, 1);
+        }
 
         if (wt && (timelapse_enabled || filaments_count > 1)) {
             // The tower size estimate reads printer- and filament-scope keys, which the print preset

@@ -10917,11 +10917,15 @@ LayerResult GCode::process_layer(const Print& print,
     // Edge (consistent layer time PR 4, design 6.4): on a controlled layer of one filament with no tool change, the time
     // tower is printed last, after the part (and after the wait, which then stands over the tower), so the head goes
     // from the wait to the tower's loops and never straight back to the part.
+    // Not with smooth timelapse (review #1528 (b)): its photo is taken at the layer change and the tower that follows
+    // catches the ooze of the photo's park; deferring the tower would put the part right after the photo. Those layers
+    // keep the tower at the layer start, as with the mode off (paced loops, then the part, then any wait).
     int deferred_time_tower = -1;
-    if (has_wipe_tower && print.consistent_layer_time_tower() && object_layer != nullptr && !first_layer && !last_layer &&
+    if (has_wipe_tower && print.consistent_layer_time_tower() && !print.enable_timelapse_print() && object_layer != nullptr &&
+        !first_layer && !last_layer &&
         !m_spiral_vase && single_object_instance_idx == size_t(-1) && layer_extruders.size() == 1 && layer_tools.wipe_tower_layer_ends &&
         m_writer.extruder() != nullptr && !m_writer.need_toolchange(layer_extruders.front()) &&
-        consistent_layer_time_effective_target(m_config, {}) > 0.f &&
+        m_consistent_layer_time_target > 0.f &&
         layer.id() + 1 >= size_t(std::max(1, m_config.consistent_layer_time_start_layer.value)))
         deferred_time_tower = int(layer_extruders.front());
     // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
@@ -11556,13 +11560,13 @@ LayerResult GCode::process_layer(const Print& print,
             // (retracted), so the wait over the tower does not move and the wait away comes back to the tower.
             if (deferred_time_tower >= 0) {
                 if (const std::optional<Vec2d> over = this->time_tower_wait_point(print); over) {
-                    gcode += this->retract(false, false, LiftType::NormalLift);
+                    // The normal travel (review #1528 (d)): avoid crossing walls, the retraction and z-hop rules of any
+                    // travel, then the object labels. The tower's own travel then plans from here, not from the part.
                     m_writer.add_object_change_labels(gcode);
                     const Vec2f offset = m_writer.get_xy_offset();
                     const Vec2d to     = *over + Vec2d(offset.x(), offset.y());
-                    gcode += m_writer.travel_to_xy(to, "move over the time tower");
-                    // The tower's travel then plans from here, not from the part.
-                    this->set_last_pos(Point(scale_(to.x() - m_origin.x()), scale_(to.y() - m_origin.y())));
+                    gcode += this->travel_to(this->gcode_to_point(to), erMixed,
+                                             "move over the time tower");
                 }
             }
             gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, clt_target, clt_wait,

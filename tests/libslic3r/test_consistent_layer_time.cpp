@@ -9,6 +9,7 @@
 
 #include "libslic3r/ConsistentLayerTime.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/GCode/WipeTower.hpp"
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
@@ -384,5 +385,84 @@ TEST_CASE("Consistent layer time: when the time tower is asked for", "[Consisten
     {
         config.set_deserialize_strict("print_sequence", "by object");
         CHECK_FALSE(consistent_layer_time_tower_requested(config));
+    }
+}
+
+// Review #1528 (e): with the filament's minimum layer time at the target, a paced layer never ends under it.
+TEST_CASE("Consistent layer time: the time tower pace never ends under the cooling floor", "[ConsistentLayerTime]")
+{
+    const double floor_s = GENERATE(8., 6.);
+    CAPTURE(floor_s);
+    for (const double fixed : { 4., 5.5, 6.8, 7.7 }) {
+        CAPTURE(fixed);
+        PacedLayer layer{ fixed, 1. }; // fixed + 1 s at pace 1: 7.8 s and 8.7 s are the old band's edge cases
+        const double                  t_now = layer(1.);
+        const ConsistentLayerTimePace res   = solve_consistent_layer_time_pace(t_now, 0.1, std::ref(layer), 8., 1., floor_s);
+        if (t_now >= floor_s && t_now >= 8. - 0.25) {
+            // Already in the band above the floor: not paced.
+            CHECK(res.factor == 1.);
+            continue;
+        }
+        CHECK(res.time >= floor_s - 1e-9);
+        CHECK(res.time >= 8. - 0.25 - 1e-9);
+        CHECK(res.time <= 8.25 + 1e-9);
+        CHECK(res.estimates <= 6);
+    }
+}
+
+TEST_CASE("Consistent layer time: the time tower pace out of runs keeps the long end", "[ConsistentLayerTime]")
+{
+    PacedLayer layer{ 4., 1. };
+    const ConsistentLayerTimePace res = solve_consistent_layer_time_pace(layer(1.), 0.1, std::ref(layer), 8., 1., 8., 1);
+    // One run: the slowest pace (14 s), over the band rather than under the floor.
+    CHECK(res.time >= 8.);
+    CHECK(res.estimates == 1);
+}
+
+TEST_CASE("Consistent layer time: when a plate prints the time tower", "[ConsistentLayerTime][Config]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "8" } });
+    CHECK(consistent_layer_time_tower_possible(config, true, 1));
+    SECTION("more than one filament: never (stage 1)")
+    {
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 2));
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 0));
+    }
+    SECTION("a Type 2 tower")
+    {
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, false, 1));
+    }
+    SECTION("not asked for")
+    {
+        config.set_deserialize_strict("consistent_layer_time_tower", "0");
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 1));
+    }
+    SECTION("sparse tower layers skipped, unless smooth timelapse needs every layer")
+    {
+        config.set_deserialize_strict("wipe_tower_no_sparse_layers", "1");
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 1));
+        config.set_deserialize_strict("timelapse_type", "1");
+        CHECK(consistent_layer_time_tower_possible(config, true, 1));
+    }
+    SECTION("sparse tower layers combined")
+    {
+        config.set_deserialize_strict("wipe_tower_sparse_layers_combination", "1");
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 1));
+    }
+    SECTION("the same rule as the PrintConfig helpers")
+    {
+        for (const char *no_sparse : { "0", "1" })
+            for (const char *combine : { "0", "1" })
+                for (const char *timelapse : { "0", "1" }) {
+                    CAPTURE(no_sparse, combine, timelapse);
+                    config.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", no_sparse },
+                                                    { "wipe_tower_sparse_layers_combination", combine },
+                                                    { "timelapse_type", timelapse } });
+                    PrintConfig pc;
+                    pc.apply(config, true);
+                    CHECK(consistent_layer_time_tower_possible(config, true, 1) ==
+                          (!wipe_tower_sparse_layers_skipped(pc) && !wipe_tower_sparse_layers_combined(pc)));
+                }
     }
 }

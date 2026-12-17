@@ -3790,8 +3790,9 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
     if (wall_narrowed)
         narrow(wall_height);
     // Bambu Studio finish_layer_new(): the rib wall is needed for the brim loops even when not printed here.
-    // Edge (consistent layer time PR 4): the time tower paces the wall of a layer with tool changes (never its purges).
-    Polygon outer_wall = print_outer_wall(writer, wt_box, feedrate, extrude_perimeter, m_time_tower);
+    // Edge (consistent layer time): the normal tower visit is never paced (owner 2026-12-17: stage 1 is single-filament
+    // only; the time tower's own visit is time_tower_visit()).
+    Polygon outer_wall = print_outer_wall(writer, wt_box, feedrate, extrude_perimeter);
     if (wall_narrowed)
         widen(flow_for(wall_height, pw));
     if (extrude_perimeter)
@@ -7283,8 +7284,8 @@ WipeTower::ToolChangeResult WipeTower::time_tower_visit(bool with_wall, bool wit
     // before it is paced. A visit of the wall alone that is not followed by loops (with_loops false) is all paced.
     // The writer caps the speed at the filament's maximum volumetric speed.
     const float mm3_per_mm   = m_extrusion_flow * filament_area();
-    const float conditioning = m_time_tower_conditioning > 0.f && mm3_per_mm > 0.f ?
-                                   std::max(60.f, 60.f * m_time_tower_conditioning / mm3_per_mm) : feedrate;
+    const float rate         = time_tower_conditioning_rate();
+    const float conditioning = rate > 0.f && mm3_per_mm > 0.f ? std::max(60.f, 60.f * rate / mm3_per_mm) : feedrate;
     const bool  wall_is_last = with_wall && with_loops && loops.empty();
     const size_t paced_loops = loops.empty() ? 0 : loops.size() - 1;
 
@@ -7368,6 +7369,20 @@ void WipeTower::reserve_entry_run_in()
                 longest = std::max(longest, m_filpar[tc.new_tool].run_in_distance);
     if (longest > EPSILON)
         m_run_in_reserve = std::max(m_run_in_reserve, longest + m_perimeter_width / 2.f);
+}
+
+float WipeTower::time_tower_conditioning_rate() const
+{
+    // The part layers this tower layer covers: print_z in (m_z_pos - layer height, m_z_pos].
+    float covered = 0.f, slowest = 0.f;
+    for (const auto &[z, rate] : m_time_tower_conditioning) {
+        if (rate <= 0.f)
+            continue;
+        slowest = slowest > 0.f ? std::min(slowest, rate) : rate;
+        if (z > m_z_pos - m_layer_height + WT_EPSILON && z <= m_z_pos + WT_EPSILON)
+            covered = covered > 0.f ? std::min(covered, rate) : rate;
+    }
+    return covered > 0.f ? covered : slowest;
 }
 
 Polygon WipeTower::print_outer_wall(WipeTowerWriter &writer, const box_coordinates &wt_box, float feedrate, bool extrude, bool pace)

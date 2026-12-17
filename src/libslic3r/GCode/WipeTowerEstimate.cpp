@@ -145,7 +145,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // Reasons a tower is printed with no tool change to purge for: the ones that stop
     // normalize_fdm_2 clearing enable_prime_tower. Its mixed-filament case is not modelled.
     // Edge (consistent layer time PR 4): the single-filament time tower, a Type 1 tower on every layer.
-    const bool   time_tower       = type1 && consistent_layer_time_tower_requested(config);
+    const bool   time_tower       = consistent_layer_time_tower_possible(config, type1, filaments_cnt);
     const bool   need_wipe_tower  = smooth_timelapse || wrapping || time_tower;
 
     // Fewer than two filaments cannot make a tool change, so only wrapping detection or smooth

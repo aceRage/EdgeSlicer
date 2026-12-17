@@ -14897,7 +14897,8 @@ t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int us
         const bool is_smooth_timelapse = this->has("timelapse_type") && this->opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlSmooth;
         // Edge (consistent layer time PR 4): the single-filament time tower keeps the prime tower on, as smooth
         // timelapse does. Never switched on here (design D8): off stays off.
-        const bool keeps_time_tower = type1_tower && used_filaments == 1 && consistent_layer_time_tower_requested(*this);
+        // The same rule as Print::consistent_layer_time_tower() (review #1528 (c)): one filament, Type 1, every tower layer.
+        const bool keeps_time_tower = consistent_layer_time_tower_possible(*this, type1_tower, size_t(std::max(0, used_filaments)));
         if (!is_smooth_timelapse && !keeps_time_tower && (used_filaments == 1 || (by_object && num_objects > 1 &&
                                                               !keeps_object_prime_towers(*this, num_objects, used_filaments)))) {
             if (ept_opt->value) {
