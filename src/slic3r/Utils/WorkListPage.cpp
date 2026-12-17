@@ -10,6 +10,8 @@
 
 #include <boost/nowide/fstream.hpp>
 
+#include "libslic3r/miniz_extension.hpp"
+
 namespace Slic3r {
 namespace WorkListPage {
 
@@ -205,8 +207,125 @@ FileMeta read_gcode_meta(const std::string& text)
     return m;
 }
 
+FileMeta read_3mf_meta(const std::string& project_settings, const std::string& slice_info)
+{
+    FileMeta   m;
+    const json j = project_settings.empty() ? json() : json::parse(project_settings, nullptr, false);
+    if (j.is_object()) {
+        // Values are strings or arrays of strings in project_settings.config.
+        auto strings = [&j](const char* key) {
+            std::vector<std::string> out;
+            if (!j.contains(key)) return out;
+            const json& v = j[key];
+            if (v.is_string()) out.push_back(v.get<std::string>());
+            else if (v.is_array())
+                for (const json& e : v) {
+                    if (!e.is_string()) return std::vector<std::string>();
+                    out.push_back(e.get<std::string>());
+                }
+            return out;
+        };
+        const std::vector<std::string> model = strings("printer_model");
+        if (!model.empty() && model.front().size() <= 200) m.printer_model = trim(model.front());
+        for (const std::string& p : strings("nozzle_diameter")) {
+            char*        end = nullptr;
+            const double d   = std::strtod(p.c_str(), &end);
+            if (p.empty() || end == p.c_str() || !std::isfinite(d) || d <= 0 || d > 5) {
+                m.nozzles.clear();
+                break;
+            }
+            m.nozzles.push_back(d);
+        }
+        m.filament_types   = strings("filament_type");
+        m.filament_colours = strings("filament_colour");
+    }
+    // <metadata key="prediction" value="1234"/> of the first plate.
+    const size_t k = slice_info.find("key=\"prediction\"");
+    if (k != std::string::npos) {
+        const size_t v = slice_info.find("value=\"", k);
+        if (v != std::string::npos && v - k < 64) {
+            const size_t b = v + 7, e = slice_info.find('"', b);
+            long long    secs = 0;
+            if (e != std::string::npos && parse_rev(slice_info.substr(b, e - b), secs)) m.estimated_time_s = secs;
+        }
+    }
+    return m;
+}
+
+static bool wlp_ends_with_ci(const std::string& s, const char* suffix)
+{
+    const size_t n = std::strlen(suffix);
+    if (s.size() < n) return false;
+    for (size_t i = 0; i < n; ++i)
+        if (std::tolower((unsigned char) s[s.size() - n + i]) != suffix[i]) return false;
+    return true;
+}
+
+static FileMeta wlp_read_gcode_3mf(const std::string& path)
+{
+    constexpr size_t MAX_SETTINGS = 8 * 1024 * 1024, HEAD = 256 * 1024;
+    mz_zip_archive   zip;
+    mz_zip_zero_struct(&zip);
+    if (!open_zip_reader(&zip, path)) return FileMeta();
+    auto extract = [&zip](const char* name, size_t max_bytes) {
+        const int                index = mz_zip_reader_locate_file(&zip, name, nullptr, 0);
+        mz_zip_archive_file_stat st;
+        if (index < 0 || !mz_zip_reader_file_stat(&zip, mz_uint(index), &st) || st.m_uncomp_size > max_bytes) return std::string();
+        std::string data(size_t(st.m_uncomp_size), '\0');
+        if (!data.empty() && !mz_zip_reader_extract_to_mem(&zip, mz_uint(index), &data[0], data.size(), 0)) return std::string();
+        return data;
+    };
+    FileMeta m = read_3mf_meta(extract("Metadata/project_settings.config", MAX_SETTINGS), extract("Metadata/slice_info.config", MAX_SETTINGS));
+    if (m.printer_model.empty()) {
+        // No project settings: the first plate's G-code head carries the same comment lines.
+        const mz_uint count = mz_zip_reader_get_num_files(&zip);
+        for (mz_uint i = 0; i < count; ++i) {
+            mz_zip_archive_file_stat st;
+            if (!mz_zip_reader_file_stat(&zip, i, &st)) continue;
+            const std::string name = st.m_filename;
+            if (name.compare(0, 15, "Metadata/plate_") != 0 || !wlp_ends_with_ci(name, ".gcode")) continue;
+            mz_zip_reader_extract_iter_state* it = mz_zip_reader_extract_iter_new(&zip, i, 0);
+            if (it == nullptr) break;
+            std::string head(HEAD, '\0');
+            head.resize(mz_zip_reader_extract_iter_read(it, &head[0], head.size()));
+            mz_zip_reader_extract_iter_free(it);
+            const FileMeta g = read_gcode_meta(head);
+            m.printer_model  = g.printer_model;
+            if (m.nozzles.empty()) m.nozzles = g.nozzles;
+            if (m.filament_types.empty()) m.filament_types = g.filament_types;
+            if (m.filament_colours.empty()) m.filament_colours = g.filament_colours;
+            if (m.estimated_time_s == 0) m.estimated_time_s = g.estimated_time_s;
+            break;
+        }
+    }
+    close_zip_reader(&zip);
+    return m;
+}
+
+json add_outcome(int added, size_t count, int skipped, const std::string& first_error, bool cancelled)
+{
+    json a = { { "action", "add" }, { "added", added }, { "count", count }, { "skipped", skipped }, { "cancelled", cancelled || count == 0 } };
+    auto files = [](long long n) { return std::to_string(n) + (n == 1 ? " file" : " files"); };
+    if (cancelled || count == 0) {
+        a["ok"]      = true;
+        a["message"] = "No files were added: the file picker was closed without a file.";
+        return a;
+    }
+    a["ok"] = first_error.empty() && added > 0;
+    if (a["ok"].get<bool>()) {
+        a["message"] = files(added) + " added to the Work List.";
+        return a;
+    }
+    const std::string why = first_error.empty() ? std::string("the hub took none of them.") : first_error;
+    a["error"]            = why;
+    a["message"]          = added > 0 ? files(added) + " added, " + files((long long) count - added) + " not added: " + why
+                                      : "Nothing was added: " + why;
+    return a;
+}
+
 FileMeta read_file_meta(const std::string& path)
 {
+    if (wlp_ends_with_ci(path, ".gcode.3mf")) return wlp_read_gcode_3mf(path);
     std::string lower = path;
     for (char& c : lower) c = (char) std::tolower((unsigned char) c);
     if (lower.size() < 6 || lower.compare(lower.size() - 6, 6, ".gcode") != 0) return FileMeta();

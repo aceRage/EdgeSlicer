@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 
 #include "slic3r/Utils/WorkListPage.hpp"
+#include "libslic3r/miniz_extension.hpp"
 
 #include <string>
 
@@ -196,6 +197,110 @@ TEST_CASE("Work List page: reading a file's head and tail", "[WorkList]")
     CHECK(read_file_meta((dir / "missing.gcode").string()).printer_model.empty());
     CHECK(read_file_meta((dir / "x.gcode.3mf").string()).printer_model.empty());
     fs::remove_all(dir);
+}
+
+TEST_CASE("Work List page: what a .gcode.3mf says about itself", "[WorkList]")
+{
+    const std::string settings = R"({"printer_model": "Bambu Lab H2C", "nozzle_diameter": ["0.4", "0.6"],
+        "filament_type": ["PLA", "PETG"], "filament_colour": ["#FFFFFF", "#000000"], "layer_height": "0.2"})";
+    const std::string info = R"(<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="3725"/>
+        <metadata key="weight" value="12.3"/></plate></config>)";
+    FileMeta m = read_3mf_meta(settings, info);
+    CHECK(m.printer_model == "Bambu Lab H2C");
+    CHECK(m.nozzles == std::vector<double>{ 0.4, 0.6 });
+    CHECK(m.filament_types == std::vector<std::string>{ "PLA", "PETG" });
+    CHECK(m.filament_colours == std::vector<std::string>{ "#FFFFFF", "#000000" });
+    CHECK(m.estimated_time_s == 3725);
+    // Nothing readable: empty, never a guess.
+    m = read_3mf_meta("", "");
+    CHECK(m.printer_model.empty());
+    CHECK(m.estimated_time_s == 0);
+    m = read_3mf_meta("not json", R"(<metadata key="prediction" value="12x"/>)");
+    CHECK(m.printer_model.empty());
+    CHECK(m.estimated_time_s == 0);
+    m = read_3mf_meta(R"({"printer_model": ["Snapmaker U1"], "nozzle_diameter": ["0.4", "zero"]})", "");
+    CHECK(m.printer_model == "Snapmaker U1");
+    CHECK(m.nozzles.empty());
+
+    // A real archive, as the picker hands it over.
+    namespace fs        = boost::filesystem;
+    const fs::path dir  = fs::temp_directory_path() / fs::unique_path("worklist_3mf_%%%%-%%%%");
+    fs::create_directories(dir);
+    const fs::path file = dir / "Plate 1.gcode.3mf";
+    {
+        mz_zip_archive zip;
+        mz_zip_zero_struct(&zip);
+        REQUIRE(open_zip_writer(&zip, file.string()));
+        REQUIRE(mz_zip_writer_add_mem(&zip, "Metadata/project_settings.config", settings.data(), settings.size(), MZ_DEFAULT_COMPRESSION));
+        REQUIRE(mz_zip_writer_add_mem(&zip, "Metadata/slice_info.config", info.data(), info.size(), MZ_DEFAULT_COMPRESSION));
+        REQUIRE(mz_zip_writer_finalize_archive(&zip));
+        close_zip_writer(&zip);
+    }
+    m = read_file_meta(file.string());
+    CHECK(m.printer_model == "Bambu Lab H2C");
+    CHECK(m.estimated_time_s == 3725);
+    // Upper-case extension, as Windows Explorer may show it.
+    const fs::path upper = dir / "PLATE.GCODE.3MF";
+    fs::copy_file(file, upper);
+    CHECK(read_file_meta(upper.string()).printer_model == "Bambu Lab H2C");
+    // No project settings: the model comes from the plate's G-code head.
+    const fs::path bare = dir / "bare.gcode.3mf";
+    {
+        const std::string gcode = "; HEADER_BLOCK_START\n; printer_model = Snapmaker U1\n; filament_type = PLA\nG28\n";
+        mz_zip_archive    zip;
+        mz_zip_zero_struct(&zip);
+        REQUIRE(open_zip_writer(&zip, bare.string()));
+        REQUIRE(mz_zip_writer_add_mem(&zip, "Metadata/plate_1.gcode", gcode.data(), gcode.size(), MZ_DEFAULT_COMPRESSION));
+        REQUIRE(mz_zip_writer_finalize_archive(&zip));
+        close_zip_writer(&zip);
+    }
+    m = read_file_meta(bare.string());
+    CHECK(m.printer_model == "Snapmaker U1");
+    CHECK(m.filament_types == std::vector<std::string>{ "PLA" });
+    // Not a zip at all.
+    const fs::path junk = dir / "junk.gcode.3mf";
+    {
+        boost::nowide::ofstream f(junk.string(), std::ios::binary);
+        f << "; printer_model = Snapmaker U1\n";
+    }
+    CHECK(read_file_meta(junk.string()).printer_model.empty());
+    fs::remove_all(dir);
+}
+
+TEST_CASE("Work List page: every add ends in a sentence", "[WorkList]")
+{
+    // The picker closed without a file: no error, but a word on the page.
+    json a = add_outcome(0, 0, 0, "", true);
+    CHECK(a["action"] == "add");
+    CHECK(a["ok"] == true);
+    CHECK(a["cancelled"] == true);
+    CHECK(a["message"].get<std::string>().find("picker was closed") != std::string::npos);
+    a = add_outcome(0, 0, 0, "", false); // a picker that answered OK with no file is the same
+    CHECK(a["cancelled"] == true);
+
+    a = add_outcome(2, 2, 0, "", false);
+    CHECK(a["ok"] == true);
+    CHECK(a["message"] == "2 files added to the Work List.");
+    CHECK_FALSE(a.contains("error"));
+    CHECK(add_outcome(1, 1, 0, "", false)["message"] == "1 file added to the Work List.");
+
+    // Nothing added: an error with the reason, never ok.
+    const std::string why = "The printer model of a file could not be read; add it from a printer's lane instead.";
+    a = add_outcome(0, 1, 1, why, false);
+    CHECK(a["ok"] == false);
+    CHECK(a["skipped"] == 1);
+    CHECK(a["error"] == why);
+    CHECK(a["message"] == "Nothing was added: " + why);
+
+    // Some added, some refused.
+    a = add_outcome(1, 3, 2, why, false);
+    CHECK(a["ok"] == false);
+    CHECK(a["message"] == "1 file added, 2 files not added: " + why);
+
+    // No error text but nothing added still says so.
+    a = add_outcome(0, 2, 0, "", false);
+    CHECK(a["ok"] == false);
+    CHECK_FALSE(a["message"].get<std::string>().empty());
 }
 
 TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkList]")

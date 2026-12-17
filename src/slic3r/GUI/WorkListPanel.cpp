@@ -17,6 +17,7 @@
 #include <wx/webview.h>
 
 #include <cctype>
+#include <chrono>
 #include <ctime>
 #include <thread>
 #include <vector>
@@ -129,6 +130,7 @@ void WorkListPanel::OnScriptMessage(wxWebViewEvent& evt)
     case WLP::Message::Kind::AddFiles: {
         // Not inside the web view's message callback: the file picker runs its own modal loop.
         const std::string id = m.id;
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files asked (" << (id.empty() ? "header" : "lane") << ")";
         CallAfter([this, id]() { add_files(id); });
         break;
     }
@@ -216,24 +218,37 @@ void WorkListPanel::call(const std::string& action, const std::string& method, c
 
 void WorkListPanel::add_files(const std::string& printer_id)
 {
+    // Every way out of here ends in a sentence on the page (__worklistDone with a message) and in a
+    // warning-level log line: the GUI log keeps warnings only, and an add that "did nothing" has to
+    // be told apart afterwards (picker cancelled or closed at once, files refused).
+    const char* from = printer_id.empty() ? "header" : "lane";
     if (RemoteHub::no_hub()) {
-        RunPageScript("__worklistDone", json{ { "action", "add" }, { "ok", false }, { "code", "read_only" },
-                                              { "error", "The Work List belongs to the main EdgeSlicer install; this copy can only show it." } });
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): refused, this copy does not own the hub";
+        json a = WLP::add_outcome(0, 1, 0, "The Work List belongs to the main EdgeSlicer install; this copy can only show it.", false);
+        a["code"] = "read_only";
+        RunPageScript("__worklistDone", a);
         return;
     }
+    BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): opening the file picker";
     wxFileDialog dlg(this, _L("Add sliced files to the Work List"), wxEmptyString, wxEmptyString,
                      _L("Sliced files") + " (*.gcode;*.gcode.3mf)|*.gcode;*.gcode.3mf", wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
-    if (dlg.ShowModal() != wxID_OK)
-        return;
-    wxArrayString picked;
-    dlg.GetPaths(picked);
+    const auto      t0     = std::chrono::steady_clock::now();
+    const int       answer = dlg.ShowModal();
+    const long long ms     = (long long) std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    wxArrayString   picked;
+    if (answer == wxID_OK)
+        dlg.GetPaths(picked);
     std::vector<std::string> paths;
     for (const wxString& p : picked) paths.push_back(into_u8(p));
-    if (paths.empty())
+    BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): picker " << (answer == wxID_OK ? "OK" : "cancelled") << " after " << ms
+                               << " ms, " << paths.size() << " file(s)";
+    if (paths.empty()) {
+        RunPageScript("__worklistDone", WLP::add_outcome(0, 0, 0, std::string(), true));
         return;
+    }
     std::weak_ptr<bool> alive = m_alive;
-    std::thread([this, alive, paths, printer_id]() {
-        int         added = 0;
+    std::thread([this, alive, paths, printer_id, from]() {
+        int         added = 0, skipped = 0;
         std::string first_error;
         auto        read_rev = []() -> long long {
             std::pair<int, std::string> res { 503, "" };
@@ -250,6 +265,7 @@ void WorkListPanel::add_files(const std::string& printer_id)
             const WLP::FileMeta meta = WLP::read_file_meta(path);
             // A file whose model is not known can only go to one named printer (design 7.2).
             if (printer_id.empty() && meta.printer_model.empty()) {
+                ++skipped;
                 if (first_error.empty())
                     first_error = "The printer model of a file could not be read; add it from a printer's lane instead.";
                 continue;
@@ -268,9 +284,9 @@ void WorkListPanel::add_files(const std::string& printer_id)
             if (res.first == 200) ++added;
             else if (first_error.empty()) first_error = error_of(res);
         }
-        BOOST_LOG_TRIVIAL(info) << "WorkListPanel: added " << added << " of " << paths.size() << " file(s)";
-        json answer = { { "action", "add" }, { "ok", first_error.empty() }, { "added", added }, { "count", paths.size() } };
-        if (!first_error.empty()) answer["error"] = first_error;
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): added " << added << " of " << paths.size() << " file(s), "
+                                   << skipped << " without a model" << (first_error.empty() ? "" : ", first refusal: ") << first_error;
+        const json answer = WLP::add_outcome(added, paths.size(), skipped, first_error, false);
         RemoteAccess::post_to_app([this, alive, answer]() {
             auto a = alive.lock();
             if (!a || !*a) return;

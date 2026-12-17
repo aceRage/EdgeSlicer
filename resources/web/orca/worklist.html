@@ -52,6 +52,9 @@ button.danger { background: var(--stop); color: #fff; border-color: var(--stop);
 .seg button[aria-pressed="true"] { background: var(--chip); font-weight: 600; }
 #banner { display: none; margin: 10px 16px 0; padding: 8px 12px; border-radius: 6px; background: var(--err-bg); color: var(--err-fg); }
 #notice { display: none; margin: 10px 16px 0; padding: 8px 12px; border-radius: 6px; background: var(--note-bg); color: var(--fg2); }
+#result { display: none; margin: 10px 16px 0; padding: 8px 12px; border-radius: 6px; background: var(--note-bg); color: var(--fg2); align-items: center; gap: 12px; }
+#result.err { background: var(--err-bg); color: var(--err-fg); }
+#result span { flex: 1; }
 main { flex: 1; overflow: auto; padding: 12px 16px 24px; }
 .empty { color: var(--mute); padding: 24px 4px; line-height: 1.5; max-width: 680px; }
 #lanes { display: flex; gap: 12px; align-items: flex-start; min-height: 100%; }
@@ -102,6 +105,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
 </header>
 <div id="banner" role="alert"></div>
 <div id="notice" role="status"></div>
+<div id="result" role="status"><span id="result-text"></span><button id="result-close" aria-label="Dismiss this message">Dismiss</button></div>
 <div id="announce" class="sr" aria-live="polite"></div>
 <main id="main"></main>
 
@@ -135,6 +139,20 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
     function announce(t) { var n = $('announce'); n.textContent = ''; setTimeout(function() { n.textContent = t; }, 30); }
     function banner(t) { var b = $('banner'); b.textContent = t || ''; b.style.display = t ? 'block' : 'none'; }
+    // The outcome of the person's last action. Unlike the banner (the list could not be read), the
+    // list refresh that follows every action never clears it: only the next action or Dismiss does.
+    function result(t, isErr) {
+        var r = $('result');
+        $('result-text').textContent = t || '';
+        r.className = isErr ? 'err' : '';
+        r.setAttribute('role', isErr ? 'alert' : 'status');
+        r.style.display = t ? 'flex' : 'none';
+    }
+    function addFiles(target) {
+        result('Opening the file picker…', false);
+        if (!post(target ? 'worklist_add_files:' + target : 'worklist_add_files'))
+            result('The file picker could not be asked for: this page is not connected to EdgeSlicer.', true);
+    }
 
     // Every block reason as a sentence the owner can act on (design 7.1).
     var REASONS = {
@@ -319,7 +337,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         }
         if (addTarget !== undefined && !READONLY) {
             var a = el('button', '', 'Add files...');
-            a.onclick = function() { post(addTarget ? 'worklist_add_files:' + addTarget : 'worklist_add_files'); };
+            a.onclick = function() { addFiles(addTarget); };
             acts.appendChild(a);
         }
         if (acts.childNodes.length) h.appendChild(acts);
@@ -433,8 +451,11 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     };
     window.__worklistDone = function(a) {
         if (!a) return;
-        if (a.ok) { banner(''); announce(a.action === 'add' ? (a.added + ' file(s) added') : 'Done'); }
-        else banner(a.error || 'That did not work.');
+        // In #result, not the banner: the list read that follows every action clears the banner at
+        // once, which turned every action error into a flash nobody could read.
+        if (a.action === 'add') { result(a.message || a.error || (a.ok ? '' : 'That did not work.'), !a.ok); announce(a.message || ''); return; }
+        if (a.ok) { result(''); announce('Done'); }
+        else result(a.error || 'That did not work.', true);
     };
     window.__worklistActive = function(on) {
         active = !!on;
@@ -444,7 +465,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
 
     // ---- controls ----
     $('run').onclick = function() { if (!list) return; post('worklist_pause:' + (list.paused === false ? '1' : '0')); };
-    $('add').onclick = function() { post('worklist_add_files'); };
+    $('add').onclick = function() { addFiles(''); };
+    $('result-close').onclick = function() { result(''); };
     function setView(v) { view = v; lastShown = ''; try { if (v !== 'history') localStorage.setItem(VIEW_KEY, v); } catch (e) {} if (v === 'history') post('worklist_history'); render(); }
     $('v-lanes').onclick = function() { setView('lanes'); };
     $('v-list').onclick = function() { setView('list'); };
@@ -456,7 +478,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         e.preventDefault();
         if (!READONLY && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
             announce('Pick the files to add');
-            post('worklist_add_files');
+            addFiles('');
         }
     });
     render();

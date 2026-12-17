@@ -60,9 +60,21 @@ struct FileMeta
 // "; estimated printing time (normal mode) = 1h 2m 3s"). Missing lines leave the field empty: a
 // file whose model is not known may only go to one named printer and never starts by itself.
 FileMeta    read_gcode_meta(const std::string& text);
-// Reads the head and tail of the file (at most 256 KB each). A .gcode.3mf is not read here yet:
-// its meta is empty (design 7.2, VERIFY which reader to reuse; PR 4).
+// A .gcode.3mf: the slicer's Metadata/project_settings.config (JSON: printer_model,
+// nozzle_diameter, filament_type, filament_colour - all project filaments in order, as a .gcode
+// header lists them) and Metadata/slice_info.config (the first plate's "prediction", seconds).
+// Either text may be empty; what cannot be read stays empty.
+FileMeta    read_3mf_meta(const std::string& project_settings, const std::string& slice_info);
+// .gcode: reads the head and tail of the file (at most 256 KB each). .gcode.3mf: the two metadata
+// entries above (and, when they name no model, the head of the first plate's G-code). Anything
+// else, or a file that cannot be read: empty.
 FileMeta    read_file_meta(const std::string& path);
+
+// The answer to one "Add files..." for window.__worklistDone: {action: "add", ok, added, count,
+// skipped, cancelled, message, error?}. `message` is always a sentence for the page to show and
+// keep (the picker closed without files, "2 files added", or why nothing was added), so no add
+// ends without a visible word. `skipped`: files whose model could not be read (header add only).
+nlohmann::json add_outcome(int added, size_t count, int skipped, const std::string& first_error, bool cancelled);
 long long   parse_duration(const std::string& s); // "1d 2h 3m 4s" -> seconds, 0 when unreadable
 
 // The hub's printer rows as the page shows them: {id, name, model, online, state, plate_offered}.
