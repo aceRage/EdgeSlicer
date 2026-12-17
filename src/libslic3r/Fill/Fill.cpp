@@ -1512,6 +1512,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 // Orca: forced fill order applies only to top/bottom surfaces filled with a
                 // center-based pattern; everything else stays at Default to keep batching together.
                 params.fill_order = SurfaceFillOrder::Default;
+                // Edge: params is reused from the surface before; global fill is set for top/bottom surfaces only,
+                // so it must not carry over to the bridges and solid infill that follow on the same layer.
+                params.global_fill = false;
                 if (params.pattern == ipConcentric || params.pattern == ipContourConcentric || params.pattern == ipSpiralInset ||
                     params.pattern == ipArchimedeanChords || params.pattern == ipOctagramSpiral) {
                     if (params.extrusion_role == erTopSolidInfill)
@@ -1804,6 +1807,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		        // EdgeSlicer: params is reused from the last surface above; a forced top/bottom fill order
 		        // must not carry over onto this internal solid fill.
 		        params.fill_order     = SurfaceFillOrder::Default;
+		        params.global_fill    = false;
 		        // Likewise the sparse infill strategy, which solid infill has none of.
 		        params.infill_strategy = InfillStrategy::Default;
 		        const PrintRegionConfig &region_config = layerm.region().config();

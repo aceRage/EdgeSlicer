@@ -3428,3 +3428,36 @@ TEST_CASE("Random infill rotation joints give the same angles on every slice", "
     CHECK(size_t(std::count(angles.begin(), angles.end(), angles.front())) < angles.size());
     CHECK(slice_angles() == angles);
 }
+
+// Edge: the fill parameters are reused from one surface to the next, so global fill once leaked
+// from a top surface to the solid infill and bridges that follow it on the same layer.
+TEST_CASE("Global fill stays on the top and bottom surfaces", "[Fill][Orca18282]")
+{
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"top_surface_pattern", "monotonicline"},
+                                   {"bottom_surface_pattern", "monotonicline"},
+                                   {"top_surface_global_fill", 1},
+                                   {"bottom_surface_global_fill", 1},
+                                   {"top_shell_layers", 3},
+                                   {"bottom_shell_layers", 3},
+                                   {"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2}});
+    Print print;
+    Model model;
+    // The step has layers with a top surface next to the solid infill under the taller part.
+    Slic3r::Test::init_print({Slic3r::Test::TestMesh::step}, print, model, config);
+    print.process();
+
+    size_t kept_order = 0;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->fills.entities)
+                if (auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity); fill && fill->no_sort) {
+                    ++ kept_order;
+                    for (const ExtrusionEntity *ee : fill->entities) {
+                        CAPTURE(layer->print_z, int(ee->role()));
+                        CHECK((ee->role() == erTopSolidInfill || ee->role() == erBottomSurface));
+                    }
+                }
+    CHECK(kept_order > 1);
+}
