@@ -471,7 +471,21 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     $('v-lanes').onclick = function() { setView('lanes'); };
     $('v-list').onclick = function() { setView('list'); };
     $('v-history').onclick = function() { setView('history'); };
-    // A file dropped from outside: a web view does not hand over its path, so the picker opens.
+    // Files dragged in from outside: a web view does not hand over a dropped file's path, so the
+    // panel lays a native drop target over the page as soon as such a drag comes in (PR 4).
+    var dragAsked = 0;
+    function outsideFiles(e) {
+        var t = e.dataTransfer && e.dataTransfer.types;
+        if (!t) return false;
+        for (var i = 0; i < t.length; i++) if (t[i] === 'Files') return true;
+        return false;
+    }
+    document.addEventListener('dragenter', function(e) {
+        if (dragId || READONLY || !outsideFiles(e)) return;
+        var now = Date.now();
+        if (now - dragAsked > 300) { dragAsked = now; post('worklist_drag'); }
+    });
+    // A drop that still reaches the page (no native target came up): the picker opens instead.
     document.addEventListener('dragover', function(e) { if (!dragId) e.preventDefault(); });
     document.addEventListener('drop', function(e) {
         if (dragId) return;

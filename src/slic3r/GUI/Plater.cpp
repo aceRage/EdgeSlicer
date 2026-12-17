@@ -274,6 +274,7 @@
 #include "MultiAceSendDialog.hpp"
 #include "MultiAceSyncDialog.hpp"
 #include "SnapmakerLan.hpp"
+#include "WorkListAddPlate.hpp"
 #include "../Utils/MultiAceSend.hpp"
 #include "../Utils/MultiAceLoadout.hpp"
 #include "../Utils/MultiAceDevice.hpp"
@@ -29302,8 +29303,35 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
             pDlg->offer_unload_at_end(unload_at_end_default);
     }
     PrintHostSendDialog& dlg = *pDlg;
+    // Work List (PR 4): "Add to Work List" next to Upload, for one plate (not a "send all" 3mf).
+    dlg.offer_work_list(plate_idx != PLATE_ALL_IDX && WorkListPlate::offered());
     dlg.init();
-    if (dlg.ShowModal() == wxID_OK) {
+    const int send_answer = dlg.ShowModal();
+    if (send_answer == PrintHostSendDialog::ID_ADD_TO_WORK_LIST) {
+        // Queue the plate with what the dialog shows; nothing is uploaded and nothing starts.
+        WorkListPlate::Options wl;
+        const std::string chosen = dlg.device_id();
+        // A device of this model is a Work List target (ph:<id>); the preset's own address is not
+        // (D21): that job goes to the model's pool.
+        wl.choice.printer_id = chosen.empty() ? std::string("host") : "ph:" + chosen;
+        for (const PrintHostDevices::Device& d : ph_devices)
+            if (!chosen.empty() && d.id == chosen)
+                wl.printer_name = d.display_name();
+        wl.choice.mapping_kind = "slots";
+        wl.choice.mapping_wire = dlg.filament_mapping();
+        nlohmann::json opts    = nlohmann::json::object();
+        if (!dlg.group().empty())   opts["group"] = dlg.group();
+        if (!dlg.storage().empty()) opts["storage"] = dlg.storage();
+        if (offer_unload_at_end)    opts["unload_at_end"] = dlg.unload_at_end();
+        if (dlg.qidi_timelapse() >= 0) opts["qidi_timelapse"] = dlg.qidi_timelapse();
+        for (const auto& kv : dlg.extendedInfo()) opts["extended"][kv.first] = kv.second;
+        wl.choice.options = opts;
+        wl.format         = use_3mf ? WorkListPlate::Format::Gcode3mf : WorkListPlate::Format::Gcode;
+        wl.file_name      = into_u8(dlg.filename().filename().wstring());
+        WorkListPlate::add_plate(plate_idx == PLATE_CURRENT_IDX ? get_partplate_list().get_curr_plate_index() : plate_idx, wl);
+        return;
+    }
+    if (send_answer == wxID_OK) {
         config->set_bool("open_device_tab_post_upload", dlg.switch_to_device_tab());
         // The device the dialog settled on: the job is rebuilt against it, so the upload goes to
         // that address whatever the preset holds.

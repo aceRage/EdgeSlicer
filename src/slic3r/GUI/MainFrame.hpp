@@ -506,6 +506,8 @@ public:
     // mode is on (D22, until PR 5). Like Layerling it has no TabPosition and is found by pointer: it
     // goes after Calibration, before Layerling.
     void update_worklist_tab();
+    // "Open Work List" (an add's notification): selects the Work List tab when it is in.
+    void show_worklist_tab();
     // The Layerling tab's panel, null before the tab was first shown.
     LayerlingPanel *layerling_panel() const { return m_layerling; }
     // Where Calibration goes back in (show_device): the end of the built-in tabs, or just before the

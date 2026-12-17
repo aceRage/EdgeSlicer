@@ -3,8 +3,10 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <wx/panel.h>
+#include <wx/timer.h>
 
 #include <nlohmann/json.hpp>
 
@@ -42,6 +44,25 @@ private:
     // and the list is read again.
     void call(const std::string& action, const std::string& method, const std::string& sub, const nlohmann::json& body);
     void add_files(const std::string& printer_id);
+    // The files' adds on a worker (rev read once, one retry on a stale rev each), then one sentence
+    // for the page. `from` names the way in for the log: header, lane or drop.
+    void add_paths(const std::vector<std::string>& paths, const std::string& printer_id, const char* from);
+
+    // ---- drop target (PR 4) ----
+    // A web view never hands over a dropped file's path, so while files are dragged over the page
+    // (the page says so: worklist_drag) a native panel with a file drop target lies over it, and is
+    // taken away when the drag leaves it, drops, or the mouse button is up.
+    void show_drop_overlay();
+    void hide_drop_overlay();
+    void on_drop_timer(wxTimerEvent& evt);
+public:
+    // From the drop target. GUI thread.
+    void on_files_dropped(const std::vector<std::string>& paths);
+    void on_drop_left() { hide_drop_overlay(); }
+private:
+    wxPanel*              m_drop { nullptr };
+    wxTimer               m_drop_timer;
+    long long             m_drop_since_ms { 0 };
 
     wxWebView*            m_browser { nullptr };
     bool                  m_shown { false };

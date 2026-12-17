@@ -1279,6 +1279,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/ThirdPartyFilamentMapPanel.hpp
     GUI/LayerlingPanel.cpp
     GUI/LayerlingPanel.hpp
+    GUI/WorkListAddPlate.cpp
+    GUI/WorkListAddPlate.hpp
+    Utils/WorkListAdd.cpp
+    Utils/WorkListAdd.hpp
     GUI/LayerlingBrowser.hpp
     GUI/LayerlingBrowserWin.cpp
     GUI/LayerlingBrowserGtk.cpp

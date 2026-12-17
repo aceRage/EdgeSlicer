@@ -47,6 +47,8 @@ Message parse_message(const std::string& raw)
         return m;
     }
     if (raw == "worklist_add_files") { m.kind = Message::Kind::AddFiles; return m; }
+    // PR 4: files are being dragged in from outside: the panel lays its drop target over the page.
+    if (raw == "worklist_drag") { m.kind = Message::Kind::Drag; return m; }
     if (raw.compare(0, 19, "worklist_add_files:") == 0) {
         const std::string id = raw.substr(19);
         if (!WorkList::valid_target_id(id)) return m;

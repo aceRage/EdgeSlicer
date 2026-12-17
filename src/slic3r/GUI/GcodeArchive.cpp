@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <chrono>
 #include <cstdio>
@@ -195,6 +196,10 @@ Meta meta_for_plate(int plate, const std::string& mode)
         m.project_path  = plater->get_project_filename().ToUTF8().data();
         if (auto* model = bundle->printers.get_edited_preset().config.option<ConfigOptionString>("printer_model"))
             m.printer_model = model->value;
+        // Work List (PR 4): the nozzle of every extruder, as the printer preset slices for it.
+        if (auto* nozzles = bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter"))
+            for (double d : nozzles->values)
+                if (std::isfinite(d) && d > 0) m.nozzle_diameters.push_back(d);
 
         PartPlateList& plates = plater->get_partplate_list();
         const int      index  = (plate >= 0 && plate < plates.get_plate_count()) ? plate : plates.get_curr_plate_index();
@@ -202,6 +207,7 @@ Meta meta_for_plate(int plate, const std::string& mode)
         PartPlate* p          = (index >= 0 && index < plates.get_plate_count()) ? plates.get_plate(index) : nullptr;
         if (!p) return;
         m.plate_name = p->get_plate_name();
+        m.bed_type   = bed_type_to_gcode_string(p->get_bed_type(true));
 
         // One local copy: full_config() returns by value, and a temporary must not be read through
         // afterwards (RemoteSend's file_filaments_of does the same).
@@ -261,7 +267,7 @@ std::string bambu_printer_name(const std::string& dev_id)
 
 // --------------------------------------------------------------- archiving ----
 
-static json meta_json(const Meta& m)
+json sidecar_json(const Meta& m)
 {
     json j;
     j["printer"] = { { "id", m.printer_id }, { "kind", m.printer_kind }, { "name", m.printer_name }, { "model", m.printer_model } };
@@ -281,8 +287,22 @@ static json meta_json(const Meta& m)
     if (!m.mapping.empty())         j["mapping"] = m.mapping;
     if (m.unload_at_end)            j["unload_at_end"] = true;
     if (!m.remote_path.empty())     j["remote_path"] = m.remote_path;
+    if (!m.nozzle_diameters.empty()) {
+        j["nozzle_diameters"] = json::array();
+        for (double d : m.nozzle_diameters) j["nozzle_diameters"].push_back(d);
+    }
+    if (!m.bed_type.empty())        j["bed_type"] = m.bed_type;
     j["spoolman_deduct"] = m.spoolman_deduct;
     return j;
+}
+
+std::vector<double> nozzle_diameters_of(const json& sidecar)
+{
+    std::vector<double> out;
+    if (!sidecar.is_object() || !sidecar.contains("nozzle_diameters") || !sidecar["nozzle_diameters"].is_array()) return out;
+    for (const json& d : sidecar["nozzle_diameters"])
+        if (d.is_number() && std::isfinite(d.get<double>()) && d.get<double>() > 0) out.push_back(d.get<double>());
+    return out;
 }
 
 static Record record_from_sidecar(const fs::path& sidecar)
@@ -400,7 +420,7 @@ Record archive(const std::string& sent_file_path, const Meta& meta)
         if (!meta.thumbnail_png.empty())
             has_thumb = write_atomic(root / (id + ".png"), meta.thumbnail_png);
 
-        json j    = meta_json(meta);
+        json j    = sidecar_json(meta);
         j["id"]   = id;
         j["time"] = time;
         j["file"] = dest.filename().string();
