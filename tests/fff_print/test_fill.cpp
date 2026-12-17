@@ -3431,33 +3431,48 @@ TEST_CASE("Random infill rotation joints give the same angles on every slice", "
 
 // Edge: the fill parameters are reused from one surface to the next, so global fill once leaked
 // from a top surface to the solid infill and bridges that follow it on the same layer.
-TEST_CASE("Global fill stays on the top and bottom surfaces", "[Fill][Orca18282]")
+TEST_CASE("Global fill leaves the other fills of a layer as they are", "[Fill][Orca18282]")
 {
-    auto config = DynamicPrintConfig::full_print_config();
-    config.set_deserialize_strict({{"top_surface_pattern", "monotonicline"},
-                                   {"bottom_surface_pattern", "monotonicline"},
-                                   {"top_surface_global_fill", 1},
-                                   {"bottom_surface_global_fill", 1},
-                                   {"top_shell_layers", 3},
-                                   {"bottom_shell_layers", 3},
-                                   {"layer_height", 0.2},
-                                   {"initial_layer_print_height", 0.2}});
-    Print print;
-    Model model;
-    // The step has layers with a top surface next to the solid infill under the taller part.
-    Slic3r::Test::init_print({Slic3r::Test::TestMesh::step}, print, model, config);
-    print.process();
-
-    size_t kept_order = 0;
-    for (const Layer *layer : print.objects().front()->layers())
-        for (const LayerRegion *region : layer->regions())
-            for (const ExtrusionEntity *entity : region->fills.entities)
-                if (auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity); fill && fill->no_sort) {
-                    ++ kept_order;
-                    for (const ExtrusionEntity *ee : fill->entities) {
-                        CAPTURE(layer->print_z, int(ee->role()));
-                        CHECK((ee->role() == erTopSolidInfill || ee->role() == erBottomSurface));
-                    }
+    // Every fill that is not a top or bottom surface, per layer, as the points it prints in order.
+    auto other_fills = [](int global_fill) {
+        auto config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({{"top_surface_pattern", "monotonicline"},
+                                       {"bottom_surface_pattern", "monotonicline"},
+                                       {"top_surface_global_fill", global_fill},
+                                       {"bottom_surface_global_fill", global_fill},
+                                       {"top_shell_layers", 3},
+                                       {"bottom_shell_layers", 3},
+                                       {"layer_height", 0.2},
+                                       {"initial_layer_print_height", 0.2}});
+        Print print;
+        Model model;
+        // The step has layers with a top surface next to the solid infill under the taller part.
+        Slic3r::Test::init_print({Slic3r::Test::TestMesh::step}, print, model, config);
+        print.process();
+        std::vector<std::vector<Points>> layers;
+        for (const Layer *layer : print.objects().front()->layers()) {
+            layers.emplace_back();
+            for (const LayerRegion *region : layer->regions())
+                for (const ExtrusionEntity *entity : region->fills.entities) {
+                    if (entity->role() == erTopSolidInfill || entity->role() == erBottomSurface)
+                        continue;
+                    Points points;
+                    for (const Polyline &polyline : entity->as_polylines())
+                        points.insert(points.end(), polyline.points.begin(), polyline.points.end());
+                    layers.back().emplace_back(std::move(points));
                 }
-    CHECK(kept_order > 1);
+            std::sort(layers.back().begin(), layers.back().end());
+        }
+        return layers;
+    };
+    const auto without = other_fills(0);
+    const auto with    = other_fills(1);
+    REQUIRE(without.size() == with.size());
+    size_t fills = 0;
+    for (size_t i = 0; i < with.size(); ++ i) {
+        CAPTURE(i);
+        CHECK(without[i] == with[i]);
+        fills += with[i].size();
+    }
+    CHECK(fills > with.size());
 }
