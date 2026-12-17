@@ -68,6 +68,13 @@ else()
     target_include_directories(curve_editor_gui_tests SYSTEM PRIVATE ${Boost_INCLUDE_DIRS})
     target_link_libraries(curve_editor_gui_tests PRIVATE curve_editor_catch ${wxWidgets_LIBRARIES})
 endif()
+# Edge: wxWidgets on Windows uses the dependencies' libpng (and its zlib) instead of a built-in one.
+if(TARGET PNG::PNG)
+    target_link_libraries(curve_editor_gui_tests PRIVATE PNG::PNG)
+endif()
+if(TARGET ZLIB::ZLIB)
+    target_link_libraries(curve_editor_gui_tests PRIVATE ZLIB::ZLIB)
+endif()
 set_property(TARGET curve_editor_gui_tests PROPERTY FOLDER "tests")
 
 if(APPLE)
