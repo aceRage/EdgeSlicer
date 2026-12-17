@@ -10,7 +10,6 @@
 #include <wx/dcbuffer.h>
 #include <wx/gdicmn.h>
 #include <wx/pen.h>
-#include <wx/peninfobase.h>
 #include <wx/string.h>
 #include "GUI_App.hpp"
 #include "Widgets/StateColor.hpp"

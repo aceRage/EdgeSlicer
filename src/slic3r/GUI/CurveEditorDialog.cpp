@@ -731,7 +731,7 @@ void CurveEditorDialog::update_grid_metrics()
     m_grid->SetLabelFont(m_grid->GetFont());
     m_grid->SetDefaultRowSize(std::max(FromDIP(22), m_grid->GetCharHeight() + FromDIP(6)), true);
     m_grid->SetRowLabelSize(FromDIP(32));
-    wxInfoDC dc(m_grid);
+    wxClientDC dc(m_grid); // Edge wx 3.1.5: no wxInfoDC (wx 3.3)
     dc.SetFont(m_grid->GetLabelFont());
     // Reserve enough room for full-precision values, headers and the scrollbar.
     const int number_width = dc.GetTextExtent(wxString::FromUTF8(

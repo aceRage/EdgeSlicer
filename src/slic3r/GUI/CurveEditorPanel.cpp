@@ -121,7 +121,7 @@ bool gtk_has_touchpad()
 
 } // namespace
 
-std::vector<CurveEditorPanel::AxisTick> CurveEditorPanel::axis_ticks(double minimum, double maximum, int pixels, const wxReadOnlyDC& dc, bool horizontal, int gap)
+std::vector<CurveEditorPanel::AxisTick> CurveEditorPanel::axis_ticks(double minimum, double maximum, int pixels, const wxDC& dc, bool horizontal, int gap)
 {
     const double range = maximum - minimum;
     if (!(range > 0.0) || !std::isfinite(range) || pixels <= 0)
@@ -174,7 +174,7 @@ std::vector<CurveEditorPanel::AxisTick> CurveEditorPanel::axis_ticks(double mini
     return {};
 }
 
-int CurveEditorPanel::axis_label_width(double minimum, double maximum, double minimum_span, int pixels, const wxReadOnlyDC& dc, int gap)
+int CurveEditorPanel::axis_label_width(double minimum, double maximum, double minimum_span, int pixels, const wxDC& dc, int gap)
 {
     int width = 0;
     auto measure = [&](double lower, double upper) {
@@ -599,15 +599,15 @@ bool CurveEditorPanel::point_visible(double x, double y) const
     return x >= m_view.min_x && x <= m_view.max_x && y >= m_view.min_y && y <= m_view.max_y;
 }
 
-wxRect CurveEditorPanel::chart_rect(const wxReadOnlyDC* paint_dc) const
+wxRect CurveEditorPanel::chart_rect(const wxDC* paint_dc) const
 {
     const wxSize size = GetClientSize();
-    const wxSize dpi = GetDPI();
+    // wxWindow::GetDPI() is newer than Edge's wx 3.1.5; FromDIP(96) tracks display scale.
+    const wxSize dpi = FromDIP(wxSize(96, 96));
     const wxFont font = GetFont();
     if (m_plot_rect && m_plot_size == size && m_plot_dpi == dpi && m_plot_font == font) return *m_plot_rect;
-    // wxInfoDC is not movable; MSVC rejects std::optional<wxInfoDC> (C2641/C2780). Use a
-    // local DC when the paint path did not pass one, without storing it in optional.
-    auto compute = [&](const wxReadOnlyDC& dc) -> wxRect {
+    // Edge wx 3.1.5: no wxInfoDC (wx 3.3). Use wxClientDC outside paint; paint path passes wxDC.
+    auto compute = [&](const wxDC& dc) -> wxRect {
         const int gap = FromDIP(8);
         const int top = dc.GetCharHeight() + gap + dc.GetCharHeight() / 2;
         const int bottom = 2 * dc.GetCharHeight() + 3 * gap;
@@ -627,7 +627,7 @@ wxRect CurveEditorPanel::chart_rect(const wxReadOnlyDC* paint_dc) const
     };
     if (paint_dc)
         return compute(*paint_dc);
-    wxInfoDC info_dc(const_cast<CurveEditorPanel*>(this));
+    wxClientDC info_dc(const_cast<CurveEditorPanel*>(this));
     info_dc.SetFont(font);
     return compute(info_dc);
 }

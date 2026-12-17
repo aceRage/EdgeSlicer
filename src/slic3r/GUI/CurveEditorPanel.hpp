@@ -13,7 +13,7 @@
 #include <wx/window.h>
 #include "libslic3r/CurveModel.hpp"
 
-class wxReadOnlyDC;
+class wxDC;
 
 namespace Slic3r::GUI {
 
@@ -59,11 +59,12 @@ private:
         double value;
         wxString label;
     };
-    static std::vector<AxisTick> axis_ticks(double minimum, double maximum, int pixels, const wxReadOnlyDC& dc, bool horizontal, int gap);
-    static int axis_label_width(double minimum, double maximum, double minimum_span, int pixels, const wxReadOnlyDC& dc, int gap);
+    static std::vector<AxisTick> axis_ticks(double minimum, double maximum, int pixels, const wxDC& dc, bool horizontal, int gap);
+    static int axis_label_width(double minimum, double maximum, double minimum_span, int pixels, const wxDC& dc, int gap);
     void on_activate(wxActivateEvent& event);
     // A paint handler passes its DC, with the panel's font set: it must not create another one.
-    wxRect chart_rect(const wxReadOnlyDC* paint_dc = nullptr) const;
+    // Edge wx 3.1.5 has no wxReadOnlyDC / wxInfoDC (those are wx 3.3); use wxDC / wxClientDC.
+    wxRect chart_rect(const wxDC* paint_dc = nullptr) const;
     wxPoint chart_point(double x, double y, const wxRect& plot) const;
     bool point_visible(double x, double y) const;
     int hit_test(const wxPoint& position) const;
