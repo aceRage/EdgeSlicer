@@ -1,4 +1,5 @@
 #include "FilamentColorLibrary.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "Utils.hpp"
 #include "Showcase/MultiColourFilament.hpp"
 
@@ -23,12 +24,12 @@ std::string TrimCopy(const std::string& value)
     std::string::const_iterator begin = std::find_if_not(value.begin(), value.end(),
                                         [](unsigned char ch)
                                         {
-                                            return std::isspace(ch);
+                                            return Slic3r::is_ascii_space(ch);
                                         });
     std::string::const_iterator end = std::find_if_not(value.rbegin(), value.rend(),
                                       [](unsigned char ch)
                                       {
-                                          return std::isspace(ch);
+                                          return Slic3r::is_ascii_space(ch);
                                       }).base();
     return begin < end ? std::string(begin, end) : std::string();
 }
@@ -43,7 +44,7 @@ bool EndsWithCaseInsensitive(const std::string& value, const std::string& suffix
     {
         const unsigned char left = static_cast<unsigned char>(value[offset + index]);
         const unsigned char right = static_cast<unsigned char>(suffix[index]);
-        if (std::tolower(left) != std::tolower(right))
+        if (Slic3r::ascii_tolower(left) != Slic3r::ascii_tolower(right))
             return false;
     }
 
@@ -56,7 +57,7 @@ std::string AsciiLowerCopy(const std::string& value)
     std::transform(lowered.begin(), lowered.end(), lowered.begin(),
                    [](unsigned char ch)
                    {
-                       return static_cast<char>(std::tolower(ch));
+                       return static_cast<char>(Slic3r::ascii_tolower(ch));
                    });
     return lowered;
 }
@@ -83,7 +84,7 @@ std::string NormalizeHexColorNoFallback(const std::string& color)
         const unsigned char uch = static_cast<unsigned char>(ch);
         if (!std::isxdigit(uch))
             return {};
-        ch = static_cast<char>(std::toupper(uch));
+        ch = static_cast<char>(Slic3r::ascii_toupper(uch));
     }
 
     return "#" + value;

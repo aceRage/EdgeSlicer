@@ -1,0 +1,12 @@
+{
+	"type": "machine_model",
+	"name": "Prusa MK4S MMU3",
+	"model_id": "prusa-prusa-mk4s-mmu3",
+	"nozzle_diameter": "0.4;0.6",
+	"machine_tech": "FFF",
+	"family": "Prusa",
+	"bed_model": "mk4_bed.stl",
+	"bed_texture": "mk4s.svg",
+	"hotend_model": "",
+	"default_materials": "Prusa Generic PLA @MK4S;Prusa Generic PLA @MK4S 0.6;Prusa Generic PETG @MK4S;Prusa Generic PETG @MK4S 0.6;Prusa Generic ASA @MK4S;Prusa Generic ASA @MK4S 0.6"
+}

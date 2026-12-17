@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "libslic3r/AsciiCtype.hpp"
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -288,7 +289,7 @@ std::string sanitize_zip_extract_segment(const std::string& seg)
     std::string upper;
     upper.reserve(stem.size());
     for (char c : stem)
-        upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+        upper.push_back(static_cast<char>(Slic3r::ascii_toupper(static_cast<unsigned char>(c))));
     static const char* const reserved[] = {"CON",  "PRN",  "AUX",  "NUL",  "CONIN$", "CONOUT$", "COM1", "COM2",
                                            "COM3", "COM4", "COM5", "COM6", "COM7",   "COM8",    "COM9", "LPT1",
                                            "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",   "LPT7",    "LPT8", "LPT9",
@@ -304,7 +305,7 @@ std::string sanitize_zip_extract_segment(const std::string& seg)
     std::string lower;
     lower.reserve(out.size());
     for (char c : out)
-        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        lower.push_back(static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c))));
     if (lower == ZipWorkDir::marker_name())
         out = "_" + out;
     return out;

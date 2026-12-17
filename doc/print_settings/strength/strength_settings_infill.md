@@ -213,6 +213,14 @@ Specify exact layer numbers (1-based) using comma-separated values. Each entry m
 
 <a name="infill-complete-top"></a>
 
+## Strategy
+
+How the lines of the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic and Support Cubic patterns meet:
+
+- **Default**: EdgeSlicer's usual infill. The lines run straight across each other. With [multiline infill](#fill-multiline), Adaptive Cubic and Support Cubic print copies of each line next to it and hook their ends onto the other lines, as with a single line.
+- **Crossing**: the lines run straight across each other. With multiline infill, each line is printed as copies side by side, and the copies of two lines overlap where they cross.
+- **Non-crossing**: the lines turn back where they meet instead of crossing, so the lines touch without overlapping and no filament is laid twice at the crossings.
+
 ## Fill pattern tops
 
 For the [3D Honeycomb](strength_settings_patterns#3d-honeycomb) sparse infill: fills in the square tops of the truncated octahedra on the layers where the pattern turns over, so the cells are closed instead of open. Off by default.

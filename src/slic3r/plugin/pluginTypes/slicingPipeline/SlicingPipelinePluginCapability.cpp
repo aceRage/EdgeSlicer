@@ -56,6 +56,8 @@ void SlicingPipelinePluginCapability::RegisterBindings(py::module_& module) {
         }, "The orca.host.Print being sliced — the raw slicing graph. Valid only during execute(ctx). "
            "Early steps run unsandboxed in-process.")
         .def_property_readonly("object", [](const SlicingPipelineContext& ctx) -> py::object {
+            if (ctx.object == nullptr && ctx.hosted_object)
+                return ctx.hosted_object();
             if (ctx.object == nullptr)
                 return py::none();
             return py::cast(const_cast<PrintObject*>(ctx.object), py::return_value_policy::reference);

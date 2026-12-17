@@ -1,4 +1,5 @@
 #include "U1MoonrakerProbe.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "Http.hpp"
 
@@ -236,6 +237,9 @@ static void ws_steps(const std::string& host, int port, int timeout_s, std::vect
 
 std::vector<Step> run(const std::string& host, const Options& opt)
 {
+    // Agent test mode: no printer connection.
+    if (Slic3r::AgentTestMode::refuse_host(host, "U1 Moonraker probe"))
+        return {};
     std::vector<Step> out;
     if (opt.http)
         for (const std::string& p : http_paths())

@@ -1,4 +1,5 @@
 #include "HomePanel.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -343,7 +344,7 @@ void HomePanel::on_navigating(wxWebViewEvent& evt)
     // Never away from Home: a web link goes to the system browser, anything else nowhere.
     evt.Veto();
     if (boost::istarts_with(url, "https://") || boost::istarts_with(url, "http://"))
-        wxLaunchDefaultBrowser(evt.GetURL());
+        Slic3r::GUI::launch_default_browser(evt.GetURL());
     else
         BOOST_LOG_TRIVIAL(info) << "HomePanel: dropped a navigation away from the Home page";
 }
@@ -353,7 +354,7 @@ void HomePanel::on_new_window(wxWebViewEvent& evt)
     const std::string url = evt.GetURL().ToStdString(wxConvUTF8);
     if (evt.GetNavigationAction() == wxWEBVIEW_NAV_ACTION_USER &&
         (boost::istarts_with(url, "https://") || boost::istarts_with(url, "http://")))
-        wxLaunchDefaultBrowser(evt.GetURL());
+        Slic3r::GUI::launch_default_browser(evt.GetURL());
 }
 
 void HomePanel::on_script_message(wxWebViewEvent& evt)
@@ -734,6 +735,12 @@ void HomePanel::send_init()
     s["in_process_pipeline"]  = _u8L("Early slicing steps run unsandboxed in-process");
     s["running_unsandboxed"]  = _u8L("Running unsandboxed");
     s["revoke_unsandboxed"]   = _u8L("Revoke unsandboxed run");
+    s["lan_allowed"]          = _u8L("Local network allowed");
+    s["lan_allow"]            = _u8L("Allow local network access");
+    s["lan_revoke"]           = _u8L("Revoke local network access");
+    s["localhost_allowed"]    = _u8L("Localhost allowed");
+    s["localhost_allow"]      = _u8L("Allow localhost access");
+    s["localhost_revoke"]     = _u8L("Revoke localhost access");
     s["host_fallback"]        = _u8L("The plugin helper (edge-plugin-host) is missing or not signed, so plugins do not run. Reinstall EdgeSlicer.");
     s["plugin_deleted"]       = _u8L("Plugin deleted.");
 #endif

@@ -1,16 +1,21 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Airbrush/AirbrushBake.hpp"
 #include "GLCanvas3D.hpp"
+#include "SelectionHighlightStyle.hpp"
+#include "RightUpSelect.hpp"
 #include "SequentialPrintClearance.hpp"
 #include "slic3r/Utils/ToolbarScaleLogic.hpp"
 
 #include <igl/unproject.h>
 
 #include "libslic3r/BuildVolume.hpp"
+#include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrintMode.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Geometry/ConvexHull.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/LayOnFace.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Layer.hpp"
@@ -32,6 +37,7 @@
 #include "MainFrame.hpp"
 #include "GUI_App.hpp"
 #include "MixedSublayerUi.hpp"
+#include "SurfaceCollisionView.hpp"
 #include "Theme.hpp"
 #include "GUI_ObjectList.hpp"
 #include "ParamsPanel.hpp"
@@ -48,6 +54,7 @@
 #include "Showcase/ShowcaseRenderer.hpp"
 
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
+#include "slic3r/GUI/Gizmos/GizmoRectangleSelection.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 #include "slic3r/Utils/MacDarkMode.hpp"
 
@@ -137,6 +144,8 @@ constexpr float SELECTION_GLOW_STRENGTH_MAX_PERCENT = 200.0f;
 // Darkening fill over the selected silhouette (mix toward 40 % grey).
 constexpr float SELECTION_FILL_ALPHA_GLOW = 0.4f;
 constexpr float SELECTION_FILL_ALPHA_THIN = 0.25f;
+// "No outline": only this faint fill marks the selection, light enough not to hide colour views.
+constexpr float SELECTION_FILL_ALPHA_NONE = 0.2f;
 // Thin style: outline and dark rim widths in logical pixels (multiplied by the DPI scale).
 constexpr float SELECTION_THIN_OUTLINE_WIDTH = 1.5f;
 constexpr float SELECTION_THIN_RIM_WIDTH = 1.0f;
@@ -2105,7 +2114,9 @@ GLCanvas3D::SelectionHighlightStyle GLCanvas3D::ReadSelectionHighlightStyle() co
     if (config == nullptr)
         return style;
 
-    style.thin = config->get("selection_highlight_style") == "thin";
+    const SelectionHighlightKind kind = parse_selection_highlight_kind(config->get("selection_highlight_style"));
+    style.thin = kind == SelectionHighlightKind::Thin;
+    style.none = kind == SelectionHighlightKind::None;
     float strengthPercent = 100.0f;
     const std::string strength = config->get("selection_glow_strength");
     if (!strength.empty())
@@ -2122,7 +2133,7 @@ GLCanvas3D::SelectionHighlightStyle GLCanvas3D::ReadSelectionHighlightStyle() co
     if (!std::isfinite(strengthPercent))
         strengthPercent = 100.0f;
     strengthPercent = std::clamp(strengthPercent, 0.0f, SELECTION_GLOW_STRENGTH_MAX_PERCENT);
-    style.glowIntensity = style.thin ? 0.0f : SELECTION_GLOW_INTENSITY * strengthPercent / 100.0f;
+    style.glowIntensity = (style.thin || style.none) ? 0.0f : SELECTION_GLOW_INTENSITY * strengthPercent / 100.0f;
     return style;
 }
 
@@ -2146,7 +2157,8 @@ GLCanvas3D::ESelectionHighlightMode GLCanvas3D::ResolveSelectionHighlightMode()
         return ESelectionHighlightMode::UnifiedFramebuffer;
     }
 
-    if (maskShader != nullptr && m_stencilFallbackAvailable)
+    // The stencil fallback only draws an outline, so "No outline" has nothing to draw there.
+    if (maskShader != nullptr && m_stencilFallbackAvailable && !m_selectionHighlightStyle.none)
         return ESelectionHighlightMode::StencilFallback;
 
     return ESelectionHighlightMode::Disabled;
@@ -2287,7 +2299,7 @@ bool GLCanvas3D::RenderSelectionHighlightMask()
     // Neighbour coverage (red channel): every visible unselected object or part, so the Glow can
     // be kept off them - adjacent parts of an assembly stay readable, the halo only lights the
     // background. Only needed while a Glow is drawn.
-    if (!m_selectionHighlightStyle.thin && m_selectionHighlightStyle.glowIntensity > 0.0f)
+    if (!m_selectionHighlightStyle.thin && !m_selectionHighlightStyle.none && m_selectionHighlightStyle.glowIntensity > 0.0f)
     {
         glsafe(::glColorMask(GL_TRUE, GL_FALSE, GL_FALSE, GL_FALSE));
         for (unsigned int volumeIdx = 0; volumeIdx < static_cast<unsigned int>(m_volumes.volumes.size()); ++volumeIdx)
@@ -2636,9 +2648,10 @@ void GLCanvas3D::CompositeSelectionHighlight()
         RestoreCompositeRenderState(previousState);
     });
 
-    // Thin draws its outline straight from the full-resolution mask: no Edge or Glow passes.
+    // Thin draws its outline straight from the full-resolution mask: no Edge or Glow passes. None
+    // draws no outline or halo at all (edge and glow strength are 0 below), only the grey fill.
     const SelectionHighlightStyle& style = m_selectionHighlightStyle;
-    if (!style.thin && !RenderSelectionOutlineTextures())
+    if (!style.thin && !style.none && !RenderSelectionOutlineTextures())
         return;
 
     glsafe(::glDisable(GL_DEPTH_TEST));
@@ -2654,9 +2667,10 @@ void GLCanvas3D::CompositeSelectionHighlight()
     const ColorRGB outlineColor = m_canvas_type == ECanvasType::CanvasAssembleView ?
                                       ASSEMBLE_VIEW_SELECTION_OUTLINE_COLOR : SELECTION_OUTLINE_COLOR;
     shader->set_uniform("outline_color", outlineColor);
-    shader->set_uniform("fill_alpha", style.thin ? SELECTION_FILL_ALPHA_THIN : SELECTION_FILL_ALPHA_GLOW);
-    shader->set_uniform("edge_strength", SELECTION_EDGE_STRENGTH);
-    shader->set_uniform("glow_strength", style.thin ? 0.0f : style.glowIntensity);
+    shader->set_uniform("fill_alpha", style.none ? SELECTION_FILL_ALPHA_NONE :
+                                      (style.thin ? SELECTION_FILL_ALPHA_THIN : SELECTION_FILL_ALPHA_GLOW));
+    shader->set_uniform("edge_strength", style.none ? 0.0f : SELECTION_EDGE_STRENGTH);
+    shader->set_uniform("glow_strength", (style.thin || style.none) ? 0.0f : style.glowIntensity);
     shader->set_uniform("thin_outline_width", style.thin ? SELECTION_THIN_OUTLINE_WIDTH * style.pixelScale : 0.0f);
     shader->set_uniform("thin_rim_width", SELECTION_THIN_RIM_WIDTH * style.pixelScale);
     shader->set_uniform("thin_rim_alpha", SELECTION_THIN_RIM_ALPHA);
@@ -2945,7 +2959,8 @@ void GLCanvas3D::toggle_selected_volume_visibility(bool selected_visible)
         const Selection::IndicesList &idxs = m_selection.get_volume_idxs();
         if (idxs.size() > 0) {
             for (GLVolume *vol : m_volumes.volumes) {
-                if (vol->composite_id.object_id >= 1000 && vol->composite_id.object_id < 1000 + wxGetApp().plater()->get_partplate_list().get_plate_count())
+                if (is_object_tower_volume_id(vol->composite_id.object_id) ||
+                    (vol->composite_id.object_id >= 1000 && vol->composite_id.object_id < 1000 + wxGetApp().plater()->get_partplate_list().get_plate_count()))
                     continue; // the wipe tower
                 if (vol->composite_id.volume_id >= 0) {
                     vol->is_active = false;
@@ -2958,7 +2973,8 @@ void GLCanvas3D::toggle_selected_volume_visibility(bool selected_visible)
         }
     } else { // show all
         for (GLVolume *vol : m_volumes.volumes) {
-            if (vol->composite_id.object_id >= 1000 && vol->composite_id.object_id < 1000 + wxGetApp().plater()->get_partplate_list().get_plate_count())
+            if (is_object_tower_volume_id(vol->composite_id.object_id) ||
+                    (vol->composite_id.object_id >= 1000 && vol->composite_id.object_id < 1000 + wxGetApp().plater()->get_partplate_list().get_plate_count()))
                 continue; // the wipe tower
             if (vol->composite_id.volume_id >= 0) {
                 vol->is_active = true;
@@ -3004,8 +3020,8 @@ void GLCanvas3D::toggle_sla_auxiliaries_visibility(bool visible, const ModelObje
     std::vector<std::shared_ptr<SceneRaycasterItem>>* raycasters = get_raycasters_for_picking(SceneRaycaster::EType::Volume);
 
     for (GLVolume* vol : m_volumes.volumes) {
-        if (vol->composite_id.object_id >= 1000 &&
-            vol->composite_id.object_id < 1000 + wxGetApp().plater()->get_partplate_list().get_plate_count())
+        if (is_object_tower_volume_id(vol->composite_id.object_id) || (vol->composite_id.object_id >= 1000 &&
+            vol->composite_id.object_id < 1000 + wxGetApp().plater()->get_partplate_list().get_plate_count()))
             continue; // the wipe tower
       if ((mo == nullptr || m_model->objects[vol->composite_id.object_id] == mo)
             && (instance_idx == -1 || vol->composite_id.instance_id == instance_idx)
@@ -3171,7 +3187,9 @@ bool GLCanvas3D::apply_plate_focus_hide()
         // The wipe tower carries a synthetic per-plate object id rather than a model object, so
         // resolve its plate from that id instead of from the instance sets.
         int owner = -1;
-        if (v->composite_id.object_id >= 1000 && v->composite_id.object_id < 1000 + plate_count)
+        if (is_object_tower_volume_id(v->composite_id.object_id))
+            owner = tower_volume_plate(v->composite_id.object_id);
+        else if (v->composite_id.object_id >= 1000 && v->composite_id.object_id < 1000 + plate_count)
             owner = v->composite_id.object_id - 1000;
         else
             owner = owner_plate_of(v->object_idx(), v->instance_idx());
@@ -3213,8 +3231,8 @@ void GLCanvas3D::toggle_model_objects_visibility(bool visible, const ModelObject
     std::vector<std::shared_ptr<SceneRaycasterItem>>* raycasters = get_raycasters_for_picking(SceneRaycaster::EType::Volume);
     for (GLVolume* vol : m_volumes.volumes) {
         // BBS: add partplate logic
-        if (vol->composite_id.object_id >= 1000 &&
-            vol->composite_id.object_id < 1000 + wxGetApp().plater()->get_partplate_list().get_plate_count()) { // wipe tower
+        if (is_object_tower_volume_id(vol->composite_id.object_id) || (vol->composite_id.object_id >= 1000 &&
+            vol->composite_id.object_id < 1000 + wxGetApp().plater()->get_partplate_list().get_plate_count())) { // wipe tower
             vol->is_active = (visible && mo == nullptr);
         }
         else {
@@ -3240,8 +3258,13 @@ void GLCanvas3D::toggle_model_objects_visibility(bool visible, const ModelObject
                     }
                     else if (gizmo_type == GLGizmosManager::BrimEars)
                         vol->force_neutral_color = false;
-                    else if (gizmo_type == GLGizmosManager::MmSegmentation)
+                    else if (gizmo_type == GLGizmosManager::MmSegmentation || gizmo_type == GLGizmosManager::PaintSplit)
                         vol->is_active = false;
+                    else if (gizmo_type == GLGizmosManager::TextureDisplacement) {
+                        vol->force_native_color = true;
+                        if (vol->is_modifier) // GLVolume::is_modifier == any non-model-part volume
+                            vol->is_active = false;
+                    }
                     else
                         vol->force_native_color = true;
                 }
@@ -3357,6 +3380,9 @@ BoundingBoxf3 GLCanvas3D::volumes_bounding_box(bool current_plate_only) const
     for (const GLVolume *volume : m_volumes.volumes) {
         if (!m_apply_zoom_to_volumes_filter || ((volume != nullptr) && volume->zoom_to_volumes)) {
             const auto v_bb     = volume->transformed_bounding_box();
+            // A broken transformation must not blow the box up and blank the view; 1e8 mm is 100 km.
+            if (!v_bb.min.allFinite() || !v_bb.max.allFinite() || v_bb.min.cwiseAbs().maxCoeff() > 1e8 || v_bb.max.cwiseAbs().maxCoeff() > 1e8)
+                continue;
             if (is_limit && !expand_part_plate_list_box.overlap(v_bb))
                 continue;
             bb.merge(v_bb);
@@ -3746,6 +3772,10 @@ void GLCanvas3D::render(bool only_init)
         return;
     }
 
+    // Edge, MCP port: render_and_capture()'s frame goes to a framebuffer object, not to the window.
+    if (m_frame_capture != nullptr && !_begin_frame_capture())
+        return;
+
     const Size& cnv_size = get_canvas_size();
     // Probably due to different order of events on Linux/GTK2, when one switched from 3D scene
     // to preview, this was called before canvas had its final size. It reported zero width
@@ -3777,7 +3807,9 @@ void GLCanvas3D::render(bool only_init)
     camera.UpdateFrustum();
     wxGetApp().imgui()->new_frame();
 
-    if (m_picking_enabled) {
+    // Edge, MCP port: no picking in a captured frame. It reads single pixels back, which a multisampled
+    // framebuffer object does not allow, and a capture must not change what is hovered.
+    if (m_picking_enabled && m_frame_capture == nullptr) {
         if (m_rectangle_selection.is_dragging())
             // picking pass using rectangle selection
             _rectangular_selection_picking_pass();
@@ -3826,7 +3858,7 @@ void GLCanvas3D::render(bool only_init)
         only_current = true;
     }
     else if ((gizmo_type == GLGizmosManager::FdmSupports) || (gizmo_type == GLGizmosManager::Seam) || (gizmo_type == GLGizmosManager::MmSegmentation) || (gizmo_type == GLGizmosManager::FuzzySkin)
-             || _is_below_plate_view_active())
+             || (gizmo_type == GLGizmosManager::PaintSplit) || _is_below_plate_view_active())
         no_partplate = true;
     else if (gizmo_type == GLGizmosManager::BrimEars && !camera.is_looking_downward())
         show_grid = false;
@@ -3936,6 +3968,7 @@ void GLCanvas3D::render(bool only_init)
     }
 
     _render_sequential_clearance();
+    _render_surface_collision();
     _render_color_pattern_overlay();
 #if ENABLE_RENDER_SELECTION_CENTER
     _render_selection_center();
@@ -4105,6 +4138,15 @@ void GLCanvas3D::render(bool only_init)
     // logged too, so a user log shows the renderer came up without errors.
     report_frame_gl_errors("frame");
 
+    // Edge, MCP port: a captured frame is read back and never presented.
+    if (m_frame_capture != nullptr) {
+        _end_frame_capture();
+        report_frame_gl_errors("frame capture");
+        if (show_render_stats)
+            m_frame_profiler->end_frame();
+        return;
+    }
+
     // Code run from inside this frame - a modal dialog a gizmo opened from its ImGui panel, a
     // synchronous paint of another canvas - may have made a different surface current. Bind this one
     // again before presenting, so the swap is not issued against a window the context no longer
@@ -4127,6 +4169,161 @@ void GLCanvas3D::render(bool only_init)
         if (show_render_stats)
             m_frame_profiler->end_frame();
     }
+}
+
+bool GLCanvas3D::render_and_capture(std::vector<unsigned char>& rgb, int& width, int& height, std::string& err)
+{
+    rgb.clear();
+    width = height = 0;
+    if (m_in_render) {
+        err = "The 3D view is in the middle of drawing a frame (a dialog was opened from it); capture the window instead";
+        return false;
+    }
+    if (m_canvas == nullptr || !_is_shown_on_screen()) {
+        err = "The 3D view is not shown; switch to its tab first";
+        return false;
+    }
+    if (m_canvas_type == ECanvasType::CanvasShowcase) {
+        err = "The Showcase view draws its own frame, which is not captured yet";
+        return false;
+    }
+    // A change that takes more than one frame to show (an ImGui window sizing itself to new content, a camera
+    // that was asked to zoom) is drawn by the idle loop's next frames. A capture is often the first frame after
+    // the change, so two ordinary frames go to the window first.
+    render();
+    render();
+    FrameCapture capture;
+    capture.rgb     = &rgb;
+    m_frame_capture = &capture;
+    Slic3r::ScopeGuard reset([this, &capture]() {
+        m_frame_capture = nullptr;
+        // A frame that threw between _begin_frame_capture() and _end_frame_capture() left the capture's buffer
+        // bound: the frames after it would be drawn into it and never reach the window.
+        if (capture.fbo != 0) {
+            ::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            ::glDeleteRenderbuffers(1, &capture.color);
+            ::glDeleteRenderbuffers(1, &capture.depth);
+            ::glDeleteFramebuffers(1, &capture.fbo);
+            capture.fbo = capture.color = capture.depth = 0;
+        }
+    });
+    render();
+    if (!capture.done) {
+        err = capture.error.empty() ? "The 3D view did not draw a frame" : capture.error;
+        rgb.clear();
+        return false;
+    }
+    width  = capture.width;
+    height = capture.height;
+    return true;
+}
+
+bool GLCanvas3D::_begin_frame_capture()
+{
+    FrameCapture& c = *m_frame_capture;
+    if (OpenGLManager::get_framebuffers_type() != OpenGLManager::EFramebufferType::Arb) {
+        c.error = "This OpenGL has no framebuffer objects; the 3D view cannot be captured";
+        return false;
+    }
+    const Size size = get_canvas_size();
+    c.width  = size.get_width();
+    c.height = size.get_height();
+    if (c.width < 10 || c.height < 10) {
+        c.error = "The 3D view has no size yet";
+        return false;
+    }
+    c.multisample = OpenGLManager::can_multisample();
+    GLint max_samples = 0;
+    glsafe(::glGetIntegerv(GL_MAX_SAMPLES, &max_samples));
+    const GLsizei samples = std::max<GLint>(1, std::min<GLint>(max_samples, 4));
+
+    GLuint fbo = 0, color = 0, depth = 0;
+    glsafe(::glGenFramebuffers(1, &fbo));
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, fbo));
+    glsafe(::glGenRenderbuffers(1, &color));
+    glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, color));
+    if (c.multisample)
+        glsafe(::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, c.width, c.height));
+    else
+        glsafe(::glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, c.width, c.height));
+    glsafe(::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color));
+    glsafe(::glGenRenderbuffers(1, &depth));
+    glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, depth));
+    if (c.multisample)
+        glsafe(::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, c.width, c.height));
+    else
+        glsafe(::glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, c.width, c.height));
+    glsafe(::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth));
+    glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, 0));
+    c.fbo   = fbo;
+    c.color = color;
+    c.depth = depth;
+    if (::glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        c.error = "The framebuffer for the capture is not complete";
+        glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
+        glsafe(::glDeleteRenderbuffers(1, &color));
+        glsafe(::glDeleteRenderbuffers(1, &depth));
+        glsafe(::glDeleteFramebuffers(1, &fbo));
+        c.fbo = c.color = c.depth = 0;
+        return false;
+    }
+    return true;
+}
+
+void GLCanvas3D::_end_frame_capture()
+{
+    FrameCapture& c = *m_frame_capture;
+    const int     w = c.width, h = c.height;
+    std::vector<unsigned char> pixels(size_t(w) * size_t(h) * 4);
+    GLuint fbo = c.fbo, color = c.color, depth = c.depth;
+    bool   read = false;
+    if (c.multisample) {
+        // A multisampled buffer is not read directly: resolve it into a plain one first.
+        GLuint resolve_fbo = 0, resolve_color = 0;
+        glsafe(::glGenFramebuffers(1, &resolve_fbo));
+        glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, resolve_fbo));
+        glsafe(::glGenRenderbuffers(1, &resolve_color));
+        glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, resolve_color));
+        glsafe(::glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h));
+        glsafe(::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, resolve_color));
+        glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, 0));
+        if (::glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo));
+            glsafe(::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_fbo));
+            glsafe(::glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST));
+            glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve_fbo));
+            glsafe(::glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void*)pixels.data()));
+            read = true;
+        } else
+            c.error = "The framebuffer for the capture's resolve is not complete";
+        glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
+        glsafe(::glDeleteRenderbuffers(1, &resolve_color));
+        glsafe(::glDeleteFramebuffers(1, &resolve_fbo));
+    } else {
+        // Read from the capture's buffer whatever the frame left bound for reading.
+        glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo));
+        glsafe(::glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void*)pixels.data()));
+        read = true;
+    }
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
+    glsafe(::glDeleteRenderbuffers(1, &color));
+    glsafe(::glDeleteRenderbuffers(1, &depth));
+    glsafe(::glDeleteFramebuffers(1, &fbo));
+    c.fbo = c.color = c.depth = 0;
+    if (!read)
+        return;
+    // OpenGL rows run bottom-up.
+    c.rgb->resize(size_t(w) * size_t(h) * 3);
+    unsigned char* rgb = c.rgb->data();
+    for (int y = 0; y < h; ++y) {
+        const unsigned char* src = pixels.data() + size_t(h - 1 - y) * size_t(w) * 4;
+        for (int x = 0; x < w; ++x, src += 4, rgb += 3) {
+            rgb[0] = src[0];
+            rgb[1] = src[1];
+            rgb[2] = src[2];
+        }
+    }
+    c.done = true;
 }
 
 static const char* gl_canvas_type_name(GLCanvas3D::ECanvasType type)
@@ -4351,6 +4548,10 @@ void GLCanvas3D::ensure_on_bed(unsigned int object_idx, bool allow_negative_z)
 
     typedef std::map<std::pair<int, int>, double> InstancesToZMap;
     InstancesToZMap instances_min_z;
+
+    // Orca #11801 / #15465: deleting a part of an object with Auto-Drop off does not move the object.
+    if (m_model != nullptr && object_idx < m_model->objects.size() && !m_model->objects[object_idx]->auto_drop)
+        return;
 
     for (GLVolume* volume : m_volumes.volumes) {
         if (volume->object_idx() == (int)object_idx && !volume->is_modifier) {
@@ -4850,6 +5051,9 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
         unsigned int filaments_count = (unsigned int)dynamic_cast<const ConfigOptionStrings*>(m_config->option("filament_colour"))->values.size();
 
         bool wt = dynamic_cast<const ConfigOptionBool*>(m_config->option("enable_prime_tower"))->value;
+        // EdgeSlicer print modes: Single, Copy and Mirror print with one filament and no tower (Print::apply).
+        if (wt && resolve_print_mode(*m_config).forced())
+            wt = false;
         auto co = dynamic_cast<const ConfigOptionEnum<PrintSequence>*>(m_config->option<ConfigOptionEnum<PrintSequence>>("print_sequence"));
 
         const DynamicPrintConfig &dconfig           = wxGetApp().preset_bundle->prints.get_edited_preset().config;
@@ -4920,6 +5124,45 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                 int volume_idx_wipe_tower_old = volume_idxs_wipe_tower_old[plate_id];
                 if (volume_idx_wipe_tower_old != -1)
                     map_glvolume_old_to_new[volume_idx_wipe_tower_old] = volume_idx_wipe_tower_new;
+            }
+        }
+    }
+
+    // Per-object prime towers (PR 5 of tests/design_per_object_prime_towers.md): every tower the plate's Print planned,
+    // beside its copy (see PartPlate::update_object_tower_previews), moved along with a copy that moved since.
+    m_object_tower_loaded_pos.clear();
+    if (printer_technology == ptFFF && m_canvas_type != ECanvasType::CanvasAssembleView) {
+        // Turned as the plan and the generator turn them: wipe_tower_rotation_angle on a Type 2 tower (PR 4), 0 on Type 1.
+        std::optional<float> tower_angle;
+        for (int plate_id = 0; plate_id < n_plates; ++plate_id) {
+            PartPlate *part_plate = ppl.get_plate(plate_id);
+            if (part_plate == nullptr)
+                continue;
+            const std::vector<ObjectTowerPreview> &previews = part_plate->object_tower_previews();
+            const Vec3d plate_origin = part_plate->get_origin();
+            for (size_t slot = 0; slot < previews.size() && slot < size_t(OBJECT_TOWER_SLOTS); ++slot) {
+                const ObjectTowerPreview &p = previews[slot];
+                if (!p.placed && !p.rejected)
+                    continue;
+                // The copy, if it is still on this plate.
+                const ModelInstance *instance = nullptr;
+                for (int obj_idx = 0; obj_idx < int(m_model->objects.size()) && instance == nullptr; ++obj_idx)
+                    for (int inst_idx = 0; inst_idx < int(m_model->objects[obj_idx]->instances.size()); ++inst_idx)
+                        if (m_model->objects[obj_idx]->instances[inst_idx]->id() == p.instance_id) {
+                            if (part_plate->contain_instance(obj_idx, inst_idx))
+                                instance = m_model->objects[obj_idx]->instances[inst_idx];
+                            break;
+                        }
+                if (instance == nullptr)
+                    continue;
+                const Vec3d moved = instance->get_offset() - p.instance_offset;
+                const Vec2d pos   = (p.rejected ? p.requested_pos : p.pos) + Vec2d(moved.x(), moved.y());
+                const int   id    = object_tower_volume_id(plate_id, int(slot));
+                if (!tower_angle)
+                    tower_angle = float(gui_wipe_tower_rotation_deg(wxGetApp().preset_bundle->full_config()));
+                m_volumes.load_wipe_tower_preview(id, float(pos.x() + plate_origin.x()), float(pos.y() + plate_origin.y()), float(p.width),
+                                                  float(p.depth), float(p.height), *tower_angle, true, float(p.brim_width), p.rejected);
+                m_object_tower_loaded_pos[id] = pos;
             }
         }
     }
@@ -6507,12 +6750,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             const bool alt_shift_volume_click = evt.AltDown() && evt.ShiftDown() && !m_hover_volume_idxs.empty();
             if (evt.LeftDown() && evt.ShiftDown() && !alt_shift_volume_click && m_picking_enabled &&
                 m_layers_editing.state != LayersEditing::Editing) {
-                if (/*m_gizmos.get_current_type() != GLGizmosManager::SlaSupports
-                    &&*/ m_gizmos.get_current_type() != GLGizmosManager::FdmSupports
-                    && m_gizmos.get_current_type() != GLGizmosManager::Seam
-                    && m_gizmos.get_current_type() != GLGizmosManager::Cut
-                    && m_gizmos.get_current_type() != GLGizmosManager::MmSegmentation
-                    && m_gizmos.get_current_type() != GLGizmosManager::FuzzySkin) {
+                if (gizmo_allows_shift_rectangle_selection<GLGizmosManager>(m_gizmos.get_current_type())) {
                     m_rectangle_selection.start_dragging(m_mouse.position, evt.ShiftDown() ? GLSelectionRectangle::Select : GLSelectionRectangle::Deselect);
 
                     if (!has_mouse_capture())  // ORCA keep tracking mouse position while drag active and cursor not in window bounds
@@ -6710,7 +6948,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 const Vec3d rot = (Vec3d(pos.x(), pos.y(), 0.) - m_mouse.drag.start_position_3D) * (PI * TRACKBALLSIZE / 180.) * mult;
                 if (this->m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.get_current_type() == GLGizmosManager::FdmSupports ||
                     m_gizmos.get_current_type() == GLGizmosManager::Seam || m_gizmos.get_current_type() == GLGizmosManager::MmSegmentation ||
-                    m_gizmos.get_current_type() == GLGizmosManager::FuzzySkin) {
+                    m_gizmos.get_current_type() == GLGizmosManager::FuzzySkin || m_gizmos.get_current_type() == GLGizmosManager::PaintSplit) {
                     Vec3d rotate_target = Vec3d::Zero();
                     if (!m_selection.is_empty())
                         rotate_target = m_selection.get_bounding_box().center();
@@ -6857,7 +7095,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             // forces a frame render to ensure that m_hover_volume_idxs is updated even when the user right clicks while
             // the context menu is already shown
             render();
-            if (!m_hover_volume_idxs.empty()) {
+            // Orca: do not select the hovered volume when ending a camera pan/rotation
+            if (should_select_hovered_volume_on_right_up(m_mouse.ignore_right_up, m_hover_volume_idxs.empty())) {
                 // if right clicking on volume, propagate event through callback (shows context menu)
                 int volume_idx = get_first_hover_volume_idx();
                 if (!m_volumes.volumes[volume_idx]->is_wipe_tower // no context menu for the wipe tower
@@ -7101,6 +7340,8 @@ void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_mov
     // BBS: support wipe-tower for multi-plates
     int n_plates = wxGetApp().plater()->get_partplate_list().get_plate_count();
     std::vector<Vec3d> wipe_tower_origins(n_plates, Vec3d::Zero());
+    // Per-object prime towers dragged: volume id, new position (plate coordinates).
+    std::vector<std::pair<int, Vec2d>> object_towers_moved;
 
     Selection::EMode selection_mode = m_selection.get_mode();
 
@@ -7146,6 +7387,41 @@ void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_mov
             // Move a wipe tower proxy.
             wipe_tower_origins[object_idx - 1000] = v->get_volume_offset();
         }
+        else if (is_object_tower_volume_id(object_idx) && m_canvas_type != ECanvasType::CanvasAssembleView) {
+            // Per-object prime tower: only one that was dragged (every tower preview passes here).
+            const int   plate_id = tower_volume_plate(object_idx);
+            const auto  loaded   = m_object_tower_loaded_pos.find(object_idx);
+            if (plate_id < 0 || plate_id >= n_plates || loaded == m_object_tower_loaded_pos.end())
+                continue;
+            const Vec3d plate_origin = wxGetApp().plater()->get_partplate_list().get_plate(plate_id)->get_origin();
+            const Vec2d pos          = Vec2d(v->get_volume_offset().x() - plate_origin.x(), v->get_volume_offset().y() - plate_origin.y());
+            if ((pos - loaded->second).norm() > 0.01)
+                object_towers_moved.emplace_back(object_idx, pos);
+        }
+    }
+
+    // Per-object prime towers (PR 5, design 2.5): a dragged tower is stored on its object as an offset from the copy's
+    // bounding-box centre (prime_tower_offset_x/y), so it moves with the object; the slicer checks it is clear.
+    for (const auto &[volume_id, pos] : object_towers_moved) {
+        PartPlate *plate = wxGetApp().plater()->get_partplate_list().get_plate(tower_volume_plate(volume_id));
+        const int  slot  = object_tower_slot(volume_id);
+        if (plate == nullptr || slot >= int(plate->object_tower_previews().size()))
+            continue;
+        ObjectTowerPreview &preview = plate->object_tower_previews()[size_t(slot)];
+        for (ModelObject *model_object : m_model->objects)
+            for (const ModelInstance *instance : model_object->instances) {
+                if (instance->id() != preview.instance_id)
+                    continue;
+                const Vec3d moved  = instance->get_offset() - preview.instance_offset;
+                const Vec2d offset = pos - (preview.copy_center + Vec2d(moved.x(), moved.y()));
+                model_object->config.set_key_value("prime_tower_offset_x", new ConfigOptionFloat(offset.x()));
+                model_object->config.set_key_value("prime_tower_offset_y", new ConfigOptionFloat(offset.y()));
+                // Drawn where it was dropped until the background apply plans it again.
+                preview.pos      = pos - Vec2d(moved.x(), moved.y());
+                preview.placed   = true;
+                preview.rejected = false;
+                object_moved     = true;
+            }
     }
 
     //BBS: notify instance updates to part plater list
@@ -7166,13 +7442,15 @@ void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_mov
         }
     }
 
-    // Fixes flying instances (skipped when the caller wants an instance to stay where it was put)
+    // Fixes flying instances (skipped when the caller wants an instance to stay where it was put, and for objects with
+    // Auto-Drop off: Orca #11801 / #15465, the rule in libslic3r/AutoDrop.hpp)
     for (const std::pair<int, int>& i : done) {
         ModelObject* m = m_model->objects[i.first];
-        const double shift_z = m->get_instance_min_z(i.second);
+        AutoDropRule rule;
+        rule.sla = current_printer_technology() == ptSLA;
         //BBS: don't call translate if the z is zero
-        if (fix_flying_instances && (current_printer_technology() == ptSLA || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-            const Vec3d shift(0.0, 0.0, -shift_z);
+        if (const double shift_z = fix_flying_instances ? auto_drop_shift(*m, size_t(i.second), rule) : 0.; shift_z != 0.) {
+            const Vec3d shift(0.0, 0.0, shift_z);
             m_selection.translate(i.first, i.second, shift);
             m->translate_instance(i.second, shift);
             //BBS: notify instance updates to part plater list
@@ -7183,6 +7461,11 @@ void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_mov
     //BBS: nofity object list to update
     wxGetApp().plater()->sidebar().obj_list()->update_plate_values_for_items();
 
+    EDGE_LIFECYCLE_FIRE_IF(object_moved, LifecycleEvent::ObjectTransformed,
+        ctx.code = LifecycleEvtCode::Ok;
+        ctx.msg  = "moved";
+        if (done.size() == 1)
+            ctx.name = m_model->objects[done.begin()->first]->name;);
     if (object_moved)
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_MOVED));
 
@@ -7301,15 +7584,19 @@ void GLCanvas3D::do_rotate(const std::string& snapshot_type)
     //BBS: notify instance updates to part plater list
     m_selection.notify_instance_update(-1, -1);
     if (m_canvas_type != CanvasAssembleView) {
-        // Fixes sinking/flying instances
+        // Fixes sinking/flying instances. Objects with Auto-Drop off keep their Z (Orca #11801 / #15465), except when
+        // laid on a face, an explicit drop (D10).
+        const bool lay_on_face = snapshot_type == L("Gizmo-Place on Face");
         for (const std::pair<int, int> &i : done) {
             ModelObject *m = m_model->objects[i.first];
 
-            // BBS: don't call translate if the z is zero
-            const double shift_z = m->get_instance_min_z(i.second);
-            // leave sinking instances as sinking
-            if ((min_zs.find({i.first, i.second})->second >= SINKING_Z_THRESHOLD || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-                const Vec3d shift(0.0, 0.0, -shift_z);
+            AutoDropRule rule;
+            if (const auto it = min_zs.find({ i.first, i.second }); it != min_zs.end())
+                rule.min_z_before = it->second;
+            rule.force = lay_on_face && m_selection.get_object_idx() == i.first;
+            // BBS: don't call translate if the z is zero; leave sinking instances as sinking
+            if (const double shift_z = auto_drop_shift(*m, size_t(i.second), rule); shift_z != 0.) {
+                const Vec3d shift(0.0, 0.0, shift_z);
                 m_selection.translate(i.first, i.second, shift);
                 m->translate_instance(i.second, shift);
                 // BBS: notify instance updates to part plater list
@@ -7343,6 +7630,11 @@ void GLCanvas3D::do_rotate(const std::string& snapshot_type)
     //BBS: nofity object list to update
     wxGetApp().plater()->sidebar().obj_list()->update_plate_values_for_items();
 
+    EDGE_LIFECYCLE_FIRE_IF(!done.empty(), LifecycleEvent::ObjectTransformed,
+        ctx.code = LifecycleEvtCode::Ok;
+        ctx.msg  = "rotated";
+        if (done.size() == 1)
+            ctx.name = m_model->objects[done.begin()->first]->name;);
     if (!done.empty())
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_ROTATED));
 
@@ -7394,7 +7686,17 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
         ModelObject* model_object = m_model->objects[object_idx];
         if (model_object != nullptr) {
             if (selection_mode == Selection::Instance) {
-                model_object->instances[instance_idx]->set_transformation(v->get_instance_transformation());
+                ModelInstance* instance = model_object->instances[instance_idx];
+                // ORCA: Apply the same change of scale to the pose in the assembly view.
+                // Done here, after the snapshot is taken, so that undo reverts it.
+                const Transform3d change = instance->get_transformation().get_matrix_no_offset().inverse() *
+                                           v->get_instance_transformation().get_matrix_no_offset();
+                // Edge: only on the plate canvas, where the GLVolume holds the plate pose. The assembly view has no scale
+                // tool today; if it ever calls do_scale(), its GLVolumes hold the assembly pose and this would apply twice.
+                if (m_canvas_type != ECanvasType::CanvasAssembleView && instance->is_assemble_initialized() &&
+                    !change.isApprox(Transform3d::Identity()))
+                    instance->set_assemble_from_transform(instance->get_assemble_transformation().get_matrix() * change);
+                instance->set_transformation(v->get_instance_transformation());
             }
             else if (selection_mode == Selection::Volume) {
                 auto cur_mv = model_object->volumes[volume_idx];
@@ -7422,15 +7724,16 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
                         BOOST_LOG_TRIVIAL(info) << "Airbrush: re-baked '" << mv->name << "' at its new scale";
     }
 
-    // Fixes sinking/flying instances
+    // Fixes sinking/flying instances; objects with Auto-Drop off keep their Z (Orca #11801 / #15465)
     for (const std::pair<int, int>& i : done) {
         ModelObject* m = m_model->objects[i.first];
 
-        //BBS: don't call translate if the z is zero
-        double shift_z = m->get_instance_min_z(i.second);
-        // leave sinking instances as sinking
-        if ((min_zs.empty() || min_zs.find({ i.first, i.second })->second >= SINKING_Z_THRESHOLD || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-            Vec3d shift(0.0, 0.0, -shift_z);
+        AutoDropRule rule;
+        const auto   it = min_zs.find({ i.first, i.second });
+        rule.min_z_before = it != min_zs.end() ? it->second : 0.;
+        //BBS: don't call translate if the z is zero; leave sinking instances as sinking
+        if (const double shift_z = auto_drop_shift(*m, size_t(i.second), rule); shift_z != 0.) {
+            Vec3d shift(0.0, 0.0, shift_z);
             m_selection.translate(i.first, i.second, shift);
             m->translate_instance(i.second, shift);
             //BBS: notify instance updates to part plater list
@@ -7443,6 +7746,11 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
     //BBS: notify object info update
     wxGetApp().plater()->show_object_info();
 
+    EDGE_LIFECYCLE_FIRE_IF(!done.empty(), LifecycleEvent::ObjectTransformed,
+        ctx.code = LifecycleEvtCode::Ok;
+        ctx.msg  = "scaled";
+        if (done.size() == 1)
+            ctx.name = m_model->objects[done.begin()->first]->name;);
     if (!done.empty())
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_SCALED));
 
@@ -7525,15 +7833,16 @@ void GLCanvas3D::do_mirror(const std::string& snapshot_type)
     //BBS: notify instance updates to part plater list
     m_selection.notify_instance_update(-1, -1);
 
-    // Fixes sinking/flying instances
+    // Fixes sinking/flying instances; objects with Auto-Drop off keep their Z (Orca #11801 / #15465)
     for (const std::pair<int, int>& i : done) {
         ModelObject* m = m_model->objects[i.first];
 
-        //BBS: don't call translate if the z is zero
-        double shift_z = m->get_instance_min_z(i.second);
-        // leave sinking instances as sinking
-        if ((min_zs.empty() || min_zs.find({ i.first, i.second })->second >= SINKING_Z_THRESHOLD || shift_z > SINKING_Z_THRESHOLD)&&(shift_z != 0.0f)) {
-            Vec3d shift(0.0, 0.0, -shift_z);
+        AutoDropRule rule;
+        const auto   it = min_zs.find({ i.first, i.second });
+        rule.min_z_before = it != min_zs.end() ? it->second : 0.;
+        //BBS: don't call translate if the z is zero; leave sinking instances as sinking
+        if (const double shift_z = auto_drop_shift(*m, size_t(i.second), rule); shift_z != 0.) {
+            Vec3d shift(0.0, 0.0, shift_z);
             m_selection.translate(i.first, i.second, shift);
             m->translate_instance(i.second, shift);
             //BBS: notify instance updates to part plater list
@@ -8408,6 +8717,12 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
                         []() { return wxGetApp().show_center_of_mass(); },
                         []() { return true; },
                         []() { wxGetApp().toggle_show_center_of_mass(); } });
+    options.push_back({ _L("Surface Collision"),
+                        _L("Show where the surfaces of two parts touch (blue) or cross into each other (red), like the outline drawn where an object meets the bed. Prepare only."),
+                        std::string(),
+                        []() { return wxGetApp().show_surface_collision(); },
+                        [this]() { return m_canvas_type != ECanvasType::CanvasPreview; },
+                        []() { wxGetApp().toggle_show_surface_collision(); } });
     return options;
 }
 
@@ -8441,13 +8756,26 @@ void GLCanvas3D::_render_view_options()
     // column is kept free either way: Preview's plate list runs down the left edge when it is hidden).
     float left = cube_size + gap + (wxGetApp().show_3d_navigator() ? button_size + gap : 0.0f);
     float top  = display.y - button_size - 20.0f * sc;
+    const float bottom_row_top = top;
+    // Edge: the streamer mode button sits right of the eye.
+    float streamer_left = left + button_size + gap;
+    float streamer_top  = top;
     // Preview: if the moves slider along the bottom would reach it, stack it above the fit button.
     if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.has_data()) {
         const IMSlider* moves = m_gcode_viewer.get_moves_slider();
-        if (moves != nullptr && left + button_size + gap > moves->horizontal_slider_left(display.x)) {
+        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(display.x) : display.x;
+        if (moves != nullptr && left + button_size + gap > slider_left) {
             left = cube_size + gap;
             if (wxGetApp().show_3d_navigator())
                 top -= button_size + gap;
+        }
+        streamer_left = left + button_size + gap;
+        streamer_top  = top;
+        // No room right of the eye either (only when the eye still sits on the bottom row): above the eye.
+        if (moves != nullptr && top == bottom_row_top &&
+            streamer_left + button_size + gap > slider_left) {
+            streamer_left = left;
+            streamer_top  = top - button_size - gap;
         }
     }
 
@@ -8477,14 +8805,18 @@ void GLCanvas3D::_render_view_options()
     imgui.end();
     ImGui::PopStyleVar();
 
+    _render_streamer_mode_button(streamer_left, streamer_top, button_size);
+
     if (!m_view_options_open)
         return;
 
-    // The flyout, above the button, styled like the gizmo panels.
+    // The flyout, above the button (and above the streamer button when that one is stacked over the eye),
+    // styled like the gizmo panels.
     const float scale = get_scale();
     bool flyout_hovered = false;
     bool changed        = false;
-    imgui.set_next_window_pos(left, top - gap, ImGuiCond_Always, 0.0f, 1.0f);
+    const float flyout_bottom = (streamer_left == left ? std::min(top, streamer_top) : top) - gap;
+    imgui.set_next_window_pos(left, flyout_bottom, ImGuiCond_Always, 0.0f, 1.0f);
     ImGuiWrapper::push_toolbar_style(scale);
     imgui.begin(std::string("ViewOptionsFlyout"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
                                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
@@ -8526,6 +8858,52 @@ void GLCanvas3D::_render_view_options()
         set_as_dirty();
         request_extra_frame();
     }
+}
+
+// Edge: streamer mode. A plain toggle: while on, the notification manager does not draw the
+// notifications that do not stop the user (see NotificationManager::streamer_mode_shows), so a screen
+// recording of the slicer stays clean. The flag lives on the plater's notification manager, which both
+// Prepare and Preview share, and in memory only: every launch starts with it off.
+void GLCanvas3D::_render_streamer_mode_button(float left, float top, float button_size)
+{
+    NotificationManager* nm = wxGetApp().plater() != nullptr ? wxGetApp().plater()->get_notification_manager() : nullptr;
+    if (nm == nullptr)
+        return;
+    const bool on = nm->is_streamer_mode();
+    using IC = GLGizmosManager::MENU_ICON_NAME;
+    const IC normal_icon = on ? (m_is_dark ? IC::IC_STREAMER_MODE_DARK_ON : IC::IC_STREAMER_MODE_ON) :
+                                (m_is_dark ? IC::IC_STREAMER_MODE_DARK : IC::IC_STREAMER_MODE);
+    const IC hover_icon  = on ? normal_icon : (m_is_dark ? IC::IC_STREAMER_MODE_DARK_HOVER : IC::IC_STREAMER_MODE_HOVER);
+    const ImTextureID normal_id = m_gizmos.get_icon_texture_id(normal_icon);
+    const ImTextureID hover_id  = m_gizmos.get_icon_texture_id(hover_icon);
+    if (normal_id == nullptr || hover_id == nullptr)
+        return;
+
+    ImGuiWrapper& imgui = *wxGetApp().imgui();
+    imgui.set_next_window_pos(left, top, ImGuiCond_Always, 0.0f, 0.0f);
+    imgui.set_next_window_size(button_size, button_size, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    imgui.begin(std::string("StreamerModeButtonWindow"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                                                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                                         ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+    if (ImGui::ImageButton3(normal_id, hover_id, ImVec2(button_size, button_size))) {
+        nm->set_streamer_mode(!on);
+        // Both canvases draw the notifications; the other one redraws when it is shown.
+        wxGetApp().plater()->set_current_canvas_as_dirty();
+        set_as_dirty();
+        request_extra_frame();
+    }
+    if (ImGui::IsItemHovered()) {
+        wxString tip = _L("Streamer mode: hide non-blocking notifications");
+        if (on)
+            tip += "\n" + _L("On: warnings, tips and info popups are hidden. Errors that stop slicing or export still show.");
+        imgui.tooltip(tip, ImGui::GetFontSize() * 20.0f);
+    }
+    ImGui::PopStyleVar(2);
+    imgui.end();
+    ImGui::PopStyleVar();
 }
 
 void GLCanvas3D::RenderFitCameraButton(float left, float top, float buttonSize)
@@ -8830,7 +9208,12 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             shader->set_uniform("projection_matrix", projection_matrix);
             const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
             shader->set_uniform("view_normal_matrix", view_normal_matrix);
+            // ORCA simple_render() brightens the painted colors of a selected volume
+            // A thumbnail shows the filament colors, so the selection highlight must stay out of it
+            const bool is_selected = vol->selected;
+            vol->selected = false;
             vol->simple_render(shader,  model_objects, extruder_colors, ban_light);
+            vol->selected = is_selected;
             vol->is_active = is_active;
         }
         shader->stop_using();
@@ -11393,6 +11776,25 @@ void GLCanvas3D::_render_sequential_clearance()
     }
 }
 
+// Edge: Surface Collision. Prepare only: Preview shows the sliced result, and the Assembly view
+// explodes parts apart, so its contacts are not the real ones. Not while a gizmo that hides or
+// cuts the objects is open (the same list as the center of mass markers).
+void GLCanvas3D::_render_surface_collision()
+{
+    const GLGizmosManager::EType gizmo = m_gizmos.get_current_type();
+    const bool active = m_canvas_type == ECanvasType::CanvasView3D && m_model != nullptr && wxGetApp().show_surface_collision() &&
+                        !m_gizmos.is_hiding_instances() &&
+                        (gizmo == GLGizmosManager::Undefined || gizmo == GLGizmosManager::Move || gizmo == GLGizmosManager::Rotate ||
+                         gizmo == GLGizmosManager::Scale || gizmo == GLGizmosManager::Flatten);
+    if (!active && !m_surface_collision)
+        return;
+    if (!m_surface_collision)
+        m_surface_collision = std::make_unique<SurfaceCollisionView>();
+    if (m_surface_collision->render(m_volumes, *m_model, active))
+        // A result for this scene is still being computed: look again shortly.
+        schedule_extra_frame(50);
+}
+
 #if ENABLE_RENDER_SELECTION_CENTER
 void GLCanvas3D::_render_selection_center()
 {
@@ -11818,7 +12220,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         // Changing parameters does not invalid all plates, need extra logic to validate
         bool gcode_result_valid = true;
         for (const GCodeProcessorResult* gcode_result : nonempty_plate_results) {
-            if (gcode_result == nullptr || gcode_result->moves.empty()) {
+            if (gcode_result == nullptr || !gcode_result->has_slice_moves()) {
                 gcode_result_valid = false;
                 break;
             }
@@ -13210,8 +13612,9 @@ void GLCanvas3D::_update_selection_from_hover()
     bool ctrl_pressed = wxGetKeyState(WXK_CONTROL);
 
     if (m_hover_volume_idxs.empty()) {
+        // As below for a rectangle that leaves nothing selected: close the gizmos and update the object list.
         if (!ctrl_pressed && (m_rectangle_selection.get_state() == GLSelectionRectangle::Select))
-            m_selection.remove_all();
+            deselect_all();
 
         return;
     }

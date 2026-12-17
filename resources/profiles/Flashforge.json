@@ -1,7 +1,7 @@
 {
     "name": "Flashforge",
     "url": "",
-    "version": "02.03.01.15",
+    "version": "02.03.01.16",
     "force_update": "0",
     "description": "Flashforge configurations",
     "machine_model_list": [
@@ -578,6 +578,22 @@
         {
             "name": "0.4mm Standard @FF C5 0.8 nozzle",
             "sub_path": "process/0.4mm Standard @FF C5 0.8 nozzle.json"
+        },
+        {
+            "name": "0.08mm Standard @FF C5 0.25 nozzle",
+            "sub_path": "process/0.08mm Standard @FF C5 0.25 nozzle.json"
+        },
+        {
+            "name": "0.10mm Standard @FF C5 0.25 nozzle",
+            "sub_path": "process/0.10mm Standard @FF C5 0.25 nozzle.json"
+        },
+        {
+            "name": "0.12mm Standard @FF C5 0.25 nozzle",
+            "sub_path": "process/0.12mm Standard @FF C5 0.25 nozzle.json"
+        },
+        {
+            "name": "0.14mm Standard @FF C5 0.25 nozzle",
+            "sub_path": "process/0.14mm Standard @FF C5 0.25 nozzle.json"
         }
     ],
     "filament_list": [

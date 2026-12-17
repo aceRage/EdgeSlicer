@@ -25,6 +25,7 @@
 
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/Feature/FuzzySkin/FuzzySkin.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
@@ -818,23 +819,36 @@ TEST_CASE("slice bake: supports, brim and skirt are never baked", "[slice_bake]"
 
 TEST_CASE("slice bake: the same slice bakes to the same mesh twice", "[slice_bake]")
 {
+    // The fuzz is seeded (the fuzzy-skin test hook), so the sliced walls are the same every run and
+    // the assertion count below is fixed; the two bakes of one slice still must match each other.
+    struct FuzzySeed
+    {
+        FuzzySeed() { Feature::FuzzySkin::set_test_random_seed(0x5eed2026u); }
+        ~FuzzySeed() { Feature::FuzzySkin::set_test_random_seed(std::nullopt); }
+    } fuzzy_seed;
+
     Print print;
     Model model;
     const PrintObject *object = slice_one(print, model, TriangleMesh(its_make_cube(10., 10., 5.)),
                                           bake_config(0.2, true), "cube10_fuzzy");
 
-    // The fuzzed source: the extrusion path is where the fuzz is, and a determinism test on a
-    // randomly seeded texture is the one that could actually catch a reordering.
+    // The fuzzed source: the extrusion path is where the fuzz is.
     SliceBakeOptions opts = extrusion_source_opts();
     const indexed_triangle_set a = slice_bake_to_mesh(*object, opts);
     const indexed_triangle_set b = slice_bake_to_mesh(*object, opts);
 
     REQUIRE(a.vertices.size() == b.vertices.size());
     REQUIRE(a.indices.size() == b.indices.size());
+    // One aggregate assertion per array (not one per element), naming the first mismatch.
+    size_t first_bad_vertex = a.vertices.size();
     for (size_t i = 0; i < a.vertices.size(); ++i)
-        REQUIRE(a.vertices[i] == b.vertices[i]);
+        if (! (a.vertices[i] == b.vertices[i])) { first_bad_vertex = i; break; }
+    size_t first_bad_index = a.indices.size();
     for (size_t i = 0; i < a.indices.size(); ++i)
-        REQUIRE(a.indices[i] == b.indices[i]);
+        if (! (a.indices[i] == b.indices[i])) { first_bad_index = i; break; }
+    INFO("first differing vertex " << first_bad_vertex << " of " << a.vertices.size());
+    INFO("first differing triangle " << first_bad_index << " of " << a.indices.size());
+    REQUIRE((first_bad_vertex == a.vertices.size() && first_bad_index == a.indices.size()));
 }
 
 TEST_CASE("slice bake: a layer subset bakes only those layers", "[slice_bake]")

@@ -259,7 +259,10 @@ void ConfigManipulation::check_chamber_minimal_temperature(DynamicPrintConfig* c
 void ConfigManipulation::layer_height_limits(double& min_layer_height, double& max_layer_height, wxString* rack_nozzle) const
 {
     PresetBundle*             bundle         = GUI::wxGetApp().preset_bundle;
-    const DynamicPrintConfig& printer_config = bundle->printers.get_edited_preset().config;
+    // Owner report 2026-12-01 (H2D 0.8 + 0.2 on a 0.4 printer preset): the nozzle sizes of this project (nozzle_diameter_override)
+    // and the limits that come with them, not the printer preset's uniform 0.4. The plate is held to the finest nozzle it prints
+    // with; the bigger nozzles merge whole layers into slabs inside their own ranges (Print::validate warns where they cannot).
+    const DynamicPrintConfig  printer_config = bundle->printer_config_with_project_sizes();
     std::vector<size_t>       used_nozzles;
     Plater*                   plater         = GUI::wxGetApp().plater();
     PartPlate*                plate          = plater != nullptr ? plater->get_partplate_list().get_curr_plate() : nullptr;
@@ -505,6 +508,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
            ! config->opt_bool("overhang_reverse") &&
            // Side stabilizers are support-role layers a vase cannot carry (Print::validate rejects them).
            (! config->has("stabilizer_supports") || config->opt_enum<StabilizerMode>("stabilizer_supports") == smOff) &&
+           (! config->has("support_fins") || config->opt_enum<SupportFinsMode>("support_fins") == sfmOff) &&
             config->opt_enum<WallDirection>("wall_direction") == WallDirection::Auto &&
             config->opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlTraditional))
     {
@@ -523,6 +527,8 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
             new_conf.set_key_value("overhang_reverse", new ConfigOptionBool(false));
             if (new_conf.has("stabilizer_supports"))
                 new_conf.set_key_value("stabilizer_supports", new ConfigOptionEnum<StabilizerMode>(smOff));
+            if (new_conf.has("support_fins"))
+                new_conf.set_key_value("support_fins", new ConfigOptionEnum<SupportFinsMode>(sfmOff));
             new_conf.set_key_value("wall_direction", new ConfigOptionEnum<WallDirection>(WallDirection::Auto));
             new_conf.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
             sparse_infill_density = 0;
@@ -681,7 +687,8 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
     }
 
     // BBS
-    static const char* keys[] = { "support_filament", "support_interface_filament"};
+    // Orca #17655: the brim filament is a physical tool as well; a slot above the physical count is reset.
+    static const char* keys[] = { "support_filament", "support_interface_filament", "brim_filament_id"};
     for (int i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         std::string key = std::string(keys[i]);
         auto* opt = dynamic_cast<ConfigOptionInt*>(config->option(key, false));
@@ -869,7 +876,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // gyroid_optimized only applies when the sparse infill pattern is gyroid without adaptive density;
     // hide the whole line otherwise.
     toggle_line("gyroid_optimized", have_infill && pattern == ipGyroid && !have_adaptive_infill);
-    toggle_line("sparse_infill_smooth_factor", is_smoothable_infill_pattern(pattern, config->opt_int("fill_multiline")));
+    // Orca: the strategy of the patterns whose lines cross.
+    toggle_line("sparse_infill_strategy", have_infill && has_infill_strategy(pattern));
+    toggle_line("sparse_infill_smooth_factor", is_smoothable_infill_pattern(pattern, config->opt_int("fill_multiline"),
+                                                                            config->opt_enum<InfillStrategy>("sparse_infill_strategy")));
 
     // If there is infill, enable/disable fill_multiline according to whether the pattern supports multiline infill.
     if (have_infill) {
@@ -941,6 +951,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_field("top_surface_expansion_margin", has_top_surface_expansion);
     toggle_line("top_surface_expansion_direction", has_top_shell);
     toggle_field("top_surface_expansion_direction", has_top_surface_expansion);
+
+    toggle_line("bottom_surface_expansion", has_bottom_shell);
+    toggle_line("bottom_surface_expansion_margin", has_bottom_shell);
+    bool has_bottom_surface_expansion = config->opt_float("bottom_surface_expansion") > 0;
+    toggle_field("bottom_surface_expansion_margin", has_bottom_surface_expansion);
+    toggle_line("bottom_surface_expansion_direction", has_bottom_shell);
+    toggle_field("bottom_surface_expansion_direction", has_bottom_surface_expansion);
 
     // Orca: Archimedean Chords and Octagram Spiral are the centered surface patterns that the
     // pattern-centering and separated-infill features act on.
@@ -1030,6 +1047,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                            config->opt_enum<BrimType>("brim_type") != btPainted;
     toggle_field("brim_width", have_brim_width);
     toggle_field("brim_flow_ratio", have_brim);
+    toggle_field("brim_filament_id", have_brim);
     // wall_filament uses the same logic as in Print::extruders()
     toggle_field("wall_filament", have_perimeters || have_brim);
     toggle_field("outer_wall_filament", have_perimeters);
@@ -1047,6 +1065,28 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("brim_ears_max_angle", have_auto_brim_ear);
     toggle_line("brim_ears_detection_length", have_auto_brim_ear);
     toggle_line("brim_ears_outer_only", have_auto_brim_ear || have_painted_brim_ear);
+    // Brim fins: their own switch, with any brim type or none; the rest shows while they are on. Not on a raft (refused),
+    // and the webs need a gap to cross.
+    {
+        const BrimFinsMode brim_fins_mode = config->has("brim_fins") ? config->opt_enum<BrimFinsMode>("brim_fins") : bfmOff;
+        const bool         brim_fins_on   = brim_fins_mode != bfmOff;
+        toggle_field("brim_fins", config->opt_int("raft_layers") == 0);
+        for (auto el : {"brim_fin_height", "brim_fin_gap", "brim_fin_web_gap", "brim_fin_web_width"})
+            toggle_line(el, brim_fins_on);
+        // The automatic fins' rows: Painted fins take each Brim Ears point's own radius and place.
+        for (auto el : {"brim_fin_radius", "brim_fin_corner_angle", "brim_fin_corner_radius", "brim_fin_count"})
+            toggle_line(el, brim_fins_mode == bfmAuto);
+        const bool webs = brim_fins_on && config->opt_float("brim_fin_gap") > 0.;
+        toggle_field("brim_fin_web_gap", webs);
+        toggle_field("brim_fin_web_width", webs);
+        // The web layout applies in Auto and Painted (a Brim Ears point that takes over a corner follows it); the side
+        // webs' offset only shows for Side pair or Both.
+        const BrimFinWebLayout web_layout = config->has("brim_fin_web_layout") ? config->opt_enum<BrimFinWebLayout>("brim_fin_web_layout") : bfwlCorner;
+        toggle_line("brim_fin_web_layout", brim_fins_on);
+        toggle_line("brim_fin_web_offset", brim_fins_on && web_layout != bfwlCorner);
+        toggle_field("brim_fin_web_layout", webs);
+        toggle_field("brim_fin_web_offset", webs);
+    }
 
     // Hide Elephant foot compensation layers if neither elefant_foot_compensation nor the
     // elephant foot layers density (Orca #11526) is in use.
@@ -1080,20 +1120,29 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_field("stabilizer_supports", true);
     toggle_field("support_object_xy_distance", have_support_material || stab_on);
     {
-        for (auto el : {"stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_diameter", "stabilizer_tip_gap",
-                        "stabilizer_pillar_diameter", "stabilizer_max_island_width"})
+        // The Rib column shape builds ribs instead of struts and pillars: the strut, pillar, bracing, column and
+        // wall settings have nothing to say there, the rib tine comb does. The tip gap is the ribs' gap.
+        const StabilizerColumnShape shape  = config->opt_enum<StabilizerColumnShape>("stabilizer_column_shape");
+        const bool                  ribs   = stab_on && shape == scsRib;
+        const bool                  struts = stab_on && shape != scsRib;
+        for (auto el : {"stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_gap", "stabilizer_max_island_width"})
             toggle_line(el, stab_on);
+        for (auto el : {"stabilizer_tip_diameter", "stabilizer_pillar_diameter"})
+            toggle_line(el, struts);
         // Manual places struts at the painted points only: the ring settings have nothing to say there.
         for (auto el : {"stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_max_island_width"})
             toggle_field(el, stab_on && stab_mode == smAuto);
+        for (auto el : {"stabilizer_rib_tine_spacing", "stabilizer_rib_grip_from"})
+            toggle_line(el, ribs);
+        toggle_field("stabilizer_rib_grip_from", ribs && config->opt_float("stabilizer_rib_tine_spacing") > 0.);
 
         // v2: tapered pillars, bracing, columns, walls and infill.
-        const bool                  bracing = stab_on && config->opt_bool("stabilizer_bracing");
-        const StabilizerColumnShape shape   = config->opt_enum<StabilizerColumnShape>("stabilizer_column_shape");
-        const bool                  columns = stab_on && shape != scsRound;
-        const bool                  walls   = stab_on && config->opt_int("stabilizer_wall_loops") > 0;
-        for (auto el : {"stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_column_shape", "stabilizer_wall_loops"})
-            toggle_line(el, stab_on);
+        const bool                  bracing = struts && config->opt_bool("stabilizer_bracing");
+        const bool                  columns = struts && shape != scsRound;
+        const bool                  walls   = struts && config->opt_int("stabilizer_wall_loops") > 0;
+        toggle_line("stabilizer_column_shape", stab_on);
+        for (auto el : {"stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_wall_loops"})
+            toggle_line(el, struts);
         // The max unbraced height and span are what bracing works to, and what Auto columns call a long
         // unbraced or a lone pillar.
         for (auto el : {"stabilizer_brace_max_unbraced", "stabilizer_brace_max_span"})
@@ -1104,8 +1153,43 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         for (auto el : {"stabilizer_infill_density", "stabilizer_infill_pattern"})
             toggle_line(el, walls);
     }
-    toggle_field("support_threshold_angle", have_support_material && is_auto(support_type));
-    toggle_field("support_threshold_overlap", config->opt_int("support_threshold_angle") == 0 && have_support_material && is_auto(support_type));
+    // Support fins: their own switch, supports on or off; the rest shows while they are on. Lean side only is
+    // an Auto setting (painted fins stand where painted).
+    const SupportFinsMode fins_mode = config->has("support_fins") ? config->opt_enum<SupportFinsMode>("support_fins") : sfmOff;
+    const bool            fins_on   = fins_mode != sfmOff;
+    const bool            walls_on  = config->has("support_fin_walls") && config->opt_enum<SupportFinWallsMode>("support_fin_walls") != sfwOff;
+    {
+        toggle_field("support_fins", true);
+        for (auto el : {"support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing", "support_fin_gap",
+                        "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows", "support_fin_lean_side_only"})
+            toggle_line(el, fins_on);
+        for (auto el : {"support_fin_spacing", "support_fin_lean_side_only"})
+            toggle_field(el, fins_mode == sfmAuto);
+        // Overhang fin walls: their own switch. They share the thickness, gap and tine settings, so those show
+        // while either is on (depth, height, spacing and lean side are edge-fin settings only).
+        toggle_field("support_fin_walls", true);
+        toggle_line("support_fin_wall_spacing", walls_on);
+        // Cutouts: always shown, greyed while the walls are off.
+        toggle_field("support_fin_wall_cutouts", walls_on);
+        for (auto el : {"support_fin_thickness", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows"})
+            toggle_line(el, fins_on || walls_on);
+    }
+    // Support anchors: they stand on the support, so they need Enable supports; the rest shows while they are on.
+    {
+        const bool supports   = config->opt_bool("enable_support");
+        const bool anchors_on = supports && config->has("support_anchors") &&
+                                config->opt_enum<SupportAnchorsMode>("support_anchors") != samOff;
+        toggle_field("support_anchors", supports);
+        for (auto el : {"support_anchor_direction", "support_anchor_tip_diameter", "support_anchor_gap", "support_anchor_count", "support_anchor_spacing"})
+            toggle_line(el, anchors_on);
+    }
+    // The threshold angle (and, at 0, the overlap) is what the fin walls call an overhang and what the stabilizers and
+    // fins are shown against, so it stays editable while any of them is on, with Enable supports off or a manual
+    // support type (owner 2026-11-28).
+    const bool threshold_for_addons = stab_on || fins_on || walls_on;
+    const bool threshold_on         = (have_support_material && is_auto(support_type)) || threshold_for_addons;
+    toggle_field("support_threshold_angle", threshold_on);
+    toggle_field("support_threshold_overlap", config->opt_int("support_threshold_angle") == 0 && threshold_on);
     //toggle_field("support_closing_radius", have_support_material && support_style == smsSnug);
 
     bool support_is_tree = config->opt_bool("enable_support") && is_tree(support_type);
@@ -1221,8 +1305,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
 
     toggle_field("single_extruder_multi_material", !is_BBL_Printer);
 
-    toggle_field("ooze_prevention", !bSEMM);
+    // Ooze prevention never acts with single extruder multi-material or on a Bambu Lab printer (the G-code generator
+    // ignores it there, and the slicer refuses it on a Bambu Lab printer). A box that is already ticked (an old project or preset) stays clickable so it can be turned off.
     bool have_ooze_prevention = config->opt_bool("ooze_prevention");
+    toggle_field("ooze_prevention", have_ooze_prevention || (!bSEMM && !is_BBL_Printer));
     toggle_line("standby_temperature_delta", have_ooze_prevention);
     toggle_line("preheat_time", have_ooze_prevention);
     int preheat_steps = config->opt_int("preheat_steps");
@@ -1235,6 +1321,22 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         resolve_wipe_tower_type(preset_bundle->printers.get_edited_preset().config) == WipeTowerType::Type2;
     for (auto el : { "prime_tower_width", "prime_tower_brim_width"})
         toggle_line(el, have_prime_tower);
+    // Per-object prime towers only matter when printing by object (the plate's own sequence can differ from the
+    // process', so the line stays visible with the tower on).
+    toggle_line("prime_tower_per_object", have_prime_tower);
+    // Per-object prime towers, D13: an object's own opt-out belongs to the object settings only.
+    toggle_line("object_prime_tower", !is_global_config && have_prime_tower &&
+                                          (!config->has("prime_tower_per_object") || config->opt_bool("prime_tower_per_object")));
+    // Edge (tests/design_tower_only_flush.md): the chute flush on the Type 1 tower. Shown on Bambu Lab printers with the
+    // tower on; editable only on the supported printers (X1 / X1 Carbon / X1E / P1P / P1S, and the A1 / A1 mini / H2S,
+    // experimental), greyed elsewhere (the tooltip names the printers and the experimental caveat).
+    if (config->has("flush_into_prime_tower")) {
+        const std::string printer_model = preset_bundle != nullptr ?
+                                              preset_bundle->printers.get_edited_preset().config.opt_string("printer_model") :
+                                              std::string();
+        toggle_line("flush_into_prime_tower", have_prime_tower && is_BBL_Printer);
+        toggle_field("flush_into_prime_tower", have_prime_tower && is_BBL_Printer && flush_into_prime_tower_supported(printer_model));
+    }
 
     // H2 preload (preload_all_filaments): dual-extruder Bambu machines (H2D/H2C/X2D) only - the same
     // DynamicPrintConfig::support_different_extruders() gate ToolOrdering uses - and only meaningful
@@ -1252,7 +1354,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // A user may also be designing for another printer, so single-nozzle printers show it too.
     const bool have_multiple_filaments = preset_bundle->filament_presets.size() > 1;
     for (auto el : {"wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament", "top_surface_filament",
-                    "bottom_surface_filament", "ironing_filament", "wipe_tower_filament"})
+                    "bottom_surface_filament", "ironing_filament", "brim_filament_id", "wipe_tower_filament"})
         toggle_line(el, have_multiple_filaments);
 
     bool purge_in_primetower = preset_bundle->printers.get_edited_preset().config.opt_bool("purge_in_prime_tower");
@@ -1263,7 +1365,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     for (auto el : {"wipe_tower_max_purge_speed", "wipe_tower_wall_type",
                     "wipe_tower_extra_rib_length","wipe_tower_rib_width","wipe_tower_fillet_wall"})
       toggle_line(el, have_prime_tower);
-    for (auto el : {"wipe_tower_cone_angle", "wipe_tower_extra_spacing", "wipe_tower_bridging", "wipe_tower_extra_flow"})
+    for (auto el : {"wipe_tower_cone_angle", "wipe_tower_extra_spacing", "wipe_tower_bridging", "wipe_tower_extra_flow",
+                    "wipe_tower_material_blocks"})
       toggle_line(el, have_prime_tower && supports_wipe_tower_2);
     // Bambu Studio 2.9.1 options only the Type 1 tower honours; the tool change wipe applies to both.
     for (auto el : {"prime_tower_acceleration", "prime_tower_line_width", "prime_tower_infill_gap", "prime_tower_enable_framework",
@@ -1309,13 +1412,21 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                                          TowerInterface::bambu_features_supported(preset_bundle->printers.get_edited_preset().config);
     toggle_line("enable_tower_interface_features", bbs_interface_supported);
     const bool bbs_interface = bbs_interface_supported && config->opt_bool("enable_tower_interface_features");
-    for (auto el : {"wipe_tower_interface_temp", "wipe_tower_interface_run_in", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger"})
+    for (auto el : {"wipe_tower_interface_temp", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger"})
         toggle_line(el, have_prime_tower);
     for (auto el : {"wipe_tower_interface_temp", "wipe_tower_interface_extra_prime"})
         toggle_field(el, have_prime_tower && !bbs_interface);
-    toggle_field("wipe_tower_interface_run_in", have_prime_tower && !bbs_interface && config->opt_bool("wipe_tower_wall_gap"));
-    const bool have_tower_interface = config->opt_bool("wipe_tower_interface_temp") ||
-                                      (config->opt_bool("wipe_tower_interface_run_in") && config->opt_bool("wipe_tower_wall_gap")) ||
+    // Edge (design_h2d_ooze_cooldown.md Rev 2): the run-in is its own option with its own trigger. It needs the wall
+    // gaps, so it is greyed out without them (its tooltip says why). On tower interfaces it is one of the interface
+    // options (not used while Bambu's switch is on); on nozzle changes (Bambu Lab tower only) it works with the switch.
+    const bool run_in_on = have_prime_tower && config->opt_bool("wipe_tower_wall_gap") && config->opt_bool("wipe_tower_interface_run_in");
+    toggle_line("wipe_tower_interface_run_in", have_prime_tower);
+    toggle_field("wipe_tower_interface_run_in", have_prime_tower && config->opt_bool("wipe_tower_wall_gap"));
+    toggle_line("wipe_tower_run_in_trigger", have_prime_tower && !supports_wipe_tower_2);
+    toggle_field("wipe_tower_run_in_trigger", run_in_on);
+    const bool run_in_at_interfaces = run_in_on && (supports_wipe_tower_2 ||
+                                                    config->opt_enum<TowerRunInTrigger>("wipe_tower_run_in_trigger") == trtInterface);
+    const bool have_tower_interface = config->opt_bool("wipe_tower_interface_temp") || run_in_at_interfaces ||
                                       config->opt_bool("wipe_tower_interface_extra_prime");
     toggle_field("wipe_tower_interface_trigger", have_prime_tower && !bbs_interface && have_tower_interface);
     // Orca #12266: only where an interface heats the nozzle up.
@@ -1339,7 +1450,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_field("prime_tower_width", have_prime_tower && wipe_tower_wall_type != WipeTowerWallType::wtwRib);
 
     toggle_line("single_extruder_multi_material_priming", !bSEMM && have_prime_tower && supports_wipe_tower_2);
-    toggle_line("wipe_tower_stagger_toolchange_start", have_prime_tower && supports_wipe_tower_2);
+    // Edge (R2-1): the Bambu Lab tower reads it too (the entry corner per block visit).
+    toggle_line("wipe_tower_stagger_toolchange_start", have_prime_tower);
 
     bool use_cyclic_ordering = config->has("toolchange_ordering") &&
         config->opt_enum<ToolChangeOrderingType>("toolchange_ordering") == ToolChangeOrderingType::Cyclic;
@@ -1350,6 +1462,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // Review S2 (#1052): a Bambu Lab tower primes filament_prime_volume instead (Print::_make_wipe_tower and
     // WipeTower::bambu_prime_volume() on the same is_bbl_vendor() flag); the field stays visible, greyed out.
     toggle_field("prime_volume", have_prime_tower && !is_BBL_Printer);
+    // Bambu Studio's purge mode (PurgeModeDialog there): Bambu Lab printers only, as the Bambu Lab prime rule above.
+    // Fast also changes the filament-change flush, so the row stays without a tower too.
+    toggle_line("prime_volume_mode", is_BBL_Printer);
 
     for (auto el : {"flush_into_infill", "flush_into_support", "flush_into_objects"})
         toggle_field(el, have_prime_tower);
@@ -1362,6 +1477,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         toggle_line(el, has_overhang_speed);
 
     toggle_line("slowdown_for_curled_perimeters", has_overhang_speed);
+
+    // Bambu Studio 02.09.01.70 ConfigManipulation.cpp:1121-1123, for the flow variant on show.
+    bool has_height_slowdown = false;
+    if (const auto *opt = config->option<ConfigOptionBools>("enable_height_slowdown"); opt != nullptr && !opt->values.empty())
+        has_height_slowdown = opt->get_at(std::min(flow_variant_index, opt->values.size() - 1)) != 0;
+    for (auto el : { "slowdown_start_height", "slowdown_start_speed", "slowdown_start_acc", "slowdown_end_height", "slowdown_end_speed", "slowdown_end_acc" })
+        toggle_line(el, has_height_slowdown);
     toggle_line("overhang_shadow_inner_wall", has_overhang_speed);
     const bool has_overhang_shadow = has_overhang_speed && config->opt_bool("overhang_shadow_inner_wall");
     toggle_line("overhang_shadow_speed_ratio", has_overhang_shadow);
@@ -1466,8 +1588,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // Orca: the one-wall options act on top/bottom surfaces, which exist only with a shell. An unfilled surface
     // (0% surface density) is still a surface, so these are gated on the layer counts alone.
     toggle_line("only_one_wall_first_layer", has_bottom_shell);
+    toggle_line("only_one_wall_bottom", has_bottom_shell);
     toggle_line("only_one_wall_top", has_top_shell_layers);
-    toggle_line("min_width_top_surface", (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || ((config->opt_float("min_length_factor") > 0.5f) && have_arachne)); // 0.5 is default value
+    toggle_line("min_width_top_surface", (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || (has_bottom_shell && config->opt_bool("only_one_wall_bottom")) || ((config->opt_float("min_length_factor") > 0.5f) && have_arachne)); // 0.5 is default value
 
     for (auto el : { "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "hole_to_polyhole_max_edges" })
         toggle_line(el, config->opt_bool("hole_to_polyhole"));
@@ -1637,7 +1760,7 @@ void ConfigManipulation::toggle_print_sla_options(DynamicPrintConfig* config)
 int ConfigManipulation::show_spiral_mode_settings_dialog(bool is_object_config)
 {
     wxString msg_text = _(L("Spiral mode only works when wall loops is 1, support is disabled, top shell layers is 0, sparse infill density is 0 and timelapse type is traditional."));
-    msg_text += " " + _(L("Side stabilizers must be off too."));
+    msg_text += " " + _(L("Side stabilizers and support fins must be off too."));
     auto printer_structure_opt = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure");
     if (printer_structure_opt && printer_structure_opt->value == PrinterStructure::psI3) {
         msg_text += _(L(" But machines with I3 structure will not generate timelapse videos."));

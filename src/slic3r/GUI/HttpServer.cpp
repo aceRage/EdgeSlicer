@@ -1,4 +1,5 @@
 #include "HttpServer.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "PageServerSecurity.hpp"
 #include "LoginTicketGate.hpp"
 #include <chrono>
@@ -1321,7 +1322,7 @@ std::string HttpServer::ResponseLoginResult::page_html(bool success, const std::
 {
     std::string code;
     for (char c : error)
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')
+        if (Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')
             code += c;
     if (code.size() > 64)
         code.resize(64);

@@ -193,6 +193,9 @@ private:
     GLModel m_arrow;
     GLModel m_curved_arrow;
     GLModel m_box;
+    bool    m_box_auto_drop_arrows { false };
+    // The box m_box was built for: with the arrows m_box's own bounding box reaches below it.
+    BoundingBoxf3 m_box_source;
     struct Planes
     {
         std::array<Vec3f, 2> check_points{ Vec3f::Zero(), Vec3f::Zero() };
@@ -253,6 +256,16 @@ public:
     double get_drop_min_z() const;
     void center_plate(const int plate_idx);
     void set_printable(bool printable);
+    // Orca #11801: Auto-Drop of the selected objects. On only when every selected object has it on (the wipe tower
+    // alone reads as on, Orca #13243).
+    bool get_auto_drop() const;
+    // Sets Auto-Drop of every selected object in one undo step. Turning it on drops the objects at once (D9).
+    void set_auto_drop(bool enabled);
+    // The same for the given objects (indices into the model), for example the moving object of the Assembly gizmo.
+    void set_auto_drop(const std::set<int> &object_idxs, bool enabled);
+private:
+    std::set<int> get_selected_model_object_idxs_for_auto_drop() const;
+public:
 
     void add_all();
     void remove_all();
@@ -440,7 +453,8 @@ private:
         m_bounding_sphere.reset();
     }
     void render_synchronized_volumes();
-    void render_bounding_box(const BoundingBoxf3& box, const Transform3d& trafo, const ColorRGB& color);
+    // `auto_drop_arrows`: Orca #11801 marks a selection with Auto-Drop off by down arrows under the box's bottom corners (D17).
+    void render_bounding_box(const BoundingBoxf3& box, const Transform3d& trafo, const ColorRGB& color, bool auto_drop_arrows = false);
     void render_sidebar_position_hints(const std::string& sidebar_field, GLShaderProgram& shader, const Transform3d& matrix);
     void render_sidebar_rotation_hints(const std::string& sidebar_field, GLShaderProgram& shader, const Transform3d& matrix);
     //BBS: GUI refactor: add uniform_scale from gizmo

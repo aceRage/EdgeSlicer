@@ -9,6 +9,7 @@
 #include "slic3r/GUI/BambuSendMapping.hpp"
 #include "slic3r/GUI/BambuReprint.hpp"
 #include "slic3r/GUI/FilamentCommands.hpp"
+#include "slic3r/GUI/AmsDialogPlacement.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/RemoteControl.hpp"
 #include "libslic3r/BambuExtruderMap.hpp"
@@ -376,6 +377,34 @@ TEST_CASE("AMS 3H slots and the rack's spool holders are labelled as Bambu Studi
     CHECK(BambuExtruderMap::ams_list_entry("32", "1", true).key == 129);
     CHECK(BambuExtruderMap::ams_list_entry("32", "1", true).tray_name == "2");
     CHECK(BambuExtruderMap::ams_list_entry("0", "1").tray_name == "A2");
+}
+
+TEST_CASE("AMS 3P slots and the P3C's spool holders are labelled as Bambu Studio labels them", "[BambuAmsReport]")
+{
+    namespace AD = GUI::AmsDual;
+    AD::UnitRef rack;
+    rack.ams_id     = "32";
+    rack.type       = AD::UNIT_RACK_B;
+    rack.slot_count = 7;
+    CHECK(AD::slot_label(rack, 0) == "1");
+    CHECK(AD::slot_label(rack, 6) == "7");
+
+    // One extruder, the AMS 3P and seven holders: one side, the AMS first, then "1-Ext".."7-Ext".
+    std::vector<AD::UnitRef> units{rack};
+    for (int id = 249; id <= 255; ++id) {
+        AD::UnitRef u;
+        u.ams_id = std::to_string(id);
+        u.type   = AD::UNIT_EXT_SPOOL;
+        units.push_back(u);
+    }
+    const std::vector<AD::Side> sides = AD::group_units(units, 1);
+    REQUIRE(sides.size() == 1);
+    REQUIRE(sides[0].units.size() == 8);
+    CHECK(sides[0].units[0].ams_id == "32");
+    CHECK(sides[0].units[1].ams_id == "255");
+    CHECK(AD::slot_label(sides[0].units[1], 0) == "1-Ext");
+    CHECK(AD::slot_label(sides[0].units[7], 0) == "7-Ext");
+    CHECK(sides[0].pages.front() == std::vector<int>({0}));
 }
 
 TEST_CASE("Sync filaments takes the AMS 3H's loaded slots", "[BambuAmsReport]")
@@ -887,4 +916,47 @@ TEST_CASE("AMS Slots picker stays on the screen", "[BambuAmsReport][MappingPopup
         const ScreenPoint p = mapping_popup_origin({100, 200, 60, 40}, 2000, 260, work);
         CHECK(p.x == 0);
     }
+}
+
+TEST_CASE("The AMS slot dialog is kept whole on the screen", "[BambuAmsReport][AmsFilamentSetting]")
+{
+    using GUI::AmsDialogPlacement::clamp_to_area;
+    const wxRect screen(0, 0, 1920, 1040);
+    // Already on screen: unchanged.
+    CHECK(clamp_to_area(wxRect(100, 200, 400, 500), screen) == wxRect(100, 200, 400, 500));
+    // Placed above the top (AMS panel near the top, y - 40) or past the right / bottom edge.
+    CHECK(clamp_to_area(wxRect(100, -30, 400, 500), screen) == wxRect(100, 0, 400, 500));
+    CHECK(clamp_to_area(wxRect(1800, 900, 400, 500), screen) == wxRect(1520, 540, 400, 500));
+    // Off every display (a monitor that was unplugged): pulled back onto this one.
+    CHECK(clamp_to_area(wxRect(-3000, 5000, 400, 500), screen) == wxRect(0, 540, 400, 500));
+    // A second display to the left, at negative coordinates.
+    CHECK(clamp_to_area(wxRect(-100, 10, 400, 500), wxRect(-1920, 0, 1920, 1040)) == wxRect(-400, 10, 400, 500));
+    // Taller than the screen: the top stays visible.
+    CHECK(clamp_to_area(wxRect(10, 10, 400, 2000), screen).y == 0);
+    // No area known: left alone.
+    CHECK(clamp_to_area(wxRect(5, 6, 7, 8), wxRect()) == wxRect(5, 6, 7, 8));
+}
+
+TEST_CASE("A failed PA table answer settles the cali version, so it is not asked for again every push", "[BambuAmsReport]")
+{
+    MachineObject obj { nullptr, "fake-h3c", "FAKEN100000009", "127.0.0.1" };
+    obj.printer_type = "N10";
+    obj.cali_version = 3;
+    CHECK(obj.pa_tab_request_due());
+
+    // The H3C answers the panel's request with result "fail" / "Cann't find".
+    obj.note_pa_tab_reply(false);
+    CHECK_FALSE(obj.pa_tab_request_due());
+    CHECK_FALSE(obj.has_get_pa_calib_tab);
+
+    // A new calibration version asks again; a successful answer marks the table as read.
+    obj.cali_version = 4;
+    CHECK(obj.pa_tab_request_due());
+    obj.note_pa_tab_reply(true);
+    CHECK_FALSE(obj.pa_tab_request_due());
+    CHECK(obj.has_get_pa_calib_tab);
+
+    // Selecting the printer again (MonitorPanel) resets last_cali_version and asks once more.
+    obj.last_cali_version = -1;
+    CHECK(obj.pa_tab_request_due());
 }

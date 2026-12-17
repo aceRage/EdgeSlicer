@@ -16,6 +16,7 @@
 
 #include <tbb/global_control.h>
 
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
@@ -178,6 +179,72 @@ TEST_CASE("A raft is still generated under tree support", "[TreeSupport]")
     REQUIRE(rafted_object->support_layers().size() > unrafted_object->support_layers().size());
     // The raft goes under the object.
     REQUIRE(rafted_object->layers().front()->print_z > unrafted_object->layers().front()->print_z);
+}
+
+// Ported from OrcaSlicer #17680 (fa20eabe8f).
+TEST_CASE("A one layer raft under tree support is one first layer below the object", "[TreeSupport][Regression]")
+{
+    Slic3r::Print print;
+    slice_with_tree_support(make_cube(20, 20, 5), print, "tree_hybrid", 30, 0, 1);
+    const PrintObject &object = *print.objects().front();
+    const Layer       &first  = *object.layers().front();
+    const auto        &layers = object.support_layers();
+    REQUIRE_FALSE(layers.empty());
+    CHECK_THAT(layers.front()->print_z, Catch::Matchers::WithinAbs(print.config().initial_layer_print_height.value, EPSILON));
+    CHECK_FALSE(layers.front()->support_fills.entities.empty());
+    // The raft and the gap above it end where the object's first layer starts.
+    for (const SupportLayer *layer : layers)
+        if (layer->print_z < first.print_z + EPSILON)
+            CHECK(layer->print_z < first.print_z - first.height + EPSILON);
+}
+
+// Ported from OrcaSlicer #17680 (8e3d9bca5d, 25de15ea93).
+// Slim, Strong and Hybrid size their raft by the first layer expansion instead of the raft expansion.
+TEST_CASE("The first layer expansion widens every layer of a tree support raft once", "[TreeSupport][Regression]")
+{
+    // With 4 raft layers, the first two are raft base layers. A one layer raft is an interface layer only.
+    const int raft_layers = GENERATE(1, 4);
+    CAPTURE(raft_layers);
+    auto raft_widths = [raft_layers](double expansion) {
+        Slic3r::Print print;
+        slice_with_tree_support(make_cube(20, 20, 5), print, "tree_hybrid", 30, 0, raft_layers, { { "raft_first_layer_expansion", expansion } });
+        const auto &layers = print.objects().front()->support_layers();
+        REQUIRE(layers.size() > 1);
+        // Along its fill lines, which end at the raft's edge. Across them, sparse lines stop short of it.
+        auto width = [&layers](size_t idx) {
+            Points points;
+            layers[idx]->support_fills.collect_points(points);
+            const Point size = BoundingBox(points).size();
+            return unscaled<double>(std::max(size.x(), size.y()));
+        };
+        return std::make_pair(width(0), raft_layers > 1 ? width(1) : 0.);
+    };
+    const auto [first_narrow, second_narrow] = raft_widths(2.);
+    const auto [first_wide, second_wide]     = raft_widths(6.);
+    // 4 mm more on each side.
+    CHECK_THAT(first_wide - first_narrow, Catch::Matchers::WithinAbs(8., 0.5));
+    if (raft_layers > 1)
+        CHECK_THAT(second_wide - second_narrow, Catch::Matchers::WithinAbs(8., 0.5));
+}
+
+// Ported from OrcaSlicer #17680 (8d1bfae6e1).
+// A plate on a column overhangs a slab that covers the whole bed, so support could only land on the slab.
+TEST_CASE("Tree support on the build plate only leaves out branches that land on the first layer of the model", "[TreeSupport][Regression]")
+{
+    const double slab_height = GENERATE(0.2, 0.6);
+    CAPTURE(slab_height);
+    TriangleMesh mesh   = make_cube(80, 80, slab_height);
+    TriangleMesh column = make_cube(6, 6, 5.1 - slab_height);
+    TriangleMesh plate  = make_cube(30, 30, 1);
+    // Each part overlaps the one below rather than resting on it; a coplanar join slices ambiguously.
+    column.translate(37.f, 37.f, float(slab_height) - 0.05f);
+    plate.translate(25.f, 25.f, 5.f);
+    mesh.merge(column);
+    mesh.merge(plate);
+
+    Slic3r::Print print;
+    slice_with_tree_support(mesh, print, "tree_slim", 30, 1);
+    CHECK(support_points(print).empty());
 }
 
 // drop_nodes() decides the node merges and spawns the next layer's nodes in parallel. Every one of
@@ -383,4 +450,78 @@ TEST_CASE("Tree support resting on the model gets every bottom interface layer a
     }
     CHECK(above_plate == interface_layers);
     CHECK(between_plates == 0);
+}
+
+// Ported from OrcaSlicer #18228 (Bambu 119d51b3b6). A cube tipped onto an edge has a steep underside, which
+// overhangs each layer below by a narrow strip only.
+TEST_CASE("Organic support reaches a steep underside when the XY distance is at most half the outer wall", "[TreeSupport][Regression]")
+{
+    // Half of the 0.42 mm outer wall is 0.21 mm: 0.2 is below it, 0.3 above it.
+    const double xy_distance = GENERATE(0.2, 0.3);
+    CAPTURE(xy_distance);
+    TriangleMesh mesh = make_cube(20, 20, 20);
+    mesh.rotate_y(float(35. * PI / 180.));
+    Slic3r::Print print;
+    slice_with_tree_support(mesh, print, "organic", 60, 0, 0, {
+        // The test print is centred on the origin, and tree support drops nodes off the bed.
+        { "printable_area",             "-100x-100,100x-100,100x100,-100x100" },
+        { "outer_wall_line_width",      0.42 },
+        { "support_object_xy_distance", xy_distance },
+    });
+    CHECK(support_points(print).size() > 1000);
+}
+
+// Ported from OrcaSlicer #17700. Hybrid tree support grows its first layer by
+// raft_first_layer_expansion after the support was clipped to the bed, so the grown
+// footprint must be clipped again.
+TEST_CASE("Hybrid tree support first layer expansion stays on the bed", "[TreeSupport][Regression]")
+{
+    const double bed_max_x = 56.;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "printable_area",             "0x0,56x0,56x100,0x100" },
+        { "enable_support",             1 },
+        { "support_type",               "tree(auto)" },
+        { "support_style",              "tree_hybrid" },
+        { "raft_layers",                0 },
+        { "raft_first_layer_expansion", 5 },
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+    });
+    // A block with a ledge that overhangs to 2 mm from the bed's right edge, closer than the expansion.
+    TriangleMesh block = make_cube(20, 40, 8);
+    TriangleMesh ledge = make_cube(9.1, 40, 1.9);
+    block.translate(25.f, 30.f, 0.f);
+    // The ledge overlaps the block rather than touching it; a coplanar join slices ambiguously.
+    ledge.translate(44.9f, 30.f, 6.f);
+    block.merge(ledge);
+
+    // Edge's init_print() always runs arrange_objects(), which would move the ledge off the bed
+    // edge this case is built around. Place the instance ourselves, as in the Snap995 case above.
+    Slic3r::Model model;
+    ModelObject *model_object = model.add_object();
+    model_object->name = "ledge.stl";
+    model_object->add_volume(std::move(block));
+    model_object->add_instance();
+    model_object->ensure_on_bed();
+
+    Slic3r::Print print;
+    print.auto_assign_extruders(model_object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+
+    const PrintObject *object = print.objects().front();
+    REQUIRE(!object->support_layers().empty());
+    Points first_layer;
+    object->support_layers().front()->support_fills.collect_points(first_layer);
+    REQUIRE(!first_layer.empty());
+    const Point shift = object->instances().front().shift;
+    double max_x = 0.;
+    for (const Point &pt : first_layer)
+        max_x = std::max(max_x, unscaled<double>(pt.x() + shift.x()));
+    // Without the expansion the support stops near the ledge's edge at 54 mm, so this shows the expansion ran.
+    REQUIRE(max_x > 55.);
+    CHECK(max_x <= bed_max_x);
 }

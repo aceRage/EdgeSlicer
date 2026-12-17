@@ -2,6 +2,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/InstanceLock.hpp"
 #include "AppConfig.hpp"
+#include "libslic3r/Format/DRC.hpp"
 #include "ZipOpen.hpp"
 #include "ZipWorkCleaner.hpp"
 //BBS
@@ -127,6 +128,10 @@ void AppConfig::set_defaults()
             set_bool("background_processing", false);
 #endif
 
+        // Low RAM slicing mode (Preferences > Slicing): auto / normal / low, Auto = Low RAM at 8 GB of RAM or less.
+        if (get("memory_mode").empty())
+            set("memory_mode", "auto");
+
         // Orca #11407: auto slice after changes (Preferences > General), off by default.
         if (get("auto_slice_after_change").empty())
             set_bool("auto_slice_after_change", false);
@@ -171,6 +176,11 @@ void AppConfig::set_defaults()
 
         if (get("single_instance").empty())
             set_bool("single_instance", false);
+        // Discord Rich Presence sends activity off the machine, so it is opt-in.
+        if (get("discord_rich_presence").empty())
+            set_bool("discord_rich_presence", false);
+        if (get("discord_rich_presence_hide_names").empty())
+            set_bool("discord_rich_presence_hide_names", false);
 
 #ifdef SUPPORT_REMEMBER_OUTPUT_PATH
         if (get("remember_output_path").empty())
@@ -261,6 +271,9 @@ void AppConfig::set_defaults()
     // Orca #16291: center of mass markers in Prepare and Preview.
     if (get("show_center_of_mass").empty())
         set_bool("show_center_of_mass", false);
+    // Edge: Surface Collision view option (Prepare), off by default.
+    if (get("show_surface_collision").empty())
+        set_bool("show_surface_collision", false);
 
     if (get("zoom_to_mouse").empty())
         set_bool("zoom_to_mouse", false);
@@ -405,6 +418,11 @@ void AppConfig::set_defaults()
     // Orca
     if(get("show_splash_screen").empty()) {
         set_bool("show_splash_screen", true);
+    }
+
+    // Orca #16467: 24-hour clock stays the default; Preferences > General can switch to 12-hour.
+    if (get("use_12h_time_format").empty()) {
+        set_bool("use_12h_time_format", false);
     }
 
     if(get("auto_arrange").empty()) {
@@ -561,6 +579,11 @@ void AppConfig::set_defaults()
         set_bool("keep_printer_on_open", true);
     }
 
+    // Sidebar filament lists leave out an "@System" library filament the printer has its own preset of.
+    if (get("hide_generic_filament_dupes").empty()) {
+        set_bool("hide_generic_filament_dupes", true);
+    }
+
     if (get("prefer_last_print_profile").empty()) {
         set_bool("prefer_last_print_profile", true);
     }
@@ -580,6 +603,12 @@ void AppConfig::set_defaults()
     // Filament prices stay out of exported / uploaded G-code unless asked for (Print::set_gcode_filament_prices()).
     if (get("gcode_include_filament_prices").empty()) {
         set_bool("gcode_include_filament_prices", false);
+    }
+
+    // Post-processing scripts and plugins run right after slicing on every printer, so the preview shows their
+    // result (Print::set_post_process_after_slicing()). Owner 2026-12-01: on by default.
+    if (get("post_process_after_slicing").empty()) {
+        set_bool("post_process_after_slicing", true);
     }
 
     // Move gizmo, Align row: which point of the moved item goes to the target, per axis
@@ -603,10 +632,6 @@ void AppConfig::set_defaults()
     // "Don't ask again" box and Preferences > General switch it off.
     if (get("warn_low_memory_slicing").empty()) {
         set_bool("warn_low_memory_slicing", true);
-    }
-
-    if (get("auto_shadow_system_presets").empty()) {
-        set_bool("auto_shadow_system_presets", true);
     }
 
     if (get("spoolman_enabled").empty()) {
@@ -696,6 +721,12 @@ void AppConfig::set_defaults()
     if (get("is_split_compound").empty()) {
         set_bool("is_split_compound", false);
     }
+    if (get("enable_primitive_size_dialog").empty()) {
+        set_bool("enable_primitive_size_dialog", true);
+    }
+    // Quantization bits of a Draco (.drc) export: 0 is lossless, 8 to 30 is lossy.
+    if (get("drc_bits").empty())
+        set("drc_bits", DRC_BITS_DEFAULT_STR);
 
     // Remove legacy window positions/sizes
     erase("app", "main_frame_maximized");

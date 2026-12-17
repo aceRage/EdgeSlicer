@@ -1,16 +1,24 @@
 #include "PluginHostRpc.hpp"
 
 #include "PluginIpcProtocol.hpp"
+#include "PluginLocalhostRelay.hpp"
 
 #include <libslic3r/BoundingBox.hpp>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/TriangleMesh.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
+#include <slic3r/plugin/PluginConfig.hpp>
+#include <slic3r/plugin/PluginImportApi.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/PluginOpenApi.hpp>
+#include <slic3r/plugin/PluginPresetWriteApi.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostBindings.hpp>
+#include <slic3r/plugin/host/PluginHostSnapshot.hpp>
+#include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/OrcaApiVersion.hpp>
 
+#include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/log/trivial.hpp>
 
@@ -25,8 +33,23 @@ const std::unordered_set<std::string>& allowed_methods()
 {
     static const std::unordered_set<std::string> k = {
         "host.model",
+        "host.model.mesh",
+        "host.preset_bundle",
+        "host.preset_bundle.preset",
         "host.app_info",
+        "host.gl_info",
         "host.plugin.storage",
+        plugin_import::k_method_downloads_dir,
+        plugin_import::k_method_import_files,
+        plugin_open::k_method_open_url,
+        plugin_open::k_method_open_path,
+        plugin_open::k_method_reveal_path,
+        plugin_preset::k_method_begin,
+        plugin_preset::k_method_commit,
+        k_method_capability_config,
+        k_method_request_permissions,
+        k_method_localhost_http,
+        k_method_localhost_stage,
     };
     return k;
 }
@@ -57,37 +80,14 @@ bool trust_allows(const std::string& plugin_key, std::string& error)
 } // namespace
 
 namespace {
-nlohmann::json snapshot_model_json() { return host_bindings::snapshot_model_json(); }
-nlohmann::json snapshot_app_info_json() { return host_bindings::snapshot_app_info_json(); }
-} // namespace
-
-std::unique_ptr<Model> model_from_snapshot_json(const nlohmann::json& snapshot)
+// Local paths in a snapshot reach the plugin only where its grants reach (as the project path).
+void filter_paths(nlohmann::json& snapshot, const std::string& plugin_key)
 {
-    auto model = std::make_unique<Model>();
-    if (!snapshot.contains("objects") || !snapshot["objects"].is_array())
-        return model;
-
-    for (const auto& obj_json : snapshot["objects"]) {
-        ModelObject* object = model->add_object();
-        object->name        = obj_json.value("name", std::string());
-        double dx = 10.0, dy = 10.0, dz = 10.0;
-        if (obj_json.contains("bbox_min") && obj_json.contains("bbox_max") &&
-            obj_json["bbox_min"].is_array() && obj_json["bbox_max"].is_array() &&
-            obj_json["bbox_min"].size() >= 3 && obj_json["bbox_max"].size() >= 3) {
-            dx = std::max(1.0, obj_json["bbox_max"][0].get<double>() - obj_json["bbox_min"][0].get<double>());
-            dy = std::max(1.0, obj_json["bbox_max"][1].get<double>() - obj_json["bbox_min"][1].get<double>());
-            dz = std::max(1.0, obj_json["bbox_max"][2].get<double>() - obj_json["bbox_min"][2].get<double>());
-        }
-        object->add_volume(make_cube(dx, dy, dz));
-        object->add_instance();
-        if (obj_json.contains("bbox_min") && obj_json["bbox_min"].is_array() && obj_json["bbox_min"].size() >= 3) {
-            object->instances.front()->set_offset(Vec3d(obj_json["bbox_min"][0].get<double>(),
-                                                        obj_json["bbox_min"][1].get<double>(),
-                                                        obj_json["bbox_min"][2].get<double>()));
-        }
-    }
-    return model;
+    host_snapshot::apply_path_filter(snapshot, [&plugin_key](const std::string& path) {
+        return PluginHostUi::path_visible_to_plugin(plugin_key, path);
+    });
 }
+} // namespace
 
 HostResult handle_host_call(const HostCall& call)
 {
@@ -95,7 +95,8 @@ HostResult handle_host_call(const HostCall& call)
         return deny("host_call missing plugin_key");
     if (call.method.empty())
         return deny("host_call missing method");
-    if (allowed_methods().count(call.method) == 0)
+    const bool bridge = PluginHostUi::is_bridge_method(call.method);
+    if (!bridge && allowed_methods().count(call.method) == 0)
         return deny("unknown host method: " + call.method);
 
     const std::string current = PluginAuditManager::instance().current_plugin();
@@ -106,15 +107,50 @@ HostResult handle_host_call(const HostCall& call)
     if (!trust_allows(call.plugin_key, trust_error))
         return deny(trust_error);
 
+    // UI bridge: windows, panels, progress, notifications and plater state, performed here.
+    if (bridge)
+        return PluginHostUi::handle_bridge_call(call);
+
+    // Localhost relay (owner 2026-12-01): HTTP to granted services on this computer, which the
+    // sandboxed helper cannot reach itself on Windows. Checked again in full there.
+    if (call.method == k_method_localhost_http || call.method == k_method_localhost_stage) {
+        try {
+            return handle_localhost_relay(call);
+        } catch (const std::exception& ex) {
+            return deny(ex.what());
+        }
+    }
+
     try {
         HostResult ok;
         ok.ok = true;
+        // Read-only snapshots of the app, built on EdgeSlicer's GUI thread (PluginHostSnapshot.hpp).
+        // Nothing here changes the model; preset writes go through PluginPresetWriteApi below.
         if (call.method == "host.model") {
-            ok.value = snapshot_model_json();
+            ok.value = host_bindings::snapshot_model_json();
+            filter_paths(ok.value, call.plugin_key);
+            return ok;
+        }
+        if (call.method == "host.model.mesh") {
+            ok.value = host_bindings::snapshot_model_mesh_json(call.args);
+            return ok;
+        }
+        if (call.method == "host.preset_bundle") {
+            ok.value = host_bindings::snapshot_preset_bundle_json();
+            filter_paths(ok.value, call.plugin_key);
+            return ok;
+        }
+        if (call.method == "host.preset_bundle.preset") {
+            ok.value = host_bindings::snapshot_preset_json(call.args);
+            filter_paths(ok.value, call.plugin_key);
             return ok;
         }
         if (call.method == "host.app_info") {
-            ok.value = snapshot_app_info_json();
+            ok.value = host_bindings::snapshot_app_info_json();
+            return ok;
+        }
+        if (call.method == "host.gl_info") {
+            ok.value = host_bindings::snapshot_gl_info_json();
             return ok;
         }
         if (call.method == "host.plugin.storage") {
@@ -122,6 +158,111 @@ HostResult handle_host_call(const HostCall& call)
             if (PluginAuditManager::instance().is_ultranet_plugins_path(boost::filesystem::path(path)))
                 return deny("plugin storage must not be the UltraNet plugins folder");
             ok.value = nlohmann::json{{"path", path}};
+            return ok;
+        }
+        if (call.method == plugin_import::k_method_downloads_dir) {
+            // <storage>/downloads, created: where a plugin is expected to save what it fetches.
+            const boost::filesystem::path dir = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key)) / "downloads";
+            boost::filesystem::create_directories(dir);
+            ok.value = nlohmann::json{{"path", dir.string()}};
+            return ok;
+        }
+        if (call.method == plugin_import::k_method_import_files) {
+            // Files in the plugin's own storage folder onto the plate (tests/design_plugin_downloads.md):
+            // checked, copied out, asked about and loaded here; the helper only names them.
+            PluginDescriptor descriptor;
+            if (!PluginManager::instance().try_get_plugin_descriptor(call.plugin_key, descriptor))
+                return deny("plugin is not registered");
+            plugin_import::ImportCall ic;
+            ic.plugin_key      = call.plugin_key;
+            ic.plugin_name     = descriptor.name;
+            ic.plugin_version  = descriptor.version;
+            ic.storage_dir     = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key));
+            ic.args            = call.args;
+            ic.may_block_on_ui = call.may_block_on_ui;
+            ic.during_load     = call.during_load;
+            ic.cancelled       = call.cancelled;
+            const plugin_import::ImportOutcome outcome = plugin_import::run_import(ic);
+            if (!outcome.ok)
+                return deny(outcome.error);
+            ok.value = outcome.value;
+            return ok;
+        }
+        if (call.method == plugin_open::k_method_open_url || call.method == plugin_open::k_method_open_path ||
+            call.method == plugin_open::k_method_reveal_path) {
+            // The open shim (PluginOpenApi.hpp): links after the user's yes, files in the plugin's
+            // storage or granted folders, never a program. Checked and done here.
+            PluginDescriptor descriptor;
+            if (!PluginManager::instance().try_get_plugin_descriptor(call.plugin_key, descriptor))
+                return deny("plugin is not registered");
+            plugin_open::OpenCall oc;
+            oc.method          = call.method;
+            oc.plugin_key      = call.plugin_key;
+            oc.plugin_name     = descriptor.name;
+            oc.plugin_version  = descriptor.version;
+            oc.storage_dir     = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key));
+            oc.args            = call.args;
+            oc.may_block_on_ui = call.may_block_on_ui;
+            oc.during_load     = call.during_load;
+            oc.grant_covers    = [](const boost::filesystem::path& p) { return PluginAuditManager::instance().saved_grant_covers_path(p); };
+            oc.import_files    = [&call, &descriptor, &oc](const nlohmann::json& args, nlohmann::json& value, std::string& error) {
+                plugin_import::ImportCall ic;
+                ic.plugin_key      = call.plugin_key;
+                ic.plugin_name     = descriptor.name;
+                ic.plugin_version  = descriptor.version;
+                ic.storage_dir     = oc.storage_dir;
+                ic.args            = args;
+                ic.may_block_on_ui = call.may_block_on_ui;
+                ic.during_load     = call.during_load;
+                ic.cancelled       = call.cancelled;
+                const plugin_import::ImportOutcome outcome = plugin_import::run_import(ic);
+                value = outcome.value;
+                error = outcome.error;
+                return outcome.ok;
+            };
+            const plugin_open::OpenOutcome outcome = plugin_open::run_open(oc);
+            if (!outcome.ok)
+                return deny(outcome.error);
+            ok.value = outcome.value;
+            return ok;
+        }
+        if (call.method == plugin_preset::k_method_begin || call.method == plugin_preset::k_method_commit) {
+            // Preset writes (PluginPresetWriteApi.hpp): consent, key/value checks and the normal
+            // selection and edit path, all here; the helper only stages the values.
+            PluginDescriptor descriptor;
+            if (!PluginManager::instance().try_get_plugin_descriptor(call.plugin_key, descriptor))
+                return deny("plugin is not registered");
+            plugin_preset::PresetCall pc;
+            pc.method          = call.method;
+            pc.plugin_key      = call.plugin_key;
+            pc.plugin_name     = descriptor.name;
+            pc.plugin_version  = descriptor.version;
+            pc.args            = call.args;
+            pc.may_block_on_ui = call.may_block_on_ui;
+            pc.during_load     = call.during_load;
+            const plugin_preset::PresetOutcome outcome = plugin_preset::run_preset_call(pc);
+            if (!outcome.ok)
+                return deny(outcome.error);
+            ok.value = outcome.value;
+            return ok;
+        }
+        if (call.method == k_method_capability_config) {
+            // get_config()/save_config() of a hosted capability: the global store and the edited
+            // preset's override live here (PluginConfig.hpp), for the caller's own capabilities.
+            ok.value = handle_capability_config_call(call.plugin_key, call.args);
+            return ok;
+        }
+        if (call.method == k_method_request_permissions) {
+            // D3: the plugin asked for permissions while the helper imported it. EdgeSlicer owns
+            // the sidecar and the prompt; the helper only relays the request. Honoured only while
+            // EdgeSlicer is waiting for that import, never during a run.
+            if (!call.during_load)
+                return deny("permission requests are only accepted while the plugin is being loaded");
+            PluginPermissions requested;
+            std::string       parse_error;
+            if (!permissions_from_json(call.args, requested, parse_error))
+                return deny("bad permission request: " + parse_error);
+            ok.value = nlohmann::json{{"granted", PluginAuditManager::instance().request_permissions(call.plugin_key, requested)}};
             return ok;
         }
         return deny("unknown host method: " + call.method);

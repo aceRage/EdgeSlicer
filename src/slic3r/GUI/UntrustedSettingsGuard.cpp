@@ -1,4 +1,5 @@
 #include "UntrustedSettingsGuard.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "GUI_App.hpp"
 #include "I18N.hpp"
@@ -229,11 +230,11 @@ bool guard_untrusted_settings(const std::string &file_label, DynamicPrintConfig 
 
     bool keep_asked = false, asked = false;
     if (!ask.empty()) {
-        if (RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive) {
+        if (may_ask_to_keep_untrusted(RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive)) {
             keep_asked = ask_keep(file_label, ask);
             asked      = true;
         } else {
-            // Nobody is at the PC to ask: never keep.
+            // Nobody is at the PC to ask, or an agent opened the file in agent test mode: never keep.
             RemoteAccess::get().note_attention("Untrusted settings in \"" + file_label + "\"", "removed");
         }
     }
@@ -274,7 +275,7 @@ void open_project_attachment(const boost::filesystem::path &path)
         return;
     }
     if (untrusted::is_safe_attachment_to_launch(boost::nowide::narrow(path.filename().wstring()))) {
-        wxLaunchDefaultApplication(path.wstring(), 0);
+        Slic3r::GUI::launch_default_application(path.wstring(), 0);
     } else {
         BOOST_LOG_TRIVIAL(info) << "Project attachment of a type that can run code; showing it in its folder instead";
         desktop_open_any_folderEx(utf8);

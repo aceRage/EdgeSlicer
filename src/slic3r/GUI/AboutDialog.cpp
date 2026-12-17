@@ -95,6 +95,7 @@ void CopyrightsDialog::fill_entries()
         { "Clipper",                                        "",      "http://www.angusj.co" },
         { "libcurl",                                        "",      "https://curl.se/libcurl" },
         { "Eigen3",                                         "",      "http://eigen.tuxfamily.org" },
+        { "Draco",                                          "",      "https://google.github.io/draco/" },
         { "Expat",                                          "",      "http://www.libexpat.org" },
         { "fast_float",                                     "",      "https://github.com/fastfloat/fast_float" },
         // Bundled as separate executables under resources/tools/go2rtc and run by the remote hub

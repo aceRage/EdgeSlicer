@@ -279,6 +279,12 @@ PresetComboBox::~PresetComboBox()
 // Favourite filaments (Orca #13946, extended to every filament picker)
 // ---------------------------------
 
+bool hide_generic_filament_dupes()
+{
+    const AppConfig *config = wxGetApp().app_config;
+    return config == nullptr || config->get("hide_generic_filament_dupes").empty() || config->get_bool("hide_generic_filament_dupes");
+}
+
 bool PresetComboBox::is_label_row(unsigned int n) const
 {
     const Marker marker = reinterpret_cast<Marker>(this->GetClientData(n));
@@ -1589,6 +1595,11 @@ void PlaterPresetComboBox::update()
     /*if (!presets.front().is_visible)
         this->set_label_marker(this->Append(separator(L("System presets")), wxNullBitmap));*/
 
+    // Generic "@System" library filaments the printer also has as its own preset (same rule as Apply All).
+    std::set<std::string> shadowed_generics;
+    if (m_type == Preset::TYPE_FILAMENT && m_filament_idx >= 0 && hide_generic_filament_dupes())
+        shadowed_generics = m_preset_bundle->shadowed_generic_filaments({ unsigned(m_filament_idx + 1) });
+
     for (size_t i = presets.front().is_visible ? 0 : m_collection->num_default_presets(); i < presets.size(); ++i)
     {
         const Preset& preset = presets[i];
@@ -1599,6 +1610,8 @@ void PlaterPresetComboBox::update()
                             i == m_collection->get_selected_idx();
 
         if (!preset.is_visible || (!preset.is_compatible && !is_selected))
+            continue;
+        if (!is_selected && shadowed_generics.count(preset.name) != 0)
             continue;
 
         // Mixed nozzle sizes (Phase 3): filament presets are cut per nozzle variant ("@U1 0.2

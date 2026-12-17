@@ -3,7 +3,10 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 add_executable(${_TEST_NAME}_tests
 	${_TEST_NAME}_tests.cpp
 	test_3mf.cpp
+	test_auto_drop.cpp
+	test_3mf_metadata.cpp
 	test_model_rotate_center.cpp
+	test_apply_transform.cpp
 	test_orient.cpp
 	test_plugin_preset_3mf.cpp
 	test_plate_print_history.cpp
@@ -15,13 +18,22 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_multi_diameter.cpp
 	test_bambu_flow_support.cpp
 	test_bambu_import_renames.cpp
+	test_bambu_parity_infill_retraction.cpp
+	test_bambu_parity_orca_package5.cpp
+	test_bambu_parity_overhang_overrides.cpp
+	test_bambu_ui_keys.cpp
+	test_settings_view.cpp
 	test_bambu_nil_override.cpp
 	test_untrusted_input.cpp
 	test_post_process_packed_gcode.cpp
+	test_post_process_after_slicing.cpp
 	test_zip_entry_path.cpp
 	test_zip_cleaner.cpp
+	test_coalescing_worker.cpp
+	test_surface_collision.cpp
 	test_zip_extract.cpp
 	test_zip_open.cpp
+	test_miniz_unaligned.cpp
 	test_custom_models.cpp
 	test_model_browser_rules.cpp
 	test_layerling.cpp
@@ -36,15 +48,23 @@ add_executable(${_TEST_NAME}_tests
 	test_appconfig_trailing_newline.cpp
 	test_appconfig_auto_slice.cpp
 	test_appconfig_recent_projects.cpp
+	test_upload_name.cpp
+	test_warning_text_dedup.cpp
 	test_device_info_json.cpp
 	test_memory_guard_policy.cpp
 	test_aabbindirect.cpp
+	test_model_volume_caches.cpp
+	test_parallel_for_first_error.cpp
+	test_expolygon_contains.cpp
+	test_kdtree_visit_nearby.cpp
 	test_lightning.cpp
+	test_arachne.cpp
 	test_arachne_walls.cpp
 	test_skirt_distance.cpp
 	test_ams_lookup.cpp
 	test_assembly_face_pick.cpp
 	test_assembly_exact_footprint.cpp
+	test_assembly_poses.cpp
 	test_curve_pick.cpp
 	test_chameleon_brim.cpp
 	test_paint_depth.cpp
@@ -56,6 +76,7 @@ add_executable(${_TEST_NAME}_tests
 	test_airbrush.cpp
 	test_airbrush_p2.cpp
 	test_airbrush_p3.cpp
+	test_airbrush_touchups.cpp
 	test_color_mix_solver.cpp
 	test_color_split.cpp
 	test_code_emboss.cpp
@@ -65,6 +86,8 @@ add_executable(${_TEST_NAME}_tests
 	test_inline_text.cpp
 	test_simple_shape.cpp
 	test_image_trace.cpp
+	test_outline_objects.cpp
+	test_image_object_recipe.cpp
 	test_dxf.cpp
 	test_svg_split.cpp
 	test_svg_import.cpp
@@ -87,17 +110,25 @@ add_executable(${_TEST_NAME}_tests
 	test_height_colour_pattern.cpp
 	test_height_pattern_input.cpp
 	test_cut_paint.cpp
+	test_paint_split.cpp
+	test_paint_split_worker.cpp
+	test_paint_split_r7.cpp
+	test_paint_split_membrane.cpp
 	test_paint_transfer_cut.cpp
 	test_paint_transfer_boolean.cpp
+	test_repair_paint.cpp
 	test_cut_groove.cpp
 	test_cut.cpp
 	test_cut_mesh_caps.cpp
 	test_cut_halves.cpp
 	test_config_include.cpp
 	test_foreign_preset_keys.cpp
+	test_printer_gcode_sync.cpp
 	test_custom_gcode.cpp
 	test_filament_delete.cpp
 	test_default_bed_type.cpp
+	test_cli_bed_type.cpp
+	test_memory_mode.cpp
 	test_u1c_pack.cpp
 	test_dual_nozzle_group.cpp
 	test_filament_inventory.cpp
@@ -116,6 +147,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_extruder_map.cpp
 	test_bambu_dual_nozzle_sync.cpp
 	test_bambu_idle_precool.cpp
+	test_precool_field_use.cpp
 	test_export_stl_part.cpp
 	test_step_export.cpp
 	test_step_names.cpp
@@ -127,6 +159,7 @@ add_executable(${_TEST_NAME}_tests
 	test_adaptive_infill_field.cpp
 	test_elegoo_cc2_profiles.cpp
 	test_elegoo_cc2_toolchange.cpp
+	test_bed_leveling_tool.cpp
 	test_flexi_joint.cpp
 	test_pushfit.cpp
 	test_pushfit_cut.cpp
@@ -138,6 +171,7 @@ add_executable(${_TEST_NAME}_tests
 	test_fuzzy_skin.cpp
 	test_arc_fitting.cpp
 	test_geometry.cpp
+	test_measure.cpp
 	test_h2c_rack_nozzle_change.cpp
 	test_h2c_rack_park_preheat.cpp
 	test_h2d_byobject_toolchange.cpp
@@ -149,11 +183,14 @@ add_executable(${_TEST_NAME}_tests
 	test_h2_preload_filaments.cpp
 	test_mixed_filament.cpp
 	test_mixed_filament_cli_gates.cpp
+	test_flush_matrix_reading.cpp
+	test_flush_multiplier_per_printer.cpp
 	test_mixed_sublayer.cpp
 	test_cli_preset_slots.cpp
 	test_cli_amf_inch.cpp
 	test_cli_output.cpp
 	test_preset_compat_and_cli.cpp
+	test_preset_bundle_full_config.cpp
 	test_mixed_nozzle.cpp
 	test_nozzle_process.cpp
 	test_tool_slots.cpp
@@ -169,7 +206,6 @@ add_executable(${_TEST_NAME}_tests
 	test_triangle_selector.cpp
 	test_trianglemesh_slicer.cpp
 	test_locked_zag_patterns.cpp
-	test_locked_zag_identity_probe.cpp
 	test_layer_time_speed_smoothing.cpp
 	test_local_z_order_optimizer.cpp
 	test_placeholder_parser.cpp
@@ -186,18 +222,23 @@ add_executable(${_TEST_NAME}_tests
 	test_preset_renamed_parent.cpp
 	test_preset_extra_extruders.cpp
 	test_preset_detached_children.cpp
+	test_preset_rebind_reparent.cpp
+	$<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_lifecycle_preset_saved.cpp>
 	test_u1_tag_filament_match.cpp
 	test_preset_user_load_prefetch.cpp
 	test_filament_remap.cpp
 	test_calib_settings.cpp
 	test_calib.cpp
 	test_preset_printer_type.cpp
+	test_printer_preset_of_variant.cpp
 	test_stale_filament_index.cpp
 	test_profile_load_util.cpp
 	test_printer_model_specs.cpp
 	test_preset_printer_clone_names.cpp
 	test_process_preset_export.cpp
 	test_preset_import_order.cpp
+	test_generic_filament_dupes.cpp
+	test_filament_switch_variant.cpp
 	test_preset_manager_model.cpp
 	test_preset_rename.cpp
 	test_project_preset_switch.cpp
@@ -207,11 +248,14 @@ add_executable(${_TEST_NAME}_tests
 	test_mutable_polygon.cpp
 	test_mutable_priority_queue.cpp
 	test_minimum_spanning_tree.cpp
+	test_drc.cpp
 	test_gltf.cpp
 	test_obj_color_match.cpp
+	test_obj_decimal_comma.cpp
 	test_scale_to_volume.cpp
 	test_slice_compare.cpp
 	test_stl.cpp
+	test_support_activity.cpp
 	test_support_set.cpp
 	test_support_interlock.cpp
 	test_startup_sound.cpp
@@ -242,6 +286,7 @@ add_executable(${_TEST_NAME}_tests
     test_fine_detail.cpp
     test_thin_features.cpp
     test_bbl_h3c.cpp
+    test_bbl_p3c.cpp
     test_bs29_keys_import.cpp
     test_tower_interface.cpp
     test_wipe_path.cpp
@@ -265,7 +310,6 @@ add_executable(${_TEST_NAME}_tests
     test_showcase_realism.cpp
     test_showcase_blender.cpp
     test_align_math.cpp
-    # test_png_io.cpp
     test_indexed_triangle_set.cpp
     test_connected_bodies.cpp
     test_texture_displacement.cpp

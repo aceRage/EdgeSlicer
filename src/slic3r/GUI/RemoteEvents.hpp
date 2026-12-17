@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include "libslic3r/AsciiCtype.hpp"
 #include <cctype>
 #include <cstdlib>
 #include <map>
@@ -100,7 +101,7 @@ inline bool is_user_cancel_code(const std::string& code)
     std::string c;
     for (char ch : code) {
         if (ch == ' ' || ch == '-' || ch == '_') continue;
-        c.push_back((char) std::toupper((unsigned char) ch));
+        c.push_back((char) Slic3r::ascii_toupper((unsigned char) ch));
     }
     if (c.compare(0, 2, "0X") == 0) c.erase(0, 2);
     if (c == "0300400C" || c == "0500400E") return true;
@@ -328,6 +329,17 @@ static constexpr long long FAIL_SETTLE_MS = 10000;
 // How long a code must be missing (while the printer is visible) before it counts as cleared, so
 // that its return is a new occurrence and announced again.
 static constexpr long long ERROR_CLEAR_MS = 60000;
+
+// HMS codes that stay on the Device page's HMS list but never raise a push notification.
+// 0500050000010031 is the Bambu A2L firmware's "Studio / Suite is not compatible with this
+// device" advisory (firmware 01.01.06.00): it asks for a newer Bambu Studio, prints still run
+// (also when sent through Bambu Connect), and it re-raises every few minutes. As a FATAL it
+// was forwarded as "reported an error". More advisory codes can be added to the list in the .cpp.
+bool is_push_suppressed_hms(const std::string& code);
+
+// The first code in `codes` (the printer's FATAL/SERIOUS HMS codes, in order) that is worth a
+// push, or "" when every one is suppressed.
+std::string first_push_hms_code(const std::vector<std::string>& codes);
 
 // How long after a cancel was announced a "failed" for the same print is still its tail and not a
 // second event: the printer flickers FAILED -> IDLE -> FAILED on a stop, and the second FAILED used

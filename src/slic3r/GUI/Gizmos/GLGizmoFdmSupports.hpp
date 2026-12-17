@@ -48,24 +48,32 @@ protected:
     std::string get_gizmo_leaving_text() const override { return "Leaving Paint-on supports"; }
     std::string get_action_snapshot_name() const override { return "Paint-on supports editing"; }
 
-    // Painting stabilizer points (EnforcerBlockerType::STABILIZER) instead of enforcers and blockers:
-    // left paints them, right erases.
+    // Painting stabilizer points (EnforcerBlockerType::STABILIZER) or support fin spots (SUPPORT_FIN)
+    // instead of enforcers and blockers: left paints them, right erases.
     EnforcerBlockerType get_left_button_state_type() const override
     {
-        return m_paint_stabilizers ? EnforcerBlockerType::STABILIZER : EnforcerBlockerType::ENFORCER;
+        return m_paint_anchors ? EnforcerBlockerType::ANCHOR :
+               m_paint_fins ? EnforcerBlockerType::SUPPORT_FIN :
+               m_paint_stabilizers ? EnforcerBlockerType::STABILIZER : EnforcerBlockerType::ENFORCER;
     }
     EnforcerBlockerType get_right_button_state_type() const override
     {
-        return m_paint_stabilizers ? EnforcerBlockerType::NONE : EnforcerBlockerType::BLOCKER;
+        return m_paint_stabilizers || m_paint_fins || m_paint_anchors ? EnforcerBlockerType::NONE : EnforcerBlockerType::BLOCKER;
     }
     ColorRGBA get_cursor_sphere_left_button_color() const override
     {
-        return m_paint_stabilizers ? ColorRGBA{ 0.62f, 0.36f, 0.90f, 0.25f } : GLGizmoPainterBase::get_cursor_sphere_left_button_color();
+        return m_paint_anchors ? ColorRGBA{ 0.95f, 0.55f, 0.10f, 0.25f } :
+               m_paint_fins ? ColorRGBA{ 0.10f, 0.70f, 0.66f, 0.25f } :
+               m_paint_stabilizers ? ColorRGBA{ 0.62f, 0.36f, 0.90f, 0.25f } : GLGizmoPainterBase::get_cursor_sphere_left_button_color();
     }
 
     // BBS
     wchar_t                           m_current_tool = 0;
     bool                              m_paint_stabilizers = false;
+    // Support fins (Support/Fins.hpp): the brushes paint fin spots. Never together with the stabilizer points.
+    bool                              m_paint_fins = false;
+    // Support anchors (Support/SupportAnchors.hpp, SA-2): the brushes paint anchor points. One paint mode at a time.
+    bool                              m_paint_anchors = false;
 
 private:
     bool on_init() override;

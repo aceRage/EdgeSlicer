@@ -69,6 +69,8 @@ struct FillParams
     // Fill density, fraction in <0, 1>
     float       density 		{ 0.f };
     int   multiline{1};
+    InfillStrategy infill_strategy { InfillStrategy::Default };
+    bool        non_crossing() const { return is_non_crossing_strategy(infill_strategy, multiline); }
 
     // Length of an infill anchor along the perimeter.
     // 1000mm is roughly the maximum length line that fits into a 32bit coord_t.
@@ -299,6 +301,13 @@ public:
    // Joins polylines whose ends are at most max_gap apart, shortest gaps first and without closing a loop, so each such
    // group prints as one path. Without can_reverse only the end of one polyline joins the start of another.
    void join_close_ends(Polylines &polylines, double max_gap, bool can_reverse);
+   // Orca: the outlines of the non-crossing sparse infill paths. Upstream's multiline_fill() of #11435: each centerline
+   // becomes params.multiline lines spacing apart, the center line itself for an odd count and closed outlines around
+   // it. EdgeSlicer keeps its own multiline_fill() (parallel copies) for every other pattern, so this is separate.
+   void multiline_outlines(Polylines &polylines, const FillParams &params, float spacing);
+   // Orca: clipping also cuts a closed outline of multiline_outlines() at its first point, anywhere along a line.
+   // Joins those pieces back.
+   void join_cut_outlines(Polylines &polylines, const FillParams &params);
    // EdgeSlicer: intersection_pl() of paths that may be closed rings, each ring rejoined where clipping cut it at its first point.
    Polylines intersection_pl_rejoining_rings(const Polylines &polylines, const ExPolygons &clip);
 // Orca: appends the gap fills of a fill whose extrusions keep their order, each where it adds the least travel.

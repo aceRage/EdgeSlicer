@@ -67,16 +67,16 @@ bool store_stl(const char *path, TriangleMesh *mesh, bool binary)
     return true;
 }
 
-std::string stl_export_file_path(const std::string &dir, const std::string &object_name)
+std::string stl_export_file_path(const std::string &dir, const std::string &object_name, const std::string &extension)
 {
     std::string name = sanitize_filename(object_name);
     boost::trim(name);
     if (name.empty())
         name = "object";
-    std::string path = dir + name + ".stl";
+    std::string path = dir + name + extension;
     int         n    = 1;
     while (boost::filesystem::exists(path))
-        path = dir + name + "(" + std::to_string(n++) + ").stl";
+        path = dir + name + "(" + std::to_string(n++) + ")" + extension;
     return path;
 }
 

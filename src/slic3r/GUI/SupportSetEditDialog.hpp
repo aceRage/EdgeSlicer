@@ -29,6 +29,7 @@ class wxStaticText;
 // The fork's themed widgets live in the global namespace (Widgets/ComboBox.hpp, Widgets/Button.hpp).
 class ComboBox;
 class Button;
+class CheckBox;
 
 namespace Slic3r {
 namespace GUI {
@@ -47,6 +48,8 @@ public:
     // Valid after ShowModal() == wxID_OK: the input set with the edited values written back.
     // Every key the editor does not show is carried over untouched.
     const SupportSet& edited_set() const { return m_set; }
+    // Valid after ShowModal() == wxID_OK: "Apply to Groups" was ticked (it starts ticked).
+    bool apply_to_groups() const;
 
 private:
     void add_group(wxSizer *parent_sizer, const wxString &title, const std::vector<std::string> &keys);
@@ -67,6 +70,7 @@ private:
     ComboBox                        *m_filament_combo = nullptr;
     std::vector<std::string>         m_filament_type_values;
     wxStaticText                    *m_filament_note  = nullptr;
+    ::CheckBox                      *m_apply_to_groups = nullptr;
 };
 
 } // namespace GUI

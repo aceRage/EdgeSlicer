@@ -1,4 +1,5 @@
 #include "ShowcaseHdr.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1537,7 +1538,7 @@ bool parse_hdri_manifest(const std::string &text, HdriManifest &out, std::string
                 if (auto sz = d->find("size"); sz != d->end() && sz->is_number_unsigned())
                     info.download_size = sz->get<uint64_t>();
                 std::string sha = str(*d, "sha256");
-                std::transform(sha.begin(), sha.end(), sha.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                std::transform(sha.begin(), sha.end(), sha.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
                 const bool hex = sha.size() == 64 && std::all_of(sha.begin(), sha.end(), [](char c) { return std::isxdigit((unsigned char) c) != 0; });
                 info.sha256 = hex ? sha : std::string();
             }

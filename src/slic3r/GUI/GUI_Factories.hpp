@@ -183,10 +183,13 @@ private:
     void        append_menu_item_precise_seam_submenu(wxMenu* menu);
     wxMenuItem* append_menu_item_instance_to_object(wxMenu* menu);
     wxMenuItem* append_menu_item_printable(wxMenu* menu);
+    // Orca #11801: the Auto-Drop check item, for the object menu and the multi-selection menu.
+    wxMenuItem* append_menu_item_auto_drop(wxMenu* menu);
     void        append_menu_item_rename(wxMenu* menu);
     wxMenuItem* append_menu_item_fix_through_netfabb(wxMenu* menu);
     //wxMenuItem* append_menu_item_simplify(wxMenu* menu);
     void        append_menu_item_export_stl(wxMenu* menu, bool is_mulity_menu = false);
+    void        append_menu_item_export_drc(wxMenu* menu, bool is_mulity_menu = false);
     // Ultra: "Export part as STL" for a single selected ModelVolume (part, modifier,
     // negative volume or support blocker/enforcer - they are all meshes).
     void        append_menu_item_export_stl_part(wxMenu* menu);
@@ -213,8 +216,10 @@ private:
     void        append_menu_item_merge_parts_to_single_part(wxMenu *menu);
     void        append_menu_item_merge_some_parts_to_single_part(wxMenu *menu);
     void        append_menu_items_mirror(wxMenu *menu);
+    void        append_menu_items_apply_transform(wxMenu *menu);
     // RE-EDITABLE CUTS: reopen the Cut gizmo on an existing cut.
     void        append_menu_item_edit_cut(wxMenu *menu);
+    void        append_menu_item_edit_image_object(wxMenu *menu);
     // "Copy cut to...": a submenu of the other objects, setting the selected
     // object's cut up on whichever one is chosen. See the .cpp.
     void        append_menu_item_copy_cut(wxMenu *menu);

@@ -61,6 +61,20 @@ void zero_mixed_flush_rows_and_cols(std::vector<double>        &flush_vol_matrix
     }
 }
 
+void zero_mixed_flush_rows_and_cols_for_nozzles(std::vector<double>        &flush_vol_matrix,
+                                                size_t                      nozzle_nums,
+                                                const MixedFilamentManager &mgr,
+                                                size_t                      num_physical)
+{
+    const FlushMatrixLayout layout = flush_matrix_layout(flush_vol_matrix.size(), nozzle_nums);
+    const size_t            block  = layout.filaments * layout.filaments;
+    for (size_t b = 0; b < layout.blocks; ++b) {
+        std::vector<double> part(flush_vol_matrix.begin() + b * block, flush_vol_matrix.begin() + (b + 1) * block);
+        zero_mixed_flush_rows_and_cols(part, layout.filaments, mgr, num_physical);
+        std::copy(part.begin(), part.end(), flush_vol_matrix.begin() + b * block);
+    }
+}
+
 bool mixed_definitions_have_slot_without_filament(const std::string &serialized, size_t num_physical)
 {
     if (serialized.empty())
@@ -205,13 +219,18 @@ bool object_prints_support(const ModelObject &object, const DynamicPrintConfig &
     return config_bool_or(global, "enable_support", false) || config_int_or(global, "raft_layers", 0) > 0;
 }
 
-// Side stabilizers print as support with the support filament, with or without Enable supports.
+// Side stabilizers and support fins print as support with the support filament, with or without Enable supports.
 bool object_prints_stabilizers(const ModelObject &object, const DynamicPrintConfig &global)
 {
-    const ConfigOption *opt = object.config.option("stabilizer_supports");
-    if (opt == nullptr)
-        opt = global.option("stabilizer_supports");
-    return opt != nullptr && opt->getInt() != int(smOff);
+    for (const char *key : { "stabilizer_supports", "support_fins" }) {
+        const ConfigOption *opt = object.config.option(key);
+        if (opt == nullptr)
+            opt = global.option(key);
+        // Both are enums whose 0 is Off.
+        if (opt != nullptr && opt->getInt() != 0)
+            return true;
+    }
+    return false;
 }
 
 void append_support_filament_ids(const ModelObject &object, const DynamicPrintConfig &global, std::vector<int> &ids,
@@ -233,6 +252,17 @@ void append_support_filament_ids(const ModelObject &object, const DynamicPrintCo
         ids.push_back(obj_support);
     else if (glb_support != 0)
         ids.push_back(glb_support);
+}
+
+// Orca #17655: the chosen brim filament (object override, else the global value) while the object prints a brim.
+void append_brim_filament_id(const ModelObject &object, const DynamicPrintConfig &global, bool has_brim, std::vector<int> &ids)
+{
+    if (!has_brim)
+        return;
+    const int brim = object.config.has("brim_filament_id") ? object.config.option("brim_filament_id")->getInt() :
+                                                             config_int_or(global, "brim_filament_id", 0);
+    if (brim > 0)
+        ids.push_back(brim);
 }
 
 // Same conversion as LayerRanges::assign (PrintApply.cpp): input ranges become a continuous
@@ -347,6 +377,8 @@ void append_config_filament_ids(const DynamicPrintConfig &cfg, std::vector<int> 
         append_positive_int_keys(cfg, {"support_filament", "support_interface_filament"}, ids);
     else if (const ConfigOption *stab = cfg.option("stabilizer_supports"); stab != nullptr && stab->getInt() != int(smOff))
         append_positive_int_keys(cfg, {"support_filament"}, ids);
+    else if (const ConfigOption *fins = cfg.option("support_fins"); fins != nullptr && fins->getInt() != int(sfmOff))
+        append_positive_int_keys(cfg, {"support_filament"}, ids);
 }
 
 void append_object_plate_filament_ids(const ModelObject        &object,
@@ -379,6 +411,7 @@ void append_object_plate_filament_ids(const ModelObject        &object,
             append_support_filament_ids(object, global_config, ids);
         else if (object_prints_stabilizers(object, global_config))
             append_support_filament_ids(object, global_config, ids, false);
+        append_brim_filament_id(object, global_config, has_brim, ids);
         return;
     }
 
@@ -426,6 +459,7 @@ void append_object_plate_filament_ids(const ModelObject        &object,
         append_support_filament_ids(object, global_config, ids);
     else if (object_prints_stabilizers(object, global_config))
         append_support_filament_ids(object, global_config, ids, false);
+    append_brim_filament_id(object, global_config, has_brim, ids);
 }
 
 void append_object_plate_filament_ids(const ModelObject &object, const DynamicPrintConfig &global_config, std::vector<int> &ids)

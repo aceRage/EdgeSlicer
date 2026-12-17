@@ -80,7 +80,7 @@ find_package(Git)
 if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
     # Check current Git commit hash
     execute_process(
-        COMMAND ${GIT_EXECUTABLE} log -1 --format=%h
+        COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         OUTPUT_VARIABLE GIT_COMMIT_HASH
         OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -246,6 +246,9 @@ CMAKE_DEPENDENT_OPTION(SLIC3R_DESKTOP_INTEGRATION "Allow perfoming desktop integ
 set(OPENVDB_FIND_MODULE_PATH "" CACHE PATH "Path to OpenVDB installation's find modules.")
 
 set(SLIC3R_GTK "2" CACHE STRING "GTK version to use with wxWidgets on Linux")
+
+# Empty keeps EdgeSlicer's own Discord application (DiscordPresence.cpp); set it to publish as another one.
+set(SLIC3R_DISCORD_APP_ID "" CACHE STRING "Override the Discord application id for Rich Presence")
 
 set(IS_CROSS_COMPILE FALSE)
 
@@ -818,18 +821,11 @@ if (NOT EIGEN3_FOUND)
 endif ()
 include_directories(BEFORE SYSTEM ${EIGEN3_INCLUDE_DIR})
 
-# Find expat or use bundled version
-# Always use the system libexpat on Linux.
-
-find_package(EXPAT)
-
-if (NOT EXPAT_FOUND)
-    # deps_src/expat provides the expat target with XML_LARGE_SIZE enabled.
-    # Just set the variables needed by consumers.
-    set(EXPAT_FOUND 1)
-    set(EXPAT_INCLUDE_DIRS ${LIBDIR}/expat/)
-    set(EXPAT_LIBRARIES expat)
-endif ()
+# Orca #17290: Linux links the system libexpat when it is the pinned version; every other case
+# builds that version in the deps project, so all platforms link the same parser.
+# Requiring 2.10.0 rather than the 2.4.0 security floor keeps distro packages that
+# are missing later fixes from slipping in.
+find_package(EXPAT 2.10.0 REQUIRED)
 
 find_package(PNG REQUIRED)
 
@@ -915,6 +911,8 @@ if(SLIC3R_STATIC)
 endif ()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EdgePythonPlugins.cmake")
+# Paint Split Rust worker (Windows, P1): edgeslicer-paint-split.exe, built with cargo when it is found.
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EdgePaintSplitWorker.cmake")
 
 find_package(OpenVDB 5.0 COMPONENTS openvdb)
 if(OpenVDB_FOUND)
@@ -1061,6 +1059,17 @@ if(BUILD_TESTS)
     add_subdirectory(tests)
 endif()
 
+# The app ships the Paint Split worker next to it, and the [PaintSplitWorker] tests drive the one this tree built.
+if (TARGET paint_split_worker)
+    if (TARGET Snapmaker_Orca)
+        add_dependencies(Snapmaker_Orca paint_split_worker)
+    endif ()
+    if (TARGET libslic3r_tests)
+        add_dependencies(libslic3r_tests paint_split_worker)
+        target_compile_definitions(libslic3r_tests PRIVATE "PAINT_SPLIT_WORKER_EXE=\"${PAINT_SPLIT_WORKER_EXE}\"")
+    endif ()
+endif ()
+
 if (NOT WIN32 AND NOT APPLE)
     set(SLIC3R_APP_CMD "EdgeSlicer")
     configure_file(${LIBDIR}/dev-utils/platform/unix/build_appimage.sh.in ${CMAKE_CURRENT_BINARY_DIR}/build_appimage.sh USE_SOURCE_PERMISSIONS @ONLY)
@@ -1073,7 +1082,8 @@ set(_edge_plugin_resource_excludes)
 if (NOT EDGE_PYTHON_PLUGINS)
     set(_edge_plugin_resource_excludes
         REGEX "/resources/python_plugins(/.*)?$" EXCLUDE
-        REGEX "/resources/web/dialog/PluginsInspector(/.*)?$" EXCLUDE)
+        REGEX "/resources/web/dialog/PluginsInspector(/.*)?$" EXCLUDE
+        REGEX "/resources/web/dialog/PluginsConfig(/.*)?$" EXCLUDE)
 endif ()
 
 # Resources install target, configure fhs.hpp on UNIX
@@ -1201,6 +1211,10 @@ if (WIN32)
     install (PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION ".")
     if (EDGE_PYTHON_PLUGINS)
         install(DIRECTORY "${CMAKE_PREFIX_PATH}/libpython/" DESTINATION "python")
+        # EdgeSlicer.dll imports python3xx.dll at load time, so the DLL must also sit next to
+        # EdgeSlicer.exe (the build tree gets it from a post-build copy in src/CMakeLists.txt).
+        file(GLOB _edge_python_runtime_dlls "${CMAKE_PREFIX_PATH}/libpython/python3*.dll")
+        install(FILES ${_edge_python_runtime_dlls} DESTINATION ".")
         if (ORCA_BUNDLED_UV_EXECUTABLE)
             install(PROGRAMS "${ORCA_BUNDLED_UV_EXECUTABLE}" DESTINATION "./resources/tools/uv" RENAME "${ORCA_BUNDLED_UV_FILENAME}")
         endif ()
@@ -1434,6 +1448,38 @@ Delete "$INSTDIR\installer_helpers\close_edgeslicer.ps1"
 RMDir "$INSTDIR\installer_helpers"
 
 ]=])
+# Python plugin runtime (docs/plugins/packaging.md). Only packages built with EDGE_PYTHON_PLUGINS=ON
+# get these lines; an OFF build generates exactly the NSIS script it did before.
+if (EDGE_PYTHON_PLUGINS)
+    # Every install, upgrade and repair install: give the plugin sandbox's shared capability its
+    # read-only ACE on the install folder. Nothing to do under Program Files (ALL APPLICATION PACKAGES
+    # reads it already); needed for a folder elsewhere that the user cannot re-permission later. A
+    # failure is logged and the install goes on: EdgeSlicer then tries again at the first plugin
+    # start, and if it cannot, plugins do not start (fail-closed).
+    string(APPEND CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
+
+; Python plugin runtime: read-only access for the plugin sandbox (docs/plugins/packaging.md).
+DetailPrint "Plugin runtime: read-only access for the plugin sandbox"
+nsExec::ExecToLog '"$INSTDIR\edge-plugin-host.exe" --runtime-acl install'
+Pop $0
+StrCmp $0 "0" EdgePluginsAclDone
+  DetailPrint "Plugin runtime: could not set the sandbox access (exit $0); EdgeSlicer tries again at the first plugin start"
+EdgePluginsAclDone:
+]=])
+    # Uninstall, after the closer above and before the files go: this user's plugin sandbox profiles
+    # (a real uninstall only; the silent uninstall an upgrade runs keeps them for the new version)
+    # and the install folder's ACE (in case the folder outlives the uninstall).
+    string(APPEND CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS [=[
+
+; Python plugin runtime (docs/plugins/packaging.md).
+IfSilent EdgePluginsUninstProfilesDone
+  nsExec::ExecToLog '"$INSTDIR\edge-plugin-host.exe" --remove-plugin-profiles'
+  Pop $0
+EdgePluginsUninstProfilesDone:
+nsExec::ExecToLog '"$INSTDIR\edge-plugin-host.exe" --runtime-acl remove'
+Pop $0
+]=])
+endif ()
 # Desktop shortcut inside MUI_STARTMENU_WRITE_BEGIN: respects "do not create shortcuts" on the start menu page.
 set(CPACK_NSIS_CREATE_ICONS_EXTRA [=[
   SetShellVarContext current

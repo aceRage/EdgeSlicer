@@ -5,6 +5,7 @@
 //
 // Like test_image_row_walls.cpp these slice to G-code and read the moves back, because the wall
 // split happens at G-code emission time and the G-code is the only place its result exists.
+#include <edge_test_scratch.hpp>
 #include <catch2/catch.hpp>
 
 #include <boost/filesystem.hpp>
@@ -50,6 +51,8 @@ std::vector<uint8_t> read_fixture(const std::string &name)
 DynamicPrintConfig p5a_config(bool prime_tower)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // Edge: laid out with Orca's old flush_multiplier default (0.3; 1.0 since the per-printer multiplier).
+    config.set_key_value("flush_multiplier", new ConfigOptionFloat(0.3));
     config.set_num_extruders(unsigned(kColours.size()));
     config.set_num_filaments(unsigned(kColours.size()));
     config.option<ConfigOptionFloats>("filament_diameter")->values = std::vector<double>(kColours.size(), 1.75);
@@ -342,7 +345,7 @@ TEST_CASE("Image Row 5a: a wall-bound row and its picture survive save and reloa
     GCodeProcessorResult before;
     slice_to_result(model, config, before);
 
-    const boost::filesystem::path tmp_root = boost::filesystem::temp_directory_path() / "snorca_tests";
+    const boost::filesystem::path tmp_root = edge_test::snorca_tests_dir();
     boost::filesystem::create_directories(tmp_root);
     Slic3r::set_temporary_dir(tmp_root.string());
     const std::string test_file = (tmp_root / "image_row_p5a_walls.3mf").string();

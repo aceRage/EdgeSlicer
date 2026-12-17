@@ -27,6 +27,17 @@ const float MAX_PA_K_VALUE = 1.0;
 
 std::unique_ptr<Worker> CalibUtils::print_worker;
 
+void CalibUtils::stop_print_worker()
+{
+    if (!print_worker)
+        return;
+
+    BOOST_LOG_TRIVIAL(info) << "calibration_print_job: stopping the worker";
+    // Dropping the worker runs ~BoostThreadWorker, which cancels the pending jobs and delivers
+    // the queued main-thread messages before joining the thread.
+    print_worker.reset();
+}
+
 // ORCA: built lazily so temporary_dir() is read on first use, after set_temporary_dir() has run at
 //       startup (it isolates the temp root per user to avoid cross-user collisions).
 static const std::string& calib_temp_dir()
@@ -872,6 +883,7 @@ void CalibUtils::calib_max_vol_speed(const CalibInfo &calib_info, wxString &erro
     filament_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(calib_info.bed_type));
 
     print_config.set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config.set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     print_config.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
     print_config.set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config.set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
@@ -880,6 +892,7 @@ void CalibUtils::calib_max_vol_speed(const CalibInfo &calib_info, wxString &erro
     print_config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
     print_config.set_key_value("overhang_reverse", new ConfigOptionBool(false));
     print_config.set_key_value("spiral_mode", new ConfigOptionBool(true));
+    apply_max_vol_speed_spiral_starting_flow(print_config);
     print_config.set_key_value("outer_wall_line_width", new ConfigOptionFloat(line_width));
     print_config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(layer_height));
     print_config.set_key_value("layer_height", new ConfigOptionFloat(layer_height));
@@ -951,6 +964,7 @@ void CalibUtils::calib_VFA(const CalibInfo &calib_info, wxString &error_message)
     filament_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(calib_info.bed_type));
 
     print_config.set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config.set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     print_config.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
     print_config.set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config.set_key_value("detect_thin_wall", new ConfigOptionBool(false));

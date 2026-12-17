@@ -1,4 +1,5 @@
 #include "AmsMatch.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "slic3r/Utils/ColorSpaceConvert.hpp"
 
@@ -163,8 +164,8 @@ std::string vendor_key(const std::string& vendor)
     std::string key;
     key.reserve(vendor.size());
     for (unsigned char c : vendor)
-        if (!std::isspace(c))
-            key += char(std::tolower(c));
+        if (!Slic3r::is_ascii_space(c))
+            key += char(Slic3r::ascii_tolower(c));
     return key;
 }
 
@@ -175,7 +176,7 @@ BlacklistHit check_blacklist(const nlohmann::json& list, const std::string& vend
         return hit;
 
     auto lower = [](std::string s) {
-        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
         return s;
     };
     const std::string tag_vendor = vendor_key(vendor);

@@ -80,19 +80,32 @@ public:
         float nozzle_diameter        = 0.f;
         float line_width             = 0.f;
         float slab_height            = 0.f;
+        // Edge (Type 2 material blocks, type2 only): the filament's ram when it leaves (mm3; 0 = it does not ram), its
+        // ramming line width (which also shortens the purge rows, as in WipeTower2::plan_toolchange()) and the purge
+        // extra flow (wipe_tower_extra_flow).
+        float ramming_volume         = 0.f;
+        float ramming_line_width     = 0.f;
+        float extra_flow             = 1.f;
+        // Edge (material blocks PR 2, type2 only): the ram row pitch over the ramming width (a SEMM filament's
+        // filament_ramming_parameters step; 1 on a toolchanger).
+        float ramming_step           = 1.f;
     };
     // Depth of the Type1 purge stack at the given width (also the rectangle-wall depth): each
     // purge is whole lines at the block infill gap, one block per adhesiveness category sized by
     // its worst layer, stacked behind one perimeter width.
     // max_height >= 0: a rectangle tower that tall, whose blocks with ramming may lay their purge rows at the ramming
     // pitch (calc_block_infill_gap()); < 0 leaves that out (a rib tower never does it).
-    static float estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float line_width = 0.f, float max_height = -1.f);
+    // type2 (Edge, Type 2 material blocks): the WipeTower2 band depth instead, one band per category holding every
+    // filament's purge on fresh rows plus its ram, rows as WipeTower2 plans them, behind one perimeter width; an upper
+    // bound of the generated depth (max_height is not read).
+    static float estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float line_width = 0.f, float max_height = -1.f, bool type2 = false);
     // Side of the square bounding a rib-wall tower's first layer, brim excluded: the body plus the
     // rib bulge, with the ribs extended to the height-based minimum as both generators do (type2: WipeTower2's table).
     static float rib_footprint_side(float width, float depth, float rib_width, float extra_rib_length, float max_height, bool type2 = false);
     // Type1 rib tower: plan_tower_new() squares the tower from the depth at the configured width,
     // then re-plans the depth at the squared width.
-    static float estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float line_width = 0.f);
+    // type2: the WipeTower2 bands (estimate_tower_blocks_depth(type2)) and WipeTower2's stability table.
+    static float estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float line_width = 0.f, bool type2 = false);
     static TriangleMesh its_make_rib_brim(const Polygon &brim, float layer_height);
     // Fillets the corners of a rib wall (Bambu Studio WipeTower.cpp:128 rounding_polygon()).
     static Polygon rounding_polygon(Polygon &polygon, double rounding = 2., double angle_tol = 30. / 180. * PI);
@@ -222,6 +235,14 @@ public:
         float side_scrape_z_low                 = 0.f; // lowest scrape Z in the planned layer frame
         float side_scrape_depth                 = 0.f; // requested descent below the tower top
         float side_scrape_min_height_above_base = 0.f; // keep this far above the tower's first layer
+        // Edge (nozzle-change run-in): after a physical nozzle change the head comes down outside the wall at
+        // run_in_start, restores the retracted filament there and runs into the purge start run_in_end extruding
+        // run_in_e mm of filament (GCode::append_tcr writes it; with the side scrape the tower text ends the scrape
+        // at run_in_start and [wipe_tower_deretract_gcode] carries the run-in). Rotated tower frame, like start_pos.
+        bool  entry_run_in = false;
+        Vec2f run_in_start = Vec2f::Zero();
+        Vec2f run_in_end   = Vec2f::Zero();
+        float run_in_e     = 0.f;
 
 		// Sum the total length of the extrusion.
 		float total_extrusion_length_in_plane() {
@@ -243,6 +264,10 @@ public:
         // through the gap to here before it goes on to start_pos.
         bool  has_gap_entry = false;
         Vec2f gap_entry     = Vec2f::Zero();
+
+        // Edge (U1 tower pre-cool, D5): the outgoing tool has no ram but travels on the tower while it pre-cools
+        // (filament_ramming_travel_time), so the head goes to the tower before the change, as for a ram (WipeTower2).
+        bool  precool_visit = false;
 	};
 
     struct box_coordinates
@@ -296,6 +321,9 @@ public:
 	// wipe_area	-- space available for one toolchange in mm
 	// BBS: add partplate logic
 	WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origin, const float wipe_volume, size_t initial_tool, const float wipe_tower_height);
+	// The tower at wipe_tower_pos (its left front corner, in mm) instead of the plate's wipe_tower_x / wipe_tower_y. The
+	// constructor above passes the plate's position here.
+	WipeTower(const PrintConfig& config, const Vec2d &wipe_tower_pos, Vec3d plate_origin, const float wipe_volume, size_t initial_tool, const float wipe_tower_height);
 
 
 	// Set the extruder properties.
@@ -352,6 +380,23 @@ public:
 	{
 	    plan_toolchange(z_par, layer_height_par, old_tool, new_tool, wipe_volume, prime_volume, NozzleChangePlan());
 	}
+    // Edge (tests/design_tower_only_flush.md): flush into the tower instead of the purge chute. The tower purges
+    // prime_volume + flush_volume for this change (design D2), and the change keeps at the chute only what the tower does
+    // not lay (tool_change_new() measures it). A change that adds no plan (a tower too narrow to plan) keeps nothing either:
+    // set_flush_into_tower()'s fallback then gives the chute the whole flush.
+    void plan_toolchange_flush(float z_par, float layer_height_par, unsigned int old_tool, unsigned int new_tool, float prime_volume,
+                               float flush_volume, const NozzleChangePlan &nozzle_change);
+    // Turns the mode on; flush_fallback[old][new] (the flush matrix times the multiplier) is the chute flush of a change the
+    // tower never planned.
+    void set_flush_into_tower(std::vector<std::vector<float>> flush_fallback)
+    {
+        m_flush_into_tower = true;
+        m_flush_fallback   = std::move(flush_fallback);
+    }
+    bool flush_into_tower() const { return m_flush_into_tower; }
+    // What a change whose flush moved to the tower still purges at the chute: the part of prime + flush the tower did not
+    // lay, never more than the flush, and 0 below a cubic millimetre (float noise; GCode raises any purge to 100 mm3).
+    static float chute_flush_remainder(float prime_volume, float flush_volume, float laid_volume);
     // Bambu Studio 2.9.1 (set_toolchange): path length of the ramming lines old_tool lays before a nozzle change
     // (filament_change_length(_nc) over a ramming line's extrusion per mm), and the depth whole lines of it take
     // in a tower of this width. Public for the tests.
@@ -377,7 +422,7 @@ public:
 	WipeTower::ToolChangeResult only_generate_out_wall();
 
     float get_depth() const { return m_wipe_tower_depth; }
-    // The brim, or the room tower interface run-ins need when that is wider: what the plate has to
+    // The brim, or the room tower interface and nozzle-change run-ins need when that is wider: what the plate has to
     // keep clear around the tower (see TowerInterface::run_in_reserve()).
     float get_brim_width() const { return std::max(m_wipe_tower_brim_width_real, m_run_in_reserve); }
     float get_height() const { return m_wipe_tower_height; }
@@ -643,6 +688,13 @@ private:
     // Bambu Studio 2.9.1 prime_tower_line_width; 0 = the nozzle diameter x Width_To_Nozzle_Ratio.
     float        m_tower_line_width          = 0.f;
     unsigned int m_tower_travel_acceleration = 0;
+    // Edge: flush into the tower (set_flush_into_tower()).
+    bool                            m_flush_into_tower = false;
+    std::vector<std::vector<float>> m_flush_fallback;
+    float                           flush_fallback(size_t old_tool, size_t new_tool) const
+    {
+        return old_tool < m_flush_fallback.size() && new_tool < m_flush_fallback[old_tool].size() ? m_flush_fallback[old_tool][new_tool] : 0.f;
+    }
     unsigned int writer_tower_acceleration() const { return is_first_layer() ? 0 : m_tower_acceleration; }
 public:
     // Travel acceleration between the tower's extrusions when prime_tower_acceleration is set.
@@ -849,8 +901,13 @@ private:
     float   side_scrape_z_floor(float *above_base = nullptr) const;
     // Records a wall or brim loop the current layer printed (tower-local polygon) for the scrape geometry.
     void    record_scrape_wall(const Polygon &wall);
-    // The brim chamfer loops the tower prints on plan layer `layer` (finish_layer_new()'s rule).
-    int     brim_chamfer_loops_num(size_t layer) const;
+    // The brim chamfer loops the tower prints on plan layer `layer` (finish_layer_new()'s rule), spaced at line_width
+    // (Bambu Studio 2.9.1 brim_chamfer_loops_num(..., line_width)): the width the loops are laid at. 0: the width the
+    // layer's wall was laid at when it is known (brim_line_width_at()), else the structure width m_perimeter_width.
+    int     brim_chamfer_loops_num(size_t layer, float line_width = 0.f) const;
+    // Mixed nozzle diameters: the line width finish_layer_new() laid a plan layer's wall and brim loops at (the nozzle
+    // that printed it), or m_perimeter_width for a layer not laid yet and on every single-diameter tower.
+    float   brim_line_width_at(size_t layer) const;
     // PR-C: the outer wall's slab on a plan layer (the layer's own height without merged slabs).
     float   wall_slab_height_at(size_t layer) const;
     // First layer with the scrape on (Bambu Studio finish_layer_new()): loops fill what the outer wall encloses beside
@@ -876,10 +933,17 @@ private:
             bool  is_interface = false;
             bool  run_in    = false;
             Vec2f start_point = Vec2f::Zero();
+            // Edge (R2-1): the purge's start corner, wall-gap notch and row direction (0-3, the old layer % 4 table),
+            // set by plan_entry_phases() when merged slabs are active; -1: layer % 4, as before.
+            int   entry_phase = -1;
             // Bambu Studio 2.9.1: the ramming before a nozzle change, part of required_depth.
             NozzleChangePlan nozzle_change;
             float nozzle_change_length = 0.f; // mm of ramming path
             float nozzle_change_depth  = 0.f;
+            // Edge (plan_toolchange_flush()): the flush moved onto the tower (0: none) and the prime volume in front of it.
+            // wipe_volume starts as their sum; the first-layer re-plan may change wipe_volume, never these.
+            float tower_flush_volume = 0.f;
+            float tower_prime_volume = 0.f;
             ToolChange(size_t old, size_t newtool, float depth=0.f, float ramming_depth=0.f, float fwl=0.f, float wv=0.f, float wl = 0, float pv = 0)
 				: old_tool{ old }, new_tool{ newtool }, required_depth{ depth }, ramming_depth{ ramming_depth }, first_wipe_line{ fwl }, wipe_volume{ wv }, wipe_length{ wl }, purge_volume{ pv } {}
 		};
@@ -923,6 +987,8 @@ private:
     std::vector<int>                            m_wall_filament;
     std::vector<float>                          m_wall_slab_height;
     std::vector<char>                           m_wall_reserved;
+    // Mixed nozzle diameters: the line width each plan layer's wall and brim loops were laid at (0: not laid yet).
+    std::vector<float>                          m_brim_line_width;
 
     struct MergeLadderGroup
     {
@@ -978,6 +1044,23 @@ private:
     void  plan_merged_block_fill();
     void  plan_merged_outer_wall();
     void  audit_merged_slabs() const;
+    // Edge (R2-1): on merged slabs a coarse nozzle returns every N base layers, so layer % 4 can pin its purge start
+    // and wall notch to one corner (N = 4: every return). Turn them per slab visit of each block instead.
+    void  plan_entry_phases();
+    // The corner table index of the tool change being generated: its planned phase, else layer % 4.
+    int   entry_phase() const { return m_cur_entry_phase >= 0 ? m_cur_entry_phase : int(m_cur_layer_id % 4); }
+    int   m_cur_entry_phase = -1;
+    // Edge (nozzle-change run-in): a change of physical nozzle (another extruder, or another rack nozzle).
+    bool  physical_nozzle_change(const WipeTowerInfo::ToolChange *planned, size_t old_tool, size_t new_tool) const;
+    // The run-in start for a purge starting at `start` (writer frame), outwards across the side wall the start sits
+    // on; false when there is no room (reserve, bed, ribs) for at least WT_RUN_IN_MIN.
+    bool  entry_run_in_start(const Vec2f &start, float length, Vec2f &out) const;
+    bool  m_entry_run_in         = false;
+    // wipe_tower_stagger_toolchange_start: plan_entry_phases() also without merged slabs.
+    bool  m_stagger_entry        = false;
+    float m_entry_run_in_reserve = 0.f; // room the tower always keeps beyond its wall, without the brim (short run-in fallback)
+    // R2-1b: with a planned phase each left/right wall takes its scrape points in turn (index: positive side).
+    unsigned int m_side_scrape_wall_seq[2] = { 0, 0 };
     void  merged_finish_block(const WipeTowerInfo &layer, WipeTowerBlock &block, int wall_idx, std::vector<ToolChangeResult> &layer_result,
                               ToolChangeResult &finish_layer_tcr);
     bool  plan_band_merge_ladder(const std::vector<int> &printed, int first_step, int last_step, double bottom_z,
@@ -997,10 +1080,25 @@ public:
     bool  test_wall_reserved(size_t layer) const { return layer < m_wall_reserved.size() && m_wall_reserved[layer] != 0; }
     size_t test_plan_size() const { return m_plan.size(); }
     float test_plan_z(size_t layer) const { return layer < m_plan.size() ? m_plan[layer].z : 0.f; }
+    // R2-1, for the tests: the planned changes of a layer as (new tool, entry phase, wall-gap point, tower-local).
+    struct TestPlannedEntry { int new_tool; int entry_phase; Vec2f start_point; };
+    std::vector<TestPlannedEntry> test_planned_entries(size_t layer) const
+    {
+        std::vector<TestPlannedEntry> out;
+        if (layer < m_plan.size())
+            for (const WipeTowerInfo::ToolChange &tc : m_plan[layer].tool_changes)
+                out.push_back({ int(tc.new_tool), tc.entry_phase, tc.start_point });
+        return out;
+    }
+    // The writer frame of a layer: its y shift and the rib offset (a start point is the plan point plus both).
+    float test_layer_y_shift(size_t layer) const { const std::vector<float> s = layer_y_shifts(); return layer < s.size() ? s[layer] : 0.f; }
+    Vec2f test_rib_offset() const { return m_rib_offset; }
 private:
 
     // Tower interface: marks the interface tool changes and sizes the run-in reserve.
     void    mark_interfaces();
+    // Nozzle-change run-in: grows m_run_in_reserve by the longest run-in a physical nozzle change can print.
+    void    reserve_entry_run_in();
     // The current layer's outer wall (rectangle or rib) around wt_box, cut open at its wall gaps (the tool
     // changes' start points and interface run-ins) when it has any. Returns the wall polygon (the brim
     // grows from it); extrude false only builds it.
@@ -1094,6 +1192,7 @@ private:
     std::string        format_line_M104(int target_temp, size_t tool, const NozzleChangePlan &plan, bool is_heating, const std::string &comment) const;
 
     bool               m_handle_hotend_as_extruder = false;
+    // hotend_cooling_rate per logical extruder, its current variant's value (constructor).
     std::vector<float> m_hotend_cooling_rate;
 
     // Bambu Studio 2.9.1 (H3C): machine XY speed limit, mm/min (the H3C tower is capped by it, not by m_max_speed).

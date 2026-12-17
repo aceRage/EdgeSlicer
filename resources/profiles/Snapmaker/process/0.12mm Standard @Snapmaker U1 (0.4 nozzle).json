@@ -19,10 +19,11 @@
     "smooth_coefficient": "150",
     "overhang_totally_speed": "50",
     "compatible_printers": [
-        "Snapmaker U1 (0.4 nozzle)"
+        "Snapmaker U1 (0.4 nozzle)",
+        "Snapmaker U1 (0.4 nozzle) multiACE"
     ],
     "prime_tower_width": "30",
-    "prime_volume": "27",
+    "prime_volume": "18",
     "slowdown_for_curled_perimeters": "0",
     "wipe_tower_filament": "0",
     "prime_tower_brim_width": "5",

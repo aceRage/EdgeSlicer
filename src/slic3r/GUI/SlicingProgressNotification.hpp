@@ -48,6 +48,8 @@ public:
     // Switch between technology to provide correct text.
     void				set_fff(bool b) { m_is_fff = b; }
     void                set_export_possible(bool b) { m_export_possible = b; }
+    // EdgeSlicer streamer mode: draw the progress bar without the daily tips panel under it.
+    void                set_hide_dailytips(bool hide) { m_hide_dailytips = hide; }
     void                on_change_color_mode(bool is_dark) override;
 protected:
     void        init() override;
@@ -75,6 +77,7 @@ protected:
     // if true, it is possible show export hyperlink in state SP_PROGRESS
     bool                    m_export_possible{ false };
     DailyTipsPanel*         m_dailytips_panel{ nullptr };
+    bool                    m_hide_dailytips{ false };
 
     /* currently not used */
     bool				    m_has_print_info{ false };

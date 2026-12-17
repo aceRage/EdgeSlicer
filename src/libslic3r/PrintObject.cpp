@@ -1,4 +1,5 @@
 #include "AdaptiveLayerMerge.hpp"
+#include "AutoDrop.hpp"
 #include "Exception.hpp"
 #include "Print.hpp"
 #include "DeterminismDump.hpp"
@@ -9,6 +10,7 @@
 #include "Geometry.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
+#include "LocalesUtils.hpp"
 #include "MixedFilament.hpp"
 #include "MixedSublayer.hpp"
 #include "MutablePolygon.hpp"
@@ -16,6 +18,7 @@
 #include "PrintConfig.hpp"
 #include "NozzleProcess.hpp"
 #include "Support/SupportMaterial.hpp"
+#include "Support/SupportOverlapCheck.hpp"
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
 #include "Surface.hpp"
@@ -27,6 +30,10 @@
 #include "CurvedTops.hpp"
 #include "SLA/IndexedMesh.hpp"
 #include "Support/Stabilizers.hpp"
+#include "Support/Fins.hpp"
+#include "Support/FinWalls.hpp"
+#include "Support/SupportAnchors.hpp"
+#include "Support/BrimFins.hpp"
 #include "ExtruderAreas.hpp"
 #include "Fill/FillAdaptive.hpp"
 #include "Fill/Fill.hpp"
@@ -34,6 +41,7 @@
 #include "Format/STL.hpp"
 #include "Fill/AdaptiveInfillField.hpp"
 #include "format.hpp"
+#include "LocalesUtils.hpp"
 
 #include <algorithm>
 #include <float.h>
@@ -143,8 +151,17 @@ PrintBase::ApplyStatus PrintObject::set_instances(PrintInstances &&instances)
     	[](const PrintInstance& lhs, const PrintInstance& rhs) { return lhs.model_instance == rhs.model_instance && lhs.shift == rhs.shift; });
     if (! equal) {
         status = PrintBase::APPLY_STATUS_CHANGED;
-        if (m_print->invalidate_steps({ psSkirtBrim, psGCodeExport }) ||
+        // Orca #17680: tree supports stay inside the bed shape, which they place at the first instance,
+        // so after that one moved they kept the old position until a setting changed.
+        const bool first_moved = instances.empty() || m_instances.empty() || instances.front().shift != m_instances.front().shift;
+        const bool support_follows_instances = this->has_support_material() && is_tree(m_config.support_type.value) && first_moved;
+        if ((support_follows_instances && this->invalidate_step(posSupportMaterial)) ||
+            m_print->invalidate_steps({ psSkirtBrim, psGCodeExport }) ||
             (! equal_length && m_print->invalidate_step(psWipeTower)))
+            status = PrintBase::APPLY_STATUS_INVALIDATED;
+        // Shared tool pass S3: the plate ordering's groups were planned with the objects where they stood (the clearance
+        // between them and to the tower), so they are planned again.
+        if (m_print->tool_ordering().shared_pass().watches_positions && m_print->invalidate_step(psWipeTower))
             status = PrintBase::APPLY_STATUS_INVALIDATED;
         m_instances = std::move(instances);
 	    for (PrintInstance &i : m_instances)
@@ -351,6 +368,22 @@ void PrintObject::set_curved_tops_guard_inputs_used(std::string inputs)
     m_curved_tops_guard_inputs = std::move(inputs);
 }
 
+// Orca #17382: see Layer::anchor_bridges_in_neighbours(). Applied to the untyped slices restored from the raw slices,
+// so that the anchors follow the current wall widths. A layer only reads the lslices of the layers next to it, which
+// this does not change.
+template<typename ThrowOnCancel>
+static void anchor_bridges_in_neighbours(const LayerPtrs &layers, ThrowOnCancel throw_on_cancel)
+{
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
+        [&layers, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
+            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+                throw_on_cancel();
+                layers[layer_idx]->anchor_bridges_in_neighbours();
+            }
+        });
+    throw_on_cancel();
+}
+
 void PrintObject::make_perimeters()
 {
     // prerequisites
@@ -365,14 +398,14 @@ void PrintObject::make_perimeters()
     m_print->set_status(15, L("Generating walls"));
     BOOST_LOG_TRIVIAL(info) << "Generating walls..." << log_memory_info();
 
-    // Revert the typed slices into untyped slices.
-    if (m_typed_slices) {
-        for (Layer *layer : m_layers) {
-            layer->restore_untyped_slices();
-            m_print->throw_if_canceled();
-        }
-        m_typed_slices = false;
+    // Revert the typed slices into untyped slices, together with the anchors handed to bridges by a previous run
+    // (Orca #17382).
+    for (Layer *layer : m_layers) {
+        layer->restore_untyped_slices();
+        m_print->throw_if_canceled();
     }
+    m_typed_slices = false;
+    anchor_bridges_in_neighbours(m_layers, [this]() { m_print->throw_if_canceled(); });
 
     // compare each layer to the one below, and mark those slices needing
     // one additional inner perimeter, like the top of domed objects-
@@ -450,6 +483,25 @@ void PrintObject::make_perimeters()
     // print through a single nozzle diameter returns at the gate and leaves every region without patches.
     this->compute_adaptive_merge_groups();
     m_print->throw_if_canceled();
+    // Mixed first slab, review S5: the planner's own word on a bed region left at a first layer too thin for its nozzle.
+    // Print::validate() estimates the same before slicing; only what it did not warn about is added here.
+    if (m_print->mixed_bed_first_layer().thin_nozzle <= 0.)
+        for (const auto &[filament, nozzle] : m_bed_slab_thin_first_layers)
+            // TRN %1% object name, %2% filament number, %3% first layer height, %4% nozzle size (mm).
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("Object %1%: filament %2% prints the %3% mm first layer with a %4% mm nozzle, which is too thin "
+                                    "for that nozzle to stick well. No first slab fits there: the part is one layer high on the bed, "
+                                    "or thinner than that nozzle prints."),
+                               this->model_object()->name, filament, float_to_string_decimal_point(m_layers.front()->height),
+                               float_to_string_decimal_point(nozzle)));
+    // Review S6 (lead decision): a part that starts inside another nozzle's bed slab, above the bed, loses its lowest layers
+    // to the slab.
+    for (const unsigned int filament : m_bed_slab_covered_filaments)
+        // TRN %1% object name, %2% filament number.
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+            Slic3r::format(_u8L("Object %1%: filament %2% starts just above the bed, inside the first slab of a larger nozzle. Its "
+                                "lowest layers there are printed by that slab. Start the part on the bed or above the slab."),
+                           this->model_object()->name, filament));
     // Mixed color sublayer P3 (D9): Ratio rows split the band heights the merge just chose.
     const MixedRatioMergeStats merge_stats = this->adapt_local_z_ratio_plan_to_merge_bands();
     if (merge_stats.whole_bands > 0)
@@ -522,6 +574,8 @@ void PrintObject::prepare_infill()
             layer->restore_untyped_slices_no_extra_perimeters();
             m_print->throw_if_canceled();
         }
+        // Orca #17382: the walls and the fill regions were generated with the anchors.
+        anchor_bridges_in_neighbours(m_layers, [this]() { m_print->throw_if_canceled(); });
     }
 
     // This will assign a type (top/bottom/internal) to $layerm->slices.
@@ -725,6 +779,15 @@ void PrintObject::prepare_infill()
     } // for each layer
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
 
+    // Mixed first slab: a bed slab is the object's first layer printed thicker, so it fills like layer 0 - all of it the
+    // bottom surface (pattern, flow and speed), not the internal solid or sparse infill its top layer would type it as.
+    for (Layer *layer : m_layers)
+        for (LayerRegion *layerm : layer->m_regions)
+            if (layerm->bed_slab())
+                for (Surface &surface : layerm->fill_surfaces.surfaces)
+                    if (surface.surface_type != stInternalVoid)
+                        surface.surface_type = stBottom;
+
     det_dump_surfaces(*this, "3_prepare_infill_surfaces");
     this->set_done(posPrepareInfill);
 }
@@ -757,6 +820,19 @@ void PrintObject::infill()
     }
 }
 
+std::optional<double> PrintObject::floating_gap() const
+{
+    if (m_layers.empty() || m_model_object == nullptr || m_model_object->instances.empty() || !m_layers.front()->lslices.empty())
+        return std::nullopt;
+    // A sliver of an object resting on the bed can leave the first layer empty too; that is not floating.
+    if (m_model_object->min_z() < AUTO_DROP_FLOATING_Z)
+        return std::nullopt;
+    for (const Layer *layer : m_layers)
+        if (!layer->lslices.empty())
+            return layer->bottom_z();
+    return std::nullopt;
+}
+
 // An object whose bed contact is narrower than the first-layer wall gets no first-layer extrusion
 // at all: it starts in mid-air, and because getObjectExtruderMap (Print.cpp) finds no first-layer
 // extruder for it, it gets no brim of any kind either (brim types and painted ears alike). Nothing
@@ -767,6 +843,15 @@ void PrintObject::warn_if_first_layer_prints_nothing(const PrintObject &layers_s
         return;
     const Layer *first = layers_src.layers().front();
     if (first->lslices.empty() || first->has_extrusions())
+        return;
+    // Mixed first slab: the first layer is empty on purpose, its bed contact prints on the slab's top layer, which reaches
+    // down to the bed (the same test as GCode's empty first layer check). Owner hand test 2026-12-03: the warning named a
+    // 14 mm contact "too narrow" for a 0.82 mm wall.
+    if (layers_src.bed_slab_allowed() &&
+        std::any_of(first->regions().begin(), first->regions().end(), [](const LayerRegion *layerm) {
+            return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                               [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0 && ! patch.area().empty(); });
+        }))
         return;
 
     // Contact width: the narrowest inward offset that erases the whole first-layer footprint.
@@ -1030,8 +1115,29 @@ void PrintObject::generate_support_material()
 {
     if (this->set_started(posSupportMaterial)) {
         this->clear_support_layers();
+        m_brim_fin_foot.clear();
+        // Overhang fin walls (Support/FinWalls.hpp) are planned before the support generators, which read what
+        // they hold as blockers (append_fin_wall_blockers). The plan is held only while this step runs, even when
+        // it is canceled, so nothing outside it ever reads a stale one. Walls off: nothing is planned.
+        // The support fins' plan is held the same way: planned once on first use (the walls' obstacles, the
+        // displacement or the live fins) and shared by all three.
+        struct FinWallPlanScope {
+            std::shared_ptr<const fins::WallPlan>      &plan;
+            std::shared_ptr<const fins::FinStepPlan>   &fins;
+            bool                                       &open;
+            ~FinWallPlanScope() { plan.reset(); fins.reset(); open = false; }
+        } fin_wall_plan_scope{ m_fin_wall_plan, m_fin_step_plan, m_fin_step_open };
+        m_fin_wall_plan.reset();
+        m_fin_step_plan.reset();
+        m_fin_step_open = true;
+        if (this->fin_walls_active()) {
+            m_print->set_status(50, L("Planning fin walls"));
+            m_fin_wall_plan = fins::plan_fin_walls(*this, [this]() { this->throw_if_canceled(); });
+        }
 
-        if(!has_support() && !m_print->get_no_check_flag()) {
+        // Fin walls that hold every overhang answer the "needs support" check themselves.
+        const bool walls_hold_all = m_fin_wall_plan != nullptr && ! m_fin_wall_plan->walls.empty() && m_fin_wall_plan->report.bare_area < 1.;
+        if(!has_support() && !m_print->get_no_check_flag() && !walls_hold_all) {
             // BBS: pop a warning if objects have significant amount of overhangs but support material is not enabled
             // Note: we also need to pop warning if support is disabled and only raft is enabled
             m_print->set_status(50, L("Checking support necessity"));
@@ -1063,16 +1169,51 @@ void PrintObject::generate_support_material()
 #endif
         }
 
+        // Modifier support groups (PR 3): the generators say which labelled modifiers kept interface.
+        m_support_group_modifiers_with_interface.clear();
+        m_support_group_modifiers_checked = false;
         if ((this->has_support() && m_layers.size() > 1) || (this->has_raft() && !m_layers.empty())) {
             m_print->set_status(50, L("Generating support"));
 
             this->_generate_support_material();
             m_print->throw_if_canceled();
+
+            // EdgeSlicer (#1431): support the generators printed inside the part itself. Checked on what the
+            // generators made, before fins, fin walls, stabilizers and anchors, which may meet the part on purpose.
+            // A warning only; the support is left as it is.
+            if (! m_shared_object) {
+                const auto t0 = std::chrono::steady_clock::now();
+                const support_overlap::Report overlap = support_overlap::check(*this);
+                BOOST_LOG_TRIVIAL(info) << "Support overlap check: " << overlap.layers << " layer(s), took "
+                    << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() << " ms";
+                if (! overlap.empty())
+                    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                        support_overlap::warning_text(overlap, this->model_object()->name),
+                        PrintStateBase::SlicingSupportOverlapsModel);
+            }
         }
         // Orca: the tree support collision/avoidance caches and support nodes are only used while this step runs
         // (detect_overhangs() rebuilds them from scratch), so don't keep them resident until the next slice.
         // Side stabilizers below do not read this cache.
         this->clear_tree_support_preview_cache();
+
+        // Support fins win the space (owner, 2026-11-27): the normal and tree support made above is cut back
+        // from the fins' footprint by the fin gap, before the stabilizers, which keep out of the support.
+        // Fins off: nothing is touched.
+        // The overhang fin walls win their space the same way (walls off: the fins-only path, unchanged).
+        if ((this->has_fins() || this->fin_walls_active()) && !m_shared_object) {
+            FinDisplaceReport dr;
+            displace_supports_for_fins(*this, [this]() { this->throw_if_canceled(); }, &dr);
+            // Tree branches the fin walls cut, leaving pieces with nothing under them (D13: the organic tree routes
+            // around the walls; the other tree styles are cut and counted).
+            if (dr.floating > 0)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its fin walls cut through tree support branches, leaving %2% branch section(s) with "
+                                        "nothing under them (the lowest at a height of %3% mm). Use organic tree supports, which route "
+                                        "around the walls, or normal supports."),
+                                   this->model_object()->name, dr.floating, std::round(dr.floating_z * 10.) / 10.),
+                    PrintStateBase::SlicingFinWallsTreeCut);
+        }
 
         // Side stabilizers (Support/Stabilizers.hpp) ride on whatever support layers exist - the
         // generator's above, or none: they do not depend on Enable supports. With supports off the
@@ -1081,8 +1222,38 @@ void PrintObject::generate_support_material()
         if (this->has_stabilizers() && !m_shared_object) {
             m_print->set_status(50, L("Generating side stabilizers"));
             const stabilizers::PlanReport stab = generate_stabilizer_supports(*this, [this]() { this->throw_if_canceled(); });
+            const bool ribs = m_config.stabilizer_column_shape.value == scsRib;
+            const std::string &stab_name = this->model_object()->name;
+            if (stab.ribs_refused_raft)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: rib stabilizers can't stand on a raft, so none were generated. "
+                                        "Set the raft layers to 0, or choose another column shape."), stab_name),
+                    PrintStateBase::SlicingRibsRefused);
+            if (ribs && (stab.ribs > stab.ribs_standing || stab.ribs_lost > 0 || stab.rib_tines_skipped > 0))
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% of its %3% stabilizer rib(s) do not stand on the build plate (no room beside the part, "
+                                        "or other support prints there), and %4% rib tine(s) were left out (the part too far from the rib "
+                                        "for a tine to bridge, or other support printing there)."),
+                                   stab_name, (stab.ribs > stab.ribs_standing ? stab.ribs - stab.ribs_standing : 0) + stab.ribs_lost,
+                                   stab.ribs, stab.rib_tines_skipped),
+                    PrintStateBase::SlicingRibsLost);
+            if (ribs && ! stab.unreachable.empty()) {
+                const Vec3d &p = stab.unreachable.front();
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% painted stabilizer point(s) cannot be reached by a rib standing on the build plate "
+                                        "(the first at a height of %3% mm). Move the paint lower, onto a side of the part with room "
+                                        "beside it, or choose another column shape."),
+                                   stab_name, stab.unreachable.size(), std::round(p.z() * 10.) / 10.),
+                    PrintStateBase::SlicingRibsPaintUnreachable);
+            }
+            if (ribs && m_print->config().print_sequence == PrintSequence::ByObject && stab.rib_beyond_footprint > EPSILON)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its stabilizer ribs reach up to %2% mm beyond the object. Arrange and the print-by-object "
+                                        "clearance do not see them, so leave that much more room around it."),
+                                   stab_name, std::round(stab.rib_beyond_footprint * 10.) / 10.),
+                    PrintStateBase::SlicingRibsByObjectFootprint);
             // Painted stabilizer points are an explicit ask: say so when one cannot be honoured.
-            if (! stab.unreachable.empty()) {
+            if (! ribs && ! stab.unreachable.empty()) {
                 const Vec3d &p = stab.unreachable.front();
                 this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
                     Slic3r::format(_u8L("Object %1%: %2% painted stabilizer point(s) cannot be reached by a printable strut (the first at a height of %3% mm). "
@@ -1090,12 +1261,150 @@ void PrintObject::generate_support_material()
                                    this->model_object()->name, stab.unreachable.size(), std::round(p.z() * 10.) / 10.),
                     PrintStateBase::SlicingStabilizerPaintUnreachable);
             }
-            if (stab.manual_without_paint)
+            // Manual stabilizers with nothing painted (stab.manual_without_paint) is a normal state, not worth a
+            // warning (owner 2026-11-30: noise); SlicingStabilizerManualUnpainted stays reserved, never raised.
+        }
+        // Support fins (Support/Fins.hpp): after the supports (already cut back from them) and the
+        // stabilizers, which they keep out of.
+        if (this->has_fins() && !m_shared_object) {
+            m_print->set_status(50, L("Generating support fins"));
+            const fins::FinReport fr = generate_fin_supports(*this, [this]() { this->throw_if_canceled(); });
+            const std::string &name = this->model_object()->name;
+            if (fr.refused_raft)
                 this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    Slic3r::format(_u8L("Object %1%: side stabilizers are set to Manual but no stabilizer points are painted, so none were generated. "
-                                        "Paint them with the support painting tool, or set the stabilizers to Auto."),
-                                   this->model_object()->name),
-                    PrintStateBase::SlicingStabilizerManualUnpainted);
+                    Slic3r::format(_u8L("Object %1%: support fins can't stand on a raft, so none were generated. "
+                                        "Set the raft layers to 0, or turn the fins off."), name),
+                    PrintStateBase::SlicingFinsRefused);
+            if (! fr.unreachable.empty()) {
+                const Vec3d &p = fr.unreachable.front();
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% painted fin spot(s) cannot get a fin standing on the build plate beside them "
+                                        "(the first at a height of %3% mm). Paint them on a side of the part, lower down, or with more "
+                                        "room around them."),
+                                   name, fr.unreachable.size(), std::round(p.z() * 10.) / 10.),
+                    PrintStateBase::SlicingFinsPaintUnreachable);
+            }
+            if (fr.painted_without_paint)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: support fins are set to Painted but no fin spots are painted, so none were generated. "
+                                        "Paint them with the support painting tool, or set the fins to Auto."), name),
+                    PrintStateBase::SlicingFinsPaintedUnpainted);
+            if (fr.fins_lost > 0 || fr.tines_lost > 0)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its side stabilizers print where its support fins would stand, so %2% fin(s) and %3% tine(s) "
+                                        "were left out (fins never print over a stabilizer, and tines stay on the part's own layers). "
+                                        "Move the stabilizers away from the fins, or turn one of them off."),
+                                   name, fr.fins_lost, fr.tines_lost),
+                    PrintStateBase::SlicingFinsTinesSkipped);
+            if (m_print->config().print_sequence == PrintSequence::ByObject && fr.beyond_footprint > EPSILON)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its support fins reach up to %2% mm beyond the object. Arrange and the print-by-object "
+                                        "clearance do not see them, so leave that much more room around it."),
+                                   name, std::round(fr.beyond_footprint * 10.) / 10.),
+                    PrintStateBase::SlicingFinsByObjectFootprint);
+        }
+        // Overhang fin walls (Support/FinWalls.hpp): after the edge fins and the stabilizers, which they keep out of.
+        if (this->has_fin_walls() && !m_shared_object) {
+            m_print->set_status(50, L("Generating fin walls"));
+            const fins::WallReport wr = generate_fin_wall_supports(*this, [this]() { this->throw_if_canceled(); });
+            const std::string &name = this->model_object()->name;
+            if (wr.refused_raft)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: fin walls can't stand on a raft, so none were generated. "
+                                        "Set the raft layers to 0, or turn the fin walls off."), name),
+                    PrintStateBase::SlicingFinsRefused);
+            // With supports off, what no wall holds prints over air. Full stands walls on the part too, so what it leaves
+            // is out of reach (or a small hole).
+            if (! wr.refused_raft && ! this->has_support() && wr.bare_area >= 1. && m_config.support_fin_walls.value == sfwFull)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: fin walls (Full) could not reach %2% mm2 of its overhangs (the lowest at a height of "
+                                        "%3% mm; holes and slots under 6 mm get none), and supports are off, so those print over air. "
+                                        "Turn supports on to support the rest."),
+                                   name, std::round(wr.bare_area), std::round(wr.bare_z * 10.) / 10.),
+                    PrintStateBase::SlicingFinWallsBare);
+            else if (! wr.refused_raft && ! this->has_support() && wr.bare_area >= 1.)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: fin walls standing on the build plate do not reach %2% mm2 of its overhangs (the lowest "
+                                        "at a height of %3% mm), and supports are off, so those print over air. Turn supports on to "
+                                        "support the rest."),
+                                   name, std::round(wr.bare_area), std::round(wr.bare_z * 10.) / 10.),
+                    PrintStateBase::SlicingFinWallsBare);
+            if (wr.walls_lost > 0 || wr.tines_lost > 0)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its side stabilizers or support fins print where its fin walls would stand, so %2% wall(s) "
+                                        "and %3% tine(s) were left out, and the overhang above them gets no support. Move the stabilizers or "
+                                        "fins away from the walls, or turn one of them off."),
+                                   name, wr.walls_lost, wr.tines_lost),
+                    PrintStateBase::SlicingFinWallsLost);
+            if (! wr.painted_unreachable.empty()) {
+                const Vec3d &p = wr.painted_unreachable.front();
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% fin spot(s) painted under an overhang cannot get a fin wall standing on the build "
+                                        "plate under them (the first at a height of %3% mm). Paint them where the bed is below, or turn "
+                                        "supports on."),
+                                   name, wr.painted_unreachable.size(), std::round(p.z() * 10.) / 10.),
+                    PrintStateBase::SlicingFinWallsPaintUnreachable);
+            }
+            if (m_print->config().print_sequence == PrintSequence::ByObject && wr.beyond_footprint > EPSILON)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its fin walls reach up to %2% mm beyond the object. Arrange and the print-by-object "
+                                        "clearance do not see them, so leave that much more room around it."),
+                                   name, std::round(wr.beyond_footprint * 10.) / 10.),
+                    PrintStateBase::SlicingFinsByObjectFootprint);
+        }
+        // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): wedges at the first layer's corners.
+        // After the supports and the other add-ons, which they keep out of (D12); before the anchors, which keep out of
+        // them. Off: the mode is the only brim fin key read.
+        if (this->has_brim_fins() && !m_shared_object) {
+            m_print->set_status(50, L("Generating brim fins"));
+            brimfins::BrimFinReport br = generate_brim_fins(*this, [this]() { this->throw_if_canceled(); });
+            m_brim_fin_foot = std::move(br.foot);
+            const std::string &name = this->model_object()->name;
+            if (br.refused_raft)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: brim fins can't stand on a raft, so none were generated. "
+                                        "Set the raft layers to 0, or turn the brim fins off."), name),
+                    PrintStateBase::SlicingBrimFinsRefused);
+            if (br.fins_dropped > 0)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% of its %3% brim fin(s) were left out, because other support, a support "
+                                        "blocker or the part itself takes more than half of their foot."),
+                                   name, br.fins_dropped, br.sites),
+                    PrintStateBase::SlicingBrimFinsDropped);
+            if (br.webs_skipped > 0)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% brim fin web section(s) were left out, where the part draws away from "
+                                        "its fin by more than a web bridges or other support is in the way, so those fins hold less."),
+                                   name, br.webs_skipped),
+                    PrintStateBase::SlicingBrimFinsWebsSkipped);
+            // D6: v1 prints the fins in the support filament. A support filament of another type will not weld to the part.
+            const int sup = m_config.support_filament.value;
+            if (br.fins_standing > 0 && sup > 0 && this->num_printing_regions() > 0) {
+                const ConfigOptionStrings &types = m_print->config().filament_type;
+                const int                  wall  = this->printing_region(0).config().wall_filament.value;
+                if (! types.values.empty() && wall > 0 && types.get_at(size_t(sup - 1)) != types.get_at(size_t(wall - 1)))
+                    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                        Slic3r::format(_u8L("Object %1%: its brim fins print in the support filament (%2%), which is not the part's "
+                                            "material (%3%), so their webs may not weld to the part and hold. Set the support "
+                                            "filament to Default or to the part's filament."),
+                                       name, types.get_at(size_t(sup - 1)), types.get_at(size_t(wall - 1))),
+                        PrintStateBase::SlicingBrimFinsFilament);
+            }
+            if (m_print->config().print_sequence == PrintSequence::ByObject && br.beyond_footprint > EPSILON)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its brim fins reach up to %2% mm beyond the object. Arrange and the print-by-object "
+                                        "clearance do not see them, so leave that much more room around it."),
+                                   name, std::round(br.beyond_footprint * 10.) / 10.),
+                    PrintStateBase::SlicingBrimFinsByObjectFootprint);
+        }
+        // Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md SA-1): interface tines in the
+        // top Z gap under the lowest points of a part the bed does not hold. After every other add-on, so they keep out
+        // of all of them. The mode is read first: Off reads no other anchor key. A shared copy aliases its source's
+        // support layers, which already carry the source's tines.
+        if (m_config.support_anchors.value != samOff && this->has_support() && m_layers.size() > 1 && !m_shared_object) {
+            m_print->set_status(50, L("Generating support anchors"));
+            const anchors::AnchorReport ar = anchors::generate_support_anchors(*this, [this]() { this->throw_if_canceled(); });
+            BOOST_LOG_TRIVIAL(info) << "Support anchors on " << this->model_object()->name << ": " << ar.tines << " tines at " << ar.sites << " sites, " << ar.dropped << " dropped";
         }
         // Ultra (support groups, plan 2026-09-02 3.7): both this feature and support filament
         // matching (Chameleon) write SupportLayer::interface_by_extruder, so running both would
@@ -1103,10 +1412,24 @@ void PrintObject::generate_support_material()
         // the object (chameleon_assign_support_interfaces, Print.cpp) - say so where the user can
         // see it. This is the only place it CAN be said: that pass runs after every object step
         // has finished, and active_step_add_warning needs a started step.
-        if (this->config().support_filament_matching.value && this->has_support_group_interface_filament())
-            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                _u8L("Support filament matching is off for this object because one of its support groups picks its own interface filament."),
-                PrintStateBase::SlicingSupportGroupChameleonOff);
+        // Modifier support groups, D10: flush into support stands down for the same reason
+        // (WipingExtrusions::is_support_overriddable, ToolOrdering.cpp), so say that too.
+        if (this->has_support_group_interface_filament()) {
+            const bool matching = this->config().support_filament_matching.value;
+            const bool flush    = this->config().flush_into_support.value;
+            if (matching && flush)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    _u8L("Support filament matching and flush into support are off for this object because one of its support groups picks its own interface filament."),
+                    PrintStateBase::SlicingSupportGroupChameleonOff);
+            else if (matching)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    _u8L("Support filament matching is off for this object because one of its support groups picks its own interface filament."),
+                    PrintStateBase::SlicingSupportGroupChameleonOff);
+            else if (flush)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    _u8L("Flush into support is off for this object because one of its support groups picks its own interface filament."),
+                    PrintStateBase::SlicingSupportGroupChameleonOff);
+        }
         // Ultra (support groups, plan Stage 4b): a classic tree decides how many roof layers it
         // builds while it propagates influence areas (TreeSupport::draw_circles), object-wide - the
         // roof geometry exists before anything knows about groups. A group's interface pattern,
@@ -1160,6 +1483,40 @@ void PrintObject::generate_support_material()
                 Slic3r::format(_u8L("A support group asks for interface filament %1%, which is not loaded on this printer."),
                                slots),
                 PrintStateBase::SlicingSupportGroupInterfaceFilament);
+        }
+        // Modifier support groups (design section 5, PR 3).
+        // 4. A labelled modifier whose group never got any interface - nothing supported inside it,
+        //    supports off, or every piece of it was a sliver handed back (D5).
+        if (const std::vector<std::string> idle = this->support_group_idle_modifier_names(); ! idle.empty()) {
+            std::string names;
+            for (const std::string &n : idle)
+                names += (names.empty() ? "\"" : ", \"") + n + "\"";
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("Modifier %1% covers no support interface, so its support group has no effect."), names),
+                PrintStateBase::SlicingSupportGroupModifierIdle);
+        }
+        // 5. PR 5: only a 0 mm modifier gap on an object with a gap, on normal supports or an organic tree,
+        //    is honoured under the modifier; any other gap a modifier group asks for stays the object's.
+        if (const std::vector<std::string> gap = this->support_group_modifier_gap_names(); ! gap.empty()) {
+            std::string names;
+            for (const std::string &n : gap)
+                names += (names.empty() ? "\"" : ", \"") + n + "\"";
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("Only a 0 mm top Z distance on normal or organic supports can differ under a modifier; support group %1% uses the object's %2% mm."), names,
+                               float_to_string_decimal_point(m_config.support_top_z_distance.value)),
+                PrintStateBase::SlicingSupportGroupModifierGap);
+        }
+        // 6. A group's interface filament on a nozzle that cannot print this object's layer height. The
+        //    multi-diameter support merge, which would otherwise re-plan such a roof, is off whenever groups
+        //    are active, so nothing else catches it.
+        if (const std::vector<int> slots = this->support_group_interface_filaments_layer_height(); ! slots.empty()) {
+            std::string list;
+            for (int slot : slots)
+                list += (list.empty() ? "" : ", ") + std::to_string(slot);
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("A support group's interface filament (%1%) is on a nozzle that cannot print this object's %2% mm layer height."),
+                               list, float_to_string_decimal_point(m_config.layer_height.value)),
+                PrintStateBase::SlicingSupportGroupInterfaceLayerHeight);
         }
         this->set_done(posSupportMaterial);
     }
@@ -1468,6 +1825,33 @@ void PrintObject::clear_support_layers()
     }
 }
 
+void PrintObject::remember_first_layer_for_release()
+{
+    m_released_first_layer = ReleasedFirstLayer();
+    if (layer_count() == 0 || m_instances.empty())
+        return;
+    // As get_first_layer_bbox() computes it from the layers (the brim bbox it may return instead is kept anyway).
+    const Layer *layer = get_layer(0);
+    // Orca #17885: all instances, by the same helper get_first_layer_bbox() uses.
+    m_released_first_layer.bbox = first_layer_instances_bbox(*layer);
+    // Summed exactly as there (float += double), so the area is the same to the last bit.
+    float a = 0;
+    for (const ExPolygon &slice : layer->lslices)
+        a += area(slice);
+    m_released_first_layer.area         = a;
+    m_released_first_layer.layer_height = layer->height;
+    m_released_first_layer.valid        = true;
+}
+
+void PrintObject::release_slice_data()
+{
+    // A sharing object was detached by clear_shared_object(), so these free only this object's own layers.
+    this->clear_support_layers();
+    this->clear_layers();
+    this->invalidate_all_steps_without_cancel();
+    m_slicing_params.valid = false;
+}
+
 std::shared_ptr<TreeSupportData> PrintObject::alloc_tree_support_preview_cache()
 {
     if (!m_tree_support_preview_cache) {
@@ -1494,6 +1878,16 @@ SupportLayer* PrintObject::add_support_layer(int id, int interface_id, coordf_t 
 SupportLayerPtrs::iterator PrintObject::insert_support_layer(SupportLayerPtrs::iterator pos, size_t id, size_t interface_id, coordf_t height, coordf_t print_z, coordf_t slice_z)
 {
     return m_support_layers.insert(pos, new SupportLayer(id, interface_id, this, height, print_z, slice_z));
+}
+
+SupportLayer* PrintObject::new_detached_support_layer(size_t id, size_t interface_id, coordf_t height, coordf_t print_z, coordf_t slice_z)
+{
+    return new SupportLayer(id, interface_id, this, height, print_z, slice_z);
+}
+
+void PrintObject::delete_detached_support_layer(SupportLayer *layer)
+{
+    delete layer;
 }
 
 // Called by Print::apply().
@@ -1542,6 +1936,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_one_wall_type"
             || opt_key == "min_width_top_surface"
             || opt_key == "only_one_wall_first_layer"
+            || opt_key == "only_one_wall_bottom"
             || opt_key == "extra_perimeters_on_overhangs"
             || opt_key == "detect_overhang_wall"
             || opt_key == "initial_layer_line_width"
@@ -1752,7 +2147,63 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "stabilizer_column_min_height"
             || opt_key == "stabilizer_wall_loops"
             || opt_key == "stabilizer_infill_density"
-            || opt_key == "stabilizer_infill_pattern") {
+            || opt_key == "stabilizer_infill_pattern"
+            || opt_key == "stabilizer_rib_tine_spacing"
+            || opt_key == "stabilizer_rib_grip_from"
+            || opt_key == "support_fins"
+            || opt_key == "support_fin_thickness"
+            || opt_key == "support_fin_depth"
+            || opt_key == "support_fin_height"
+            || opt_key == "support_fin_spacing"
+            || opt_key == "support_fin_gap"
+            || opt_key == "support_fin_tine_spacing"
+            || opt_key == "support_fin_tine_depth"
+            || opt_key == "support_fin_tine_base_rows"
+            || opt_key == "support_fin_lean_side_only") {
+            steps.emplace_back(posSupportMaterial);
+            // With fin walls the fins' footprint and these shared keys move the walls' held areas, which the
+            // over-support classifier reads at slice time.
+            if (this->has_fin_walls() && this->any_region_over_support())
+                steps.emplace_back(posSlice);
+        } else if (
+               opt_key == "support_fin_walls"
+            || opt_key == "support_fin_wall_spacing") {
+            steps.emplace_back(posSupportMaterial);
+            // The fin walls' held areas are support blockers, which the over-support classifier reads at slice time
+            // (slice_support_annotations): re-slice for it, as for Enable supports.
+            if (this->any_region_over_support())
+                steps.emplace_back(posSlice);
+        } else if (opt_key == "support_fin_wall_cutouts") {
+            // Windows through the walls change only what they print: their footprint and held areas are those of
+            // the solid walls, so the slices and the support blockers stay.
+            steps.emplace_back(posSupportMaterial);
+        } else if (
+               opt_key == "support_anchors"
+            || opt_key == "support_anchor_direction"
+            || opt_key == "support_anchor_tip_diameter"
+            || opt_key == "support_anchor_gap"
+            || opt_key == "support_anchor_count"
+            || opt_key == "support_anchor_spacing") {
+            // Support anchors (Support/SupportAnchors.hpp) are added to the support layers after the generators.
+            steps.emplace_back(posSupportMaterial);
+            // Off or not decides whether the anchor paint is a support enforcer (append_anchor_paint_enforcers), which
+            // the over-support classifier reads at slice time (slice_support_annotations): re-slice for it.
+            if (opt_key == "support_anchors" && this->any_region_over_support())
+                steps.emplace_back(posSlice);
+        } else if (
+               opt_key == "brim_fins"
+            || opt_key == "brim_fin_radius"
+            || opt_key == "brim_fin_height"
+            || opt_key == "brim_fin_gap"
+            || opt_key == "brim_fin_web_gap"
+            || opt_key == "brim_fin_web_width"
+            || opt_key == "brim_fin_web_layout"
+            || opt_key == "brim_fin_web_offset"
+            || opt_key == "brim_fin_corner_angle"
+            || opt_key == "brim_fin_corner_radius"
+            || opt_key == "brim_fin_count") {
+            // Brim fins (Support/BrimFins.hpp) are added to the support layers after the other support; the brim, which
+            // keeps out of their foot, follows (posSupportMaterial invalidates psSkirtBrim).
             steps.emplace_back(posSupportMaterial);
         } else if (
                opt_key == "hollow_interior"
@@ -1805,6 +2256,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_layer_direction"
             || opt_key == "top_surface_expansion_margin"
             || opt_key == "top_surface_expansion_direction"
+            || opt_key == "bottom_surface_expansion"
+            || opt_key == "bottom_surface_expansion_margin"
+            || opt_key == "bottom_surface_expansion_direction"
             || opt_key == "bottom_layer_direction"
             || opt_key == "align_infill_direction_to_model" 
             || opt_key == "extra_solid_infills"
@@ -1842,6 +2296,8 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "adaptive_infill_interior_density"
                    || opt_key == "adaptive_infill_gradient"
                    || opt_key == "sparse_infill_smooth_factor"
+                   // EdgeSlicer: bridge_over_infill() anchors internal bridges on the sparse infill lines, which the strategy changes.
+                   || opt_key == "sparse_infill_strategy"
                    || opt_key == "symmetric_infill_y_axis"
                    || opt_key == "infill_shift_step"
                    || opt_key == "sparse_infill_rotate_template"
@@ -1993,6 +2449,14 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "over_support_speed"
             // EdgeSlicer, Fine detail: applied in GCode::_extrude only.
             || opt_key == "fine_detail_speed"
+            // Bambu Studio 02.09.01.70 height slowdown: applied in GCode::_extrude only (BS PrintObject.cpp:1852-1859).
+            || opt_key == "enable_height_slowdown"
+            || opt_key == "slowdown_start_height"
+            || opt_key == "slowdown_start_speed"
+            || opt_key == "slowdown_start_acc"
+            || opt_key == "slowdown_end_height"
+            || opt_key == "slowdown_end_speed"
+            || opt_key == "slowdown_end_acc"
             || opt_key == "bed_mesh_min"
             || opt_key == "bed_mesh_max"
             || opt_key == "adaptive_bed_mesh_margin"
@@ -2021,12 +2485,27 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "curved_tops_nozzle_tolerance"
             || opt_key == "curved_tops_pattern") {
             invalidated |= m_print->invalidate_step(psGCodeExport);
+        } else if (opt_key == "brim_filament_id") {
+            // Orca #17655: the brim filament affects only the brim, the tool ordering and the export, so the
+            // sliced object and its supports are kept. (Edge has no belt printers.)
+            invalidated |= m_print->invalidate_step(psSkirtBrim);
+            invalidated |= m_print->invalidate_step(psWipeTower);
+            invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (
                opt_key == "flush_into_infill"
             || opt_key == "flush_into_objects"
             || opt_key == "flush_into_support"
             || opt_key == "dithering_local_z_infill") {
             invalidated |= m_print->invalidate_step(psWipeTower);
+            invalidated |= m_print->invalidate_step(psGCodeExport);
+        } else if (
+               opt_key == "object_prime_tower"
+            || opt_key == "prime_tower_offset_x"
+            || opt_key == "prime_tower_offset_y") {
+            // Per-object prime towers (PR 5): which copies get a tower and where it stands, read by
+            // Print::plan_object_towers() only. Nothing sliced depends on them; the skirt and the brims are laid
+            // around the towers' outlines, as for prime_tower_per_object itself.
+            invalidated |= m_print->invalidate_steps({ psWipeTower, psSkirtBrim });
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else {
             // for legacy, if we can't handle this option let's invalidate all steps
@@ -2091,6 +2570,49 @@ bool PrintObject::invalidate_all_steps()
 	return result;
 }
 
+// ORCA: the area top_surface_expansion or bottom_surface_expansion adds to `surfaces`, by `distance` in `direction`.
+// Each island of `slices` is grown and clipped separately, inside the island less its walls (`wall_band`) and `margin`:
+// growing one island's surface across a gap into another - which may have no such surface at all, leaving a partially
+// filled layer - is never allowed. An island whose surface is nowhere wider than `min_width` is left alone.
+static ExPolygons expand_surfaces_by_island(const ExPolygons &surfaces, const ExPolygons &slices, double distance, double wall_band,
+                                            double margin, float min_width, TopSurfaceExpansionDirection direction)
+{
+    ExPolygons grown;
+    for (const ExPolygon &island : union_ex(slices)) {
+        // The infill only exists inside the perimeters, so seed and measure from the infill region (the island minus
+        // the wall band), not the raw slice: a section whose exposed surface is just the walls themselves is then
+        // skipped instead of being flooded inward. Clip the layer's surfaces to the island first, to keep the boolean
+        // ops proportional to the island.
+        const ExPolygons infill_region  = wall_band > 0. ? offset_ex(island, -float(wall_band)) : ExPolygons{ island };
+        const ExPolygons island_surface = intersection_ex(
+            ClipperUtils::clip_clipper_polygons_with_subject_bbox(surfaces, get_extents(island).inflated(SCALED_EPSILON)),
+            infill_region);
+        if (opening_ex(island_surface, min_width).empty())
+            continue; // no real surface infill in this section - never expand into it
+
+        // Grow, then keep only what the configured direction allows, using the surface's own filled outline (same
+        // outer edge, holes closed) to tell the two apart.
+        // EdgeSlicer: upstream grows with Clipper2 (offset_ex_2, miter joins); we have no
+        // Clipper2Utils, so this is the Clipper1 offset with miter joins and Clipper2's default
+        // miter limit of 2.
+        ExPolygons expanded = offset_ex(island_surface, float(distance), ClipperLib::jtMiter, 2.);
+        if (direction != TopSurfaceExpansionDirection::InwardAndOutward) {
+            ExPolygons outline;
+            outline.reserve(island_surface.size());
+            for (const ExPolygon &ex : island_surface)
+                outline.emplace_back(ex.contour);
+            outline = union_ex(outline);
+            expanded = direction == TopSurfaceExpansionDirection::Inward ?
+                intersection_ex(expanded, outline) :                  // only growth into the holes
+                diff_ex(expanded, diff_ex(outline, island_surface));  // only growth past the outer edge
+        }
+        // hold the expansion clear of the walls by the configured margin
+        const ExPolygons allowed = margin > 0. ? offset_ex(infill_region, -float(margin)) : infill_region;
+        append(grown, intersection_ex(expanded, allowed));
+    }
+    return grown;
+}
+
 // This function analyzes slices of a region (SurfaceCollection slices).
 // Each region slice (instance of Surface) is analyzed, whether it is supported or whether it is the top surface.
 // Initially all slices are of type stInternal.
@@ -2100,6 +2622,61 @@ bool PrintObject::invalidate_all_steps()
 // stBottom       - Part of a region, which is not supported by the same region, but it is supported either by another region, or by a soluble interface layer.
 // stInternal     - Part of a region, which is supported by the same region type.
 // If a part of a region is of stBottom and stTop, the stBottom wins.
+bool PrintObject::fin_walls_active() const
+{
+    return this->has_fin_walls() && ! this->has_raft() && m_layers.size() >= 2 && m_shared_object == nullptr;
+}
+
+std::shared_ptr<const fins::WallPlan> PrintObject::fin_wall_plan() const
+{
+    if (! this->fin_walls_active())
+        return nullptr;
+    if (m_fin_wall_plan != nullptr)
+        return m_fin_wall_plan;
+    return fins::plan_fin_walls(*this, [this]() { const_cast<PrintObject *>(this)->throw_if_canceled(); });
+}
+
+std::shared_ptr<const fins::FinStepPlan> PrintObject::fin_step_plan(const std::function<void()> &throw_if_canceled) const
+{
+    if (! this->has_fins() || this->has_raft() || m_layers.size() < 2)
+        return nullptr;
+    if (m_fin_step_plan != nullptr)
+        return m_fin_step_plan;
+    std::shared_ptr<const fins::FinStepPlan> p = fins::make_fin_step_plan(*this, throw_if_canceled);
+    if (m_fin_step_open)
+        m_fin_step_plan = p;
+    return p;
+}
+
+void PrintObject::append_fin_wall_obstacles(std::vector<Polygons> &obstacles) const
+{
+    if (! this->fin_walls_active())
+        return;
+    const std::shared_ptr<const fins::WallPlan> plan = this->fin_wall_plan();
+    if (plan == nullptr || std::all_of(plan->footprint.begin(), plan->footprint.end(), [](const ExPolygons &f) { return f.empty(); }))
+        return;
+    const fins::WallSettings st = fins::wall_settings_of(*this);
+    if (obstacles.size() < plan->footprint.size())
+        obstacles.resize(plan->footprint.size());
+    for (size_t i = 0; i < plan->footprint.size(); ++i)
+        if (! plan->footprint[i].empty())
+            polygons_append(obstacles[i], offset(plan->footprint[i], scaled<float>(st.fin.gap + st.fin.line_width)));
+}
+
+void PrintObject::append_fin_wall_blockers(std::vector<Polygons> &blockers) const
+{
+    if (! this->fin_walls_active())
+        return;
+    const std::shared_ptr<const fins::WallPlan> plan = this->fin_wall_plan();
+    if (plan == nullptr || std::all_of(plan->held.begin(), plan->held.end(), [](const ExPolygons &h) { return h.empty(); }))
+        return;
+    if (blockers.size() < plan->held.size())
+        blockers.resize(plan->held.size());
+    for (size_t i = 0; i < plan->held.size(); ++i)
+        if (! plan->held[i].empty())
+            polygons_append(blockers[i], to_polygons(plan->held[i]));
+}
+
 void PrintObject::slice_support_annotations(std::vector<Polygons> &enforcers, std::vector<Polygons> &blockers) const
 {
     // Deliberately the same recipe as SupportAnnotations in Support/SupportMaterial.cpp: the
@@ -2109,9 +2686,32 @@ void PrintObject::slice_support_annotations(std::vector<Polygons> &enforcers, st
     blockers  = this->slice_support_blockers();
     this->project_and_append_custom_facets(false, EnforcerBlockerType::ENFORCER, enforcers);
     this->project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers);
+    // The overhangs the fin walls hold get no support (no-op with the walls off).
+    this->append_fin_wall_blockers(blockers);
+    // Painted anchor points enforce support too (as in the generators).
+    this->append_anchor_paint_enforcers(enforcers);
     for (Polygons &blocker : blockers)
         if (! blocker.empty())
             blocker = expand(union_(blocker), float(1000. * SCALED_EPSILON));
+}
+
+void PrintObject::append_anchor_paint_enforcers(std::vector<Polygons> &enforcers) const
+{
+    // Off: the anchor paint does nothing at all, as before.
+    if (m_config.support_anchors.value == samOff)
+        return;
+    std::vector<Polygons> painted;
+    this->project_and_append_custom_facets(false, EnforcerBlockerType::ANCHOR, painted);
+    if (painted.empty())
+        return;
+    // Exactly like enforcer paint (owner 2026-12-16): no blocker is taken out here. The generators add the enforcer
+    // areas after they have removed the blockers from the overhangs, so anchor paint wins over support blockers,
+    // blocker paint and the fin walls' held areas, as enforcer paint does.
+    if (enforcers.size() < painted.size())
+        enforcers.resize(painted.size());
+    for (size_t i = 0; i < painted.size(); ++ i)
+        if (! painted[i].empty())
+            polygons_append(enforcers[i], std::move(painted[i]));
 }
 
 // Ultra (over-support surfaces, Stage 5): over_support_surfaces moved to PrintRegionConfig so a
@@ -2298,6 +2898,9 @@ void PrintObject::detect_surfaces_type()
     const coord_t                over_support_bridgeable  = over_support.bridgeable;
     const std::vector<Polygons> &over_support_enforcers   = over_support.enforcers;
     const std::vector<Polygons> &over_support_blockers    = over_support.blockers;
+    // Modifier support groups, PR 5: where a 0 mm modifier group's interface reaches the part, its
+    // bottom is printed as at an object-wide 0 mm gap - a plain bottom, not a bridge. Empty otherwise.
+    const std::vector<Polygons>  zero_gap_bottoms         = this->support_group_zero_gap_bottom_areas();
 
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         // Ultra (over-support surfaces, Stage 5): per PART, i.e. per region. A part whose config
@@ -2328,7 +2931,7 @@ void PrintObject::detect_surfaces_type()
             		// In non-spiral vase mode, go over all layers.
             		m_layers.size()),
             [this, region_id, interface_shells, &surfaces_new, over_support_active, over_support_auto, over_support_bridgeable,
-             &over_support_enforcers, &over_support_blockers](const tbb::blocked_range<size_t>& range) {
+             &over_support_enforcers, &over_support_blockers, &zero_gap_bottoms](const tbb::blocked_range<size_t>& range) {
                 // If we have soluble support material, don't bridge. The overhang will be squished against a soluble layer separating
                 // the support from the print.
                 // BBS: the above logic only applys for normal(auto) support. Complete logic:
@@ -2419,6 +3022,32 @@ void PrintObject::detect_surfaces_type()
                             surface.surface_type = stBottom;
                     }
 
+                    // Modifier support groups, PR 5: the part of a bottom bridge inside a 0 mm group's
+                    // area lands directly on its interface, so it is a plain bottom there.
+                    if (lower_layer != nullptr && idx_layer < zero_gap_bottoms.size() && ! zero_gap_bottoms[idx_layer].empty() && ! bottom.empty()) {
+                        const Polygons &area = zero_gap_bottoms[idx_layer];
+                        Surfaces retyped;
+                        retyped.reserve(bottom.size());
+                        for (Surface &surface : bottom) {
+                            if (surface.surface_type != stBottomBridge) {
+                                retyped.emplace_back(std::move(surface));
+                                continue;
+                            }
+                            ExPolygons in = intersection_ex(surface.expolygon, area);
+                            if (in.empty()) {
+                                retyped.emplace_back(std::move(surface));
+                                continue;
+                            }
+                            ExPolygons rest = diff_ex(surface.expolygon, area);
+                            Surface templ(surface);
+                            templ.surface_type = stBottom;
+                            surfaces_append(retyped, std::move(in), templ);
+                            if (! rest.empty())
+                                surfaces_append(retyped, std::move(rest), surface);
+                        }
+                        bottom = std::move(retyped);
+                    }
+
                     // Ultra (over-support surfaces): retype the part of every bottom bridge that
                     // lands on support. What is left over - blocked by the user, or outside an
                     // enforcer under a manual support type - stays a true bridge and keeps the
@@ -2507,66 +3136,64 @@ void PrintObject::detect_surfaces_type()
                         }
                     }
 
+                    const PrintRegionConfig &region_config = layerm->region().config();
+                    // Walls are laid out on spacing, not width; and the one-wall options leave a single wall over the
+                    // surfaces they act on, which is exactly the situation handled by the expansions below.
+                    auto wall_band_of = [layerm, &region_config](bool only_one_wall) {
+                        const int wall_loops = only_one_wall ? std::min(region_config.wall_loops.value, 1) : region_config.wall_loops.value;
+                        return wall_loops <= 0 ? 0. :
+                            double(layerm->flow(frExternalPerimeter).scaled_width()) +
+                            double(layerm->flow(frPerimeter).scaled_spacing()) * double(wall_loops - 1);
+                    };
+
+                    // ORCA: Grow the bottom surfaces above the first layer by bottom_surface_expansion, so the bottom or
+                    // bridge infill runs across the parts a bottom surface rests on. A piece no wider than ~2 infill lines,
+                    // as an overhanging slope leaves on each layer, is not grown, and a top surface is never claimed.
+                    const double bottom_expansion = region_config.bottom_surface_expansion.value;
+                    if (bottom_expansion > 0. && lower_layer != nullptr && region_config.bottom_shell_layers.value > 0 && ! bottom.empty()) {
+                        const float min_bottom = float(layerm->flow(frSolidInfill).scaled_width());
+                        ExPolygons  claimed    = union_ex(to_expolygons(top), to_expolygons(bottom));
+                        Surfaces    grown_bottom;
+                        // EdgeSlicer: also grow stBottomOverSupport (bottoms that land on support when
+                        // Over-support surfaces is on). Upstream only has stBottomBridge / stBottom; those
+                        // ledges are retyped here before expansion, so leaving them out would skip the
+                        // case this setting is for.
+                        for (const SurfaceType type : { stBottomBridge, stBottom, stBottomOverSupport }) {
+                            ExPolygons seeds;
+                            for (const Surface &surface : bottom)
+                                if (surface.surface_type == type && ! opening_ex(ExPolygons{ surface.expolygon }, min_bottom).empty())
+                                    seeds.emplace_back(surface.expolygon);
+                            if (seeds.empty())
+                                continue;
+                            ExPolygons grown = diff_ex(expand_surfaces_by_island(union_ex(seeds), layerm_slices_surfaces, scale_(bottom_expansion),
+                                                                                 wall_band_of(region_config.only_one_wall_bottom.value),
+                                                                                 scale_(region_config.bottom_surface_expansion_margin.value), min_bottom,
+                                                                                 region_config.bottom_surface_expansion_direction.value),
+                                                       claimed);
+                            if (grown.empty())
+                                continue;
+                            claimed = union_ex(claimed, grown);
+                            surfaces_append(grown_bottom, std::move(grown), type);
+                        }
+                        append(bottom, std::move(grown_bottom));
+                    }
+
                     // ORCA: Grow the top surfaces by top_surface_expansion, so the top solid infill also covers the
                     // material left by features rising from the middle of a top surface (filling the holes and
-                    // joining the tops, so the features rest on solid infill). Each connected island is grown and
-                    // clipped separately: growing one island's top across a gap into another - which may have no top
-                    // surface at all, leaving a partially filled layer - is never allowed. The original top is
-                    // unioned back in and bottom surfaces are never claimed, so this can only add area.
-                    const PrintRegionConfig &region_config  = layerm->region().config();
-                    const double             top_expansion  = region_config.top_surface_expansion.value;
+                    // joining the tops, so the features rest on solid infill). The original top is unioned back in
+                    // and bottom surfaces are never claimed, so this can only add area.
+                    const double top_expansion = region_config.top_surface_expansion.value;
                     // Nothing to expand without a top fill: a 0% top surface density leaves the top layer with
                     // walls only, and zero top shell layers retypes it as internal in prepare_fill_surfaces().
                     if (top_expansion > 0. && region_config.top_shell_layers.value > 0 &&
                         region_config.top_surface_density.value > 0. && ! top.empty()) {
-                        const double     d = scale_(top_expansion);
                         const ExPolygons T = union_ex(to_expolygons(top));
-                        // Walls are laid out on spacing, not width; and only_one_wall_top leaves a single wall over
-                        // a top surface, which is exactly the situation handled here.
-                        const int    wall_loops = region_config.only_one_wall_top.value ? std::min(region_config.wall_loops.value, 1)
-                                                                                        : region_config.wall_loops.value;
-                        const double wall_band  = wall_loops <= 0 ? 0. :
-                            double(layerm->flow(frExternalPerimeter).scaled_width()) +
-                            double(layerm->flow(frPerimeter).scaled_spacing()) * double(wall_loops - 1);
-                        const double margin     = scale_(region_config.top_surface_expansion_margin.value);
                         // minimum real top to act on: ignore anything thinner than ~2 top-infill lines
-                        const float  min_top    = float(layerm->flow(frTopSolidInfill).scaled_width());
-                        const auto   direction  = region_config.top_surface_expansion_direction.value;
-
-                        ExPolygons grown;
-                        for (const ExPolygon &island : union_ex(layerm_slices_surfaces)) {
-                            // The top infill only exists inside the perimeters, so seed and measure from the infill
-                            // region (the island minus the wall band), not the raw slice: a section whose exposed top
-                            // is just the walls themselves is then skipped instead of being flooded inward. Clip the
-                            // layer's tops to the island first, to keep the boolean ops proportional to the island.
-                            const ExPolygons infill_region = wall_band > 0. ? offset_ex(island, -float(wall_band)) : ExPolygons{ island };
-                            const ExPolygons island_top    = intersection_ex(
-                                ClipperUtils::clip_clipper_polygons_with_subject_bbox(T, get_extents(island).inflated(SCALED_EPSILON)),
-                                infill_region);
-                            if (opening_ex(island_top, min_top).empty())
-                                continue; // no real top infill in this section - never expand into it
-
-                            // Grow, then keep only what the configured direction allows, using the top's own filled
-                            // outline (same outer edge, holes closed) to tell the two apart.
-                            // EdgeSlicer: upstream grows with Clipper2 (offset_ex_2, miter joins); we have no
-                            // Clipper2Utils, so this is the Clipper1 offset with miter joins and Clipper2's default
-                            // miter limit of 2.
-                            ExPolygons expanded = offset_ex(island_top, float(d), ClipperLib::jtMiter, 2.);
-                            if (direction != TopSurfaceExpansionDirection::InwardAndOutward) {
-                                ExPolygons outline;
-                                outline.reserve(island_top.size());
-                                for (const ExPolygon &ex : island_top)
-                                    outline.emplace_back(ex.contour);
-                                outline = union_ex(outline);
-                                expanded = direction == TopSurfaceExpansionDirection::Inward ?
-                                    intersection_ex(expanded, outline) :              // only growth into the holes
-                                    diff_ex(expanded, diff_ex(outline, island_top));  // only growth past the outer edge
-                            }
-                            // hold the expansion clear of the walls by the configured margin
-                            const ExPolygons allowed = margin > 0. ? offset_ex(infill_region, -float(margin)) : infill_region;
-                            append(grown, intersection_ex(expanded, allowed));
-                        }
-
+                        const ExPolygons grown = expand_surfaces_by_island(T, layerm_slices_surfaces, scale_(top_expansion),
+                                                                           wall_band_of(region_config.only_one_wall_top.value),
+                                                                           scale_(region_config.top_surface_expansion_margin.value),
+                                                                           float(layerm->flow(frTopSolidInfill).scaled_width()),
+                                                                           region_config.top_surface_expansion_direction.value);
                         ExPolygons new_top = diff_ex(union_ex(T, grown), to_expolygons(bottom));
                         top.clear();
                         surfaces_append(top, std::move(new_top), stTop);
@@ -4124,6 +4751,15 @@ void PrintObject::bridge_over_infill()
                 total_fill_area   = closing(total_fill_area, float(SCALED_EPSILON));
                 expansion_area    = closing(expansion_area, float(SCALED_EPSILON));
                 expansion_area    = intersection(expansion_area, deep_infill_area);
+                // A bridge reaching into a region of another filament would print that region's area in its own filament.
+                std::map<unsigned int, Polygons> fill_area_by_filament;
+                for (const LayerRegion *region : layer->regions())
+                    append(fill_area_by_filament[region->region().extruder(frSolidInfill)], to_polygons(region->fill_expolygons));
+                if (fill_area_by_filament.size() > 1) {
+                    for (auto &filament_area : fill_area_by_filament)
+                        filament_area.second = closing(filament_area.second, float(SCALED_EPSILON));
+                } else
+                    fill_area_by_filament.clear();
                 // Orca: Preserve the real lower-layer anchors for every candidate in this
                 // layer. Replacing this shared set for one pattern also changes later regions,
                 // and synthetic straight lines can claim support where no infill is printed.
@@ -4260,6 +4896,8 @@ void PrintObject::bridge_over_infill()
                     bridging_area          = closing(bridging_area, flow.scaled_spacing());
                     bridging_area          = intersection(bridging_area, limiting_area);
                     bridging_area          = intersection(bridging_area, total_fill_area);
+                    if (!fill_area_by_filament.empty())
+                        bridging_area      = intersection(bridging_area, fill_area_by_filament.at(candidate.region->region().extruder(frSolidInfill)));
                     bridging_area          = diff(bridging_area, total_top_area);
                     expansion_area         = diff(expansion_area, bridging_area);
 
@@ -4544,6 +5182,11 @@ PrintObjectConfig PrintObject::object_config_from_model_object(const PrintObject
     // Clamp invalid extruders to the default extruder (with index 1).
     clamp_exturder_to_default(config.support_filament,           num_extruders);
     clamp_exturder_to_default(config.support_interface_filament, num_extruders);
+    // Orca #17655: a brim filament that is gone falls back to Default (0), not to filament 1.
+    if (config.brim_filament_id.value > (int)num_extruders || config.brim_filament_id.value < 0)
+        config.brim_filament_id.value = 0;
+    // EdgeSlicer print modes: Single / Copy / Mirror print everything with one filament (no-op otherwise).
+    force_print_mode_filaments(config);
     // Ultra (support groups): support_top_z_distance is object-wide behaviour - it decides
     // SlicingParameters::zero_gap_interface_top and _bottom (Slicing.cpp), bottom surface classification in
     // detect_surfaces_type, and the organic-tree soluble static (TreeSupport3D.cpp). A per-part
@@ -4583,7 +5226,7 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
     std::vector<SupportGroup> groups;
     // Group 0 is always the default group, even when no part resolves to it, so downstream code
     // can address it unconditionally.
-    groups.push_back(SupportGroup{ std::string(), m_config, {}, {} });
+    groups.push_back(SupportGroup{ std::string(), m_config, {}, {}, {} });
 
     const ModelObject *object = this->model_object();
     if (object == nullptr)
@@ -4591,9 +5234,11 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
 
     const std::vector<std::string> &keys = Slic3r::part_support_keys();
     for (const ModelVolume *volume : object->volumes) {
-        // Only real parts carry a group: a modifier or an enforcer / blocker never does.
-        if (volume == nullptr || ! volume->is_model_part())
+        // Real parts carry a group, and so does a plain modifier with a support_group label
+        // (modifier support groups, D8). An enforcer / blocker / negative volume never does.
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
+        const bool is_modifier = ! volume->is_model_part();
 
         PrintObjectConfig cfg = m_config;
         const DynamicPrintConfig &vol_cfg = volume->config.get();
@@ -4601,6 +5246,18 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
             if (const ConfigOption *opt = vol_cfg.option(key); opt != nullptr)
                 if (ConfigOption *mine = cfg.option(key, false); mine != nullptr)
                     mine->set(opt);
+        // Modifier support groups, D1(a): a modifier group never changes the object's top Z
+        // distance. The gap is object-wide (see object_config_from_model_object), and a group
+        // asking for 0 mm over a modifier's patch would otherwise force 0 mm on the whole object
+        // or - pinned here - be a state no per-group code was checked against. So the modifier
+        // group prints at the object's gap; support_groups_want_soluble() stays parts-only.
+        // PR 5: except a 0 mm gap where support_group_fill_zero_gap() can honour it.
+        if (is_modifier && ! this->support_group_honours_zero_gap(*volume))
+            cfg.support_top_z_distance.value = m_config.support_top_z_distance.value;
+        // EdgeSlicer print modes: Single / Copy / Mirror print with one filament, so a group never pins its own
+        // interface filament (it would put a second filament, and a tool change, into SupportLayer::interface_by_extruder).
+        if (this->print_mode_forced())
+            cfg.support_interface_filament.value = m_config.support_interface_filament.value;
 
         std::string name;
         if (const ConfigOption *opt = vol_cfg.option("support_group"); opt != nullptr)
@@ -4616,10 +5273,10 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
                 break;
             }
         if (found == size_t(-1)) {
-            groups.push_back(SupportGroup{ name, cfg, {}, {} });
+            groups.push_back(SupportGroup{ name, cfg, {}, {}, {} });
             found = groups.size() - 1;
         }
-        groups[found].volumes.push_back(volume);
+        (is_modifier ? groups[found].modifier_volumes : groups[found].volumes).push_back(volume);
         // The group's name is the first non-empty one seen among its members (3.4 step 3), the
         // default group included: two differently named parts whose values both match the
         // object's collapse into group 0 and it takes the first of their names.
@@ -4669,7 +5326,7 @@ bool PrintObject::has_support_group_interface_layer_override() const
     const int object_top    = m_config.support_interface_top_layers.value;
     const int object_bottom = resolved_bottom(m_config.support_interface_bottom_layers.value, object_top);
     for (const ModelVolume *volume : object->volumes) {
-        if (volume == nullptr || ! volume->is_model_part())
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
         int top = object_top;
         if (const ConfigOption *opt = volume->config.option("support_interface_top_layers"); opt != nullptr)
@@ -4748,7 +5405,7 @@ std::vector<int> PrintObject::support_group_unresolvable_interface_filaments() c
     // exactly the case 2c's hardware pass left for this stage to report.
     const int num_filaments = int(m_print->config().filament_diameter.size());
     for (const ModelVolume *volume : object->volumes) {
-        if (volume == nullptr || ! volume->is_model_part())
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
         if (const ConfigOption *opt = volume->config.option("support_interface_filament"); opt != nullptr)
             if (int slot = opt->getInt(); slot > num_filaments)
@@ -4758,22 +5415,172 @@ std::vector<int> PrintObject::support_group_unresolvable_interface_filaments() c
     return out;
 }
 
-std::vector<unsigned int> PrintObject::support_group_interface_extruders() const
+// The display name of a labelled modifier: its group label, or the volume's own name.
+static std::string support_group_volume_label(const ModelVolume &volume)
 {
-    std::vector<unsigned int> out;
+    std::string name;
+    if (const ConfigOption *opt = volume.config.option("support_group"); opt != nullptr)
+        name = opt->serialize();
+    return name.empty() ? volume.name : volume.name + " (" + name + ")";
+}
+
+std::vector<std::string> PrintObject::support_group_modifier_gap_names() const
+{
+    std::vector<std::string> out;
+    const ModelObject *object = this->model_object();
+    if (object == nullptr || ! this->has_support())
+        return out;
+    // m_config is the EFFECTIVE gap - a soluble part group may already have forced it to 0 - and
+    // it is what the modifier group prints at (support_groups(), D1(a)).
+    const double gap = m_config.support_top_z_distance.value;
+    for (const ModelVolume *volume : object->volumes) {
+        if (volume == nullptr || volume->is_model_part() || ! volume_carries_support_group(*volume))
+            continue;
+        // PR 5: a 0 mm modifier group on normal supports or an organic tree gets its own gap.
+        if (this->support_group_honours_zero_gap(*volume))
+            continue;
+        if (const ConfigOption *opt = volume->config.option("support_top_z_distance"); opt != nullptr &&
+            std::abs(opt->getFloat() - gap) > EPSILON)
+            out.emplace_back(support_group_volume_label(*volume));
+    }
+    return out;
+}
+
+bool PrintObject::support_group_zero_gap_supported() const
+{
+    if (! this->has_support() || m_config.support_top_z_distance.value < EPSILON)
+        return false;
+    if (! is_tree(m_config.support_type.value))
+        return true;
+    // The same style resolution as the classic-tree notice above: only the organic generator
+    // builds its roof through the per-group interface stage the 0 mm slabs are added after.
+    const auto style = m_config.support_style.value;
+    return ! (style == smsTreeSlim || style == smsTreeStrong || style == smsTreeHybrid);
+}
+
+bool PrintObject::support_group_honours_zero_gap(const ModelVolume &volume) const
+{
+    if (volume.is_model_part() || ! volume_carries_support_group(volume))
+        return false;
+    const ConfigOption *opt = volume.config.option("support_top_z_distance");
+    return opt != nullptr && opt->getFloat() < EPSILON && this->support_group_zero_gap_supported();
+}
+
+std::vector<Polygons> PrintObject::support_group_zero_gap_bottom_areas() const
+{
+    std::vector<Polygons> out;
+    const ModelObject *object = this->model_object();
+    if (object == nullptr || ! is_auto(m_config.support_type.value))
+        return out;
+    std::vector<const ModelVolume*> volumes;
+    for (const ModelVolume *volume : object->volumes) {
+        if (volume == nullptr || ! this->support_group_honours_zero_gap(*volume))
+            continue;
+        // detect_surfaces_type's object-wide 0 mm rule, read with the group's own values.
+        if (m_config.support_type.value == stNormalAuto) {
+            if (m_config.bridge_no_support.value)
+                continue;
+        } else {
+            int top = m_config.support_interface_top_layers.value;
+            if (const ConfigOption *opt = volume->config.option("support_interface_top_layers"); opt != nullptr)
+                top = opt->getInt();
+            if (top <= 0 || m_config.max_bridge_length.value != 0 || m_config.support_critical_regions_only.value)
+                continue;
+        }
+        volumes.push_back(volume);
+    }
+    if (volumes.empty())
+        return out;
+    const std::vector<Polygons> slices = this->slice_volumes_at_layers(volumes);
+    out.assign(m_layers.size(), Polygons());
+    for (size_t i = 0; i < m_layers.size() && i < slices.size(); ++ i)
+        // The modifier claims a surface it covers, or whose interface it covers just below (D2).
+        out[i] = i > 0 ? union_(slices[i], slices[i - 1]) : slices[i];
+    return out;
+}
+
+std::vector<int> PrintObject::support_group_interface_filaments_layer_height() const
+{
+    std::vector<int> out;
+    if (m_print == nullptr || ! this->has_support())
+        return out;
+    const double layer_height = m_config.layer_height.value;
+    for (unsigned int extruder : this->support_group_interface_extruders()) {
+        // The same window the multi-diameter support merge sizes a roof slab with
+        // (SupportMergePlan.cpp, make_candidate): the nozzle's diameter window narrowed by the
+        // printer's min/max layer height where they describe that nozzle.
+        const AdaptiveLayerHeightRange window = adaptive_layer_height_range_for_filament(m_print->config(), extruder + 1);
+        if (window.max_height > EPSILON && ! window.contains(layer_height))
+            out.push_back(int(extruder + 1));
+    }
+    return out;
+}
+
+std::vector<std::string> PrintObject::support_group_idle_modifier_names() const
+{
+    std::vector<std::string> out;
     const ModelObject *object = this->model_object();
     if (object == nullptr)
         return out;
-    const int object_filament = m_config.support_interface_filament.value;
-    for (const ModelVolume *volume : object->volumes) {
-        if (volume == nullptr || ! volume->is_model_part())
+    std::vector<const ModelVolume*> labelled;
+    for (const ModelVolume *volume : object->volumes)
+        if (volume != nullptr && ! volume->is_model_part() && volume_carries_support_group(*volume))
+            labelled.emplace_back(volume);
+    if (labelled.empty())
+        return out;
+    if (this->has_support()) {
+        // A single group: the modifier's values equal the object's, so there is nothing to split
+        // and nothing to say here (the menu shows that group as the object's own).
+        if (! m_support_group_modifiers_checked && this->support_groups().size() <= 1)
+            return out;
+        for (const ModelVolume *volume : labelled)
+            if (std::find(m_support_group_modifiers_with_interface.begin(), m_support_group_modifiers_with_interface.end(), volume) ==
+                m_support_group_modifiers_with_interface.end())
+                out.emplace_back(support_group_volume_label(*volume));
+    } else {
+        for (const ModelVolume *volume : labelled)
+            out.emplace_back(support_group_volume_label(*volume));
+    }
+    return out;
+}
+
+std::vector<unsigned int> PrintObject::support_group_interface_extruders() const
+{
+    const ModelObject *object = this->model_object();
+    // Print modes: one filament, no group interface filament (see support_groups()).
+    if (object == nullptr || this->print_mode_forced())
+        return {};
+    return support_group_interface_extruders(*object, m_config.support_interface_filament.value);
+}
+
+bool PrintObject::print_mode_forced() const
+{
+    return m_print != nullptr && m_print->print_mode().forced();
+}
+
+std::vector<unsigned int> PrintObject::support_group_interface_extruders(const ModelObject &object, int object_interface_filament,
+                                                                         unsigned int num_filaments)
+{
+    std::vector<unsigned int> out;
+    for (const ModelVolume *volume : object.volumes) {
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
         if (const ConfigOption *opt = volume->config.option("support_interface_filament"); opt != nullptr)
-            if (int slot = opt->getInt(); slot != 0 && slot != object_filament)
+            if (int slot = opt->getInt(); slot != 0 && slot != object_interface_filament && unsigned(slot) <= num_filaments)
                 out.push_back(unsigned(slot - 1));
     }
     sort_remove_duplicates(out);
     return out;
+}
+
+bool PrintObject::volume_carries_support_group(const ModelVolume &volume)
+{
+    if (volume.is_model_part())
+        return true;
+    if (! volume.is_modifier())
+        return false;
+    const auto *label = dynamic_cast<const ConfigOptionString*>(volume.config.option("support_group"));
+    return label != nullptr && ! label->value.empty();
 }
 
 const std::string                                                    key_extruder { "extruder" };
@@ -4812,6 +5619,49 @@ static void apply_to_print_region_config(PrintRegionConfig &out, const DynamicPr
             }
 }
 
+// The feature filament keys a non-zero "extruder" resets in apply_to_print_region_config().
+static constexpr const std::initializer_list<const std::string_view> keys_feature_filaments {
+    "wall_filament"sv, "outer_wall_filament"sv, "sparse_infill_filament"sv, "solid_infill_filament"sv,
+    "top_surface_filament"sv, "bottom_surface_filament"sv, "ironing_filament"sv };
+
+// Filament for Features set on an object applies to every part of it (owner 2026-12-12). A part's own
+// "extruder" (the filament of the part, which a multi-part object always carries per part, and which a
+// single part carries in a session until the project is saved and reloaded) used to reset every feature
+// filament the object had just chosen, so walls / infill set on an assembly never reached the G-code.
+// Precedence now: process < object "extruder" < object feature keys; a part's "extruder" only fills the
+// features its object leaves unset; the part's own feature keys win over all of them. Modifiers and
+// height ranges keep their "extruder" overriding everything below them.
+static void keep_object_feature_filaments(PrintRegionConfig &out, const DynamicPrintConfig &object_config,
+                                          std::initializer_list<const DynamicPrintConfig *> part_configs)
+{
+    bool part_sets_extruder = false;
+    for (const DynamicPrintConfig *cfg : part_configs)
+        if (cfg != nullptr)
+            if (const auto *opt = cfg->opt<ConfigOptionInt>(key_extruder); opt != nullptr && opt->value != 0)
+                part_sets_extruder = true;
+    if (! part_sets_extruder)
+        return;
+    for (const std::string_view key_view : keys_feature_filaments) {
+        const std::string key(key_view);
+        const auto *opt = object_config.opt<ConfigOptionInt>(key);
+        if (opt == nullptr)
+            continue;
+        // As apply_to_print_region_config(): 0 is "default" for these, and is not a choice.
+        if (one_of(key, keys_extruders) && opt->value <= 0)
+            continue;
+        bool part_sets_key = false;
+        // Any value the part sets counts, Default (0) included: a part's Default drops the object's choice and
+        // the part's filament prints the feature (has_explicit_sparse_infill_filament(), PrintApply.cpp, agrees).
+        for (const DynamicPrintConfig *cfg : part_configs)
+            if (cfg != nullptr && cfg->has(key))
+                part_sets_key = true;
+        if (part_sets_key)
+            continue;
+        if (ConfigOption *dst = out.option(key, false); dst != nullptr)
+            dst->setInt(opt->value);
+    }
+}
+
 // A modifier is only able to change the slice if PrintApply gave it a PrintRegion distinct from
 // its parent's. That is exactly the test the region builder itself applies
 // (generate_print_object_regions(), PrintApply.cpp): it creates a new region for a modifier only
@@ -4825,6 +5675,10 @@ std::vector<std::string> PrintObject::modifiers_without_overrides() const
         return out;
     for (const ModelVolume *volume : this->model_object()->volumes) {
         if (volume == nullptr || ! volume->is_modifier())
+            continue;
+        // Modifier support groups: a labelled modifier acts on the support interface, which no
+        // PrintRegion describes, so "changes no settings" would be wrong for it.
+        if (volume_carries_support_group(*volume))
             continue;
         bool seen = false;     // got a region somewhere
         bool effective = false; // ... and at least one of them differs from its parent's
@@ -4927,6 +5781,9 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
     apply_to_print_region_config(config, volume.config.get());
     if (! volume.material_id().empty())
         apply_to_print_region_config(config, volume.material()->config.get());
+    if (volume.is_model_part())
+        keep_object_feature_filaments(config, volume.get_object()->config.get(),
+                                      { &volume.config.get(), volume.material_id().empty() ? nullptr : &volume.material()->config.get() });
     if (layer_range_config != nullptr) {
         // Not applicable to modifiers.
         assert(volume.is_model_part());
@@ -4946,6 +5803,8 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
         config.bottom_surface_filament.value = 0;
     if (config.ironing_filament.value > (int) num_extruders || config.ironing_filament.value < 0)
         config.ironing_filament.value = 0;
+    // EdgeSlicer print modes: Single / Copy / Mirror print everything with one filament (no-op otherwise).
+    force_print_mode_filaments(config);
     // Per-nozzle process P8: every other region setting from the process of the tool that prints the role (no-op without
     // per-tool processes). A setting made on the object, part, modifier or layer range still wins over the tool's process.
     if (!config.nozzle_region_values.values.empty()) {
@@ -5082,6 +5941,11 @@ void PrintObject::generate_support_for_preview()
     this->throw_if_canceled();
 }
 
+double PrintObject::print_z_max() const
+{
+    return scale_(m_slicing_params.object_print_z_max);
+}
+
 void PrintObject::update_slicing_parameters()
 {
     // Orca: updated function call for XYZ shrinkage compensation
@@ -5133,9 +5997,17 @@ SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full
     return SlicingParameters::create_from_config(print_config, object_config, object_max_z, object_extruders, object_shrinkage_compensation);
 }
 
+bool PrintObject::is_mm_painted() const
+{
+    return ! this->print()->print_mode().forced() && this->model_object()->is_mm_painted();
+}
+
 // returns 0-based indices of extruders used to print the object (without brim, support and other helper extrusions)
 std::vector<unsigned int> PrintObject::object_extruders() const
 {
+    // EdgeSlicer print modes: Single / Copy / Mirror print the whole object with one filament.
+    if (const PrintModeState &mode = this->print()->print_mode(); mode.forced())
+        return { unsigned(mode.filament) };
     std::vector<unsigned int> extruders;
     extruders.reserve(this->all_regions().size() * 3);
 
@@ -5335,7 +6207,8 @@ static std::vector<t_layer_height_range> collect_mixed_painted_z_ranges(const Pr
 {
     std::vector<t_layer_height_range> mixed_ranges;
     const Print *print = print_object.print();
-    if (object_height <= EPSILON || print == nullptr)
+    // Print modes (Single / Copy / Mirror) ignore the paint: no layer heights for it either.
+    if (object_height <= EPSILON || print == nullptr || print->print_mode().forced())
         return mixed_ranges;
 
     const size_t num_physical = print->config().filament_colour.size();
@@ -5410,7 +6283,8 @@ static std::vector<MixedStateZRanges> collect_mixed_painted_z_ranges_by_state(co
 {
     std::vector<MixedStateZRanges> out;
     const Print *print = print_object.print();
-    if (object_height <= EPSILON || print == nullptr)
+    // Print modes (Single / Copy / Mirror) ignore the paint: no layer heights for it either.
+    if (object_height <= EPSILON || print == nullptr || print->print_mode().forced())
         return out;
 
     const size_t num_physical = print->config().filament_colour.size();
@@ -6506,7 +7380,10 @@ void PrintObject::combine_adaptive_infill()
 //   * The first object layer is never merged. Every merged ladder starts on layer 1, and layer 0 prints as
 //     sliced. Bambu anchors the first band on the bed and then needs per-filament first-layer temperatures,
 //     bed temperature, brim, skirt and the empty-first-layer check to follow a bed contact printed one or more
-//     layers up; none of that exists here, so the bed contact stays a plain first layer.
+//     layers up; none of that exists here, so the bed contact stays a plain first layer. Instead, when only the
+//     bigger nozzles print on the bed, Print::apply() raises the plate's first layer to suit them
+//     (mixed_plate_bed_first_layer(), owner hand test 2026-12-02), and the ladder above it starts on layer 1 as before.
+//     When the finest nozzle prints on the bed too, the first layer stays its height and Print::validate() warns.
 //
 // Id conventions, per the F3 precedent of PR #850: the filament ids in here are 1-based when handed to
 // nozzle_diameter_for_filament() (Edge-wide convention) and 0-based everywhere else.
@@ -6584,11 +7461,17 @@ static unsigned int adaptive_merge_region_filament(const Print &print, unsigned 
     return components.front().extruder;
 }
 
-void PrintObject::compute_adaptive_merge_groups()
+void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_nozzles)
 {
-    for (Layer *layer : m_layers)
-        for (LayerRegion *layerm : layer->regions())
-            layerm->adaptive_merge_patches.clear();
+    // Re-review R2: the probe (bed_slab_nozzles set) only reads the sliced layers.
+    if (bed_slab_nozzles == nullptr) {
+        for (Layer *layer : m_layers)
+            for (LayerRegion *layerm : layer->regions())
+                layerm->adaptive_merge_patches.clear();
+        m_bed_slab_thin_first_layers.clear();
+        m_bed_slab_covered_filaments.clear();
+        m_plate_bed_slab_nozzles_used = this->print()->plate_bed_slab_nozzles();
+    }
 
     // Only meaningful when different nozzle diameters are present. Plate-wide is the right gate:
     // a single-diameter plate never merges, even if one object could invent a finer reference.
@@ -6684,7 +7567,8 @@ void PrintObject::compute_adaptive_merge_groups()
     // Keep the previous slab's floor and the tail's top fixed. Borrow only enough steps from the
     // previous slab to make the tail printable, e.g. 0.5 + 0.1 becomes 0.4 + 0.2 for a 0.8 nozzle.
     // Callers try this only once growing a neighbour inside the preferred window has failed.
-    // A slab resting on the bed belongs to the first band, whose height is fixed; it never donates steps.
+    // A slab resting on the bed belongs to the first band and never donates steps. Its top can still grow: absorb()
+    // lifts it over a tail too thin to print on its own (a 0.5 mm part on a 0.8 prints one 0.5 slab).
     auto split_before_tail = [&](size_t bottom_idx, size_t previous_top_idx, size_t tail_top_idx,
                                  const AdaptiveLayerHeightRange &range, size_t &split_top_idx) {
         if (bottom_idx == 0 || bottom_idx >= previous_top_idx || previous_top_idx >= tail_top_idx)
@@ -6724,22 +7608,96 @@ void PrintObject::compute_adaptive_merge_groups()
         bool                     floating { false };
     };
     std::vector<PendingOrphan> pending_orphans;
-    for (size_t region_id = 0; region_id < region_count; ++ region_id) {
-        const double nozzle = region_nozzles[region_id];
-        if (nozzle <= EPSILON)
-            continue;
-        const AdaptiveLayerHeightRange range = region_ranges[region_id];
-        size_t band_size = adaptive_layer_band_size(nozzle, min_nozzle, m_slicing_params.layer_height, range);
+    auto region_band_size = [&](size_t region_id) {
+        const double                   nozzle    = region_nozzles[region_id];
+        const AdaptiveLayerHeightRange range     = region_ranges[region_id];
+        size_t                         band_size = adaptive_layer_band_size(nozzle, min_nozzle, m_slicing_params.layer_height, range);
         // H3C fix (2026-11-06): a process chosen for this coarser nozzle sets its slab height (its own layer height in whole
         // base layers, in the same window) instead of the size ratio. The finest nozzle keeps printing the plate's layer height.
         if (nozzle > min_nozzle + EPSILON)
             band_size = nozzle_process_band_size(
                 nozzle_layer_height_for_filament(print_config, adaptive_merge_region_filament(*this->print(), (unsigned int) this->printing_region(region_id).config().wall_filament.value)),
                 band_size, m_slicing_params.layer_height, range.min_height, range.max_height);
+        return band_size;
+    };
+    // Owner go 2026-12-02: a nozzle that prints on layer 0 when that layer is too thin for it instead prints a bed slab
+    // of about half its diameter (adaptive_first_slab_top()), Bambu's first band anchored at the object base. "Too thin"
+    // and the slab height are read against what the nozzle can extrude (adaptive_layer_height_range()), not against the
+    // ladder window: a configured min layer height above the first layer is no reason to merge it. The slab never
+    // reaches above the region's own material from the bed up: a part shorter than the slab would grow to the slab
+    // height (a part thinner than the nozzle's minimum keeps its as-sliced first layer, and the warning). A region whose
+    // nozzle prints every layer as sliced (band size 1) has no slab.
+    auto region_first_slab_top = [&](size_t region_id, size_t band_size) -> size_t {
+        const double nozzle = region_nozzles[region_id];
+        if (nozzle <= EPSILON || band_size < 2 || ! this->bed_slab_allowed())
+            return 0;
+        size_t bed_run = 0;
+        while (bed_run < layer_count && ! m_layers[bed_run]->get_region(region_id)->raw_slices.empty())
+            ++ bed_run;
+        return bed_run > 1 ? adaptive_first_slab_top(std::vector<double>(layer_heights.begin(), layer_heights.begin() + bed_run),
+                                                     nozzle, adaptive_layer_height_range(nozzle)) : 0;
+    };
+    // Review S4: one nozzle keeps one ladder. Once any region of a nozzle prints a bed slab, every region of that nozzle
+    // (a shorter part on the bed, a part that starts above the bed) and its support (SupportMergePlan.cpp, which takes
+    // the slab over the whole stack the same way) continue the ladder above the nozzle's full slab. A nozzle without a
+    // bed slab keeps its ladder from layer 1, as before.
+    // Re-review R2: one ladder per nozzle for the whole plate. Print::process() collects the nozzles any object gives a
+    // bed slab (the probe below) before the first object plans, and every object without a raft takes the slab phase
+    // for those nozzles too, with its walls here and its support (SupportMergePlan.cpp) alike.
+    std::vector<std::pair<double, size_t>> nozzle_slab_tops;
+    auto add_slab_nozzle = [&](double nozzle) {
+        if (nozzle <= EPSILON || std::any_of(nozzle_slab_tops.begin(), nozzle_slab_tops.end(),
+                                             [nozzle](const std::pair<double, size_t> &v) { return std::abs(v.first - nozzle) < EPSILON; }))
+            return;
+        nozzle_slab_tops.emplace_back(nozzle, adaptive_first_slab_top(layer_heights, nozzle, adaptive_layer_height_range(nozzle)));
+    };
+    for (size_t region_id = 0; region_id < region_count; ++ region_id)
+        if (region_first_slab_top(region_id, region_band_size(region_id)) > 0)
+            add_slab_nozzle(region_nozzles[region_id]);
+    if (bed_slab_nozzles != nullptr) {
+        // Support set to a filament whose nozzle the first layer is too thin for slabs from the bed (D3).
+        if (this->bed_slab_allowed() && (m_config.enable_support.value || m_config.enforce_support_layers.value > 0) &&
+            m_config.support_filament.value > 0) {
+            const double nozzle = nozzle_diameter_for_filament(print_config, (unsigned int) m_config.support_filament.value);
+            if (nozzle > EPSILON && adaptive_first_slab_top(layer_heights, nozzle, adaptive_layer_height_range(nozzle)) > 0)
+                add_slab_nozzle(nozzle);
+        }
+        for (const auto &[nozzle, top] : nozzle_slab_tops)
+            if (top > 0)
+                bed_slab_nozzles->emplace_back(nozzle);
+        return;
+    }
+    if (this->bed_slab_allowed())
+        for (double nozzle : this->print()->plate_bed_slab_nozzles())
+            add_slab_nozzle(nozzle);
+    auto nozzle_slab_top = [&nozzle_slab_tops](double nozzle) -> size_t {
+        for (const auto &[n, top] : nozzle_slab_tops)
+            if (std::abs(n - nozzle) < EPSILON)
+                return top;
+        return 0;
+    };
+    for (size_t region_id = 0; region_id < region_count; ++ region_id) {
+        const double nozzle = region_nozzles[region_id];
+        if (nozzle <= EPSILON)
+            continue;
+        const AdaptiveLayerHeightRange range = region_ranges[region_id];
+        const size_t band_size = region_band_size(region_id);
 
         std::vector<unsigned char> has_material(layer_count, 0);
         for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
             has_material[layer_idx] = ! m_layers[layer_idx]->get_region(region_id)->raw_slices.empty();
+
+        // Review S5: a bed region whose first layer is too thin for its nozzle and that gets no bed slab (a one layer run
+        // from the bed, a band size of 1, a part thinner than the nozzle's minimum). make_perimeters() warns unless the
+        // plate's first layer check (Print::validate()) already does.
+        if (has_material[0] && this->bed_slab_allowed() &&
+            layer_heights[0] < adaptive_layer_height_range(nozzle).min_height - EPSILON &&
+            region_first_slab_top(region_id, band_size) == 0) {
+            const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
+            if (std::none_of(m_bed_slab_thin_first_layers.begin(), m_bed_slab_thin_first_layers.end(),
+                             [filament](const std::pair<unsigned int, double> &v) { return v.first == filament; }))
+                m_bed_slab_thin_first_layers.emplace_back(filament, nozzle);
+        }
 
         if (band_size < 2) {
             // This nozzle extrudes the slicing grid itself, so it prints every layer exactly as sliced.
@@ -6754,16 +7712,17 @@ void PrintObject::compute_adaptive_merge_groups()
         }
 
         // One diameter owns one ladder. Region/colour start layers do not create a new phase.
-        // Edge: the ladder starts on layer 1; layer 0 is the bed contact and prints as sliced (a fixed-grid
-        // event below), so no band is anchored at the object base and Bambu's first-band path never runs.
-        // The support merge plan (SupportMergePlan.cpp) builds its fixed ladders through the same helper, so a
-        // support slab only ever ends on a band top the walls of that nozzle use.
-        std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(layer_heights, band_size, range, band_tops);
+        // Edge: layer 0 is the bed contact and prints as sliced (a fixed-grid event below), and the ladder starts on
+        // layer 1, or above the nozzle's bed slab (region_first_slab_top(), nozzle_slab_tops above). The slab takes the
+        // first layer settings (LayerRegion::bed_slab()).
+        const size_t first_slab_top = region_first_slab_top(region_id, band_size);
+        std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(layer_heights, band_size, range, band_tops, first_slab_top,
+                                                                           nozzle_slab_top(nozzle));
 
         std::vector<AdaptiveLayerBand> live_bands;
         std::vector<unsigned char>     covered(layer_count, 0);
         covered[0] = 1;
-        if (has_material[0])
+        if (has_material[0] && first_slab_top == 0)
             events.push_back({ region_id, nozzle, range, { 0, 0, layer_heights[0] }, 0, false });
         for (const AdaptiveLayerBand &band : bands) {
             AdaptiveLayerBand live = band;
@@ -7050,7 +8009,8 @@ void PrintObject::compute_adaptive_merge_groups()
                 // ceiling used when it was accepted; otherwise it is turned into an empty patch here.
                 if (height > event.nozzle + EPSILON)
                     continue;
-                if (height < event.range.min_height - EPSILON) {
+                // Review N6: the bed slab was sized against what the nozzle can extrude, not the ladder window.
+                if (height < (first_band ? adaptive_layer_height_range(event.nozzle).min_height : event.range.min_height) - EPSILON) {
                     thin_bottom_idx = bottom_idx;
                     break;
                 }
@@ -7319,10 +8279,23 @@ void PrintObject::compute_adaptive_merge_groups()
                 if (! region->adaptive_merge_patches.empty())
                     continue;
                 Surfaces kept;
-                for (const Surface &surface : region->slices.surfaces)
-                    for (ExPolygon &expolygon : diff_ex(ExPolygons{ surface.expolygon }, claim.area))
+                double   area_before = 0., area_after = 0.;
+                for (const Surface &surface : region->slices.surfaces) {
+                    area_before += surface.expolygon.area();
+                    for (ExPolygon &expolygon : diff_ex(ExPolygons{ surface.expolygon }, claim.area)) {
+                        area_after += expolygon.area();
                         kept.emplace_back(surface, std::move(expolygon));
+                    }
+                }
                 region->slices.set(std::move(kept));
+                // Review S6 (lead decision): Bambu's rule stays, the slab keeps the layer-0 outline and fills over a part
+                // that starts inside it above the bed. make_perimeters() names the object; more than 0.01 mm2 counts.
+                if (layer_idx > 0 && area_before - area_after > sqr(scaled<double>(0.1))) {
+                    const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
+                    if (std::find(m_bed_slab_covered_filaments.begin(), m_bed_slab_covered_filaments.end(), filament) ==
+                        m_bed_slab_covered_filaments.end())
+                        m_bed_slab_covered_filaments.emplace_back(filament);
+                }
             }
 }
 

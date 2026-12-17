@@ -8,6 +8,7 @@
 #include <cctype>
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <cstdlib>
@@ -606,13 +607,12 @@ std::string PythonInterpreter::bundled_uv_path()
 
     // The error_code overloads treat an uninspectable path (e.g. an unrecognized Windows volume) as absent.
     boost::system::error_code ec;
-    const fs::path configured_uv = ORCA_BUNDLED_UV_EXECUTABLE;
-    if (!configured_uv.empty() && fs::is_regular_file(configured_uv, ec))
-        return configured_uv.string();
 
-    // <binary dir>/tools/uv covers the macOS bundle (Contents/MacOS/tools/uv)
-    // and build-tree runs; <resources>/tools/uv covers the install() and
-    // AppImage layouts.
+    // The copy that ships with this build first. <binary dir>/tools/uv covers the macOS bundle
+    // (Contents/MacOS/tools/uv) and build-tree runs; <resources>/tools/uv covers the install() and
+    // AppImage layouts. The path configured at build time comes last (unit tests, whose resources
+    // folder is the source tree's): an installed package must never prefer a build machine's path
+    // such as C:/Dev/tools/... that another account on the user's PC could create.
     const std::string uv_exe               = executable_name("uv");
     const std::vector<fs::path> candidates = {
         fs::path(resources_dir()) / "tools" / "uv" / uv_exe,
@@ -623,6 +623,10 @@ std::string PythonInterpreter::bundled_uv_path()
         if (fs::is_regular_file(candidate, ec))
             return candidate.string();
     }
+
+    const fs::path configured_uv = ORCA_BUNDLED_UV_EXECUTABLE;
+    if (!configured_uv.empty() && fs::is_regular_file(configured_uv, ec))
+        return configured_uv.string();
 
     return {};
 }
@@ -717,6 +721,25 @@ bool PythonInterpreter::initialize()
         // Isolated config in the helper: AppContainer cannot probe %APPDATA%, the registry, or
         // the user site. Explicit module_search_paths so encodings is found without those probes.
         const bool in_helper = plugin_ipc::in_child_process();
+        // The first PyConfig_Set*String call pre-initializes Python, and the non-isolated config
+        // pre-initializes with configure_locale=1: the process's LC_CTYPE becomes the user locale.
+        // That changes isalnum() & co. for all of EdgeSlicer's C++ (URL encoding passed non-ASCII
+        // bytes through raw). Put the app's LC_CTYPE back once Python is up, or on any failure.
+        struct CtypeGuard
+        {
+            std::string saved;
+            CtypeGuard()
+            {
+                if (const char* now = std::setlocale(LC_CTYPE, nullptr))
+                    saved = now;
+            }
+            void restore()
+            {
+                if (!saved.empty())
+                    std::setlocale(LC_CTYPE, saved.c_str());
+            }
+            ~CtypeGuard() { restore(); }
+        } ctype_guard;
         PyConfig   config;
         if (in_helper)
             PyConfig_InitIsolatedConfig(&config);
@@ -815,6 +838,7 @@ bool PythonInterpreter::initialize()
             PyConfig_Clear(&config);
             return false;
         }
+        ctype_guard.restore();
         // PyConfig is cleared by pybind11's initialize_interpreter() internally.
         BOOST_LOG_TRIVIAL(debug) << "py::scoped_interpreter initialized successfully";
         pyconfig_child_log(std::string("Py init end home=") + python_home);

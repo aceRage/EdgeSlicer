@@ -2,6 +2,7 @@
 #define slic3r_GUI_NotificationManager_hpp_
 
 #include "GUI_App.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "Plater.hpp"
 #include "GLCanvas3D.hpp"
 #include "Event.hpp"
@@ -157,6 +158,8 @@ enum class NotificationType
         FilamentIncompatibleMixed,
     // EdgeSlicer: the one-time "turn on crash reports?" offer after a crash (GUI_App::post_init).
     CrashReportOffer,
+    // EdgeSlicer: a project opened with some of its values put back to the system presets' (Keep project values).
+    ProjectValuesReset,
     // EdgeSlicer: pre-slice print-by-object caution. Advisory (Warning level), not a slicing error.
     PrintByObjectCaution,
     // EdgeSlicer: a Bambu two-extruder plate was not sliced because its filament arrangement is
@@ -176,6 +179,9 @@ enum class NotificationType
     MixedSublayerVariableLayerHeight,
     // EdgeSlicer: a Bambu Studio project's mixed filament slots were converted to mixed rows on open. Appended.
     MixedSublayerBambuImport,
+    // EdgeSlicer: a project's flushing volumes were damaged (a scrambled Bambu per-nozzle list) and were recalculated
+    // from the filament colours on open (H2C flush fix PR 2). One at a time. Appended.
+    FlushVolumesRepaired,
 };
 
 class NotificationManager
@@ -224,6 +230,8 @@ public:
 	// EdgeSlicer: the crash-report offer. It asks a question, so it does not fade out; closing it
 	// is the "no".
 	void push_crash_report_offer(const std::string& text, const std::string& hypertext, std::function<bool(wxEvtHandler*)> callback);
+	// EdgeSlicer: values of an opened project were put back to the system presets'. Stays until closed or acted on.
+	void push_project_values_reset(const std::string& text, const std::string& hypertext, std::function<bool(wxEvtHandler*)> callback);
 	// Removes all notifications of type from m_waiting_notifications
 	void stop_delayed_notifications_of_type(const NotificationType type);
 	// Creates Validate Error notification with a custom text and no fade out.
@@ -328,6 +336,15 @@ public:
     void set_in_preview(bool preview);
 	// Calls set_in_preview to apply appearing or disappearing of some notificatons;
 	void apply_in_preview() { set_in_preview(m_in_preview); }
+	// EdgeSlicer: streamer mode (the camera button next to the view options eye). While on, the
+	// notifications that do not stop the user are not drawn; they stay in the queue, so the ones still
+	// current show again when it is turned off. In memory only: it starts off on every launch.
+	void set_streamer_mode(bool on) { m_streamer_mode = on; }
+	bool is_streamer_mode() const { return m_streamer_mode; }
+	// Whether a notification is drawn. Kept in streamer mode: every error (they block slicing or export),
+	// the few lower-level notifications that also say why slicing did not run, and running progress bars
+	// (the slicing one only while slicing; its "complete" / "cancelled" summary is hidden).
+	static bool streamer_mode_shows(bool streamer_on, NotificationType type, NotificationLevel level, bool slicing_progress_active);
 	// Move to left to avoid colision with variable layer height gizmo.
 	void set_move_from_overlay(bool move) { m_move_from_overlay = move; }
 	// perform update_state on each notification and ask for more frames if needed, return true for render needed
@@ -929,6 +946,8 @@ private:
 	std::unordered_set<int>      m_used_timestamps;
 	// True if G-code preview is active. False if the Plater is active.
 	bool                         m_in_preview { false };
+	// EdgeSlicer: see set_streamer_mode(). Never saved.
+	bool                         m_streamer_mode { false };
 	int                          m_in_view{ 0 };
 	// True if the layer editing is enabled in Plater, so that the notifications are shifted left of it.
 	bool                         m_move_from_overlay { false };
@@ -987,7 +1006,7 @@ private:
 			_u8L("The number of user presets cached in the cloud has exceeded the upper limit, newly created user presets can only be used locally."), 
 			_u8L("Wiki"),
                          [](wxEvtHandler* evnthndlr) {
-				wxLaunchDefaultBrowser("https://wiki.bambulab.com/en/software/bambu-studio/3rd-party-printer-profile#cloud-user-presets-limit");
+				Slic3r::GUI::launch_default_browser("https://wiki.bambulab.com/en/software/bambu-studio/3rd-party-printer-profile#cloud-user-presets-limit");
 				return false;
              }},
 

@@ -1,0 +1,8 @@
+{
+	"type": "filament",
+	"name": "Elegoo PLA-CF @base NEP",
+	"inherits": "Elegoo PLA @base NEP",
+	"from": "system",
+	"filament_id": "OFln72PT",
+	"instantiation": "false"
+}

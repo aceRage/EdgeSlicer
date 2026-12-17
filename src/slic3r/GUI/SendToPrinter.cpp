@@ -1,7 +1,9 @@
 #include "SendToPrinter.hpp"
+#include "PopupDeviceSort.hpp"
 #include "I18N.hpp"
 
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/UploadName.hpp"
 #include "libslic3r/Thread.hpp"
 #include "BambuSendDiagnosis.hpp"
 #include "GUI.hpp"
@@ -127,16 +129,10 @@ void SendToPrinterDialog::on_rename_enter()
     auto     m_valid_type = Valid;
     wxString info_line;
 
-    const char* unusable_symbols = "<>[]:/\\|?*\"";
-
+    // Characters the host cannot take are removed from the name, with no prompt.
+    if (!wxString(new_file_name).Trim().empty()) // an empty / blank name keeps its own prompt below
+        new_file_name = from_u8(Slic3r::sanitize_upload_filename(new_file_name.ToUTF8().data(), Slic3r::upload_name_rules::bambu()));
     const std::string unusable_suffix = PresetCollection::get_suffix_modified(); //"(modified)";
-    for (size_t i = 0; i < std::strlen(unusable_symbols); i++) {
-        if (new_file_name.find_first_of(unusable_symbols[i]) != std::string::npos) {
-            info_line = _L("Name is invalid;") + "\n" + _L("illegal characters:") + " " + unusable_symbols;
-            m_valid_type = NoValid;
-            break;
-        }
-    }
 
     if (m_valid_type == Valid && new_file_name.find(unusable_suffix) != std::string::npos) {
         info_line = _L("Name is invalid;") + "\n" + _L("illegal suffix:") + "\n\t" + from_u8(PresetCollection::get_suffix_modified());
@@ -863,7 +859,8 @@ void SendToPrinterDialog::on_print_job_cancel(wxCommandEvent &evt)
 std::vector<std::string> SendToPrinterDialog::sort_string(std::vector<std::string> strArray)
 {
     std::vector<std::string> outputArray;
-    std::sort(strArray.begin(), strArray.end());
+    // Natural, case-insensitive: "Printer 2" before "Printer 10" (PopupDeviceSort.hpp).
+    std::sort(strArray.begin(), strArray.end(), [](const std::string &a, const std::string &b) { return natural_compare(a, b) < 0 || (natural_compare(a, b) == 0 && a < b); });
     std::vector<std::string>::iterator st;
     for (st = strArray.begin(); st != strArray.end(); st++) { outputArray.push_back(*st); }
 

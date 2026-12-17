@@ -1,6 +1,7 @@
 #pragma once
 
 #include <libslic3r/Semver.hpp>
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <cctype>
 #include <stdexcept>
@@ -17,7 +18,7 @@ namespace orca_api_version_detail {
 
 inline void trim_inplace(std::string& value)
 {
-    auto is_space = [](unsigned char ch) { return std::isspace(ch) != 0; };
+    auto is_space = [](unsigned char ch) { return Slic3r::is_ascii_space(ch) != 0; };
     while (!value.empty() && is_space(static_cast<unsigned char>(value.front())))
         value.erase(value.begin());
     while (!value.empty() && is_space(static_cast<unsigned char>(value.back())))

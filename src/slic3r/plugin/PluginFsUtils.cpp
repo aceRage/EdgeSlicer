@@ -1,4 +1,5 @@
 #include "PluginFsUtils.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
@@ -159,7 +160,7 @@ bool delete_plugin_root(const boost::filesystem::path& resolved_root, const std:
         return false;
     }
 
-    const auto removed_count = fs::remove_all(resolved_root, ec);
+    const auto removed_count = fs::remove_all(extended_path(resolved_root), ec);
     if (ec) {
         // TRN %1% is a folder path, %2% the system error message.
         error = GUI::format(_u8L("Failed to delete plugin folder %1%: %2%"), resolved_root.string(), ec.message());
@@ -167,6 +168,8 @@ bool delete_plugin_root(const boost::filesystem::path& resolved_root, const std:
     }
 
     if (removed_count == 0) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugin deletion removed 0 files from " << resolved_root.string()
+                                   << "; the folder may already be absent or may not have been accessible.";
         return true;
     }
 
@@ -405,14 +408,16 @@ bool is_valid_plugin_id(const std::string& id)
         return false;
     if (id == "." || id == ".." || id[0] == '.' || id.rfind("__", 0) == 0)
         return false;
+    if (is_reserved_plugin_directory_name(id))
+        return false;
     // `test.` is reserved for the sandbox test harness (EdgeSlicer.t.* monikers).
-    if (id.size() >= 5 && id[4] == '.' && std::tolower(static_cast<unsigned char>(id[0])) == 't' &&
-        std::tolower(static_cast<unsigned char>(id[1])) == 'e' && std::tolower(static_cast<unsigned char>(id[2])) == 's' &&
-        std::tolower(static_cast<unsigned char>(id[3])) == 't')
+    if (id.size() >= 5 && id[4] == '.' && Slic3r::ascii_tolower(static_cast<unsigned char>(id[0])) == 't' &&
+        Slic3r::ascii_tolower(static_cast<unsigned char>(id[1])) == 'e' && Slic3r::ascii_tolower(static_cast<unsigned char>(id[2])) == 's' &&
+        Slic3r::ascii_tolower(static_cast<unsigned char>(id[3])) == 't')
         return false;
 
     for (unsigned char ch : id) {
-        if (std::isalnum(ch) || ch == '_' || ch == '-' || ch == '.')
+        if (Slic3r::is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.')
             continue;
         return false;
     }
@@ -634,7 +639,7 @@ std::string normalize_package_name(const std::string& name)
         if (ch == '-' || ch == '.')
             result += '_';
         else
-            result += static_cast<char>(std::tolower(ch));
+            result += static_cast<char>(Slic3r::ascii_tolower(ch));
     }
     return result;
 }
@@ -661,7 +666,7 @@ void parse_metadata_rfc822(const std::string&        content,
         if (current_header.empty())
             return;
         std::string lower = current_header;
-        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return Slic3r::ascii_tolower(c); });
 
         if (lower == "name")
             out_name = current_value;
@@ -721,10 +726,19 @@ void parse_metadata_rfc822(const std::string&        content,
 
 } // namespace
 
+bool is_reserved_plugin_directory_name(const std::string& name)
+{
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
+    return lower == PLUGIN_SUBSCRIBED_DIR || lower == PLUGIN_DATA_DIR || lower == PLUGIN_DEPENDENCY_LOCKS_DIR;
+}
+
 bool is_ignored_plugin_directory(const boost::filesystem::path& path)
 {
+    // Owner log 2026-12-01: dependency_locks (#1261) was reported as an invalid plugin package
+    // at every start.
     const std::string name = path.filename().string();
-    return name.empty() || name[0] == '.' || name.rfind("__", 0) == 0 || name == PLUGIN_SUBSCRIBED_DIR || name == PLUGIN_DATA_DIR;
+    return name.empty() || name[0] == '.' || name.rfind("__", 0) == 0 || is_reserved_plugin_directory_name(name);
 }
 
 bool is_safe_relative_path(const boost::filesystem::path& path)
@@ -1017,6 +1031,8 @@ InstallStateReadStatus read_install_state_status(const boost::filesystem::path& 
             // key, a "true" string, a number or any other type leaves it off.
             if (permissions.contains("full_access") && permissions["full_access"].is_boolean())
                 parsed.permissions.full_access = permissions["full_access"].get<bool>();
+            if (permissions.contains("network_public_https") && permissions["network_public_https"].is_boolean())
+                parsed.permissions.network_public_https = permissions["network_public_https"].get<bool>();
         }
 
         if (state.contains("enabled") && state["enabled"].is_boolean())
@@ -1170,6 +1186,7 @@ bool write_install_state(const boost::filesystem::path& plugin_dir, const Plugin
         {"threading", state.permissions.threading},
         {"events", state.permissions.events},
         {"full_access", state.permissions.full_access},
+        {"network_public_https", state.permissions.network_public_https},
     };
 
     nlohmann::json capabilities = nlohmann::json::array();
@@ -1612,8 +1629,12 @@ std::vector<std::string> collect_resource_texture_files(const std::string& dir, 
 
     for (fs::directory_iterator it(resolved_dir, ec), end; it != end && !ec; it.increment(ec)) {
         const fs::path& path = it->path();
+        // Plugin extraction writes through extended_path(), so a pack file can sit past Windows'
+        // MAX_PATH; the plain path cannot reach it there.
+        const fs::path            io_path = extended_path(path);
+        boost::system::error_code file_ec;
 
-        if (!fs::is_regular_file(path, ec) || ec)
+        if (!fs::is_regular_file(io_path, file_ec) || file_ec)
             continue;
 
         std::string ext = path.extension().string();
@@ -1621,8 +1642,12 @@ std::vector<std::string> collect_resource_texture_files(const std::string& dir, 
         if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp")
             continue;
 
-        // Re-check per file: a symlink inside the pack must not resolve outside it.
-        if (!is_inside_allowed_root(path, resolved_root))
+        // Re-check per file: a symlink inside the pack must not resolve outside it. Any other entry is a
+        // direct child of resolved_dir, checked above. is_inside_allowed_root() resolves the plain path,
+        // so a symlink that path cannot reach is refused rather than trusted.
+        const fs::file_status status = fs::symlink_status(io_path, file_ec);
+        if (file_ec || (fs::is_symlink(status) && (!fs::exists(path, file_ec) || file_ec ||
+                                                   !is_inside_allowed_root(path, resolved_root))))
             continue;
 
         files.push_back(path.string());

@@ -2,12 +2,14 @@
 #define slic3r_GUI_App_hpp_
 
 #include <memory>
+#include "Mcp/AutomationRuntimePtr.hpp"
 #include <string>
 #include "ImGuiWrapper.hpp"
 #include "ConfigWizard.hpp"
 #include "OpenGLManager.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/SettingsView.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/UserNotification.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
@@ -80,6 +82,7 @@ class UserManager;
 class DeviceManager;
 class NetworkAgent;
 class TaskManager;
+class DiscordPresence;
 enum class PresetManagerKind; // libslic3r/PresetManagerModel.hpp
 
 namespace GUI{
@@ -110,6 +113,7 @@ enum FileType
     FT_STEP,
     FT_STL,
     FT_OBJ,
+    FT_DRC,
     FT_AMF,
     FT_3MF,
     FT_GCODE_3MF,
@@ -239,6 +243,8 @@ public:
     }
 };
 
+namespace Mcp { class McpEndpoint; }
+
 class GUI_App : public wxApp
 {
 public:
@@ -323,6 +329,7 @@ private:
     std::unique_ptr<PrintHostJobQueue> m_printhost_job_queue;
 	std::unique_ptr <OtherInstanceMessageHandler> m_other_instance_message_handler;
     std::unique_ptr <wxSingleInstanceChecker> m_single_instance_checker;
+    std::unique_ptr<Slic3r::DiscordPresence> m_discord_presence;
     std::string m_instance_hash_string;
 	size_t m_instance_hash_int;
 
@@ -495,6 +502,10 @@ private:
     void show_message_box(std::string msg) { wxMessageBox(msg); }
     EAppMode get_app_mode() const { return m_app_mode; }
     Slic3r::DeviceManager* getDeviceManager() { return m_device_manager; }
+    // Discord Rich Presence. apply_* reads the preference and starts or stops
+    // the publisher; update_* pushes the current state and is driven from idle.
+    void                   apply_discord_presence_setting();
+    void                   update_discord_presence();
     Slic3r::TaskManager*   getTaskManager() { return m_task_manager; }
     HMSQuery* get_hms_query() { return hms_query; }
     NetworkAgent* getAgent() { return m_agent; }
@@ -511,6 +522,7 @@ private:
     void start_remote_access();
 private:
     static bool s_showcase_render_mode;
+    std::set<std::string> m_settings_view_revealed;
     // S5: runs the render job once the project is loaded, then ends the process with its code.
     void run_showcase_render_job();
 public:
@@ -536,6 +548,9 @@ public:
     // Orca #16291: center of mass markers in Prepare and Preview.
     bool show_center_of_mass() const { return app_config->get_bool("show_center_of_mass"); }
     void toggle_show_center_of_mass() const { app_config->set_bool("show_center_of_mass", !show_center_of_mass()); }
+    // Edge: Surface Collision, where two parts' surfaces touch or cross (Prepare only).
+    bool show_surface_collision() const { return app_config->get_bool("show_surface_collision"); }
+    void toggle_show_surface_collision() const { app_config->set_bool("show_surface_collision", !show_surface_collision()); }
 
     wxString get_inf_dialog_contect () {return m_info_dialog_content;};
 
@@ -856,10 +871,22 @@ public:
     Tab*            get_plate_tab();
     Tab*            get_model_tab(bool part = false);
     Tab*            get_layer_tab();
+    // The settings level: the chosen view plus Developer mode (see GUI_App.cpp).
     ConfigOptionMode get_mode();
+    // Preferences > Developer mode (AppConfig "developer_mode"; legacy user_mode "develop" counts too).
+    bool            developer_mode_on();
     std::string     get_mode_str();
     void            save_mode(const /*ConfigOptionMode*/int mode) ;
     void            update_mode();
+    // Settings views (Basic | Advanced | Bambu selector, libslic3r/SettingsView.hpp). The Bambu view is
+    // AppConfig "settings_view" = "bambu", next to user_mode; get_mode() keeps returning the level.
+    SettingsView    get_settings_view();
+    ViewChoice      get_view_choice();
+    // Writes user_mode + settings_view for a segment and refreshes every settings view (update_mode()).
+    void            save_view_choice(ViewChoice choice);
+    // Options the user jumped to from search (or a hint) while the Bambu view hid them: shown, with the
+    // "Not in Bambu Studio" chip, for the rest of the session or until the view changes.
+    std::set<std::string>& settings_view_revealed() { return m_settings_view_revealed; }
     // Curved tops P3: Developer mode on and the Developer setting lines shown (the developer-override gate).
     bool            curved_tops_developer_lines_shown();
     void            update_internal_development();
@@ -966,6 +993,25 @@ public:
 
     // Parameters extracted from the command line to be passed to GUI after initialization.
     GUI_InitParams* init_params { nullptr };
+
+    // MCP port (OrcaSlicer #17819), agent test mode only (--mcp): the automation runtime and the endpoint
+    // that serves it on 127.0.0.1. Both null otherwise.
+    Mcp::McpEndpoint*       mcp_endpoint() const { return m_mcp_endpoint; }
+    Mcp::AutomationRuntime* automation() const { return m_automation.get(); }
+    // The main frame is closing (MainFrame::shutdown): for a quit the endpoint closes and the runtime stops,
+    // for a rebuild (language change) the runtime is suspended until recreate_GUI() resumes it.
+    void                    mcp_frame_closing(bool recreate);
+
+private:
+    // Starts the runtime and opens the endpoint; called at the end of post_init() in agent test mode.
+    void                      mcp_start();
+    // Ends both for good; OnExit().
+    void                      mcp_stop();
+    Mcp::AutomationRuntimePtr m_automation;
+    // Owned; a raw pointer because one whose requests have not returned at exit is left in place.
+    Mcp::McpEndpoint*         m_mcp_endpoint { nullptr };
+
+public:
 
     AppConfig*      app_config{ nullptr };
     PresetBundle*   preset_bundle{ nullptr };

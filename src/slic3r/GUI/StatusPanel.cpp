@@ -1,4 +1,5 @@
 #include "StatusPanel.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "FilamentCommands.hpp"
 
 #include "I18N.hpp"
@@ -20,11 +21,15 @@
 #include "CalibUtils.hpp"
 #include "NozzleTempRows.hpp"
 #include "BambuDevicePalette.hpp"
+#include "RemoteControl.hpp"
+#include "SkipObjectsDialog.hpp"
+#include "format.hpp"
 #include <slic3r/GUI/Widgets/ProgressDialog.hpp>
 #include <wx/display.h>
 #include <wx/mstream.h>
 #include <wx/sstream.h>
 #include <wx/zstream.h>
+#include "ToolTempLayout.hpp"
 
 
 namespace Slic3r { namespace GUI {
@@ -148,7 +153,7 @@ static void market_model_scoring_page(int design_id)
         boost::algorithm::replace_first(url, std::to_string(design_id), "");
         url = sub_url + url;
         try {
-            if (!url.empty()) { wxLaunchDefaultBrowser(url); }
+            if (!url.empty()) { Slic3r::GUI::launch_default_browser(url); }
         } catch (...) {
             return;
         }
@@ -337,6 +342,14 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     m_sizer_progressbar->Add(m_button_pause_resume, 0, wxALL, FromDIP(5));
     m_sizer_progressbar->Add(0, 0, 0, wxEXPAND|wxLEFT, FromDIP(18));
     m_sizer_progressbar->Add(m_button_abort, 0, wxALL, FromDIP(5));
+
+    // Skip objects P3: next to Pause / Stop, shown by StatusPanel::update_skip_objects while a print
+    // runs or is paused (the calibration copy of this panel never shows it).
+    m_button_skip_objects = new Button(m_panel_progress, _L("Skip objects"));
+    m_button_skip_objects->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    m_button_skip_objects->SetName("skip_objects");
+    m_button_skip_objects->Hide();
+    m_sizer_progressbar->Add(m_button_skip_objects, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(13));
 
     wxBoxSizer *bSizer_buttons = new wxBoxSizer(wxHORIZONTAL);
     wxBoxSizer *bSizer_text = new wxBoxSizer(wxHORIZONTAL);
@@ -623,6 +636,10 @@ void PrintingTaskPanel::msw_rescale()
     m_gauge_progress->SetHeight(PROGRESSBAR_HEIGHT);
     m_gauge_progress->Rescale();
     m_button_abort->msw_rescale();
+    if (m_button_skip_objects) {
+        m_button_skip_objects->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+        m_button_skip_objects->Rescale();
+    }
     m_bitmap_thumbnail->SetSize(TASK_THUMBNAIL_SIZE);
 }
 
@@ -660,6 +677,7 @@ void PrintingTaskPanel::reset_printing_value()
 {
     this->set_thumbnail_img(m_thumbnail_placeholder.bmp());
     this->set_plate_index(-1);
+    update_end_time(_L("Estimated finish time: ") + NA_STR);
 }
 
 void PrintingTaskPanel::enable_pause_resume_button(bool enable, std::string type)
@@ -721,10 +739,20 @@ void PrintingTaskPanel::update_left_time(wxString time)
     m_staticText_progress_left->SetLabelText(time);
     // No remaining time (idle, preparing, reset): do not leave the last print's finish time up.
     if (time == NA_STR)
-        m_staticText_progress_end->SetLabelText(_L("Estimated finish time: ") + NA_STR);
+        update_end_time(_L("Estimated finish time: ") + NA_STR);
 }
 
-void PrintingTaskPanel::update_left_time(int mc_left_time)
+void PrintingTaskPanel::update_end_time(const wxString& text)
+{
+    // The text changes length ("14:30", "14:30 +1", "Almost complete"), so only touch the label when it
+    // really changed and let its parent re-layout to make room for it.
+    if (m_staticText_progress_end->GetLabelText() != text) {
+        m_staticText_progress_end->SetLabelText(text);
+        m_staticText_progress_end->GetParent()->Layout();
+    }
+}
+
+void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_finished)
 {
     // update gcode progress
     std::string left_time;
@@ -744,22 +772,20 @@ void PrintingTaskPanel::update_left_time(int mc_left_time)
     std::string end_time;
     wxString    end_time_text = NA_STR;
     try {
-        end_time = get_bbl_monitor_end_time_dhm(mc_left_time);
+        end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
     } catch (...) {
         ;
     }
-    if (!end_time.empty())
+    if (is_printing_finished)
+        end_time_text = _L("Finished");
+    else if (mc_left_time <= 0)
+        end_time_text = _L("Almost complete");
+    else if (!end_time.empty())
         end_time_text = wxString::Format("%s", end_time);
     else
         end_time_text = NA_STR;
 
-    const wxString finish_label = _L("Estimated finish time: ") + end_time_text;
-    if (m_staticText_progress_end->GetLabelText() != finish_label) {
-        m_staticText_progress_end->SetLabelText(finish_label);
-        // The label grows from "N/A" to a time; let the stage line give it the room.
-        m_staticText_progress_end->GetParent()->Layout();
-    }
-
+    update_end_time(_L("Estimated finish time: ") + end_time_text);
 }
 
 void PrintingTaskPanel::update_layers_num(bool show, wxString num)
@@ -977,7 +1003,7 @@ void StatusBasePanel::init_bitmaps()
     m_bitmap_timelapse_off = ScalableBitmap(this, wxGetApp().dark_mode() ? "monitor_timelapse_off_dark" : "monitor_timelapse_off", 20);
     m_bitmap_vcamera_on = ScalableBitmap(this, wxGetApp().dark_mode() ? "monitor_vcamera_on_dark" : "monitor_vcamera_on", 20);
     m_bitmap_vcamera_off = ScalableBitmap(this, wxGetApp().dark_mode() ? "monitor_vcamera_off_dark" : "monitor_vcamera_off", 20);
-    m_bitmap_switch_camera = ScalableBitmap(this, wxGetApp().dark_mode() ? "camera_switch_dark" : "camera_switch", 20);
+    m_bitmap_switch_camera = ScalableBitmap(this, wxGetApp().dark_mode() ? "camera_custom_source_dark" : "camera_custom_source", 20);
 
 }
 
@@ -1063,7 +1089,9 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     m_bitmap_recording_img->SetToolTip(_L("Video"));
     m_bitmap_vcamera_img->SetToolTip(_L("Go Live"));
     m_setting_button->SetToolTip(_L("Camera Setting"));
-    m_camera_switch_button->SetToolTip(_L("Switch Camera View"));
+    // "Show custom camera", not "Switch Camera View": the BirdsEye swap in the video bar switches
+    // the printer's own cameras, and two look-alike "switch camera" buttons would be confusing.
+    m_camera_switch_button->SetToolTip(_L("Show custom camera"));
 
     bSizer_monitoring_title->Add(m_camera_switch_button, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
     bSizer_monitoring_title->Add(m_bitmap_sdcard_img, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
@@ -1261,7 +1289,12 @@ wxBoxSizer *StatusBasePanel::create_temp_axis_group(wxWindow *parent)
     content_sizer->Add(0, 0, 0, wxLEFT, FromDIP(18));
     content_sizer->Add(extruder_sizer, 0, wxEXPAND  | wxTOP | wxBOTTOM, FromDIP(12));
 
-    box->SetSizer(content_sizer);
+    // Content row, then the tool / rack strip (ToolTempList; hidden and zero-sized unless the
+    // printer has 9+ tools or a rack that reports temperatures).
+    wxBoxSizer *box_sizer = new wxBoxSizer(wxVERTICAL);
+    box_sizer->Add(content_sizer, 1, wxEXPAND);
+    box_sizer->Add(m_tool_temps->strip_sizer(), 0, wxEXPAND);
+    box->SetSizer(box_sizer);
     sizer->Add(box, 0, wxEXPAND | wxALL, FromDIP(9));
 
     return sizer;
@@ -1300,6 +1333,11 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
 
     sizer->Add(m_tempCtrl_nozzle_deputy, 0, wxEXPAND | wxALL, 1);
     sizer->Add(m_tempCtrl_nozzle, 0, wxEXPAND | wxALL, 1);
+
+    // 3+ tools: compact rows / grid here; 9+ tools and the H3C rack: a strip under the box.
+    m_tool_temps = std::make_unique<ToolTempList>(parent, m_tempCtrl_nozzle, tempinput_text_colour, tempinput_border_colour, nozzle_temp_range[0],
+                                                  nozzle_temp_range[1]);
+    sizer->Add(m_tool_temps->column_sizer(), 0, wxEXPAND);
 
     m_line_nozzle = new StaticLine(parent);
     m_line_nozzle->SetLineColour(STATIC_BOX_LINE_COL);
@@ -1479,10 +1517,12 @@ void StatusBasePanel::reset_temp_misc_control()
     m_tempCtrl_bed->GetTextCtrl()->SetValue(TEMP_BLANK_STR);
     m_tempCtrl_chamber->SetLabel(TEMP_BLANK_STR);
     m_tempCtrl_chamber->GetTextCtrl()->SetValue(TEMP_BLANK_STR);
+    if (m_tool_temps) m_tool_temps->reset_values();
     m_button_unload->Show();
 
     m_tempCtrl_nozzle->Enable(true);
     m_tempCtrl_nozzle_deputy->Enable(true);
+    if (m_tool_temps) m_tool_temps->enable(true);
     m_tempCtrl_chamber->Enable(true);
     m_tempCtrl_bed->Enable(true);
 
@@ -1823,6 +1863,10 @@ StatusPanel::StatusPanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, co
 
     Bind(wxCUSTOMEVT_SET_TEMP_FINISH, [this](wxCommandEvent e) {
         int id = e.GetInt();
+        if (m_tool_temps && m_tool_temps->on_finish(id, [this](TempInput *ctrl, int extruder_id, int &hold_count) {
+                send_nozzle_temp(ctrl, hold_count, extruder_id);
+            }))
+            return;
         if (id == m_tempCtrl_bed->GetType()) {
             on_set_bed_temp();
         } else if (id == m_tempCtrl_nozzle->GetType()) {
@@ -1835,10 +1879,19 @@ StatusPanel::StatusPanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, co
     });
 
 
+    m_tool_temps->set_layout_callback([this]() {
+        Layout();
+        Refresh();
+    });
+
     // Connect Events
     m_project_task_panel->get_bitmap_thumbnail()->Connect(wxEVT_LEFT_DOWN, wxMouseEventHandler(StatusPanel::refresh_thumbnail_webrequest), NULL, this);
     m_project_task_panel->get_pause_resume_button()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_subtask_pause_resume), NULL, this);
     m_project_task_panel->get_abort_button()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_subtask_abort), NULL, this);
+    m_project_task_panel->get_skip_objects_button()->Bind(wxEVT_BUTTON, &StatusPanel::on_skip_objects, this);
+    // The button's state comes from the phone's row for this printer, read on a worker thread.
+    m_skip_watch = std::make_unique<SkipObjectsWatch>(
+        [this](const std::string& key, const SkipObjects::Desk::ButtonState& state) { apply_skip_objects_state(key, state); });
     m_project_task_panel->get_market_scoring_button()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_market_scoring), NULL, this);
     m_project_task_panel->get_market_retry_buttom()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_market_retry), NULL, this); 
     m_project_task_panel->get_clean_button()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_print_error_clean), NULL, this);
@@ -2062,6 +2115,50 @@ void StatusPanel::on_subtask_abort(wxCommandEvent &event)
     }
     abort_dlg->update_text(_L("Are you sure you want to cancel this print?"));
     abort_dlg->on_show();
+}
+
+void StatusPanel::on_skip_objects(wxCommandEvent &event)
+{
+    if (!obj) return;
+    const std::string dev_id = obj->dev_id;
+    SkipObjectsDialog dlg(wxGetApp().mainframe, dev_id, from_u8(obj->dev_name));
+    dlg.ShowModal();
+    // A skip may have gone out: ask the row again at the next update.
+    if (m_skip_watch) m_skip_watch->invalidate();
+}
+
+void StatusPanel::update_skip_objects(MachineObject *obj)
+{
+    Button *btn = m_project_task_panel->get_skip_objects_button();
+    if (!btn || !m_skip_watch) return;
+    // The MachineObject is read here, on the GUI thread; the row (the skip index or the archive) on
+    // the watch's worker.
+    const SkipObjects::Bambu::Push push = obj ? RemoteControl::bambu_skip_push(obj) : SkipObjects::Bambu::Push();
+    const bool show = obj && m_current_print_mode == PRINGINT && !obj->is_system_printing() && !obj->is_in_calibration() &&
+                      SkipObjects::Bambu::is_printing(push);
+    if (show != btn->IsShown()) {
+        if (show) {
+            // Until the row is read: disabled, saying so.
+            btn->Enable(false);
+            btn->SetToolTip(_L("Checking whether objects can be skipped..."));
+            m_skip_watch->invalidate();
+        }
+        btn->Show(show);
+        btn->GetParent()->Layout();
+    }
+    if (show) m_skip_watch->poll_bambu(push);
+}
+
+void StatusPanel::apply_skip_objects_state(const std::string &key, const SkipObjects::Desk::ButtonState &state)
+{
+    Button *btn = m_project_task_panel->get_skip_objects_button();
+    if (!btn || !obj || obj->dev_id != state.target) return;
+    btn->Enable(state.enable);
+    if (state.enable)
+        btn->SetToolTip(state.skipped > 0 ? format_wxstr(_L("Pick objects of this print to skip (%1% of %2% skipped)."), state.skipped, state.total) :
+                                            _L("Pick objects of this print to skip."));
+    else
+        btn->SetToolTip(skip_objects_text(state.message));
 }
 
 void StatusPanel::error_info_reset()
@@ -2473,6 +2570,7 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
     if (!temp_area) {
         m_tempCtrl_nozzle->Enable(false);
         m_tempCtrl_nozzle_deputy->Enable(false);
+        m_tool_temps->enable(false);
         m_tempCtrl_bed->Enable(false);
         m_tempCtrl_chamber->Enable(false);
         m_switch_speed->Enable(false);
@@ -2484,6 +2582,7 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
     } else {
         m_tempCtrl_nozzle->Enable();
         m_tempCtrl_nozzle_deputy->Enable();
+        m_tool_temps->enable(true);
         m_tempCtrl_bed->Enable();
         m_tempCtrl_chamber->Enable();
         m_switch_speed->Enable();
@@ -2494,6 +2593,35 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
         m_switch_cham_fan->Enable();
     }
 }
+
+namespace {
+
+// MachineObject -> the strip's rack slots. Only a direct-connected rack (the H3C's kind, as
+// Bambu Studio shows rack temperatures only there). The temperatures are the phase 4 fields of
+// struct Nozzle (BambuRackTemps::parse_nozzle_temp); a rack that reports none gives no slots, so
+// no strip and the panel as before. Tool kinds come later (feat/craft-tool-kinds); until then
+// every slot is a nozzle.
+RackEntries rack_entries_of(MachineObject *obj)
+{
+    if (!obj || !obj->has_rack_ams()) return RackEntries();
+    std::vector<RackNozzleSample> samples;
+    for (const Nozzle &n : obj->m_nozzle_data.nozzles) {
+        RackNozzleSample s;
+        s.report_id = n.id;
+        s.addr_id   = n.addr_id;
+        s.exist     = n.exist;
+        s.diameter  = n.diameter;
+        s.high_flow = n.volume_exact == NozzleVolumeType::nvtHighFlow || n.volume_exact == NozzleVolumeType::nvtTPUHighFlow ||
+                      n.volume_exact == NozzleVolumeType::nvtE3DHighFlow;
+        s.has_temp  = n.has_temp;
+        s.temp      = n.temp;
+        s.target    = n.target_temp;
+        samples.push_back(s);
+    }
+    return rack_entries(samples);
+}
+
+} // namespace
 
 void StatusPanel::update_temp_ctrl(MachineObject *obj)
 {
@@ -2522,8 +2650,25 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
         for (const Extder &e : obj->m_extder_data.extders) samples.push_back({e.id, e.temp, e.target_temp});
         nozzle_rows = nozzle_temp_rows(samples, obj->m_extder_data.total_extder_count, obj->m_extder_data.current_extder_id);
     }
+    // Rack slots (H3C) and the layout for this many tools (ToolTempLayout.hpp). One and two tools
+    // keep the two fixed rows below exactly as before; 3+ tools go to ToolTempList.
+    const RackEntries        rack       = rack_entries_of(obj);
+    const ToolTempLayoutPlan plan       = tool_temp_layout(int(nozzle_rows.size()), int(rack.slots.size()));
+    const bool               list_tools = !plan.uses_fixed_rows();
+    const int                nozzle_max_all = obj->nozzle_max_temperature > -1 ? obj->nozzle_max_temperature : nozzle_temp_range[1];
+    if (list_tools) {
+        set_nozzle_temp_layout(false);
+        set_tool_list_layout(true, plan.column == ToolColumn::InStrip);
+        m_tool_temps->update(plan, tool_entries_from_rows(nozzle_rows), rack.slots, nozzle_max_all);
+    } else {
+        set_tool_list_layout(false, false);
+        m_tool_temps->update(plan, {}, rack.slots, nozzle_max_all);
+    }
+
     const bool dual_nozzle = nozzle_rows.size() == 2;
-    if (dual_nozzle) {
+    if (list_tools) {
+        // the list did it all
+    } else if (dual_nozzle) {
         // Badges first: they change the rows' width, which the layout pass below measures.
         m_nozzle_deputy_ctrl_extruder_id = nozzle_rows[0].extruder_id;
         m_nozzle_ctrl_extruder_id        = nozzle_rows[1].extruder_id;
@@ -2532,11 +2677,17 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     } else {
         m_nozzle_ctrl_extruder_id = 0;
     }
-    set_nozzle_temp_layout(dual_nozzle);
+    if (!list_tools) set_nozzle_temp_layout(dual_nozzle);
 
-    const int nozzle_max = obj->nozzle_max_temperature > -1 ? obj->nozzle_max_temperature : nozzle_temp_range[1];
+    const int nozzle_max = nozzle_max_all;
 
-    if (!dual_nozzle) {
+    if (list_tools) {
+        // rows updated by m_tool_temps above
+    } else if (!dual_nozzle) {
+        // H3C: the nozzle on the extruder came from a rack slot; its number is the row's badge.
+        // Empty (and so unchanged) on every printer without a rack strip.
+        const wxString mounted_badge = (!rack.slots.empty() && rack.mounted_slot >= 0) ? wxString::Format("%d", rack.mounted_slot + 1) : wxString();
+        m_tempCtrl_nozzle->SetBadge(mounted_badge);
         m_tempCtrl_nozzle->SetCurrTemp((int) obj->m_extder_data.extders[0].temp);
         if (obj->nozzle_max_temperature > -1) {
             if (m_tempCtrl_nozzle) m_tempCtrl_nozzle->SetMaxTemp(obj->nozzle_max_temperature);
@@ -2612,6 +2763,25 @@ void StatusPanel::set_nozzle_temp_layout(bool dual)
 
     // The rows live in the temperature/axis box, which has its own sizer: size the box first,
     // then lay out its children (its height may not change when only the row sizes do).
+    Layout();
+    if (wxWindow *box = m_tempCtrl_nozzle->GetParent()) box->Layout();
+    Refresh();
+}
+
+void StatusPanel::set_tool_list_layout(bool list_carries_tools, bool column_empty)
+{
+    column_empty = list_carries_tools && column_empty;
+    if (list_carries_tools == m_tool_list_layout && column_empty == m_tool_column_empty) return;
+    m_tool_list_layout  = list_carries_tools;
+    m_tool_column_empty = column_empty;
+
+    if (list_carries_tools) {
+        nozzle_temp_input     = false;
+        m_temp_nozzle_timeout = 0;
+    }
+    m_tempCtrl_nozzle->Show(!list_carries_tools);
+    m_line_nozzle->Show(!column_empty);
+
     Layout();
     if (wxWindow *box = m_tempCtrl_nozzle->GetParent()) box->Layout();
     Refresh();
@@ -2788,7 +2958,8 @@ void StatusPanel::update_ams(MachineObject *obj)
     if (m_filament_setting_dlg) { m_filament_setting_dlg->obj = obj; }
 
     // Fired by the panel on its own (extrusion_cali_get); a secured printer would reject it as unsigned.
-    if (obj && (obj->last_cali_version != obj->cali_version) && !obj->skip_auto_command_if_secured("extrusion_cali_get")) {
+    // Once per cali_version: the printer's answer, failed or not, settles it (note_pa_tab_reply).
+    if (obj && obj->pa_tab_request_due() && !obj->skip_auto_command_if_secured("extrusion_cali_get")) {
         last_cali_version = obj->cali_version;
         PACalibExtruderInfo cali_info;
         cali_info.nozzle_diameter = obj->nozzle_diameter_or_preset(MAIN_NOZZLE_ID); // Orca #13255
@@ -3341,6 +3512,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             m_project_task_panel->update_stage_value(prepare_text, 0);
             m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
             m_project_task_panel->update_left_time(NA_STR);
+            m_project_task_panel->update_end_time(_L("Estimated finish time: ") + NA_STR);
             m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
             m_project_task_panel->update_subtask_name(wxString::Format("%s", GUI::from_u8(obj->subtask_name)));
 
@@ -3360,7 +3532,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             }
 
             // update printing stage
-            m_project_task_panel->update_left_time(obj->mc_left_time);
+            m_project_task_panel->update_left_time(obj->mc_left_time, obj->is_printing_finished());
             if (obj->subtask_) {
                 m_project_task_panel->update_stage_value(device_page_stage_text(obj), obj->subtask_->task_progress);
                 m_project_task_panel->update_progress_percent(wxString::Format("%d", obj->subtask_->task_progress), "%");
@@ -3439,6 +3611,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
         reset_printing_values();
     }
 
+    update_skip_objects(obj);
     Layout();
 }
 
@@ -3716,11 +3889,14 @@ void StatusPanel::send_nozzle_temp(TempInput *ctrl, int &hold_count, int extrude
     try {
         long nozzle_temp;
         if (str.ToLong(&nozzle_temp) && obj) {
-            if (m_nozzle_dual_layout) {
+            // Two fixed rows or the 3+ tool list: address the extruder; one row: plain M104.
+            const bool per_extruder = m_nozzle_dual_layout || m_tool_list_layout;
+            if (per_extruder) {
                 // Same guard as Bambu Studio: the printer ignores a target for an empty hotend slot.
                 for (const Extder &e : obj->m_extder_data.extders) {
                     if (e.id == extruder_id && !e.nozzle_exist) {
-                        const wxString side = extruder_id == 1 ? _L("Left extruder") : _L("Right extruder");
+                        const wxString side = m_tool_list_layout ? wxString::Format(_L("Nozzle %d"), extruder_id + 1)
+                                              : extruder_id == 1 ? _L("Left extruder") : _L("Right extruder");
                         MessageDialog msg_dlg(this, wxString::Format(_L("%s hotend not detected. Cannot set nozzle temperature."), side), _L("Warning"),
                                               wxICON_WARNING | wxOK);
                         msg_dlg.ShowModal();
@@ -3734,7 +3910,7 @@ void StatusPanel::send_nozzle_temp(TempInput *ctrl, int &hold_count, int extrude
                 ctrl->SetTagTemp(wxString::Format("%d", nozzle_temp));
                 ctrl->Warning(false);
             }
-            if (m_nozzle_dual_layout) {
+            if (per_extruder) {
                 BOOST_LOG_TRIVIAL(info) << "set nozzle temp: extruder " << extruder_id << " -> " << nozzle_temp;
                 obj->command_set_nozzle_new(extruder_id, nozzle_temp);
             } else {
@@ -4079,10 +4255,16 @@ void StatusPanel::on_filament_edit(wxCommandEvent &event)
                 }
             }
 
+            BOOST_LOG_TRIVIAL(info) << "AMS slot edit: ams " << ams_id << " slot " << slot_id
+                                    << (it == obj->amsList.end() ? " (unit not in the report)" : "")
+                                    << ", read-only RFID spool " << (m_filament_setting_dlg->m_is_third ? "no" : "yes");
             m_filament_setting_dlg->Move(wxPoint(current_position_x, current_position_y));
             m_filament_setting_dlg->Popup(filament, sn_number, temp_min, temp_max, k_val, n_val);
+        } catch (const std::exception &e) {
+            // Used to be swallowed without a word: the dialog then never showed and the log said nothing.
+            BOOST_LOG_TRIVIAL(error) << "AMS slot edit: ams " << ams_id << " slot " << slot_id << " failed: " << e.what();
         } catch (...) {
-            ;
+            BOOST_LOG_TRIVIAL(error) << "AMS slot edit: ams " << ams_id << " slot " << slot_id << " failed (unknown exception)";
         }
     }
 }
@@ -4144,8 +4326,11 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
             m_filament_setting_dlg->Move(wxPoint(current_position_x,current_position_y));
             m_filament_setting_dlg->Popup(filament, sn_number, temp_min, temp_max, k_val, n_val);
         }
+        catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(error) << "External spool edit: ams " << ams_id << " failed: " << e.what();
+        }
         catch (...) {
-            ;
+            BOOST_LOG_TRIVIAL(error) << "External spool edit: ams " << ams_id << " failed (unknown exception)";
         }
     }
 }
@@ -4788,6 +4973,7 @@ void StatusPanel::on_sys_color_changed()
     if (m_print_error_dlg) { m_print_error_dlg->msw_rescale(); }
     if (m_filament_setting_dlg) {m_filament_setting_dlg->msw_rescale();}
     rescale_camera_icons();
+    if (m_tool_temps) m_tool_temps->sys_color_changed();
 }
 
 void StatusPanel::msw_rescale()
@@ -4817,6 +5003,7 @@ void StatusPanel::msw_rescale()
     m_tempCtrl_nozzle->Rescale();
     m_tempCtrl_nozzle_deputy->SetMinSize(m_nozzle_dual_layout ? TEMP_CTRL_DUAL_MIN_SIZE : TEMP_CTRL_MIN_SIZE);
     m_tempCtrl_nozzle_deputy->Rescale();
+    if (m_tool_temps) m_tool_temps->rescale();
     m_line_nozzle->SetSize(wxSize(-1, FromDIP(1)));
     m_tempCtrl_bed->SetMinSize(TEMP_CTRL_MIN_SIZE);
     m_tempCtrl_bed->Rescale();

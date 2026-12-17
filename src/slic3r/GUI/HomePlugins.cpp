@@ -4,17 +4,23 @@
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
+#include "PluginImportCleanup.hpp"
 #include "PluginsInspectorDialog.hpp"
 #include "PluginsInspectorLogic.hpp"
 
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/ZipOpen.hpp"
+#include "libslic3r/ZipWorkCleaner.hpp"
 #include "slic3r/Utils/HomePluginsLogic.hpp"
+#include "slic3r/plugin/HostedPluginImport.hpp"
+#include "slic3r/plugin/PluginDependencyLock.hpp"
 #include "slic3r/plugin/PluginDescriptor.hpp"
 #include "slic3r/plugin/PluginFsUtils.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/plugin/PluginTrust.hpp"
 #include "slic3r/plugin/PythonPluginInterface.hpp"
 #include "slic3r/plugin/ipc/PluginHostClient.hpp"
+#include "slic3r/plugin/ipc/PluginSandbox.hpp"
 
 #include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
@@ -60,6 +66,31 @@ static HomeTab::PluginView view_of(PluginManager& mgr, const PluginDescriptor& d
     v.update_available = false; // catalog updates are Phase 11
     v.trust            = plugin_trust::evaluate(d).label;
     v.running_unsandboxed = plugin_trust::is_unsandboxed(d.plugin_key);
+    switch (plugin_trust::lan_access(d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.lan_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.lan_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
+    switch (plugin_trust::localhost_access(d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.localhost_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.localhost_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
+    switch (plugin_trust::import_access(d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.import_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.import_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
+    switch (plugin_trust::network_access(plugin_trust::NetworkScope::Links, d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.link_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.link_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
+    switch (plugin_trust::network_access(plugin_trust::NetworkScope::Presets, d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.preset_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.preset_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
     v.types            = d.display_types;
 
     if (v.loaded) {
@@ -71,7 +102,8 @@ static HomeTab::PluginView view_of(PluginManager& mgr, const PluginDescriptor& d
             cv.type    = plugin_capability_type_to_string(cap->type());
             cv.enabled = cap->is_enabled();
             v.capabilities.push_back(std::move(cv));
-            if (cap->type() == PluginCapabilityType::SlicingPipeline)
+            // D3: a hosted plugin (imported in the helper) never runs on the in-process steps.
+            if (cap->type() == PluginCapabilityType::SlicingPipeline && plugin_import::as_hosted(cap.get()) == nullptr)
                 v.in_process_pipeline = true;
         }
     } else {
@@ -108,9 +140,22 @@ HomePlugins::HomePlugins(wxWindow* parent, SendFn send)
     mgr.subscribe_on_unload_callback(refresh);
     mgr.subscribe_on_capability_load_callback([refresh](const PluginCapabilityId&) { refresh(std::string()); });
     mgr.subscribe_on_capability_unload_callback([refresh](const PluginCapabilityId&) { refresh(std::string()); });
+
+    // Sizes for "Clear plugin data": measured on the clean-up worker, shown when they change.
+    m_size_listener = PluginImportCleanup::add_listener([this, alive = m_alive](const PluginImportCleanup::Usage& usage,
+                                                                                const plugin_import::CleanResult*) {
+        if (!*alive || usage.per_plugin == m_sizes)
+            return;
+        m_sizes = usage.per_plugin;
+        send_state();
+    });
 }
 
-HomePlugins::~HomePlugins() { *m_alive = false; }
+HomePlugins::~HomePlugins()
+{
+    *m_alive = false;
+    PluginImportCleanup::remove_listener(m_size_listener);
+}
 
 bool HomePlugins::listed(const std::string& key) const { return HomeTab::is_listed_plugin_key(key, m_keys); }
 
@@ -151,6 +196,10 @@ void HomePlugins::send_state()
             view.run_state   = it->second.state;
             view.run_message = it->second.message;
         }
+        if (auto size = m_sizes.find(d.plugin_key); size != m_sizes.end()) {
+            view.storage_bytes = static_cast<long long>(size->second.first);
+            view.imports_bytes = static_cast<long long>(size->second.second);
+        }
         items.push_back(std::move(view));
     }
     m_send(HomeTab::plugins_message(items, false, mgr.get_discovery_error(), host_fallback));
@@ -168,6 +217,7 @@ bool HomePlugins::handle(const json& msg)
     if (command == "plugin_state") {
         PluginManager::instance().rescan_plugins();
         send_state();
+        PluginImportCleanup::start(PluginImportCleanup::Mode::UsageOnly); // the sizes follow
     } else if (command == "plugin_install")
         install();
     else if (command == "plugin_toggle") {
@@ -191,11 +241,35 @@ bool HomePlugins::handle(const json& msg)
     } else if (command == "plugin_clear_unsandboxed") {
         if (listed(key))
             clear_unsandboxed(key);
+    } else if (command == "plugin_lan_allow" || command == "plugin_lan_revoke") {
+        if (listed(key))
+            set_lan_access(key, command == "plugin_lan_allow");
+    } else if (command == "plugin_localhost_allow" || command == "plugin_localhost_revoke") {
+        if (listed(key))
+            set_localhost_access(key, command == "plugin_localhost_allow");
+    } else if (command == "plugin_import_revoke" || command == "plugin_import_ask") {
+        if (listed(key))
+            set_import_access(key, command == "plugin_import_revoke");
+    } else if (command == "plugin_links_off" || command == "plugin_links_ask") {
+        if (listed(key))
+            set_link_access(key, command == "plugin_links_off");
+    } else if (command == "plugin_presets_off" || command == "plugin_presets_ask") {
+        if (listed(key))
+            set_preset_access(key, command == "plugin_presets_off");
+    } else if (command == "plugin_open_imports") {
+        if (listed(key))
+            open_imports(key);
+    } else if (command == "plugin_clear_data") {
+        if (listed(key))
+            clear_data(key);
     }
     else if (is_inspector_home_command(command)) {
         if (!listed(key))
             return true;
-        PluginsInspectorDialog::show_for(m_parent, key, inspector_tab_from_command(command));
+        // A capability's Config button (Orca 2.5 Plugins > Config > <capability>) names it.
+        const bool one_capability = command == "plugin_configure" && !name.empty() && listed_capability(key, name, type);
+        PluginsInspectorDialog::show_for(m_parent, key, inspector_tab_from_command(command), one_capability ? name : std::string(),
+                                         one_capability ? type : std::string());
     }
     else if (command == "plugin_update" || command == "plugin_catalog")
         stub(_u8L("The Edge catalog lands in a later phase."));
@@ -275,6 +349,10 @@ void HomePlugins::toggle(const std::string& key, bool enable)
 {
     PluginManager& mgr = PluginManager::instance();
     if (enable) {
+#ifdef EDGE_PYTHON_PLUGINS
+        // Enabling again reviews Python packages the person declined before.
+        plugin_deps::forget_declined(key);
+#endif
         mgr.load_plugin(key);
         send_state();
         return;
@@ -308,6 +386,10 @@ void HomePlugins::reload(const std::string& key, bool clear)
     PluginManager& mgr = PluginManager::instance();
     if (mgr.is_plugin_loaded(key) || mgr.is_plugin_load_in_progress(key))
         mgr.unload_plugin(key);
+#ifdef EDGE_PYTHON_PLUGINS
+    if (clear)
+        plugin_deps::forget_declined(key);
+#endif
     mgr.load_plugin(key, /*skip_deps=*/!clear);
     send_state();
 }
@@ -318,13 +400,181 @@ void HomePlugins::remove(const std::string& key)
                       wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
     if (dlg.ShowModal() != wxID_YES)
         return;
+    // Known only while the plugin is registered: its storage folder and whether it kept anything.
+    fs::path storage;
+    try {
+        storage = fs::path(PluginManager::instance().get_storage_dir(key));
+    } catch (...) {}
     std::string error;
     if (!PluginManager::instance().delete_plugin(key, error)) {
         notice(error.empty() ? _u8L("The plugin could not be deleted.") : error, true);
         return;
     }
+    // A reinstall asks about imports, links and preset changes again.
+    plugin_trust::clear_import_access(key, error);
+    plugin_trust::clear_network_access(plugin_trust::NetworkScope::Links, key, error);
+    plugin_trust::clear_network_access(plugin_trust::NetworkScope::Presets, key, error);
     PluginManager::instance().rescan_plugins();
     send_state();
+
+    boost::system::error_code ec;
+    const fs::path            imports      = plugin_import::plugin_imports_dir(key);
+    const bool                has_storage  = !storage.empty() && fs::is_directory(storage, ec) && !fs::is_empty(storage, ec);
+    const bool                has_imports  = !imports.empty() && fs::exists(fs::symlink_status(imports, ec));
+    if (!has_storage && !has_imports)
+        return;
+    MessageDialog ask(m_parent,
+                      _L("Also delete the data this plugin stored and the files it added to the plate? "
+                         "Objects already on the plate and saved projects are not affected."),
+                      _L("Plugins"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+    if (ask.ShowModal() != wxID_YES)
+        return;
+    PluginImportCleanup::remove_plugin_files(key, storage, [this, alive = m_alive](bool ok, const std::string& why) {
+        if (*alive && !ok)
+            notice(why.empty() ? _u8L("Some of the plugin's files could not be deleted.") : why, true);
+    });
+}
+
+void HomePlugins::set_lan_access(const std::string& key, bool allowed) { set_network_access(false, key, allowed); }
+
+void HomePlugins::set_localhost_access(const std::string& key, bool allowed) { set_network_access(true, key, allowed); }
+
+void HomePlugins::set_network_access(bool localhost, const std::string& key, bool allowed)
+{
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor)) {
+        send_state();
+        return;
+    }
+    if (allowed) {
+        // Same question as at first use, so Allow is never a single stray click.
+        const std::string name = descriptor.name.empty() ? key : descriptor.name;
+        MessageDialog     dlg(nullptr,
+                              from_u8(localhost ? plugin_ipc::localhost_consent_message(name, plugin_ipc::localhost_consent_targets(key)) :
+                                                  plugin_ipc::lan_consent_message(name)),
+                              localhost ? _L("Localhost access") : _L("Local network access"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+        dlg.SetButtonLabel(wxID_NO, _L("Don't allow"), /*set_focus=*/true);
+        dlg.SetButtonLabel(wxID_YES, _L("Allow"));
+        if (dlg.ShowModal() != wxID_YES) {
+            send_state();
+            return;
+        }
+    }
+    std::string error;
+    // Revoke stores Denied (not "forget"), so the plugin is not asked about again until it is
+    // updated or allowed here.
+    const auto scope = localhost ? plugin_trust::NetworkScope::Localhost : plugin_trust::NetworkScope::Lan;
+    if (!plugin_trust::set_network_access(scope, key, descriptor.version, allowed, error)) {
+        notice(error.empty() ? (localhost ? _u8L("The localhost setting could not be saved.") : _u8L("The local-network setting could not be saved.")) :
+                               error,
+               true);
+        send_state();
+        return;
+    }
+    // The helper's network capabilities are fixed when it starts: stop it (live or parked) so
+    // the next use starts one with the new setting, and a revoked plugin keeps nothing.
+    plugin_ipc::PluginHostClient::instance().drop_helper(key);
+    if (localhost)
+        notice(allowed ? _u8L("The plugin may now talk to services on this computer.")
+                       : _u8L("Localhost access was revoked. The plugin's helper was stopped."));
+    else
+        notice(allowed ? _u8L("The plugin may now talk to devices on your local network.")
+                       : _u8L("Local network access was revoked. The plugin's helper was stopped."));
+    send_state();
+}
+
+void HomePlugins::set_import_access(const std::string& key, bool revoke)
+{
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor)) {
+        send_state();
+        return;
+    }
+    // Revoke stores Denied: import_files is refused without a question until "Ask before
+    // imports" clears it (no single click turns "always allow" back on).
+    std::string error;
+    const bool  saved = revoke ? plugin_trust::set_import_access(key, descriptor.version, false, error) :
+                                 plugin_trust::clear_import_access(key, error);
+    if (!saved)
+        notice(error.empty() ? _u8L("The import setting could not be saved.") : error, true);
+    else
+        notice(revoke ? _u8L("Imports from this plugin are turned off.") :
+                        _u8L("EdgeSlicer will ask before each import from this plugin."));
+    send_state();
+}
+
+void HomePlugins::set_link_access(const std::string& key, bool off)
+{
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor)) {
+        send_state();
+        return;
+    }
+    // Off stores Denied: links are refused without a question until "Ask before opening links"
+    // clears it (as for imports, no single click turns "always" back on).
+    std::string error;
+    const bool  saved = off ? plugin_trust::set_network_access(plugin_trust::NetworkScope::Links, key, descriptor.version, false, error) :
+                              plugin_trust::clear_network_access(plugin_trust::NetworkScope::Links, key, error);
+    if (!saved)
+        notice(error.empty() ? _u8L("The link setting could not be saved.") : error, true);
+    else
+        notice(off ? _u8L("This plugin can no longer open links.") : _u8L("EdgeSlicer will ask before this plugin opens a link."));
+    send_state();
+}
+
+void HomePlugins::set_preset_access(const std::string& key, bool off)
+{
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor)) {
+        send_state();
+        return;
+    }
+    // Off stores Denied: preset changes are refused without a question until "Ask before changing
+    // presets" clears it (as for links, no single click turns "always" back on).
+    std::string error;
+    const bool  saved = off ? plugin_trust::set_network_access(plugin_trust::NetworkScope::Presets, key, descriptor.version, false, error) :
+                              plugin_trust::clear_network_access(plugin_trust::NetworkScope::Presets, key, error);
+    if (!saved)
+        notice(error.empty() ? _u8L("The preset setting could not be saved.") : error, true);
+    else
+        notice(off ? _u8L("This plugin can no longer change your presets.") : _u8L("EdgeSlicer will ask before this plugin changes your presets."));
+    send_state();
+}
+
+void HomePlugins::open_imports(const std::string& key)
+{
+    // EdgeSlicer's own copies (the plugin cannot write there), so opening it is safe.
+    const fs::path dir = plugin_import::plugin_imports_dir(key);
+    boost::system::error_code ec;
+    if (dir.empty() || !fs::is_directory(fs::symlink_status(dir, ec)) || ZipWorkCleaner::is_link_or_reparse(dir)) {
+        notice(_u8L("This plugin has not added any files yet."));
+        return;
+    }
+    desktop_open_folder(into_u8(from_path(dir)));
+}
+
+void HomePlugins::clear_data(const std::string& key)
+{
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor))
+        return;
+    const std::string name = descriptor.name.empty() ? key : descriptor.name;
+    wxString          text = wxString::Format(_L("Delete everything the plugin \"%s\" stored (its downloads, caches and settings it saved "
+                                                 "itself)? Files it already added to the plate are kept."),
+                                              from_u8(name));
+    if (auto size = m_sizes.find(key); size != m_sizes.end())
+        text += "\n\n" + wxString::Format(_L("Size: %s"), from_u8(format_zip_size(size->second.first)));
+    MessageDialog dlg(m_parent, text, _L("Clear plugin data"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+    if (dlg.ShowModal() != wxID_YES)
+        return;
+    PluginImportCleanup::clear_plugin_data(key, [this, alive = m_alive](bool ok, const std::string& error) {
+        if (!*alive)
+            return;
+        notice(ok ? _u8L("The plugin's data was cleared. Its helper was stopped and starts again on next use.") :
+                    (error.empty() ? _u8L("The plugin's data could not be cleared.") : error),
+               !ok);
+        send_state();
+    });
 }
 
 void HomePlugins::clear_unsandboxed(const std::string& key)

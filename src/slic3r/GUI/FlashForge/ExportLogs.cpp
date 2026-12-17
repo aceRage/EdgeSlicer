@@ -1,4 +1,5 @@
 #include "ExportLogs.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include <memory>
 #include <thread>
 #include <boost/log/trivial.hpp>
@@ -53,7 +54,7 @@ void ExportLogsDlg::onExportLogsFinished(ExportLogsFinishedEvent &event)
         CallAfter([outputPath = event.outputPath]() {
         MessageDialog dlg(wxGetApp().mainframe, _CTX("Export successful", "Flashforge"), _L("Export log"));
         dlg.ShowModal();
-            wxLaunchDefaultApplication(wxFileName(outputPath).GetPath());
+            Slic3r::GUI::launch_default_application(wxFileName(outputPath).GetPath());
         });
     } else {
         CallAfter([outputPath = event.outputPath]() {

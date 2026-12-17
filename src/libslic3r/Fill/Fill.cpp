@@ -4,6 +4,8 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <random>
+#include <regex>
 
 #include <boost/log/trivial.hpp>
 
@@ -47,6 +49,8 @@ namespace Slic3r {
 //     Z,z horizontal sinus (z = lazy/half amplitude);
 //     $ arcsin; L quarter circle H→V; l quarter circle V→H;
 //     U,u squared; Q,q cubic; ~ random; ^ pseudorandom; | middle step; # vertical step at end.
+//     The random joints draw from a generator seeded with the layer index (Orca #17388), so a layer gets the same
+//     angle on every slice and for every caller, such as the ironing of the layer or a bridge over its infill.
 // - Counting / range length:
 //     After the joint (or after α) a count determines duration of the turn:
 //       N = layer count, B = bottom_shell_layers, T = top_shell_layers.
@@ -74,8 +78,11 @@ double calculate_infill_rotation_angle(const PrintObject* object,
     double             angle = 0.0;
     ConfigOptionFloats rotate_angles;
     const std::string  search_string = "/NnZz$LlUuQq~^|#";
-    if (regex_search(template_string, std::regex("[+\\-%*@\'\"cm" + search_string + "]"))) { // template metalanguage of rotating infill
-        std::regex                 del("[\\s,]+");
+    // Orca #17388: built once. Layers and objects are filled in parallel, and building a std::regex writes to a cache
+    // of the shared locale, which is a data race.
+    static const std::regex metalanguage("[+\\-%*@\'\"cm" + search_string + "]");
+    static const std::regex del("[\\s,]+");
+    if (regex_search(template_string, metalanguage)) { // template metalanguage of rotating infill
         std::sregex_token_iterator it(template_string.begin(), template_string.end(), del, -1);
         std::vector<std::string>   tk;
         std::sregex_token_iterator end;
@@ -96,6 +103,11 @@ double calculate_infill_rotation_angle(const PrintObject* object,
         bool              _absolute = false;
         bool              _negative = false;
         std::vector<bool> stop(tk.size(), false);
+        // Orca #17388: not rand(). Layers and objects are filled in parallel, so a generator shared between them
+        // would make the angles depend on the thread scheduling. Seeded with the object layer index (after the
+        // raft adjustment above).
+        std::mt19937_64   rng(layer_id);
+        const double      random_value = double(rng()) / double(std::mt19937_64::max());
 
         for (int i = 0; i <= layer_id; i++) {
             double fill_z = object->get_layer(i)->bottom_z();
@@ -215,8 +227,8 @@ double calculate_infill_rotation_angle(const PrintObject* object,
             case 9: negvalue = pow(1 - negvalue, 2); break;                 // u-joint, squared, x2 inverse
             case 10: negvalue = 1. - pow(1. - negvalue, 3); break;          // Q-joint, cubic, x3
             case 11: negvalue = pow(1. - negvalue, 3); break;               // q-joint, cubic, x3 inverse
-            case 12: negvalue = (double) rand() / RAND_MAX; break;          // ~-joint, random, fill the whole angle
-            case 13: negvalue += (double) rand() / RAND_MAX - 0.5; break;   // ^-joint, pseudorandom, disperse at middle line
+            case 12: negvalue = random_value; break;                        // ~-joint, random, fill the whole angle
+            case 13: negvalue += random_value - 0.5; break;                 // ^-joint, pseudorandom, disperse at middle line
             case 14: negvalue = 0.5; break;                                 // |-joint, like #-joint but placed at middle angle
             case 15: negvalue = _negative ? 0. : 1.; break;                 // #-joint, vertical at the end angle
             }
@@ -265,6 +277,8 @@ struct SurfaceFillParams
     float       	density = 0.f;
     // Infill line multiplier count.
     int   multiline = 1;
+    // Orca: sparse infill strategy, resolved by group_fills().
+    InfillStrategy infill_strategy = InfillStrategy::Default;
     // Don't adjust spacing to fill the space evenly.
 //    bool        	dont_adjust = false;
     // Length of the infill anchor along the perimeter line.
@@ -363,6 +377,7 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(is_using_template_angle);
 		RETURN_COMPARE_NON_EQUAL(density);
 		RETURN_COMPARE_NON_EQUAL(multiline);
+		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, infill_strategy);
 //		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, dont_adjust);
 		RETURN_COMPARE_NON_EQUAL(anchor_length);
 		RETURN_COMPARE_NON_EQUAL(anchor_length_max);
@@ -407,6 +422,7 @@ struct SurfaceFillParams
 				this->bridge_angle 		== rhs.bridge_angle		&&
 				this->density   		== rhs.density   		&&
 				this->multiline             == rhs.multiline    &&
+				this->infill_strategy       == rhs.infill_strategy &&
 //				this->dont_adjust   	== rhs.dont_adjust 		&&
 				this->anchor_length  	== rhs.anchor_length    &&
 				this->anchor_length_max == rhs.anchor_length_max &&
@@ -1501,6 +1517,18 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 }
                 // Orca: apply fill multiline only for sparse infill
                 params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
+                // Orca: resolved, so the regions printing the same paths share a fill.
+                // EdgeSlicer: Default keeps EdgeSlicer's paths. Crossing prints the same paths as Default except for the
+                // octree patterns with more than one line, so elsewhere it is folded into Default.
+                if (params.extrusion_role != erInternalInfill || !has_infill_strategy(params.pattern))
+                    params.infill_strategy = InfillStrategy::Default;
+                else if (is_non_crossing_strategy(region_config.sparse_infill_strategy.value, params.multiline))
+                    params.infill_strategy = InfillStrategy::NonCrossing;
+                else if (region_config.sparse_infill_strategy.value == InfillStrategy::Crossing && is_octree_infill_pattern(params.pattern) &&
+                         params.multiline > 1)
+                    params.infill_strategy = InfillStrategy::Crossing;
+                else
+                    params.infill_strategy = InfillStrategy::Default;
 
                 // Orca: only the TPMS sparse infill is graded; reset otherwise, as params is reused.
                 params.adaptive_infill_mode = is_adaptive_infill_pattern(params.pattern) && params.extrusion_role == erInternalInfill ?
@@ -1525,9 +1553,12 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 
                     // Orca: the smoothing factor only applies to the sparse infill patterns that
                     // implement it. The fills clamp and validate the value themselves.
-                    if (is_smoothable_infill_pattern(params.pattern, params.multiline))
-                        params.smooth_factor = 0.01 * region_config.sparse_infill_smooth_factor.value;
+                    // EdgeSlicer: params is reused for every surface of the layer, so reset the factor, or a
+                    // smoothable sparse surface would hand it to the surfaces visited after it.
+                    params.smooth_factor = is_smoothable_infill_pattern(params.pattern, params.multiline, params.infill_strategy) ?
+                        0.01 * region_config.sparse_infill_smooth_factor.value : 0.;
                 } else {
+                    params.smooth_factor = 0.;
                     // Orca: optional absolute direction for the top / bottom surfaces (-1 keeps the solid infill direction).
                     const bool top_layer_direction_set    = surface.is_top() && region_config.top_layer_direction.value >= 0.;
                     const bool bottom_layer_direction_set = surface.is_bottom() && region_config.bottom_layer_direction.value >= 0.;
@@ -1556,7 +1587,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 				params.flow   = params.bridge ?
 					//Orca: enable thick bridge based on config
 					layerm.bridging_flow(extrusion_role, is_thick_bridge, surface_fill_role) :
-					layerm.flow(extrusion_role, (surface.thickness == -1) ? layer.height : surface.thickness, layer.id() == 0, surface_fill_role);
+					layerm.flow(extrusion_role, (surface.thickness == -1) ? layer.height : surface.thickness, layer.id() == 0 || layerm.bed_slab(), surface_fill_role);
 				// record speed params: the speed GCode::_extrude will use for this role (flow variant
 				// slot of the fill's filament), so two regions with different speeds are never merged.
                 const PrintConfig  &print_config = layer.object()->print()->config();
@@ -1760,6 +1791,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		        // EdgeSlicer: params is reused from the last surface above; a forced top/bottom fill order
 		        // must not carry over onto this internal solid fill.
 		        params.fill_order     = SurfaceFillOrder::Default;
+		        // Likewise the sparse infill strategy, which solid infill has none of.
+		        params.infill_strategy = InfillStrategy::Default;
 		        const PrintRegionConfig &region_config = layerm.region().config();
                 params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(), region_config.solid_infill_direction.value,
                                                                region_config.solid_infill_rotate_template.value);
@@ -2012,6 +2045,7 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
         FillParams params;
         params.density 		     = float(0.01 * surface_fill.params.density);
         params.multiline         = surface_fill.params.multiline;
+        params.infill_strategy   = surface_fill.params.infill_strategy;
 		params.dont_adjust		 = false; //  surface_fill.params.dont_adjust;
         params.anchor_length     = surface_fill.params.anchor_length;
 		params.anchor_length_max = surface_fill.params.anchor_length_max;
@@ -2313,6 +2347,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
         params.infill_overhang_angle   = surface_fill.params.infill_overhang_angle;
         params.multiline         = surface_fill.params.multiline;
+        params.infill_strategy   = surface_fill.params.infill_strategy;
         params.gyroid_optimized          = surface_fill.params.gyroid_optimized;
         params.adaptive_infill_mode             = surface_fill.params.adaptive_infill_mode;
         params.adaptive_infill_interior_density     = float(0.01 * surface_fill.params.adaptive_infill_interior_density);

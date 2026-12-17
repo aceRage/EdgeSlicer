@@ -14,6 +14,8 @@
 #include "OrcaApiVersion.hpp"
 #include "PluginFsUtils.hpp"
 #include "PluginHooks.hpp"
+#include "PluginImportStaging.hpp"
+#include "HostedPluginImport.hpp"
 #include "PluginAuditManager.hpp"
 #include "PluginTrust.hpp"
 #include "host/PluginHostUi.hpp"
@@ -81,6 +83,8 @@ std::vector<std::string>* permission_bucket(PluginPermissions& permissions, Plug
 
 void Plugin::release_module()
 {
+    // A hosted plugin has no module here; the helper owns it (PluginHostClient::unload).
+    hosted = false;
     if (module == nullptr && plugin_sys_paths.empty() && plugin_modules.empty())
         return;
 
@@ -145,6 +149,12 @@ bool PluginManager::initialize(bool install_hooks)
     if (install_hooks) {
         plugin_hooks::install();
         m_hooks_installed = true;
+        // Plugin imports that never finished (a crash, a closed app) leave copies in staging.
+        try {
+            plugin_import::remove_staging_leftovers();
+        } catch (const std::exception& ex) {
+            BOOST_LOG_TRIVIAL(warning) << "plugin imports: staging cleanup failed: " << ex.what();
+        }
     }
 
     // Persist auto-load / capability state to each plugin's .install_state.json sidecar.
@@ -294,6 +304,7 @@ std::string PluginManager::check_registry_locked(const std::string& plugin_key, 
 
 void PluginManager::discover_plugins(bool async, bool clear)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     if (!initialize())
         return;
 
@@ -439,6 +450,7 @@ std::vector<PluginDescriptor> PluginManager::get_missing_plugin_descriptors() co
 
 void PluginManager::remove_missing_plugins(const std::vector<std::string>& plugin_keys)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     const std::unordered_set<std::string> requested(plugin_keys.begin(), plugin_keys.end());
 
     // The predicate is evaluated only while m_mutex is held by unload_and_erase_if(). Checking the
@@ -621,9 +633,9 @@ void PluginManager::load_enabled_plugins()
                 continue;
             }
 
-            // Trust is the import-time control. load_enabled_plugins imports a trusted plugin
-            // in-process with no OS sandbox. AppContainer / Landlock / App Sandbox cover helper
-            // execute, not this import. See docs/HLSD/plugin-permissions.md.
+            // Trust is checked here and again in load_plugin_impl. D3: the import itself runs in
+            // the sandboxed helper (AppContainer / Landlock / App Sandbox), except for a plugin
+            // signed by a shipped publisher key with the early slicing steps allowed.
             load_plugin(key);
         } catch (const std::exception& ex) {
             BOOST_LOG_TRIVIAL(error) << "[load_enabled_plugins] plugin=" << key << " error=" << ex.what();
@@ -838,6 +850,12 @@ std::string PluginManager::get_plugin_load_error(const std::string& plugin_key) 
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto                  it = m_load_errors.find(plugin_key);
     return it == m_load_errors.end() ? std::string{} : it->second;
+}
+
+bool PluginManager::first_resolved_by_name(PluginCapabilityType type, const std::string& capability_name)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_resolved_by_name_logged.insert(std::to_string(static_cast<int>(type)) + ":" + capability_name).second;
 }
 
 void PluginManager::report_capability_skip(const std::string& msg)
@@ -1169,12 +1187,19 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
         return;
     }
 
+    plugin_import::ImportPlacement placement = plugin_import::ImportPlacement::Helper;
     {
         const plugin_trust::TrustState trust = plugin_trust::evaluate(descriptor);
         if (!trust.allowed()) {
             fail(trust.error.empty() ? plugin_trust::refuse_untrusted_message() : trust.error);
             return;
         }
+        // D3 / D2: where the plugin's code is imported. Inside the helper, always here (it is
+        // the helper). In EdgeSlicer: in the sandboxed helper, unless the plugin is signed by a
+        // shipped publisher key and the early slicing steps are allowed (HostedPluginImport.hpp).
+        placement = plugin_import::placement_for(trust);
+        BOOST_LOG_TRIVIAL(info) << "[load_plugin_impl] plugin=" << plugin_key << " import=" << plugin_import::placement_name(placement)
+                                << " trust=" << trust.label;
     }
 
     // Reject a duplicate package or a capability-name collision BEFORE on_load() runs, so a
@@ -1190,7 +1215,11 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
     Plugin      plugin;
     std::string error;
     bool        registration_failed = false;
-    if (!plugin_loader::load(descriptor, skip_deps, capabilities_to_enable, registry_precheck, plugin, error, &registration_failed)) {
+    const bool  loaded = placement == plugin_import::ImportPlacement::Helper ?
+                             plugin_import::load_hosted(descriptor, skip_deps, capabilities_to_enable, registry_precheck, plugin, error) :
+                             plugin_loader::load(descriptor, skip_deps, capabilities_to_enable, registry_precheck, plugin, error,
+                                                 &registration_failed);
+    if (!loaded) {
         if (error == LOAD_CANCELLED)
             return; // cancelled: nothing materialized survives, and no error is recorded
         if (registration_failed)
@@ -1237,7 +1266,10 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
     }
 
     if (!committed) {
-        // Outside the lock: this runs on_unload() and DECREFs the module.
+        // Outside the lock: this runs on_unload() and DECREFs the module. A hosted plugin's
+        // module lives in the helper, which is told to drop it.
+        if (plugin.hosted)
+            plugin_ipc::PluginHostClient::instance().unload(plugin_key);
         plugin_loader::unload(plugin);
         if (!cancelled)
             fail(std::move(registry_error));
@@ -1256,6 +1288,7 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
 
 bool PluginManager::unload_plugin(const std::string& plugin_key)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     auto notify_unload_complete = [this, &plugin_key]() {
         if (!m_shutting_down.load(std::memory_order_acquire))
             run_on_unload_callbacks(plugin_key);
@@ -1401,6 +1434,7 @@ void PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool en
 
 void PluginManager::write_loaded_plugin_install_state(const std::string& plugin_key)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     std::lock_guard<std::mutex> state_lock(install_state_mutex());
 
     PluginDescriptor                          descriptor;
@@ -1426,6 +1460,7 @@ void PluginManager::write_loaded_plugin_install_state(const std::string& plugin_
 
 void PluginManager::mark_plugin_install_state_disabled(const std::string& plugin_key)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     std::lock_guard<std::mutex> state_lock(install_state_mutex());
 
     PluginDescriptor descriptor;
@@ -1457,6 +1492,7 @@ bool PluginManager::mutate_plugin_permissions(const std::string&              pl
                                               const PluginPermissionMutation& mutation,
                                               PluginPermissions*              applied)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     std::lock_guard<std::mutex> state_lock(install_state_mutex());
 
     if (plugin_key.empty()) {
@@ -1519,6 +1555,8 @@ bool PluginManager::mutate_plugin_permissions(const std::string&              pl
         state.permissions.threading = *mutation.threading;
     if (mutation.full_access)
         state.permissions.full_access = *mutation.full_access;
+    if (mutation.network_public_https)
+        state.permissions.network_public_https = *mutation.network_public_https;
 
     if (!write_install_state(root, state)) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": Failed to write install state for " << plugin_key;
@@ -1534,6 +1572,7 @@ bool PluginManager::mutate_plugin_permissions(const std::string&              pl
 
 void PluginManager::revoke_plugin_permissions(const std::string& plugin_key)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     std::lock_guard<std::mutex> state_lock(install_state_mutex());
 
     PluginDescriptor descriptor;
@@ -1741,6 +1780,7 @@ bool PluginManager::install_plugin(const boost::filesystem::path& filepath, std:
 
 bool PluginManager::install_plugin(const boost::filesystem::path& filepath, PluginDescriptor& plugin_descriptor, std::string& error)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     error.clear();
 
     std::string wait_error;
@@ -2153,6 +2193,7 @@ bool PluginManager::download_and_install_cloud_plugin(const std::string& plugin_
 
 bool PluginManager::update_cloud_plugin(const std::string& plugin_key, std::string& error, std::string version)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     error.clear();
 
     PluginDescriptor descriptor;
@@ -2904,11 +2945,22 @@ void PluginManager::dispatch_lifecycle_event(LifecycleEvent evt, const Lifecycle
     if (is_canceled())
         return;
 
+    // Hosted plugins (D3) subscribed in the helper: their proxies have no code here. Collect the
+    // plugins with an enabled listener and post them one plain-data snapshot each; the post only
+    // queues it, so this thread (UI or slicing) never waits on the helper.
+    std::vector<std::string> hosted_listeners;
     for (const auto& cap : get_plugin_capabilities()) {
         if (!cap || !cap->is_enabled())
             continue;
         if (is_canceled())
             break;
+        if (const plugin_import::HostedCapability* hosted = plugin_import::as_hosted(cap.get())) {
+            const std::string& key = cap->audit_plugin_key();
+            if (hosted->hosted_info().lifecycle_events &&
+                std::find(hosted_listeners.begin(), hosted_listeners.end(), key) == hosted_listeners.end())
+                hosted_listeners.push_back(key);
+            continue;
+        }
         try {
             cap->on_lifecycle_event(evt, ctx);
         } catch (const std::exception& ex) {
@@ -2923,6 +2975,17 @@ void PluginManager::dispatch_lifecycle_event(LifecycleEvent evt, const Lifecycle
                                        << ctx.msg << "']";
         }
     }
+
+    if (hosted_listeners.empty() || is_canceled())
+        return;
+    try {
+        const plugin_ipc::LifecycleEventSnapshot snapshot = plugin_ipc::snapshot_lifecycle_event(evt, ctx);
+        for (const std::string& plugin_key : hosted_listeners)
+            plugin_ipc::PluginHostClient::instance().post_lifecycle_event(plugin_key, snapshot);
+    } catch (const std::exception& ex) {
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": lifecycle event " << lifecycle_event_to_string(evt)
+                                   << " not queued for hosted plugins: " << ex.what();
+    } catch (...) {}
 }
 
 } // namespace Slic3r

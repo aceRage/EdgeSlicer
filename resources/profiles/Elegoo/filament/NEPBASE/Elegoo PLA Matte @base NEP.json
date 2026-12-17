@@ -1,0 +1,8 @@
+{
+	"type": "filament",
+	"name": "Elegoo PLA Matte @base NEP",
+	"inherits": "Elegoo PLA @base NEP",
+	"from": "system",
+	"filament_id": "OFsB2lxm",
+	"instantiation": "false"
+}

@@ -1,5 +1,6 @@
 // Implementation of web communication protocol for Slicer Studio
 #include "SSWCP.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/NozzleSync.hpp"
 #include "FilamentColorUtils.hpp"
 #include "SpoolmanDialog.hpp"
@@ -39,12 +40,14 @@
 #include <boost/asio/ip/host_name.hpp>
 #include <wx/stdpaths.h>
 #include <wx/msgdlg.h>
+#include <wx/recguard.h>
 #include "slic3r/Utils/Http.hpp"
 
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include "NetworkTestDialog.hpp"
 
 #include "MoonRaker.hpp"
+#include "slic3r/Utils/CameraMonitorGate.hpp"
 
 #include "slic3r/GUI/WebPresetDialog.hpp"
 #include "slic3r/GUI/HttpServer.hpp"
@@ -58,6 +61,7 @@
 #include "slic3r/Utils/MQTT.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/LifecycleFire.hpp" // includes nothing in an OFF build
 #include <boost/filesystem/operations.hpp>
 #include <openssl/sha.h>
 
@@ -494,6 +498,10 @@ void SSWCP_Instance::process() {
         sw_GetActiveFile();
     } else if (m_cmd == "sw_Log") {
         sw_Log();
+    } else if (m_cmd == "sw_SnapLog") {
+        sw_SnapLog();
+    } else if (m_cmd == "sw_SubscribeForegroundChange") {
+        sw_SubscribeForegroundChange();
     } else if (m_cmd == "sw_SetLogLevel") {
         sw_SetLogLevel();
     } else if (m_cmd == "sw_LaunchConsole") {
@@ -592,7 +600,7 @@ void SSWCP_Instance::sw_OpenBrowser() {
             if (!self) {
                 return;
             }
-            bool res = wxLaunchDefaultBrowser(wx_url);
+            bool res = Slic3r::GUI::launch_default_browser(wx_url);
             if (!res) {
                 self->handle_general_fail(-1, "Open browser failed");
             } else {
@@ -764,6 +772,34 @@ void SSWCP_Instance::sw_SetLogLevel() {
             handle_general_fail(-1, "param [level] required!");
         }
     }
+}
+
+void SSWCP_Instance::sw_SnapLog()
+{
+    auto text = [this](const char* key) -> std::string {
+        if (!m_param_data.is_object() || !m_param_data.contains(key))
+            return {};
+        const json& v = m_param_data[key];
+        return v.is_string() ? v.get<std::string>() : v.dump();
+    };
+    std::string line = "[WCP snapLog]";
+    for (const char* key : { "level", "message", "log" }) {
+        const std::string v = text(key);
+        if (!v.empty())
+            line += " " + v;
+    }
+    BOOST_LOG_TRIVIAL(debug) << line;
+    m_res_data = json::object();
+    send_to_js();
+    finish_job();
+}
+
+void SSWCP_Instance::sw_SubscribeForegroundChange()
+{
+    // process() has answered the subscription and set the event header (the page always sends an
+    // event id); the instance stays registered until its webview goes. One event: in the foreground.
+    m_res_data = json({ { "state", true } });
+    send_to_js();
 }
 
 void SSWCP_Instance::sw_Log()
@@ -2371,12 +2407,36 @@ void SSWCP_MachineOption_Instance::sw_MachinePrintStart() {
             }
 
             auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
+#ifdef EDGE_PYTHON_PLUGINS
+            // Plugin lifecycle events: the Snapmaker connected on the Device tab starts a file it
+            // already holds (the page uploaded it). Started now, Finished on the printer's answer.
+            std::string job_name;
+            try {
+                job_name = boost::filesystem::path(filename).filename().string();
+            } catch (...) {}
+            EDGE_LIFECYCLE_FIRE(LifecycleEvent::PrintJobStarted,
+                ctx.name   = job_name;
+                ctx.source = "snapmaker_connect";);
+            host->async_start_print_job(filename, [weak_self, job_name](const json& response) {
+                EDGE_LIFECYCLE_FIRE(LifecycleEvent::PrintJobFinished,
+                    const bool refused = response.is_null() || (response.is_object() && response.contains("error"));
+                    ctx.name   = job_name;
+                    ctx.source = "snapmaker_connect";
+                    ctx.code   = refused ? LifecycleEvtCode::Error : LifecycleEvtCode::Ok;
+                    ctx.msg    = refused ? std::string("the printer did not start the print") : std::string(););
+                auto self = weak_self.lock();
+                if (self) {
+                    SSWCP_Instance::on_mqtt_msg_arrived(self, response);
+                }
+            });
+#else
             host->async_start_print_job(filename, [weak_self](const json& response) {
                 auto self = weak_self.lock();
                 if (self) {
                     SSWCP_Instance::on_mqtt_msg_arrived(self, response);
                 }
             });
+#endif
 
             // Ultra: record the job in the G-code archive here, where the print is actually
             // started, rather than only in sw_FinishPreprint. The pre-print page calls that last
@@ -3409,6 +3469,21 @@ void SSWCP_MachineOption_Instance::sw_CameraStartMonitor() {
 
             bool expect_pw = m_param_data.count("expect_pw") ? m_param_data["expect_pw"].get<bool>() : false;
 
+            // A U1 live view renewed behind a Device tab hidden for minutes: answered here, so the
+            // printer stops writing (and announcing) monitor images nobody sees. The view starts
+            // again once the tab is shown (Utils/CameraMonitorGate.hpp).
+            const bool gated = std::dynamic_pointer_cast<Moonraker_Mqtt>(host) != nullptr;
+            if (gated) {
+                CameraMonitorGate::Gate& gate = CameraMonitorGate::app_gate();
+                if (!gate.allow_start(CameraMonitorGate::now_ms())) {
+                    BOOST_LOG_TRIVIAL(info) << "[SSWCP] camera gate: " << domain
+                                            << " camera monitor not started, the Device tab is hidden";
+                    handle_general_fail(-1, "camera paused while the Device tab is hidden");
+                    return;
+                }
+                gate.note_started(domain);
+            }
+
             auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
             host->async_camera_start(domain, interval, expect_pw, [weak_self](const json& response) {
                 auto self = weak_self.lock();
@@ -3463,6 +3538,7 @@ void SSWCP_MachineOption_Instance::sw_CameraStopMonitor() {
             }
 
             std::string domain = m_param_data["domain"].get<std::string>();
+            CameraMonitorGate::app_gate().note_stopped(domain);
 
             auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
             host->async_canmera_stop(domain, [weak_self](const json& response) {
@@ -4522,12 +4598,20 @@ void SSWCP_UserLogin_Instance::sw_DownloadFileAndOpen()
             return;
         }
 
+        // Reserve on the UI thread before posting: ShowModal can dispatch a second request.
+        static wxRecursionGuardFlag download_open_active = 0;
+        auto                        guard                = std::make_shared<wxRecursionGuard>(download_open_active);
+        if (guard->IsInside()) {
+            handle_general_fail(-1, wxString::FromUTF8("Download and open already in progress"));
+            return;
+        }
+
         // WebView script message runs inside the webview event handler; calling ShowModal() synchronously
         // (via GenericDownloadDialog in downloadOpenProject) causes re-entrancy / crashes on Windows.
         // Defer to the next event-loop iteration — same pattern as sw_UserLogin().
         std::shared_ptr<SSWCP_UserLogin_Instance> self =
             std::static_pointer_cast<SSWCP_UserLogin_Instance>(shared_from_this());
-        wxGetApp().CallAfter([self, fileUrl, fileName]() {
+        wxGetApp().CallAfter([self, fileUrl, fileName, guard]() {
             if (!wxGetApp().mainframe) {
                 self->handle_general_fail(-1, wxString::FromUTF8("Main window not available"));
                 return;
@@ -8022,6 +8106,9 @@ struct PlateHistoryState
     PlateHistory::Action       action { PlateHistory::Action::UploadedOnly };
 };
 PlateHistoryState g_plate_history;
+// The G-code archive stored (or already had) this dialog's file: reset when the dialog opens, read
+// when it closes (GcodeArchive::mode_on_preprint_close).
+bool g_send_archived = false;
 } // namespace
 
 static void record_plate_history_once(const std::string& mode)
@@ -8092,16 +8179,30 @@ static void record_plate_history_once(const std::string& mode)
 void SSWCP::plate_history_begin()
 {
     g_plate_history = PlateHistoryState();
+    // The same for the archive: the temporary G-code path repeats for every send of a plate, and
+    // only sw_FinishPreprint (which this page often never calls) cleared the last stored path, so a
+    // second send of the plate in one session was taken for the first and never stored.
+    m_archived_print_file.clear();
+    m_archived_record_id.clear();
+    m_archived_mode.clear();
+    g_send_archived = false;
 }
 
 // The pre-print dialog is closing. `finished` is the dialog's own success flag (the page's
 // sw_SetFilamentMappingComplete "success"), the one signal both Upload and Upload + Print give:
 // an upload-only send on the current page reaches no other hook. Records the send if no earlier
 // hook did (an Upload + Print was recorded when the print started), then closes the state.
+//
+// The G-code archive likewise: an Upload on the current page fetches the plate's file itself
+// (getActiveFile, no zip), uploads it over the LAN and closes with no start and no
+// sw_FinishPreprint, so none of archive_print_once()'s other hooks ran and the send was never
+// archived - which also left the hub with no picture once the print was started on the printer.
 void SSWCP::plate_history_finish(bool send_page, bool finished)
 {
     if (finished)
         record_plate_history_once(send_page ? "upload" : "print");
+    const std::string mode = GcodeArchive::mode_on_preprint_close(send_page, finished, g_send_archived);
+    if (!mode.empty()) archive_print_once(mode);
     g_plate_history = PlateHistoryState();
 }
 
@@ -8122,6 +8223,7 @@ void SSWCP::archive_print_once(const std::string& mode, const std::string& remot
                 BOOST_LOG_TRIVIAL(info) << "SSWCP: " << m_archived_record_id << " was started: now a print";
             }
         }
+        g_send_archived = true;
         return;
     }
     m_archived_print_file = file;
@@ -8174,6 +8276,7 @@ void SSWCP::archive_print_once(const std::string& mode, const std::string& remot
     } else {
         m_archived_record_id = rec.id;
         m_archived_mode      = mode;
+        g_send_archived      = true;
         BOOST_LOG_TRIVIAL(info) << "SSWCP: archived " << rec.id << " (" << mode << ") for " << am.printer_id;
     }
 }

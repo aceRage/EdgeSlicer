@@ -297,7 +297,20 @@ StartResult start_print_over(Session&                                  session,
 // ---- networking (ElegooCc2Net.cpp) ----
 
 // GET /system/info. Blocking; bounded by timeout_s.
-bool fetch_serial(const std::string& address, const std::string& token, std::string& serial, std::string& error, int timeout_s = 5);
+// Why a connection test to the printer failed, in the terms a user can act on.
+enum class ConnectFailure { None, Unreachable, HostNotFound, WrongCode, BadResponse };
+
+// Sorts a failed /system/info request. `transport_error` is Http's error text (it ends in
+// "[Error <curl code>]" for a curl failure), `http_status` the HTTP status (0 if none) and
+// `api_error_code` the "error_code" of a JSON answer (0 if absent or zero).
+ConnectFailure classify_connect_failure(const std::string& transport_error, unsigned http_status, int api_error_code);
+
+// The nonzero "error_code" of a JSON body, else 0 (also for a body that is not JSON).
+int system_info_error_code(const std::string& body);
+
+// `failure`, when given, receives the class of a failure; `error` keeps the technical text for the log.
+bool fetch_serial(const std::string& address, const std::string& token, std::string& serial, std::string& error, int timeout_s = 5,
+                  ConnectFailure* failure = nullptr);
 
 // The whole CANVAS read for a printer at `address`: serial, MQTT session, 1002, 2005.
 CanvasQueryResult canvas_query(const std::string& address, const std::string& token,

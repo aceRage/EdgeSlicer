@@ -5,6 +5,8 @@
 #include "PluginHostProcess.hpp"
 #include "PluginSandbox.hpp"
 
+#include <slic3r/plugin/PythonInterpreter.hpp>
+
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/log/trivial.hpp>
@@ -15,6 +17,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <iterator>
@@ -37,6 +40,7 @@
 #include <cwchar>
 #include <cwctype>
 #pragma comment(lib, "wintrust.lib")
+#pragma comment(lib, "crypt32.lib")
 #else
 #include <fcntl.h>
 #include <signal.h>
@@ -183,7 +187,13 @@ std::string win32_error_text(DWORD err)
 std::string host_connect_failure_message(DWORD exit_code)
 {
     std::string msg = "edge-plugin-host exited before connecting (exit code " + std::to_string(exit_code) + ")";
-    if (exit_code >= k_host_pipe_open_exit_base) {
+    if (exit_code >= 0xC0000000u) {
+        // An NTSTATUS from the loader / kernel (0xC0000142 = a DLL failed to initialize), not
+        // PluginHostMain's 1000 + GetLastError(): the child never reached the pipe.
+        char hex[16];
+        std::snprintf(hex, sizeof(hex), "0x%08lX", static_cast<unsigned long>(exit_code));
+        msg += std::string(": NTSTATUS ") + hex;
+    } else if (exit_code >= k_host_pipe_open_exit_base && exit_code < k_host_pipe_open_exit_base + 0x10000u) {
         const DWORD winerr = exit_code - k_host_pipe_open_exit_base;
         msg += ": pipe open failed";
         if (winerr == ERROR_ACCESS_DENIED)
@@ -226,6 +236,70 @@ bool win_env_entry_allowed(const wchar_t* entry)
     return false;
 }
 
+// The helper's CPython reads the Windows certificate stores for TLS (ssl.create_default_context),
+// but inside the AppContainer those stores come back without the roots the user's machine trusts,
+// so every HTTPS request from urllib failed with CERTIFICATE_VERIFY_FAILED (hosted plugin fixture,
+// 2026-12-01). EdgeSlicer writes the current user's ROOT and CA certificates as one PEM file into
+// the shared packages folder (read-only to the helper, so no plugin can change it for another)
+// and points SSL_CERT_FILE at it (Python also reads it next to the Windows stores). Written once
+// per data folder. Empty on failure. Note: a root Windows fetches only on demand (not yet in the
+// local store) is in neither, for the helper as for any Python on this PC.
+std::wstring helper_ca_bundle_path()
+{
+    static std::mutex   mutex;
+    static std::wstring path;
+    std::lock_guard<std::mutex> lock(mutex);
+    try {
+        const std::string packages = Slic3r::PythonInterpreter::shared_packages_dir();
+        if (packages.empty())
+            return path = std::wstring();
+        // Once per data folder: written again only when it is gone or the data folder changed.
+        boost::system::error_code exists_ec;
+        const boost::filesystem::path wanted = boost::filesystem::path(packages) / "edgeslicer-ca-bundle.pem";
+        if (!path.empty() && path == wanted.wstring() && boost::filesystem::exists(wanted, exists_ec))
+            return path;
+        path.clear();
+        boost::system::error_code ec;
+        boost::filesystem::create_directories(packages, ec);
+        const boost::filesystem::path out = boost::filesystem::path(packages) / "edgeslicer-ca-bundle.pem";
+        std::string                   pem;
+        std::size_t                   count = 0;
+        for (const wchar_t* store_name : {L"ROOT", L"CA"}) {
+            HCERTSTORE store = ::CertOpenSystemStoreW(0, store_name);
+            if (store == nullptr)
+                continue;
+            for (PCCERT_CONTEXT cert = ::CertEnumCertificatesInStore(store, nullptr); cert != nullptr;
+                 cert = ::CertEnumCertificatesInStore(store, cert)) {
+                if (cert->dwCertEncodingType != X509_ASN_ENCODING)
+                    continue;
+                DWORD chars = 0;
+                if (!::CryptBinaryToStringA(cert->pbCertEncoded, cert->cbCertEncoded, CRYPT_STRING_BASE64HEADER, nullptr, &chars) ||
+                    chars == 0)
+                    continue;
+                std::string text(chars, '\0');
+                if (!::CryptBinaryToStringA(cert->pbCertEncoded, cert->cbCertEncoded, CRYPT_STRING_BASE64HEADER, text.data(), &chars))
+                    continue;
+                text.resize(chars);
+                pem += text;
+                ++count;
+            }
+            ::CertCloseStore(store, 0);
+        }
+        if (count == 0)
+            return path;
+        boost::nowide::ofstream file(out.string(), std::ios::binary | std::ios::trunc);
+        file << pem;
+        file.close();
+        if (!file)
+            return path;
+        path = out.wstring();
+        BOOST_LOG_TRIVIAL(info) << "Plugin helper CA bundle: " << count << " certificates in " << out.string();
+    } catch (const std::exception& ex) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugin helper CA bundle not written: " << ex.what();
+    }
+    return path;
+}
+
 std::vector<std::wstring> scrubbed_helper_env_entries()
 {
     std::vector<std::wstring> kept;
@@ -251,6 +325,9 @@ std::vector<std::wstring> scrubbed_helper_env_entries()
     }
     if (!have_nousersite)
         kept.emplace_back(L"PYTHONNOUSERSITE=1");
+    const std::wstring ca_bundle = helper_ca_bundle_path();
+    if (!ca_bundle.empty())
+        kept.emplace_back(L"SSL_CERT_FILE=" + ca_bundle);
     const std::wstring ac_local = win_appcontainer_localappdata_path();
     if (!ac_local.empty()) {
         const std::wstring prefix   = L"LOCALAPPDATA=";
@@ -407,6 +484,17 @@ bool helper_exists()
 }
 
 bool helper_signature_policy_allows(bool app_signed, bool helper_signed) { return !app_signed || helper_signed; }
+
+bool regrant_host_sandbox(const SandboxSpec& spec, std::string& error)
+{
+    if (sandbox_env_disable_requested() || sandbox_env_force_unavailable())
+        return true;
+    // The same grants spawn_host applied for this spec (helper folder, helper log folder).
+    SpawnedHost scratch;
+    SandboxSpec granted = spec;
+    prepare_spawn_spec(scratch, granted);
+    return prepare_parent_sandbox(granted, error);
+}
 
 #ifdef _WIN32
 namespace {
@@ -723,6 +811,12 @@ void kill_host_handle(void* process)
         ::TerminateProcess(static_cast<HANDLE>(process), 1);
 }
 
+void wait_host_handle_exit(void* process, unsigned timeout_ms)
+{
+    if (process)
+        ::WaitForSingleObject(static_cast<HANDLE>(process), timeout_ms);
+}
+
 void kill_host(SpawnedHost& host)
 {
     if (host.job)
@@ -741,7 +835,16 @@ void kill_host_pid(std::int64_t pid)
     }
 }
 
-void close_host(SpawnedHost& host)
+namespace {
+void close_host_impl(SpawnedHost& host, bool release_grants);
+}
+
+void close_host(SpawnedHost& host) { close_host_impl(host, true); }
+
+void close_host_keep_grants(SpawnedHost& host) { close_host_impl(host, false); }
+
+namespace {
+void close_host_impl(SpawnedHost& host, bool release_grants)
 {
     host.channel.close();
     if (host.process) {
@@ -767,8 +870,10 @@ void close_host(SpawnedHost& host)
         host.job = nullptr;
     }
     host.pid = 0;
-    close_parent_sandbox();
+    if (release_grants)
+        close_parent_sandbox();
 }
+} // namespace
 
 #else
 
@@ -1108,6 +1213,9 @@ void close_host(SpawnedHost& host)
     }
     close_fd(host.stderr_read_fd);
 }
+
+// The sandbox is applied inside the child here; the parent holds no grant session.
+void close_host_keep_grants(SpawnedHost& host) { close_host(host); }
 
 #endif
 

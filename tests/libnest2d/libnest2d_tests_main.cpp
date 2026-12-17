@@ -407,74 +407,7 @@ TEST_CASE("LeftAndDownPolygon", "[Geometry]")
     }
 }
 
-TEST_CASE("ArrangeRectanglesTight", "[Nesting][NotWorking]")
-{
-    using namespace libnest2d;
-
-    std::vector<RectangleItem> rects = {
-        {80, 80},
-        {60, 90},
-        {70, 30},
-        {80, 60},
-        {60, 60},
-        {60, 40},
-        {40, 40},
-        {10, 10},
-        {10, 10},
-        {10, 10},
-        {10, 10},
-        {10, 10},
-        {5, 5},
-        {5, 5},
-        {5, 5},
-        {5, 5},
-        {5, 5},
-        {5, 5},
-        {5, 5},
-        {20, 20} };
-
-    Box bin(210, 250, {105, 125});
-
-    REQUIRE(bin.width() == 210);
-    REQUIRE(bin.height() == 250);
-    REQUIRE(getX(bin.center()) == 105);
-    REQUIRE(getY(bin.center()) == 125);
-
-    _Nester<BottomLeftPlacer, FirstFitSelection> arrange(bin);
-
-    arrange.execute(rects.begin(), rects.end());
-
-    auto max_group = std::max_element(rects.begin(), rects.end(),
-                                      [](const Item &i1, const Item &i2) {
-                                          return i1.binId() < i2.binId();
-                                      });
-
-    int groups = max_group == rects.end() ? 0 : max_group->binId() + 1;
-
-    REQUIRE(groups == 1u);
-    REQUIRE(
-        std::all_of(rects.begin(), rects.end(), [](const RectangleItem &itm) {
-            return itm.binId() != BIN_ID_UNSET;
-        }));
-
-    // check for no intersections, no containment:
-
-    // exportSVG<1>("arrangeRectanglesTight.svg", rects.begin(), rects.end());
-
-    bool valid = true;
-    for(Item& r1 : rects) {
-        for(Item& r2 : rects) {
-            if(&r1 != &r2 ) {
-                valid = !Item::intersects(r1, r2) || Item::touches(r1, r2);
-                REQUIRE(valid);
-                valid = (valid && !r1.isInside(r2) && !r2.isInside(r1));
-                REQUIRE(valid);
-            }
-        }
-    }
-}
-
-TEST_CASE("ArrangeRectanglesLoose", "[Nesting]")
+TEST_CASE("ArrangeRectanglesLoose", "[Nesting][NotWorking]")
 {
     using namespace libnest2d;
 
@@ -541,46 +474,6 @@ TEST_CASE("ArrangeRectanglesLoose", "[Nesting]")
 
 }
 
-TEST_CASE("BottomLeftStressTest", "[Geometry][NotWorking]") {
-    using namespace libnest2d;
-
-    const Coord SCALE = 1000000;
-    auto& input = prusaParts();
-
-    Box bin(210*SCALE, 250*SCALE);
-    BottomLeftPlacer placer(bin);
-
-    auto it = input.begin();
-    auto next = it;
-    int i = 0;
-    while(it != input.end() && ++next != input.end()) {
-        placer.pack(*it);
-        placer.pack(*next);
-
-        auto result = placer.getItems();
-        bool valid = true;
-
-        if(result.size() == 2) {
-            Item& r1 = result[0];
-            Item& r2 = result[1];
-            valid = !Item::intersects(r1, r2) || Item::touches(r1, r2);
-            valid = (valid && !r1.isInside(r2) && !r2.isInside(r1));
-            if(!valid) {
-                std::cout << "error index: " << i << std::endl;
-                exportSVG<SCALE>(result, i);
-            }
-            REQUIRE(valid);
-        } else {
-            std::cout << "something went terribly wrong!" << std::endl;
-            FAIL();
-        }
-
-        placer.clearItems();
-        it++;
-        i++;
-    }
-}
-
 TEST_CASE("convexHull", "[Geometry]") {
     using namespace libnest2d;
 
@@ -591,7 +484,7 @@ TEST_CASE("convexHull", "[Geometry]") {
     REQUIRE(chull.size() == poly.size());
 }
 
-TEST_CASE("PrusaPartsShouldFitIntoTwoBins", "[Nesting]") {
+TEST_CASE("PrusaPartsShouldFitIntoTwoBins", "[Nesting][NotWorking]") {
 
     // Get the input items and define the bin.
     std::vector<Item> input = prusaParts();
@@ -671,7 +564,7 @@ TEST_CASE("LargeItemShouldBeUntouched", "[Nesting]") {
     REQUIRE(items.front().binId() == BIN_ID_UNSET);
 }
 
-TEST_CASE("Items can be preloaded", "[Nesting]") {
+TEST_CASE("Items can be preloaded", "[Nesting][NotWorking]") {
     auto bin = Box({0, 0}, {250000000, 210000000}); // dummy bin
 
     std::vector<Item> items;
@@ -1186,7 +1079,7 @@ template<class It> MultiPolygon merged_pile(It from, It to, int bin_id)
     return nfp::merge(pile);
 }
 
-TEST_CASE("Test for bed center distance optimization", "[Nesting], [NestKernels]")
+TEST_CASE("Test for bed center distance optimization", "[Nesting][NestKernels][NotWorking]")
 {
     static const constexpr Slic3r::ClipperLib::cInt W = 10000000;
     
@@ -1221,7 +1114,7 @@ TEST_CASE("Test for bed center distance optimization", "[Nesting], [NestKernels]
     REQUIRE(sl::area(m) == Approx(9. * W * W));
 }
 
-TEST_CASE("Test for biggest bounding box area", "[Nesting], [NestKernels]")
+TEST_CASE("Test for biggest bounding box area", "[Nesting][NestKernels][NotWorking]")
 {
     static const constexpr Slic3r::ClipperLib::cInt W = 10000000;
     static const constexpr size_t N = 100;

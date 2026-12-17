@@ -55,6 +55,7 @@ src/slic3r/GUI/HintNotification.cpp
 src/slic3r/GUI/IMSlider.cpp
 src/slic3r/GUI/Widgets/SideTools.cpp
 src/slic3r/GUI/Widgets/AMSControl.cpp
+src/slic3r/GUI/Widgets/ToolTempList.cpp
 src/slic3r/GUI/ImGuiWrapper.cpp
 src/slic3r/GUI/Jobs/ArrangeJob.cpp
 src/slic3r/GUI/Jobs/OrientJob.cpp
@@ -84,6 +85,7 @@ src/slic3r/GUI/BedShapeDialog.cpp
 src/slic3r/GUI/BedShapeDialog.hpp
 src/slic3r/GUI/ConfigManipulation.cpp
 src/slic3r/GUI/DeviceManager.cpp
+src/slic3r/GUI/DiscordPresenceSnapshot.cpp
 src/slic3r/GUI/ExtraRenderers.cpp
 src/slic3r/GUI/EditGCodeDialog.cpp
 src/slic3r/GUI/Field.cpp
@@ -108,14 +110,18 @@ src/slic3r/GUI/NotificationManager.hpp
 src/slic3r/GUI/NotificationManager.cpp
 src/slic3r/GUI/ObjectDataViewModel.cpp
 src/slic3r/GUI/OpenGLManager.cpp
+src/slic3r/GUI/OG_CustomCtrl.cpp
 src/slic3r/GUI/OptionsGroup.cpp
 src/slic3r/GUI/PrintOptionsDialog.cpp
 src/slic3r/GUI/ParamsPanel.cpp
+src/slic3r/GUI/SettingsViewSelector.cpp
 src/slic3r/GUI/PartPlate.cpp
+src/slic3r/GUI/PrintModePanel.cpp
 src/slic3r/GUI/Plater.cpp
 src/slic3r/GUI/Preferences.cpp
 src/slic3r/GUI/PresetComboBoxes.cpp
 src/slic3r/GUI/PresetHints.cpp
+src/slic3r/GUI/PrimitiveSizeDialog.cpp
 src/slic3r/GUI/ProgressStatusBar.cpp
 src/slic3r/GUI/PlateSettingsDialog.cpp
 src/slic3r/GUI/PrivacyUpdateDialog.cpp
@@ -149,12 +155,15 @@ src/slic3r/GUI/ReleaseNote.cpp
 src/slic3r/GUI/ReleaseNote.hpp
 src/slic3r/GUI/UpgradePanel.cpp
 src/slic3r/GUI/UnsavedChangesDialog.cpp
+src/slic3r/GUI/GcodeSyncDialog.cpp
+src/slic3r/GUI/GcodeCompareDialog.cpp
 src/slic3r/Utils/FixModelByWin10.cpp
 src/slic3r/Utils/PresetUpdater.cpp
 src/slic3r/Utils/Http.cpp
 src/slic3r/Utils/Process.cpp
 src/slic3r/GUI/Jobs/PrintJob.cpp
 src/libslic3r/GCode.cpp
+src/libslic3r/GCode/RequiredPlaceholders.cpp
 src/libslic3r/GCode/SeamPlacer.cpp
 src/libslic3r/GCode/PreciseSeam.cpp
 src/libslic3r/ExtrusionEntity.cpp
@@ -219,6 +228,9 @@ src/slic3r/GUI/RemoteSend.cpp
 src/slic3r/Utils/ElegooLink.cpp
 src/slic3r/GUI/Gizmos/GLGizmoSplitToFit.cpp
 src/slic3r/GUI/Jobs/SplitToFitJob.cpp
+src/slic3r/GUI/Gizmos/GLGizmoPaintSplit.cpp
+src/slic3r/GUI/Jobs/PaintSplitJob.cpp
+src/libslic3r/PaintSplit.cpp
 src/slic3r/GUI/PluginPermissionValidation.cpp
 src/slic3r/GUI/PluginsInspectorLogic.cpp
 src/slic3r/GUI/PluginsInspectorDialog.cpp
@@ -228,3 +240,4 @@ src/slic3r/plugin/PluginLoader.cpp
 src/slic3r/plugin/PluginHooks.cpp
 src/slic3r/GUI/PluginWarnings.cpp
 src/slic3r/GUI/HomePlugins.cpp
+src/slic3r/GUI/SkipObjectsDialog.cpp

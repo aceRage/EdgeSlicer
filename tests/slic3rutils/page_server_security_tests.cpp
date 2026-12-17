@@ -533,7 +533,7 @@ TEST_CASE("login callback server keeps its open CORS and needs no token", "[Page
     server.stop();
 }
 
-TEST_CASE("http server start-stop after one request does not re-arm accept", "[PageServer][PageServerHttp]")
+TEST_CASE("http server start-stop after one request does not re-arm accept", "[PageServer][PageServerHttp][slow]")
 {
     // Regression for a macOS kqueue crash: do_accept's completion handler started
     // another async_accept after stop() closed the acceptor (login-callback test

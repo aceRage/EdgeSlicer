@@ -27,6 +27,25 @@ void  delete_win_test_created_appcontainer_profile(const std::string&) {}
 void  set_test_only_plugin_keys_for_testing(bool) {}
 void* win_security_capabilities() { return nullptr; }
 void* win_pipe_security_attributes() { return nullptr; }
+std::string   shared_runtime_capability_sid() { return {}; }
+std::uint64_t shared_runtime_ace_writes_for_testing() { return 0; }
+
+bool install_shared_runtime_acl(const std::string&, std::vector<std::string>& report)
+{
+    report.push_back("not Windows: the plugin sandbox needs no install-time permissions here");
+    return true;
+}
+bool remove_shared_runtime_acl(const std::string&, std::vector<std::string>& report)
+{
+    report.push_back("not Windows: nothing to remove");
+    return true;
+}
+int delete_all_plugin_appcontainer_profiles(std::vector<std::string>& report)
+{
+    report.push_back("not Windows: no AppContainer profiles");
+    return 0;
+}
+bool volume_keeps_file_permissions(const std::string&, std::string*) { return true; }
 
 } // namespace Slic3r::plugin_ipc
 
@@ -69,12 +88,14 @@ void* win_pipe_security_attributes() { return nullptr; }
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
 #include <iterator>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -112,9 +133,14 @@ void resolve_apis()
         p_DeleteProfile = reinterpret_cast<DeleteAppContainerProfile_fn>(::GetProcAddress(userenv, "DeleteAppContainerProfile"));
         p_GetAcFolder   = reinterpret_cast<GetAppContainerFolderPath_fn>(::GetProcAddress(userenv, "GetAppContainerFolderPath"));
     }
-    if (kernel) {
+    // DeriveCapabilitySidsFromName lives in KernelBase.dll (securitybaseapi.h); kernel32.dll does
+    // not export it, so looking only there left every helper without its network capabilities.
+    if (HMODULE kernelbase = ::GetModuleHandleW(L"kernelbase.dll"))
+        p_DeriveCaps = reinterpret_cast<DeriveCapabilitySidsFromName_fn>(::GetProcAddress(kernelbase, "DeriveCapabilitySidsFromName"));
+    if (!p_DeriveCaps && kernel)
         p_DeriveCaps = reinterpret_cast<DeriveCapabilitySidsFromName_fn>(::GetProcAddress(kernel, "DeriveCapabilitySidsFromName"));
-    }
+    if (!p_DeriveCaps)
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: DeriveCapabilitySidsFromName not found; plugin helpers get no network capability";
     g_apis_ok = p_CreateProfile && p_DeriveSid;
 }
 
@@ -195,6 +221,8 @@ constexpr DWORD k_acl_ro            = GENERIC_READ | GENERIC_EXECUTE;
 constexpr DWORD k_acl_rw            = GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | DELETE;
 constexpr DWORD k_acl_inherit       = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
 constexpr DWORD k_data_dir_traverse = FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE;
+// An ACL step at or over this is logged as a warning (the owner's log keeps warnings only).
+constexpr long long k_slow_acl_step_ms = 250;
 
 bool acl_target_already_gone(DWORD rc) { return rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND; }
 
@@ -414,6 +442,8 @@ struct DirGrant
     std::wstring original_label;      // LABEL_SECURITY_INFORMATION SDDL; empty = no ML ACE
     bool         owner_inherit = false;
     std::wstring original_dacl; // DACL SDDL captured before the inheritable owner ACE
+    // The plugin's own storage folder: its entries keep the Low label at revoke (SandboxPath::own_storage).
+    bool         keep_low_children = false;
 };
 
 struct JournalSession
@@ -433,8 +463,9 @@ struct JournalSession
 struct WinState
 {
     PSID                         sid     = nullptr;
-    PSID                         cap_sid = nullptr;
-    SID_AND_ATTRIBUTES           cap_attr{};
+    // Network capability SIDs (internetClient, privateNetworkClientServer), LocalFree'd on release.
+    std::vector<PSID>               cap_sids;
+    std::vector<SID_AND_ATTRIBUTES> cap_attrs;
     SECURITY_CAPABILITIES        caps{};
     LPPROC_THREAD_ATTRIBUTE_LIST attr_list = nullptr;
     SECURITY_ATTRIBUTES          pipe_sa{};
@@ -1034,6 +1065,7 @@ nlohmann::json grants_to_json(const std::vector<DirGrant>& grants)
             {"original_label", boost::nowide::narrow(g.original_label)},
             {"owner_inherit", g.owner_inherit},
             {"original_dacl", boost::nowide::narrow(g.original_dacl)},
+            {"keep_low_children", g.keep_low_children},
         });
     }
     return arr;
@@ -1065,6 +1097,7 @@ DirGrant grant_from_json(const nlohmann::json& item)
     grant.original_label = boost::nowide::widen(item.value("original_label", std::string()));
     grant.owner_inherit  = item.value("owner_inherit", false);
     grant.original_dacl  = boost::nowide::widen(item.value("original_dacl", std::string()));
+    grant.keep_low_children = item.value("keep_low_children", false);
     return grant;
 }
 
@@ -1443,6 +1476,110 @@ bool strip_low_labels_in_tree(const std::string& root, std::uint64_t granted_at)
     return ok;
 }
 
+// Low label on one entry of the plugin's own storage folder. Setting a mandatory label needs
+// WRITE_OWNER, which an owner does not get by default (only READ_CONTROL and WRITE_DAC): for an
+// entry this user owns, add an explicit WRITE_OWNER ACE for the user (handle-based, so nothing
+// propagates) and try again.
+bool give_entry_low_label(const std::string& path)
+{
+    if (path_has_low_integrity_label(path))
+        return true;
+    auto try_label = [&]() -> DWORD {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"S:(ML;;NW;;;LW)", SDDL_REVISION_1, &sd, nullptr) || sd == nullptr)
+            return ERROR_INVALID_PARAMETER;
+        BOOL  present = FALSE, defaulted = FALSE;
+        PACL  sacl = nullptr;
+        DWORD rc   = ERROR_INVALID_PARAMETER;
+        if (::GetSecurityDescriptorSacl(sd, &present, &sacl, &defaulted) && present && sacl != nullptr) {
+            const std::wstring wide = boost::nowide::widen(path);
+            HANDLE h = ::CreateFileW(wide.c_str(), READ_CONTROL | WRITE_OWNER, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (h == INVALID_HANDLE_VALUE) {
+                rc = ::GetLastError();
+            } else {
+                rc = ::SetSecurityInfo(h, SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, sacl);
+                ::CloseHandle(h);
+            }
+        }
+        ::LocalFree(sd);
+        return rc;
+    };
+    DWORD rc = try_label();
+    if (rc == ERROR_SUCCESS)
+        return true;
+    if (rc == ERROR_ACCESS_DENIED) {
+        std::vector<BYTE> user_buf;
+        PSID              user = nullptr;
+        if (token_user_sid(user_buf, user)) {
+            const std::wstring wide = boost::nowide::widen(path);
+            HANDLE h = ::CreateFileW(wide.c_str(), READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                     OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                PACL                 prev = nullptr;
+                PACL                 neu  = nullptr;
+                PSECURITY_DESCRIPTOR sd   = nullptr;
+                if (::GetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &prev, nullptr, &sd) == ERROR_SUCCESS) {
+                    EXPLICIT_ACCESSW ea{};
+                    ea.grfAccessPermissions = WRITE_OWNER;
+                    ea.grfAccessMode        = GRANT_ACCESS;
+                    ea.grfInheritance       = NO_INHERITANCE;
+                    ea.Trustee.TrusteeForm  = TRUSTEE_IS_SID;
+                    ea.Trustee.TrusteeType  = TRUSTEE_IS_USER;
+                    ea.Trustee.ptstrName    = static_cast<LPWSTR>(user);
+                    if (::SetEntriesInAclW(1, &ea, prev, &neu) == ERROR_SUCCESS && neu != nullptr)
+                        (void) ::SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, neu, nullptr);
+                    if (neu)
+                        ::LocalFree(neu);
+                }
+                if (sd)
+                    ::LocalFree(sd);
+                ::CloseHandle(h);
+            }
+            rc = try_label();
+        }
+    }
+    if (rc != ERROR_SUCCESS) {
+        log_win32_failure("plugin storage Low-IL label", path, rc);
+        return false;
+    }
+    return true;
+}
+
+// Gives every entry already in the plugin's own storage folder the Low label, so the Low-IL
+// helper can write what an earlier session (whose revoke stripped the label before this change),
+// EdgeSlicer itself or an in-process run left there. Bounded walk; symlinks, junctions and the
+// ACL journal tree are skipped. Returns the number of entries that could not be labelled.
+int label_storage_tree_low(const std::string& root)
+{
+    namespace fs = boost::filesystem;
+    boost::system::error_code ec;
+    const fs::path            path(root);
+    if (root.empty() || !fs::is_directory(path, ec) || ec)
+        return 0;
+    constexpr int k_max_entries = 4096;
+    int           n             = 0;
+    int           failed        = 0;
+    for (fs::recursive_directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
+        if (++n >= k_max_entries) {
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer plugin storage Low-IL label stopped after " << k_max_entries << " entries in "
+                                       << root;
+            break;
+        }
+        const std::string  s     = it->path().string();
+        const DWORD        attrs = ::GetFileAttributesW(boost::nowide::widen(s).c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES)
+            continue;
+        if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || path_is_acl_journal_tree(s)) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (!give_entry_low_label(s))
+            ++failed;
+    }
+    return failed;
+}
+
 enum class GrantActionSource { Live, Journal };
 
 // Empty paths and the parent-only journal tree are never actionable. Every other
@@ -1476,7 +1613,11 @@ bool revoke_one_grant(PSID sid, const DirGrant& grant, GrantActionSource source,
     // Copy-replace creates a new file; stamp again after the strip so that file
     // has explicit owner ACEs before the parent DACL is restored.
     const std::uint64_t granted_at = session ? session->granted_at : g_win.granted_at;
-    if (grant.write && allow_copy_replace) {
+    if (grant.write && allow_copy_replace && grant.keep_low_children) {
+        // The plugin's own storage folder: its files stay Low (the next helper must be able to
+        // write them), only the owner ACEs are made explicit before the DACL is restored.
+        ensure_owner_aces_in_tree(grant.path, granted_at);
+    } else if (grant.write && allow_copy_replace) {
         ensure_owner_aces_in_tree(grant.path, granted_at);
         if (!strip_low_labels_in_tree(grant.path, granted_at))
             ok = false;
@@ -1507,8 +1648,12 @@ void revoke_grants()
     std::vector<DirGrant> leftover;
     leftover.reserve(g_win.grants.size());
     for (const auto& grant : g_win.grants) {
+        const auto start = std::chrono::steady_clock::now();
         if (!revoke_one_grant(g_win.sid, grant, GrantActionSource::Live))
             leftover.push_back(grant);
+        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        if (ms >= k_slow_acl_step_ms)
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer ACL revoke took " << ms << " ms for " << grant.path;
     }
     g_win.grants = leftover;
     if (leftover.empty())
@@ -1528,10 +1673,11 @@ void release_win_handles()
         ::FreeSid(g_win.sid);
         g_win.sid = nullptr;
     }
-    if (g_win.cap_sid) {
-        ::LocalFree(g_win.cap_sid);
-        g_win.cap_sid = nullptr;
-    }
+    for (PSID cap : g_win.cap_sids)
+        if (cap)
+            ::LocalFree(cap);
+    g_win.cap_sids.clear();
+    g_win.cap_attrs.clear();
     if (g_win.pipe_acl) {
         ::LocalFree(g_win.pipe_acl);
         g_win.pipe_acl = nullptr;
@@ -1629,6 +1775,185 @@ PackageRxKind package_rx_kind(const std::string& path, PSID package_sid)
     if (any_ok)
         return PackageRxKind::AllApplicationPackages;
     return PackageRxKind::None;
+}
+
+// True when an inherited ALLOW ACE for this package SID or ALL APPLICATION PACKAGES already gives
+// the path read and execute (and no inherited or explicit DENY for them takes it away): the grant
+// on a folder above it reaches it, so a grant of its own would only rewrite that tree once more.
+// An explicit ACE (a leftover a crashed run journaled) does not count: the journal still owns it.
+bool package_rx_inherited(const std::string& path, PSID package_sid)
+{
+    PSID any_sid = nullptr;
+    if (!::ConvertStringSidToSidW(L"S-1-15-2-1", &any_sid) || any_sid == nullptr)
+        any_sid = nullptr;
+    const std::wstring   wide = boost::nowide::widen(path);
+    PACL                 dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd   = nullptr;
+    const DWORD rc = ::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                             &dacl, nullptr, &sd);
+    bool inherited_ok = false;
+    bool denied       = false;
+    if (rc == ERROR_SUCCESS && dacl != nullptr) {
+        ACL_SIZE_INFORMATION info{};
+        if (::GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation)) {
+            GENERIC_MAPPING   mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+            const ACCESS_MASK need = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+            for (DWORD i = 0; i < info.AceCount; ++i) {
+                LPVOID ace = nullptr;
+                if (!::GetAce(dacl, i, &ace) || ace == nullptr)
+                    continue;
+                auto* header = static_cast<ACE_HEADER*>(ace);
+                if ((header->AceFlags & INHERIT_ONLY_ACE) != 0)
+                    continue;
+                if (header->AceType != ACCESS_ALLOWED_ACE_TYPE && header->AceType != ACCESS_DENIED_ACE_TYPE)
+                    continue;
+                auto*      allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+                PSID       ace_sid     = reinterpret_cast<PSID>(&allowed_ace->SidStart);
+                const bool ours        = (package_sid != nullptr && ::EqualSid(ace_sid, package_sid)) ||
+                                  (any_sid != nullptr && ::EqualSid(ace_sid, any_sid));
+                if (!ours)
+                    continue;
+                ACCESS_MASK mask = allowed_ace->Mask;
+                ::MapGenericMask(&mask, &mapping);
+                if (header->AceType == ACCESS_DENIED_ACE_TYPE && (mask & need) != 0) {
+                    denied = true;
+                    break;
+                }
+                if (header->AceType == ACCESS_ALLOWED_ACE_TYPE && (mask & need) == need && (header->AceFlags & INHERITED_ACE) != 0)
+                    inherited_ok = true;
+            }
+        }
+    }
+    if (sd)
+        ::LocalFree(sd);
+    if (any_sid)
+        ::LocalFree(any_sid);
+    return inherited_ok && !denied;
+}
+
+// ---- Shared runtime ACEs (owner decision 2026-12-04, proposal C) --------------------------------
+// The Chromium lpacChromeInstallFiles pattern: every plugin helper token carries one custom
+// capability SID, and the shared read-only runtime trees (install folder, python, resources, shared
+// packages) carry one permanent read-only, inheritable ACE for it. Written once (the first spawn
+// after install or update walks each tree once), checked at every spawn by reading the root's DACL
+// only, never journaled and never revoked at exit. Per-plugin grants stay on the per-plugin SIDs.
+// Remove by hand with: icacls <folder> /remove:g *<shared_runtime_capability_sid()> /t /c
+constexpr const wchar_t* k_shared_runtime_capability = L"edgeSlicerPluginRuntime";
+std::atomic<std::uint64_t> g_shared_runtime_writes{0};
+
+PSID shared_runtime_sid()
+{
+    static std::once_flag once;
+    static PSID           sid = nullptr; // process lifetime, never freed
+    std::call_once(once, [] {
+        resolve_apis();
+        if (!p_DeriveCaps)
+            return;
+        PSID* group_sids = nullptr;
+        DWORD group_n    = 0;
+        PSID* cap_sids   = nullptr;
+        DWORD cap_count  = 0;
+        if (p_DeriveCaps(k_shared_runtime_capability, &group_sids, &group_n, &cap_sids, &cap_count) && cap_count > 0) {
+            sid = cap_sids[0];
+            for (DWORD i = 1; i < cap_count; ++i)
+                ::LocalFree(cap_sids[i]);
+            ::LocalFree(cap_sids);
+            for (DWORD i = 0; i < group_n; ++i)
+                ::LocalFree(group_sids[i]);
+            ::LocalFree(group_sids);
+        }
+    });
+    return sid;
+}
+
+enum class SharedAce { None, Inherited, Explicit };
+
+// The shared capability's read+execute ALLOW on the path (an explicit one on a root, or one inherited
+// from a root above it). Any ACE for it that allows writing counts as None, so it is rewritten
+// read-only.
+SharedAce shared_ace_state(const std::string& path, PSID sid)
+{
+    const std::wstring   wide = boost::nowide::widen(path);
+    PACL                 dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd   = nullptr;
+    SharedAce            out  = SharedAce::None;
+    bool                 bad  = false;
+    if (::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
+                                nullptr, &sd) == ERROR_SUCCESS &&
+        dacl != nullptr) {
+        ACL_SIZE_INFORMATION info{};
+        if (::GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation)) {
+            GENERIC_MAPPING   mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+            const ACCESS_MASK need  = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+            const ACCESS_MASK write = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC |
+                                      WRITE_OWNER | FILE_DELETE_CHILD;
+            for (DWORD i = 0; i < info.AceCount; ++i) {
+                LPVOID ace = nullptr;
+                if (!::GetAce(dacl, i, &ace) || ace == nullptr)
+                    continue;
+                auto* header = static_cast<ACE_HEADER*>(ace);
+                if (header->AceType != ACCESS_ALLOWED_ACE_TYPE)
+                    continue;
+                auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+                if (!::EqualSid(reinterpret_cast<PSID>(&allowed->SidStart), sid))
+                    continue;
+                ACCESS_MASK mask = allowed->Mask;
+                ::MapGenericMask(&mask, &mapping);
+                if ((mask & write) != 0)
+                    bad = true;
+                if ((header->AceFlags & INHERIT_ONLY_ACE) != 0 || (mask & need) != need)
+                    continue;
+                if ((header->AceFlags & INHERITED_ACE) == 0)
+                    out = SharedAce::Explicit;
+                else if (out == SharedAce::None)
+                    out = SharedAce::Inherited;
+            }
+        }
+    }
+    if (sd)
+        ::LocalFree(sd);
+    return bad ? SharedAce::None : out;
+}
+
+// True when every AppContainer helper can read the tree without a per-plugin grant: ALL APPLICATION
+// PACKAGES already has read+execute (a Program Files install, which a non-admin process could not
+// change anyway), or the shared capability ACE is there, or this call wrote it. False: the caller
+// falls back to today's per-plugin grant for this tree (one warning line).
+bool ensure_shared_runtime_grant(const std::string& path)
+{
+    if (path.empty())
+        return true;
+    if (package_rx_kind(path, nullptr) == PackageRxKind::AllApplicationPackages)
+        return true;
+    PSID sid = shared_runtime_sid();
+    if (sid == nullptr) {
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: plugin runtime capability unavailable; per-plugin grant for " << path;
+        return false;
+    }
+    if (shared_ace_state(path, sid) != SharedAce::None)
+        return true;
+    const auto start = std::chrono::steady_clock::now();
+    // SET_ACCESS replaces any ACE this SID had (a wrong one with write bits included) with read-only.
+    const bool ok = apply_dir_acl(sid, path, k_acl_ro, k_acl_inherit, SET_ACCESS);
+    const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    if (!ok) {
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: could not add the shared read-only plugin runtime ACE; per-plugin grant for " << path;
+        return false;
+    }
+    g_shared_runtime_writes.fetch_add(1, std::memory_order_relaxed);
+    BOOST_LOG_TRIVIAL(warning) << "AppContainer: permanent read-only ACE for the plugin runtime capability "
+                               << boost::nowide::narrow(sid_to_string(sid)) << " added to " << path << " in " << ms << " ms";
+    return true;
+}
+
+// A shared root that now reaches a secret store: drop the permanent ACE written on it earlier.
+void withdraw_shared_runtime_grant(const std::string& path)
+{
+    PSID sid = shared_runtime_sid();
+    if (path.empty() || sid == nullptr || shared_ace_state(path, sid) != SharedAce::Explicit)
+        return;
+    if (apply_dir_acl(sid, path, k_acl_ro, k_acl_inherit, REVOKE_ACCESS))
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: plugin runtime ACE removed from " << path << " (it now reaches a secret store)";
 }
 
 bool path_has_low_integrity_label(const std::string& path)
@@ -1771,11 +2096,43 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
     // it or helper-created files from the earlier spawn look pre-grant on close.
     const std::uint64_t prior_granted_at = g_win.granted_at;
     const std::wstring  prior_profile    = g_win.profile_name;
+    const auto          prepare_start    = std::chrono::steady_clock::now();
     clear_win_state();
     sweep_win_acl_journal();
+    const long long revoke_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - prepare_start).count();
+    struct PrepareTimer
+    {
+        std::chrono::steady_clock::time_point start;
+        long long                             revoke_ms;
+        const std::string&                    key;
+        ~PrepareTimer()
+        {
+            const long long total = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+            if (total >= k_slow_acl_step_ms)
+                BOOST_LOG_TRIVIAL(warning) << "AppContainer grant session for " << key << ": " << total << " ms (previous grants off "
+                                           << revoke_ms << " ms, new grants " << (total - revoke_ms) << " ms)";
+        }
+    } prepare_timer{prepare_start, revoke_ms, spec.plugin_key};
     if (!g_apis_ok) {
         error = "AppContainer APIs are not available; refusing to start the plugin host unsandboxed";
         return false;
+    }
+    // FAT32 / exFAT keep no file permissions, so none of the grants below would confine the helper
+    // there: the data folder (secret stores, other plugins' storage), the helper's own folder and the
+    // bundled Python (code EdgeSlicer itself loads) would all be writable from inside the sandbox. A
+    // portable copy on a USB stick is the likely case. Refuse to start (fail-closed).
+    {
+        const std::string python_home = !spec.python_home.empty() ? spec.python_home : PythonInterpreter::bundled_python_home();
+        for (const std::string& path : {journal_data_dir_from_spec(spec), helper_path().parent_path().string(), python_home}) {
+            std::string why;
+            if (!volume_keeps_file_permissions(path, &why)) {
+                error = "Plugin sandbox unavailable: " + why +
+                        ", so Windows cannot keep plugins confined. Move EdgeSlicer and its data folder to an NTFS drive to run plugins.";
+                BOOST_LOG_TRIVIAL(error) << error;
+                return false;
+            }
+        }
     }
 
     // Pin the journal to spec.data_dir (fallback: global data_dir()) before the first ACE.
@@ -1828,9 +2185,38 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         return false;
     }
 
-    auto grant_or_fail = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low = false) {
+    // Read-only grants inside another read-only folder grant of this spec are granted last, and only
+    // when the outer grant's inherited ACE does not already reach them (nested_readonly_grants).
+    const std::vector<std::string> nested_readonly = nested_readonly_grants(spec);
+    // Shared runtime trees read through the plugin runtime capability need no per-plugin grant, so a
+    // helper switch no longer rewrites them (owner decision 2026-12-04, proposal C).
+    // Outer folders first: python and resources inside the install folder then inherit its ACE and
+    // need no walk of their own.
+    std::vector<std::string> shared_roots = spec.shared_runtime_paths;
+    std::stable_sort(shared_roots.begin(), shared_roots.end(), [](const std::string& a, const std::string& b) { return a.size() < b.size(); });
+    std::vector<std::string> shared_covered;
+    for (const std::string& path : shared_roots)
+        if (ensure_shared_runtime_grant(path))
+            shared_covered.push_back(path);
+    for (const std::string& path : spec.shared_runtime_withdrawn)
+        withdraw_shared_runtime_grant(path);
+    std::vector<std::string>       deferred_readonly;
+    bool                           granting_deferred = false;
+    auto grant_or_fail_inner = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low, bool own_storage) {
         if (path.empty())
             return true;
+        if (!write && std::find(shared_covered.begin(), shared_covered.end(), path) != shared_covered.end())
+            return true;
+        if (!write && !granting_deferred &&
+            std::find(nested_readonly.begin(), nested_readonly.end(), path) != nested_readonly.end()) {
+            if (std::find(deferred_readonly.begin(), deferred_readonly.end(), path) == deferred_readonly.end())
+                deferred_readonly.push_back(path);
+            return true;
+        }
+        if (!write && granting_deferred && package_rx_inherited(path, sid)) {
+            BOOST_LOG_TRIVIAL(info) << "AppContainer ACL grant skipped (inherited from a folder grant above it): " << path;
+            return true;
+        }
         const DWORD perms = write ? k_acl_rw : k_acl_ro;
         // Every read-only grant (helper dir, resources_dir, python_home, packages, plugin_root,
         // extras): skip applying when the package half of the AppContainer check already allows RX.
@@ -1864,6 +2250,7 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         grant.permissions = perms;
         grant.inheritance = k_acl_inherit;
         grant.write       = write;
+        grant.keep_low_children = write && own_storage;
         // Only restore a Low label this process added. A folder that was already Low stays Low.
         const bool already_low = apply_low && path_has_low_integrity_label(path);
         grant.low_label        = apply_low && !already_low;
@@ -1909,6 +2296,15 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
             }
         }
         return true;
+    };
+    // An inheritable ACE on a folder rewrites every entry below it (about 2 s per 20,000 entries).
+    auto grant_or_fail = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low = false, bool own_storage = false) {
+        const auto      start = std::chrono::steady_clock::now();
+        const bool      ok    = grant_or_fail_inner(path, write, apply_low, fail_closed_low, own_storage);
+        const long long ms    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        if (ms >= k_slow_acl_step_ms)
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer ACL grant took " << ms << " ms for " << path;
+        return ok;
     };
     if (!grant_or_fail(spec.python_home, false, false)) {
         clear_win_state();
@@ -1980,32 +2376,70 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
                 continue;
             }
         }
-        if (!grant_or_fail(extra.path, extra.write, extra.write && extra.low_label, extra.fail_closed_low)) {
+        if (!grant_or_fail(extra.path, extra.write, extra.write && extra.low_label, extra.fail_closed_low, extra.own_storage)) {
+            clear_win_state();
+            return false;
+        }
+        // The plugin's own storage: files left at Medium (by an earlier session's revoke, by
+        // EdgeSlicer, by an in-process run) are not writable to the Low-IL helper. Label them.
+        if (extra.write && extra.own_storage) {
+            const int failed = label_storage_tree_low(extra.path);
+            if (failed > 0) {
+                BOOST_LOG_TRIVIAL(warning) << "AppContainer: " << failed << " entr" << (failed == 1 ? "y" : "ies") << " in plugin storage "
+                                           << extra.path << " stay read-only to the plugin helper (no Low label)";
+            }
+        }
+    }
+    granting_deferred = true;
+    for (const std::string& path : deferred_readonly) {
+        if (!grant_or_fail(path, false, false)) {
             clear_win_state();
             return false;
         }
     }
 
+    // One capability SID per network grant: internetClient for a network grant, and
+    // privateNetworkClientServer only when the user allowed this plugin on the local network.
     SID_AND_ATTRIBUTES* cap_ptr = nullptr;
     DWORD               cap_n   = 0;
-    if (spec.allow_network && p_DeriveCaps) {
+    for (const std::string& cap_name : sandbox_network_capability_names(spec)) {
+        if (!p_DeriveCaps)
+            break;
+        const std::wstring wide(cap_name.begin(), cap_name.end());
         PSID* group_sids = nullptr;
         DWORD group_n    = 0;
         PSID* cap_sids   = nullptr;
         DWORD cap_count  = 0;
-        if (p_DeriveCaps(L"internetClient", &group_sids, &group_n, &cap_sids, &cap_count) && cap_count > 0) {
-            g_win.cap_sid             = cap_sids[0];
-            g_win.cap_attr.Sid        = cap_sids[0];
-            g_win.cap_attr.Attributes = SE_GROUP_ENABLED;
-            cap_ptr                   = &g_win.cap_attr;
-            cap_n                     = 1;
+        if (p_DeriveCaps(wide.c_str(), &group_sids, &group_n, &cap_sids, &cap_count) && cap_count > 0) {
+            g_win.cap_sids.push_back(cap_sids[0]);
             for (DWORD i = 1; i < cap_count; ++i)
                 ::LocalFree(cap_sids[i]);
             ::LocalFree(cap_sids);
             for (DWORD i = 0; i < group_n; ++i)
                 ::LocalFree(group_sids[i]);
             ::LocalFree(group_sids);
+        } else if (cap_name == "privateNetworkClientServer") {
+            // Never hand out less than the user chose silently: log it (the helper still starts).
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer: could not derive the " << cap_name << " capability SID";
         }
+    }
+    for (PSID cap : g_win.cap_sids) {
+        SID_AND_ATTRIBUTES attr{};
+        attr.Sid        = cap;
+        attr.Attributes = SE_GROUP_ENABLED;
+        g_win.cap_attrs.push_back(attr);
+    }
+    // Every helper reads the shared runtime trees through this capability (never freed: it is the
+    // process-lifetime shared_runtime_sid(), not one of cap_sids).
+    if (PSID shared = shared_runtime_sid()) {
+        SID_AND_ATTRIBUTES attr{};
+        attr.Sid        = shared;
+        attr.Attributes = SE_GROUP_ENABLED;
+        g_win.cap_attrs.push_back(attr);
+    }
+    if (!g_win.cap_attrs.empty()) {
+        cap_ptr = g_win.cap_attrs.data();
+        cap_n   = DWORD(g_win.cap_attrs.size());
     }
 
     g_win.caps.AppContainerSid = sid;
@@ -2137,6 +2571,177 @@ void sweep_win_acl_journal()
     }
 }
 
+std::string shared_runtime_capability_sid()
+{
+    PSID sid = shared_runtime_sid();
+    return sid ? boost::nowide::narrow(sid_to_string(sid)) : std::string();
+}
+
+std::uint64_t shared_runtime_ace_writes_for_testing() { return g_shared_runtime_writes.load(std::memory_order_acquire); }
+
+// ---- Packaging -------------------------------------------------------------------------------------
+
+bool volume_keeps_file_permissions(const std::string& path, std::string* why)
+{
+    namespace fs = boost::filesystem;
+    if (path.empty())
+        return true;
+    // The nearest existing folder: a data dir that is not created yet sits on its parent's volume.
+    fs::path                  probe(boost::nowide::widen(path));
+    boost::system::error_code ec;
+    while (!probe.empty() && !fs::exists(probe, ec))
+        probe = probe.parent_path();
+    if (probe.empty())
+        return true;
+    std::wstring volume(MAX_PATH + 1, L'\0');
+    if (!::GetVolumePathNameW(probe.wstring().c_str(), volume.data(), static_cast<DWORD>(volume.size()))) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugin sandbox: cannot tell which drive holds " << path << " (" << ::GetLastError() << ")";
+        return true;
+    }
+    volume.resize(std::wcslen(volume.c_str()));
+    DWORD        flags = 0;
+    std::wstring fs_name(MAX_PATH + 1, L'\0');
+    if (!::GetVolumeInformationW(volume.c_str(), nullptr, 0, nullptr, nullptr, &flags, fs_name.data(), static_cast<DWORD>(fs_name.size()))) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugin sandbox: cannot read the file system of " << boost::nowide::narrow(volume) << " ("
+                                   << ::GetLastError() << ")";
+        return true;
+    }
+    if ((flags & FILE_PERSISTENT_ACLS) != 0)
+        return true;
+    fs_name.resize(std::wcslen(fs_name.c_str()));
+    if (why)
+        *why = path + " is on a " + (fs_name.empty() ? std::string("drive") : boost::nowide::narrow(fs_name) + " drive") +
+               " that keeps no file permissions";
+    return false;
+}
+
+namespace {
+
+// The installed tree's roots the shared ACE belongs on, outer folder first so the inner two inherit it.
+std::vector<std::string> install_tree_runtime_roots(const std::string& install_root)
+{
+    namespace fs = boost::filesystem;
+    const fs::path root(boost::nowide::widen(install_root));
+    std::vector<std::string> out;
+    for (const fs::path& p : {root, root / L"python", root / L"resources"}) {
+        boost::system::error_code ec;
+        if (fs::is_directory(p, ec))
+            out.push_back(boost::nowide::narrow(p.wstring()));
+    }
+    return out;
+}
+
+} // namespace
+
+bool install_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report)
+{
+    resolve_apis();
+    PSID sid = shared_runtime_sid();
+    if (sid == nullptr) {
+        report.push_back("this Windows version cannot derive the plugin runtime capability; plugins will not start from this install");
+        return false;
+    }
+    report.push_back("plugin runtime capability " + boost::nowide::narrow(sid_to_string(sid)));
+    const std::vector<std::string> roots = install_tree_runtime_roots(install_root);
+    if (roots.empty()) {
+        report.push_back("no such folder: " + install_root);
+        return false;
+    }
+    bool ok = true;
+    for (const std::string& path : roots) {
+        std::string why;
+        if (!volume_keeps_file_permissions(path, &why)) {
+            report.push_back(why + ": plugins will not start from this install");
+            ok = false;
+            continue;
+        }
+        if (package_rx_kind(path, nullptr) == PackageRxKind::AllApplicationPackages) {
+            report.push_back("readable by ALL APPLICATION PACKAGES already, nothing to add: " + path);
+            continue;
+        }
+        const SharedAce before = shared_ace_state(path, sid);
+        if (before != SharedAce::None) {
+            report.push_back(std::string(before == SharedAce::Explicit ? "read-only ACE already present: " : "read-only ACE inherited: ") + path);
+            continue;
+        }
+        if (ensure_shared_runtime_grant(path)) {
+            report.push_back("read-only ACE added: " + path);
+        } else {
+            report.push_back("could not add the read-only ACE: " + path);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool remove_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report)
+{
+    resolve_apis();
+    PSID sid = shared_runtime_sid();
+    if (sid == nullptr) {
+        report.push_back("plugin runtime capability unavailable on this Windows version: nothing to remove");
+        return true;
+    }
+    bool ok = true;
+    for (const std::string& path : install_tree_runtime_roots(install_root)) {
+        if (shared_ace_state(path, sid) != SharedAce::Explicit) {
+            report.push_back("no explicit plugin runtime ACE: " + path);
+            continue;
+        }
+        if (apply_dir_acl(sid, path, k_acl_ro, k_acl_inherit, REVOKE_ACCESS)) {
+            report.push_back("plugin runtime ACE removed: " + path);
+        } else {
+            report.push_back("could not remove the plugin runtime ACE: " + path);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+int delete_all_plugin_appcontainer_profiles(std::vector<std::string>& report)
+{
+    resolve_apis();
+    if (!p_DeleteProfile) {
+        report.push_back("DeleteAppContainerProfile is not available: nothing deleted");
+        return 0;
+    }
+    // Every AppContainer profile of this user has a key named after its SID here, with its name in
+    // the "Moniker" value. Only EdgeSlicer.ph.* / EdgeSlicer.t.* (is_edgeslicer_profile_name) are ours.
+    constexpr const wchar_t* k_mappings =
+        L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+    std::vector<std::wstring> names;
+    HKEY                      key = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, k_mappings, 0, KEY_READ, &key) == ERROR_SUCCESS) {
+        for (DWORD i = 0;; ++i) {
+            wchar_t sub[256];
+            DWORD   sub_n = static_cast<DWORD>(std::size(sub));
+            if (::RegEnumKeyExW(key, i, sub, &sub_n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+                break;
+            wchar_t moniker[256] = {};
+            DWORD   bytes        = sizeof(moniker);
+            if (::RegGetValueW(key, sub, L"Moniker", RRF_RT_REG_SZ, nullptr, moniker, &bytes) == ERROR_SUCCESS &&
+                is_edgeslicer_profile_name(moniker))
+                names.emplace_back(moniker);
+        }
+        ::RegCloseKey(key);
+    }
+    int deleted = 0;
+    for (const std::wstring& name : names) {
+        const HRESULT hr = p_DeleteProfile(name.c_str());
+        if (SUCCEEDED(hr)) {
+            ++deleted;
+            report.push_back("deleted plugin sandbox profile " + boost::nowide::narrow(name));
+        } else {
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "0x%08lx", static_cast<unsigned long>(hr));
+            report.push_back("could not delete plugin sandbox profile " + boost::nowide::narrow(name) + " (" + buf + ")");
+        }
+    }
+    if (names.empty())
+        report.push_back("no EdgeSlicer plugin sandbox profiles for this user");
+    return deleted;
+}
+
 std::vector<std::string> win_granted_paths_for_testing()
 {
     std::vector<std::string> out;
@@ -2144,6 +2749,63 @@ std::vector<std::string> win_granted_paths_for_testing()
     for (const DirGrant& g : g_win.grants)
         out.push_back(g.path);
     return out;
+}
+
+bool win_process_has_capability_for_testing(void* process, const std::string& capability_name, std::string* why)
+{
+    auto fail = [why](const std::string& text) {
+        if (why)
+            *why = text;
+        return false;
+    };
+    resolve_apis();
+    if (process == nullptr)
+        return fail("no process handle");
+    if (!p_DeriveCaps)
+        return fail("DeriveCapabilitySidsFromName unavailable");
+    const std::wstring wide(capability_name.begin(), capability_name.end());
+    PSID* group_sids = nullptr;
+    DWORD group_n    = 0;
+    PSID* cap_sids   = nullptr;
+    DWORD cap_count  = 0;
+    if (!p_DeriveCaps(wide.c_str(), &group_sids, &group_n, &cap_sids, &cap_count) || cap_count == 0)
+        return fail("cannot derive " + capability_name + " (error " + std::to_string(::GetLastError()) + ")");
+    const std::wstring wanted = sid_to_string(cap_sids[0]);
+    std::string        seen;
+    bool               found = false;
+    HANDLE             token = nullptr;
+    if (!::OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &token)) {
+        seen = "OpenProcessToken failed (error " + std::to_string(::GetLastError()) + ")";
+    } else {
+        DWORD size = 0;
+        ::GetTokenInformation(token, TokenCapabilities, nullptr, 0, &size);
+        if (size == 0) {
+            seen = "TokenCapabilities size query failed (error " + std::to_string(::GetLastError()) + ")";
+        } else {
+            std::vector<unsigned char> buffer(size);
+            if (!::GetTokenInformation(token, TokenCapabilities, buffer.data(), size, &size)) {
+                seen = "TokenCapabilities failed (error " + std::to_string(::GetLastError()) + ")";
+            } else {
+                const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+                seen               = std::to_string(groups->GroupCount) + " capabilities:";
+                for (DWORD i = 0; i < groups->GroupCount; ++i) {
+                    seen += " " + boost::nowide::narrow(sid_to_string(groups->Groups[i].Sid));
+                    if (::EqualSid(groups->Groups[i].Sid, cap_sids[0]))
+                        found = true;
+                }
+            }
+        }
+        ::CloseHandle(token);
+    }
+    for (DWORD i = 0; i < cap_count; ++i)
+        ::LocalFree(cap_sids[i]);
+    ::LocalFree(cap_sids);
+    for (DWORD i = 0; i < group_n; ++i)
+        ::LocalFree(group_sids[i]);
+    ::LocalFree(group_sids);
+    if (why)
+        *why = "wanted " + boost::nowide::narrow(wanted) + "; token: " + seen;
+    return found;
 }
 
 std::wstring win_current_package_sid_string_for_testing() { return sid_to_string(g_win.sid); }

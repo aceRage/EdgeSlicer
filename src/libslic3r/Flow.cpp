@@ -46,7 +46,7 @@ static inline FlowRole opt_key_to_flow_role(const std::string &opt_key)
         return frPerimeter;
     else if (opt_key == "outer_wall_line_width")
         return frExternalPerimeter;
-    else if (opt_key == "sparse_infill_line_width")
+    else if (opt_key == "sparse_infill_line_width" || opt_key == "initial_layer_infill_line_width") // BBS 02.09.01.70 Flow.cpp:49-50
         return frInfill;
     else if (opt_key == "internal_solid_infill_line_width")
         return frSolidInfill;
@@ -191,7 +191,7 @@ Flow Flow::with_cross_section(float area_new) const
             return this->with_width(width_new);
         } else {
             // Create a rounded extrusion.
-            auto dmr = float(sqrt(area_new / M_PI));
+            auto dmr = float(2. * sqrt(area_new / M_PI));
             return Flow(dmr, dmr, m_spacing, m_nozzle_diameter, false);
         }
     } else
@@ -261,14 +261,20 @@ Flow support_transition_flow(const PrintObject* object)
 Flow support_material_1st_layer_flow(const PrintObject *object, const PrintObjectConfig &object_config, float layer_height)
 {
     const PrintConfig &print_config = object->print()->config();
+    // Mixed nozzle sizes, support on Default: when only a bigger nozzle prints on the bed (the first layer was raised for
+    // it, Print::mixed_bed_first_layer()), that nozzle prints the support's first layer too, so it gets that nozzle's
+    // first-layer width, not the plate's (a 0.2 process's 0.25 mm under a 0.8 does not stick, owner hand test 2026-12-03).
+    unsigned int filament = unsigned(std::max(0, object_config.support_filament.value));
+    if (filament == 0 && object->print()->mixed_bed_first_layer().raised())
+        filament = object->print()->mixed_bed_first_layer().filament_id;
     // Per-nozzle process P6: the first-layer width of the support filament's nozzle (P5 deferred item).
-    const ConfigOptionFloatOrPercent initial = initial_layer_line_width_for_filament(print_config, unsigned(object_config.support_filament.value));
+    const ConfigOptionFloatOrPercent initial = initial_layer_line_width_for_filament(print_config, filament);
     const auto &width = (initial.value > 0) ? initial : object_config.support_line_width;
     return Flow::new_from_config_width(
         frSupportMaterial,
         // The width parameter accepted by new_from_config_width is of type ConfigOptionFloatOrPercent, the Flow class takes care of the percent to value substitution.
         (width.value > 0) ? width : object_config.line_width,
-        float(nozzle_diameter_for_filament(print_config, object_config.support_filament.value)),
+        float(nozzle_diameter_for_filament(print_config, filament)),
         (layer_height > 0.f) ? layer_height : float(print_config.initial_layer_print_height.value));
 }
 

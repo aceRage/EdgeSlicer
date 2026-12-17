@@ -700,3 +700,169 @@ TEST_CASE("System preset setting ids reach the print, filament and printer colle
     CHECK(filament->setting_id == "GF-W5C");
     CHECK(printer->setting_id == "GM-W5C");
 }
+
+// Owner report 2026-12-08: an H3C user opened a project last saved on a U1 with "Keep my printer"
+// on. The project's process, a user preset saved for the U1 only, stayed selected on the H3C. A
+// sliced export names the printer's system preset in print_compatible_printers when the process
+// has no list (Bambu Connect needs one), and the loader drops a list that is only that name. A user
+// process bound to that one printer saves exactly the same list, so its own binding was dropped
+// too: the project's process then had no binding at all, which reads as "fits every printer".
+namespace {
+
+const std::string U1_PRINTER      = "Test U1 (0.4 nozzle)";
+const std::string U1_PRINTER_COPY = "Test U1 (0.4 nozzle) - Copy";
+const std::string H3C_PRINTER     = "Test H3C 0.4 nozzle";
+const std::string X1C_PROCESS     = "0.12mm Fine @Test X1C";
+const std::string H3C_PROCESS     = "0.20mm Standard @Test H3C";
+const std::string U1_PROCESS      = "0.12 @U1 Medium - Fast";
+const std::string ANY_PROCESS     = "0.12 Any printer";
+const std::string ANY_FILAMENT    = "Test PLA";
+
+Preset &add_test_printer(PresetBundle &bundle, const std::string &name, const std::string &inherits, const std::string &default_print)
+{
+    DynamicPrintConfig cfg = bundle.printers.default_preset().config;
+    cfg.option<ConfigOptionString>("printer_settings_id", true)->value = name;
+    cfg.option<ConfigOptionString>("printer_model", true)->value = inherits.empty() ? name : inherits;
+    cfg.option<ConfigOptionString>("printer_variant", true)->value = "0.4";
+    cfg.option<ConfigOptionString>("default_print_profile", true)->value = default_print;
+    cfg.option<ConfigOptionStrings>("default_filament_profile", true)->values = { ANY_FILAMENT };
+    cfg.option<ConfigOptionString>("inherits", true)->value = inherits;
+    Preset &printer = bundle.printers.load_preset(std::string(), name, std::move(cfg), false);
+    printer.is_system = inherits.empty();
+    printer.is_visible = true;
+    return printer;
+}
+
+Preset &add_test_process(PresetBundle &bundle, const std::string &name, const std::vector<std::string> &compatible,
+                         const std::string &inherits, bool system)
+{
+    DynamicPrintConfig cfg = bundle.prints.default_preset().config;
+    cfg.option<ConfigOptionString>("print_settings_id", true)->value = name;
+    cfg.option<ConfigOptionStrings>("compatible_printers", true)->values = compatible;
+    cfg.option<ConfigOptionString>("inherits", true)->value = inherits;
+    cfg.opt_float("layer_height") = 0.12;
+    Preset &process = bundle.prints.load_preset(std::string(), name, std::move(cfg), false);
+    process.is_system = system;
+    process.is_visible = true;
+    return process;
+}
+
+PresetBundle make_u1_h3c_bundle()
+{
+    PresetBundle bundle;
+    {
+        DynamicPrintConfig cfg = bundle.filaments.default_preset().config;
+        cfg.option<ConfigOptionStrings>("filament_settings_id", true)->values = { ANY_FILAMENT };
+        cfg.option<ConfigOptionStrings>("filament_type", true)->values = { "PLA" };
+        Preset &filament = bundle.filaments.load_preset(std::string(), ANY_FILAMENT, std::move(cfg), false);
+        filament.is_system = true;
+        filament.is_visible = true;
+    }
+    add_test_printer(bundle, U1_PRINTER, "", "");
+    add_test_printer(bundle, U1_PRINTER_COPY, U1_PRINTER, "");
+    add_test_printer(bundle, H3C_PRINTER, "", H3C_PROCESS);
+    add_test_process(bundle, X1C_PROCESS, { "Test X1 Carbon 0.4 nozzle" }, "", true);
+    add_test_process(bundle, H3C_PROCESS, { H3C_PRINTER }, "", true);
+    // A user process made from another vendor's system process and saved for the U1 only.
+    add_test_process(bundle, U1_PROCESS, { U1_PRINTER }, X1C_PROCESS, false);
+    // A user process with no printer list of its own: it fits every printer.
+    add_test_process(bundle, ANY_PROCESS, {}, X1C_PROCESS, false);
+    return bundle;
+}
+
+// What a save writes: the selected presets, the process changed in the project (the starred name).
+DynamicPrintConfig save_project(PresetBundle &bundle, const std::string &printer, const std::string &process, bool sliced)
+{
+    REQUIRE(bundle.printers.select_preset_by_name(printer, true));
+    REQUIRE(bundle.prints.select_preset_by_name(process, true));
+    REQUIRE(bundle.filaments.select_preset_by_name(ANY_FILAMENT, true));
+    bundle.filament_presets = { ANY_FILAMENT };
+    bundle.update_compatible(PresetSelectCompatibleType::Never);
+    bundle.prints.get_edited_preset().config.opt_float("layer_height") = 0.14;
+    bundle.prints.update_dirty();
+    DynamicPrintConfig cfg = bundle.full_config();
+    if (sliced)
+        bundle.fill_print_compatible_printers_for_export(cfg);
+    return cfg;
+}
+
+// Opening the project, then "Keep my printer" switching it to the H3C.
+void open_then_switch_to_h3c(PresetBundle &bundle, DynamicPrintConfig &&project, PresetSelectCompatibleType select_other)
+{
+    // The app sits on the H3C before the open.
+    REQUIRE(bundle.printers.select_preset_by_name(H3C_PRINTER, true));
+    REQUIRE(bundle.prints.select_preset_by_name(H3C_PROCESS, true));
+    bundle.update_compatible(PresetSelectCompatibleType::Never);
+    bundle.load_config_model("project.3mf", std::move(project));
+    bundle.printers.select_preset_by_name(H3C_PRINTER, true);
+    bundle.update_compatible(select_other);
+}
+
+const std::vector<std::string> &edited_compatible_printers(PresetBundle &bundle)
+{
+    static const std::vector<std::string> none;
+    const auto *opt = bundle.prints.get_edited_preset().config.option<ConfigOptionStrings>("compatible_printers");
+    return opt != nullptr ? opt->values : none;
+}
+
+} // namespace
+
+TEST_CASE("A project's process saved for one printer keeps that binding on open", "[Preset][Bundle][ProjectPreset][KeepPrinter]")
+{
+    const std::string project_printer = GENERATE(U1_PRINTER_COPY, U1_PRINTER);
+    const bool        sliced          = GENERATE(false, true);
+    CAPTURE(project_printer, sliced);
+    PresetBundle bundle = make_u1_h3c_bundle();
+    DynamicPrintConfig project = save_project(bundle, project_printer, U1_PROCESS, sliced);
+    REQUIRE(project.option<ConfigOptionStrings>("print_compatible_printers") != nullptr);
+    REQUIRE(project.option<ConfigOptionStrings>("print_compatible_printers")->values == std::vector<std::string>{ U1_PRINTER });
+
+    SECTION("on the project's own printer the process is selected, modified and bound to the U1") {
+        REQUIRE(bundle.printers.select_preset_by_name(H3C_PRINTER, true));
+        REQUIRE(bundle.prints.select_preset_by_name(H3C_PROCESS, true));
+        bundle.update_compatible(PresetSelectCompatibleType::Never);
+        bundle.load_config_model("project.3mf", std::move(project));
+        CHECK(bundle.printers.get_selected_preset_name() == project_printer);
+        REQUIRE(bundle.prints.get_selected_preset_name() == U1_PROCESS);
+        CHECK(bundle.prints.get_edited_preset().is_dirty);
+        CHECK(edited_compatible_printers(bundle) == std::vector<std::string>{ U1_PRINTER });
+        CHECK(bundle.prints.get_edited_preset().is_compatible);
+    }
+
+    SECTION("Keep my printer switching to the H3C replaces it (Always)") {
+        open_then_switch_to_h3c(bundle, std::move(project), PresetSelectCompatibleType::Always);
+        CHECK(bundle.prints.get_selected_preset_name() == H3C_PROCESS);
+    }
+
+    SECTION("Keep my printer switching to the H3C replaces it (show incompatible on: OnlyIfWasCompatible)") {
+        open_then_switch_to_h3c(bundle, std::move(project), PresetSelectCompatibleType::OnlyIfWasCompatible);
+        CHECK(bundle.prints.get_selected_preset_name() == H3C_PROCESS);
+    }
+}
+
+TEST_CASE("A sliced export's printer name is still no binding for a process that has none", "[Preset][Bundle][ProjectPreset][BambuConnect]")
+{
+    PresetBundle bundle = make_u1_h3c_bundle();
+    DynamicPrintConfig project = save_project(bundle, U1_PRINTER_COPY, ANY_PROCESS, true);
+    // The export named the printer for Bambu Connect (e72103bdfa).
+    REQUIRE(project.option<ConfigOptionStrings>("print_compatible_printers")->values == std::vector<std::string>{ U1_PRINTER });
+
+    open_then_switch_to_h3c(bundle, std::move(project), PresetSelectCompatibleType::Always);
+    CHECK(edited_compatible_printers(bundle).empty());
+    CHECK(bundle.prints.get_selected_preset_name() == ANY_PROCESS);
+}
+
+TEST_CASE("A project preset saved for every printer stays selected on another printer", "[Preset][Bundle][ProjectPreset][KeepPrinter]")
+{
+    PresetBundle bundle = make_u1_h3c_bundle();
+    const std::string project_process = "0.12 Project process";
+    Preset &embedded = add_test_process(bundle, project_process, {}, X1C_PROCESS, false);
+    embedded.is_project_embedded = true;
+    const bool sliced = GENERATE(false, true);
+    CAPTURE(sliced);
+    DynamicPrintConfig project = save_project(bundle, U1_PRINTER_COPY, project_process, sliced);
+
+    open_then_switch_to_h3c(bundle, std::move(project), PresetSelectCompatibleType::Always);
+    CHECK(bundle.prints.get_selected_preset_name() == project_process);
+    CHECK(edited_compatible_printers(bundle).empty());
+}

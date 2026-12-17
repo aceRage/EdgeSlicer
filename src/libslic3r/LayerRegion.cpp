@@ -39,6 +39,12 @@ unsigned int effective_layer_filament_id(const Layer &layer, unsigned int filame
     // Ordinary mixed rows still print with one physical filament per layer even
     // when region collapse is disabled, so geometry / flow decisions must use
     // that effective physical filament to avoid per-layer thin-feature drift.
+    // A Z gradient row prints the component its ramp picks for this layer (as ToolOrdering and the G-code do).
+    if (const unsigned int z_gradient = print->mixed_filament_manager().resolve_z_gradient(filament_id, num_physical, object,
+                                                                                            float(layer.print_z));
+        z_gradient != 0)
+        return z_gradient;
+
     return print->mixed_filament_manager().effective_painted_region_filament_id(filament_id,
                                                                                 num_physical,
                                                                                 int(layer.id()),
@@ -110,7 +116,15 @@ Flow LayerRegion::flow(FlowRole role) const
 
 Flow LayerRegion::flow(FlowRole role, double layer_height) const
 {
-    return this->flow(role, layer_height, m_layer->id() == 0);
+    return this->flow(role, layer_height, m_layer->id() == 0 || this->bed_slab());
+}
+
+bool LayerRegion::bed_slab() const
+{
+    if (m_layer->id() == 0 || ! m_layer->object()->bed_slab_allowed())
+        return false;
+    return std::any_of(adaptive_merge_patches.begin(), adaptive_merge_patches.end(),
+                       [](const AdaptiveMergePatch &patch) { return patch.group_top && patch.bottom_idx == 0; });
 }
 
 Flow LayerRegion::flow(FlowRole role, double layer_height, bool use_initial_layer_width, ExtrusionRole fill_role) const
@@ -129,7 +143,11 @@ Flow LayerRegion::flow(FlowRole role, double layer_height, bool use_initial_laye
             initial_width           = &nozzle_initial_width;
         }
     }
-    if (use_initial_layer_width && initial_width->value > 0) {
+    if (use_initial_layer_width && use_initial_layer_infill_width(role, print_config.initial_layer_infill_line_width.value,
+                                             initial_width == &nozzle_initial_width)) {
+        // Bambu Studio 02.09.01.70 PrintRegion.cpp:30-31.
+        config_width = ConfigOptionFloatOrPercent(print_config.initial_layer_infill_line_width.value, false);
+    } else if (use_initial_layer_width && initial_width->value > 0) {
         config_width = *initial_width;
     } else if (role == frExternalPerimeter) {
         config_width = m_region->config().outer_wall_line_width;
@@ -351,7 +369,10 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     if (this->layer()->upper_layer != NULL)
         g.upper_slices_same_region = &this->layer()->upper_layer->get_region(region_id)->slices;
 
-    g.layer_id              = (int)this->layer()->id();
+    // Mixed first slab: the bed slab is this object's first layer as far as walls go (first layer widths, one wall
+    // first layer, no overhang detection, brim-side wall order), even though it is extruded on a later layer.
+    const bool bed_slab     = merged_height > EPSILON && this->bed_slab();
+    g.layer_id              = bed_slab ? 0 : (int)this->layer()->id();
     g.ext_perimeter_flow    = this->flow(frExternalPerimeter, flow_height);
     // A merged overhang wall is the only extrusion filling its slab's Z span, so it needs the merged height like the
     // regular walls (BambuStudio v02.09.01.70 LayerRegion.cpp:194-198). Unmerged walls keep the bridge flow, whose
@@ -366,7 +387,8 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     if (lower_slices_override != nullptr) {
         lower_slices   = g.printable_slices(*lower_slices_override);
         g.lower_slices = &lower_slices;
-    } else if (this->layer()->lower_layer != nullptr) {
+    } else if (this->layer()->lower_layer != nullptr && ! bed_slab) {
+        // A bed slab rests on the bed, not on the layer below its group top.
         lower_slices   = g.printable_slices(this->layer()->lower_layer->lslices);
         g.lower_slices = &lower_slices;
     }
@@ -510,7 +532,8 @@ std::vector<Bridge> get_grouped_bridges(
 void detect_bridge_directions(
     const Algorithm::WaveSeeds& bridge_anchors,
     std::vector<Bridge>& bridges,
-    const std::vector<ExpansionZone>& expansion_zones
+    const std::vector<ExpansionZone>& expansion_zones,
+    const Polygons& other_regions_anchors
 ) {
     if (expansion_zones.empty()) {
         throw std::runtime_error("At least one expansion zone must exist!");
@@ -518,7 +541,9 @@ void detect_bridge_directions(
     auto it_bridge_anchor = bridge_anchors.begin();
     for (uint32_t bridge_id = 0; bridge_id < uint32_t(bridges.size()); ++ bridge_id) {
         Bridge &bridge = bridges[bridge_id];
-        Polygons anchor_areas;
+        // Orca #17382: the supported parts of the other regions anchor the bridge too.
+        Polygons anchor_areas = other_regions_anchors.empty() ? Polygons() :
+            ClipperUtils::clip_clipper_polygons_with_subject_bbox(other_regions_anchors, get_extents(bridge.expolygon).inflated(SCALED_EPSILON * 2));
         int32_t last_anchor_id = -1;
         for (; it_bridge_anchor != bridge_anchors.end() && it_bridge_anchor->src == bridge_id; ++ it_bridge_anchor) {
             if (last_anchor_id != int(it_bridge_anchor->boundary)) {
@@ -646,7 +671,8 @@ ExpansionResult expand_expolygons(
 Surfaces expand_bridges_detect_orientations(
     Surfaces &surfaces,
     std::vector<ExpansionZone>& expansion_zones,
-    const float closing_radius
+    const float closing_radius,
+    const Polygons& other_regions_anchors
 )
 {
     using namespace Slic3r::Algorithm;
@@ -669,7 +695,7 @@ Surfaces expand_bridges_detect_orientations(
     bridge_expolygons.clear();
 
     std::sort(expansion_result.anchors.begin(), expansion_result.anchors.end(), Algorithm::lower_by_src_and_boundary);
-    detect_bridge_directions(expansion_result.anchors, bridges, expansion_zones);
+    detect_bridge_directions(expansion_result.anchors, bridges, expansion_zones, other_regions_anchors);
 
     // Merge the groups with the same group id, produce surfaces by merging source overhangs with their newly expanded anchors.
     std::sort(expansion_result.expansions.begin(), expansion_result.expansions.end(), [](auto &l, auto &r) {
@@ -689,6 +715,7 @@ Surfaces expand_merge_surfaces(
     SurfaceType surface_type,
     std::vector<ExpansionZone>& expansion_zones,
     const float closing_radius,
+    const ExPolygons* fill_boundaries,
     const double bridge_angle = -1
 )
 {
@@ -703,7 +730,6 @@ Surfaces expand_merge_surfaces(
     std::vector<RegionExpansion> expansions;
     for (ExpansionZone& expansion_zone : expansion_zones) {
         std::vector<RegionExpansion> zone_expansions = propagate_waves(src, expansion_zone.expolygons, expansion_zone.parameters);
-        expansion_zone.expanded_into = !zone_expansions.empty();
 
         for (RegionExpansion &expansion : zone_expansions)
             expansion.boundary_id += processed_expolygons_count;
@@ -716,11 +742,14 @@ Surfaces expand_merge_surfaces(
     //NOTE: The current regularization of the shells can create small unasigned regions in the object (E.G. benchy)
     // without the following closing operation, those regions will stay unfilled and cause small holes in the expanded surface.
     // look for narrow_ensure_vertical_wall_thickness_region_radius filter.
+    // ORCA: the closing must not fuse the fills on both sides of a wall.
+    // Edge: no clip without fill boundaries (layers with several regions, see the caller).
     expanded = closing_ex(expanded, closing_radius);
-    // Trim the zones by the expanded expolygons.
+    if (fill_boundaries != nullptr)
+        expanded = intersection_ex(expanded, *fill_boundaries);
+    // Trim the zones by the expanded expolygons. ORCA: all of them, the closing reaches into zones not expanded into.
     for (ExpansionZone& expansion_zone : expansion_zones)
-        if (expansion_zone.expanded_into)
-            expansion_zone.expolygons = diff_ex(expansion_zone.expolygons, expanded);
+        expansion_zone.expolygons = diff_ex(expansion_zone.expolygons, expanded);
 
     Surface templ{ surface_type, {} };
     templ.bridge_angle = bridge_angle;
@@ -767,6 +796,10 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
     static constexpr const size_t   max_nr_expansion_steps  = 5;
     // Radius (with added epsilon) to absorb empty regions emering from regularization of ensuring, viz  const float narrow_ensure_vertical_wall_thickness_region_radius = 0.5f * 0.65f * min_perimeter_infill_spacing;
     const float closing_radius = 0.55f * 0.65f * 1.05f * this->flow(frSolidInfill).scaled_spacing();
+    // Edge: the closing below is clipped to the fill area (ORCA #18307) only on layers with a single region.
+    // Where regions share walls (painted colours, airbrush) thin slivers between the colours are in no region's
+    // fill area; only the closing of a neighbouring surface covers them, and the clip left them as holes.
+    const ExPolygons *fill_boundaries = this->layer()->regions().size() == 1 ? &this->fill_expolygons : nullptr;
 
     // Expand the top / bottom / bridge surfaces into the shell thickness solid infills.
     double     layer_thickness;
@@ -806,9 +839,18 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
             align_offset_rad = std::atan2((double)m(1, 0), (double)m(0, 0));
         }
 
+        // Orca #17382: the supported parts of the other regions anchor a bridge as well, as one segmented into a
+        // region of its own. Edge: not on a plate with several nozzle diameters, see Layer::anchor_bridges_in_neighbours().
+        Polygons other_regions_anchors;
+        if (lower_layer != nullptr && this->fill_surfaces.has(stBottomBridge) && this->layer()->regions().size() > 1 &&
+            ! this->layer()->object()->print()->uses_multiple_nozzle_diameters())
+            for (const LayerRegion *other : this->layer()->regions())
+                if (other != this)
+                    polygons_append(other_regions_anchors, intersection(other->slices.surfaces, lower_layer->lslices));
+
         bridges.surfaces = (custom_angle_deg > 0.0 && !relative_angle) ?
-            expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomBridge, expansion_zones, closing_radius, custom_angle_rad + align_offset_rad) :
-            expand_bridges_detect_orientations(this->fill_surfaces.surfaces, expansion_zones, closing_radius);
+            expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomBridge, expansion_zones, closing_radius, fill_boundaries, custom_angle_rad + align_offset_rad) :
+            expand_bridges_detect_orientations(this->fill_surfaces.surfaces, expansion_zones, closing_radius, other_regions_anchors);
         if (custom_angle_deg > 0.0 && relative_angle) {
             for (Surface &bridge_surface : bridges.surfaces) {
                 if (bridge_surface.bridge_angle >= 0)
@@ -844,14 +886,14 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
     expansion_zones.pop_back();
 
     expansion_zones.at(0).parameters = RegionExpansionParameters::build(expansion_bottom, expansion_step, max_nr_expansion_steps);
-    Surfaces bottoms = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottom, expansion_zones, closing_radius);
+    Surfaces bottoms = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottom, expansion_zones, closing_radius, fill_boundaries);
 
     // Ultra (over-support surfaces): a bottom that lands on support expands like any other
     // bottom shell - same parameters, same order, just its own type so it keeps its own role.
-    Surfaces over_support = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomOverSupport, expansion_zones, closing_radius);
+    Surfaces over_support = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomOverSupport, expansion_zones, closing_radius, fill_boundaries);
 
     expansion_zones.at(0).parameters = RegionExpansionParameters::build(expansion_top, expansion_step, max_nr_expansion_steps);
-    Surfaces tops = expand_merge_surfaces(this->fill_surfaces.surfaces, stTop, expansion_zones, closing_radius);
+    Surfaces tops = expand_merge_surfaces(this->fill_surfaces.surfaces, stTop, expansion_zones, closing_radius, fill_boundaries);
 
     // turn too small internal regions into solid regions according to the user setting
     if (!this->layer()->object()->print()->config().spiral_mode && this->region().config().sparse_infill_density.value > 0) {

@@ -11,6 +11,7 @@
 // implementations in RemoteHub.cpp and none of this changes what they do.
 
 #include "HubAddresses.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "TailscaleCli.hpp"
 
 #include <algorithm>
@@ -53,14 +54,14 @@ using TailscaleCli::Platform;
 namespace detail {
 inline std::string lower(std::string s)
 {
-    for (char& c : s) c = (char) std::tolower((unsigned char) c);
+    for (char& c : s) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     return s;
 }
 inline std::string trim(const std::string& s)
 {
     size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b])) ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1])) --e;
+    while (b < e && Slic3r::is_ascii_space((unsigned char) s[b])) ++b;
+    while (e > b && Slic3r::is_ascii_space((unsigned char) s[e - 1])) --e;
     return s.substr(b, e - b);
 }
 inline std::vector<std::string> split_lines(const std::string& text)
@@ -232,7 +233,7 @@ inline AppListing parse_mac_fw_listapps(const std::string& text, const std::stri
         const size_t at = app_path.empty() ? std::string::npos : lines[i].find(app_path);
         if (at == std::string::npos) continue;
         const size_t end = at + app_path.size();
-        if (end < lines[i].size() && !std::isspace((unsigned char) lines[i][end]) && lines[i][end] != '/') continue; // a longer path
+        if (end < lines[i].size() && !Slic3r::is_ascii_space((unsigned char) lines[i][end]) && lines[i][end] != '/') continue; // a longer path
         for (size_t j = i; j < lines.size(); ++j) {
             if (j > i) {
                 const std::vector<std::string> w = detail::split_ws(lines[j]);
@@ -485,7 +486,7 @@ inline ServeEnable detect_serve_needs_enabling(const std::string& output)
     const size_t      u   = low.find("https://login.tailscale.com/");
     if (u != std::string::npos) {
         size_t e = u;
-        while (e < output.size() && !std::isspace((unsigned char) output[e])) ++e;
+        while (e < output.size() && !Slic3r::is_ascii_space((unsigned char) output[e])) ++e;
         r.url    = output.substr(u, e - u);
         r.needed = true;
     }
@@ -512,7 +513,7 @@ inline std::string cli_no_answer_message(int seconds)
 // One word of a shell command, single-quoted unless it is plainly safe.
 inline std::string shell_word(const std::string& w)
 {
-    if (!w.empty() && std::all_of(w.begin(), w.end(), [](unsigned char c) { return std::isalnum(c) || std::strchr("_@%+=:,./-", c) != nullptr; })) return w;
+    if (!w.empty() && std::all_of(w.begin(), w.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) || std::strchr("_@%+=:,./-", c) != nullptr; })) return w;
     std::string q = "'";
     for (char c : w) q += c == '\'' ? std::string("'\\''") : std::string(1, c);
     return q + "'";

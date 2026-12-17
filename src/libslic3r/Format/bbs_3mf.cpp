@@ -1,7 +1,9 @@
 #include "../libslic3r.h"
 #include "../Exception.hpp"
 #include "BambuExport.hpp"
+#include "LazyFaceStrings.hpp"
 #include "BambuMultiDiameter.hpp"
+#include "../AutoDrop.hpp"
 #include "../Model.hpp"
 #include "../NozzleOverride.hpp"
 #include "../MixedFilament.hpp"
@@ -25,9 +27,13 @@
 
 #include "bbs_3mf.hpp"
 
+#include <cstdio>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <iomanip>
+#include <algorithm>
+#include <set>
 
 #include <boost/assign.hpp>
 #include <boost/bimap.hpp>
@@ -219,6 +225,8 @@ const std::string CUT_INFORMATION_FILE = "Metadata/cut_information.xml";
 const std::string CUT_RECIPE_FILE = "Metadata/cut_recipe.xml";
 // Height colour pattern records (HeightColourPattern.hpp). EdgeSlicer-only; written only when an object has one.
 const std::string HEIGHT_PATTERNS_FILE = "Metadata/edgeslicer_height_patterns.json";
+// "Image to object": settings and source image of the objects made from an image, EdgeSlicer only
+const std::string IMAGE_OBJECTS_FILE = "Metadata/edgeslicer_image_objects.json";
 const std::string CUT_RECIPE_MESH_DIR = "Metadata/cut_recipe/";
 
 const unsigned int AUXILIARY_STR_LEN = 12;
@@ -295,6 +303,8 @@ static constexpr const char* HIT_NORMAL_ATTR      = "hit_normal";
 // BBS: encrypt
 static constexpr const char* RELATIONSHIP_TAG = "Relationship";
 static constexpr const char* PID_ATTR = "pid";
+static constexpr const char* PINDEX_ATTR = "pindex";
+static constexpr const char* P1_ATTR = "p1";
 static constexpr const char* PUUID_ATTR = "p:UUID";
 static constexpr const char* PUUID_LOWER_ATTR = "p:uuid";
 static constexpr const char* PPATH_ATTR = "p:path";
@@ -323,6 +333,8 @@ static constexpr const char* TRANSFORM_ATTR = "transform";
 // BBS
 static constexpr const char* OFFSET_ATTR = "offset";
 static constexpr const char* PRINTABLE_ATTR = "printable";
+// Orca #11801 / #15465: per-object Auto-Drop on the <object> of model_settings.config.
+static constexpr const char* AUTO_DROP_ATTR = "auto_drop";
 static constexpr const char* INSTANCESCOUNT_ATTR = "instances_count";
 static constexpr const char* CUSTOM_SUPPORTS_ATTR = "paint_supports";
 static constexpr const char* CUSTOM_FUZZY_SKIN_ATTR      = "paint_fuzzy_skin";
@@ -398,6 +410,80 @@ static void take_project_pricing(Slic3r::Model &model)
         items.erase(it);
     }
 }
+// Model-level text metadata (Title, Description, Designer, Profile*, MakerLab ... and every key
+// passed through metadata_items) carries TWO entity levels, as Bambu Studio and MakerWorld write
+// it: the value is escaped for & < > once (metadata_inner_escape) and the whole is then
+// xml_escape'd as element text. Reading undoes both: expat decodes the outer level and
+// metadata_inner_unescape the inner one. Bambu Studio and OrcaSlicer read files written this way
+// exactly (they decode &lt; &gt; &amp; a second time), so text like "M3 &lt;10 mm" survives any
+// number of saves in any of them.
+// EdgeSlicer 2.4.0.0 up to this change wrote ONE level (the inner escape was dropped to stop
+// "Chris's" growing), so a file from those builds, which lacks this marker, is decoded once.
+static constexpr const char* METADATA_ESCAPE_KEY = "edgeslicer_metadata_escape";
+static constexpr const char* METADATA_ESCAPE_VALUE = "2";
+
+static std::string metadata_inner_escape(const std::string &text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (char c : text) {
+        switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        default: out += c; break;
+        }
+    }
+    return out;
+}
+
+// Single pass, so it is the exact inverse of metadata_inner_escape. It also decodes &quot; and
+// &apos; / &#39;: Bambu Studio's inner level escapes quotes too, which left "&apos;" in the text
+// when read with xml_unescape alone. Our own inner level never produces a bare "&quot;".
+static std::string metadata_inner_unescape(const std::string &text)
+{
+    return Slic3r::bbs_3mf_metadata_inner_unescape(text);
+}
+
+std::string Slic3r::bbs_3mf_metadata_inner_unescape(const std::string &text)
+{
+    static const std::pair<const char *, char> entities[] = {
+        {"&lt;", '<'}, {"&gt;", '>'}, {"&amp;", '&'}, {"&quot;", '"'}, {"&apos;", '\''}, {"&#39;", '\''}};
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size();) {
+        bool matched = false;
+        if (text[i] == '&') {
+            for (const auto &e : entities) {
+                const size_t len = std::strlen(e.first);
+                if (text.compare(i, len, e.first) == 0) {
+                    out += e.second;
+                    i += len;
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if (!matched)
+            out += text[i++];
+    }
+    return out;
+}
+
+bool Slic3r::bbs_3mf_metadata_single_level(const std::string &application, bool has_escape_marker)
+{
+    // EdgeSlicer 2.4.0.0 .. 2.4.9.8 (and test builds from main up to this change) wrote one
+    // entity level and no marker. Everything else - Bambu Studio, MakerWorld, OrcaSlicer,
+    // older EdgeSlicer / Snapmaker Orca and this writer - is read with two.
+    const std::string ours = std::string(SLIC3R_APP_NAME) + "-";
+    if (has_escape_marker || !boost::starts_with(application, ours))
+        return false;
+    int major = 0, minor = 0;
+    if (std::sscanf(application.c_str() + ours.size(), "%d.%d", &major, &minor) != 2)
+        return false;
+    return major > 2 || (major == 2 && minor >= 4);
+}
+
 static constexpr const char* PAUSE_COUNT_ATTR = "pause_count";
 static constexpr const char* FIRST_LAYER_TIME_ATTR = "first_layer_time";
 static constexpr const char* SUPPORT_MATERIAL_ON_WIPE_TOWER_ATTR = "support_material_on_wipe_tower";
@@ -574,6 +660,31 @@ int bbs_get_attribute_value_int(const char** attributes, unsigned int attributes
     if (const char *text = bbs_get_attribute_value_charptr(attributes, attributes_size, attribute_key); text != nullptr)
         boost::spirit::qi::parse(text, text + strlen(text), boost::spirit::qi::int_, value);
     return value;
+}
+
+// p1 of a <triangle> whose color is in the object's group (no pid, or the object's pid), else -1
+static int triangle_p1(const char** attributes, unsigned int attributes_size, int object_pid)
+{
+    const char* p1 = bbs_get_attribute_value_charptr(attributes, attributes_size, P1_ATTR);
+    if (p1 == nullptr)
+        return -1;
+    if (bbs_get_attribute_value_charptr(attributes, attributes_size, PID_ATTR) != nullptr &&
+        bbs_get_attribute_value_int(attributes, attributes_size, PID_ATTR) != object_pid)
+        return -1;
+    return atoi(p1);
+}
+
+// paint_color of a whole, unsplit triangle in one filament, as TriangleSelector::serialize() writes it with the
+// last nibble first: 4, 8, then C + (extruder - 3) in base-15 chunks where F means "another chunk follows"
+// (3 = 0C, 17 = EC, 18 = 0FC, 33 = 0FFC).
+static std::string whole_triangle_paint(int extruder)
+{
+    static constexpr const char* hex = "0123456789ABCDEF";
+    if (extruder == 1) return "4";
+    if (extruder == 2) return "8";
+    if (extruder < 3 || extruder > int(Slic3r::EnforcerBlockerType::ExtruderMax)) return {};
+    const int n = extruder - 3;
+    return std::string(1, hex[n % 15]) + std::string(n / 15, 'F') + "C";
 }
 
 bool bbs_get_attribute_value_bool(const char** attributes, unsigned int attributes_size, const char* attribute_key)
@@ -1021,14 +1132,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         {
             std::vector<Vec3f> vertices;
             std::vector<Vec3i32> triangles;
-            std::vector<std::string> custom_supports;
-            std::vector<std::string> custom_seam;
-            std::vector<std::string> mmu_segmentation;
-            std::vector<std::string> fuzzy_skin;
+            LazyFaceStrings custom_supports;
+            LazyFaceStrings custom_seam;
+            LazyFaceStrings mmu_segmentation;
+            LazyFaceStrings fuzzy_skin;
             // One per texture displacement layer slot, each parallel to `triangles` like the masks above.
-            std::vector<std::string> texture_displacement[TEXTURE_DISPLACEMENT_MAX_LAYERS];
+            LazyFaceStrings texture_displacement[TEXTURE_DISPLACEMENT_MAX_LAYERS];
             // BBS
-            std::vector<std::string> face_properties;
+            LazyFaceStrings face_properties;
 
             bool empty() { return vertices.empty() || triangles.empty(); }
 
@@ -1047,7 +1158,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 custom_seam.clear();
                 mmu_segmentation.clear();
                 fuzzy_skin.clear();
-                for (std::vector<std::string> &slot : texture_displacement)
+                for (LazyFaceStrings &slot : texture_displacement)
                     slot.clear();
             }
         };
@@ -1067,6 +1178,23 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             std::string name;
             std::string uuid;
             int         pid{-1};
+            // index of the object's color inside its colorgroup (OpenSCAD puts all colors in one group)
+            int         pindex{0};
+            // p1 shared by all triangles of the object, -1 if none, -2 if they differ (OpenSCAD colors per triangle)
+            int         triangles_p1{-1};
+            // per triangle: p1 of the triangle (same pid as the object) or -1, kept to paint mixed objects (triangles_p1 == -2)
+            std::vector<int> triangle_color;
+            int color_index() const { return triangles_p1 >= 0 ? triangles_p1 : pindex; }
+            int triangle_color_index(size_t i) const { return i < triangle_color.size() && triangle_color[i] >= 0 ? triangle_color[i] : pindex; }
+            // color of the object itself: for a mixed object the one most of its triangles carry, the rest get painted
+            int base_color_index() const {
+                if (triangles_p1 != -2 || triangle_color.empty())
+                    return color_index();
+                std::map<int, size_t> count;
+                for (size_t i = 0; i < triangle_color.size(); ++i)
+                    ++count[triangle_color_index(i)];
+                return std::max_element(count.begin(), count.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+            }
             //bool is_model_object;
 
             CurrentObject() { reset(); }
@@ -1080,6 +1208,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 //BBS: sub object id
                 uuid.clear();
                 name.clear();
+                pid = -1;
+                pindex = 0;
+                triangles_p1 = -1;
+                triangle_color.clear();
             }
         };
 
@@ -1156,6 +1288,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
             MetadataList metadata;
             VolumeMetadataList volumes;
+            // Absent when the <object> has no auto_drop attribute (Orca #16633).
+            std::optional<bool> auto_drop;
         };
 
         struct CutObjectInfo
@@ -1231,7 +1365,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             std::string obj_curr_characters;
             float object_unit_factor;
             int object_current_color_group{-1};
-            std::map<int, std::string> object_group_id_to_color;
+            int object_current_color_index{0};
+            std::map<std::pair<int, int>, std::string> object_group_id_to_color;
             bool is_bbl_3mf { false };
 
             ObjectImporter(_BBS_3MF_Importer *importer, std::string file_path, std::string obj_path)
@@ -1366,6 +1501,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_legacy_surface_filaments = false;
         // backup & restore
         bool m_load_restore = false;
+        // LoadStrategy::AutoDropKeepFloating (D8).
+        bool m_auto_drop_keep_floating = false;
         std::string m_backup_path;
         std::string m_origin_file;
         // Semantic version of Orca Slicer, that generated this 3MF.
@@ -1385,6 +1522,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         std::string  m_Profile_description;
         std::string  m_profile_user_id;
         std::string  m_profile_user_name;
+        // Raw Application tag and whether the file carries METADATA_ESCAPE_KEY: together they say
+        // how many entity levels the model-level text metadata carries (decode_root_metadata).
+        std::string  m_metadata_application;
+        bool         m_metadata_escape_marker { false };
+
+        void decode_root_metadata();
 
         XML_Parser m_xml_parser;
         // Error code returned by the application side of the parser. In that case the expat may not reliably deliver the error state
@@ -1403,6 +1546,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         //IdToGeometryMap m_orig_geometries; // backup & restore
         CurrentConfig m_curr_config;
         IdToMetadataMap m_objects_metadata;
+        std::set<int>   m_items_auto_drop_off; // object ids with a build item auto_drop="0" (Orca 2.4.0-2.4.2 layout)
         IdToCutObjectInfoMap       m_cut_object_infos;
         // RE-EDITABLE CUTS: the recipes, and the mesh blobs they name. The blobs are keyed by
         // their own SHA-256, so two halves of one cut find the same entry and the mesh is held
@@ -1410,6 +1554,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         IdToCutRecipeInfoMap       m_cut_recipe_infos;
         // 1 based model object index -> height colour pattern records
         std::map<int, std::vector<HeightColourPattern>> m_height_patterns;
+        // 1 based model object index -> "Image to object" recipe
+        std::map<int, ImageObjectRecipe> m_image_object_recipes;
         std::map<std::string, TriangleMesh> m_cut_recipe_meshes;
         IdToLayerHeightsProfileMap m_layer_heights_profiles;
         IdToLayerConfigRangesMap m_layer_config_ranges;
@@ -1454,7 +1600,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         CurrentInstance m_curr_instance;
 
         int m_current_color_group{-1};
-        std::map<int, std::string> m_group_id_to_color;
+        int m_current_color_index{0};
+        // (colorgroup id, index of the m:color inside the group) -> color
+        std::map<std::pair<int, int>, std::string> m_group_id_to_color;
 
     public:
         _BBS_3MF_Importer();
@@ -1495,6 +1643,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // pre-cut mesh blob per distinct mesh.
         void _extract_cut_recipe_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat);
         void _extract_height_patterns_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat);
+        void _extract_image_objects_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat);
         void _extract_cut_recipe_mesh_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat);
         void _extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat);
         void _extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions);
@@ -1670,6 +1819,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_objects.clear();
         m_instances.clear();
         m_objects_metadata.clear();
+        m_items_auto_drop_off.clear();
         m_curr_metadata_name.clear();
         m_curr_characters.clear();
 
@@ -1696,6 +1846,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_load_model  = strategy & LoadStrategy::LoadModel;
         m_load_aux = strategy & LoadStrategy::LoadAuxiliary;
         m_load_restore = strategy & LoadStrategy::Restore;
+        m_auto_drop_keep_floating = strategy & LoadStrategy::AutoDropKeepFloating;
         m_legacy_surface_filaments = false;
         m_load_config = strategy & LoadStrategy::LoadConfig;
         m_model = &model;
@@ -1710,9 +1861,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_curr_config.object_id = -1;
         m_curr_config.volume_id = -1;
         m_objects_metadata.clear();
+        m_items_auto_drop_off.clear();
         m_layer_heights_profiles.clear();
         m_layer_config_ranges.clear();
         m_height_patterns.clear();
+        m_image_object_recipes.clear();
         m_brim_ear_points.clear();
         //m_sla_support_points.clear();
         m_curr_metadata_name.clear();
@@ -1868,6 +2021,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             add_error("Archive does not contain a valid model");
             return false;
         }
+
+        decode_root_metadata();
 
         if (!m_designer.empty()) {
             m_model->design_info                 = std::make_shared<ModelDesignInfo>();
@@ -2149,10 +2304,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 return false;
             }
 
+            log_memory_step("3mf: sub-object models parsed");
             //merge these objects into one
             for (auto obj_importer : m_object_importers) {
-                for (const IdToCurrentObjectMap::value_type&  obj : obj_importer->object_list)
-                    m_current_objects.insert({ std::move(obj.first), std::move(obj.second)});
+                // Moved, not copied (the loop used a const reference, so std::move copied): each geometry was held twice at
+                // the end of the load, until the importer was deleted.
+                for (IdToCurrentObjectMap::value_type &obj : obj_importer->object_list)
+                    m_current_objects.insert({ obj.first, std::move(obj.second) });
                 for (auto group_color : obj_importer->object_group_id_to_color)
                     m_group_id_to_color.insert(std::move(group_color));
 
@@ -2175,6 +2333,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             add_error("Archive does not contain a valid model");
             return false;
         }
+
+        decode_root_metadata();
 
         if (!m_designer.empty()) {
             m_model->design_info = std::make_shared<ModelDesignInfo>();
@@ -2283,6 +2443,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
                 else if (boost::algorithm::iequals(name, HEIGHT_PATTERNS_FILE)) {
                     _extract_height_patterns_from_archive(archive, stat);
+                }
+                else if (boost::algorithm::iequals(name, IMAGE_OBJECTS_FILE)) {
+                    _extract_image_objects_from_archive(archive, stat);
                 }
                 else if (boost::algorithm::istarts_with(name, CUT_RECIPE_MESH_DIR)) {
                     _extract_cut_recipe_mesh_from_archive(archive, stat);
@@ -2436,10 +2599,23 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
 
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", process group colors, size %1%\n")%m_group_id_to_color.size();
-        std::map<int, int> color_group_id_to_extruder_id_map;
+        std::map<std::pair<int, int>, int> color_group_id_to_extruder_id_map;
         std::map<std::string, int> color_to_extruder_id_map;
+        // Only colors some object points to get a filament, so an unused entry (e.g. OpenSCAD's
+        // "Default" color at index 0) does not take filament 1.
+        std::set<std::pair<int, int>> used_colors;
+        for (const auto& obj : m_current_objects) {
+            // an object whose triangles carry different colors uses each of them, and its pindex only if a triangle has no p1
+            if (obj.second.triangles_p1 == -2 && !obj.second.triangle_color.empty())
+                for (size_t i = 0; i < obj.second.triangle_color.size(); ++i)
+                    used_colors.insert({obj.second.pid, obj.second.triangle_color_index(i)});
+            else
+                used_colors.insert({obj.second.pid, obj.second.color_index()});
+        }
         int extruder_id = 0;
         for (auto group_iter = m_group_id_to_color.begin(); group_iter != m_group_id_to_color.end(); ++group_iter) {
+            if (used_colors.count(group_iter->first) == 0)
+                continue;
             auto color_iter = color_to_extruder_id_map.find(group_iter->second);
             if (color_iter == color_to_extruder_id_map.end()) {
                 ++extruder_id;
@@ -2462,6 +2638,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // Per-object and per-part settings are Bambu overrides: their "nil" slots inherit from the
         // project config (and, for a part, from its object - see _generate_volumes_new).
         BambuConfigCompat::OverrideScope nil_override(config_substitutions, &config);
+        // Auto-Drop (D8): objects with no stored flag, decided once their instances are placed.
+        std::vector<ModelObject*> auto_drop_unstored;
         for (const IdToModelObjectMap::value_type& object : m_objects) {
             if (object.second >= int(m_model->objects.size())) {
                 add_error("invalid object, id: "+std::to_string(object.first.second));
@@ -2496,6 +2674,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             // the object any more is still kept: the state check reports it as modified.
             if (auto pat = m_height_patterns.find(object.second + 1); pat != m_height_patterns.end())
                 model_object->height_colour_patterns = std::move(pat->second);
+            if (auto recipe = m_image_object_recipes.find(object.second + 1); recipe != m_image_object_recipes.end())
+                model_object->image_object_recipe = std::move(recipe->second);
 
             IdToBrimPointsMap::iterator obj_brim_points = m_brim_ear_points.find(object.second + 1);
             if (obj_brim_points != m_brim_ear_points.end())
@@ -2520,9 +2700,16 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             ObjectMetadata::VolumeMetadataList volumes;
             ObjectMetadata::VolumeMetadataList* volumes_ptr = nullptr;
 
+            // Orca #16633: 2.4.x stored auto_drop on build items, shared by all instances of an object; any "off" wins
+            const bool legacy_auto_drop = !m_items_auto_drop_off.count(object.first.second);
+
             IdToMetadataMap::iterator obj_metadata = m_objects_metadata.find(object.first.second);
             if (obj_metadata != m_objects_metadata.end()) {
                 // config data has been found, this model was saved using slic3r pe
+
+                model_object->auto_drop = obj_metadata->second.auto_drop.value_or(legacy_auto_drop);
+                if (!obj_metadata->second.auto_drop.has_value() && legacy_auto_drop)
+                    auto_drop_unstored.push_back(model_object);
 
                 // apply object's name and config data
                 for (const Metadata& metadata : obj_metadata->second.metadata) {
@@ -2543,6 +2730,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
             else {
                 // config data not found, this model was not saved using slic3r pe
+                model_object->auto_drop = legacy_auto_drop;
+                if (legacy_auto_drop)
+                    auto_drop_unstored.push_back(model_object);
 
                 // add the entire geometry as the single volume to generate
                 //volumes.emplace_back(0, (int)obj_geometry->second.triangles.size() - 1);
@@ -2552,7 +2742,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     volumes.emplace_back(object_id.second);
                 }
 
-                IdToCurrentObjectMap::const_iterator current_object = m_current_objects.find(object.first);
+                IdToCurrentObjectMap::iterator current_object = m_current_objects.find(object.first);
                 if (current_object != m_current_objects.end()) {
                     // get name
                     if (!current_object->second.name.empty())
@@ -2561,9 +2751,20 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         model_object->name = "Object_"+std::to_string(object.second+1);
 
                     // get color
-                    auto extruder_itor = color_group_id_to_extruder_id_map.find(current_object->second.pid);
+                    auto extruder_itor = color_group_id_to_extruder_id_map.find({current_object->second.pid, current_object->second.base_color_index()});
                     if (extruder_itor != color_group_id_to_extruder_id_map.end()) {
                         model_object->config.set_key_value("extruder", new ConfigOptionInt(extruder_itor->second));
+                        // OpenSCAD writes one object with a color per triangle (p1): paint the triangles whose filament
+                        // differs from the object's, unless the file already painted them
+                        CurrentObject& co = current_object->second;
+                        if (co.triangles_p1 == -2 && co.triangle_color.size() == co.geometry.triangles.size()) {
+                            for (size_t i = 0; i < co.triangle_color.size(); ++i) {
+                                auto it = color_group_id_to_extruder_id_map.find({co.pid, co.triangle_color_index(i)});
+                                if (it != color_group_id_to_extruder_id_map.end() && it->second != extruder_itor->second &&
+                                    i < co.geometry.mmu_segmentation.size() && co.geometry.mmu_segmentation[i].empty())
+                                    co.geometry.mmu_segmentation.set(i, whole_triangle_paint(it->second));
+                            }
+                        }
                     }
                 }
 
@@ -2662,6 +2863,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
         }
 
+        // Auto-Drop (D8): opened with the "Auto-Drop imported models" preference off, a project made before
+        // Auto-Drop kept its floating objects where they were. An object that stores no flag and floats
+        // therefore reads as off, so it keeps its Z as it did.
+        if (m_auto_drop_keep_floating)
+            for (ModelObject *o : auto_drop_unstored)
+                if (std::find(model.objects.begin(), model.objects.end(), o) != model.objects.end() && !o->instances.empty())
+                    o->auto_drop = project_object_auto_drop(std::nullopt, false, auto_drop_floats(*o), true);
+
         int object_idx = 0;
         for (ModelObject* o : model.objects) {
             int volume_idx = 0;
@@ -2717,6 +2926,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
 
         const int max_filament_id = max_supported_filament_id_from_project_config(config);
+        const ConfigOptionStrings *physical_colours = config.option<ConfigOptionStrings>("filament_colour");
+        const int max_physical_id = physical_colours != nullptr && ! physical_colours->values.empty() ?
+            int(physical_colours->values.size()) : 0;
         for (ModelObject* mo : m_model->objects) {
             const ConfigOptionInt* extruder_opt = dynamic_cast<const ConfigOptionInt*>(mo->config.option("extruder"));
             int extruder_id = 0;
@@ -2728,6 +2940,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
             if (mo->volumes.size() == 1) {
                 mo->volumes[0]->config.erase("extruder");
+                // The object list shows a single part as its object: its feature filaments go there too,
+                // or the hidden part value wins over every edit the user makes on the object.
+                if (max_physical_id > 0)
+                    hoist_sole_part_feature_filaments(*mo, max_physical_id);
             }
             else {
                 for (ModelVolume* mv : mo->volumes) {
@@ -2747,6 +2963,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 //        model.adjust_min_z();
 
         //BBS progress point
+        log_memory_step("3mf: objects assembled");
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format("import 3mf IMPORT_STAGE_LOADING_PLATES, m_plater_data size %1%, m_backup_path %2%\n")%m_plater_data.size() %m_backup_path;
         if (proFn) {
             proFn(IMPORT_STAGE_LOADING_PLATES, 0, 1, cb_cancel);
@@ -3613,6 +3830,21 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             m_height_patterns.emplace(entry.first, std::move(entry.second));
     }
 
+    // Metadata/edgeslicer_image_objects.json. Untrusted file content, as the height patterns: the
+    // parser drops what it cannot make sense of, and without the file the objects are plain meshes.
+    void _BBS_3MF_Importer::_extract_image_objects_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat)
+    {
+        if (stat.m_uncomp_size == 0 || stat.m_uncomp_size > 256ull * 1024ull * 1024ull)
+            return;
+        std::string buffer((size_t) stat.m_uncomp_size, 0);
+        if (mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void *) buffer.data(), (size_t) stat.m_uncomp_size, 0) == 0) {
+            add_error("Error while reading image object data to buffer");
+            return;
+        }
+        for (auto &entry : image_object_recipes_from_json(buffer))
+            m_image_object_recipes.emplace(entry.first, std::move(entry.second));
+    }
+
     // RE-EDITABLE CUTS: one Metadata/cut_recipe/<sha256>.bin pre-cut mesh blob.
     //
     // The file name IS the hash, exactly as the Image Fill store works: the bytes are
@@ -3686,6 +3918,18 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 add_error("Error while extract project config file to file " + dest_file);
                 return false;
             }
+            // Tower-only flush on the H2S (StoreParams::tower_flush_real_values): a sliced file of ours carries the flush
+            // volumes as zeros for the printer and the real ones beside them. Opening it here gets the real ones back.
+            DynamicPrintConfig tower_flush_real;
+            try {
+                std::string text;
+                load_string_file(dest_file, text);
+                if (take_tower_flush_real_values(text, tower_flush_real))
+                    save_string_file(dest_file, text);
+            } catch (const std::exception &e) {
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": tower flush values not read: " << e.what();
+                tower_flush_real.clear();
+            }
             std::map<std::string, std::string> key_values;
             std::string reason;
             int ret = config.load_from_json(dest_file, config_substitutions, true, key_values, reason);
@@ -3694,6 +3938,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 add_error("Error load config from json:"+reason);
                 return true;
             }
+            for (const std::string &key : tower_flush_real.keys())
+                if (config.option(key) != nullptr)
+                    config.set_key_value(key, tower_flush_real.option(key)->clone());
             // Mixed color sublayer (D3): Bambu Studio 2.9.1 mixed filament slots become Edge mixed rows. Edge does not
             // define filament_is_mixed and friends, so they are read from the raw file.
             m_bambu_mixed_import = BambuMixedImportResult();
@@ -4795,6 +5042,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 m_curr_object->uuid = bbs_get_attribute_value_string(attributes, num_attributes, PUUID_LOWER_ATTR);
             }
             m_curr_object->pid = bbs_get_attribute_value_int(attributes, num_attributes, PID_ATTR);
+            m_curr_object->pindex = bbs_get_attribute_value_int(attributes, num_attributes, PINDEX_ATTR);
         }
 
         return true;
@@ -4912,6 +5160,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     bool _BBS_3MF_Importer::_handle_start_color_group(const char **attributes, unsigned int num_attributes)
     {
         m_current_color_group = bbs_get_attribute_value_int(attributes, num_attributes, ID_ATTR);
+        m_current_color_index = 0;
         return true;
     }
 
@@ -4924,7 +5173,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     bool _BBS_3MF_Importer::_handle_start_color(const char **attributes, unsigned int num_attributes)
     {
         std::string color = bbs_get_attribute_value_string(attributes, num_attributes, COLOR_ATTR);
-        m_group_id_to_color[m_current_color_group] = color;
+        m_group_id_to_color[{m_current_color_group, m_current_color_index++}] = color;
         return true;
     }
 
@@ -4997,15 +5246,23 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     bool _BBS_3MF_Importer::_handle_start_triangle(const char** attributes, unsigned int num_attributes)
     {
         // we are ignoring the following attributes:
-        // p1
         // p2
         // p3
-        // pid
         // see specifications
+        // p1 / triangle pid: OpenSCAD writes the real color per triangle; tracked below for color_index()
 
         // appends the triangle's vertices indices
         // missing values are set equal to ZERO
         if (m_curr_object) {
+            if (m_curr_object->triangles_p1 != -2) {
+                // a triangle without p1 counts as "no override" (-1), so mixed p1 / no p1 falls back to pindex in any order
+                const char *p1  = bbs_get_attribute_value_charptr(attributes, num_attributes, P1_ATTR);
+                int         pid = bbs_get_attribute_value_charptr(attributes, num_attributes, PID_ATTR) ? bbs_get_attribute_value_int(attributes, num_attributes, PID_ATTR) : m_curr_object->pid;
+                int         idx = p1 == nullptr ? -1 : pid == m_curr_object->pid ? atoi(p1) : -2;
+                m_curr_object->triangles_p1 = (m_curr_object->geometry.triangles.empty() || m_curr_object->triangles_p1 == idx) ? idx : -2;
+            }
+            if (m_curr_object->pid > 0) // 3MF resource ids start at 1; a missing pid reads as 0
+                m_curr_object->triangle_color.push_back(triangle_p1(attributes, num_attributes, m_curr_object->pid));
             m_curr_object->geometry.triangles.emplace_back(
                 bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
                 bbs_get_attribute_value_int(attributes, num_attributes, V2_ATTR),
@@ -5099,6 +5356,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         std::string path = bbs_get_attribute_value_string(attributes, num_attributes, PPATH_ATTR);
         Transform3d transform = bbs_get_transform_from_3mf_specs_string(bbs_get_attribute_value_string(attributes, num_attributes, TRANSFORM_ATTR));
         int printable = bbs_get_attribute_value_bool(attributes, num_attributes, PRINTABLE_ATTR);
+        // Orca #16633: Orca 2.4.0-2.4.2 wrote auto_drop on the build item. Any item set to off turns the object off.
+        if (const char* auto_drop = bbs_get_attribute_value_charptr(attributes, num_attributes, AUTO_DROP_ATTR); auto_drop != nullptr && !::atoi(auto_drop))
+            m_items_auto_drop_off.insert(object_id);
 
         return !m_load_model || _create_object_instance(path, object_id, transform, printable, 1);
     }
@@ -5141,6 +5401,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         } else if (m_curr_metadata_name == BBL_APPLICATION_TAG) {
             // Generator application of the 3MF.
             // SLIC3R_APP_KEY - Snapmaker_VERSION
+            m_metadata_application = m_curr_characters;
             if (boost::starts_with(m_curr_characters, "BambuStudio-")) {
                 m_is_bbl_3mf = true;
                 m_is_bambu_studio_generator = true;
@@ -5169,65 +5430,95 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             check_painting_version(m_mm_painting_version, MM_PAINTING_VERSION,
                 _(L("The selected 3MF contains multi-material painted object using a newer version of Snapmaker_Orca and is not compatible.")));*/
         } else if (m_curr_metadata_name == BBL_MODEL_ID_TAG) {
-            m_model_id = xml_unescape(m_curr_characters);
+            m_model_id = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_MODEL_NAME_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found model name = " << m_curr_characters;
-            model_info.model_name = xml_unescape(m_curr_characters);
+            model_info.model_name = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_ORIGIN_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found model name = " << m_curr_characters;
-            model_info.origin = xml_unescape(m_curr_characters);
+            model_info.origin = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_DESIGNER_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found designer = " << m_curr_characters;
-            m_designer = xml_unescape(m_curr_characters);
+            m_designer = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_DESIGNER_USER_ID_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found designer_user_id = " << m_curr_characters;
-            m_designer_user_id = xml_unescape(m_curr_characters);
+            m_designer_user_id = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_DESIGNER_COVER_FILE_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found designer_cover = " << m_curr_characters;
-            model_info.cover_file = xml_unescape(m_curr_characters);
+            model_info.cover_file = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_DESCRIPTION_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found description = " << m_curr_characters;
-            model_info.description = xml_unescape(m_curr_characters);
+            model_info.description = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_LICENSE_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found license = " << m_curr_characters;
-            model_info.license = xml_unescape(m_curr_characters);
+            model_info.license = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_COPYRIGHT_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found CopyRight = " << m_curr_characters;
-            model_info.copyright = xml_unescape(m_curr_characters);
+            model_info.copyright = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_COPYRIGHT_NORMATIVE_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found Copyright = " << m_curr_characters;
-            model_info.copyright = xml_unescape(m_curr_characters);
+            model_info.copyright = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_REGION_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found region = " << m_curr_characters;
-            m_contry_code = xml_unescape(m_curr_characters);
+            m_contry_code = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_PROFILE_TITLE_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_title = " << m_curr_characters;
-            m_profile_title = xml_unescape(m_curr_characters);
+            m_profile_title = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_PROFILE_COVER_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_cover = " << m_curr_characters;
-            m_profile_cover = xml_unescape(m_curr_characters);
+            m_profile_cover = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_PROFILE_DESCRIPTION_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_description = " << m_curr_characters;
-            m_Profile_description = xml_unescape(m_curr_characters);
+            m_Profile_description = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_PROFILE_USER_ID_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_user_id = " << m_curr_characters;
-            m_profile_user_id = xml_unescape(m_curr_characters);
+            m_profile_user_id = m_curr_characters;
         }else if (m_curr_metadata_name == BBL_PROFILE_USER_NAME_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_user_name = " << m_curr_characters;
-            m_profile_user_name = xml_unescape(m_curr_characters);
+            m_profile_user_name = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_CREATION_DATE_TAG) {
             ;
         } else if (m_curr_metadata_name == BBL_MODIFICATION_TAG) {
             ;
+        } else if (m_curr_metadata_name == METADATA_ESCAPE_KEY) {
+            // Only the writer's own marker: read here, never passed through (the writer adds it).
+            m_metadata_escape_marker = (m_curr_characters == METADATA_ESCAPE_VALUE);
+            return true;
         } else {
             ;
         }
+        // Values are kept as expat decoded them (one level). decode_root_metadata() removes the
+        // second level once the whole model file is read and the Application tag is known.
         if (!m_curr_metadata_name.empty()) {
-            BOOST_LOG_TRIVIAL(info) << "load_3mf found metadata key = " << m_curr_metadata_name << ", value = " << xml_unescape(m_curr_characters);
-            model_info.metadata_items[m_curr_metadata_name] = xml_unescape(m_curr_characters);
+            BOOST_LOG_TRIVIAL(info) << "load_3mf found metadata key = " << m_curr_metadata_name << ", value = " << m_curr_characters;
+            model_info.metadata_items[m_curr_metadata_name] = m_curr_characters;
         }
 
         return true;
+    }
+
+    void _BBS_3MF_Importer::decode_root_metadata()
+    {
+        if (bbs_3mf_metadata_single_level(m_metadata_application, m_metadata_escape_marker))
+            return;
+        auto decode = [](std::string &s) { s = metadata_inner_unescape(s); };
+        decode(m_model_id);
+        decode(m_contry_code);
+        decode(m_designer);
+        decode(m_designer_user_id);
+        decode(m_profile_title);
+        decode(m_profile_cover);
+        decode(m_Profile_description);
+        decode(m_profile_user_id);
+        decode(m_profile_user_name);
+        decode(model_info.model_name);
+        decode(model_info.origin);
+        decode(model_info.cover_file);
+        decode(model_info.description);
+        decode(model_info.license);
+        decode(model_info.copyright);
+        for (auto &item : model_info.metadata_items)
+            decode(item.second);
     }
 
     struct TextConfigurationSerialization
@@ -5470,7 +5761,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // Added because of github #3435, currently not used by PrusaSlicer
         // int instances_count_id = bbs_get_attribute_value_int(attributes, num_attributes, INSTANCESCOUNT_ATTR);
 
-        m_objects_metadata.insert({ object_id, ObjectMetadata() });
+        ObjectMetadata metadata;
+        if (bbs_get_attribute_value_charptr(attributes, num_attributes, AUTO_DROP_ATTR) != nullptr)
+            metadata.auto_drop = bbs_get_attribute_value_bool(attributes, num_attributes, AUTO_DROP_ATTR);
+        m_objects_metadata.insert({ object_id, std::move(metadata) });
         m_curr_config.object_id = object_id;
         return true;
     }
@@ -6261,7 +6555,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 its.vertices.assign(sub_object->geometry.vertices.begin(), sub_object->geometry.vertices.end());
 
                 // BBS
-                for (const std::string& prop_str : sub_object->geometry.face_properties) {
+                for (size_t face_idx = 0; face_idx < sub_object->geometry.face_properties.size(); ++face_idx) {
+                    const std::string &prop_str = sub_object->geometry.face_properties[face_idx];
                     FaceProperty face_prop;
                     face_prop.from_string(prop_str);
                     its.properties.push_back(face_prop);
@@ -6305,8 +6600,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             if (shared_volume) {
                 const TriangleMesh& trangle_mesh = volume->mesh();
                 Vec3d shift = trangle_mesh.get_init_shift();
+                // The shift is in mesh coordinates, so it goes through the component's rotation and scale, as on the mesh's first use.
                 if (!shift.isApprox(Vec3d::Zero()))
-                    volume->translate(shift);
+                    volume->translate(comp_transformatino.get_matrix_no_offset() * shift);
             }
 
             // The "matrix" metadata is written as the volume's placement times its source transform (see the
@@ -6346,7 +6642,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 volume->fuzzy_skin_facets.shrink_to_fit();
                 volume->fuzzy_skin_facets.touch();
                 for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot) {
-                    const std::vector<std::string> &mask = sub_object->geometry.texture_displacement[slot];
+                    const LazyFaceStrings &mask = sub_object->geometry.texture_displacement[slot];
                     if (mask.empty())
                         continue; // written by a build without the feature
                     FacetsAnnotation &facets = volume->texture_displacement_facet(slot);
@@ -6526,7 +6822,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 its.vertices.assign(geometry.vertices.begin() + min_id, geometry.vertices.begin() + max_id + 1);
 
                 // BBS
-                for (const std::string prop_str : geometry.face_properties) {
+                for (size_t face_idx = 0; face_idx < geometry.face_properties.size(); ++face_idx) {
+                    const std::string &prop_str = geometry.face_properties[face_idx];
                     FaceProperty face_prop;
                     face_prop.from_string(prop_str);
                     its.properties.push_back(face_prop);
@@ -6580,7 +6877,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             volume->mmu_segmentation_facets.shrink_to_fit();
 
             for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot) {
-                const std::vector<std::string> &mask = geometry.texture_displacement[slot];
+                const LazyFaceStrings &mask = geometry.texture_displacement[slot];
                 if (mask.empty())
                     continue; // written by a build without the feature
                 FacetsAnnotation &facets = volume->texture_displacement_facet(slot);
@@ -6745,6 +7042,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 current_object->uuid = bbs_get_attribute_value_string(attributes, num_attributes, PUUID_LOWER_ATTR);
             }
             current_object->pid = bbs_get_attribute_value_int(attributes, num_attributes, PID_ATTR);
+            current_object->pindex = bbs_get_attribute_value_int(attributes, num_attributes, PINDEX_ATTR);
         }
 
         return true;
@@ -6816,6 +7114,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     bool _BBS_3MF_Importer::ObjectImporter::_handle_object_start_color_group(const char **attributes, unsigned int num_attributes)
     {
         object_current_color_group = bbs_get_attribute_value_int(attributes, num_attributes, ID_ATTR);
+        object_current_color_index = 0;
         return true;
     }
 
@@ -6828,7 +7127,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     bool _BBS_3MF_Importer::ObjectImporter::_handle_object_start_color(const char **attributes, unsigned int num_attributes)
     {
         std::string color = bbs_get_attribute_value_string(attributes, num_attributes, COLOR_ATTR);
-        object_group_id_to_color[object_current_color_group] = color;
+        object_group_id_to_color[{object_current_color_group, object_current_color_index++}] = color;
         return true;
     }
 
@@ -6901,15 +7200,23 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     bool _BBS_3MF_Importer::ObjectImporter::_handle_object_start_triangle(const char** attributes, unsigned int num_attributes)
     {
         // we are ignoring the following attributes:
-        // p1
         // p2
         // p3
-        // pid
         // see specifications
+        // p1 / triangle pid: OpenSCAD writes the real color per triangle; tracked below for color_index()
 
         // appends the triangle's vertices indices
         // missing values are set equal to ZERO
         if (current_object) {
+            if (current_object->triangles_p1 != -2) {
+                // a triangle without p1 counts as "no override" (-1), so mixed p1 / no p1 falls back to pindex in any order
+                const char *p1  = bbs_get_attribute_value_charptr(attributes, num_attributes, P1_ATTR);
+                int         pid = bbs_get_attribute_value_charptr(attributes, num_attributes, PID_ATTR) ? bbs_get_attribute_value_int(attributes, num_attributes, PID_ATTR) : current_object->pid;
+                int         idx = p1 == nullptr ? -1 : pid == current_object->pid ? atoi(p1) : -2;
+                current_object->triangles_p1 = (current_object->geometry.triangles.empty() || current_object->triangles_p1 == idx) ? idx : -2;
+            }
+            if (current_object->pid > 0) // 3MF resource ids start at 1; a missing pid reads as 0
+                current_object->triangle_color.push_back(triangle_p1(attributes, num_attributes, current_object->pid));
             current_object->geometry.triangles.emplace_back(
                 bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
                 bbs_get_attribute_value_int(attributes, num_attributes, V2_ATTR),
@@ -7221,6 +7528,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_from_backup_save{ false };   // the object save is from backup store
         bool m_split_model { false };       // save object per file with Production Extention
         bool m_save_gcode { false };        // whether to save gcode for normal save
+        const DynamicPrintConfig *m_tower_flush_real_values { nullptr }; // StoreParams::tower_flush_real_values
         bool m_skip_model { false };        // skip model when exporting .gcode.3mf
         bool m_skip_auxiliary { false };    // skip normal axuiliary files
         bool m_use_loaded_id { false };        // whether to use loaded id for identify_id
@@ -7314,6 +7622,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // "Metadata/edgeslicer_height_patterns.json": only when an object has a height colour
         // pattern, and never in "Export Bambu 3MF" (the plain ranges are what Bambu reads).
         bool _add_height_patterns_file_to_archive(mz_zip_archive &archive, Model &model);
+        // "Metadata/edgeslicer_image_objects.json": only when an object was made by "Image to object"
+        bool _add_image_objects_file_to_archive(mz_zip_archive &archive, Model &model);
         // Showcase tab: "Metadata/showcase/scenes.json" plus the images the scenes use.
         bool _add_showcase_to_archive(mz_zip_archive &archive, const Model &model);
         bool _add_slice_info_config_file_to_archive(mz_zip_archive &archive, const Model &model, PlateDataPtrs &plate_data_list, const ObjectToObjectDataMap &objects_data, const DynamicPrintConfig& config);
@@ -7352,6 +7662,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_skip_static = store_params.strategy & SaveStrategy::SkipStatic;
         m_split_model = store_params.strategy & SaveStrategy::SplitModel;
         m_save_gcode = store_params.strategy & SaveStrategy::WithGcode;
+        m_tower_flush_real_values = store_params.tower_flush_real_values;
         m_skip_model  = store_params.strategy & SaveStrategy::SkipModel;
         m_skip_auxiliary = store_params.strategy & SaveStrategy::SkipAuxiliary;
         m_share_mesh       = store_params.strategy & SaveStrategy::ShareMesh;
@@ -7468,7 +7779,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 boost::filesystem::remove(filename + ".tmp", ec);
                 return false;
             }
-            if (!(store_params.strategy & SaveStrategy::Silence)) {
+            if (!(store_params.strategy & SaveStrategy::Silence) && !(store_params.strategy & SaveStrategy::AsCopy)) {
                 try {
                     save_string_file(store_params.model->get_backup_path() + "/origin.txt", filename);
                 } catch (const std::exception &e) {
@@ -7972,6 +8283,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             return false;
         }
 
+        if (!m_bambu_compat && !_add_image_objects_file_to_archive(archive, model)) {
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":" << __LINE__ << ", _add_image_objects_file_to_archive failed";
+            return false;
+        }
+
         // Showcase scenes (D9): project saves and backups only. Not in "Export Bambu 3MF" (a file
         // for another slicer) and not in a sliced-plate file (sent to a printer).
         if (!m_bambu_compat && !m_skip_model && (!m_save_gcode || m_from_backup_save) && !_add_showcase_to_archive(archive, model)) {
@@ -8404,17 +8720,40 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     metadata_item_map = model.model_info.get()->metadata_items;
                 }
 
-                // NOTE: values are stored raw here and escaped exactly once at write time
-                // (xml_escape in the store loop below). Escaping here too double-escapes
-                // entities on every load/save round trip (e.g. "Chris's" -> "&amp;apos;" -> ...).
+                // NOTE: values are stored raw here; the store loop below writes them with two
+                // entity levels (metadata_inner_escape, then xml_escape), as Bambu Studio and
+                // MakerWorld do, and the reader removes both (decode_root_metadata).
+
+                // DesignerUserId: only ever the value the loaded file carried (a MakerWorld
+                // designer's public id), and only while the designer is the one that came with it
+                // (Model::SetDesigner clears the id). Never this user's own account id (privacy).
+                std::string file_designer_user_id;
+                if (auto it = metadata_item_map.find(BBL_DESIGNER_USER_ID_TAG); it != metadata_item_map.end())
+                    file_designer_user_id = it->second;
+                if (model.design_info && user_id != file_designer_user_id)
+                    file_designer_user_id.clear();
+
                 metadata_item_map[BBL_MODEL_NAME_TAG]           = name;
                 metadata_item_map[BBL_ORIGIN_TAG]               = origin;
                 metadata_item_map[BBL_DESIGNER_TAG]             = user_name;
-                metadata_item_map[BBL_DESIGNER_USER_ID_TAG]     = ""; // Orca: PRIVACY: do not store BBL user id in 3mf
+                metadata_item_map[BBL_DESIGNER_USER_ID_TAG]     = file_designer_user_id;
                 metadata_item_map[BBL_DESIGNER_COVER_FILE_TAG]  = design_cover;
                 metadata_item_map[BBL_DESCRIPTION_TAG]          = description;
                 metadata_item_map[BBL_COPYRIGHT_NORMATIVE_TAG]  = copyright;
                 metadata_item_map[BBL_LICENSE_TAG]              = license;
+
+                // Profile (print plate set) text, written from profile_info as Bambu Studio does,
+                // so an edit there is not undone by the stale pass-through copy. Keys a file never
+                // had stay out while they are empty. ProfileUserId / ProfileUserName pass through.
+                if (model.profile_info) {
+                    auto put = [&metadata_item_map](const std::string &key, const std::string &value) {
+                        if (!value.empty() || metadata_item_map.count(key))
+                            metadata_item_map[key] = value;
+                    };
+                    put(BBL_PROFILE_TITLE_TAG, model.profile_info->ProfileTile);
+                    put(BBL_PROFILE_COVER_TAG, model.profile_info->ProfileCover);
+                    put(BBL_PROFILE_DESCRIPTION_TAG, model.profile_info->ProfileDescription);
+                }
 
                 /* save model info */
                 if (!model_id.empty()) {
@@ -8422,9 +8761,17 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     metadata_item_map[BBL_REGION_TAG]   = region_code;
                 }
 
-                // Orca: PRIVACY: do not store creation & modification date in 3mf
-                metadata_item_map[BBL_CREATION_DATE_TAG] = "";
-                metadata_item_map[BBL_MODIFICATION_TAG]  = "";
+                // Dates (owner 2026-11-30): a file's own CreationDate is kept as it was; a project
+                // that had none gets today's date. ModificationDate is the date of this save. Both
+                // are UTC dates only (YYYY-MM-DD), the form Bambu Studio writes.
+                const std::string today = Slic3r::Utils::utc_timestamp(Slic3r::Utils::get_current_time_utc()).substr(0, 10);
+                if (auto it = metadata_item_map.find(BBL_CREATION_DATE_TAG); it == metadata_item_map.end() || it->second.empty())
+                    metadata_item_map[BBL_CREATION_DATE_TAG] = today;
+                metadata_item_map[BBL_MODIFICATION_TAG] = today;
+                // The two-level marker only matters to our own reader of our own Application tag:
+                // Bambu exports and sliced-plate files say "BambuStudio-" and are read as two levels anyway.
+                if (!m_bambu_compat && !m_skip_model)
+                    metadata_item_map[METADATA_ESCAPE_KEY] = METADATA_ESCAPE_VALUE;
                 // Name the application that wrote the file. A project save is ours, so it says
                 // so: "EdgeSlicer-<version>". Bambu Studio's reader only takes a project's
                 // settings and embedded presets from a file whose tag starts with "BambuStudio-"
@@ -8474,7 +8821,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             for (auto item : metadata_item_map) {
                 BOOST_LOG_TRIVIAL(info) << "bbs_3mf: save key= " << item.first << ", value = " << item.second;
                 stream << " <" << METADATA_TAG << " name=\"" << item.first << "\">"
-                       << xml_escape(item.second) << "</" << METADATA_TAG << ">\n";
+                       << xml_escape(metadata_inner_escape(item.second)) << "</" << METADATA_TAG << ">\n";
             }
 
             stream << " <" << RESOURCES_TAG << ">\n";
@@ -9487,6 +9834,16 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":" << __LINE__ << " failed to write " << temp_file;
             return false;
         }
+        if (m_save_gcode && m_tower_flush_real_values != nullptr) {
+            try {
+                std::string text;
+                load_string_file(temp_file, text);
+                save_string_file(temp_file, add_tower_flush_real_values(text, *m_tower_flush_real_values));
+            } catch (const std::exception &e) {
+                add_error(std::string("Unable to write project config file: ") + e.what());
+                return false;
+            }
+        }
         return _add_file_to_archive(archive, BBS_PROJECT_CONFIG_FILE, temp_file);
     }
 
@@ -9616,7 +9973,12 @@ static void add_texture_displacement(std::stringstream &stream, const ModelVolum
             if (obj != nullptr) {
                 // Output of instances count added because of github #3435, currently not used by PrusaSlicer
                 //stream << "  <"  << OBJECT_TAG << " " << ID_ATTR << "=\"" << obj_metadata.first << "\" " << INSTANCESCOUNT_ATTR << "=\"" << obj->instances.size() << "\">\n";
-                stream << "  <" << OBJECT_TAG << " " << ID_ATTR << "=\"" << object_data.object_id << "\">\n";
+                // EdgeSlicer (D4): auto_drop is written only when it is off. A missing attribute reads as on
+                // (here and in Orca), so a project that never turns it off stays byte-identical.
+                stream << "  <" << OBJECT_TAG << " " << ID_ATTR << "=\"" << object_data.object_id;
+                if (!obj->auto_drop)
+                    stream << "\" " << AUTO_DROP_ATTR << "=\"0";
+                stream << "\">\n";
 
                 // stores object's name
                 if (!obj->name.empty())
@@ -10093,6 +10455,23 @@ static void add_texture_displacement(std::stringstream &stream, const ModelVolum
         const std::string out = height_patterns_to_json(per_object);
         if (!mz_zip_writer_add_mem(&archive, HEIGHT_PATTERNS_FILE.c_str(), (const void *) out.data(), out.length(), MZ_DEFAULT_COMPRESSION)) {
             add_error("Unable to add height colour patterns file to archive");
+            return false;
+        }
+        return true;
+    }
+
+    bool _BBS_3MF_Exporter::_add_image_objects_file_to_archive(mz_zip_archive &archive, Model &model)
+    {
+        std::vector<const ImageObjectRecipe *> per_object;
+        per_object.reserve(model.objects.size());
+        for (const ModelObject *object : model.objects)
+            per_object.push_back(&object->image_object_recipe);
+        // Empty when no object has a recipe: write nothing, so other projects are unchanged.
+        const std::string out = image_object_recipes_to_json(per_object);
+        if (out.empty())
+            return true;
+        if (!mz_zip_writer_add_mem(&archive, IMAGE_OBJECTS_FILE.c_str(), (const void *) out.data(), out.length(), MZ_DEFAULT_COMPRESSION)) {
+            add_error("Unable to add image objects file to archive");
             return false;
         }
         return true;
@@ -11430,6 +11809,54 @@ std::string slice_info_nozzle_diameters(const PlateData &plate, const DynamicPri
     if (sizes.empty())
         return plate.nozzle_diameters;
     return ConfigOptionFloats(sizes).serialize();
+}
+
+std::string tower_flush_real_value_key(const std::string &key) { return "edge_tower_flush_real_" + key; }
+
+std::string add_tower_flush_real_values(const std::string &json_text, const DynamicPrintConfig &real)
+{
+    // Inserted as text right after the opening brace, so the rest of the file stays as save_to_json() wrote it.
+    std::string entries;
+    for (const std::string &key : tower_flush_zeroed_keys()) {
+        const auto *opt = dynamic_cast<const ConfigOptionFloats *>(real.option(key));
+        if (opt == nullptr)
+            continue;
+        nlohmann::json values = nlohmann::json::array();
+        for (size_t i = 0; i < opt->values.size(); ++i)
+            values.push_back(ConfigOptionFloat(opt->values[i]).serialize());
+        entries += "    " + nlohmann::json(tower_flush_real_value_key(key)).dump() + ": " + values.dump() + ",\n";
+    }
+    const size_t brace = json_text.find('{');
+    if (entries.empty() || brace == std::string::npos)
+        return json_text;
+    return json_text.substr(0, brace + 1) + "\n" + entries + json_text.substr(brace + 1);
+}
+
+bool take_tower_flush_real_values(std::string &json_text, DynamicPrintConfig &real)
+{
+    if (json_text.find(tower_flush_real_value_key("")) == std::string::npos)
+        return false;
+    nlohmann::json j = nlohmann::json::parse(json_text);
+    bool           found = false;
+    for (const std::string &key : tower_flush_zeroed_keys()) {
+        const std::string stored = tower_flush_real_value_key(key);
+        auto              it     = j.find(stored);
+        if (it == j.end())
+            continue;
+        if (it->is_array()) {
+            std::string joined;
+            for (const auto &value : *it)
+                joined += (joined.empty() ? "" : ",") + (value.is_string() ? value.get<std::string>() : value.dump());
+            auto opt = std::make_unique<ConfigOptionFloats>();
+            if (opt->deserialize(joined))
+                real.set_key_value(key, opt.release());
+        }
+        j.erase(stored);
+        found = true;
+    }
+    if (found)
+        json_text = j.dump(4);
+    return found;
 }
 
 bool store_bbs_3mf(StoreParams& store_params)

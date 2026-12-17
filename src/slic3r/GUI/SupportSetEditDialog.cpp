@@ -11,6 +11,7 @@
 #include "I18N.hpp"
 #include "OptionsGroup.hpp"
 #include "Widgets/Button.hpp"
+#include "Widgets/CheckBox.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/StateColor.hpp"
@@ -129,6 +130,22 @@ SupportSetEditDialog::SupportSetEditDialog(wxWindow                 *parent,
     add_interface_filament_row(main);
     add_group(main, _L("Ironing"),  keys_ironing());
     add_group(main, _L("Advanced"), keys_advanced());
+
+    // Owner decision for #1337: "Apply to Groups", checked every time the dialog opens. With it on,
+    // Save also re-applies the set to every group that uses it (the Support groups window's
+    // "Re-apply set", for all of them at once); off, Save writes the set only.
+    wxBoxSizer* apply_row = new wxBoxSizer(wxHORIZONTAL);
+    apply_row->AddStretchSpacer();
+    m_apply_to_groups = new ::CheckBox(this);
+    m_apply_to_groups->SetValue(true);
+    const wxString apply_tip = _L("On Save, also update every support group that uses this set");
+    m_apply_to_groups->SetToolTip(apply_tip);
+    wxStaticText* apply_label = new wxStaticText(this, wxID_ANY, _L("Apply to Groups"));
+    apply_label->SetToolTip(apply_tip);
+    apply_label->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) { m_apply_to_groups->SetValue(!m_apply_to_groups->GetValue()); });
+    apply_row->Add(m_apply_to_groups, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, em / 2);
+    apply_row->Add(apply_label, 0, wxALIGN_CENTER_VERTICAL);
+    main->Add(apply_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, em / 2);
 
     wxBoxSizer* buttons = new wxBoxSizer(wxHORIZONTAL);
     buttons->AddStretchSpacer();
@@ -339,6 +356,11 @@ void SupportSetEditDialog::toggle_fields()
         for (const std::shared_ptr<ConfigOptionsGroup>& og : m_groups)
             if (Field* field = og->get_field(key); field != nullptr)
                 field->toggle(on);
+}
+
+bool SupportSetEditDialog::apply_to_groups() const
+{
+    return m_apply_to_groups != nullptr && m_apply_to_groups->GetValue();
 }
 
 void SupportSetEditDialog::collect()

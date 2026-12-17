@@ -1184,6 +1184,52 @@ TEST_CASE("Z hop follows the lift settings of the filament printing", "[GCode][R
         CHECK(last < 0.2 + EPSILON);
 }
 
+// Orca #17949: with lifts enforced on top surfaces only, nothing lifts before a top surface is
+// printed. The role of the last fill decides it, and the first travel of the print comes before any
+// fill, so that role must start empty rather than hold whatever was in memory. (Upstream perturbs
+// glibc's new memory to make a missing initial value always show; on MSVC the test only guards the
+// behaviour.)
+TEST_CASE("A lift enforced on top surfaces only never lifts before the first top surface", "[GCode][Retraction][Orca17949]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"filament_retract_lift_enforce", "Top Only"},
+        {"z_hop",                         "0.6"},
+        {"retraction_length",             "1"},
+        {"layer_height",                  "0.2"},
+        {"initial_layer_print_height",    "0.2"},
+        {"skirt_loops",                   0},
+        {"brim_type",                     "no_brim"},
+        {"machine_start_gcode",           ""},
+    });
+
+    Print print;
+    Model model;
+    // Two objects, so the first layer travels between them with a retraction.
+    init_print({TestMesh::cube_20x20x20, TestMesh::cube_20x20x20}, print, model, config);
+    REQUIRE(model.objects.size() == 2);
+
+    double             layer_z = 0.;
+    size_t             first_layer_lifts = 0;
+    std::istringstream lines(Test::gcode(print));
+    std::string        line;
+    const std::regex   z_word(R"(\bZ([-0-9.]+))");
+    while (std::getline(lines, line)) {
+        if (line.rfind(";Z:", 0) == 0) {
+            layer_z = std::stod(line.substr(3));
+            continue;
+        }
+        if (layer_z <= 0. || layer_z > 0.2 + EPSILON || (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0))
+            continue;
+        const std::string move = line.substr(0, line.find(';'));
+        std::smatch       match;
+        if (std::regex_search(move, match, z_word) && std::stod(match[1]) > layer_z + 0.3)
+            ++ first_layer_lifts;
+    }
+    CHECK(layer_z > 0.2); // the print has more than the first layer
+    CHECK(first_layer_lifts == 0);
+}
+
 // Orca #16982: a travel shorter than retraction_minimum_travel still retracts after an outer wall
 // when retract_after_outer_wall is on (off by default in EdgeSlicer). Inner-outer-inner puts that short travel
 // between the outer wall and the next inner wall.
@@ -1533,6 +1579,368 @@ TEST_CASE("Between copies printed one by one the nozzle stays above the finished
     CHECK(last_extrusion_z == Approx(20.3));
     CHECK(lowest_after >= last_extrusion_z - EPSILON);
 }
+// Printing by object, the end G-code started at the last object's last layer. When an earlier object is taller,
+// an end template that moves in X/Y before it raises Z (the A2L's unloads the filament and runs its trash-bin
+// macros first) can hit it. The nozzle now rises above the tallest object before the end G-code.
+namespace {
+
+struct EndOfPrint
+{
+    double last_extrusion_z = -1.;  // Z of the last extrusion
+    double top_extrusion_z  = -1.;  // highest Z any extrusion was made at
+    double z_at_end_gcode   = -1.;  // Z when the first end-template line comes
+    int    z_moves_after    = 0;    // Z moves between the last extrusion and the end template
+    int    lift_comments    = 0;
+    bool   end_found        = false;
+};
+
+const char *const end_lift_comment = "lift above the printed objects before the end G-code";
+
+EndOfPrint end_of_print(const std::string &gcode)
+{
+    EndOfPrint out;
+    double z = 0.;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.find(end_lift_comment) != std::string::npos)
+            ++out.lift_comments;
+        if (line.rfind(";FILAMENT_END_MARK", 0) == 0 || line.rfind(";MACHINE_END_MARK", 0) == 0) {
+            out.z_at_end_gcode = z;
+            out.end_found      = true;
+            break;
+        }
+        const std::string code = line.substr(0, line.find(';'));
+        if (code.rfind("G1", 0) != 0 && code.rfind("G0", 0) != 0)
+            continue;
+        const auto word = [&code](char axis, double &value) {
+            const size_t at = code.find(std::string(" ") + axis);
+            if (at == std::string::npos)
+                return false;
+            value = std::atof(code.c_str() + at + 2);
+            return true;
+        };
+        double value = 0.;
+        if (word('Z', value)) {
+            z = value;
+            ++out.z_moves_after;
+        }
+        double xy = 0., e = 0.;
+        if ((word('X', xy) || word('Y', xy)) && word('E', e) && e > 0.) {
+            out.last_extrusion_z = z;
+            out.top_extrusion_z  = std::max(out.top_extrusion_z, z);
+            out.z_moves_after    = 0;
+        }
+    }
+    return out;
+}
+
+DynamicPrintConfig end_lift_config(const std::string &sequence)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"skirt_loops",         0},
+        {"brim_type",           "no_brim"},
+        {"print_sequence",      sequence},
+        {"gcode_comments",      1},
+        {"machine_start_gcode", ""},
+    });
+    config.set_key_value("machine_end_gcode", new ConfigOptionString(";MACHINE_END_MARK\nG1 X0 Y200 F3000\n"));
+    config.option<ConfigOptionStrings>("filament_end_gcode")->values = {";FILAMENT_END_MARK\n"};
+    return config;
+}
+
+EndOfPrint slice_end(std::vector<TriangleMesh> meshes, const DynamicPrintConfig &config, double *margin = nullptr)
+{
+    Print print;
+    Model model;
+    init_print(std::move(meshes), print, model, config);
+    if (margin != nullptr)
+        *margin = std::max(print.config().z_hop.get_at(0), BY_OBJECT_END_LIFT_MARGIN);
+    return end_of_print(Test::gcode(print));
+}
+
+} // namespace
+
+TEST_CASE("By object, tall object first: the nozzle rises above it before the end G-code", "[GCode][ByObjectEndLift]")
+{
+    struct Variant { const char *name; std::vector<std::pair<std::string, std::string>> settings; };
+    const Variant variant = GENERATE(values<Variant>({
+        { "default",               {} },
+        { "z offset",              { {"z_offset", "0.3"} } },
+        { "no z hop",              { {"z_hop", "0"} } },
+        { "z hop above the margin", { {"z_hop", "4.5"} } },
+        { "raft",                  { {"raft_layers", "3"} } },
+        { "klipper, relative E",   { {"gcode_flavor", "klipper"}, {"use_relative_e_distances", "1"} } },
+        { "marlin 2, absolute E",  { {"gcode_flavor", "marlin2"}, {"use_relative_e_distances", "0"} } },
+        { "spiral vase",           { {"spiral_mode", "1"} } },
+    }));
+    CAPTURE(variant.name);
+    DynamicPrintConfig config = end_lift_config("by object");
+    for (const auto &[key, value] : variant.settings)
+        config.set_deserialize_strict(key, value);
+
+    double margin = 0.;
+    // Listed, and so printed, tall first: 30 mm, then 10 mm.
+    const EndOfPrint end = slice_end({make_cube(20., 20., 30.), make_cube(20., 20., 10.)}, config, &margin);
+    REQUIRE(end.end_found);
+    REQUIRE(end.top_extrusion_z > 29.);
+    // The short object really was last.
+    REQUIRE(end.last_extrusion_z < end.top_extrusion_z - 10.);
+    // Before the first end-template line, the nozzle is above the tallest object by the margin.
+    CHECK(end.z_at_end_gcode == Approx(end.top_extrusion_z + margin).margin(0.001));
+    CHECK(end.lift_comments == 1);
+}
+
+// The gantry-reach warning was only a validation notice, which the plater hides in the preview, where a plate set to
+// "By object" in its own plate settings is looked at after slicing (and the CLI only logged it). It is now also a
+// slicing warning of the G-code export step. The plater applies a plate's own settings over the global ones
+// (BackgroundSlicingProcess::apply), so a plate-level "By object" reaches Print the same way as a global one.
+TEST_CASE("By object: the gantry-reach warning is a slicing warning too, from a global or a plate setting", "[GCode][ByObjectEndLift]")
+{
+    const auto a2l_like = [](const char *sequence) {
+        DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+        cfg.set_deserialize_strict({
+            {"print_sequence",                   sequence},
+            {"printer_structure",                "i3"},
+            {"printable_area",                   "0x0,330x0,330x320,0x320"},
+            {"printable_height",                 325.},
+            {"extruder_clearance_radius",        73.},
+            {"extruder_clearance_max_radius",    73.},
+            {"extruder_clearance_dist_to_rod",   56.5},
+            {"extruder_clearance_height_to_rod", 25.},
+            {"extruder_clearance_height_to_lid", 325.},
+            {"skirt_loops",                      0},
+            {"brim_type",                        "no_brim"},
+            {"layer_height",                     0.3},
+            {"initial_layer_print_height",       0.3},
+            {"machine_start_gcode",              ""},
+        });
+        cfg.set_key_value("machine_end_gcode", new ConfigOptionString(";MACHINE_END_MARK\n"));
+        cfg.option<ConfigOptionStrings>("filament_end_gcode")->values = {";FILAMENT_END_MARK\n"};
+        return cfg;
+    };
+    struct Setting { const char *name; const char *global; const char *plate; bool by_object; };
+    const Setting setting = GENERATE(values<Setting>({
+        { "global by object",                        "by object", nullptr,     true },
+        { "global by layer, plate by object",        "by layer",  "by object", true },
+        { "global by object, plate by layer",        "by object", "by layer",  false },
+        { "global by layer",                         "by layer",  nullptr,     false },
+    }));
+    CAPTURE(setting.name);
+    DynamicPrintConfig cfg = a2l_like(setting.global);
+    if (setting.plate != nullptr) {
+        // What BackgroundSlicingProcess::apply does with the plate's own settings.
+        DynamicPrintConfig plate;
+        plate.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(
+                                                  std::string(setting.plate) == "by object" ? PrintSequence::ByObject : PrintSequence::ByLayer));
+        cfg.apply(plate);
+    }
+
+    // The A2L plate: a 66 mm cylinder, a 39.6 mm cube 44.7 mm behind it, a 16.5 mm cube at the back, in that order.
+    Model model;
+    const auto add = [&model](const char *name, TriangleMesh mesh, double x, double y) {
+        ModelObject *object = model.add_object();
+        object->name        = name;
+        object->add_volume(std::move(mesh));
+        object->add_instance();
+        object->center_around_origin();
+        object->instances.front()->set_offset(Vec3d(x, y, 0.));
+        object->ensure_on_bed();
+    };
+    add("Cylinder", make_cylinder(33., 66., 2. * PI / 36.), 67.3, 55.5);
+    add("Cube", make_cube(39.6, 39.6, 39.6), 260.8, 88.5 + 44.7 + 19.8);
+    add("Small cube", make_cube(16.5, 16.5, 16.5), 101.75, 259.75);
+
+    Print print;
+    print.apply(model, cfg);
+    std::vector<StringObjectException> warnings;
+    print.validate(&warnings);
+    const std::string gcode = Test::gcode(print);
+
+    const std::string text = "Cylinder is tall and close to an object printed after it.";
+    size_t validation = 0;
+    for (const StringObjectException &w : warnings)
+        if (w.string.find(text) != std::string::npos)
+            ++validation;
+    size_t slicing = 0;
+    for (const PrintStateBase::Warning &w : print.step_state_with_warnings(psGCodeExport).warnings)
+        if (w.message_id == int(PrintStateBase::SlicingByObjectGantryReach)) {
+            CHECK(w.level == PrintStateBase::WarningLevel::NON_CRITICAL);
+            CHECK(w.message.find(text) != std::string::npos);
+            ++slicing;
+        }
+    const EndOfPrint end = end_of_print(gcode);
+    REQUIRE(end.end_found);
+    REQUIRE(end.top_extrusion_z > 65.);
+    CHECK(validation == (setting.by_object ? 1 : 0));
+    CHECK(slicing == (setting.by_object ? 1 : 0));
+    // The same effective setting drives the end lift: by object, the end G-code starts above the cylinder; by
+    // layer, the last layer is the cylinder's top and nothing moves.
+    if (setting.by_object)
+        CHECK(end.z_at_end_gcode == Approx(end.top_extrusion_z + std::max(print.config().z_hop.get_at(0), BY_OBJECT_END_LIFT_MARGIN)).margin(0.001));
+    else
+        CHECK(end.z_at_end_gcode == Approx(end.top_extrusion_z));
+}
+
+TEST_CASE("By object, nothing taller printed before the last object: the end of the print is unchanged", "[GCode][ByObjectEndLift]")
+{
+    SECTION("short first, tall last") {
+        const EndOfPrint end = slice_end({make_cube(20., 20., 10.), make_cube(20., 20., 30.)}, end_lift_config("by object"));
+        REQUIRE(end.end_found);
+        REQUIRE(end.last_extrusion_z == Approx(end.top_extrusion_z));
+        CHECK(end.lift_comments == 0);
+        CHECK(end.z_moves_after == 0);
+        CHECK(end.z_at_end_gcode == Approx(end.last_extrusion_z));
+    }
+    SECTION("a single object") {
+        const EndOfPrint end = slice_end({make_cube(20., 20., 30.)}, end_lift_config("by object"));
+        REQUIRE(end.end_found);
+        CHECK(end.lift_comments == 0);
+        CHECK(end.z_moves_after == 0);
+    }
+    SECTION("two copies of the same height") {
+        const EndOfPrint end = slice_end({make_cube(20., 20., 30.), make_cube(20., 20., 30.)}, end_lift_config("by object"));
+        REQUIRE(end.end_found);
+        CHECK(end.lift_comments == 0);
+        CHECK(end.z_moves_after == 0);
+    }
+    SECTION("by layer, tall object first") {
+        const EndOfPrint end = slice_end({make_cube(20., 20., 30.), make_cube(20., 20., 10.)}, end_lift_config("by layer"));
+        REQUIRE(end.end_found);
+        REQUIRE(end.last_extrusion_z == Approx(end.top_extrusion_z));
+        CHECK(end.lift_comments == 0);
+        CHECK(end.z_moves_after == 0);
+    }
+}
+
+TEST_CASE("By object: the end lift stops at the printable height", "[GCode][ByObjectEndLift]")
+{
+    DynamicPrintConfig config = end_lift_config("by object");
+    config.set_deserialize_strict({{"printable_height", 31.5}, {"z_hop", 0.4}});
+    const EndOfPrint end = slice_end({make_cube(20., 20., 30.), make_cube(20., 20., 10.)}, config);
+    REQUIRE(end.end_found);
+    REQUIRE(end.top_extrusion_z == Approx(30.).margin(0.01));
+    CHECK(end.z_at_end_gcode == Approx(31.5));
+    CHECK(end.lift_comments == 1);
+}
+
+namespace {
+
+// An A2L user's plate (2026-12-13), as boxes with smaller footprints at the same gap: the front object 59.6 mm tall,
+// printed first, and the back object, whose last layer is 58.76 mm (0.84 mm lower), 85.6 mm behind it in Y. With 0.4 mm above the tallest top the end G-code
+// started at Z 60.0 and the A2L touched the front object during its end macros.
+const char *const a2l_change_mark = ";A2L_CHANGE_MARK";
+
+DynamicPrintConfig a2l_user_plate_config(bool two_filaments)
+{
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    if (two_filaments) {
+        // One nozzle fed by the AMS, as on the A2L.
+        cfg.set_num_filaments(2);
+        cfg.set_deserialize_strict({{"single_extruder_multi_material", "1"}, {"filament_map", "1,1"}});
+    }
+    cfg.set_deserialize_strict({
+        {"print_sequence",                   "by object"},
+        {"printer_structure",                "i3"},
+        {"printable_area",                   "0x0,330x0,330x320,0x320"},
+        {"printable_height",                 325.},
+        {"extruder_clearance_radius",        73.},
+        {"extruder_clearance_max_radius",    73.},
+        {"extruder_clearance_dist_to_rod",   56.5},
+        {"extruder_clearance_height_to_rod", 25.},
+        {"extruder_clearance_height_to_lid", 325.},
+        {"skirt_loops",                      0},
+        {"brim_type",                        "no_brim"},
+        {"enable_prime_tower",               0},
+        {"layer_height",                     0.12},
+        {"initial_layer_print_height",       0.2},
+        {"sparse_infill_density",            "5%"},
+        {"gcode_comments",                   1},
+        {"use_relative_e_distances",         0},
+        {"machine_start_gcode",              ""},
+    });
+    for (double &v : cfg.option<ConfigOptionFloats>("z_hop")->values)
+        v = 0.4;
+    cfg.set_key_value("machine_end_gcode", new ConfigOptionString(";MACHINE_END_MARK\nG1 X0 Y295 F3000\n"));
+    // Empty: a filament end G-code is also written at the change between the objects.
+    for (std::string &v : cfg.option<ConfigOptionStrings>("filament_end_gcode")->values)
+        v.clear();
+    // What the A2L's filament change does with Z: up to max_layer_z + 3 before its cutter moves, and stay there.
+    cfg.set_key_value("change_filament_gcode",
+                      new ConfigOptionString(std::string(a2l_change_mark) + "\nG1 Z{max_layer_z + 3.0} F1200\nT[next_extruder]\n"));
+    return cfg;
+}
+
+void add_box(Model &model, const char *name, double x, double y, double sx, double sy, double sz, int extruder)
+{
+    ModelObject *object = model.add_object();
+    object->name        = name;
+    object->add_volume(TriangleMesh(its_make_cube(sx, sy, sz)));
+    object->config.set("extruder", extruder);
+    object->volumes.front()->config.set("extruder", extruder);
+    object->add_instance()->set_offset(Vec3d(x, y, 0.));
+    object->ensure_on_bed();
+}
+
+} // namespace
+
+TEST_CASE("By object, an A2L user's plate: the end G-code starts 3 mm above the tallest object", "[GCode][ByObjectEndLift]")
+{
+    const bool two_filaments = GENERATE(false, true);
+    CAPTURE(two_filaments);
+    const DynamicPrintConfig cfg = a2l_user_plate_config(two_filaments);
+    Model model;
+    add_box(model, "front", 113., 96.7, 20., 20., 59.6, 1);
+    add_box(model, "back", 167., 202.3, 20., 20., 58.8, two_filaments ? 2 : 1);
+    Print print;
+    print.apply(model, cfg);
+    std::vector<StringObjectException> warnings;
+    const StringObjectException error = print.validate(&warnings);
+    INFO(error.string);
+    REQUIRE(error.string.empty());
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+
+    const EndOfPrint end = end_of_print(gcode);
+    REQUIRE(end.end_found);
+    // The user's numbers: the front top at 59.6, the back object's last layer at 58.76.
+    REQUIRE(end.top_extrusion_z == Approx(59.6).margin(0.001));
+    REQUIRE(end.last_extrusion_z == Approx(58.76).margin(0.001));
+    CHECK(end.lift_comments == 1);
+    CHECK(end.z_at_end_gcode == Approx(59.6 + BY_OBJECT_END_LIFT_MARGIN).margin(0.001));
+
+    // No gantry warning: the objects are further apart in Y than the rod's reach.
+    for (const PrintStateBase::Warning &w : print.step_state_with_warnings(psGCodeExport).warnings)
+        CHECK(w.message_id != int(PrintStateBase::SlicingByObjectGantryReach));
+
+    if (two_filaments) {
+        // Between the objects the change template leaves the head at 59.6 + 3 while the writer still has the X/Y of the
+        // front object's last layer. Nothing goes down before the head travels away from it (it used to go down to
+        // 59.6, the front object's top, there).
+        // On a line of its own: the config block at the top of the file names it too.
+        // The last one: the first is the change to the first filament at the start.
+        const size_t at = gcode.rfind("\n" + std::string(a2l_change_mark) + "\n");
+        REQUIRE(at != std::string::npos);
+        std::istringstream lines(gcode.substr(at));
+        double lowest_z = DBL_MAX;
+        bool   moved_xy = false;
+        for (std::string line; !moved_xy && std::getline(lines, line);) {
+            const std::string code = line.substr(0, line.find(';'));
+            if (code.rfind("G1 ", 0) != 0 && code.rfind("G0 ", 0) != 0)
+                continue;
+            if (code.find(" X") != std::string::npos || code.find(" Y") != std::string::npos) {
+                moved_xy = true;
+            }
+            const size_t z_at = code.find(" Z");
+            if (z_at != std::string::npos)
+                lowest_z = std::min(lowest_z, std::atof(code.c_str() + z_at + 2));
+        }
+        REQUIRE(moved_xy);
+        REQUIRE(lowest_z < DBL_MAX);
+        CHECK(lowest_z >= 59.6 + 3. - 0.001);
+    }
+}
+
 // custom_gcode_changes_tool read the tool number from one character into the tool change prefix,
 // so with a prefix longer than "T" (the manual change's "; MANUAL_TOOL_CHANGE T", MakerWare's
 // "M135 T", Sailfish's "M108 T") a change the template already made was never seen, and the
@@ -1582,4 +1990,49 @@ TEST_CASE("A tool change the change G-code makes with a long prefix is not writt
         REQUIRE(count(gcode, "; change by hand") > 0);
         CHECK(count(gcode, "; MANUAL_TOOL_CHANGE T1") == count(gcode, "; change by hand"));
     }
+}
+
+// Orca #17681: the layer count took every sliced layer, also one that prints nothing and so changes no layer.
+TEST_CASE("The layer count leaves out layers that print nothing", "[GCode][Regression]")
+{
+    const std::string sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    CAPTURE(sequence);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"print_sequence", sequence},
+                                   {"layer_height", "0.2"},
+                                   {"initial_layer_print_height", "0.2"},
+                                   {"wall_generator", "classic"},
+                                   {"detect_thin_wall", "0"},
+                                   {"extruder_clearance_radius", "20"},
+                                   {"machine_start_gcode", ";TOTAL_LAYERS=[total_layer_count]\n"}});
+    Print print;
+    Model model;
+    // The top layer of each 10 mm cone slices to a circle 0.2 mm wide, too narrow for a wall, so it prints nothing.
+    Slic3r::Test::init_print({make_cone(10., 10.), make_cone(10., 10.)}, print, model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    long layer_changes = 0;
+    long placeholder   = -1;
+    long trailer       = -1;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";LAYER_CHANGE", 0) == 0)
+            ++layer_changes;
+        else if (line.rfind(";TOTAL_LAYERS=", 0) == 0)
+            placeholder = std::stol(line.substr(14));
+        else if (line.rfind("; total layers count = ", 0) == 0)
+            trailer = std::stol(line.substr(23));
+    }
+    const long object_layers = long(print.objects().front()->layer_count()) * (sequence == "by object" ? 2 : 1);
+    REQUIRE(layer_changes > 0);
+    REQUIRE(layer_changes < object_layers);
+    CHECK(placeholder == layer_changes);
+    CHECK(trailer == layer_changes);
+}
+
+// Orca #17681: nothing reads the marker that Bambu Studio's cooling buffer took out again.
+TEST_CASE("Layer changes leave no fan speed marker in the G-code", "[GCode][Regression]")
+{
+    const std::string gcode = Test::slice({TestMesh::cube_20x20x20}, DynamicPrintConfig::full_print_config());
+    CHECK(gcode.find("_SET_FAN_SPEED_CHANGING_LAYER") == std::string::npos);
 }

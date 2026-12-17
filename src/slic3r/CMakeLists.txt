@@ -23,6 +23,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/AMSMaterialsSetting.cpp
     GUI/AMSMaterialsSetting.hpp
     GUI/AmsFilamentOrder.hpp
+    GUI/AmsDialogPlacement.hpp
     GUI/FavoriteFilaments.hpp
     GUI/FavoritePresets.hpp
     GUI/FavoriteFilamentsUI.hpp
@@ -90,12 +91,18 @@ set(SLIC3R_GUI_SOURCES
     GUI/CameraPopup.hpp
     GUI/CameraUtils.cpp
     GUI/CameraUtils.hpp
+    GUI/ApplyTransformDialog.cpp
+    GUI/ApplyTransformDialog.hpp
     GUI/CloneDialog.cpp
     GUI/CloneDialog.hpp
     GUI/FillBedDialog.cpp
     GUI/FillBedDialog.hpp
     GUI/HeightPatternDialog.cpp
     GUI/HeightPatternDialog.hpp
+    GUI/GcodeCompareDialog.cpp
+    GUI/GcodeCompareDialog.hpp
+    GUI/GcodeSyncDialog.cpp
+    GUI/GcodeSyncDialog.hpp
     GUI/StartupSoundDialog.cpp
     GUI/StartupSoundDialog.hpp
     GUI/GUI_ObjectHeightPattern.cpp
@@ -109,8 +116,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SliceBakeDialog.hpp
     GUI/StabilizerBakeDialog.cpp
     GUI/StabilizerBakeDialog.hpp
-    GUI/ColorSplitDialog.cpp
-    GUI/ColorSplitDialog.hpp
+    GUI/FinBakeDialog.cpp
+    GUI/FinBakeDialog.hpp
     GUI/ImageFillDialog.cpp
     GUI/ImageFillDialog.hpp
     GUI/CodeEmbossDialog.cpp
@@ -119,6 +126,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SimpleShapeDialog.hpp
     GUI/ImageTraceDialog.cpp
     GUI/ImageTraceDialog.hpp
+    GUI/ImageToObjectDialog.cpp
+    GUI/ImageToObjectDialog.hpp
     GUI/SvgSplitDialog.cpp
     GUI/SvgSplitDialog.hpp
     GUI/ConfigManipulation.cpp
@@ -136,6 +145,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/DesktopIntegrationDialog.hpp
     GUI/DeviceManager.cpp
     GUI/DeviceManager.hpp
+    GUI/DiscordPresenceSnapshot.cpp
+    GUI/DiscordPresenceSnapshot.hpp
     GUI/Downloader.cpp
     GUI/DownloaderFileGet.cpp
     GUI/DownloaderFileGet.hpp
@@ -220,6 +231,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoMeasure.cpp
     GUI/Gizmos/GLGizmoMeasure.hpp
     GUI/Gizmos/GizmoVolumeRefs.hpp
+    GUI/Gizmos/GizmoRectangleSelection.hpp
+    GUI/Gizmos/GizmoViewSize.hpp
     GUI/Gizmos/GLGizmoMeshBoolean.cpp
     GUI/Gizmos/GLGizmoMeshBoolean.hpp
     GUI/Gizmos/GLGizmoMmuSegmentation.cpp
@@ -247,6 +260,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoCadFillet.hpp
     GUI/Gizmos/GLGizmoSplitToFit.cpp
     GUI/Gizmos/GLGizmoSplitToFit.hpp
+    GUI/Gizmos/GLGizmoPaintSplit.cpp
+    GUI/Gizmos/GLGizmoPaintSplit.hpp
     GUI/Gizmos/GLGizmoSculpt.cpp
     GUI/Gizmos/GLGizmoSculpt.hpp
     GUI/Gizmos/GLGizmoSimplify.cpp
@@ -265,8 +280,11 @@ set(SLIC3R_GUI_SOURCES
     #GUI/Gizmos/GLGizmoText.hpp
     GUI/GLCanvas3D.cpp
     GUI/GLCanvas3D.hpp
+    GUI/RightUpSelect.hpp
     GUI/SequentialPrintClearance.hpp
     GUI/GLModel.cpp
+    GUI/SurfaceCollisionView.cpp
+    GUI/SurfaceCollisionView.hpp
     GUI/GLModel.hpp
     GUI/GLSelectionRectangle.cpp
     GUI/GLSelectionRectangle.hpp
@@ -308,6 +326,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/GUI_Preview.cpp
     GUI/GUI_Preview.hpp
     GUI/MainTabs.hpp
+    GUI/TabVisibility.hpp
     GUI/ProjectSessions.hpp
     GUI/ProjectStrip.cpp
     GUI/ProjectStrip.hpp
@@ -379,14 +398,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/BoostThreadWorker.cpp
     GUI/Jobs/BoostThreadWorker.hpp
     GUI/Jobs/BusyCursorJob.hpp
-    GUI/Jobs/ColorSplitJob.cpp
-    GUI/Jobs/ColorSplitJob.hpp
     GUI/Jobs/SliceBakeJob.cpp
     GUI/Jobs/SliceBakeJob.hpp
     GUI/Jobs/StabilizerBakeJob.cpp
     GUI/Jobs/StabilizerBakeJob.hpp
+    GUI/Jobs/FinBakeJob.cpp
+    GUI/Jobs/FinBakeJob.hpp
     GUI/Jobs/SplitToFitJob.cpp
     GUI/Jobs/SplitToFitJob.hpp
+    GUI/Jobs/PaintSplitJob.cpp
+    GUI/Jobs/PaintSplitJob.hpp
     GUI/Jobs/SeamAutoPaintJob.cpp
     GUI/Jobs/SeamAutoPaintJob.hpp
     GUI/Jobs/QuadRemeshJob.cpp
@@ -459,6 +480,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mouse3DController.hpp
     GUI/MsgDialog.cpp
     GUI/MsgDialog.hpp
+    GUI/MultiAceSendDialog.cpp
+    GUI/MultiAceSendDialog.hpp
     GUI/SupportGroupsDialog.cpp
     GUI/SupportGroupsDialog.hpp
     GUI/SupportSetEditDialog.cpp
@@ -484,6 +507,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/BambuSetupNoticeDialog.cpp
     GUI/BambuSetupNoticeDialog.hpp
     GUI/Notebook.cpp
+    GUI/TabVisibilityPopup.cpp
+    GUI/TabVisibilityPopup.hpp
     GUI/Notebook.hpp
     GUI/NotificationManager.cpp
     GUI/NotificationManager.hpp
@@ -495,6 +520,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/MixedFilamentBatchDialog.hpp
     GUI/MixedGradientSelector.hpp
     GUI/MixedGradientSelector.cpp
+    GUI/MixedGradientCurveEditor.hpp
+    GUI/MixedGradientCurveEditor.cpp
+    GUI/MixedGradientStopsEditor.hpp
+    GUI/MixedGradientStopsEditor.cpp
     GUI/MixedColorMatchPanel.cpp
     GUI/MixedColorMatchPanel.hpp
     GUI/MixedColorMatchHelpers.hpp
@@ -522,9 +551,13 @@ set(SLIC3R_GUI_SOURCES
     GUI/ParamsDialog.cpp
     GUI/ParamsDialog.hpp
     GUI/ParamsPanel.cpp
+    GUI/SettingsViewSelector.cpp
+    GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp
     GUI/PartPlate.cpp
     GUI/PartPlate.hpp
+    GUI/PrintModePanel.cpp
+    GUI/PrintModePanel.hpp
     GUI/BedTexturePool.hpp
     GUI/PlateRecentre.hpp
     GUI/PhysicalPrinterDialog.cpp
@@ -547,6 +580,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PresetComboBoxes.hpp
     GUI/PresetHints.cpp
     GUI/PresetHints.hpp
+    GUI/PrimitiveSizeDialog.cpp
+    GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp
     GUI/PrinterCloudAuthDialog.hpp
     GUI/Printer/PrinterFileSystem.cpp
@@ -585,12 +620,38 @@ set(SLIC3R_GUI_SOURCES
     GUI/ElegooCamRelay.cpp
     GUI/ElegooCamRelay.hpp
     GUI/RemoteAccess.cpp
+    GUI/Mcp/AutomationRuntime.cpp
+    GUI/Mcp/AutomationRuntime.hpp
+    GUI/Mcp/AutomationRuntimePtr.hpp
+    GUI/Mcp/McpEndpoint.cpp
+    GUI/Mcp/McpEndpoint.hpp
+    GUI/Mcp/McpTools.hpp
+    GUI/Mcp/ModalTracker.cpp
+    GUI/Mcp/ModalTracker.hpp
+    GUI/Mcp/Tools/AppTools.cpp
+    GUI/Mcp/Tools/GuiTools.cpp
+    GUI/Mcp/Tools/ObjectTools.cpp
+    GUI/Mcp/Tools/PlateTools.cpp
+    GUI/Mcp/Tools/PresetTools.cpp
+    GUI/Mcp/Tools/ProjectTools.cpp
+    GUI/Mcp/Tools/ReachTools.cpp
+    GUI/Mcp/Tools/SampleTools.cpp
+    GUI/Mcp/McpReachKeys.cpp
+    GUI/Mcp/Tools/ViewTools.cpp
+    GUI/Mcp/UiInspector.cpp
+    GUI/Mcp/UiInspector.hpp
+    GUI/Mcp/UiRefs.cpp
+    GUI/Mcp/UiRefs.hpp
+    GUI/Mcp/WindowCapture.cpp
+    GUI/Mcp/WindowCapture.hpp
+    GUI/Mcp/Tools/ToolsCommon.cpp
     GUI/RemoteAccess.hpp
     GUI/RemoteControl.cpp
     GUI/RemoteControl.hpp
     GUI/LanReconnectLadder.hpp
     GUI/LanAccessCodeWatch.hpp
     GUI/PopupRowIcons.hpp
+    GUI/PopupDeviceSort.hpp
     GUI/BambuCloudWatch.hpp
     GUI/FirstRequestGate.hpp
     GUI/SsdpConnectType.hpp
@@ -635,9 +696,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/DeviceModelCode.cpp
     GUI/NozzleInfo.hpp
     GUI/NozzleTempRows.hpp
+    GUI/ToolTempLayout.hpp
+    GUI/BambuRackTemps.hpp
     GUI/DeviceControls.hpp
     GUI/BambuFans.hpp
     GUI/ChamberLights.hpp
+    GUI/BirdsEyeCamera.hpp
     GUI/FilamentCommands.hpp
     GUI/SnapmakerLan.hpp
     GUI/RemoteHub.cpp
@@ -816,6 +880,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Search.hpp
     GUI/Selection.cpp
     GUI/Selection.hpp
+    GUI/SelectedSingleInstance.hpp
+    GUI/SelectionLocalDisplacement.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp
     GUI/SelectMachinePop.cpp
@@ -947,6 +1013,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/TabCtrl.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
+    GUI/Widgets/ToolTempList.cpp
+    GUI/Widgets/ToolTempList.hpp
     GUI/Widgets/TextInput.cpp
     GUI/Widgets/TextInput.hpp
     GUI/Widgets/WebView.cpp
@@ -1061,14 +1129,25 @@ set(SLIC3R_GUI_SOURCES
     Utils/Spoolman.cpp
     Utils/Spoolman.hpp
     Utils/Http.hpp
+    Utils/DiscordIPC.cpp
+    Utils/DiscordIPC.hpp
+    Utils/DiscordPresence.cpp
+    Utils/DiscordPresence.hpp
     Utils/InstanceID.cpp
     Utils/InstanceID.hpp
     Utils/LoginUserAgent.cpp
     Utils/LoginUserAgent.hpp
     Utils/HubHomeLogic.cpp
     Utils/HubHomeLogic.hpp
+    Utils/HubMoonrakerThumb.cpp
+    Utils/HubMoonrakerThumb.hpp
     Utils/HubMosaic.cpp
     Utils/HubMosaic.hpp
+    Utils/HubPairing.cpp
+    Utils/HubPairing.hpp
+    Utils/HubPairingReconnect.cpp
+    Utils/HubAnnounce.cpp
+    Utils/HubAnnounce.hpp
     Utils/PrintersMonitor.cpp
     Utils/PrintersMonitor.hpp
     Utils/HubHandover.hpp
@@ -1110,6 +1189,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/minilzo_extension.hpp
     Utils/MKS.cpp
     Utils/MKS.hpp
+    Utils/MultiAceSend.cpp
+    Utils/MultiAceSend.hpp
     Utils/NetworkAgent.cpp
     Utils/NetworkAgent.hpp
     Utils/PluginLoadDiagnostics.cpp
@@ -1160,8 +1241,14 @@ set(SLIC3R_GUI_SOURCES
     Utils/MQTT.cpp
     Utils/MqttReconnectPolicy.hpp
     Utils/MqttLogRedact.hpp
+    Utils/LogExport.cpp
+    Utils/LogExport.hpp
     Utils/U1LocalFirst.cpp
     Utils/U1LocalFirst.hpp
+    Utils/StatusResubscribe.cpp
+    Utils/StatusResubscribe.hpp
+    Utils/CameraMonitorGate.cpp
+    Utils/CameraMonitorGate.hpp
     Utils/U1MoonrakerProbe.cpp
     Utils/U1MoonrakerProbe.hpp
     Utils/MoonrakerWs.cpp
@@ -1191,6 +1278,24 @@ set(SLIC3R_GUI_SOURCES
     GUI/LayerlingServer.hpp
     GUI/PresetManagerDialog.cpp
     GUI/PresetManagerDialog.hpp
+    GUI/MultiAceSyncDialog.cpp
+    GUI/MultiAceSyncDialog.hpp
+    Utils/MultiAceLoadout.cpp
+    Utils/MultiAceLoadout.hpp
+    GUI/MultiAceDevicePanel.cpp
+    GUI/MultiAceDevicePanel.hpp
+    Utils/MultiAceDevice.cpp
+    Utils/MultiAceDevice.hpp
+    GUI/SkipObjects.cpp
+    GUI/SkipObjects.hpp
+    GUI/SkipObjectsDesk.cpp
+    GUI/SkipObjectsDesk.hpp
+    GUI/SkipObjectsDialog.cpp
+    GUI/SkipObjectsDialog.hpp
+    GUI/SkipObjectsFetch.cpp
+    GUI/SkipObjectsFetch.hpp
+    GUI/SkipObjectsSample.cpp
+    GUI/SkipObjectsSample.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)
@@ -1221,6 +1326,9 @@ if (APPLE)
             GUI/wxMediaCtrl2.mm
             GUI/wxMediaCtrl2.h
             GUI/Showcase/ShowcaseVideoMac.mm
+            GUI/Mcp/MacAgentApp.hpp
+            GUI/Mcp/MacAgentApp.mm
+            GUI/Mcp/WindowCapture_mac.mm
         )
     FIND_LIBRARY(DISKARBITRATION_LIBRARY DiskArbitration)
 else ()
@@ -1254,6 +1362,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginConfig.hpp
         plugin/PluginLoader.cpp
         plugin/PluginLoader.hpp
+        plugin/PluginDependencyLock.cpp
+        plugin/PluginDependencyLock.hpp
         plugin/PluginDescriptor.hpp
         plugin/PluginHooks.cpp
         plugin/PluginHooks.hpp
@@ -1261,16 +1371,30 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginManager.hpp
         plugin/PluginAuditManager.cpp
         plugin/PluginAuditManager.hpp
+        plugin/PluginNetworkHosts.cpp
+        plugin/PluginNetworkHosts.hpp
+        plugin/PluginImportStaging.cpp
+        plugin/PluginImportStaging.hpp
+        plugin/PluginImportApi.cpp
+        plugin/PluginImportApi.hpp
+        plugin/PluginOpenApi.cpp
+        plugin/PluginOpenApi.hpp
+        plugin/PluginPresetWriteApi.cpp
+        plugin/PluginPresetWriteApi.hpp
         plugin/PluginTrust.cpp
         plugin/PluginTrust.hpp
         plugin/PluginPreferences.cpp
         plugin/PluginPreferences.hpp
+        plugin/HostedPluginImport.cpp
+        plugin/HostedPluginImport.hpp
         GUI/PluginPermissionValidation.cpp
         GUI/PluginPermissionValidation.hpp
         GUI/PluginsInspectorLogic.cpp
         GUI/PluginsInspectorLogic.hpp
         GUI/PluginsInspectorDialog.cpp
         GUI/PluginsInspectorDialog.hpp
+        GUI/PluginsConfigDialog.cpp
+        GUI/PluginsConfigDialog.hpp
         plugin/PluginResolver.cpp
         plugin/PluginResolver.hpp
         plugin/PyPluginTrampoline.hpp
@@ -1283,11 +1407,18 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/host/PluginHostMesh.hpp
         plugin/host/PluginHostModel.cpp
         plugin/host/PluginHostApp.cpp
+        plugin/host/PluginHostHosted.cpp
+        plugin/host/PluginHostSnapshot.cpp
+        plugin/host/PluginHostSnapshot.hpp
         plugin/host/PluginHostPresets.cpp
         plugin/host/PluginHostUi.cpp
         plugin/host/PluginHostUi.hpp
+        plugin/host/PluginPages.cpp
+        plugin/host/PluginPages.hpp
         plugin/host/PluginHostUnavailable.cpp
         plugin/host/PluginHostSlicing.cpp
+        plugin/host/PluginHostLayers.cpp
+        plugin/host/PluginHostLayers.hpp
         plugin/pluginTypes/script/ScriptPluginCapability.hpp
         plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp
         plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.cpp
@@ -1301,6 +1432,15 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/PluginSort.hpp
         plugin/pluginTypes/script/ScriptPluginCapability.cpp
         plugin/pluginTypes/script/ScriptPluginCapabilityTrampoline.hpp
+        plugin/pluginTypes/pages/PagesPluginCapability.hpp
+        plugin/pluginTypes/pages/PagesPluginCapability.cpp
+        plugin/pluginTypes/pages/PagesPluginCapabilityTrampoline.hpp
+        plugin/PluginPickerLogic.cpp
+        plugin/PluginPickerLogic.hpp
+        GUI/PluginPickerDialog.cpp
+        GUI/PluginPickerDialog.hpp
+        GUI/PluginPageTabs.cpp
+        GUI/PluginPageTabs.hpp
         plugin/ipc/PluginIpcProtocol.hpp
         plugin/ipc/PluginIpcProtocol.cpp
         plugin/ipc/PluginIpcChannel.hpp
@@ -1309,6 +1449,10 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/ipc/PluginHostProcess.cpp
         plugin/ipc/PluginHostRpc.hpp
         plugin/ipc/PluginHostRpc.cpp
+        plugin/ipc/PluginLocalhostRelay.hpp
+        plugin/ipc/PluginLocalhostRelay.cpp
+        plugin/ipc/PluginLocalhostShim.cpp
+        plugin/ipc/PluginOpenShim.cpp
         plugin/ipc/PluginHostClient.hpp
         plugin/ipc/PluginHostClient.cpp
         plugin/ipc/PluginHostChild.hpp
@@ -1322,6 +1466,12 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/ipc/PluginSandboxMacSeatbelt.hpp
         Utils/BoostProcessCompat.hpp
         GUI/HomePlugins.cpp
+        GUI/PluginImportDialog.cpp
+        GUI/PluginImportDialog.hpp
+        GUI/PluginOpenDialog.cpp
+        GUI/PluginPresetWriteDialog.cpp
+        GUI/PluginImportCleanup.cpp
+        GUI/PluginImportCleanup.hpp
         GUI/HomePlugins.hpp
     )
 endif ()
@@ -1353,9 +1503,18 @@ add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 # -DSLIC3R_UNITY_BUILD=ON: these sources do not survive being merged with their batch neighbours
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r_gui SKIP
+    GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
+    GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
+    GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names
+    GUI/Mcp/Tools/ObjectTools.cpp                 # short file-local names (objects_json, selected_objects)
+    GUI/Mcp/Tools/PlateTools.cpp                  # short file-local names (plate_json, filament_density, pause)
+    GUI/Mcp/Tools/PresetTools.cpp                 # short file-local names (preset_type, selection_json, unsaved_edits)
+    GUI/Mcp/Tools/ProjectTools.cpp                # includes windows.h for GetDriveTypeW; short file-local names
+    GUI/Mcp/Tools/ReachTools.cpp                  # short file-local names (tab_name, page_json, plate_index)
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours
     GUI/AuxiliaryDataViewModel.cpp                # s_default_folders / count clash
     GUI/BindDialog.cpp                            # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
+    GUI/FileArchiveDialog.cpp                     # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/calib_dlg.cpp                             # file-local names clash
     GUI/CalibrationWizard.cpp                     # NA_STR also in CalibrationWizardCaliPage.cpp
     GUI/ConfigWizard.cpp                          # _MSW_DARK_MODE from a neighbour's GUI_App.hpp pulls a missing header
@@ -1370,6 +1529,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/CodeEmbossDialog.cpp                      # CFG_SECTION also in other dialogs
     GUI/SimpleShapeDialog.cpp                     # filament_label() also in CodeEmbossDialog.cpp
     GUI/ImageTraceDialog.cpp                      # file-local preview helpers with common names
+    GUI/ImageToObjectDialog.cpp                   # file-local preview helpers, as ImageTraceDialog.cpp
     GUI/Gizmos/GLGizmoSVG.cpp                     # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/GLCanvas3D.cpp                            # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/ImGuiWrapper.cpp                          # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
@@ -1383,26 +1543,48 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginHooks.cpp
     plugin/PluginManager.cpp
     plugin/PluginAuditManager.cpp
+    plugin/PluginNetworkHosts.cpp                 # winsock2.h must come before any <windows.h>
+    plugin/PluginImportStaging.cpp                # windows.h with WIN32_LEAN_AND_MEAN before anything else
+    plugin/PluginImportApi.cpp                    # file-local helpers next to PluginImportStaging.cpp's
+    GUI/PluginImportDialog.cpp                    # namespace alias pi and file-local helpers
+    GUI/PluginOpenDialog.cpp                      # namespace alias po and file-local helpers; windows.h
+    plugin/PluginOpenApi.cpp                      # file-local utf8_of / lower like PluginImportStaging.cpp
+    plugin/PluginPresetWriteApi.cpp               # file-local g_mutex / take_rate_slot like PluginOpenApi.cpp
+    GUI/PluginPresetWriteDialog.cpp               # namespace alias pp, question_parent() like PluginOpenDialog.cpp
+    GUI/PluginImportCleanup.cpp                   # windows.h and file-local statics like ZipCleanup.cpp's
     plugin/PluginTrust.cpp
+    plugin/HostedPluginImport.cpp
     GUI/PluginPermissionValidation.cpp
     GUI/PluginsInspectorLogic.cpp
     GUI/PluginsInspectorDialog.cpp
+    GUI/PluginsConfigDialog.cpp
     plugin/PluginResolver.cpp
     plugin/host/PluginHost.cpp
     plugin/host/PluginHostGeometry.cpp
     plugin/host/PluginHostMesh.cpp
     plugin/host/PluginHostModel.cpp
     plugin/host/PluginHostApp.cpp
+    plugin/host/PluginHostHosted.cpp
+    plugin/host/PluginHostSnapshot.cpp
     plugin/host/PluginHostPresets.cpp
     plugin/host/PluginHostUi.cpp
     plugin/host/PluginHostUnavailable.cpp
     plugin/host/PluginHostSlicing.cpp
+    plugin/host/PluginHostLayers.cpp
+    plugin/host/PluginPages.cpp                   # file-local View / g_views
+    GUI/PluginPageTabs.cpp                        # file-local helpers next to the plugin GUI files
     plugin/pluginTypes/script/ScriptPluginCapability.cpp
+    plugin/pluginTypes/pages/PagesPluginCapability.cpp
     plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.cpp
+    plugin/PluginPickerLogic.cpp
+    GUI/PluginPickerDialog.cpp
     plugin/ipc/PluginIpcProtocol.cpp
     plugin/ipc/PluginIpcChannel.cpp
     plugin/ipc/PluginHostProcess.cpp
     plugin/ipc/PluginHostRpc.cpp
+    plugin/ipc/PluginLocalhostRelay.cpp
+    plugin/ipc/PluginLocalhostShim.cpp
+    plugin/ipc/PluginOpenShim.cpp
     plugin/ipc/PluginHostClient.cpp
     plugin/ipc/PluginHostChild.cpp
     plugin/ipc/PluginSandbox.cpp
@@ -1426,7 +1608,6 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/WipeTowerDialog.cpp                       # #define style leaks into neighbours
     GUI/QuadRemeshDialog.cpp                      # CFG_* constants also in RemeshDialog.cpp / FillBedDialog.cpp
     GUI/ScaleToVolumeDialog.cpp                   # CFG_SECTION / mm_str() also in FillBedDialog.cpp
-    GUI/ColorSplitDialog.cpp                      # mm_str() also in FillBedDialog.cpp
     GUI/filamentsync/PlaterPreview.cpp            # g_* style constants also in filamentsync/FilamentColorMapBox.cpp
     GUI/SelectMachine.cpp                         # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/filamentsync/SyncFilamentColorDialog.cpp  # g_* style constants also in FilamentColorMapBox.cpp
@@ -1434,6 +1615,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/SendMultiMachinePage.cpp                  # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/DeviceTab/uiDeviceUpdateVersion.cpp       # #define VERSION_STR breaks paho's async_client.h in neighbours
     Utils/Bonjour.cpp                             # optional becomes ambiguous (std vs boost) after a neighbour's using-directive
+    Utils/HubAnnounce.cpp                         # windows.h with its own macros; file-local names (api, s_current)
+    Utils/HubPairingReconnect.cpp                 # file-local OpenSSL helpers (EcKey, hmac_sha256) also in WebPush.cpp
     GUI/BitmapCache.cpp                           # defines NANOSVG(RAST)_IMPLEMENTATION before its include
     GUI/GLTexture.cpp                             # defines STB_DXT_IMPLEMENTATION before its include
     GUI/IconManager.cpp                           # defines STB_RECT_PACK_IMPLEMENTATION before its include
@@ -1499,6 +1682,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/Widgets/WebView.cpp                       # Windows shell headers declare UserNotification (clashes with UserNotification.hpp)
     GUI/AMSSetting.cpp                            # ::CheckBox vs GUI::CheckBox (Field.hpp)
     GUI/Calibration.cpp                           # ::CheckBox vs GUI::CheckBox (Field.hpp)
+    GUI/ApplyTransformDialog.cpp                  # ::CheckBox vs GUI::CheckBox (Field.hpp)
     GUI/CloneDialog.cpp                           # ::CheckBox vs GUI::CheckBox (Field.hpp)
     GUI/FillBedDialog.cpp                         # ::CheckBox vs GUI::CheckBox (Field.hpp)
     GUI/HeightPatternDialog.cpp                   # ::CheckBox vs GUI::CheckBox (Field.hpp)
@@ -1549,7 +1733,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES})
 encoding_check(libslic3r_gui)
 
 find_package(libnoise REQUIRED)
-target_link_libraries(libslic3r_gui libslic3r cereal::cereal imgui imguizmo minilzo libvgcode glad OpenGL::GL hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise)
+target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo minilzo libvgcode glad OpenGL::GL hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise)
 if (EDGE_PYTHON_PLUGINS)
     target_link_libraries(libslic3r_gui pybind11::embed)
     target_compile_definitions(libslic3r_gui PUBLIC EDGE_PYTHON_PLUGINS)
@@ -1730,6 +1914,11 @@ endif ()
 
 # Add a definition so that we can tell we are compiling slic3r.
 target_compile_definitions(libslic3r_gui PRIVATE SLIC3R_CURRENTLY_COMPILING_GUI_MODULE)
+
+# Discord Rich Presence application id override (empty keeps EdgeSlicer's own id).
+if (SLIC3R_DISCORD_APP_ID)
+    target_compile_definitions(libslic3r_gui PRIVATE SLIC3R_DISCORD_APP_ID="${SLIC3R_DISCORD_APP_ID}")
+endif ()
 
 # Sentry crash reporting integration
 if (SLIC3R_SENTRY)

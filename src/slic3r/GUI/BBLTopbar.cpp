@@ -16,6 +16,7 @@
 #include "AccountStatus.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <thread>
 
 #include <boost/log/trivial.hpp>
@@ -240,7 +241,50 @@ void BBLTopbarArt::DrawButton(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& i
     }
 }
 
-BBLTopbar::BBLTopbar(wxFrame* parent) 
+// Menu items made with wxID_ANY by append_menu_item() & co. (wxExtensions.cpp) take their ids from
+// wxNewId(), a counter that starts at 100 and only grows: context menus are rebuilt on every
+// right-click. Each of those items binds a wxEVT_UPDATE_UI handler on the main frame for its id and
+// never unbinds it. The topbar's tools and the topbar window itself use fixed ids 3100..3201, and
+// their update-UI events travel up to the main frame. So once a long session has handed out ~3000
+// ids, a stale menu-item handler (say "Edit text", enabled only with a text part selected) answers
+// for the File tool (3102), the menu dropdown (3103) or the whole topbar (3200): they turn grey and
+// ignore clicks. Two guards:
+//  1. move wxNewId() past this block now, while it is still low (normally a few hundred);
+//  2. answer the update-UI and menu events of these ids here, so they never reach the frame.
+// Hand test (debug only): EDGE_DEBUG_MENU_ID_START=3090 skips guard 1 and starts wxNewId() there;
+// EDGE_DEBUG_TOPBAR_GUARD_OFF=1 also skips guard 2 (the old behaviour).
+void BBLTopbar::guard_fixed_ids()
+{
+    const wxWindowID at_start  = wxGetCurrentId();
+    const char*      dbg_start = std::getenv("EDGE_DEBUG_MENU_ID_START");
+    const char*      dbg_off   = std::getenv("EDGE_DEBUG_TOPBAR_GUARD_OFF");
+    const bool       guard_off = dbg_off != nullptr && *dbg_off != '\0' && *dbg_off != '0';
+
+    if (dbg_start != nullptr && *dbg_start != '\0') {
+        const long start = std::strtol(dbg_start, nullptr, 10);
+        if (start > at_start && start < wxID_LOWEST)
+            wxRegisterId(wxWindowID(start - 1)); // next wxNewId() returns `start`
+        BOOST_LOG_TRIVIAL(warning) << "Topbar ids: debug EDGE_DEBUG_MENU_ID_START=" << start
+                                   << ", wxNewId counter " << at_start << " -> " << wxGetCurrentId();
+    } else if (at_start <= ID_AMS_NOTEBOOK) {
+        wxRegisterId(ID_AMS_NOTEBOOK);
+    }
+
+    if (at_start > ID_TOP_MENU_TOOL)
+        BOOST_LOG_TRIVIAL(warning) << "Topbar ids: wxNewId counter was already " << at_start
+                                   << " when the topbar was made; menu ids may have taken the topbar's ids";
+
+    if (!guard_off) {
+        this->Bind(wxEVT_UPDATE_UI, [](wxUpdateUIEvent&) { /* handled here: leave the tool's state alone */ },
+                   ID_TOP_MENU_TOOL, ID_AMS_NOTEBOOK);
+        this->Bind(wxEVT_MENU, [](wxCommandEvent&) { /* tools act on wxEVT_AUITOOLBAR_TOOL_DROPDOWN */ },
+                   ID_TOP_MENU_TOOL, ID_AMS_NOTEBOOK);
+    }
+    BOOST_LOG_TRIVIAL(info) << "Topbar ids: wxNewId counter " << at_start << " at topbar creation, now "
+                            << wxGetCurrentId() << (guard_off ? ", update-UI guard OFF (debug)" : "");
+}
+
+BBLTopbar::BBLTopbar(wxFrame* parent)
     : wxAuiToolBar(parent, ID_TOOL_BAR, wxDefaultPosition, wxDefaultSize, wxAUI_TB_TEXT | wxAUI_TB_HORZ_TEXT)
 { 
     Init(parent);
@@ -259,6 +303,8 @@ void BBLTopbar::Init(wxFrame* parent)
     m_skip_popup_file_menu = false;
     m_skip_popup_dropdown_menu = false;
     m_skip_popup_calib_menu    = false;
+
+    guard_fixed_ids();
 
     wxInitAllImageHandlers();
 

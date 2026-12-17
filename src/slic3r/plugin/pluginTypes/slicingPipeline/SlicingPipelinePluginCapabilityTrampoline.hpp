@@ -4,6 +4,7 @@
 #include <pybind11/pybind11.h>
 #include "slic3r/plugin/PyPluginTrampoline.hpp"
 #include "slic3r/plugin/PluginAuditManager.hpp"
+#include "slic3r/plugin/PluginImportApi.hpp"
 #include <boost/filesystem.hpp>
 #include "slic3r/plugin/PythonPluginInterface.hpp"
 
@@ -12,6 +13,8 @@ class PySlicingPipelinePluginCapabilityTrampoline : public PyPluginCommonTrampol
 public:
     using PyPluginCommonTrampoline<SlicingPipelinePluginCapability>::PyPluginCommonTrampoline;
     ExecutionResult execute(SlicingPipelineContext& ctx) override {
+        // D10: an in-process slicing step may not wait on the import question.
+        const plugin_import::ScopedSlicingStep slicing_step;
         ORCA_PY_OVERRIDE_AUDITED(
             [&]{
                 // At Step.psGCodePostProcess the plugin edits the exported G-code file, which lives

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PythonPluginInterface.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -99,11 +100,11 @@ struct PluginDescriptor
 
     std::string normalized_error() const
     {
-        auto begin = std::find_if_not(error.begin(), error.end(), [](unsigned char ch) { return std::isspace(ch) != 0; });
+        auto begin = std::find_if_not(error.begin(), error.end(), [](unsigned char ch) { return Slic3r::is_ascii_space(ch) != 0; });
         if (begin == error.end())
             return {};
 
-        auto end = std::find_if_not(error.rbegin(), error.rend(), [](unsigned char ch) { return std::isspace(ch) != 0; }).base();
+        auto end = std::find_if_not(error.rbegin(), error.rend(), [](unsigned char ch) { return Slic3r::is_ascii_space(ch) != 0; }).base();
         return std::string(begin, end);
     }
 
@@ -174,7 +175,7 @@ inline std::string filesystem_safe_escape(const std::string& value)
     std::string escaped;
     escaped.reserve(value.size());
     for (unsigned char ch : value) {
-        if (std::isalnum(ch) || ch == '_' || ch == '-' || ch == '.') {
+        if (Slic3r::is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.') {
             escaped += static_cast<char>(ch);
             continue;
         }

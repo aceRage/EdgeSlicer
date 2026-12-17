@@ -116,6 +116,7 @@ class ObjectDataViewModelNode
     bool                            m_support_enable = false;
     bool                            m_color_enable = false;
     bool                            m_sink_enable = false;
+    bool                            m_auto_drop_off = false; // Auto-Drop (D16): shares the sinking column
 
 public:
     PartPlate*                      m_part_plate;
@@ -259,6 +260,7 @@ public:
     bool            HasColorPainting() const        { return m_color_enable; }
     bool            HasSupportPainting() const { return m_support_enable; }
     bool            HasSinking() const { return m_sink_enable; }
+    bool            HasAutoDropOff() const { return m_auto_drop_off; }
     bool            IsActionEnabled() const         { return m_action_enable; }
     void            UpdateExtruderAndColorIcon(wxString extruder = "");
 
@@ -309,6 +311,10 @@ public:
     void        set_color_icon(bool enable);
     void        set_support_icon(bool enable);
     void        set_sinking_icon(bool enable);
+    void        set_auto_drop_off_icon(bool enable);
+private:
+    void        update_sinking_column_icon();
+public:
 
     // Set warning icon for node
     void        set_warning_icon(const std::string& warning_icon);
@@ -516,6 +522,8 @@ public:
     bool    IsColorPainted(wxDataViewItem& item) const;
     bool    IsSupportPainted(wxDataViewItem &item) const;
     bool    IsSinked(wxDataViewItem &item) const;
+    bool    IsAutoDropOff(wxDataViewItem &item) const;
+    void    SetAutoDropOffState(const bool off, wxDataViewItem obj_item);
     void    SetColorPaintState(const bool painted, wxDataViewItem obj_item);
     void    SetSupportPaintState(const bool painted, wxDataViewItem obj_item);
     void    SetSinkState(const bool painted, wxDataViewItem obj_item);

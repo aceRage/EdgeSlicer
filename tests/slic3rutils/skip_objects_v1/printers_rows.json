@@ -1,0 +1,10 @@
+{
+  "printing_u1": {"id": "sm:u1-a1b2", "kind": "snapmaker", "printing": true,
+                  "skip_objects": {"available": true, "total": 3, "skipped": 1}},
+  "u1_labels_off": {"id": "sm:u1-c3d4", "kind": "snapmaker", "printing": true,
+                  "skip_objects": {"available": false, "reason": "labels_off", "message": "This print was sliced without object labels, so its objects can't be skipped. Turn on \"Exclude objects\" (Klipper) or \"Label objects\" when slicing."}},
+  "bambu": {"id": "01P00A000000000", "kind": "bambu", "printing": true,
+            "skip_objects": {"available": false, "reason": "not_yet", "message": "Skipping objects on Bambu printers comes in a later update."}},
+  "idle_u1": {"id": "sm:u1-e5f6", "kind": "snapmaker", "printing": false,
+              "skip_objects": {"available": false, "reason": "not_printing", "message": "Nothing is printing."}}
+}

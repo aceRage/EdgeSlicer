@@ -1,4 +1,5 @@
 #include "MultiComMgr.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <memory>
 
@@ -31,7 +32,7 @@ std::string sanitized_client_id_part(std::string value)
 {
     value.erase(std::remove(value.begin(), value.end(), '-'), value.end());
     value.erase(std::remove_if(value.begin(), value.end(), [](unsigned char c) {
-        return !std::isalnum(c);
+        return !Slic3r::is_ascii_alnum(c);
     }), value.end());
     return value;
 }

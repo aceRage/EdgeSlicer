@@ -1,4 +1,5 @@
 #include "PrusaLinkStatus.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "Http.hpp"
 
@@ -26,7 +27,7 @@ std::string to_klipper_state(const std::string& raw)
     std::string s;
     s.reserve(raw.size());
     for (char c : raw)
-        s.push_back((char) std::toupper((unsigned char) c));
+        s.push_back((char) Slic3r::ascii_toupper((unsigned char) c));
     if (s == "PRINTING")               return "printing";
     if (s == "PAUSED")                 return "paused";
     if (s == "FINISHED")               return "complete";
@@ -36,7 +37,7 @@ std::string to_klipper_state(const std::string& raw)
     if (s == "BUSY")                   return "busy";
     // An unknown word is still worth showing, lower-cased so it reads like the rest.
     for (char& c : s)
-        c = (char) std::tolower((unsigned char) c);
+        c = (char) Slic3r::ascii_tolower((unsigned char) c);
     return s;
 }
 

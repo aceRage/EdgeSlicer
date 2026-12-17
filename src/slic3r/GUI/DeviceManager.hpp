@@ -28,6 +28,7 @@
 #include "AmsTypes.hpp"
 #include "PrintErrorCommands.hpp"
 #include "BambuFans.hpp"
+#include "BirdsEyeCamera.hpp"
 #include "NozzleInfo.hpp"
 #include "libslic3r/calib.hpp"
 #include "libslic3r/Utils.hpp"
@@ -178,6 +179,11 @@ struct Nozzle
     int              stat{0};
     std::string      fila_id;
     std::string      color_m;
+    // H3C rack nozzle temperature ("temp", "stat" bits 3-4; GUI::BambuRackTemps). Read-only.
+    int              temp{0};
+    int              target_temp{0};
+    bool             has_temp{false}; // "temp" was reported
+    int              temp_state{-1};  // 0 idle / 1 heating / 2 keeping / 3 cooling, -1 = no "stat"
     int              addr_id{-1}; // rack position 0..8 (H3C), -1 = not reported
     int              snow{-1};    // slot feeding it now: ams_id << 8 | slot_id, -1 = not reported
     bool             exist{true}; // its bit in device.nozzle.exist (bit n = report id n); true when not reported
@@ -351,7 +357,7 @@ public:
     std::map<std::string, AmsTray *> trayList;
 
     int nozzle;
-    int type{1}; // GUI::AmsTypes: 0 dummy, 1 AMS, 2 AMS Lite, 3 AMS 2 Pro, 4 AMS HT, 5 AMS Lite (N9), 6 AMS 3H, 7 AMS-B
+    int type{1}; // GUI::AmsTypes: 0 dummy, 1 AMS, 2 AMS Lite, 3 AMS 2 Pro, 4 AMS HT, 5 AMS Lite (N9), 6 AMS 3H, 7 AMS 3P
     // Remote drying state (AMS 2 Pro / AMS HT): info bits 4-7/18-23, dry_setting, dry_sf_reason.
     GUI::AmsDrying::DryState dry;
 
@@ -922,6 +928,18 @@ public:
         has_get_pa_calib_tab = false;
         pa_calib_tab.clear();
     }
+    // The PA table (extrusion_cali_get) is asked for once per cali_version (StatusPanel::update_ams).
+    bool pa_tab_request_due() const { return last_cali_version != cali_version; }
+    // The printer's answer to that request. A failed answer settles the cali_version too: the H3C
+    // answers "Cann't find" to the request the panel sends, and asking again on every status push
+    // (about once a second, clearing pa_calib_tab each time) never got another answer.
+    // has_get_pa_calib_tab stays false after a failure, so the history window does not ask either.
+    void note_pa_tab_reply(bool succeeded)
+    {
+        last_cali_version = cali_version;
+        if (succeeded)
+            has_get_pa_calib_tab = true;
+    }
 
     void reset_pa_cali_result() {
         get_pa_calib_result = false;
@@ -977,6 +995,16 @@ public:
     int  xcam_first_layer_hold_count = 0;
     std::string local_rtsp_url;
     std::string tutk_state;
+    // BirdsEye camera (BirdsEyeCamera.hpp): ipcam.current_liveview (-1 when the push did not say),
+    // ipcam.support_liveview_cams (2+ entries: the printer has a BirdsEye camera), and the per-camera
+    // recording lists ipcam.support_record_cams / ipcam.enable_record_cams.
+    int              liveview_current_camera { -1 };
+    std::vector<int> support_liveview_cams;
+    std::vector<int> support_record_cams;
+    std::vector<int> enable_record_cams;
+    long long        camera_record_cam_ctl_start { 0 }; // time(nullptr) of the last per-camera toggle here
+    bool has_birdseye_camera() const { return GUI::BirdsEye::has_birdseye(support_liveview_cams); }
+    void apply_ipcam_cameras(const GUI::BirdsEye::IpcamCameras& cams);
     enum LiveviewLocal {
         LVL_None,
         LVL_Disable,
@@ -1042,6 +1070,13 @@ public:
     bool is_support_ams_humidity {false};
     bool is_support_remote_dry {false}; // fun2 bit 5: "ams_filament_drying" is accepted
     bool is_support_print_with_emmc {false}; // fun2 bit 0: the printer can print from its internal storage
+    bool is_support_partskip {false}; // fun bit 49: the printer takes "skip_objects" (Part Skip)
+    std::vector<int> m_partskip_ids;  // print.s_obj: the identify_ids of the objects the printer has skipped
+    int  m_print_plate_idx { -1 };    // print.plate_idx: the 1-based plate the printer runs, when it says
+    // Whether a LAN print without a usable card can go to the internal storage: fun2 bit 0 AND an H2
+    // series printer or a P2S. LAN sends store the job on internal storage only for these models;
+    // others (the P3C among them) upload to the USB drive / card (bambu_lan_internal_storage_print).
+    bool can_lan_print_from_internal_storage() const;
     bool is_support_prompt_sound{false};
     bool is_support_filament_tangle_detect{false};
     bool is_support_1080dpi {false};
@@ -1108,6 +1143,11 @@ public:
     // unsigned commands rejected), or "" when it can - over LAN or cloud alike. The error dialog asks
     // this to hide a button whose command would be dropped instead of showing one that does nothing.
     std::string print_command_blocker(const std::string& command) const;
+    // The same for a `camera` command ("change_liveview_cam_idx", "ipcam_record_set"): the whole
+    // camera namespace needs Bambu's signature on a secured printer, so the BirdsEye swap and the
+    // per-camera recording switches work only in LAN Only + Developer Mode (design D6).
+    std::string camera_command_blocker(const std::string& command) const;
+    std::string command_blocker(const std::string& ns, const std::string& command) const;
     void update_secured_mode_from_fun(const std::string& fun);
     // A reply to a command was the printer refusing it as unsigned (err_code 84033543..84033548 /
     // "mqtt message verify failed"). Shows the Developer Mode message once per printer per session.
@@ -1207,6 +1247,9 @@ public:
     int command_task_cancel(std::string job_id);
     int command_task_pause();
     int command_task_resume();
+    // Bambu Studio's Part Skip: {"print": {"command": "skip_objects", "obj_list": [identify_id..]}}
+    // (SkipObjects::Bambu::skip_command). The printer then lists them in s_obj (m_partskip_ids).
+    int command_task_partskip(const std::vector<int>& part_ids);
     int command_set_bed(int temp);
     int command_set_nozzle(int temp);
     // Per-extruder target on multi-nozzle printers (H2D/H2C/X2D): extruder_index 0 = right/main,
@@ -1268,6 +1311,12 @@ public:
     int command_ipcam_record(bool on_off);
     int command_ipcam_timelapse(bool on_off);
     int command_ipcam_resolution_set(std::string resolution);
+    // Asks the printer to stream camera `camera_id` (4 Live View, 5 BirdsEye) on its one live-view
+    // stream. Every viewer of that stream (Device page, Stream tab, phone) sees the switch.
+    int command_switch_camera(int camera_id);
+    // Per-camera "record while printing" (ipcam_record_set with camera_id; Device page camera
+    // settings). Updates enable_record_cams at once and holds it for 3 s against older pushes.
+    int command_ipcam_record_cam(int camera_id, bool on);
     int command_xcam_control(std::string module_name, bool on_off, std::string lvl = "");
     int command_xcam_control_ai_monitoring(bool on_off, std::string lvl);
     int command_xcam_control_first_layer_inspector(bool on_off, bool print_halt);

@@ -13,6 +13,7 @@
 // None of this needs HTTP/2: the v1 endpoint answers over HTTP/1.1, so Android push works on a
 // build of libcurl that cannot reach APNs at all.
 #include "AppPushProvider.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "slic3r/Utils/Http.hpp"
 
@@ -49,7 +50,7 @@ static std::string form_encode(const std::string& s)
     static const char* hex = "0123456789ABCDEF";
     std::string        out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char) c;
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char) c;
         else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
     }
     return out;

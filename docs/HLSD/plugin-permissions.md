@@ -168,6 +168,38 @@ Some access needs no grant because it is part of the plugin system's normal oper
 - A per-call scoped root can be added. The G-code post-process hook grants the folder
   containing the exported G-code file so the plugin can edit it; the root is scoped to
   that call.
+- Hosted plugins (edge-plugin-host) write only inside their own storage folder
+  (`orca.host.plugin.storage()`, `{data_dir}/orca_plugins/plugin_data/<key>`), a pinned
+  post-process copy, and folders the user granted with `fs_readwrite`. A hosted write
+  elsewhere under `data_dir()` is denied with a `PermissionError` that names the storage
+  folder (tests/design_plugin_downloads.md D9). Reads under `data_dir()` and in-process
+  plugins are unchanged.
+
+### Plugin imports
+
+`orca.host.plater().import_files(paths, title=None, source=None)` hands files in the
+plugin's storage folder to the plate (Edge extension, tests/design_plugin_downloads.md):
+
+- Only regular files inside the storage folder are accepted: no links, junctions, hard
+  links, devices or folders, opened without following links and checked again on the
+  open handle. STL, 3MF, STEP, OBJ and ZIP only, content checked on EdgeSlicer's copy.
+  Caps: 32 files, 500 MB each, 1 GiB per call, 6 calls a minute, one dialog at a time.
+- EdgeSlicer copies the files to `<cache>/EdgeSlicer/PluginImports/<key>` (a secret
+  store for plugins: neither readable nor writable by them) and loads that copy.
+- The user is asked first. "Always allow imports from this plugin" is stored in
+  `trust.json` (`imports`, per plugin and version) and skips the question for STL,
+  STEP and OBJ only; 3MF and ZIP always ask. A 3MF is geometry only unless the user
+  picks object settings or "Open as project", which runs the normal untrusted-settings
+  questions. The card's "Revoke import access" stores a denial: calls then raise
+  `PermissionError` without a dialog until "Ask before imports".
+- Refused (`PermissionError`) while the plugin loads, in a slicing step, without a plate,
+  in preview mode, when EdgeSlicer's window is hidden, or while another dialog stays open.
+- Kept imports are cleaned like the ZIP work folder: only sessions EdgeSlicer recorded
+  (index record with this install's id), never through a link, never a file on the plate;
+  after 30 days by default (Preferences), and the oldest first once a plugin's imports pass
+  2 GiB. The plugin card offers "Open imports folder" and "Clear plugin data" (the storage
+  folder's size; the helper is stopped first, links are removed as links). Deleting a plugin
+  offers to remove its storage folder and its imports, and forgets its import decision.
 
 ### Denied paths
 

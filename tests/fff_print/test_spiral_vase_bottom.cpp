@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/GCode/SpiralVase.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -103,6 +105,70 @@ Vase vase(const char *bottom_shell_thickness, const char *bottom_shell_layers = 
 }
 
 } // namespace
+
+// Orca #17681: the spiral read a relative lift in the layer change G-code as absolute heights, and rewrote it.
+TEST_CASE("Spiral vase leaves the moves of custom G-code in relative positioning as they are", "[SpiralVase][Regression]")
+{
+    PrintConfig config;
+    config.use_relative_e_distances.value = true;
+    config.spiral_mode_smooth.value       = false;
+    config.resolution.value               = 0.001;
+
+    SpiralVase vase(config);
+    vase.process_layer("G1 X0 Y0 Z0.2\n", false);
+
+    // Layer change G-code that lifts the nozzle by 2 mm and lowers it again, in relative positioning.
+    vase.enable(true);
+    const std::string gcode = vase.process_layer("G1 Z0.22\nG91\nG1 Z2\nG1 Z-2\nG90\nG1 X1 Y0 E0.001234 F3600\nG1 X1 Y2 E0.002468\n", false);
+    INFO(gcode);
+    CHECK(gcode.find("G91\nG1 Z2\nG1 Z-2\nG90\n") != std::string::npos);
+    // The spiral still ramps Z up from 0.2: a third of the way along, Z is 0.2 + 0.02 / 3.
+    std::vector<float> heights;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&heights](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (line.cmd_is("G1") && line.has_x() && line.has(E) && line.has_z())
+            heights.push_back(line.z());
+    });
+    REQUIRE(heights.size() == 2);
+    CHECK(heights.front() == Approx(0.2 + 0.02 / 3.).margin(0.001));
+    CHECK(heights.back() == Approx(0.22).margin(0.001));
+}
+
+// Orca #17699: the first spiral loop tapers extrusion from spiral_starting_flow_ratio up to 100%.
+// Max volumetric speed calibration sets that ratio to 1 so the loop prints at the starting flow.
+TEST_CASE("A spiral starting at full flow does not taper the first loop's extrusion", "[SpiralVase][Calib][MaxVolSpeed]")
+{
+    auto e_of_first_loop = [](double starting_flow) {
+        PrintConfig config;
+        config.use_relative_e_distances.value   = true;
+        config.spiral_mode_smooth.value         = false;
+        config.resolution.value                 = 0.001;
+        config.spiral_starting_flow_ratio.value = starting_flow;
+
+        SpiralVase vase(config);
+        vase.process_layer("G1 X0 Y0 Z0.2\n", false);
+        vase.enable(true);
+        const std::string gcode = vase.process_layer("G1 Z0.4\nG1 X10 Y0 E0.5 F3600\nG1 X10 Y10 E0.5\n", false);
+        std::vector<float> e;
+        GCodeReader reader;
+        reader.parse_buffer(gcode, [&e](GCodeReader &, const GCodeReader::GCodeLine &line) {
+            if (line.cmd_is("G1") && line.has_x() && line.has(E))
+                e.push_back(line.e());
+        });
+        return e;
+    };
+
+    const std::vector<float> ramped = e_of_first_loop(0.);
+    const std::vector<float> full   = e_of_first_loop(1.);
+    REQUIRE(ramped.size() == 2);
+    REQUIRE(full.size() == 2);
+    // Default 0: after the first of two equal segments the factor is 0.5, so E is halved.
+    CHECK_THAT(ramped.front(), WithinAbs(0.25f, 1e-4f));
+    CHECK_THAT(ramped.back(), WithinAbs(0.5f, 1e-4f));
+    // Ratio 1: both segments keep their extrusion.
+    CHECK_THAT(full.front(), WithinAbs(0.5f, 1e-4f));
+    CHECK_THAT(full.back(), WithinAbs(0.5f, 1e-4f));
+}
 
 TEST_CASE("A spiral vase's bottom is as thick as bottom_shell_thickness asks", "[SpiralVase]")
 {

@@ -1,4 +1,6 @@
 #include "PrivacyUpdateDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "GUI_App.hpp"
 #include "GUI.hpp"
 #include "BitmapCache.hpp"
@@ -19,7 +21,7 @@ static std::string url_encode(const std::string& value) {
 		std::string::value_type c = (*i);
 
 		// Keep alphanumeric and other accepted characters intact
-		if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+		if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
 			escaped << c;
 			continue;
 		}
@@ -149,7 +151,7 @@ void PrivacyUpdateDialog::OnNavigating(wxWebViewEvent& event)
     wxString jump_url = event.GetURL();
     if (jump_url != m_host_url) {
         event.Veto();
-        wxLaunchDefaultBrowser(jump_url);
+        Slic3r::GUI::launch_default_browser(jump_url);
     }
     else {
         event.Skip();

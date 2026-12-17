@@ -23,6 +23,7 @@
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Geometry.hpp"
+#include "libslic3r/IntersectionPoints.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/SVG.hpp"
@@ -35,15 +36,6 @@
 using namespace Slic3r;
 
 bool test_if_solid_surface_filled(const ExPolygon& expolygon, double flow_spacing, double angle = 0, double density = 1.0);
-
-#if 0
-TEST_CASE("Fill: adjusted solid distance") {
-    int surface_width = 250;
-    int distance = Slic3r::Flow::solid_spacing(surface_width, 47);
-    REQUIRE(distance == Approx(50));
-    REQUIRE(surface_width % distance == 0);
-}
-#endif
 
 TEST_CASE("Fill: Pattern Path Length", "[Fill]") {
     std::unique_ptr<Slic3r::Fill> filler(Slic3r::Fill::new_from_type("rectilinear"));
@@ -158,25 +150,6 @@ TEST_CASE("Fill: Pattern Path Length", "[Fill]") {
         }
     }
 
-    #if 0   // Disabled temporarily due to precission issues on the Mac VM
-    SECTION("Solid surface fill") {
-        Slic3r::Points points {
-            Point::new_scale(6883102, 9598327.01296997),
-            Point::new_scale(6883102, 20327272.01297),
-            Point::new_scale(3116896, 20327272.01297),
-            Point::new_scale(3116896, 9598327.01296997) 
-        };
-        Slic3r::ExPolygon expolygon(points);
-         
-        REQUIRE(test_if_solid_surface_filled(expolygon, 0.55) == true);
-        for (size_t i = 0; i <= 20; ++i)
-        {
-            expolygon.scale(1.05);
-            REQUIRE(test_if_solid_surface_filled(expolygon, 0.55) == true);
-        }
-    }
-    #endif
-
     SECTION("Solid surface fill") {
         Slic3r::Points points {
                 Slic3r::Point(59515297,5422499),Slic3r::Point(59531249,5578697),Slic3r::Point(59695801,6123186),
@@ -208,245 +181,6 @@ TEST_CASE("Fill: Pattern Path Length", "[Fill]") {
         REQUIRE(test_if_solid_surface_filled(expolygon, 0.5, 45.0, 0.99) == true);
     }
 }
-
-/*
-{
-    my $collection = Slic3r::Polyline::Collection->new(
-            Slic3r::Polyline->new([0,15], [0,18], [0,20]),
-            Slic3r::Polyline->new([0,10], [0,8], [0,5]),
-            );
-    is_deeply
-        [ map $_->[Y], map @$_, @{$collection->chained_path_from(Slic3r::Point->new(0,30), 0)} ],
-        [20, 18, 15, 10, 8, 5],
-        'chained path';
-}
-
-{
-    my $collection = Slic3r::Polyline::Collection->new(
-            Slic3r::Polyline->new([4,0], [10,0], [15,0]),
-            Slic3r::Polyline->new([10,5], [15,5], [20,5]),
-            );
-    is_deeply
-        [ map $_->[X], map @$_, @{$collection->chained_path_from(Slic3r::Point->new(30,0), 0)} ],
-        [reverse 4, 10, 15, 10, 15, 20],
-        'chained path';
-}
-
-{
-    my $collection = Slic3r::ExtrusionPath::Collection->new(
-            map Slic3r::ExtrusionPath->new(polyline => $_, role => 0, mm3_per_mm => 1),
-            Slic3r::Polyline->new([0,15], [0,18], [0,20]),
-            Slic3r::Polyline->new([0,10], [0,8], [0,5]),
-            );
-    is_deeply
-        [ map $_->[Y], map @{$_->polyline}, @{$collection->chained_path_from(Slic3r::Point->new(0,30), 0)} ],
-        [20, 18, 15, 10, 8, 5],
-        'chained path';
-}
-
-{
-    my $collection = Slic3r::ExtrusionPath::Collection->new(
-            map Slic3r::ExtrusionPath->new(polyline => $_, role => 0, mm3_per_mm => 1),
-            Slic3r::Polyline->new([15,0], [10,0], [4,0]),
-            Slic3r::Polyline->new([10,5], [15,5], [20,5]),
-            );
-    is_deeply
-        [ map $_->[X], map @{$_->polyline}, @{$collection->chained_path_from(Slic3r::Point->new(30,0), 0)} ],
-        [reverse 4, 10, 15, 10, 15, 20],
-        'chained path';
-}
-
-for my $pattern (qw(rectilinear honeycomb hilbertcurve concentric)) {
-    my $config = Slic3r::Config->new_from_defaults;
-    $config->set('fill_pattern', $pattern);
-    $config->set('external_fill_pattern', $pattern);
-    $config->set('perimeters', 1);
-    $config->set('skirts', 0);
-    $config->set('fill_density', 20);
-    $config->set('layer_height', 0.05);
-    $config->set('perimeter_extruder', 1);
-    $config->set('infill_extruder', 2);
-    my $print = Slic3r::Test::init_print('20mm_cube', config => $config, scale => 2);
-    ok my $gcode = Slic3r::Test::gcode($print), "successful $pattern infill generation";
-    my $tool = undef;
-    my @perimeter_points = my @infill_points = ();
-    Slic3r::GCode::Reader->new->parse($gcode, sub {
-            my ($self, $cmd, $args, $info) = @_;
-
-            if ($cmd =~ /^T(\d+)/) {
-            $tool = $1;
-            } elsif ($cmd eq 'G1' && $info->{extruding} && $info->{dist_XY} > 0) {
-            if ($tool == $config->perimeter_extruder-1) {
-            push @perimeter_points, Slic3r::Point->new_scale($args->{X}, $args->{Y});
-            } elsif ($tool == $config->infill_extruder-1) {
-            push @infill_points, Slic3r::Point->new_scale($args->{X}, $args->{Y});
-            }
-            }
-            });
-    my $convex_hull = convex_hull(\@perimeter_points);
-    ok !(defined first { !$convex_hull->contains_point($_) } @infill_points), "infill does not exceed perimeters ($pattern)";
-}
-
-{
-    my $config = Slic3r::Config->new_from_defaults;
-    $config->set('infill_only_where_needed', 1);
-    $config->set('bottom_solid_layers', 0);
-    $config->set('infill_extruder', 2);
-    $config->set('infill_extrusion_width', 0.5);
-    $config->set('fill_density', 40);
-    $config->set('cooling', 0);                 # for preventing speeds from being altered
-        $config->set('first_layer_speed', '100%');  # for preventing speeds from being altered
-
-        my $test = sub {
-            my $print = Slic3r::Test::init_print('pyramid', config => $config);
-
-            my $tool = undef;
-            my @infill_extrusions = ();  # array of polylines
-                Slic3r::GCode::Reader->new->parse(Slic3r::Test::gcode($print), sub {
-                        my ($self, $cmd, $args, $info) = @_;
-
-                        if ($cmd =~ /^T(\d+)/) {
-                        $tool = $1;
-                        } elsif ($cmd eq 'G1' && $info->{extruding} && $info->{dist_XY} > 0) {
-                        if ($tool == $config->infill_extruder-1) {
-                        push @infill_extrusions, Slic3r::Line->new_scale(
-                                [ $self->X, $self->Y ],
-                                [ $info->{new_X}, $info->{new_Y} ],
-                                );
-                        }
-                        }
-                        });
-            return 0 if !@infill_extrusions;  # prevent calling convex_hull() with no points
-
-                my $convex_hull = convex_hull([ map $_->pp, map @$_, @infill_extrusions ]);
-            return unscale unscale sum(map $_->area, @{offset([$convex_hull], scale(+$config->infill_extrusion_width/2))});
-        };
-
-    my $tolerance = 5;  # mm^2
-
-        $config->set('solid_infill_below_area', 0);
-    ok $test->() < $tolerance,
-       'no infill is generated when using infill_only_where_needed on a pyramid';
-
-    $config->set('solid_infill_below_area', 70);
-    ok abs($test->() - $config->solid_infill_below_area) < $tolerance,
-       'infill is only generated under the forced solid shells';
-}
-
-{
-    my $config = Slic3r::Config->new_from_defaults;
-    $config->set('skirts', 0);
-    $config->set('perimeters', 1);
-    $config->set('fill_density', 0);
-    $config->set('top_solid_layers', 0);
-    $config->set('bottom_solid_layers', 0);
-    $config->set('solid_infill_below_area', 20000000);
-    $config->set('solid_infill_every_layers', 2);
-    $config->set('perimeter_speed', 99);
-    $config->set('external_perimeter_speed', 99);
-    $config->set('cooling', 0);
-    $config->set('first_layer_speed', '100%');
-
-    my $print = Slic3r::Test::init_print('20mm_cube', config => $config);
-    my %layers_with_extrusion = ();
-    Slic3r::GCode::Reader->new->parse(Slic3r::Test::gcode($print), sub {
-            my ($self, $cmd, $args, $info) = @_;
-
-            if ($cmd eq 'G1' && $info->{dist_XY} > 0 && $info->{extruding}) {
-            if (($args->{F} // $self->F) != $config->perimeter_speed*60) {
-            $layers_with_extrusion{$self->Z} = ($args->{F} // $self->F);
-            }
-            }
-            });
-
-    ok !%layers_with_extrusion,
-       "solid_infill_below_area and solid_infill_every_layers are ignored when fill_density is 0";
-}
-
-{
-    my $config = Slic3r::Config->new_from_defaults;
-    $config->set('skirts', 0);
-    $config->set('perimeters', 3);
-    $config->set('fill_density', 0);
-    $config->set('layer_height', 0.2);
-    $config->set('first_layer_height', 0.2);
-    $config->set('nozzle_diameter', [0.35]);
-    $config->set('infill_extruder', 2);
-    $config->set('solid_infill_extruder', 2);
-    $config->set('infill_extrusion_width', 0.52);
-    $config->set('solid_infill_extrusion_width', 0.52);
-    $config->set('first_layer_extrusion_width', 0);
-
-    my $print = Slic3r::Test::init_print('A', config => $config);
-    my %infill = ();  # Z => [ Line, Line ... ]
-        my $tool = undef;
-    Slic3r::GCode::Reader->new->parse(Slic3r::Test::gcode($print), sub {
-            my ($self, $cmd, $args, $info) = @_;
-
-            if ($cmd =~ /^T(\d+)/) {
-            $tool = $1;
-            } elsif ($cmd eq 'G1' && $info->{extruding} && $info->{dist_XY} > 0) {
-            if ($tool == $config->infill_extruder-1) {
-            my $z = 1 * $self->Z;
-            $infill{$z} ||= [];
-            push @{$infill{$z}}, Slic3r::Line->new_scale(
-                    [ $self->X, $self->Y ],
-                    [ $info->{new_X}, $info->{new_Y} ],
-                    );
-            }
-            }
-            });
-    my $grow_d = scale($config->infill_extrusion_width)/2;
-    my $layer0_infill = union([ map @{$_->grow($grow_d)}, @{ $infill{0.2} } ]);
-    my $layer1_infill = union([ map @{$_->grow($grow_d)}, @{ $infill{0.4} } ]);
-    my $diff = diff($layer0_infill, $layer1_infill);
-    $diff = offset2_ex($diff, -$grow_d, +$grow_d);
-    $diff = [ grep { $_->area > 2*(($grow_d*2)**2) } @$diff ];
-    is scalar(@$diff), 0, 'no missing parts in solid shell when fill_density is 0';
-}
-
-{
-    # GH: #2697
-    my $config = Slic3r::Config->new_from_defaults;
-    $config->set('perimeter_extrusion_width', 0.72);
-    $config->set('top_infill_extrusion_width', 0.1);
-    $config->set('infill_extruder', 2);         # in order to distinguish infill
-        $config->set('solid_infill_extruder', 2);   # in order to distinguish infill
-
-        my $print = Slic3r::Test::init_print('20mm_cube', config => $config);
-    my %infill = ();  # Z => [ Line, Line ... ]
-        my %other  = ();  # Z => [ Line, Line ... ]
-        my $tool = undef;
-    Slic3r::GCode::Reader->new->parse(Slic3r::Test::gcode($print), sub {
-            my ($self, $cmd, $args, $info) = @_;
-
-            if ($cmd =~ /^T(\d+)/) {
-            $tool = $1;
-            } elsif ($cmd eq 'G1' && $info->{extruding} && $info->{dist_XY} > 0) {
-            my $z = 1 * $self->Z;
-            my $line = Slic3r::Line->new_scale(
-                    [ $self->X, $self->Y ],
-                    [ $info->{new_X}, $info->{new_Y} ],
-                    );
-            if ($tool == $config->infill_extruder-1) {
-            $infill{$z} //= [];
-            push @{$infill{$z}}, $line;
-            } else {
-            $other{$z} //= [];
-            push @{$other{$z}}, $line;
-            }
-            }
-            });
-    my $top_z = max(keys %infill);
-    my $top_infill_grow_d = scale($config->top_infill_extrusion_width)/2;
-    my $top_infill = union([ map @{$_->grow($top_infill_grow_d)}, @{ $infill{$top_z} } ]);
-    my $perimeters_grow_d = scale($config->perimeter_extrusion_width)/2;
-    my $perimeters = union([ map @{$_->grow($perimeters_grow_d)}, @{ $other{$top_z} } ]);
-    my $covered = union_ex([ @$top_infill, @$perimeters ]);
-    my @holes = map @{$_->holes}, @$covered;
-    ok sum(map unscale unscale $_->area*-1, @holes) < 1, 'no gaps between top solid infill and perimeters';
-}
-*/
 
 bool test_if_solid_surface_filled(const ExPolygon& expolygon, double flow_spacing, double angle, double density)
 {
@@ -1918,6 +1652,9 @@ struct SparseInfillShape {
     size_t reversals { 0 };
     size_t path_count { 0 };
     double length { 0. };
+    // Orca #17645: digest of every point in the order it is printed. The counts above all survive the same
+    // extrusions being joined into different polylines, so only this tells two such fills apart.
+    uint64_t sequence { 14695981039346656037ull };
 };
 
 static SparseInfillShape sparse_infill_shape(const Print &print)
@@ -1930,6 +1667,9 @@ static SparseInfillShape sparse_infill_shape(const Print &print)
         const Points &pts = path.polyline.points;
         ++shape.path_count;
         shape.point_count += pts.size();
+        for (const Point &pt : pts)
+            for (const coord_t coordinate : { pt.x(), pt.y() })
+                shape.sequence = (shape.sequence ^ uint64_t(coordinate)) * 1099511628211ull;
         for (size_t i = 1; i < pts.size(); ++i)
             shape.length += (pts[i] - pts[i - 1]).cast<double>().norm();
         for (size_t i = 1; i + 1 < pts.size(); ++i) {
@@ -2027,31 +1767,171 @@ TEST_CASE("Cross hatch infill rounds its transition layers with the smooth facto
 
 // EdgeSlicer: upstream's "Trapezoidal grid infill rounds its corners only with more than one line"
 // needs the trapezoidal multiline form from #11435 (Clipper2 multiline infill), which we do not carry.
-// Here Grid is not smoothable at any line count, and the option must not change it.
-TEST_CASE("Grid infill is not smoothed without the trapezoidal multiline form", "[Fill][Smoothing]")
+// EdgeSlicer: the Default strategy keeps the crossing lines at every line count, so only Non-crossing rounds them.
+TEST_CASE("Trapezoidal infill rounds its corners only with the non-crossing strategy", "[Fill][Smoothing][InfillStrategy]")
 {
     CHECK_FALSE(is_smoothable_infill_pattern(ipGrid, 1));
     CHECK_FALSE(is_smoothable_infill_pattern(ipGrid, 2));
-    CHECK_FALSE(is_smoothable_infill_pattern(ipTriangles, 2));
-    CHECK_FALSE(is_smoothable_infill_pattern(ipStars, 2));
-    auto shape_for = [](int multiline, const std::string &smooth_factor) {
+    CHECK_FALSE(is_smoothable_infill_pattern(ipTriangles, 2, InfillStrategy::Crossing));
+    CHECK(is_smoothable_infill_pattern(ipStars, 1, InfillStrategy::NonCrossing));
+    CHECK(is_smoothable_infill_pattern(ipCubic, 2, InfillStrategy::NonCrossing));
+    CHECK_FALSE(is_smoothable_infill_pattern(ipAdaptiveCubic, 2, InfillStrategy::NonCrossing));
+
+    const std::string pattern = GENERATE("grid", "quartercubic");
+    const auto [multiline, strategy, non_crossing] = GENERATE(table<int, std::string, bool>({ { 2, "default", false },
+                                                                                              { 1, "default", false },
+                                                                                              { 1, "non_crossing", true },
+                                                                                              { 2, "non_crossing", true },
+                                                                                              { 2, "crossing", false } }));
+    CAPTURE(pattern, multiline, strategy);
+    auto shape_for = [&pattern, multiline = multiline, strategy = strategy](const std::string &smooth_factor) {
         Print print;
         Slic3r::Test::init_and_process_print({Slic3r::make_cube(20, 20, 20)}, print,
-                                            {{"sparse_infill_pattern", "grid"},
+                                            {{"sparse_infill_pattern", pattern},
                                              {"sparse_infill_density", "20%"},
                                              {"fill_multiline", multiline},
+                                             {"sparse_infill_strategy", strategy},
                                              {"sparse_infill_smooth_factor", smooth_factor},
                                              {"layer_height", 0.2}});
         return sparse_infill_shape(print);
     };
-    for (const int multiline : {1, 2}) {
-        CAPTURE(multiline);
-        const SparseInfillShape sharp  = shape_for(multiline, "0%");
-        const SparseInfillShape smooth = shape_for(multiline, "100%");
-        REQUIRE(sharp.point_count > 0);
-        CHECK(smooth.point_count == sharp.point_count);
-        CHECK(smooth.length == sharp.length);
+
+    const SparseInfillShape sharp  = shape_for("0%");
+    const SparseInfillShape smooth = shape_for("100%");
+    REQUIRE(sharp.point_count > 0);
+    if (non_crossing) {
+        CHECK(smooth.point_count > sharp.point_count);
+        CHECK(smooth.sharp_turns < sharp.sharp_turns);
+        CHECK(smooth.length < sharp.length);
+    } else {
+        // Crossing lines are straight, with no corner of their own.
+        CHECK(smooth.sequence == sharp.sequence);
     }
+}
+
+// Orca #17645. EdgeSlicer: Default crosses at every line count; only Non-crossing turns back.
+TEST_CASE("Sparse infill strategy makes the lines cross or turn back where they meet", "[Fill][InfillStrategy][slow]")
+{
+    const std::string pattern   = GENERATE("grid", "triangles", "tri-hexagon", "cubic", "quartercubic", "adaptivecubic", "supportcubic");
+    const int         multiline = GENERATE(1, 2);
+    const std::string strategy  = GENERATE("default", "crossing", "non_crossing");
+    CAPTURE(pattern, multiline, strategy);
+
+    Print print;
+    Slic3r::Test::init_and_process_print({Slic3r::make_cube(20, 20, 20)}, print,
+                                        {{"sparse_infill_pattern", pattern},
+                                         {"sparse_infill_density", "20%"},
+                                         {"fill_multiline", multiline},
+                                         {"sparse_infill_strategy", strategy},
+                                         // The bare pattern, without connections along the boundary.
+                                         {"infill_anchor", 0},
+                                         {"infill_anchor_max", 0},
+                                         {"layer_height", 0.3}});
+
+    size_t layers = 0, crossing_layers = 0;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        Polylines printed;
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+                if (entity->role() == erInternalInfill)
+                    entity->collect_polylines(printed);
+        if (printed.empty())
+            continue;
+        ++layers;
+        if (!get_intersections(to_lines(printed)).empty())
+            ++crossing_layers;
+    }
+    REQUIRE(layers > 0);
+    if (strategy == "non_crossing")
+        CHECK(crossing_layers == 0);
+    else
+        CHECK(crossing_layers > 0);
+}
+
+TEST_CASE("Sparse infill strategy leaves the patterns without one unchanged", "[Fill][InfillStrategy]")
+{
+    const std::string pattern   = GENERATE("gyroid", "honeycomb");
+    const int         multiline = GENERATE(1, 2);
+    CAPTURE(pattern, multiline);
+    auto shape_for = [&pattern, multiline](const std::string &strategy) {
+        Print print;
+        Slic3r::Test::init_and_process_print({Slic3r::make_cube(20, 20, 20)}, print,
+                                            {{"sparse_infill_pattern", pattern},
+                                             {"sparse_infill_density", "20%"},
+                                             {"fill_multiline", multiline},
+                                             {"sparse_infill_strategy", strategy},
+                                             {"layer_height", 0.3}});
+        return sparse_infill_shape(print);
+    };
+
+    const SparseInfillShape reference = shape_for("default");
+    REQUIRE(reference.point_count > 0);
+    CHECK(shape_for("crossing").sequence == reference.sequence);
+    CHECK(shape_for("non_crossing").sequence == reference.sequence);
+}
+
+// EdgeSlicer: the Default strategy is EdgeSlicer's infill from before the setting existed, so a project without the
+// key and one with it on Default print the same G-code. Crossing prints the same as Default except on the octree
+// patterns with more than one line, where it takes upstream's parallel copies instead of our multiline walls.
+static std::string infill_strategy_gcode(const std::string &pattern, int multiline, const char *strategy)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"sparse_infill_pattern", pattern},
+                                   {"sparse_infill_density", "20%"},
+                                   {"fill_multiline", multiline},
+                                   {"layer_height", 0.3}});
+    if (strategy)
+        config.set_deserialize_strict({{"sparse_infill_strategy", strategy}});
+    else
+        config.erase("sparse_infill_strategy");
+    const std::string gcode = Slic3r::Test::slice({Slic3r::make_cube(20, 20, 20)}, config);
+    // Without the comments, which list the settings.
+    std::istringstream in(gcode);
+    std::string        out, line;
+    while (std::getline(in, line))
+        if (const std::string moves = line.substr(0, line.find(';')); !moves.empty())
+            out += moves + '\n';
+    return out;
+}
+
+// Identity of Default with the G-code of before the setting is checked by the G-code gate, not here:
+// init_print starts from the full default config, so a missing key is the same as "default".
+TEST_CASE("Sparse infill strategy Crossing differs from Default only for the octree patterns with multiline", "[Fill][InfillStrategy][EdgeInfillStrategy][slow]")
+{
+    const std::string pattern   = GENERATE("grid", "triangles", "tri-hexagon", "cubic", "quartercubic", "adaptivecubic", "supportcubic");
+    const int         multiline = GENERATE(1, 2, 3);
+    CAPTURE(pattern, multiline);
+
+    const std::string by_default  = infill_strategy_gcode(pattern, multiline, "default");
+    REQUIRE(!by_default.empty());
+    const std::string crossing = infill_strategy_gcode(pattern, multiline, "crossing");
+    if ((pattern == "adaptivecubic" || pattern == "supportcubic") && multiline > 1)
+        CHECK(crossing != by_default);
+    else
+        CHECK(crossing == by_default);
+    CHECK(infill_strategy_gcode(pattern, multiline, "non_crossing") != by_default);
+}
+
+TEST_CASE("Sparse infill strategy Default is crossing and not smoothable", "[Fill][InfillStrategy][EdgeInfillStrategy]")
+{
+    for (const InfillPattern pattern : { ipGrid, ipTriangles, ipStars, ipCubic, ipQuarterCubic, ipAdaptiveCubic, ipSupportCubic }) {
+        CAPTURE(int(pattern));
+        CHECK(has_infill_strategy(pattern));
+        for (const int multiline : { 1, 2, 3, 5 }) {
+            CAPTURE(multiline);
+            CHECK_FALSE(is_non_crossing_strategy(InfillStrategy::Default, multiline));
+            CHECK_FALSE(is_non_crossing_strategy(InfillStrategy::Crossing, multiline));
+            CHECK(is_non_crossing_strategy(InfillStrategy::NonCrossing, multiline));
+            CHECK_FALSE(is_smoothable_infill_pattern(pattern, multiline, InfillStrategy::Default));
+            CHECK_FALSE(is_smoothable_infill_pattern(pattern, multiline, InfillStrategy::Crossing));
+        }
+    }
+    CHECK_FALSE(has_infill_strategy(ipGyroid));
+    CHECK_FALSE(has_infill_strategy(ipHoneycomb));
+    CHECK_FALSE(has_infill_strategy(ipRectilinear));
+    // The setting defaults to Default.
+    const DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    CHECK(config.opt_enum<InfillStrategy>("sparse_infill_strategy") == InfillStrategy::Default);
 }
 
 TEST_CASE("3D honeycomb infill rounds its octahedral waves with the smooth factor", "[Fill][Smoothing]")
@@ -3243,4 +3123,56 @@ TEST_CASE("Solid fill is not linked along the side of a hole beyond the link lim
     REQUIRE(solid_length > 1000.);
     // The link limit is three line spacings, 1.2 mm here.
     CHECK(longest_along_hole < 1.5);
+}
+
+// Ported from OrcaSlicer #18228 (Bambu b049b1e82b).
+TEST_CASE("Infill lines ending on the same boundary point are joined without a loop around the boundary", "[Fill][Regression]")
+{
+    // Two lines meet the boundary of a 20 mm square at one point, like a gyroid crest touching the wall.
+    const ExPolygon square(Polygon({Point::new_scale(0, 0), Point::new_scale(20, 0), Point::new_scale(20, 20), Point::new_scale(0, 20)}));
+    Polylines infill{Polyline(Point::new_scale(0, 5), Point::new_scale(10, 0)), Polyline(Point::new_scale(10, 0), Point::new_scale(20, 5))};
+    const double lines_length = unscale<double>(infill[0].length() + infill[1].length());
+
+    FillParams params;
+    params.density           = 0.2f;
+    params.anchor_length     = 1.f;
+    params.anchor_length_max = 2.f;
+    Polylines out;
+    Fill::connect_infill(std::move(infill), square, out, 0.4, params);
+
+    double length = 0.;
+    for (const Polyline &polyline : out)
+        length += unscale<double>(polyline.length());
+    // The lines and at most one anchor at each far end, not the 80 mm boundary.
+    CHECK(length < lines_length + 2. * params.anchor_length + 0.1);
+}
+
+// Ported from OrcaSlicer #17388.
+TEST_CASE("Random infill rotation joints give the same angles on every slice", "[Fill]")
+{
+    // Every 10 layers "+90~10" turns the infill to random angles within the next 90 degrees, and "+90^10" scatters
+    // them around a steady turn by 90 degrees.
+    const std::string template_string = GENERATE(std::string("+90~10"), std::string("+90^10"));
+    CAPTURE(template_string);
+
+    auto slice_angles = [&template_string]() {
+        Print print;
+        // No shells, so every layer is sparse infill rather than solid.
+        Slic3r::Test::init_and_process_print({Slic3r::make_cube(10, 10, 10)}, print,
+                                            {{"sparse_infill_rotate_template", template_string},
+                                             {"sparse_infill_density", "40%"},
+                                             {"sparse_infill_pattern", "rectilinear"},
+                                             {"top_shell_layers", 0},
+                                             {"bottom_shell_layers", 0},
+                                             {"layer_height", 0.2}});
+        return angles_per_layer(print, sparse_role);
+    };
+
+    const std::vector<int> angles = slice_angles();
+    // A 10mm cube at 0.2mm layers.
+    REQUIRE(angles.size() == 50);
+    REQUIRE(std::count(angles.begin(), angles.end(), -1) == 0);
+    // Still random rather than one angle for all layers.
+    CHECK(size_t(std::count(angles.begin(), angles.end(), angles.front())) < angles.size());
+    CHECK(slice_angles() == angles);
 }

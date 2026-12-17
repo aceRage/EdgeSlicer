@@ -36,6 +36,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/algorithm/clamp.hpp>
 #include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/join.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/range/adaptor/transformed.hpp>
@@ -237,6 +238,9 @@ static std::vector<std::string> s_project_options {
     "wipe_tower_x",
     "wipe_tower_y",
     "curr_bed_type",
+    // EdgeSlicer print modes (print_mode_support printers): how this project prints, never part of the process preset.
+    "print_mode",
+    "print_mode_tool",
     // Bambu two-extruder printers: the printer state synced before slicing (BambuStudio keeps it
     // outside the presets too, PresetBundle::extruder_ams_counts / extruder_nozzle_stat).
     "extruder_ams_count",
@@ -265,7 +269,9 @@ static std::vector<std::string> s_project_options {
     "extruder_rack_nozzle_override",
     // Ultra (dual-nozzle): plate-level filament grouping state.
     "filament_map", "filament_map_2", "filament_volume_map", "filament_nozzle_map", "filament_map_mode",
-    "enable_filament_dynamic_map", "has_filament_switcher", "prime_volume_mode",
+    "enable_filament_dynamic_map", "has_filament_switcher",
+    // prime_volume_mode (purge mode) is a process setting in Edge (Preset.cpp); a project's value is read into the
+    // process on open (load_config_file_config).
     // Mixed filament / local-Z settings
     "mixed_filament_gradient_mode",
     "mixed_filament_height_lower_bound",
@@ -585,6 +591,11 @@ PresetsConfigSubstitutions PresetBundle::load_presets(AppConfig &config, Forward
                             " total_ms=" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now - total_start).count()));
         phase_start = now;
     }
+
+    gcode_sync_auto_apply_clean = config.get_bool("gcode_sync_auto_apply");
+    gcode_sync_marks.clear();
+    if (config.has_section("gcode_sync"))
+        gcode_sync_marks = config.get_section("gcode_sync");
 
     // BBS load preset from user's folder, load system default if
     // BBS: change directories by design
@@ -1116,6 +1127,15 @@ PresetsConfigSubstitutions PresetBundle::load_user_presets(std::string user, For
         std::string filament_selected_preset_name = filaments.get_selected_preset().name;
         this->filaments.load_presets(dir_user_presets, PRESET_FILAMENT_NAME, substitutions, substitution_rule);
         profile.mark("filament load_presets");
+        // Printer G-code sync PR 3: the same for a copied filament's filament G-code. In memory only.
+        this->filaments.gcode_history = gcode_history;
+        filament_gcode_sync_events = GcodeSync::apply_on_load(
+            this->filaments, gcode_history ? *gcode_history : GcodeSync::History::app(), gcode_sync_auto_apply_clean,
+            [this](const std::string &filament, const std::string &key, const std::string &parent_text) {
+                auto it = gcode_sync_marks.find(filament + "|" + key);
+                return it != gcode_sync_marks.end() && it->second == "keep:" + GcodeSync::text_hash(parent_text);
+            });
+        profile.mark("filament gcode sync");
         filaments.select_preset_by_name(filament_selected_preset_name, false);
         profile.mark("filament select_preset_by_name");
     } catch (const std::runtime_error &err) {
@@ -1125,6 +1145,18 @@ PresetsConfigSubstitutions PresetBundle::load_user_presets(std::string user, For
         std::string printer_selected_preset_name = printers.get_selected_preset().name;
         this->printers.load_presets(dir_user_presets, PRESET_PRINTER_NAME, substitutions, substitution_rule);
         profile.mark("machine load_presets");
+        // A copied printer's stored G-code that is an earlier system text follows its parent
+        // (tests/design_printer_gcode_sync.md). In memory only.
+        this->printers.gcode_history = gcode_history; // the same history when a printer is saved
+        gcode_sync_events = filament_gcode_sync_events;
+        std::vector<GcodeSync::LoadEvent> printer_events = GcodeSync::apply_on_load(
+            this->printers, gcode_history ? *gcode_history : GcodeSync::History::app(), gcode_sync_auto_apply_clean,
+            [this](const std::string &printer, const std::string &key, const std::string &parent_text) {
+                auto it = gcode_sync_marks.find(printer + "|" + key);
+                return it != gcode_sync_marks.end() && it->second == "keep:" + GcodeSync::text_hash(parent_text);
+            });
+        gcode_sync_events.insert(gcode_sync_events.end(), printer_events.begin(), printer_events.end());
+        profile.mark("machine gcode sync");
         printers.select_preset_by_name(printer_selected_preset_name, false);
         profile.mark("machine select_preset_by_name");
     } catch (const std::runtime_error &err) {
@@ -2178,13 +2210,133 @@ void PresetBundle::load_installed_printers(AppConfig &config)
         preset.set_visible_from_appconfig(config);
 }
 
-std::string PresetBundle::get_filament_name_by_alias_for_slot(const std::string &alias, size_t filament_slot) const
+std::string PresetBundle::get_filament_name_by_alias_for_slot(const std::string &alias, size_t filament_slot,
+                                                              bool prefer_printer_specific) const
 {
     // filament_preset_fits_slot narrows nothing unless the machine really carries different nozzle sizes,
     // so on every other machine this is the plain alias lookup.
-    return filaments.get_preset_name_by_alias(alias, [this, filament_slot](const Preset &preset) {
+    auto fits = [this, filament_slot](const Preset &preset) {
         return filament_preset_fits_slot(preset, printers, unsigned(filament_slot + 1));
-    });
+    };
+    if (prefer_printer_specific) {
+        // The sidebar shows system filaments by alias, so "Panchroma CoPE @System" and "Panchroma CoPE @U1"
+        // share one row. On a system printer Orca's excluded_from already makes the generic one incompatible,
+        // but a user copy of the printer ("Snapmaker U1 (0.4 nozzle) - Copy") is compatible with both, and the
+        // generic one sorts first. Take the printer's own when there is one.
+        const std::string name = filaments.get_preset_name_by_alias(alias, [&fits](const Preset &preset) {
+            return fits(preset) && !is_generic_library_filament(preset);
+        });
+        if (const Preset *preset = filaments.find_preset(name, false); preset != nullptr && preset->alias == alias &&
+                                                                       !is_generic_library_filament(*preset) && fits(*preset))
+            return name;
+    }
+    return filaments.get_preset_name_by_alias(alias, fits);
+}
+
+bool PresetBundle::is_generic_library_filament(const Preset &preset)
+{
+    if (preset.type != Preset::TYPE_FILAMENT || !preset.is_system || preset.vendor == nullptr ||
+        preset.vendor->name != ORCA_FILAMENT_LIBRARY)
+        return false;
+    const auto *compatible_printers = preset.config.option<ConfigOptionStrings>("compatible_printers");
+    return compatible_printers == nullptr || compatible_printers->values.empty();
+}
+
+static std::string first_string_value(const Preset &preset, const char *key)
+{
+    if (const auto *opt = preset.config.option<ConfigOptionStrings>(key); opt != nullptr && !opt->values.empty())
+        return opt->values.front();
+    return {};
+}
+
+bool PresetBundle::generic_filament_matches(const Preset &generic, const Preset &specific)
+{
+    if (generic.alias.empty() || specific.alias.empty())
+        return false;
+    if (generic.alias == specific.alias)
+        return true;
+    // Polymaker renamed its Fiberon line with the fibre percentage ("Fiberon PA6-CF" -> "Fiberon PA6-CF20");
+    // the Orca library keeps the old name, the printer vendors ship the new one. A digits-only suffix plus
+    // the same vendor and type keeps "PolyLite PLA" apart from "PolyLite PLA Pro".
+    if (specific.alias.size() <= generic.alias.size() || !boost::starts_with(specific.alias, generic.alias))
+        return false;
+    for (size_t i = generic.alias.size(); i < specific.alias.size(); ++i)
+        if (!std::isdigit(static_cast<unsigned char>(specific.alias[i])))
+            return false;
+    const std::string vendor = first_string_value(generic, "filament_vendor");
+    const std::string type   = first_string_value(generic, "filament_type");
+    return !vendor.empty() && !type.empty() && vendor == first_string_value(specific, "filament_vendor") &&
+           type == first_string_value(specific, "filament_type");
+}
+
+PresetBundle::FilamentAliasRank PresetBundle::filament_alias_rank(const PresetCollection &filaments, const Preset &candidate,
+                                                                 const std::string &alias)
+{
+    if (alias.empty() || candidate.is_default || candidate.is_external)
+        return FilamentAliasRank::None;
+    if (candidate.alias == alias) {
+        if (is_generic_library_filament(candidate))
+            return FilamentAliasRank::Generic;
+        return candidate.is_system ? FilamentAliasRank::PrinterSpecific : FilamentAliasRank::UserDerived;
+    }
+    // User presets carry no alias of their own ("Just system presets have aliases"): take their parent's.
+    if (candidate.alias.empty() && !candidate.is_system) {
+        const auto *inherits = dynamic_cast<const ConfigOptionString *>(candidate.config.option("inherits"));
+        if (inherits != nullptr && !inherits->value.empty()) {
+            const Preset *parent = const_cast<PresetCollection &>(filaments).find_preset(inherits->value, false, true);
+            if (parent != nullptr && parent->alias == alias)
+                return FilamentAliasRank::UserDerived;
+        }
+    }
+    return FilamentAliasRank::None;
+}
+
+std::vector<PresetBundle::FilamentGenericFallback> PresetBundle::filament_generic_fallbacks(const std::vector<std::string> &before) const
+{
+    std::vector<FilamentGenericFallback> out;
+    auto &collection = const_cast<PresetCollection &>(filaments);
+    for (size_t i = 0; i < std::min(before.size(), filament_presets.size()); ++i) {
+        if (before[i] == filament_presets[i])
+            continue;
+        const Preset *from = collection.find_preset(before[i], false, true);
+        const Preset *to   = collection.find_preset(filament_presets[i], false, true);
+        if (from != nullptr && to != nullptr && !is_generic_library_filament(*from) && is_generic_library_filament(*to))
+            out.push_back({ i, before[i], filament_presets[i] });
+    }
+    return out;
+}
+
+std::set<std::string> PresetBundle::shadowed_generic_filaments(const std::vector<unsigned int> &filament_ids) const
+{
+    std::set<std::string> out;
+    // The printer's own system presets that are listed today (installed and compatible).
+    std::vector<const Preset *> specific;
+    for (const Preset &preset : filaments)
+        if (preset.is_system && preset.is_visible && preset.is_compatible && !is_generic_library_filament(preset))
+            specific.push_back(&preset);
+    if (specific.empty())
+        return out;
+    for (const Preset &generic : filaments) {
+        if (!generic.is_visible || !generic.is_compatible || !is_generic_library_filament(generic))
+            continue;
+        std::vector<const Preset *> matches;
+        for (const Preset *s : specific)
+            if (generic_filament_matches(generic, *s))
+                matches.push_back(s);
+        if (matches.empty())
+            continue;
+        bool every_slot = true;
+        for (unsigned int id : filament_ids) {
+            if (std::none_of(matches.begin(), matches.end(),
+                             [this, id](const Preset *s) { return filament_preset_fits_slot(*s, printers, id); })) {
+                every_slot = false;
+                break;
+            }
+        }
+        if (every_slot)
+            out.insert(generic.name);
+    }
+    return out;
 }
 
 const std::string& PresetBundle::get_preset_name_by_alias( const Preset::Type& preset_type, const std::string& alias) const
@@ -2242,7 +2394,9 @@ void PresetBundle::save_changes_for_preset(const std::string& new_name, Preset::
     // Save the preset into Slic3r::data_dir / presets / section_name / preset_name.ini
     //BBS: add project embedded preset logic
     //presets.save_current_preset(new_name);
-    presets.save_current_preset(new_name, false, save_to_project, nullptr, nullptr, project_printers);
+    // Edge: "Use for every printer" unticked on a user preset binds it to the selected printer's system base.
+    const std::string bind_printer = project_printers == ProjectPresetPrinters::ThisPrinter ? printers.get_selected_preset_base().name : std::string();
+    presets.save_current_preset(new_name, false, save_to_project, nullptr, nullptr, project_printers, bind_printer);
     // Mark the print & filament enabled if they are compatible with the currently selected preset.
     // If saving the preset changes compatibility with other presets, keep the now incompatible dependent presets selected, however with a "red flag" icon showing that they are no more compatible.
     update_compatible(PresetSelectCompatibleType::Never);
@@ -2475,6 +2629,21 @@ bool PresetBundle::parse_flush_volume_list(const std::string &src, std::vector<d
     return !out.empty();
 }
 
+// H2C flush fix PR 2: a matrix the app config kept for the printer (written by export_selections()) may be a Bambu
+// per-nozzle list or a matrix an earlier version scrambled from one. A per-nozzle list becomes one matrix; a damaged
+// one is not applied (the project keeps the matrix it has, resized as before), so a new project never inherits it.
+bool PresetBundle::normalize_stored_flush_matrix(std::vector<double> &values) const
+{
+    const ConfigOptionFloats *nozzle_diameter = this->printers.get_selected_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    const size_t              nozzle_nums     = nozzle_diameter != nullptr ? nozzle_diameter->size() : 1;
+    if (normalize_loaded_flush_matrix(values, nozzle_nums, this->filament_presets.size()) == FlushMatrixLoad::Damaged) {
+        BOOST_LOG_TRIVIAL(warning) << "Stored flush_volumes_matrix of " << this->printers.get_selected_preset_name()
+                                   << " has a non-zero diagonal (scrambled); not applied";
+        return false;
+    }
+    return true;
+}
+
 void PresetBundle::update_selections(AppConfig &config)
 {
     std::string initial_printer_profile_name    = printers.get_selected_preset_name();
@@ -2505,18 +2674,16 @@ void PresetBundle::update_selections(AppConfig &config)
     EnsureFilamentVolumeTypesAligned(project_config, filament_presets.size());
     std::vector<double> flush_values;
     if (config.has_printer_setting(initial_printer_profile_name, "flush_volumes_matrix") &&
-        parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_matrix"), flush_values)) {
+        parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_matrix"), flush_values) &&
+        normalize_stored_flush_matrix(flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = flush_values;
     }
     if (config.has_printer_setting(initial_printer_profile_name, "flush_volumes_vector") &&
         parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_vector"), flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values = flush_values;
     }
-    if (config.has("app", "flush_multiplier")) {
-        std::string str_flush_multiplier = config.get("app", "flush_multiplier");
-        if (!str_flush_multiplier.empty())
-            project_config.option<ConfigOptionFloat>("flush_multiplier")->set(new ConfigOptionFloat(std::stof(str_flush_multiplier)));
-    }
+    // Edge: per printer now; the old app-wide value is ignored (see resolve_flush_multiplier).
+    apply_printer_flush_multiplier(config);
 
     // Update visibility of presets based on their compatibility with the active printer.
     // Always try to select a compatible print and filament preset to the current printer preset,
@@ -2547,6 +2714,47 @@ std::string PresetBundle::layer_height_key(double layer_height)
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%.2f", layer_height);
     return buf;
+}
+
+// Edge: per-printer flush multiplier (CC2 under-flush, 2026-12-03). The multiplier range of the Flushing volumes
+// dialog is [0, 3]; anything outside it, or unreadable, falls through to the next source.
+double PresetBundle::resolve_flush_multiplier(const std::string &saved_per_printer, const ConfigOption *printer_value)
+{
+    auto usable = [](double v) { return std::isfinite(v) && v >= 0. && v <= 3.; };
+    if (!saved_per_printer.empty()) {
+        size_t      pos   = 0;
+        const double saved = string_to_double_decimal_point(saved_per_printer, &pos);
+        if (pos > 0 && usable(saved))
+            return saved;
+    }
+    if (printer_value != nullptr) {
+        const double v = printer_value->getFloat();
+        if (usable(v))
+            return v;
+    }
+    return 1.;
+}
+
+double PresetBundle::printer_flush_multiplier(const AppConfig &config) const
+{
+    const Preset &printer = printers.get_selected_preset();
+    return resolve_flush_multiplier(config.get_printer_setting(printer.name, FLUSH_MULTIPLIER_PRINTER_SETTING),
+                                    printers.get_edited_preset().config.option("printer_flush_multiplier"));
+}
+
+void PresetBundle::apply_printer_flush_multiplier(const AppConfig &config)
+{
+    project_config.option<ConfigOptionFloat>("flush_multiplier", true)->value = printer_flush_multiplier(config);
+}
+
+void PresetBundle::store_printer_flush_multiplier(AppConfig &config, double multiplier) const
+{
+    const std::string   &name          = printers.get_selected_preset().name;
+    const double         printer_value = resolve_flush_multiplier(std::string(), printers.get_edited_preset().config.option("printer_flush_multiplier"));
+    if (std::abs(multiplier - printer_value) < 1e-6)
+        config.erase_printer_setting(name, FLUSH_MULTIPLIER_PRINTER_SETTING);
+    else
+        config.set_printer_setting(name, FLUSH_MULTIPLIER_PRINTER_SETTING, float_to_string_decimal_point(multiplier));
 }
 
 void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& preferred_selection/* = PresetPreferences()*/)
@@ -2666,18 +2874,16 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     EnsureFilamentVolumeTypesAligned(project_config, filament_presets.size());
     std::vector<double> flush_values;
     if (config.has_printer_setting(initial_printer_profile_name, "flush_volumes_matrix") &&
-        parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_matrix"), flush_values)) {
+        parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_matrix"), flush_values) &&
+        normalize_stored_flush_matrix(flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = flush_values;
     }
     if (config.has_printer_setting(initial_printer_profile_name, "flush_volumes_vector") &&
         parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_vector"), flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values = flush_values;
     }
-    if (config.has("app", "flush_multiplier")) {
-        std::string str_flush_multiplier = config.get("app", "flush_multiplier");
-        if (!str_flush_multiplier.empty())
-            project_config.option<ConfigOptionFloat>("flush_multiplier")->set(new ConfigOptionFloat(std::stof(str_flush_multiplier)));
-    }
+    // Edge: per printer now; the old app-wide value is ignored (see resolve_flush_multiplier).
+    apply_printer_flush_multiplier(config);
 
     // Update visibility of presets based on their compatibility with the active printer.
     // Always try to select a compatible print and filament preset to the current printer preset,
@@ -2820,8 +3026,8 @@ void PresetBundle::export_selections(AppConfig &config)
     config.set_printer_setting(printer_name, "flush_volumes_vector", flush_volumes_vector);
 
 
-    auto flush_multi_opt = project_config.option<ConfigOptionFloat>("flush_multiplier");
-    config.set("flush_multiplier", std::to_string(flush_multi_opt ? flush_multi_opt->getFloat() : 1.0f));
+    // Edge: the flush multiplier is no longer saved app-wide here. It is per printer: the Flushing volumes
+    // dialog stores a change with store_printer_flush_multiplier, and a project file carries its own.
     // BBS
     //config.set("presets", "sla_print",    sla_prints.get_selected_preset_name());
     //config.set("presets", "sla_material", sla_materials.get_selected_preset_name());
@@ -3221,6 +3427,67 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
     return printer_presets.begin()->second;
 }
 
+// OrcaSlicer #17659: the variant a printer preset stands for where a nozzle is picked. A user preset that changed its nozzle
+// diameter keeps the printer_variant of the preset it is based on ("0.4" on a 0.8 copy of the 0.4 preset): it stands
+// for its nozzle. A system preset, a variant naming no diameter and nozzles of several diameters stay as they are.
+std::string PresetBundle::printer_preset_variant(const Preset &preset)
+{
+    const auto *variant_opt = preset.config.option<ConfigOptionString>("printer_variant");
+    const auto *nozzles     = preset.config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (variant_opt == nullptr)
+        return {};
+    const std::string &variant = variant_opt->value;
+    if (preset.is_system || preset.is_default || nozzles == nullptr || nozzles->values.empty() ||
+        std::any_of(nozzles->values.begin(), nozzles->values.end(), [nozzles](double d) { return std::abs(d - nozzles->values.front()) > EPSILON; }))
+        return variant;
+    // The diameter as the sidebar writes it: "0.4", "0.25", "1.0".
+    std::string nozzle = float_to_string_decimal_point(nozzles->values.front(), 2);
+    nozzle.erase(nozzle.find_last_not_of('0') + 1);
+    if (nozzle.back() == '.')
+        nozzle += '0';
+    // "0.4", "0.4 High Flow" and "0.4+0.6" name a 0.4 nozzle.
+    const std::string named = variant.substr(0, variant.find_first_not_of("0123456789."));
+    return named.empty() || named == nozzle ? variant : nozzle;
+}
+
+// OrcaSlicer #17659: the preset a pick of the nozzle switches to: in the sidebar's nozzle combo and by the phone
+// nozzle API. A user preset (one based on another preset) switches to a user preset when the printer has one of the
+// variant, else to a system preset, and a system preset the other way round. The presets a custom printer is made of
+// are its system presets here. The variant of a preset is the one it stands for (printer_preset_variant()).
+Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_variant)
+{
+    const Preset      &selected      = printers.get_selected_preset();
+    const std::string &printer_model = selected.config.opt_string("printer_model");
+    const auto         is_user       = [this](const Preset &preset) { return printers.get_preset_base(preset) != &preset; };
+    std::map<std::string, Preset*> candidates;
+    if (!printer_model.empty() && !printer_variant.empty())
+        for (const bool user : {is_user(selected), !is_user(selected)}) {
+            for (auto &preset : printers.m_presets)
+                if (preset.config.opt_string("printer_model") == printer_model && printer_preset_variant(preset) == printer_variant &&
+                    is_user(preset) == user)
+                    candidates.insert({preset.name, &preset});
+            if (!candidates.empty())
+                break;
+        }
+    // No preset of the variant, as the combo's entry of an edited nozzle diameter no preset has: left to
+    // get_similar_printer_preset() as before this lookup, which can end at the model's first preset by name.
+    if (candidates.empty())
+        return get_similar_printer_preset({}, printer_variant);
+    // Of those, the preset named like the selected one with the variant swapped, then the first by name that is
+    // based on the preset named like the selected preset's base, then the first by name.
+    for (const Preset *from : {&selected, &printers.get_selected_preset_base()}) {
+        // Only a system preset has an alias of its own: a user preset saved in this session has none.
+        std::string name = from->is_system && !from->alias.empty() ? from->alias : from->name;
+        boost::replace_all(name, printer_preset_variant(*from), printer_variant);
+        for (auto &preset : candidates) {
+            const Preset *named = from == &selected ? preset.second : printers.get_preset_base(*preset.second);
+            if (named != nullptr && named->name == name)
+                return preset.second;
+        }
+    }
+    return candidates.begin()->second;
+}
+
 //BBS: check whether this is the only edited filament
 bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
 {
@@ -3526,10 +3793,27 @@ bool PresetBundle::prune_nozzle_processes()
 {
     auto *opt = this->project_config.option<ConfigOptionStrings>("nozzle_process_presets", true);
     std::vector<std::string> selection = this->nozzle_process_selection();
+    // Owner hand test 2026-12-03: on a project whose sizes mix on a one-size printer preset, a tool's choice made for another size
+    // is replaced (same layer height, user before system, else the size's default process) rather than dropped.
+    const bool                replace = this->plate_process_nozzle() > 0.;
+    const std::vector<double> sizes   = replace ? this->effective_nozzle_diameters() : std::vector<double>();
     for (size_t e = 0; e < selection.size(); ++e) {
         if (selection[e].empty())
             continue;
         const Preset *preset = this->prints.find_preset(selection[e], false);
+        if (preset != nullptr && !nozzle_process_fits(*preset, e) && replace && e < sizes.size() && sizes[e] > 0.) {
+            const auto       *lh       = preset->config.option<ConfigOptionFloat>("layer_height");
+            const std::string new_name = choose_process_replacement(this->nozzle_process_replacement_candidates(sizes[e]),
+                                                                    lh != nullptr ? lh->value : 0., this->nozzle_size_default_process(sizes[e]));
+            if (!new_name.empty() && new_name != selection[e]) {
+                BOOST_LOG_TRIVIAL(info) << "per-nozzle process: '" << selection[e] << "' for extruder " << e + 1 << " is not made for its "
+                                        << sizes[e] << " mm nozzle, replaced by '" << new_name << "'";
+                m_process_replacements.push_back({ int(e), selection[e], new_name, process_nozzle_claim(*preset, this->prints, this->printers), sizes[e] });
+                selection[e] = new_name;
+                this->set_nozzle_process_edits(e, DynamicPrintConfig()); // its changes were for the old one
+                continue;
+            }
+        }
         if (preset == nullptr || !nozzle_process_fits(*preset, e)) {
             BOOST_LOG_TRIVIAL(info) << "per-nozzle process: dropping '" << selection[e] << "' for extruder " << e + 1
                                     << " (missing, or not cut for this nozzle any more)";
@@ -3717,16 +4001,23 @@ bool PresetBundle::filament_nozzle_assignment_supported() const
 
 std::vector<size_t> PresetBundle::filament_nozzles() const
 {
-    const auto *nozzles = this->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    const DynamicPrintConfig &printer = this->printers.get_edited_preset().config;
+    const auto *nozzles = printer.option<ConfigOptionFloats>("nozzle_diameter");
     const auto *fmap    = this->project_config.option<ConfigOptionInts>("filament_map");
     const auto *assign  = this->project_config.option<ConfigOptionInts>("filament_nozzle_assignment");
     static const std::vector<int> none;
-    const bool   assignable = this->filament_nozzle_assignment_supported();
-    const size_t count      = this->filament_presets.size();
+    const bool   assignable   = this->filament_nozzle_assignment_supported();
+    const size_t count        = this->filament_presets.size();
+    const size_t nozzle_count = nozzles != nullptr ? nozzles->values.size() : 0;
+    // A Bambu grouping machine (H2D / H2C) with a manual map: filament_map decides also for one or two filaments
+    // (filament_map_decides_extruder; the mode is the project's, the variants the printer's).
+    const auto  *mode         = this->project_config.option("filament_map_mode");
+    const bool   manual       = mode != nullptr && (mode->getInt() == int(fmmManual) || mode->getInt() == int(fmmNozzleManual));
+    const bool   grouping     = manual && is_bambu_grouping_machine(printer, nozzle_count);
     std::vector<size_t> out(count, 0);
     for (size_t f = 0; f < count; ++f)
-        out[f] = physical_extruder_for_filament(nozzles != nullptr ? nozzles->values.size() : 0, count, fmap != nullptr ? fmap->values : none,
-                                                unsigned(f + 1), assignable && assign != nullptr ? assign->values : none);
+        out[f] = physical_extruder_for_filament(nozzle_count, count, fmap != nullptr ? fmap->values : none, unsigned(f + 1),
+                                                assignable && assign != nullptr ? assign->values : none, grouping);
     return out;
 }
 
@@ -3941,6 +4232,19 @@ void PresetBundle::remember_nozzle_diameter_override(AppConfig &config) const
 }
 
 bool PresetBundle::update_nozzle_diameter_override_for_printer(AppConfig &config)
+{
+    // Owner hand test 2026-12-03 (H2D 0.8 + 0.2 on the 0.4 printer preset): the printer's compatibility marks were set before
+    // its remembered sizes came back here (startup, a printer switch), so the Plate's process list stayed on the 0.4 processes
+    // until some later nozzle change. The list depends on the sizes (plate_process_nozzle): refresh it when they change.
+    const std::vector<double> sizes_before = this->effective_nozzle_diameters();
+    const bool                restored     = this->update_nozzle_diameter_override_for_printer_sizes(config);
+    if (this->effective_nozzle_diameters() != sizes_before && this->prints.get_selected_idx() != size_t(-1) &&
+        this->printers.get_selected_idx() != size_t(-1))
+        this->update_compatible(PresetSelectCompatibleType::Never);
+    return restored;
+}
+
+bool PresetBundle::update_nozzle_diameter_override_for_printer_sizes(AppConfig &config)
 {
     const std::string model = nozzle_override_model_key(this->printers);
     if (model != m_nozzle_override_model) {
@@ -4342,10 +4646,99 @@ void PresetBundle::apply_plate_keys_to_tool_view()
             }
 }
 
+double PresetBundle::plate_process_nozzle() const
+{
+    // Only where this project's sizes differ from the printer preset's: a printer preset cut for mixed sizes (U1 0.4+0.6) has
+    // processes of its own. Owner bug 2026-12-14: also one size other than the preset's on every nozzle (an H2D 0.4 preset set to
+    // two 0.8 nozzles whose variant did not follow: a project switched in, the sidebar's Diameter, a user or changed printer
+    // preset): the Plate listed the 0.4 processes, so "Use one process" printed both 0.8 nozzles with a 0.4 process.
+    if (!supports_nozzle_processes(this->nozzle_tool_config()))
+        return 0.;
+    return project_plate_nozzle_size(this->preset_nozzle_diameters(), this->effective_nozzle_diameters());
+}
+
+std::vector<NozzleProcessCandidate> PresetBundle::nozzle_process_replacement_candidates(double nozzle) const
+{
+    std::vector<NozzleProcessCandidate> out;
+    for (const Preset &preset : this->prints.get_presets()) {
+        if (preset.is_default || !preset.is_visible || preset.type != Preset::TYPE_PRINT || !this->nozzle_process_fits_size(preset, nozzle))
+            continue;
+        const auto *lh = preset.config.option<ConfigOptionFloat>("layer_height");
+        out.push_back({ preset.name, lh != nullptr ? lh->value : 0., preset.is_system });
+    }
+    return out;
+}
+
+std::string PresetBundle::nozzle_size_default_process(double nozzle) const
+{
+    const Preset &printer = this->printers.get_edited_preset();
+    const auto   *nd      = printer.config.option<ConfigOptionFloats>("nozzle_diameter");
+    const Preset *variant = system_printer_variant_of_size(this->printers, printer.config.opt_string("printer_model"),
+                                                           nd != nullptr ? nd->values.size() : 0, nozzle);
+    if (variant == nullptr)
+        return std::string();
+    const auto *name = variant->config.option<ConfigOptionString>("default_print_profile");
+    return name != nullptr ? name->value : std::string();
+}
+
+bool PresetBundle::replace_incompatible_plate_process()
+{
+    if (m_tool_view.extruder >= 0 || this->prints.get_selected_idx() == size_t(-1))
+        return false;
+    // Only where this project's sizes made the mix (an H2D 0.4 preset carrying a 0.8 and a 0.2): other printers keep today's handling.
+    const double nozzle = this->plate_process_nozzle();
+    if (!(nozzle > 0.))
+        return false;
+    const Preset &selected = this->prints.get_selected_preset();
+    if (selected.is_default)
+        return false;
+    // Made for the finest nozzle, or for no particular size: it stays.
+    const double made_for = process_nozzle_claim(selected, this->prints, this->printers);
+    if (!(made_for > 0.) || std::abs(made_for - nozzle) < EPSILON || this->nozzle_process_fits_size(selected, nozzle))
+        return false;
+    // The layer height the project had (its edited value, else the preset's).
+    const auto       *lh       = this->prints.get_edited_preset().config.option<ConfigOptionFloat>("layer_height");
+    const std::string old_name = selected.name;
+    const std::string new_name = choose_process_replacement(this->nozzle_process_replacement_candidates(nozzle), lh != nullptr ? lh->value : 0.,
+                                                            this->nozzle_size_default_process(nozzle));
+    if (new_name.empty() || new_name == old_name || !this->prints.select_preset_by_name(new_name, true))
+        return false;
+    BOOST_LOG_TRIVIAL(info) << "mixed nozzle plate: Plate process '" << old_name << "' was made for a " << made_for << " mm nozzle, replaced by '"
+                            << new_name << "' for the " << nozzle << " mm nozzle (the project's changes to it dropped)";
+    m_process_replacements.push_back({ -1, old_name, new_name, made_for, nozzle });
+    this->update_compatible(PresetSelectCompatibleType::Never);
+    return true;
+}
+
+std::vector<PresetBundle::ProcessReplacement> PresetBundle::take_process_replacements()
+{
+    std::vector<ProcessReplacement> out;
+    out.swap(m_process_replacements);
+    return out;
+}
+
 void PresetBundle::apply_tool_view_compatibility()
 {
-    if (m_tool_view.extruder < 0)
+    if (m_tool_view.extruder < 0) {
+        // Owner report 2026-12-01 (H2D 0.8 + 0.2 on the 0.4 printer preset): the Plate's process list offered the 0.4 processes.
+        // With several nozzle sizes the Plate's layer height is the finest nozzle's base layer and each bigger nozzle takes its
+        // own process (auto-picked or chosen on its chip), so the Plate lists what fits the finest nozzle. The selected
+        // process stays listed; nothing is reselected here.
+        const double nozzle = this->plate_process_nozzle();
+        if (!(nozzle > 0.))
+            return;
+        const Preset     &selected = this->prints.get_selected_preset();
+        std::vector<char> fits;
+        for (const Preset &preset : this->prints.get_presets())
+            fits.push_back(preset.is_default ? (preset.is_compatible ? 1 : 0) :
+                           &preset == &selected ? (preset.is_compatible || nozzle_process_fits_size(preset, nozzle) ? 1 : 0) :
+                                                  (nozzle_process_fits_size(preset, nozzle) ? 1 : 0));
+        size_t i = 0;
+        for (const Preset &preset : this->prints.get_presets())
+            const_cast<Preset &>(preset).is_compatible = fits[i++] != 0;
+        this->prints.get_edited_preset().is_compatible = selected.is_compatible;
         return;
+    }
     // P9: by the shown tool's size (an extruder's or a rack slot's), worked out once.
     const NozzleToolRef ref = this->nozzle_tool_ref(size_t(m_tool_view.extruder));
     std::vector<char> fits;
@@ -4496,7 +4889,8 @@ DynamicPrintConfig PresetBundle::full_fff_config(const std::vector<int> *filamen
     out.apply(this->project_config);
 
     // BBS
-    size_t  num_filaments = this->filament_presets.size();
+    // Before the presets load, filament_presets is empty; that bundle has one filament, the edited preset.
+    size_t  num_filaments = std::max<size_t>(this->filament_presets.size(), 1);
     auto* extruder_diameter = dynamic_cast<const ConfigOptionFloats*>(out.option("nozzle_diameter"));
     // Collect the "compatible_printers_condition" and "inherits" values over all presets (print, filaments, printers) into a single vector.
     std::vector<std::string> compatible_printers_condition;
@@ -4571,7 +4965,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(const std::vector<int> *filamen
         compatible_prints_condition  .emplace_back(this->filaments.get_edited_preset().compatible_prints_condition());
         //BBS: add logic for settings check between different system presets
         //std::string filament_inherits = this->filaments.get_edited_preset().inherits();
-        std::string current_preset_name = this->filament_presets[0];
+        std::string current_preset_name = this->filament_presets.empty() ? this->filaments.get_edited_preset().name : this->filament_presets[0];
         const Preset* preset = this->filaments.find_preset(current_preset_name, true);
         std::string filament_inherits = preset->inherits();
         inherits                     .emplace_back(filament_inherits);
@@ -4728,16 +5122,24 @@ DynamicPrintConfig PresetBundle::full_fff_config(const std::vector<int> *filamen
     }
 
     // EdgeSlicer surface filaments: 0 = follow the outer wall; a filament that is gone falls back to 0 too.
-    for (const char *key : {"top_surface_filament", "bottom_surface_filament", "ironing_filament"})
+    // Orca #17655: the brim filament goes back to Default (0) the same way.
+    for (const char *key : {"top_surface_filament", "bottom_surface_filament", "ironing_filament", "brim_filament_id"})
         if (auto *opt = dynamic_cast<ConfigOptionInt*>(out.option(key, false)); opt != nullptr && (opt->value < 0 || opt->value > int(num_filaments)))
             opt->value = 0;
 
+    // Mixed filaments in "Filament for Features" (phase 1): the walls and the outer wall may name a mixed row (ids
+    // after the physical filaments); the slicer resolves it to a physical filament per layer. A row that is gone
+    // falls back as a missing filament does (walls: filament 1; outer wall: 0, follow the walls).
+    const int num_wall_filaments = int(this->mixed_filaments.total_filaments(num_filaments));
+    if (auto *opt = dynamic_cast<ConfigOptionInt*>(out.option("outer_wall_filament", false)); opt != nullptr && (opt->value < 0 || opt->value > num_wall_filaments))
+        opt->value = 0;
     static const char* keys_1based[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament"};
     for (size_t i = 0; i < sizeof(keys_1based) / sizeof(keys_1based[0]); ++ i) {
         std::string key = std::string(keys_1based[i]);
         auto *opt = dynamic_cast<ConfigOptionInt*>(out.option(key, false));
         assert(opt != nullptr);
-        if(opt->value < 1 || opt->value > int(num_filaments))
+        const int bound = i == 0 ? num_wall_filaments : int(num_filaments);
+        if(opt->value < 1 || opt->value > bound)
             opt->value = 1;
     }
     out.option<ConfigOptionString >("print_settings_id",    true)->value  = this->plate_print_preset_name();
@@ -4763,6 +5165,9 @@ DynamicPrintConfig PresetBundle::full_fff_config(const std::vector<int> *filamen
     //BBS: add logic for settings check between different system presets
     add_if_some_non_empty(std::move(different_settings),            "different_settings_to_system");
     add_if_some_non_empty(std::move(print_compatible_printers),     "print_compatible_printers");
+    // The vendor profile versions behind the presets, so that a later open can tell nothing changed under them.
+    if (std::vector<std::string> versions = this->project_vendor_versions(); !versions.empty())
+        out.set_key_value("profile_vendor_versions", new ConfigOptionStrings(std::move(versions)));
 
 	out.option<ConfigOptionEnumGeneric>("printer_technology", true)->value = ptFFF;
     // Per-nozzle process P2: the filament -> nozzle assignment only applies to a toolchanger (Bambu's grouping
@@ -4857,8 +5262,8 @@ DynamicPrintConfig PresetBundle::config_from_gcode(const std::string &path, Forw
 {
     DynamicPrintConfig config;
     config.apply(FullPrintConfig::defaults());
-    // The config block leaves a few project settings out (filament_colour_type, prime_volume_mode,
-    // flush_multiplier_fast); those keep this bundle's values rather than falling back to the defaults.
+    // The config block leaves a few project settings out (filament_colour_type, flush_multiplier_fast);
+    // those keep this bundle's values rather than falling back to the defaults.
     config.apply(this->project_config);
     const DynamicPrintConfig base = config;
     substitutions = config.load_from_gcode_file(path, compatibility_rule);
@@ -5069,12 +5474,72 @@ void PresetBundle::restore_project_presets(const ProjectPresetState &state, std:
 
 // Load a config file from a boost property_tree. This is a private method called from load_config_file.
 // is_external == false on if called from ConfigWizard
-void PresetBundle::load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version, bool selected, bool is_custom_defined)
+void PresetBundle::load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version, bool selected, bool is_custom_defined,
+                                           const t_config_option_keys *file_keys)
 {
     // Per-nozzle process P8: a project or config file replaces the plate's process; a tool's profile shown in the Process tab
     // is put back first.
     this->end_nozzle_tool_view();
     PrinterTechnology printer_technology = Preset::printer_technology(config);
+
+    // Project values the system presets put back (ExternalPresetResetPolicy). The keys the file holds: a key it
+    // lacks follows the system preset as before and is not reported. The project's settings are kept aside for
+    // "Keep project values" until it is known whether anything was put back.
+    const bool keep_project_values = m_keep_project_values;
+    m_keep_project_values = false;
+    m_project_value_resets.clear();
+    m_last_project_load.reset();
+    m_flush_matrix_needs_recalc = false;
+    std::unique_ptr<LastProjectLoad> this_load;
+    if (is_external) {
+        this_load = std::make_unique<LastProjectLoad>();
+        this_load->name_or_path = name_or_path;
+        this_load->config       = config;
+        this_load->file_version = file_version;
+        const t_config_option_keys held = file_keys != nullptr ? *file_keys : config.keys();
+        this_load->held_keys.insert(held.begin(), held.end());
+    }
+    // The vendor profiles the project was saved against that are still the installed version: their presets keep
+    // the project's values (nothing for them to catch up on).
+    std::set<std::string> current_vendors;
+    if (const auto *versions = config.option<ConfigOptionStrings>("profile_vendor_versions"); versions != nullptr) {
+        for (const std::string &entry : versions->values) {
+            const size_t eq = entry.rfind('=');
+            if (eq == std::string::npos || eq == 0)
+                continue;
+            const auto vendor = this->vendors.find(entry.substr(0, eq));
+            if (vendor != this->vendors.end() && vendor->second.config_version.to_string() == entry.substr(eq + 1))
+                current_vendors.insert(vendor->first);
+        }
+    }
+    config.erase("profile_vendor_versions");
+    // Values full_fff_config() composes into a project rather than takes from the presets: the project-wide options (the
+    // filament colours...) and, when tools print with processes of their own (process_extruder_values), the per-nozzle
+    // process slots. On open they follow the presets as before, kept profiles or not, and are not reported.
+    std::set<std::string> follow_parent_keys(s_project_options.begin(), s_project_options.end());
+    if (const auto *split = config.option<ConfigOptionBool>("process_extruder_values"); split != nullptr && split->value) {
+        for (const std::string &key : print_config_def.keys())
+            if (is_per_nozzle_process_option(key) || boost::algorithm::starts_with(key, "nozzle_") ||
+                boost::algorithm::starts_with(key, "print_extruder_") || key == "process_extruder_values")
+                follow_parent_keys.insert(key);
+    }
+    std::vector<std::string>  reset_keys;
+    ExternalPresetResetPolicy reset_policy;
+    reset_policy.follow_parent_keys = &follow_parent_keys;
+    reset_policy.current_vendors = &current_vendors;
+    reset_policy.keep_all        = keep_project_values;
+    reset_policy.held_keys       = this_load ? &this_load->held_keys : nullptr;
+    reset_policy.reset_keys      = &reset_keys;
+    auto note_resets = [this, &reset_keys](Preset::Type type, int filament_slot, const Preset *loaded) {
+        if (!reset_keys.empty() && loaded != nullptr) {
+            std::sort(reset_keys.begin(), reset_keys.end());
+            reset_keys.erase(std::unique(reset_keys.begin(), reset_keys.end()), reset_keys.end());
+            BOOST_LOG_TRIVIAL(warning) << "load_config_file_config: " << reset_keys.size() << " project value(s) of " << loaded->name
+                                       << " put back to the system preset's: " << boost::algorithm::join(reset_keys, ", ");
+            m_project_value_resets.push_back({ type, filament_slot, loaded->name, std::move(reset_keys) });
+        }
+        reset_keys.clear();
+    };
 
     auto clear_compatible_printers = [](DynamicPrintConfig& config){
         ConfigOption *opt_compatible = config.optptr("compatible_printers");
@@ -5160,7 +5625,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 		[&config, &inherits, &inherits_values,
          &compatible_printers_condition, &compatible_printers_condition_values,
          &compatible_prints_condition, &compatible_prints_condition_values,
-         is_external, &name, &name_or_path, file_version, selected, is_custom_defined]
+         is_external, &name, &name_or_path, file_version, selected, is_custom_defined, &reset_policy, &note_resets]
 		(PresetCollection &presets, size_t idx, const std::string &key, const std::set<std::string> &different_keys, std::string filament_id) {
 		// Split the "compatible_printers_condition" and "inherits" values one by one from a single vector to the print & printer profiles.
 		inherits = inherits_values[idx];
@@ -5169,9 +5634,11 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             compatible_prints_condition = compatible_prints_condition_values[idx - 1];
         //BBS: add config related logs
         BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": , name %1%, is_external %2%, inherits %3%")%name %is_external %inherits;
-		if (is_external)
-			presets.load_external_preset(name_or_path, name, config.opt_string(key, true), config, different_keys, PresetCollection::LoadAndSelect::Always, file_version, filament_id);
-		else
+		if (is_external) {
+			const Preset *loaded = presets.load_external_preset(name_or_path, name, config.opt_string(key, true), config, different_keys,
+			                                                    PresetCollection::LoadAndSelect::Always, file_version, filament_id, &reset_policy).first;
+			note_resets(presets.type(), -1, loaded);
+		} else
             presets.load_preset(presets.path_from_name(name, inherits.empty()), name, config, selected, file_version, is_custom_defined).save(nullptr);
 	};
 
@@ -5189,12 +5656,30 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         //}
         //else
             print_different_keys_set.insert(ignore_settings_list.begin(), ignore_settings_list.end());
+        // Edge: the purge mode (prime_volume_mode) is a process setting here but a project setting in Bambu Studio and in
+        // projects saved by an older EdgeSlicer, so their process list of changed settings never names it. Keep the
+        // file's value instead of the system process's.
+        if (config.has("prime_volume_mode"))
+            print_different_keys_set.insert("prime_volume_mode");
+        // Shared tool pass S3 (review (b)): the key's default went from off to on. A project saved before that with the
+        // key off held the then default, so its list never names the key; keep the file's value, or the project would
+        // open with grouping on. A file without the key gets the default here, which is the system value anyway.
+        if (config.has("mixed_layering_shared_pass"))
+            print_different_keys_set.insert("mixed_layering_shared_pass");
         // An export fills the list with the printer's system name when the preset has none (Bambu
         // Connect needs the key). That is not a restriction the user set, so do not apply it.
+        // Unless the installed process of that name is bound to exactly that printer itself (a user
+        // process saved for one printer): then the list is its own binding. Dropping it left the
+        // project's process with no binding at all, which reads as "fits every printer", so the
+        // process stayed selected after "Keep my printer" switched the project to another printer
+        // (owner report 2026-12-08: a U1 process kept on the H3C).
         if (print_compatible_printers.size() == 1) {
             const std::string printer_system = !inherits_values[num_filaments + 1].empty() ?
                 inherits_values[num_filaments + 1] : config.opt_string("printer_settings_id");
-            if (print_compatible_printers.front() == printer_system)
+            const Preset *installed   = this->prints.find_preset(config.opt_string("print_settings_id", true), false, true);
+            const auto   *own         = installed != nullptr ? installed->config.option<ConfigOptionStrings>("compatible_printers") : nullptr;
+            const bool    own_binding = own != nullptr && own->values == print_compatible_printers;
+            if (print_compatible_printers.front() == printer_system && !own_binding)
                 print_compatible_printers.clear();
         }
         if (!print_compatible_printers.empty()) {
@@ -5263,9 +5748,10 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             bind_to_project_printer(config, compatible_printers_condition);
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": load single filament preset from filament_settings_id");
-            if (is_external)
-                loaded = this->filaments.load_external_preset(name_or_path, name, old_filament_profile_names->values.front(), config, filament_different_keys_set, PresetCollection::LoadAndSelect::Always, file_version, filament_id).first;
-            else {
+            if (is_external) {
+                loaded = this->filaments.load_external_preset(name_or_path, name, old_filament_profile_names->values.front(), config, filament_different_keys_set, PresetCollection::LoadAndSelect::Always, file_version, filament_id, &reset_policy).first;
+                note_resets(Preset::TYPE_FILAMENT, 0, loaded);
+            } else {
                 // called from Config Wizard.
 				loaded= &this->filaments.load_preset(this->filaments.path_from_name(name, inherits.empty()), name, config, true, file_version, is_custom_defined);
 				loaded->save(nullptr);
@@ -5309,6 +5795,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             // in a case when next added preset take a place of previosly selected preset,
             // we should add presets from last to first
             bool any_modified = false;
+            // The values each slot was loaded with: the edited copy's when it was pointed at that, else the loaded
+            // preset's own (a later edit of a preset of that name would otherwise change the slot).
+            std::vector<std::optional<DynamicPrintConfig>> slot_values(configs.size());
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": load multiple filament preset from filament_settings_id");
             for (int i = (int)configs.size()-1; i >= 0; i--) {
@@ -5332,6 +5821,8 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
                 std::string filament_id = filament_ids[i];
 
+                bool pointed_at_edited = false;
+                reset_policy.pointed_at_edited = &pointed_at_edited;
                 // Load all filament presets, but only select the first one in the preset dialog.
                 auto [loaded, modified] = this->filaments.load_external_preset(name_or_path, name,
                     (i < int(old_filament_profile_names->values.size())) ? old_filament_profile_names->values[i] : "",
@@ -5343,9 +5834,36 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                         PresetCollection::LoadAndSelect::Never :
                         PresetCollection::LoadAndSelect::OnlyIfModified,
                     file_version,
-                    filament_id);
+                    filament_id,
+                    &reset_policy);
+                reset_policy.pointed_at_edited = nullptr;
+                note_resets(Preset::TYPE_FILAMENT, i, loaded);
                 any_modified |= modified;
                 this->filament_presets[i] = loaded->name;
+                if (i > 0)
+                    slot_values[i] = pointed_at_edited ? this->filaments.get_edited_preset().config : loaded->config;
+            }
+            // Slots are loaded last to first, so slot 1 edits a preset after later slots of the same name were pointed
+            // at it (h2d_ooze_abc arm_E: slot 1 pre-cools at 220 on a preset that slots 2 and 3 use at 0). Such a
+            // slot would show and slice with slot 1's values; give it a preset of the project's own.
+            for (size_t i = 1; i < this->filament_presets.size(); ++i) {
+                const Preset &edited = this->filaments.get_edited_preset();
+                if (!slot_values[i] || !edited.is_dirty || this->filament_presets[i] != edited.name)
+                    continue;
+                t_config_option_keys diff = edited.config.diff(*slot_values[i]);
+                diff.erase(std::remove_if(diff.begin(), diff.end(), [](const std::string &key) { return is_unreported_project_reset_key(key); }), diff.end());
+                if (diff.empty())
+                    continue;
+                ExternalPresetResetPolicy copy_policy;
+                copy_policy.force_copy = true;
+                const std::string edited_name = edited.name;
+                const Preset *copy = this->filaments.load_external_preset(name_or_path, name, edited_name, *slot_values[i], std::set<std::string>(),
+                                                                          PresetCollection::LoadAndSelect::Never, file_version, filament_ids[i], &copy_policy).first;
+                if (copy != nullptr) {
+                    BOOST_LOG_TRIVIAL(info) << "load_config_file_config: filament " << i + 1 << " differs from the edited " << edited_name
+                                            << " in " << diff.size() << " key(s), loaded as " << copy->name;
+                    this->filament_presets[i] = copy->name;
+                }
             }
         }
 
@@ -5378,6 +5896,21 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         if (!config.has("extruder_rack_nozzle_override"))
             this->project_config.set_key_value("extruder_rack_nozzle_override", new ConfigOptionStrings());
         this->project_config.apply_only(config, s_project_options);
+        // H2C flush fix PR 2: a Bambu per-nozzle flush list becomes the one matrix the GUI edits (before the resize in
+        // update_multi_material_filament_presets() below would read it as one square and scramble it); a damaged one
+        // (non-zero diagonal, as that scramble left in saved projects) is recalculated by the GUI from the colours.
+        if (is_external) {
+            ConfigOptionFloats       *matrix          = this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix");
+            const ConfigOptionFloats *nozzle_diameter = this->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+            if (matrix != nullptr) {
+                const FlushMatrixLoad res = normalize_loaded_flush_matrix(matrix->values, nozzle_diameter != nullptr ? nozzle_diameter->size() : 1,
+                                                                          num_filaments);
+                m_flush_matrix_needs_recalc = res == FlushMatrixLoad::Damaged;
+                if (res != FlushMatrixLoad::Clean)
+                    BOOST_LOG_TRIVIAL(info) << "Project flush_volumes_matrix "
+                                            << (res == FlushMatrixLoad::Damaged ? "damaged (non-zero diagonal), to be recalculated" : "per nozzle, made one matrix");
+            }
+        }
         m_nozzle_process_printer = this->printers.get_selected_preset_name();
         m_nozzle_override_model  = nozzle_override_model_key(this->printers);
         this->note_filament_routing_layout(); // the project's filament map belongs to its own printer
@@ -5420,8 +5953,56 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         else
             this->physical_printers.unselect_printer();
     }
+    // Filaments were loaded last slot first: list the resets process, filaments in slot order, printer.
+    std::stable_sort(m_project_value_resets.begin(), m_project_value_resets.end(), [](const ProjectValueReset &a, const ProjectValueReset &b) {
+        auto rank = [](const ProjectValueReset &r) { return r.type == Preset::TYPE_PRINT ? -2 : r.type == Preset::TYPE_PRINTER ? 1000000 : r.filament_slot; };
+        return rank(a) < rank(b);
+    });
+    if (!m_project_value_resets.empty() && !keep_project_values && this_load) {
+        this_load->printer         = this->printers.get_selected_preset_name();
+        this_load->project_printer = this_load->printer;
+        m_last_project_load = std::move(this_load);
+    }
+
     //BBS: add config related logs
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": finished");
+}
+
+bool PresetBundle::can_keep_project_values() const
+{
+    if (!m_last_project_load)
+        return false;
+    const std::string &current = this->printers.get_selected_preset_name();
+    return current == m_last_project_load->printer || current == m_last_project_load->project_printer;
+}
+
+bool PresetBundle::keep_project_values()
+{
+    if (!this->can_keep_project_values())
+        return false;
+    std::unique_ptr<LastProjectLoad> last = std::move(m_last_project_load);
+    const t_config_option_keys held(last->held_keys.begin(), last->held_keys.end());
+    m_keep_project_values = true;
+    this->load_config_file_config(last->name_or_path, true, std::move(last->config), last->file_version, false, false, &held);
+    m_keep_project_values = false;
+    return true;
+}
+
+std::vector<std::string> PresetBundle::project_vendor_versions() const
+{
+    std::set<std::string> out;
+    auto add = [&out](const PresetCollection &presets, const Preset *preset) {
+        if (preset == nullptr)
+            return;
+        const VendorProfile *vendor = presets.get_preset_with_vendor_profile(*preset).vendor;
+        if (vendor != nullptr && !vendor->id.empty())
+            out.insert(vendor->id + "=" + vendor->config_version.to_string());
+    };
+    add(this->prints, &this->plate_print_preset());
+    add(this->printers, &this->printers.get_edited_preset());
+    for (const std::string &name : this->filament_presets)
+        add(this->filaments, this->filaments.find_preset(name, false));
+    return std::vector<std::string>(out.begin(), out.end());
 }
 
 //BBS: Load a config bundle file from json
@@ -6443,6 +7024,15 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
 
     // Now verify if flush_volumes_matrix has proper size (it is used to deduce number of extruders in wipe tower generator):
     std::vector<double> old_matrix = this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+    // H2C flush fix PR 2: a per-nozzle list that reached here some other way is made one matrix first, never read as
+    // one floor(sqrt) square (which put its values on the wrong pairs). Loads normalize before this already.
+    {
+        const ConfigOptionFloats *nozzle_diameter = this->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+        if (flush_matrix_layout(old_matrix.size(), nozzle_diameter != nullptr ? nozzle_diameter->size() : 1).per_nozzle()) {
+            normalize_loaded_flush_matrix(old_matrix, nozzle_diameter->size(), old_num_filaments);
+            this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = old_matrix;
+        }
+    }
     size_t old_number_of_filaments = size_t(sqrt(old_matrix.size())+EPSILON);
     if (num_filaments != old_number_of_filaments) {
         // First verify if purging volumes presets for each extruder matches number of extruders
@@ -6817,7 +7407,7 @@ static const std::set<std::string> s_print_carry_printer_coupled_keys {
     "elefant_foot_compensation", "elefant_foot_compensation_layers", "elefant_foot_layers_density", "xy_contour_compensation", "xy_hole_compensation",
     // Prime tower and purging: depends on the filament-change hardware (single nozzle + AMS,
     // toolchanger, dual nozzle). All wipe_tower_* and prime_tower_* keys are covered by prefix.
-    "enable_prime_tower", "prime_volume", "preload_all_filaments", "enable_tower_interface_features",
+    "enable_prime_tower", "prime_volume", "prime_volume_mode", "preload_all_filaments", "enable_tower_interface_features",
     "local_z_wipe_tower_purge_lines", "wiping_volumes_extruders", "single_extruder_multi_material_priming",
     "flush_into_infill", "flush_into_objects", "flush_into_support",
     // Tool-change ordering strategy of toolchangers.
@@ -6991,13 +7581,14 @@ static const std::vector<PrintCarryConflict> &print_carry_conflicts()
               return tree ? !(style == smsDefault || style == smsTreeSlim || style == smsTreeStrong || style == smsTreeHybrid || style == smsTreeOrganic)
                           : !(style == smsDefault || style == smsGrid || style == smsSnug);
           } },
-        { "spiral vase prerequisites", { "spiral_mode", "stabilizer_supports" },
+        { "spiral vase prerequisites", { "spiral_mode", "stabilizer_supports", "support_fins" },
           [](const DynamicPrintConfig &c, const DynamicPrintConfig *) {
               if (!print_carry_bool(c, "spiral_mode"))
                   return false;
               return !(print_carry_int(c, "wall_loops") == 1 && print_carry_int(c, "top_shell_layers") == 0 && print_carry_float(c, "sparse_infill_density") == 0 &&
                        !print_carry_bool(c, "enable_support") && print_carry_int(c, "enforce_support_layers") == 0 && !print_carry_bool(c, "detect_thin_wall") &&
                        !print_carry_bool(c, "overhang_reverse") && print_carry_int(c, "stabilizer_supports") == int(smOff) &&
+                       print_carry_int(c, "support_fins") == int(sfmOff) &&
                        print_carry_int(c, "wall_direction") == int(WallDirection::Auto) &&
                        print_carry_int(c, "timelapse_type") == int(TimelapseType::tlTraditional));
           } },
@@ -7262,6 +7853,11 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
     // printer preset's), it stays selected; a printer switch ends the view before it gets here.
     if (m_tool_view.extruder >= 0)
         select_other_print_if_incompatible = PresetSelectCompatibleType::Never;
+    // Owner report 2026-12-01: likewise the finest nozzle's process on the Plate of a mixed-size project (H2D 0.4 preset carrying a
+    // 0.8 and a 0.2): the printer preset is cut for another size, but the Plate lists and keeps it (apply_tool_view_compatibility).
+    else if (const double finest = this->plate_process_nozzle();
+             finest > 0. && this->prints.get_selected_idx() != size_t(-1) && nozzle_process_fits_size(this->prints.get_selected_preset(), finest))
+        select_other_print_if_incompatible = PresetSelectCompatibleType::Never;
     // ... and its process list keeps offering what fits the tool, whichever way this returns.
     struct ToolViewCompatibility
     {
@@ -7334,19 +7930,37 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
         std::string  m_remembered_name;
     };
 
+    // Owner report 2026-12-09 (H3C -> U1 with Panchroma PLA landing on "@System"): an alias match no longer
+    // takes the first preset of that alias by name. The printer's own system preset wins outright; a user
+    // preset of the same filament comes next and the generic library "@System" last (filament_alias_rank).
+    // first_compatible_idx() stops only at max(), so the lower two keep looking for a better one.
+    auto alias_match_quality = [this](const Preset &preset, const std::string &alias) -> int {
+        switch (PresetBundle::filament_alias_rank(this->filaments, preset, alias)) {
+        case FilamentAliasRank::PrinterSpecific: return std::numeric_limits<int>::max();
+        case FilamentAliasRank::UserDerived:     return std::numeric_limits<int>::max() - 2;
+        case FilamentAliasRank::Generic:         return std::numeric_limits<int>::max() - 3;
+        default:                                 return 0;
+        }
+    };
+    using AliasMatchQuality = decltype(alias_match_quality);
+
     // Matching by the layer height in addition.
     class PreferedFilamentProfileMatch : public PreferedProfileMatch
     {
     public:
-        PreferedFilamentProfileMatch(const Preset *preset, const std::string &prefered_name) :
-            PreferedProfileMatch(preset ? preset->alias : std::string(), prefered_name),
-            m_prefered_filament_type(preset ? preset->config.opt_string("filament_type", 0) : std::string()) {}
+        PreferedFilamentProfileMatch(const Preset *preset, const std::string &prefered_name, const AliasMatchQuality &alias_quality) :
+            PreferedProfileMatch(std::string(), prefered_name),
+            m_prefered_alias(preset ? preset->alias : std::string()),
+            m_prefered_filament_type(preset ? preset->config.opt_string("filament_type", 0) : std::string()),
+            m_alias_quality(alias_quality) {}
 
         int operator()(const Preset &preset) const
         {
             // Don't match any properties of the "-- default --" profile or the external profiles when switching printer profile.
             if (preset.is_default || preset.is_external)
                 return 0;
+            if (const int alias_quality = m_alias_quality(preset, m_prefered_alias); alias_quality > 0)
+                return alias_quality;
             int match_quality = PreferedProfileMatch::operator()(preset);
             if (match_quality < std::numeric_limits<int>::max()) {
                 match_quality += 1;
@@ -7357,17 +7971,20 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
         }
 
     private:
-        const std::string m_prefered_filament_type;
+        const std::string        m_prefered_alias;
+        const std::string        m_prefered_filament_type;
+        const AliasMatchQuality &m_alias_quality;
     };
 
     // Matching by the layer height in addition.
     class PreferedFilamentsProfileMatch
     {
     public:
-        PreferedFilamentsProfileMatch(const Preset *preset, const std::vector<std::string> &prefered_names) :
+        PreferedFilamentsProfileMatch(const Preset *preset, const std::vector<std::string> &prefered_names, const AliasMatchQuality &alias_quality) :
             m_prefered_alias(preset ? preset->alias : std::string()),
             m_prefered_filament_type(preset ? preset->config.opt_string("filament_type", 0) : std::string("PLA")), // BBS: default choose PLA
-            m_prefered_names(prefered_names)
+            m_prefered_names(prefered_names),
+            m_alias_quality(alias_quality)
             {}
 
         int operator()(const Preset &preset) const
@@ -7375,9 +7992,9 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
             // Don't match any properties of the "-- default --" profile or the external profiles when switching printer profile.
             if (preset.is_default || preset.is_external)
                 return 0;
-            if (! m_prefered_alias.empty() && m_prefered_alias == preset.alias)
-                // Matching an alias, always take this preset with priority.
-                return std::numeric_limits<int>::max();
+            // Matching an alias takes this preset with priority (the printer's own first, see alias_match_quality).
+            if (const int alias_quality = m_alias_quality(preset, m_prefered_alias); alias_quality > 0)
+                return alias_quality;
             int match_quality = (std::find(m_prefered_names.begin(), m_prefered_names.end(), preset.name) != m_prefered_names.end()) + 1;
             if (! m_prefered_filament_type.empty() && m_prefered_filament_type == preset.config.opt_string("filament_type", 0))
                 match_quality *= 10;
@@ -7388,6 +8005,7 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
         const std::string               m_prefered_alias;
         const std::string               m_prefered_filament_type;
         const std::vector<std::string> &m_prefered_names;
+        const AliasMatchQuality        &m_alias_quality;
     };
 
     BOOST_LOG_TRIVIAL(info) << boost::format("update_compatibility for all presets enter");
@@ -7426,7 +8044,7 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
 
         // First select a first compatible profile for the preset editor.
         this->filaments.update_compatible(printer_preset_with_vendor_profile, &print_preset_with_vendor_profile, select_other_filament_if_incompatible,
-            PreferedFilamentsProfileMatch(this->filaments.get_selected_idx() == size_t(-1) ? nullptr : filament_match_source(&this->filaments.get_edited_preset()), prefered_filament_profiles));
+            PreferedFilamentsProfileMatch(this->filaments.get_selected_idx() == size_t(-1) ? nullptr : filament_match_source(&this->filaments.get_edited_preset()), prefered_filament_profiles, alias_match_quality));
         if (select_other_filament_if_incompatible != PresetSelectCompatibleType::Never) {
             // Verify validity of the current filament presets.
             const std::string prefered_filament_profile = prefered_filament_profiles.empty() ? std::string() : prefered_filament_profiles.front();
@@ -7442,7 +8060,7 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
                         // Pick a compatible profile. If there are prefered_filament_profiles, use them.
                         filament_name = this->filaments.first_compatible(
                             PreferedFilamentProfileMatch(filament_match_source(preset),
-                                (idx < prefered_filament_profiles.size()) ? prefered_filament_profiles[idx] : prefered_filament_profile)).name;
+                                (idx < prefered_filament_profiles.size()) ? prefered_filament_profiles[idx] : prefered_filament_profile, alias_match_quality)).name;
                 }
             }
         }

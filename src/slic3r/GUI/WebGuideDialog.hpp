@@ -55,9 +55,6 @@ void apply_enabled_filaments(AppConfig &app_config, PresetBundle &bundle, const 
 class GuideFrame : public DPIDialog
 {
 public:
-    GuideFrame(GUI_App *pGUI, long style = wxCAPTION | wxCLOSE_BOX | wxSYSTEM_MENU);
-    virtual ~GuideFrame();
-
     enum GuidePage {
         BBL_WELCOME,
         BBL_REGION,
@@ -66,6 +63,10 @@ public:
         BBL_FILAMENT_ONLY,
         BBL_MODELS_ONLY
     }m_page;
+
+    // start_page is the page the web view is created on (the default is the region page, as before).
+    GuideFrame(GUI_App *pGUI, long style = wxCAPTION | wxCLOSE_BOX | wxSYSTEM_MENU, GuidePage start_page = BBL_REGION);
+    virtual ~GuideFrame();
 
     //Web Function
     void load_url(wxString &url);

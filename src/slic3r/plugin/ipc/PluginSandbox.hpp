@@ -40,6 +40,11 @@ struct SandboxPath
     // User fs_readwrite only: spawn fails if the Low label cannot be set (no WRITE_OWNER).
     // Edge work dirs (plugin_host, plugin_data, write_root) warn and continue.
     bool fail_closed_low = false;
+    // The plugin's own storage folder (plugin_data/<key>). Windows: everything already in it gets
+    // the Low label before the helper starts, and keeps it when the grant is revoked, so the
+    // Low-IL helper can always write files an earlier helper session, EdgeSlicer or an
+    // in-process run left there (no-write-up made them read-only to the helper).
+    bool own_storage = false;
 };
 
 // What the child should lock down to. Built on the Edge side from p4 grants plus the
@@ -49,11 +54,42 @@ struct SandboxSpec
     std::string plugin_key;
     std::string python_home;
     std::string plugin_root;
-    std::string write_root; // extra writable path for tests; post-process G-code is inlined over IPC
+    std::string write_root; // extra writable path for tests; post-process G-code is a file in plugin_data (k_field_gcode_file)
     // Parent AppContainer grants a non-inherited traverse ACE on this folder (not list/read).
     std::string              data_dir;
     std::vector<SandboxPath> extra_paths;
+    // Owner decision 2026-12-04 (proposal C, the Chromium lpacChromeInstallFiles pattern): the shared
+    // read-only runtime trees every helper reads (python_home and the helper folder, resources and
+    // shared packages entries of extra_paths, after the secret-store narrowing). Windows gives them
+    // one permanent read-only ACE for the EdgeSlicer plugin runtime capability SID, which every
+    // helper token carries, instead of a per-plugin grant that each helper switch rewrote. Parent
+    // only; never write, never a secret store.
+    std::vector<std::string> shared_runtime_paths;
+    // Shared runtime roots the narrowing dropped or split (they reach a secret store, e.g. a portable
+    // copy whose data folder sits inside the install folder): a permanent ACE on one is removed.
+    std::vector<std::string> shared_runtime_withdrawn;
     bool                     allow_network = false;
+    // Owner 2026-12-01: local-network access, only for a plugin the user allowed (per plugin and
+    // version, trust.json). Windows: the AppContainer also gets privateNetworkClientServer, which
+    // internetClient alone does not include. Part of the spec, so a helper is restarted whenever
+    // it changes and a LAN-allowed and a non-LAN plugin never share a helper's grants.
+    bool                     allow_lan     = false;
+    // The plugin's network grants name a local-network host (sandbox_network_target_kind == Lan):
+    // the first use asks the user when no decision exists yet. Not sent to the helper.
+    bool                     lan_wanted    = false;
+    // Version the LAN decision is bound to (descriptor version). Not sent to the helper.
+    std::string              plugin_version;
+    // Owner 2026-12-01 (option 2): services on this computer, reached through EdgeSlicer's HTTP
+    // relay (PluginLocalhostRelay.hpp). Only for a plugin the user allowed (per plugin and version,
+    // trust.json "localhost"). The helper installs the Python shim when set; EdgeSlicer checks
+    // every request again. Part of the spec equality, so a change restarts the helper.
+    bool                     allow_localhost  = false;
+    // The plugin's network grants name localhost, 127.0.0.0/8, ::1 or this PC's own address: the
+    // first use asks when no decision exists yet. Not sent to the helper.
+    bool                     localhost_wanted = false;
+    // This PC's own addresses at spawn, so the helper's shim also relays them (only with
+    // allow_localhost). Not part of the spec equality: a stale list only means a direct attempt.
+    std::vector<std::string> relay_hosts;
     bool                     allow_exec    = false;
     // Parent-gated EDGE_PLUGIN_SANDBOX_SEATBELT_PROBE. Carried in hello so the child can apply
     // the labelled probe without honouring raw env (that would be reachable in release).
@@ -102,6 +138,25 @@ SandboxReport  sandbox_report_from_json(const nlohmann::json& json);
 
 bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b);
 
+// Where a network grant points. Lan: RFC 1918 / link-local / CGNAT / IPv6 ULA and link-local
+// addresses, and names that only resolve on a local network (no dot, .local, .lan, .home,
+// .home.arpa, .internal). Loopback: localhost, 127.0.0.0/8, ::1 (a different mechanism on
+// Windows, not covered by the LAN permission). A target is a URL, host, host:port or [v6]:port.
+enum class NetworkTargetKind { Internet, Lan, Loopback, Invalid };
+NetworkTargetKind sandbox_network_target_kind(const std::string& target);
+bool              permissions_want_lan(const PluginPermissions& permissions);
+// The grants name localhost / 127.0.0.0/8 / ::1 or this PC's own address WITH a port.
+bool              permissions_want_localhost(const PluginPermissions& permissions);
+
+// Whether a helper starts with internet access at the OS level (SandboxSpec::allow_network).
+// Windows: always (the audit hook asks per host, so an Allow takes effect in the running helper).
+// Elsewhere: only with a network grant.
+bool sandbox_internet_at_start(const PluginPermissions& permissions);
+
+// The AppContainer network capabilities a helper for this spec gets (Windows): internetClient
+// when the plugin holds a network grant, privateNetworkClientServer only when allow_lan.
+std::vector<std::string> sandbox_network_capability_names(const SandboxSpec& spec);
+
 // Probe this OS. Landlock ABI 0 on Linux means unavailable (fail closed, never a silent skip).
 SandboxProbe probe_os_sandbox();
 bool         os_sandbox_available();
@@ -118,6 +173,63 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
 // grants that contain one to their direct entries (PluginAuditManager::secret_store_paths()).
 // make_sandbox_spec() calls it last; public for tests.
 void narrow_grants_around_secret_stores(SandboxSpec& spec);
+
+// The read-only grants of a spec (python_home, plugin_root, read-only extra paths) that lie inside
+// another read-only grant of the same spec that is an existing folder: an installed copy's python and
+// resources folders inside the helper's folder. On Windows the outer inheritable ACE already reaches
+// them; granting them again rewrote the whole tree on every helper switch (owner hand test
+// 2026-12-04: 7-12 s per switch). Windows grants these last and only when access is not inherited.
+std::vector<std::string> nested_readonly_grants(const SandboxSpec& spec);
+
+// Windows: the capability every plugin helper token carries for the shared runtime ACEs
+// (SandboxSpec::shared_runtime_paths), as an SDDL SID string; empty elsewhere or when it cannot be
+// derived. Remove the ACE with: icacls <folder> /remove:g *<this SID> /t /c
+std::string shared_runtime_capability_sid();
+// Windows: how many times this process wrote a shared runtime ACE (a tree walk). Tests.
+std::uint64_t shared_runtime_ace_writes_for_testing();
+
+// ---- Packaging (docs/plugins/packaging.md) ------------------------------------------------------
+// What `edge-plugin-host --runtime-acl install|remove` and `--remove-plugin-profiles` do. The NSIS
+// installer of an EDGE_PYTHON_PLUGINS=ON package runs them; nothing else does. No-ops (true, one
+// report line) outside Windows.
+//
+// install: give the shared runtime capability its read-only, inheritable ACE on an installed tree:
+// the folder itself, then python/ and resources/ inside it (they normally inherit it). A tree that
+// ALL APPLICATION PACKAGES can already read (a Program Files install) is left alone. Run elevated by
+// the installer on every install, so an upgrade or a repair install re-applies it; the running app
+// still checks (and, where it may, writes) the same ACE at every helper start.
+bool install_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report);
+// remove: drop that ACE where it is explicit (the folder, python/, resources/). Uninstall only.
+bool remove_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report);
+// Delete this Windows user's EdgeSlicer plugin AppContainer profiles (monikers EdgeSlicer.ph.* and
+// EdgeSlicer.t.*): their registry mappings and %LOCALAPPDATA%\Packages folders. A real uninstall
+// only (the installer skips it on the silent uninstall an upgrade runs). Returns how many it deleted.
+int delete_all_plugin_appcontainer_profiles(std::vector<std::string>& report);
+// False when the volume holding `path` keeps no file permissions (FAT32 / exFAT): an AppContainer
+// cannot be confined there, so the helper must not start with its data folder, its own folder or the
+// bundled Python on such a volume. True on NTFS / ReFS, when the path does not exist yet (its parent
+// is checked) and when Windows cannot say (logged). Always true outside Windows.
+bool volume_keeps_file_permissions(const std::string& path, std::string* why = nullptr);
+
+// make_sandbox_spec caches each plugin's narrowing (keyed on every input). Called on any trust.json
+// save and on plugin install / update / remove / permission changes; the next spec is built afresh.
+void invalidate_sandbox_spec_cache();
+// Invalidates when it goes out of scope, i.e. after the change it guards (every return path).
+struct ScopedSandboxSpecInvalidation
+{
+    ScopedSandboxSpecInvalidation() = default;
+    ScopedSandboxSpecInvalidation(const ScopedSandboxSpecInvalidation&) = delete;
+    ScopedSandboxSpecInvalidation& operator=(const ScopedSandboxSpecInvalidation&) = delete;
+    ~ScopedSandboxSpecInvalidation() { invalidate_sandbox_spec_cache(); }
+};
+struct SandboxSpecCacheStats
+{
+    std::uint64_t hits   = 0;
+    std::uint64_t misses = 0;
+};
+SandboxSpecCacheStats sandbox_spec_cache_stats();
+// Tests: false always narrows afresh (the reference for "a hit equals a fresh build"). Clears the cache.
+void set_sandbox_spec_cache_enabled_for_testing(bool enabled);
 
 // Writable directory for the helper diagnostic log: write_root if set, else <data_dir>/plugin_host.
 std::string host_child_log_dir(const SandboxSpec& spec);
@@ -197,6 +309,10 @@ std::wstring win_appcontainer_profile_name(const std::string& plugin_key);
 bool win_build_pipe_security_descriptor(void* container_sid, void** out_sd, std::string& error);
 // Paths that received a package-SID ACE during the current prepare (skipped RO grants omitted).
 std::vector<std::string> win_granted_paths_for_testing();
+// True when the process (a HANDLE) runs with the named AppContainer capability (e.g.
+// "privateNetworkClientServer") in its token. Tests check the helper's grants with it.
+bool                     win_process_has_capability_for_testing(void* process, const std::string& capability_name,
+                                                                std::string* why = nullptr);
 std::wstring             win_current_package_sid_string_for_testing();
 // Last package SID from prepare. Survives close_parent_sandbox (current is cleared).
 std::wstring             win_last_package_sid_string_for_testing();
@@ -238,6 +354,32 @@ bool sandbox_unavailable_prompt_aborted();
 // override / test env) allowed an unsandboxed run. Default is Don't run.
 bool allow_unsandboxed_run(const std::string& plugin_key, const std::string& reason, bool& applied_out, std::string& error);
 
+// The same decision without a prompt: true only when the user already chose "Run anyway" for
+// this plugin's current files (or a test disabled the sandbox). Background work that must never
+// pop a dialog (lifecycle events) uses this.
+bool unsandboxed_run_already_allowed(const std::string& plugin_key);
+
 std::string sandbox_unavailable_message(const std::string& plugin_key, const std::string& reason);
+
+// Local-network consent (owner 2026-12-01): "<plugin> wants to talk to devices on your local
+// network". Default button is Don't allow. The answer is stored per plugin and version
+// (plugin_trust::set_lan_access); a dialog that cannot be shown (shutdown, abort) denies without
+// storing anything. Tests install a seam; an unset seam in a test run shows nothing and denies.
+enum class LanConsentChoice { Deny, Allow };
+using LanConsentPrompt = std::function<LanConsentChoice(const std::string& plugin_key, const std::string& plugin_name)>;
+void set_lan_consent_prompt_for_testing(LanConsentPrompt prompt);
+// Returns true when the plugin may use the local network. Asks only when no decision exists for
+// this version; a stored Allow/Deny is returned without a dialog.
+bool request_lan_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error);
+std::string lan_consent_message(const std::string& plugin_name);
+
+// Localhost consent (owner 2026-12-01, option 2): "<plugin> wants to talk to services on this
+// computer (localhost)". Same rules as the LAN question; its own seam.
+void        set_localhost_consent_prompt_for_testing(LanConsentPrompt prompt);
+bool        request_localhost_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error);
+// The question lists each granted host:port ("127.0.0.1:8000, localhost:7912").
+std::string localhost_consent_message(const std::string& plugin_name, const std::vector<std::string>& targets);
+// Those host:port entries for a registered plugin (relay_localhost_grant_targets of its grants).
+std::vector<std::string> localhost_consent_targets(const std::string& plugin_key);
 
 } // namespace Slic3r::plugin_ipc

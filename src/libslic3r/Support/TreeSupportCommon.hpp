@@ -458,8 +458,10 @@ public:
     SupportMaterialInterfacePattern roof_pattern;
     /*!
      * \brief Pattern used in the support infill.
+     * The constructor from the mesh group settings sets it from the config; only the default constructor leaves it
+     * at this value. operator== compares it, so it is never left uninitialized.
      */
-    SupportMaterialPattern support_pattern;
+    SupportMaterialPattern support_pattern { smpDefault };
     /*!
      * \brief Line width of the support roof.
      */

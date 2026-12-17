@@ -1,4 +1,5 @@
 #include "GLGizmoMove.hpp"
+#include "GizmoViewSize.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 //BBS: GUI refactor
@@ -8,6 +9,7 @@
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/CameraUtils.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -116,7 +118,10 @@ void GLGizmoMove3D::on_start_dragging()
     m_displacement = Vec3d::Zero();
     const BoundingBoxf3& box = m_parent.get_selection().get_bounding_box();
     m_starting_drag_position = m_grabbers[m_hover_id].matrix * m_grabbers[m_hover_id].center;
-    m_starting_box_center = box.center();
+    // Edge: the arrow's own origin (the box centre in the current reference system), so the drag direction is the
+    // arrow's axis also when the arrow is short (capped to the view) and the world box centre differs from it
+    // (a rotated part in Object / Part coordinates).
+    m_starting_box_center = m_grabbers[m_hover_id].matrix.translation();
     m_starting_box_bottom_center = box.center();
     m_starting_box_bottom_center(2) = box.min(2);
 }
@@ -151,6 +156,8 @@ void GLGizmoMove3D::on_dragging(const UpdateData& data)
 void GLGizmoMove3D::on_render()
 {
     const Selection& selection = m_parent.get_selection();
+    if (selection.is_empty())
+        return;
 
     // Drawn against the scene depth, before it is cleared for the grabbers.
     if (m_snap_enabled)
@@ -174,12 +181,17 @@ void GLGizmoMove3D::on_render()
 
     const Vec3d zero = Vec3d::Zero();
 
+    // Edge: an arrow reaches space_size beyond the box as before, but at most GizmoMoveMaxLengthFraction of the
+    // smaller side of the 3D view, so the arrows of a big part seen up close stay on screen.
+    auto arrow_length = [this, space_size](double half_size) {
+        return view_clamped_length(half_size + double(space_size), m_center, GizmoMoveMaxLengthFraction);
+    };
     // x axis
-    m_grabbers[0].center = {m_bounding_box.max.x() + space_size, 0, 0};
+    m_grabbers[0].center = {arrow_length(m_bounding_box.max.x()), 0, 0};
     // y axis
-    m_grabbers[1].center = {0, m_bounding_box.max.y() + space_size,0};
+    m_grabbers[1].center = {0, arrow_length(m_bounding_box.max.y()), 0};
     // z axis
-    m_grabbers[2].center = {0,0, m_bounding_box.max.z() + space_size};
+    m_grabbers[2].center = {0, 0, arrow_length(m_bounding_box.max.z())};
 
     for (int i = 0; i < 3; ++i) {
         m_grabbers[i].color       = AXES_COLOR[i];
@@ -951,25 +963,24 @@ void GLGizmoMove3D::snap_commit()
         return;
     }
 
-    // Written straight to the ModelInstance rather than through GLCanvas3D::do_move(): its
-    // "fix flying instances" pass would drop an object snapped onto another one back to the bed.
-    // Same approach as the Measure gizmo's assembly fit.
-    const int object_idx   = first->object_idx();
-    const int instance_idx = first->instance_idx();
-    Model&    model        = wxGetApp().plater()->model();
+    const int object_idx = first->object_idx();
+    Model&    model      = wxGetApp().plater()->model();
     if (object_idx < 0 || object_idx >= (int) model.objects.size())
         return;
     ModelObject* model_object = model.objects[object_idx];
-    if (instance_idx < 0 || instance_idx >= (int) model_object->instances.size())
-        return;
 
+    // Auto-Drop (D14): an object snapped onto another one is lifted on purpose. Its Auto-Drop goes off in the same
+    // undo step, so do_move() and later moves keep it there. One snapped onto the bed keeps the flag.
     wxGetApp().plater()->take_snapshot(L("Snap to surface"));
-    model_object->instances[instance_idx]->set_transformation(first->get_instance_transformation());
-    model_object->invalidate_bounding_box();
-    selection.notify_instance_update(object_idx, instance_idx);
-    wxGetApp().obj_list()->update_info_items(size_t(object_idx));
-    wxGetApp().obj_list()->update_plate_values_for_items();
-    m_parent.post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_MOVED));
+    double min_z = std::numeric_limits<double>::max();
+    for (unsigned int idx : selection.get_volume_idxs()) {
+        const GLVolume* v = selection.get_volume(idx);
+        if (v != nullptr && !v->is_modifier && !v->is_wipe_tower)
+            min_z = std::min(min_z, v->transformed_convex_hull_bounding_box().min.z());
+    }
+    if (min_z != std::numeric_limits<double>::max() && min_z >= AUTO_DROP_FLOATING_Z)
+        wxGetApp().plater()->turn_off_auto_drop_after_lift(*model_object, _u8L("snap to surface"));
+    m_parent.do_move("");
 }
 
 void GLGizmoMove3D::snap_spin_in_place(double angle)
@@ -1123,7 +1134,7 @@ void GLGizmoMove3D::render_snap_to_surface_ui(ImGuiWrapper* imgui, float wrap_wi
     if (ImGui::IsItemHovered())
         imgui->tooltip(_L("Pick a face of the selected object or part, then drag it onto another object. The face stays flush "
                           "with the surface under the cursor and the selection turns to follow it. An object snapped onto another "
-                          "one is not dropped back to the bed; merge them into one object to keep them together."),
+                          "one gets Auto-Drop turned off, so it stays there when moved later."),
                        wrap_width);
     if (!m_snap_enabled)
         return;

@@ -2,7 +2,10 @@
 
 #include "Config.hpp"
 #include "Exception.hpp"
+#include "LifecycleFire.hpp"
 #include "Preset.hpp"
+#include "PresetGcodeSync.hpp"
+#include <optional>
 #include "StartupProfile.hpp"
 #include "BambuFlowSupport.hpp"
 #include "ToolSlots.hpp"
@@ -27,6 +30,8 @@
 #endif /* L */
 
 #include <algorithm>
+#include <cmath>
+#include <tuple>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -709,6 +714,9 @@ Preset::Type Preset::get_type_from_string(std::string type_str)
 }
 
 
+// The .info key of a recorded G-code base (Preset::gcode_bases): "gcode_base_<key>".
+static const char *const GCODE_BASE_INFO_PREFIX = "gcode_base_";
+
 void Preset::load_info(const std::string& file)
 {
     try {
@@ -735,6 +743,12 @@ void Preset::load_info(const std::string& file)
             else if (v.first.compare("updated_time") == 0) {
                 std::string time = v.second.get_value<std::string>();
                 this->updated_time = std::atoll(time.c_str());
+            }
+            // Printer G-code sync: the shipped text each edited machine G-code field was based on.
+            else if (v.first.rfind(GCODE_BASE_INFO_PREFIX, 0) == 0 && v.first.size() > strlen(GCODE_BASE_INFO_PREFIX)) {
+                std::string hash = v.second.get_value<std::string>();
+                if (!hash.empty())
+                    this->gcode_bases[v.first.substr(strlen(GCODE_BASE_INFO_PREFIX))] = hash;
             }
         }
     }
@@ -772,6 +786,8 @@ void Preset::save_info(std::string file)
     c << "setting_id" << " = " << this->setting_id << std::endl;
     c << "base_id" << " = " << this->base_id << std::endl;
     c << "updated_time" << " = " << std::to_string(this->updated_time) << std::endl;
+    for (const auto &[key, hash] : this->gcode_bases)
+        c << GCODE_BASE_INFO_PREFIX << key << " = " << hash << std::endl;
 
     InstanceLock instance_lock(user_presets_lock_path());
     std::string  err;
@@ -1252,10 +1268,10 @@ static std::vector<std::string> s_Preset_print_options {
     "top_shell_layers", "top_shell_thickness", "top_surface_density", "bottom_surface_density", "bottom_shell_layers", "bottom_shell_thickness",
     "top_color_penetration_layers", "bottom_color_penetration_layers",
     "extra_perimeters_on_overhangs", "ensure_vertical_shell_thickness", "reduce_crossing_wall", "detect_thin_wall", "offset_layers", "detect_overhang_wall", "unsupported_wall_last", "overhang_reverse", "overhang_reverse_threshold","overhang_reverse_internal_only", "wall_direction",
-    "seam_position", "staggered_inner_seams", "seam_prefer_part_joints", "wall_sequence", "is_infill_first", "sparse_infill_density","fill_multiline", "adaptive_infill_mode", "adaptive_infill_interior_density", "adaptive_infill_gradient", "gyroid_optimized", "sparse_infill_pattern", "sparse_infill_smooth_factor", "lateral_lattice_angle_1", "lateral_lattice_angle_2", "infill_overhang_angle", "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle", "top_surface_pattern", "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction", "undertop_surface_pattern", "bottom_surface_pattern", "top_surface_fill_order", "bottom_surface_fill_order",
+    "seam_position", "staggered_inner_seams", "seam_prefer_part_joints", "wall_sequence", "is_infill_first", "sparse_infill_density","fill_multiline", "sparse_infill_strategy", "adaptive_infill_mode", "adaptive_infill_interior_density", "adaptive_infill_gradient", "gyroid_optimized", "sparse_infill_pattern", "sparse_infill_smooth_factor", "lateral_lattice_angle_1", "lateral_lattice_angle_2", "infill_overhang_angle", "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle", "top_surface_pattern", "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction", "bottom_surface_expansion", "bottom_surface_expansion_margin", "bottom_surface_expansion_direction", "undertop_surface_pattern", "bottom_surface_pattern", "top_surface_fill_order", "bottom_surface_fill_order",
     "infill_direction", "solid_infill_direction", "top_layer_direction", "bottom_layer_direction", "counterbore_hole_bridging","infill_shift_step", "sparse_infill_rotate_template", "solid_infill_rotate_template", "symmetric_infill_y_axis", "infill_complete_top","skeleton_infill_density", "infill_lock_depth", "skin_infill_depth", "skin_infill_density",
     "align_infill_direction_to_model", "center_of_surface_pattern", "separated_infills", "extra_solid_infills",
-    "minimum_sparse_infill_area", "reduce_infill_retraction","internal_solid_infill_pattern","gap_fill_target",
+    "minimum_sparse_infill_area", "reduce_infill_retraction_mode","internal_solid_infill_pattern","gap_fill_target",
     "ironing_type", "ironing_pattern", "ironing_flow", "ironing_speed", "ironing_spacing", "ironing_angle", "ironing_angle_fixed", "ironing_inset",
     "zaa_enabled", "zaa_minimize_perimeter_height", "zaa_dont_alternate_fill_direction", "zaa_min_z", "zaa_speed_scaling", "zaa_max_segment_rate", "curved_tops_enabled", "curved_tops_layers", "curved_tops_max_angle", "curved_tops_nozzle_tolerance", "curved_tops_pattern",
     // EdgeSlicer, curved tops P3: developer overrides (Developer mode only; never in a system or vendor profile).
@@ -1282,23 +1298,23 @@ static std::vector<std::string> s_Preset_print_options {
     "support_interface_pattern", "support_interface_spacing", "support_interface_loop_pattern",
     "support_top_z_distance", "support_on_build_plate_only","support_critical_regions_only", "bridge_no_support", "thick_bridges", "thick_internal_bridges","dont_filter_internal_bridges","enable_extra_bridge_layer", "max_bridge_length", "print_sequence", "print_order", "support_remove_small_overhang",
     "filename_format", "wall_filament", "outer_wall_filament", "support_bottom_z_distance",
-    "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament", "ironing_filament", "support_filament", "support_interface_filament", "support_filament_matching","support_interface_not_for_body",
+    "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament", "ironing_filament", "brim_filament_id", "support_filament", "support_interface_filament", "support_filament_matching","support_interface_not_for_body",
     "support_interface_interlock", "support_interface_interlock_layers", "support_interface_interlock_beam_lines", "support_interface_nozzle_temperature",
-    "ooze_prevention", "standby_temperature_delta", "preheat_time","delta_temperature","preheat_steps", "interface_shells", "line_width", "initial_layer_line_width", "inner_wall_line_width",
+    "ooze_prevention", "standby_temperature_delta", "preheat_time","delta_temperature","preheat_steps", "interface_shells", "line_width", "initial_layer_line_width", "initial_layer_infill_line_width", "inner_wall_line_width",
     "outer_wall_line_width", "sparse_infill_line_width", "internal_solid_infill_line_width",
     "skin_infill_line_width","skeleton_infill_line_width", "locked_skin_infill_pattern", "locked_skeleton_infill_pattern", "infill_instead_top_bottom_surfaces",
     "top_surface_line_width", "support_line_width", "infill_wall_overlap","top_bottom_infill_wall_overlap", "bridge_flow", "bridge_line_width", "bridge_expansion_extra", "internal_bridge_flow",
-    "elefant_foot_compensation", "elefant_foot_compensation_layers", "elefant_foot_layers_density", "xy_contour_compensation", "xy_hole_compensation", "enable_circle_compensation", "circle_compensation_manual_offset", "apply_scarf_seam_on_circles", "resolution", "enable_prime_tower", "preload_all_filaments",
-    "prime_tower_width", "prime_tower_brim_width", "prime_volume", "prime_tower_brim_chamfer", "prime_tower_brim_chamfer_max_width",
+    "elefant_foot_compensation", "elefant_foot_compensation_layers", "elefant_foot_layers_density", "xy_contour_compensation", "xy_hole_compensation", "enable_circle_compensation", "circle_compensation_manual_offset", "apply_scarf_seam_on_circles", "resolution", "enable_prime_tower", "preload_all_filaments", "prime_tower_per_object", "object_prime_tower",
+    "prime_tower_width", "prime_tower_brim_width", "prime_volume", "prime_volume_mode", "prime_tower_brim_chamfer", "prime_tower_brim_chamfer_max_width",
     "wipe_tower_no_sparse_layers", "wipe_tower_sparse_layers_combination", "compatible_printers", "compatible_printers_condition", "inherits",
     "flush_into_infill", "flush_into_objects", "flush_into_support",
      "tree_support_branch_angle", "tree_support_angle_slow", "tree_support_wall_count",
-     "stabilizer_supports", "stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_diameter", "stabilizer_tip_gap", "stabilizer_pillar_diameter", "stabilizer_max_island_width", "stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_brace_max_unbraced", "stabilizer_brace_max_span", "stabilizer_column_shape", "stabilizer_column_width", "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern", "hollow_interior", "hollow_shell_thickness",
+     "stabilizer_supports", "stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_diameter", "stabilizer_tip_gap", "stabilizer_pillar_diameter", "stabilizer_max_island_width", "stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_brace_max_unbraced", "stabilizer_brace_max_span", "stabilizer_column_shape", "stabilizer_column_width", "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern", "stabilizer_rib_tine_spacing", "stabilizer_rib_grip_from", "support_fins", "support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows", "support_fin_lean_side_only", "support_fin_walls", "support_fin_wall_spacing", "support_fin_wall_cutouts", "support_anchors", "support_anchor_direction", "support_anchor_tip_diameter", "support_anchor_gap", "support_anchor_count", "support_anchor_spacing", "brim_fins", "brim_fin_radius", "brim_fin_height", "brim_fin_gap", "brim_fin_web_gap", "brim_fin_web_width", "brim_fin_web_layout", "brim_fin_web_offset", "brim_fin_corner_angle", "brim_fin_corner_radius", "brim_fin_count", "hollow_interior", "hollow_shell_thickness",
      "tree_support_top_rate", "tree_support_branch_distance", "tree_support_tip_diameter",
      "tree_support_branch_diameter", "tree_support_branch_diameter_angle",
      "detect_narrow_internal_solid_infill",
      "gcode_add_line_number", "enable_arc_fitting", "precise_z_height", "infill_combination","infill_combination_max_layer_height", /*"adaptive_layer_height",*/
-     "support_bottom_interface_spacing", "enable_overhang_speed", "overhang_shadow_inner_wall", "overhang_shadow_speed_ratio", "overhang_shadow_distance", "slowdown_for_curled_perimeters", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed",
+     "support_bottom_interface_spacing", "enable_overhang_speed", "enable_height_slowdown", "slowdown_start_height", "slowdown_start_speed", "slowdown_start_acc", "slowdown_end_height", "slowdown_end_speed", "slowdown_end_acc", "overhang_shadow_inner_wall", "overhang_shadow_speed_ratio", "overhang_shadow_distance", "slowdown_for_curled_perimeters", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed",
      "layer_time_speed_smoothing", "layer_time_speed_max_variation", "layer_time_speed_max_speedup",
      "layer_time_speed_max_slowdown", "layer_time_speed_max_time_increase", "layer_time_speed_slowdown_scope",
      "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
@@ -1311,7 +1327,7 @@ static std::vector<std::string> s_Preset_print_options {
      "post_process", "slicing_pipeline_plugin", "plugins", "print_plugin_config_overrides", "process_change_extrusion_role_gcode", "min_length_factor", "wall_maximum_resolution", "wall_maximum_deviation",
      "small_perimeter_speed", "small_perimeter_threshold", "small_support_perimeter_speed", "small_support_perimeter_threshold","bridge_angle","internal_bridge_angle", "relative_bridge_angle", "filter_out_gap_fill", "travel_acceleration","first_layer_travel_acceleration","initial_layer_travel_acceleration","inner_wall_acceleration", "min_width_top_surface",
      "default_jerk", "outer_wall_jerk", "inner_wall_jerk", "infill_jerk", "top_surface_jerk", "initial_layer_jerk","travel_jerk","first_layer_travel_jerk","default_junction_deviation",
-     "top_solid_infill_flow_ratio","bottom_solid_infill_flow_ratio","only_one_wall_first_layer", "print_flow_ratio", "seam_gap",
+     "top_solid_infill_flow_ratio","bottom_solid_infill_flow_ratio","only_one_wall_first_layer", "only_one_wall_bottom", "print_flow_ratio", "seam_gap",
      "role_based_wipe_speed", "wipe_speed", "accel_to_decel_enable", "accel_to_decel_factor", "wipe_on_loops", "wipe_inward", "wipe_inward_distance", "wipe_before_external_loop", "retract_after_outer_wall",
      "bridge_density","internal_bridge_density", "precise_outer_wall", "bridge_acceleration",
      "sparse_infill_acceleration", "internal_solid_infill_acceleration", "tree_support_auto_brim", 
@@ -1330,8 +1346,8 @@ static std::vector<std::string> s_Preset_print_options {
      "toolchange_ordering",
      "toolchange_cyclic_order",
      "toolchange_cyclic_first_layer",
-     "wipe_tower_rotation_angle", "wipe_tower_wall_gap", "wipe_tower_stagger_toolchange_start",
-     "wipe_tower_interface_temp", "wipe_tower_interface_run_in", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger",
+     "wipe_tower_rotation_angle", "wipe_tower_wall_gap", "wipe_tower_stagger_toolchange_start", "wipe_tower_material_blocks", "flush_into_prime_tower", "mixed_layering_shared_pass",
+     "wipe_tower_interface_temp", "wipe_tower_interface_run_in", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger", "wipe_tower_run_in_trigger",
      "enable_tower_interface_features", "enable_tower_interface_cooldown_during_tower",
      "tree_support_branch_distance_organic", "tree_support_branch_diameter_organic", "tree_support_branch_angle_organic",
      "hole_to_polyhole", "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "hole_to_polyhole_max_edges", "mmu_segmented_region_max_width", "mmu_segmented_region_interlocking_depth",
@@ -1351,7 +1367,7 @@ static std::vector<std::string> s_Preset_filament_options {
     "filament_extruder_variant", "filament_self_index", // Ultra (dual-nozzle)
     "filament_nozzle_variants", // per-nozzle process P4: values per nozzle size / flow / tool
     /*"filament_colour", */ "default_filament_colour","required_nozzle_HRC","filament_diameter", "pellet_flow_coefficient", "filament_type", "filament_soluble", "filament_is_support",
-    "filament_max_volumetric_speed",
+    "filament_max_volumetric_speed", "filament_adaptive_volumetric_speed", "volumetric_speed_coefficients",
     "filament_flow_ratio", "filament_density", "filament_cost", "filament_z_offset", "filament_minimal_purge_on_wipe_tower",
     "nozzle_temperature", "nozzle_temperature_initial_layer",
     // BBS
@@ -1361,7 +1377,7 @@ static std::vector<std::string> s_Preset_filament_options {
     "graphic_effect_plate_temp", "graphic_effect_plate_temp_initial_layer",
     // "bed_type",
     //BBS:temperature_vitrification
-    "temperature_vitrification", "fins_extrude_safe_temp", "filament_prime_volume", "filament_prime_volume_nc", "filament_prime_tower_speed_factor_curve", "filament_adhesiveness_category", "filament_is_high_temperature", "reduce_fan_stop_start_freq", "dont_slow_down_outer_wall",
+    "temperature_vitrification", "fins_extrude_safe_temp", "filament_prime_volume", "filament_prime_volume_nc", "filament_prime_tower_speed_factor_curve", "filament_adhesiveness_category", "filament_metal_stickiness", "filament_is_high_temperature", "reduce_fan_stop_start_freq", "dont_slow_down_outer_wall",
     "slow_down_for_layer_cooling", "fan_min_speed",
     "fan_max_speed", "enable_overhang_bridge_fan", "overhang_fan_speed", "overhang_fan_threshold", "close_fan_the_first_x_layers", "full_fan_speed_layer", "initial_layer_fan_speed", "fan_cooling_layer_time", "slow_down_layer_time", "slow_down_min_speed",
     "filament_start_gcode", "filament_end_gcode", "filament_change_extrusion_role_gcode", "filament_plugin_config_overrides",
@@ -1378,8 +1394,15 @@ static std::vector<std::string> s_Preset_filament_options {
     //SoftFever
     "enable_pressure_advance", "pressure_advance","adaptive_pressure_advance","adaptive_pressure_advance_model","adaptive_pressure_advance_overhangs", "adaptive_pressure_advance_bridges","chamber_temperature", "chamber_minimal_temperature", "filament_shrink","filament_shrinkage_compensation_z", "support_material_interface_fan_speed","internal_bridge_fan_speed", "filament_notes" /*,"filament_seam_gap"*/,
     "ironing_fan_speed",
+    // Bambu Studio 02.09.01.70: auxiliary fan early layers, the optional (left) auxiliary fan, pre-start fan time
+    "close_additional_fan_first_x_layers", "first_x_layer_fan_speed", "additional_fan_full_speed_layer",
+    "optional_cooling_fan_speed", "close_optional_fan_first_x_layers", "first_x_layer_optional_fan_speed", "optional_fan_full_speed_layer",
+    "pre_start_fan_time",
     // Orca #11194: filament ironing overrides
     "filament_ironing_flow", "filament_ironing_spacing", "filament_ironing_inset", "filament_ironing_speed",
+    // Bambu Studio 02.09.01.70 filament overhang overrides (Setting Overrides > Speed)
+    "override_process_overhang_speed", "filament_enable_overhang_speed", "filament_overhang_1_4_speed", "filament_overhang_2_4_speed",
+    "filament_overhang_3_4_speed", "filament_overhang_4_4_speed", "filament_overhang_totally_speed", "filament_bridge_speed",
     "filament_loading_speed", "filament_loading_speed_start",
     "filament_unloading_speed", "filament_unloading_speed_start", "filament_toolchange_delay", "filament_cooling_moves", "filament_stamping_loading_speed", "filament_stamping_distance",
     "filament_cooling_initial_speed", "filament_cooling_final_speed", "filament_ramming_parameters",
@@ -1408,6 +1431,7 @@ static std::vector<std::string> s_Preset_filament_options {
     // (M620.10, M620.11, M620.15). The BBL, Orca filament library and Snapmaker profiles carry them;
     // without them here the loader dropped them and the G-code always ran on the defaults.
     "filament_flush_volumetric_speed", "filament_flush_temp", "filament_flush_temp_fast", "filament_cooling_before_tower",
+    "min_temperature_when_ec",
     "filament_flow_support"
     };
 
@@ -1433,18 +1457,19 @@ static std::vector<std::string> s_Preset_printer_options {
     "extruder_printable_height", "grab_length", "hotend_cooling_rate", "hotend_heating_rate", "hotend_cooling_rate_on_rack", "nozzle_flush_dataset",
     "enable_pre_heating", // BBS: idle-nozzle pre-cooling / pre-heating (GCode/PreCoolingInjector)
     "handle_hotend_as_extruder", // BBS 2.9.1 H3C: rack hotends keep their filament (estimate, flush)
+    "support_fast_purge_mode", // BBS: the printer flushes in Fast purge mode (A2L 0.4)
     "tool_slot_model", "support_filament_nozzle_mapping", "extruder_rack_nozzle_diameter", // per-nozzle process P4
     "printer_technology",
     "printable_area", "bed_exclude_area","bed_custom_texture", "bed_custom_model", "gcode_flavor",
     "gcode_skip_config_block", "fan_kickstart", "part_cooling_fan_min_pwm", "fan_speedup_time", "fan_speedup_overhangs",
-    "single_extruder_multi_material", "manual_filament_change", "file_start_gcode", "machine_start_gcode", "machine_end_gcode", "unload_filaments_at_end", "before_layer_change_gcode", "printing_by_object_gcode", "layer_change_gcode", "time_lapse_gcode", "change_filament_gcode", "change_extrusion_role_gcode",
+    "single_extruder_multi_material", "manual_filament_change", "multiace_purge_from_flush_volumes", "file_start_gcode", "machine_start_gcode", "machine_end_gcode", "unload_filaments_at_end", "before_layer_change_gcode", "printing_by_object_gcode", "layer_change_gcode", "time_lapse_gcode", "change_filament_gcode", "change_extrusion_role_gcode",
     "printer_model", "printer_variant", "printable_height", "extruder_clearance_radius", "extruder_clearance_max_radius", "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod", "extruder_clearance_dist_to_rod",
     "nozzle_height",
     "head_nozzle_protrusion", "head_max_surface_angle", "head_nozzle_contact_record", // EdgeSlicer: curved tops on any printer
     "default_print_profile", "inherits",
     "silent_mode",
     "scan_first_layer", "enable_power_loss_recovery", "machine_load_filament_time", "machine_unload_filament_time", "machine_tool_change_time", "machine_prepare_time", "tool_change_temprature_wait", "time_cost", "machine_pause_gcode", "template_custom_gcode",
-    "nozzle_type", "nozzle_hrc","auxiliary_fan", "nozzle_volume","upward_compatible_machine", "z_hop_types", "z_hop_when_prime", "travel_slope", "retract_lift_enforce","support_chamber_temp_control","support_air_filtration","printer_structure","farthest_point_timelapse",
+    "nozzle_type", "nozzle_hrc","auxiliary_fan", "sync_auxiliary_fan_to_second_fan", "aux_fan_independent_control", "aux_fan_standard_side", "nozzle_volume", "printer_flush_multiplier","upward_compatible_machine", "z_hop_types", "z_hop_when_prime", "travel_slope", "retract_lift_enforce","support_chamber_temp_control","support_air_filtration","support_cooling_filter","cooling_filter_enabled","printer_structure","farthest_point_timelapse",
     "best_object_pos","head_wrap_detect_zone",
     "host_type", "print_host", "printhost_apikey", "flashforge_serial_number", "bbl_use_printhost",
     "print_host_webui",
@@ -1454,7 +1479,10 @@ static std::vector<std::string> s_Preset_printer_options {
     "cooling_tube_retraction",
     "cooling_tube_length", "high_current_on_filament_swap", "parking_pos_retraction", "extra_loading_move", "wipe_tower_type", "purge_in_prime_tower", "enable_filament_ramming", "tool_change_on_wipe_tower", "wait_for_temp_on_wipe_tower", "ramming_line_width_ratio", "enable_change_pressure_when_wiping", "ramming_pressure_advance_value", 
     "z_offset",
-    "disable_m73", "preferred_orientation", "emit_machine_limits_to_gcode", "pellet_modded_printer", "support_multi_bed_types", "default_bed_type", "bed_mesh_min","bed_mesh_max","bed_mesh_probe_distance", "adaptive_bed_mesh_margin", "enable_long_retraction_when_cut","long_retractions_when_cut","retraction_distances_when_cut",
+    "disable_m73", "bed_leveling_tool",
+    // EdgeSlicer print modes (Sovol M1D)
+    "print_mode_support", "print_mode_copy_exclude_area", "print_mode_mirror_exclude_area",
+    "preferred_orientation", "emit_machine_limits_to_gcode", "pellet_modded_printer", "support_multi_bed_types", "default_bed_type", "bed_mesh_min","bed_mesh_max","bed_mesh_probe_distance", "adaptive_bed_mesh_margin", "enable_long_retraction_when_cut","long_retractions_when_cut","retraction_distances_when_cut",
     "printer_flow_support"
     };
 
@@ -2753,6 +2781,19 @@ static bool profile_print_params_same(const DynamicPrintConfig &cfg_old, const D
 
 // Load a preset from an already parsed config file, insert it into the sorted sequence of presets
 // and select it, losing previous modifications.
+bool is_unreported_project_reset_key(const std::string &key)
+{
+    // Printer bindings and names the loader itself rewrites; the reset of these is not a lost setting.
+    static const std::set<std::string> s_keys{
+        "compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition",
+        "inherits", "print_settings_id", "filament_settings_id", "printer_settings_id", "filament_ids", "filament_id",
+        "setting_id", "renamed_from", "default_print_profile", "default_filament_profile",
+        // The plate thumbnail sizes, rewritten for the printer model when a project is written.
+        "thumbnails",
+    };
+    return s_keys.count(key) != 0;
+}
+
 // Only a single profile could be edited at at the same time, which introduces complexity when loading
 // filament profiles for multi-extruder printers.
 std::pair<Preset*, bool> PresetCollection::load_external_preset(
@@ -2769,7 +2810,8 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
     // Select the preset after loading?
     LoadAndSelect                select,
     const Semver                file_version,
-    const std::string           filament_id)
+    const std::string           filament_id,
+    const ExternalPresetResetPolicy *reset_policy)
 {
     // Load the preset over a default preset, so that the missing fields are filled in from the default preset.
     DynamicPrintConfig cfg(this->default_preset_for(combined_config).config);
@@ -2792,37 +2834,56 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
         it = this->find_preset_renamed(original_name);
         found = it != m_presets.end();
     }
+    // Put a key the list does not name back to the parent's value, unless the policy keeps it.
+    const std::set<std::string> *held_keys = reset_policy != nullptr ? reset_policy->held_keys : nullptr;
+    auto reset_unlisted = [&](const Preset &base) {
+        const bool keep = reset_policy != nullptr &&
+            (reset_policy->keep_all ||
+             (base.vendor != nullptr && reset_policy->current_vendors != nullptr && reset_policy->current_vendors->count(base.vendor->id) != 0));
+        for (auto &opt : keys) {
+            if (different_settings_list.find(opt) != different_settings_list.end())
+                continue;
+            const ConfigOption *opt_src = base.config.option(opt);
+            ConfigOption       *opt_dst = cfg.option(opt);
+            if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
+                // A key the project does not hold carries the default preset's value: it always follows the parent.
+                // So does a value the app composed into the project file rather than took from this preset.
+                // And a list that differs from the parent's only in its length: the entries the project holds agree,
+                // the layout does not (a filament slot split out of a project, per-variant lists). A layout the loader
+                // rebuilds is not a value anybody set.
+                bool layout_only = false;
+                if (opt_src->is_vector()) {
+                    const auto *vec_src = static_cast<const ConfigOptionVectorBase *>(opt_src);
+                    const auto *vec_dst = static_cast<const ConfigOptionVectorBase *>(opt_dst);
+                    if (vec_src->size() != vec_dst->size()) {
+                        const std::vector<std::string> a = vec_src->vserialize();
+                        const std::vector<std::string> b = vec_dst->vserialize();
+                        const size_t                   n = std::min(a.size(), b.size());
+                        layout_only = std::equal(a.begin(), a.begin() + n, b.begin());
+                    }
+                }
+                const bool held = (held_keys != nullptr ? held_keys->count(opt) != 0 : combined_config.has(opt)) && !layout_only &&
+                                  !(reset_policy != nullptr && reset_policy->follow_parent_keys != nullptr &&
+                                    reset_policy->follow_parent_keys->count(opt) != 0);
+                if (held && keep)
+                    continue;
+                BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to the value of %3%: %4%, preset_name %5%")
+                        %opt %(opt_dst->serialize()) %base.name %(opt_src->serialize()) %original_name;
+                if (held && reset_policy != nullptr && reset_policy->reset_keys != nullptr && !is_unreported_project_reset_key(opt))
+                    reset_policy->reset_keys->push_back(opt);
+                opt_dst->set(opt_src);
+            }
+        }
+    };
     if (!inherits.empty() && (different_settings_list.size() > 0)) {
         auto iter = this->find_preset_internal(inherits);
         if (iter == m_presets.end() || iter->name != inherits)
             iter = this->find_preset_renamed(inherits);
-        if (iter != m_presets.end()) {
-            //std::vector<std::string> dirty_options = cfg.diff(iter->config);
-            for (auto &opt : keys) {
-                if (different_settings_list.find(opt) != different_settings_list.end())
-                    continue;
-                ConfigOption *opt_src = iter->config.option(opt);
-                ConfigOption *opt_dst = cfg.option(opt);
-                if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
-                    BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to inherit's value %3%, preset_name %4%, inherits_name %5%")
-                            %opt %(opt_dst->serialize()) %(opt_src->serialize()) %original_name %inherits;
-                    opt_dst->set(opt_src);
-                }
-            }
-        }
+        if (iter != m_presets.end())
+            reset_unlisted(*iter);
     }
     else if (found && it->is_system && (different_settings_list.size() > 0)) {
-        for (auto &opt : keys) {
-            if (different_settings_list.find(opt) != different_settings_list.end())
-                continue;
-            ConfigOption *opt_src = it->config.option(opt);
-            ConfigOption *opt_dst = cfg.option(opt);
-            if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
-                BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to new_value %3%, preset_name %4%")
-                        %opt %(opt_dst->serialize()) %(opt_src->serialize()) %original_name;
-                opt_dst->set(opt_src);
-            }
-        }
+        reset_unlisted(*it);
     }
 
     // Ultra: a project preset decides its own printers ("Use for every printer" in the Save Preset
@@ -2835,6 +2896,14 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
         Preset::compatible_printers_condition(cfg) = Preset::compatible_printers_condition(it->config);
     }
 
+    if (reset_policy != nullptr && reset_policy->force_copy) {
+        // The copy keeps the preset of that name as its parent (a system preset) or that preset's parent.
+        if (found && inherits.empty())
+            inherits = it->vendor ? it->name : it->inherits();
+        found  = false;
+        select = LoadAndSelect::Never;
+    }
+
     //BBS: add config related logs
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" enter, type %1% , path %2%, name %3%, original_name %4%, inherits %5%")%Preset::get_type_string(m_type) %path %name %original_name %inherits;
     if (select == LoadAndSelect::Never) {
@@ -2845,6 +2914,8 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
             // Just point to that already selected and edited profile.
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" Just point to that already selected and edited profile %1%")%edited.name;
+            if (reset_policy != nullptr && reset_policy->pointed_at_edited != nullptr)
+                *reset_policy->pointed_at_edited = true;
             return std::make_pair(&(*this->find_preset_internal(edited.name)), false);
         }
     }
@@ -3214,11 +3285,42 @@ std::map<std::string, std::vector<Preset const *>> PresetCollection::get_filamen
     return filament_presets;
 }
 
+// Edge: a preset's printer binding, the list and the condition together.
+static std::pair<std::vector<std::string>, std::string> printer_binding_of(const DynamicPrintConfig &cfg)
+{
+    const auto *list      = cfg.option<ConfigOptionStrings>("compatible_printers");
+    const auto *condition = cfg.option<ConfigOptionString>("compatible_printers_condition");
+    return { list ? list->values : std::vector<std::string>(), condition ? condition->value : std::string() };
+}
+
+static void set_printer_binding(DynamicPrintConfig &cfg, const std::pair<std::vector<std::string>, std::string> &binding)
+{
+    cfg.option<ConfigOptionStrings>("compatible_printers", true)->values = binding.first;
+    Preset::compatible_printers_condition(cfg)                           = binding.second;
+}
+
 //BBS: add project embedded preset logic
 void PresetCollection::save_current_preset(const std::string &new_name, bool detach, bool save_to_project, Preset* _curr_preset, const Preset* _current_printer,
-                                           ProjectPresetPrinters project_printers)
+                                           ProjectPresetPrinters project_printers, const std::string &bind_printer, const std::string &new_parent)
 {
     Preset curr_preset = _curr_preset ? *_curr_preset : m_edited_preset;
+    // Edge: the printer binding the preset of that name has before this save. A child preset that inherits it
+    // and has no binding of its own takes the new one too (in memory; a restart reads it from the parent anyway).
+    std::optional<std::pair<std::vector<std::string>, std::string>> old_binding;
+    if (m_type != Preset::TYPE_PRINTER) {
+        auto src = this->find_preset_internal(new_name);
+        if (src != m_presets.end() && src->name == new_name && !src->is_system && !src->is_default)
+            old_binding = printer_binding_of(src->config);
+    }
+    // Printer G-code sync (PR 2): the preset the edit started from, as saved, and its recorded G-code bases.
+    // PR 3: filament G-code too.
+    std::optional<DynamicPrintConfig> gcode_source_config;
+    const GcodeSync::BaseHashes       gcode_source_bases = curr_preset.gcode_bases;
+    if (m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_FILAMENT) {
+        auto src = this->find_preset_internal(curr_preset.name);
+        if (src != m_presets.end() && src->name == curr_preset.name)
+            gcode_source_config = src->config;
+    }
     //BBS: add lock logic for sync preset in background
     std::string final_inherits;
     // Detaching an existing preset moves its file from the user folder into base/; the old copy is
@@ -3228,6 +3330,7 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
     // 1) Find the preset with a new_name or create a new one,
     // initialize it with the edited config.
     auto it = this->find_preset_internal(new_name);
+    EDGE_LIFECYCLE_ONLY(const bool preset_existed = (it != m_presets.end() && it->name == new_name);)
     if (it != m_presets.end() && it->name == new_name) {
         // Preset with the same name found.
         Preset &preset = *it;
@@ -3260,6 +3363,14 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
                     old_file_after_detach = preset.file;
                     preset.file           = new_file;
                 }
+            }
+        } else if (!preset.inherits().empty() && !preset.is_project_embedded && !preset.file.empty()) {
+            // Printer G-code sync (PR 3): a detached preset linked to a system preset again ("inherits" set
+            // as an edit) leaves base/, the reverse of the detach above.
+            const std::string new_file = this->path_for_preset(preset);
+            if (new_file != preset.file && fs::path(preset.file).parent_path().filename() == "base") {
+                old_file_after_detach = preset.file;
+                preset.file           = new_file;
             }
         }
         //BBS: add lock logic for sync preset in background
@@ -3335,11 +3446,53 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         final_inherits = inherits;
         unlock();
     }
+    // 1a) Edge: re-parent onto a system preset (the Save dialog offers one that fits the current printer when
+    // the parent does not). The saved config is the full resolved one, so nothing the preset holds changes:
+    // the file written below is the difference to the new parent. A binding that only followed the old parent
+    // follows the new one; one of its own (every printer, a list) stays.
+    if (!detach && !new_parent.empty() && m_type != Preset::TYPE_PRINTER) {
+        auto     it_saved = this->find_preset_internal(new_name);
+        Preset  *parent   = this->find_preset2(new_parent, false);
+        if (it_saved != m_presets.end() && it_saved->name == new_name && !it_saved->is_system && !it_saved->is_default &&
+            parent != nullptr && parent->is_system && parent->name != new_name) {
+            const Preset *old_parent = this->get_preset_parent(*it_saved);
+            const bool    followed   = old_parent != nullptr && printer_binding_of(it_saved->config) == printer_binding_of(old_parent->config);
+            lock();
+            it_saved->inherits() = parent->name;
+            it_saved->base_id    = parent->setting_id;
+            if (followed)
+                set_printer_binding(it_saved->config, printer_binding_of(parent->config));
+            unlock();
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": preset " << new_name << " re-parented from "
+                                    << (old_parent ? old_parent->name : std::string("(none)")) << " to " << parent->name;
+            final_inherits = parent->name;
+        }
+    }
     // 1b) Ultra: the printers a project preset is listed for ("Use for every printer").
+    // Edge: and a user preset's (every printer, or the current printer alone).
     if (project_printers != ProjectPresetPrinters::Keep) {
         auto it_saved = this->find_preset_internal(new_name);
-        if (it_saved != m_presets.end() && it_saved->name == new_name)
-            this->set_project_preset_printers(*it_saved, project_printers);
+        if (it_saved != m_presets.end() && it_saved->name == new_name) {
+            if (it_saved->is_project_embedded)
+                this->set_project_preset_printers(*it_saved, project_printers);
+            else
+                this->set_user_preset_printers(*it_saved, project_printers, bind_printer);
+        }
+    }
+    // 1c) Edge: children that followed the old binding follow the new one (see old_binding).
+    if (old_binding) {
+        auto it_saved = this->find_preset_internal(new_name);
+        if (it_saved != m_presets.end() && it_saved->name == new_name) {
+            const auto new_binding = printer_binding_of(it_saved->config);
+            if (new_binding != *old_binding) {
+                lock();
+                for (Preset &child : m_presets)
+                    if (&child != &*it_saved && !child.is_system && !child.is_default && child.inherits() == new_name &&
+                        printer_binding_of(child.config) == *old_binding)
+                        set_printer_binding(child.config, new_binding);
+                unlock();
+            }
+        }
     }
     // 2) Activate the saved preset.
     this->select_preset_by_name(new_name, true);
@@ -3352,6 +3505,20 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
             this->get_selected_preset().base_id = parent_preset->setting_id;
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " base_id: " << parent_preset->setting_id;
         }
+    }
+    // Printer G-code sync (PR 2): record which shipped text each edited machine G-code field is based on (.info), so
+    // a later update merges from that exact text instead of the closest one. Only for copies of a system printer.
+    // PR 3: and of a system filament (filament G-code).
+    if (m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_FILAMENT) {
+        Preset &saved_preset = this->get_selected_preset();
+        if (parent_preset != nullptr && parent_preset->is_system && !detach)
+            saved_preset.gcode_bases = GcodeSync::bases_on_save(saved_preset.config, *parent_preset,
+                                                                gcode_history ? *gcode_history : GcodeSync::History::app(),
+                                                                gcode_source_bases,
+                                                                gcode_source_config ? &*gcode_source_config : nullptr);
+        else
+            saved_preset.gcode_bases.clear();
+        m_edited_preset.gcode_bases = saved_preset.gcode_bases;
     }
     bool saved = false;
     if (parent_preset)
@@ -3367,6 +3534,11 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         old_info.replace_extension(".info");
         fs::remove(old_info, ec);
     }
+
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::PresetSaved,
+        ctx.name = new_name;
+        ctx.msg  = preset_existed ? "overwrite" : "new";
+        ctx.code = LifecycleEvtCode::Ok;);
 }
 
 // Ultra: see ProjectPresetPrinters. Kept apart from save_current_preset() so a later "carry the
@@ -3391,6 +3563,66 @@ void PresetCollection::set_project_preset_printers(Preset &preset, ProjectPreset
     if (const auto *parent_list = parent->config.option<ConfigOptionStrings>("compatible_printers"))
         list->values = parent_list->values;
     condition = Preset::compatible_printers_condition(parent->config);
+}
+
+// Edge: see the declaration. The one-printer list is the one a new user filament gets on save (the
+// selected printer's system base, so user printers made from it match through their parent).
+void PresetCollection::set_user_preset_printers(Preset &preset, ProjectPresetPrinters printers, const std::string &bind_printer)
+{
+    if (m_type == Preset::TYPE_PRINTER || preset.is_system || preset.is_default)
+        return;
+    switch (printers) {
+    case ProjectPresetPrinters::Keep: return;
+    case ProjectPresetPrinters::EveryPrinter: set_printer_binding(preset.config, {}); return;
+    case ProjectPresetPrinters::ThisPrinter:
+        if (!bind_printer.empty())
+            set_printer_binding(preset.config, { { bind_printer }, std::string() });
+        return;
+    case ProjectPresetPrinters::FollowParent:
+        if (const Preset *parent = this->get_preset_parent(preset))
+            set_printer_binding(preset.config, printer_binding_of(parent->config));
+        return;
+    }
+}
+
+static std::string preset_quality_name(const std::string &name)
+{
+    const size_t at = name.find(" @");
+    return at == std::string::npos ? name : name.substr(0, at);
+}
+
+std::vector<const Preset*> PresetCollection::reparent_candidates(const Preset &preset, const PresetWithVendorProfile &printer) const
+{
+    std::vector<const Preset*> out;
+    if (m_type != Preset::TYPE_PRINT)
+        return out;
+    auto layer_height_of = [](const Preset &p) {
+        const auto *opt = p.config.option<ConfigOptionFloat>("layer_height");
+        return opt ? opt->value : 0.;
+    };
+    const double       height  = layer_height_of(preset);
+    const Preset      *parent  = this->get_preset_parent(preset);
+    const std::string  quality = preset_quality_name(parent ? parent->name : preset.name);
+    const auto        *def     = printer.preset.config.option<ConfigOptionString>("default_print_profile");
+    const std::string  default_name = def ? def->value : std::string();
+    for (const Preset &p : m_presets)
+        if (p.is_system && !p.is_default && &p != parent && is_compatible_with_printer(this->get_preset_with_vendor_profile(p), printer))
+            out.push_back(&p);
+    // Layer heights are compared in whole microns, so 0.12 and 0.1200001 rank the same.
+    auto key = [&](const Preset *p) {
+        return std::make_tuple(std::llround(std::abs(layer_height_of(*p) - height) * 1000.), preset_quality_name(p->name) != quality,
+                               p->name != default_name, p->name);
+    };
+    std::sort(out.begin(), out.end(), [&](const Preset *a, const Preset *b) { return key(a) < key(b); });
+    return out;
+}
+
+bool PresetCollection::parent_misfits_printer(const Preset &preset, const PresetWithVendorProfile &printer) const
+{
+    if (m_type == Preset::TYPE_PRINTER || preset.is_system || preset.is_default)
+        return false;
+    const Preset *parent = this->get_preset_parent(preset);
+    return parent != nullptr && parent->is_system && !is_compatible_with_printer(this->get_preset_with_vendor_profile(*parent), printer);
 }
 
 bool PresetCollection::delete_current_preset()
@@ -3978,7 +4210,16 @@ inline t_config_option_keys deep_diff(const ConfigBase &config_this, const Confi
                 // Scalar variable, or a vector variable, which is independent from number of extruders,
                 // thus the vector is presented to the user as a single input.
                 diff.emplace_back(opt_key);
-            } else if (opt_key == "default_filament_profile") {
+            }
+#ifdef EDGE_PYTHON_PLUGINS
+            // A plugin picker list (slicing_pipeline_plugin) is edited as a whole; the per-index walk
+            // below would miss a removed entry (it only visits the current values).
+            else if (const ConfigOptionDef* opt_def = config_this.def() != nullptr ? config_this.def()->get(opt_key) : nullptr;
+                     opt_def != nullptr && opt_def->gui_type == ConfigOptionDef::GUIType::plugin_picker) {
+                diff.emplace_back(opt_key);
+            }
+#endif
+            else if (opt_key == "default_filament_profile") {
                 // Ignore this field, it is not presented to the user, therefore showing a "modified" flag for this parameter does not help.
                 // Also the length of this field may differ, which may lead to a crash if the block below is used.
             }

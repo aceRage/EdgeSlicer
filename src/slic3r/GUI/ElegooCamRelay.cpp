@@ -1,4 +1,5 @@
 #include "ElegooCamRelay.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "slic3r/Utils/ElegooSdcpMonitor.hpp"
 
@@ -74,7 +75,7 @@ static std::string trimmed(const std::string& s)
 
 static std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 

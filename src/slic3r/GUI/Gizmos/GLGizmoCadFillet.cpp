@@ -1,4 +1,5 @@
 #include "GLGizmoCadFillet.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -531,7 +532,7 @@ void GLGizmoCadFillet::run_operation_async(bool apply)
                 if (m_last_error.empty())
                     m_last_error = _u8L("The operation failed.");
                 // Sentence case for a message that starts mid-sentence in libslic3r.
-                m_last_error[0] = char(std::toupper(static_cast<unsigned char>(m_last_error[0])));
+                m_last_error[0] = char(Slic3r::ascii_toupper(static_cast<unsigned char>(m_last_error[0])));
                 // What would fit, in the sizes the panel shows (world millimetres).
                 if (out.op && (mode == Mode::Fillet || mode == Mode::Chamfer)) {
                     if (out.op->largest_size > 0.)
