@@ -909,6 +909,8 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r SKIP
     AgentTestMode.cpp               # tests/automation links it alone; a batch would pull its neighbours' dependencies
+    ClipperUtils.cpp                # includes clipper2/clipper.h; must not share a TU with ClipperZUtils.cpp
+    ClipperZUtils.cpp               # clipper2_z.hpp must precede clipper.h (MSVC C1189 in unity batches)
     Config.cpp                      # CEREAL_REGISTER_TYPE binds to every archive included before it
     Model.cpp                       # CEREAL_REGISTER_TYPE binds to every archive included before it
     ObjectID.cpp                    # CEREAL_REGISTER_TYPE binds to every archive included before it
