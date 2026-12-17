@@ -1456,6 +1456,7 @@ static std::vector<std::string> s_Preset_printer_options {
     "printer_extruder_variant", "master_extruder_id", "physical_extruder_map", "extruder_printable_area",
     "extruder_printable_height", "grab_length", "hotend_cooling_rate", "hotend_heating_rate", "hotend_cooling_rate_on_rack", "nozzle_flush_dataset",
     "enable_pre_heating", // BBS: idle-nozzle pre-cooling / pre-heating (GCode/PreCoolingInjector)
+    "tower_precool_max_time", // Edge: tower cool phase 3, cap of the outgoing tool's computed dwell on the Type 2 tower
     "handle_hotend_as_extruder", // BBS 2.9.1 H3C: rack hotends keep their filament (estimate, flush)
     "support_fast_purge_mode", // BBS: the printer flushes in Fast purge mode (A2L 0.4)
     "tool_slot_model", "support_filament_nozzle_mapping", "extruder_rack_nozzle_diameter", // per-nozzle process P4

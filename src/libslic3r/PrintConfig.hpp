@@ -2988,6 +2988,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     // (see VolumetricSpeedFit). Here for the same macro nesting limit.
     ((ConfigOptionBoolsNullable,      filament_adaptive_volumetric_speed))
     ((ConfigOptionStrings,            volumetric_speed_coefficients))
+    // Edge (tower cool phase 3): printer, cap of the outgoing tool's computed cool-down dwell on the Type 2 tower (s).
+    // Here for the same macro nesting limit.
+    ((ConfigOptionFloat,              tower_precool_max_time))
 )
 
 // BBS 2.9.2 P3C idle-nozzle floor, a class of its own: GCodeConfig and PrintConfig are at
@@ -3621,6 +3624,10 @@ struct PreCoolFieldUse
     bool extruder_change_travel = false;
     // "Hotend change" target and travel time: a Bambu Lab rack not driven as separate extruders (H2C).
     bool hotend_change = false;
+    // Edge (tower cool phase 3, tests/design_u1_tower_cool_phase3.md 5.3): the printer's hotend_cooling_rate and
+    // tower_precool_max_time, which size the outgoing tool's dwell on the tower: enable_pre_heating on a
+    // tower_precool_printer(). (Bambu Lab printers keep their per-variant rate hidden.)
+    bool tower_dwell = false;
 };
 PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer);
 // The same mapping from the raw values, for callers that only hold a DynamicPrintConfig or the

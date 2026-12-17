@@ -8607,6 +8607,11 @@ if (is_marlin_flavor)
         // Edge (U1 pre-cool design, D2): Bambu multi-nozzle pre-cooling / pre-heating, and on other tool changers the
         // prime tower pre-cool of the outgoing tool. The filament Multimaterial page greys its fields by this switch.
         optgroup->append_single_option_line("enable_pre_heating");
+        // Edge (tower cool phase 3, D2/D3): how long the outgoing tool cools on the tower. hotend_cooling_rate shows its
+        // first value, which the tower reads for every tool unless the profile lists one per tool or extruder variant
+        // (Bambu Lab printers keep one per extruder variant: hidden there).
+        optgroup->append_single_option_line("hotend_cooling_rate", "", 0);
+        optgroup->append_single_option_line("tower_precool_max_time");
 
         m_pages.insert(m_pages.end() - n_after_single_extruder_MM, page);
     }
@@ -9721,6 +9726,14 @@ void TabPrinter::toggle_options()
         toggle_option("tool_change_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1);
         // Orca #15144: same scope as the option above.
         toggle_option("wait_for_temp_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1);
+
+        // Edge (tower cool phase 3, 5.3): the tower dwell's rate and cap are shown on other printers and live where the
+        // tower reads them (precool_field_use(): Enable pre-heating on a tool changer with the Type 2 tower).
+        const bool dwell = precool_field_use(*m_config, is_BBL_printer).tower_dwell;
+        toggle_line("hotend_cooling_rate#0", !is_BBL_printer);
+        toggle_line("tower_precool_max_time", !is_BBL_printer);
+        toggle_option("hotend_cooling_rate", dwell, 0);
+        toggle_option("tower_precool_max_time", dwell);
     }
     wxString extruder_number;
     long val = 1;
