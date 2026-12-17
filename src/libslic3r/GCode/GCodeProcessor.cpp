@@ -8,6 +8,7 @@
 #include "libslic3r/format.hpp"
 #include "GCodeProcessor.hpp"
 #include "PreCoolingInjector.hpp"
+#include "LayerTimeSpread.hpp"
 #include "libslic3r/CostEstimate.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -91,7 +92,8 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags = {
     "@TOTAL_WEIGHT@",
     "@TOTAL_COST@",
     "@TOTAL_WIPE_TOWER_COST@",
-    "@TOTAL_WIPE_TOWER_FILAMENT@"
+    "@TOTAL_WIPE_TOWER_FILAMENT@",
+    "_GP_LAYER_TIME_SPREAD_PLACEHOLDER"
 };
 
 const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
@@ -124,7 +126,8 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
     "@TOTAL_WEIGHT@",
     "@TOTAL_COST@",
     "@TOTAL_WIPE_TOWER_COST@",
-    "@TOTAL_WIPE_TOWER_FILAMENT@"
+    "@TOTAL_WIPE_TOWER_FILAMENT@",
+    "_GP_LAYER_TIME_SPREAD_PLACEHOLDER"
 };
 
 
@@ -5235,6 +5238,14 @@ void GCodeProcessor::run_post_process()
                         processed = true;
                     }
                 }
+            }
+            // EDGE (consistent layer time PR 1): the layer time spread of the print, from the Normal mode's
+            // per-layer estimate (the table the preview's Layer Time view colours by).
+            else if (line == reserved_tag(ETags::Layer_Time_Spread_Placeholder)) {
+                const std::vector<float> &layer_times =
+                    m_result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].layers_times;
+                export_lines.append_line(format_layer_time_spread_comment(compute_layer_time_spread(layer_times)));
+                processed = true;
             }
             // Orca: write total layer number, this is used by Bambu printers only as of now
             else if (line == reserved_tag(ETags::Total_Layer_Number_Placeholder)) {

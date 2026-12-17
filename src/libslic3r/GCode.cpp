@@ -6188,6 +6188,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // adds tags for time estimators
     file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Last_Line_M73_Placeholder).c_str());
     file.write_format("; EXECUTABLE_BLOCK_END\n\n");
+    // EDGE (consistent layer time PR 1): the layer time spread summary, filled in by the processor's post-process
+    // once every layer's time is known. Outside the executable, header and config blocks, and ahead of the
+    // non-Bambu tail, so firmwares that read the estimate from the last lines still find it there.
+    file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Time_Spread_Placeholder).c_str());
 
     print.throw_if_canceled();
 

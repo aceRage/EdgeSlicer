@@ -436,6 +436,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
             Total_Cost_Placeholder,
             Total_Wipe_Tower_Cost_Placeholder,
             Total_Wipe_Tower_Filament_Placeholder,
+            // EDGE (consistent layer time PR 1): the "; layer time spread:" summary line, filled by run_post_process().
+            Layer_Time_Spread_Placeholder,
         };
 
         static const std::string& reserved_tag(ETags tag) { return s_IsBBLPrinter ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }
