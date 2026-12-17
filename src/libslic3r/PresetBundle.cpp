@@ -5656,6 +5656,11 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         //}
         //else
             print_different_keys_set.insert(ignore_settings_list.begin(), ignore_settings_list.end());
+        // Orca: a Bambu Studio project's pattern may imply global fill, which it cannot list.
+        if (print_different_keys_set.count("top_surface_pattern") > 0)
+            print_different_keys_set.insert("top_surface_global_fill");
+        if (print_different_keys_set.count("bottom_surface_pattern") > 0)
+            print_different_keys_set.insert("bottom_surface_global_fill");
         // Edge: the purge mode (prime_volume_mode) is a process setting here but a project setting in Bambu Studio and in
         // projects saved by an older EdgeSlicer, so their process list of changed settings never names it. Keep the
         // file's value instead of the system process's.
