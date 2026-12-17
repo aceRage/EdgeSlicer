@@ -188,6 +188,10 @@ DynamicPrintConfig base_config()
         { "fan_cooling_layer_time", "60" },
         { "close_fan_the_first_x_layers", "1" },
         { "full_fan_speed_layer", "0" },
+        // The full-config default (2 mm3/s) holds every inner feature at the flow cap: no room to speed up.
+        { "filament_max_volumetric_speed", "20" },
+        // The overhang fan on the sloped walls is a per-feature fan, not the layer-time fan.
+        { "enable_overhang_bridge_fan", "0" },
     });
     return config;
 }
@@ -350,7 +354,10 @@ TEST_CASE("Consistent layer time never changes the outer wall", "[ConsistentLaye
         for (const auto &[layer, value] : on.fans)
             if (layer >= 1 && layer + 1 < on.layers)
                 values.insert(value);
-        CAPTURE(values.size());
+        std::string all;
+        for (const auto &[layer, value] : on.fans)
+            all += std::to_string(layer) + ":" + std::to_string(value) + " ";
+        CAPTURE(values.size(), all);
         CHECK(values.size() <= 1);
     }
 }
