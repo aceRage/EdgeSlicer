@@ -997,8 +997,12 @@ add_library(libslic3r_cgal STATIC
     TextureToColor/TextureToColor.cpp
     TextureToColor/ColorUtils.cpp
 )
+# TextureToColor/*.cpp need both TextureToColor/ (Callbacks.hpp, TriMesh.hpp) and the
+# libslic3r root (Point.hpp via TriMesh.hpp's #include "Point.hpp"). Global -Isrc covers
+# "libslic3r/Point.hpp", not the bare "Point.hpp" used inside TextureToColor headers.
 target_include_directories(libslic3r_cgal PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor
 )
 
