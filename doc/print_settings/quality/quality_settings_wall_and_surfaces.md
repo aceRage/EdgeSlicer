@@ -135,5 +135,3 @@ Default points:
 | 3                | 0.9231                 |
 | 5                | 0.952                  |
 | 10               | 1                      |
-
-See also [docs/HLSD/curve-editor.md](../../../docs/HLSD/curve-editor.md).
