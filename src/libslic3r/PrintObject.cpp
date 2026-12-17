@@ -2594,9 +2594,7 @@ static ExPolygons expand_surfaces_by_island(const ExPolygons &surfaces, const Ex
 
         // Grow, then keep only what the configured direction allows, using the surface's own filled outline (same
         // outer edge, holes closed) to tell the two apart.
-        // EdgeSlicer: upstream grows with Clipper2 (offset_ex_2, miter joins); we have no
-        // Clipper2Utils, so this is the Clipper1 offset with miter joins and Clipper2's default
-        // miter limit of 2.
+        // EdgeSlicer: miter joins with Clipper2's default miter limit of 2.
         ExPolygons expanded = offset_ex(island_surface, float(distance), jtMiter, 2.);
         if (direction != TopSurfaceExpansionDirection::InwardAndOutward) {
             ExPolygons outline;

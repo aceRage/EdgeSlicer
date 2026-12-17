@@ -49,7 +49,9 @@ if (WIN32)
     target_compile_options(Clipper2 PRIVATE /W4)
   endif()
 else()
-  target_compile_options(Clipper2 PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  # EdgeSlicer: no -Werror here. The top-level CMakeLists adds -Wno-error=enum-constexpr-conversion for Clang,
+  # which newer Clang (21, Xcode 27) no longer knows; with -Werror that unknown option stops the build.
+  target_compile_options(Clipper2 PRIVATE -Wall -Wextra -Wpedantic)
   target_link_libraries(Clipper2 PUBLIC -lm)
   if (CMAKE_COMPILER_IS_GNUCC AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER 14.1)
     target_compile_options(Clipper2 PRIVATE -Wno-error=template-id-cdtor)

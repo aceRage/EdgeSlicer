@@ -21,4 +21,6 @@ Marked with `Orca:` in the sources:
 ## Edge stack note
 
 PR1 vendored this library. PR2 migrates production `ClipperUtils` / `ClipperZUtils` onto Clipper2.
-Clipper1 remains linked for a few dual-stack call sites (SVG Path draw, ShortestPath PolyNodes, Arrange/libnest2d) until a later retire-C1 PR.
+Clipper1 remains linked only for type names a few call sites still use (SVG Path draw, ShortestPath PolyNodes, Arrange/libnest2d) until a later retire-C1 PR. No Clipper1 engine call is left: arrangement (libnest2d's offset, union and difference) also runs on Clipper2, with upstream's finite bin for an unbounded bed (`Arrange.cpp`).
+
+Edge differences from upstream's `CMakeLists.txt`: `NOMINMAX` on Windows, and no `-Werror` off Windows (Edge's global `-Wno-error=enum-constexpr-conversion` is unknown to Clang 21, which `-Werror` turns into a build stop).
