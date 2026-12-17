@@ -374,6 +374,9 @@ set(lisbslic3r_sources
     Format/DRC.hpp
     Format/GLTF.cpp
     Format/GLTF.hpp
+    Format/AssimpImport.cpp
+    Format/AssimpImport.hpp
+    Format/ResourcePathUtils.hpp
     format.hpp
     Format/DXF.cpp
     Format/DXF.hpp
@@ -827,6 +830,12 @@ set(lisbslic3r_sources
     TextureDisplacement.hpp
     TextureDisplacementGuards.cpp
     TextureDisplacementGuards.hpp
+    TexturePainting.cpp
+    TexturePainting.hpp
+    TextureToColor/TextureToColor.hpp
+    TextureToColor/TextureToColor.cpp
+    TextureToColor/ColorUtils.hpp
+    TextureToColor/ColorUtils.cpp
     TextureBake/TextureBakeIndex.cpp
     TextureBake/TextureBakeIndex.hpp
     TextureBake/TextureBakeSubdivide.cpp
@@ -927,6 +936,10 @@ slic3r_unity_build(libslic3r SKIP
     CodeEmboss.cpp                  # file-local rectangle()/circle()/to_svg() helpers with common names
     ImageTrace.cpp                  # using namespace image_trace_detail (to_svg(), luminance() ...)
     Format/GLTF.cpp                 # defines CGLTF_IMPLEMENTATION before its include
+    Format/AssimpImport.cpp         # Assimp headers + heavy FBX/glTF path; keep out of unity batches
+    TexturePainting.cpp             # OpenCV + TextureToColor bridge; large TU
+    TextureToColor/TextureToColor.cpp # CGAL inline repair/cluster; keep alone
+    TextureToColor/ColorUtils.cpp   # CIEDE2000 helpers; keep alone
     FilamentGroup.cpp               # namespace-scope using namespace FilamentGroupUtils - FilamentInfo ambiguity
     Format/ZipperArchiveImport.cpp  # read_ini()/CONFIG_FNAME also in Format/SL1.cpp
     Arrange.cpp                     # namespace-scope using namespace libnest2d
@@ -969,6 +982,7 @@ cmake_policy(PUSH)
 cmake_policy(SET CMP0011 NEW)
 find_package(CGAL REQUIRED)
 find_package(OpenCV REQUIRED core)
+find_package(assimp CONFIG REQUIRED)
 cmake_policy(POP)
 
 add_library(libslic3r_cgal STATIC
@@ -977,6 +991,9 @@ add_library(libslic3r_cgal STATIC
     MeshBoolean.hpp MeshBoolean.cpp
     TryCatchSignal.hpp TryCatchSignal.cpp
     Triangulation.hpp Triangulation.cpp
+    # SM Texture-to-Multicolor mesh repair (CGAL). Named TextureImportMeshRepair to avoid
+    # clashing with Edge's OpenVDB MeshRepair.hpp (voxel remesh / round).
+    TextureImportMeshRepair.hpp TextureImportMeshRepair.cpp
 )
 target_include_directories(libslic3r_cgal PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
@@ -996,7 +1013,13 @@ if (_opts)
     target_compile_options(libslic3r_cgal PRIVATE "${_opts_bad}")
 endif()
 
-target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} eigen admesh libigl mcut boost_libs)
+# TextureImportMeshRepair uses TBB; TextureToColor compiles CGAL inline inside libslic3r and
+# must see the same CGAL_LINKED_WITH_TBB layout as libslic3r_cgal (SM alpha).
+target_compile_definitions(libslic3r_cgal PRIVATE CGAL_LINKED_WITH_TBB)
+if (WIN32)
+    target_compile_definitions(libslic3r_cgal PRIVATE NOMINMAX)
+endif ()
+target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} eigen admesh libigl mcut boost_libs TBB::tbb)
 
 if (MSVC AND "${CMAKE_SIZEOF_VOID_P}" STREQUAL "4") # 32 bit MSVC workaround
     target_compile_definitions(libslic3r_cgal PRIVATE CGAL_DO_NOT_USE_MPZF)
@@ -1005,6 +1028,8 @@ endif ()
 encoding_check(libslic3r)
 
 target_compile_definitions(libslic3r PUBLIC -DUSE_TBB -DTBB_USE_CAPTURED_EXCEPTION=0)
+# Match libslic3r_cgal so TextureToColor/ CGAL inline code cannot mix Kd_tree layouts.
+target_compile_definitions(libslic3r PUBLIC CGAL_LINKED_WITH_TBB)
 # Python plugins: the lifecycle-event fire sites in Print / GCode / Preset (LifecycleFire.hpp)
 # compile only with the flag. PRIVATE, so libslic3r's consumers are unchanged; libslic3r_gui
 # sets it PUBLIC for the GUI fire sites. OFF builds never see the definition.
@@ -1012,7 +1037,8 @@ if (EDGE_PYTHON_PLUGINS)
     target_compile_definitions(libslic3r PRIVATE EDGE_PYTHON_PLUGINS)
 endif ()
 # Make source directory PUBLIC so other modules (like libslic3r_gui) can include headers like SentryWrapper.hpp
-target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+# TextureToColor/ is PUBLIC so GUI can include TextureToColor.hpp via the short include path SM uses.
+target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
 if (WIN32)
     # Orca #17290: expat is linked statically; upstream headers declare the API __declspec(dllimport)
@@ -1077,6 +1103,7 @@ target_link_libraries(libslic3r
         ${CMAKE_DL_LIBS}
         ${EXPAT_LIBRARIES}
         ${OCCT_LIBS}
+        assimp::assimp
         boost_libs
         cereal::cereal
         cgltf
