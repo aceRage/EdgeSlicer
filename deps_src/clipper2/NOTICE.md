@@ -13,6 +13,8 @@ Marked with `Orca:` in the sources:
 | Concave joins at edge crossing | `Clipper2Lib/src/clipper.offset.cpp` |
 | Rounded arc steps | `Clipper2Lib/src/clipper.offset.cpp` |
 | `ClipperOffset::HasStrayPaths()` | `Clipper2Lib/include/clipper2/clipper.offset.h` |
+| MSVC: `static constexpr` for IsTwistARegion locals (upstream PolyClipping) | `Clipper2Lib/src/clipper.engine.cpp` |
+| MSVC: `NOMINMAX` on Clipper2 target | `CMakeLists.txt` |
 
 `clipper2_z.cpp` / `clipper2_z.hpp` compile a Z-enabled second copy under `Clipper2Lib_Z`.
 

@@ -41,6 +41,8 @@ target_include_directories(Clipper2
 target_compile_options(Clipper2 PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-ffp-contract=off>)
 
 if (WIN32)
+  # Windows headers define min/max macros; Clipper2 uses std::min/std::max (incl. initializer_list overloads).
+  target_compile_definitions(Clipper2 PRIVATE NOMINMAX)
   if (MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     target_compile_options(Clipper2 PRIVATE /W4 /WX)
   elseif (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
