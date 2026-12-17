@@ -2361,6 +2361,7 @@ bool GCodeProcessor::get_last_z_from_gcode(const std::string& gcode_str, double&
 
 // Custom g-code is often inert (a timelapse block compiled out by its conditionals, a marker).
 // G0-G3 with an axis word move the head; G28 homes; Bambu M9711 / G150 / G387 relocate in firmware.
+// A line that is not a numbered G or M command (a macro call) is taken as a move.
 bool GCodeProcessor::gcode_moves_toolhead(const std::string &gcode_str)
 {
     auto line_moves = [](std::string_view line) {
@@ -2379,12 +2380,14 @@ bool GCodeProcessor::gcode_moves_toolhead(const std::string &gcode_str)
         const char letter = line[0];
         const bool is_g   = letter == 'G' || letter == 'g';
         const bool is_m   = letter == 'M' || letter == 'm';
+        // Edge: anything that is not a numbered G or M command (a Klipper macro such as
+        // TIMELAPSE_TAKE_FRAME, a T command) may move the head in the firmware: count it as a move.
         if (!is_g && !is_m)
-            return false;
+            return true;
 
         size_t i = 1;
         if (i >= line.size() || line[i] < '0' || line[i] > '9')
-            return false;
+            return true;
         int cmd = 0;
         while (i < line.size() && line[i] >= '0' && line[i] <= '9') {
             // G/M numbers in this helper stay well below this; the cap is MSVC-safe overflow guard.

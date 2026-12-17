@@ -279,4 +279,13 @@ TEST_CASE("Motion detection tells an inert custom G-code block from one that mov
     CHECK(GCodeProcessor::gcode_moves_toolhead("M9711 M0 E0 U10 V20 Z1.2 S11 C10 O0 T3000\n"));
     CHECK(GCodeProcessor::gcode_moves_toolhead("G150.3\n"));
     CHECK(GCodeProcessor::gcode_moves_toolhead("G387 Y265 J1 F18000\n"));
+
+    // Edge: a macro call or a T command may move the head in the firmware.
+    CHECK(GCodeProcessor::gcode_moves_toolhead("TIMELAPSE_TAKE_FRAME\n"));
+    CHECK(GCodeProcessor::gcode_moves_toolhead("timelapse_take_frame\n"));
+    CHECK(GCodeProcessor::gcode_moves_toolhead("; photo\nM400\nTIMELAPSE_TAKE_FRAME ; park and shoot\n"));
+    CHECK(GCodeProcessor::gcode_moves_toolhead("GET_POSITION\n"));
+    CHECK(GCodeProcessor::gcode_moves_toolhead("MY_PHOTO_MACRO\n"));
+    CHECK(GCodeProcessor::gcode_moves_toolhead("T1\n"));
+    CHECK_FALSE(GCodeProcessor::gcode_moves_toolhead("; TIMELAPSE_TAKE_FRAME\n"));
 }
