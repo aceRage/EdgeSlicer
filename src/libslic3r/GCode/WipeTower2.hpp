@@ -39,6 +39,17 @@ public:
     // (idle_temperature and standby_temperature_delta both 0), or no target. Whether the target is below the print
     // temperature is checked at each change.
     static int tower_precool_target(const PrintConfig& config, size_t filament);
+    // Edge (tower cool phase 3, tests/design_u1_tower_cool_phase3.md 5.1): the temperature the pre-cool line sets for a
+    // tool that is used again, P = max(target, standby), the standby being the filament's idle_temperature or else
+    // print temperature + standby_temperature_delta (OozePrevention::standby_temperature() in GCode.cpp); 0 for no target.
+    static int tower_precool_temperature(int print_temperature, int target, int idle_temperature, int standby_delta);
+    // The computed part of the outgoing tool's dwell on the tower: (print temperature - P) / rate seconds, at most `cap`.
+    // 0 when the rate or the cap is 0 or P is not below the print temperature. `needed` gets the uncapped time.
+    static float tower_precool_dwell(int print_temperature, int precool_temperature, float cooling_rate, float cap, float* needed = nullptr);
+    // The same from the config, for filament `filament` printing at `print_temperature` (the slicing notice, tests).
+    static float tower_precool_dwell(const PrintConfig& config, size_t filament, int print_temperature, float* needed = nullptr);
+    // hotend_cooling_rate for the tool that prints `filament` (one value per tool, or per extruder variant), 0 if unset.
+    static float tower_precool_cooling_rate(const PrintConfig& config, size_t filament);
     // Orca #15035: whether the tower cuts wall openings ("skip points") at the toolchange entries
     // (Edge: wipe_tower_wall_gap, Bambu's prime_tower_skip_points). Shared with the entry routing in
     // GCode.cpp so the router and the tower agree. Edge's cone wall has the gaps too.
@@ -313,6 +324,10 @@ public:
         // else 0; and its travel time after the ram (filament_ramming_travel_time, 0 without a target).
         int                 precool_target      = 0;
         float               precool_travel_time = 0.f;
+        // Edge (tower cool phase 3): what sizes the computed dwell: the filament's idle_temperature and the
+        // hotend_cooling_rate of its tool (0 without a precooling target).
+        int                 precool_idle_temperature = 0;
+        float               precool_cooling_rate     = 0.f;
     };
 
     const std::map<float, Polylines>& get_outer_wall() const { return m_outer_wall; }
@@ -360,6 +375,11 @@ private:
     float  m_wipe_tower_max_purge_speed   = 90.f;
 	float  m_perimeter_speed    = 0.f;
     float  m_first_layer_speed  = 0.f;
+    // Edge (tower cool phase 3): initial_layer_travel_speed (mm/s), the shuttle's limit on the first layer; the
+    // standby_temperature_delta and tower_precool_max_time the computed dwell reads.
+    float  m_first_layer_travel_speed = 0.f;
+    int    m_standby_temperature_delta = 0;
+    float  m_precool_max_time   = 0.f;
     size_t m_first_layer_idx    = size_t(-1);
 
 	int m_wall_type;
@@ -590,7 +610,9 @@ private:
     WipeTower::ToolChangeResult emit_planned_tool_change(const WipeTowerInfo::ToolChange *tool_change);
 
     // Edge (U1 tower pre-cool): the no-extrusion travel after the ram (see the .cpp).
-    void precool_travel_moves(WipeTowerWriter2& writer, float xl, float xr, float seconds) const;
+    void precool_travel_moves(WipeTowerWriter2& writer, float xl, float xr, float seconds, float max_speed) const;
+    // Edge (tower cool phase 3, D7): whether the tower plan changes back to `tool` after the current tool change.
+    bool tool_used_after_active_change(size_t tool) const;
 
 	void toolchange_Unload(
 		WipeTowerWriter2 &writer,
