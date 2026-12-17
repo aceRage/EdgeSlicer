@@ -622,7 +622,12 @@ Slic3r::Polygons offset(const Slic3r::Polyline &polyline, const float delta, Joi
 Slic3r::Polygons offset(const Slic3r::Polyline3 &polyline, const float delta, JoinType joinType, double miterLimit, EndType end_type)
 {
     assert(delta > 0);
-    return c2_offset_lines(ClipperUtils::SinglePathProvider(polyline.to_polyline().points), delta, joinType, miterLimit, end_type);
+    // Edge Polyline3 has no to_polyline(); drop Z for the 2D Clipper2 offset.
+    Points pts;
+    pts.reserve(polyline.points.size());
+    for (const Vec3crd &p : polyline.points)
+        pts.emplace_back(p.x(), p.y());
+    return c2_offset_lines(ClipperUtils::SinglePathProvider(pts), delta, joinType, miterLimit, end_type);
 }
 Slic3r::Polygons offset(const Slic3r::Polylines &polylines, const float delta, JoinType joinType, double miterLimit, EndType end_type, double cap_tolerance)
     { assert(delta > 0); return c2_offset_lines(ClipperUtils::PolylinesProvider(polylines), delta, joinType, miterLimit, end_type, cap_tolerance); }
