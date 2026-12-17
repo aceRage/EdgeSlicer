@@ -27215,6 +27215,33 @@ void Plater::send_to_bambu_connect(bool all_plates)
         return;
     }
     EDGE_LIFECYCLE_ONLY(bambu_connect_finished(true, "");)
+
+    // Plate print history, like a plain upload: the file reached Bambu Connect, which picks the
+    // printer and may or may not start it, so the entry is "uploaded only" with no printer name.
+    {
+        BambuConnect::Handoff handoff;
+        handoff.all_plates     = all_plates;
+        handoff.current_plate  = plates.get_curr_plate_index();
+        handoff.file_written   = true;
+        handoff.url_opened     = true;
+        handoff.file_path_utf8 = output_u8;
+        if (all_plates)
+            // The plates "Export all plate sliced file" puts in the file: sliced, with something printable.
+            for (int i = 0; i < plates.get_plate_count(); ++i) {
+                PartPlate *plate = plates.get_plate(i);
+                handoff.plate_in_file.push_back(plate != nullptr && plate->is_slice_result_ready_for_export());
+            }
+        const BambuConnect::HistoryRecord rec = BambuConnect::history_record_for(handoff);
+        if (rec.record) {
+            PlateHistoryRecorder::Send h;
+            h.plates     = rec.plates;
+            h.connection = rec.connection;
+            h.file_name  = rec.file_name;
+            h.action     = PlateHistory::Action::UploadedOnly;
+            PlateHistoryRecorder::record(h);
+        }
+    }
+
     p->notification_manager->push_notification(
         NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
         format(_u8L("Sent \"%1%\" to Bambu Connect. Choose the printer and start the print there."), display_name));
