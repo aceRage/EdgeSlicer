@@ -1000,7 +1000,10 @@ TEST_CASE("Floats print as printf prints them in the C locale", "[LocalesUtils]"
     for (const auto &[value, precision, text] : cases) {
         DYNAMIC_SECTION(text) {
             CHECK(float_to_string_decimal_point(value, precision) == text);
- 
+        }
+    }
+}
+
 TEST_CASE("The stream fallback prints the shortest float text as std::to_chars does", "[LocalesUtils][Regression][Orca15603]")
 {
     const auto [value, text] = GENERATE(table<double, std::string>({
@@ -1012,10 +1015,6 @@ TEST_CASE("The stream fallback prints the shortest float text as std::to_chars d
         {std::numeric_limits<double>::max(), "1.7976931348623157e+308"}}));
     CHECK(shortest_float_to_string_decimal_point(value) == text);
     CHECK(float_to_string_decimal_point(value, -1, true) == text);
-}
-
-       }
-    }
 }
 
 TEST_CASE("Floats print with a decimal point in a locale whose decimal separator is a comma", "[LocalesUtils]")
