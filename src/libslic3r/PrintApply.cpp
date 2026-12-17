@@ -72,10 +72,8 @@ namespace Slic3r {
 // Print::wipe_tower_type() decides it, for normalize_fdm_2: the single-filament time tower is Type 1 only.
 static bool keeps_type1_tower(const Print &print, const DynamicPrintConfig &config)
 {
-    if (print.is_BBL_printer())
-        return true;
-    const auto *type = config.option("wipe_tower_type");
-    return type != nullptr && type->getInt() == int(WipeTowerType::Type1);
+    // The CLI sets the vendor flag only after its first apply: the printer model tells a Bambu Lab printer there.
+    return print.is_BBL_printer() || resolve_wipe_tower_type(config) == WipeTowerType::Type1;
 }
 
 // Copy configs of ModelVolumes matching type_filter predicate from src to dst.
