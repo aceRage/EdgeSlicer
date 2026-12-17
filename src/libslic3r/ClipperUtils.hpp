@@ -1,6 +1,10 @@
 #ifndef slic3r_ClipperUtils_hpp_
 #define slic3r_ClipperUtils_hpp_
 
+// Production path: Clipper1 via libslic3r/clipper.hpp (deps_src/clipper).
+// Clipper2 is vendored and linked (deps_src/clipper2, Clipper2Probe) but not
+// used here until the Clipper2 ClipperUtils migration PR.
+
 #include "libslic3r.h"
 #include "clipper.hpp"
 #include "ExPolygon.hpp"
