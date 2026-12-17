@@ -3043,6 +3043,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     // EdgeSlicer, part fan per tool: the Klipper fan name of each tool's own part cooling fan
     // (SET_FAN_SPEED FAN=<name>); "" = none (printer key, here for the same C1009 reason).
     ((ConfigOptionStrings,             tool_part_fan_name))
+    // Not a fan option (filament key, here for the same C1009 reason). Transmission distance (TD): how deep
+    // light gets into a filament. Not used by slicing; it feeds the colour models (dual wall dithering, see
+    // DualWallDither.hpp).
+    ((ConfigOptionFloats,              filament_transmission_distance))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.
