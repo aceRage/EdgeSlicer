@@ -312,13 +312,16 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
 
             m_current_language_selected = combobox->GetSelection();
             if (m_current_language_selected >= 0 && m_current_language_selected < vlist.size()) {
-                app_config->set(param, vlist[m_current_language_selected]->CanonicalName.ToUTF8().data());
+                m_pending_language = vlist[m_current_language_selected]->CanonicalName.ToUTF8().data();
+                m_recreate_GUI = true;
 
-                wxGetApp().load_language(vlist[m_current_language_selected]->CanonicalName, false);
-                Close();
-                // Reparent(nullptr);
-                GetParent()->RemoveChild(this);
-                wxGetApp().recreate_GUI(_L("Changing application language"));
+                // The custom dropdown is still unwinding its selection event when this
+                // handler runs. Ending the modal dialog now can destroy the dialog and
+                // dropdown before their event handlers finish. GUI_App::open_preferences()
+                // applies the language change after this stack dialog is destroyed.
+                CallAfter([this]() {
+                    EndModal(wxID_OK);
+                });
             }
         }
 
@@ -378,15 +381,9 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
                 return;
-            } else {
-                wxGetApp().sm_request_user_logout();
-                config->set("region", region.ToStdString());
-                EndModal(wxID_CANCEL);
             }
-
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
+            wxGetApp().sm_request_user_logout();
+            config->set("region", region.ToStdString());
         } else {
             MessageDialog msg_wingow(nullptr,
                                      _L("Switching the region requires application restart.\n") + "\n" + _L("Do you want to continue?"),
@@ -396,12 +393,15 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
                 return;
             }
             config->set("region", region.ToStdString());
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
         }
 
-        wxGetApp().update_publish_status();
+        // Same shape as the language combobox (Snapmaker #1331): do not recreate while
+        // this modal PreferencesDialog and its dropdown are still on the stack.
+        // GUI_App::open_preferences() recreates after EndModal returns and dlg is destroyed.
+        m_recreate_GUI = true;
+        CallAfter([this]() {
+            EndModal(wxID_OK);
+        });
         e.Skip();
     });
 
