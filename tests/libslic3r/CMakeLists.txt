@@ -61,6 +61,7 @@ add_executable(${_TEST_NAME}_tests
 	test_arachne.cpp
 	test_arachne_walls.cpp
 	test_skirt_distance.cpp
+	test_small_area_infill_flow_compensation.cpp
 	test_ams_lookup.cpp
 	test_assembly_face_pick.cpp
 	test_assembly_exact_footprint.cpp

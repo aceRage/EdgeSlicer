@@ -4207,7 +4207,9 @@ inline t_config_option_keys deep_diff(const ConfigBase &config_this, const Confi
             if (*this_opt == *other_opt)
                 continue;
             //BBS: add bed_exclude_area
-            if (opt_key == "printable_area" || opt_key == "bed_exclude_area" || opt_key == "compatible_prints" || opt_key == "compatible_printers" || opt_key == "thumbnails") {
+            if (opt_key == "printable_area" || opt_key == "bed_exclude_area" || opt_key == "compatible_prints" || opt_key == "compatible_printers" || opt_key == "thumbnails" ||
+                (config_this.def() && config_this.def()->get(opt_key) &&
+                 (config_this.def()->get(opt_key)->gui_flags == "serialized" || config_this.def()->get(opt_key)->is_curve()))) {
                 // Scalar variable, or a vector variable, which is independent from number of extruders,
                 // thus the vector is presented to the user as a single input.
                 diff.emplace_back(opt_key);
