@@ -1615,7 +1615,10 @@ public:
     void                normalize_fdm(int used_filaments = 0);
     void                normalize_fdm_1();
     //return the changed param set
-    t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0);
+    // Edge (consistent layer time PR 4): type1_tower = the printer builds a Bambu-style (Type 1) prime tower; with the
+    // mode's time tower requested (consistent_layer_time_tower_requested()) it then keeps enable_prime_tower on a
+    // single-filament plate, as smooth timelapse does.
+    t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0, bool type1_tower = false);
     // Per-object prime towers: normalize_fdm_2 keeps enable_prime_tower on a plate printed by object with more than one
     // copy (num_copies) and more than one filament when prime_tower_per_object is on, the printer builds a Type 1
     // (Bambu-style) tower and the print is not a spiral vase. Print::object_towers_requested() reads the same rule.
@@ -3062,6 +3065,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Edge: consistent layer time PR 3, the wait for the rest of the target.
     ((ConfigOptionEnum<ConsistentLayerTimeWait>, consistent_layer_time_wait))
     ((ConfigOptionFloat,               consistent_layer_time_wait_retract))
+    // Edge: consistent layer time PR 4, the single-filament time tower (Type 1 prime tower).
+    ((ConfigOptionBool,                consistent_layer_time_tower))
+    ((ConfigOptionInt,                 consistent_layer_time_tower_loops))
+    ((ConfigOptionFloat,               consistent_layer_time_tower_min_speed))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.

@@ -19,6 +19,21 @@ float consistent_layer_time_effective_target(const PrintConfig &config, const st
     return float(target);
 }
 
+bool consistent_layer_time_tower_requested(const ConfigBase &config)
+{
+    const auto on = [&config](const char *key) {
+        const ConfigOption *opt = config.option(key);
+        return opt != nullptr && opt->getBool();
+    };
+    if (!on("consistent_layer_time") || !on("consistent_layer_time_tower") || on("spiral_mode"))
+        return false;
+    const ConfigOption *target = config.option("consistent_layer_time_target");
+    if (target == nullptr || target->getFloat() <= 0.)
+        return false;
+    const ConfigOption *sequence = config.option("print_sequence");
+    return sequence == nullptr || sequence->getInt() != int(PrintSequence::ByObject);
+}
+
 namespace {
 
 struct Sample
@@ -167,6 +182,38 @@ ConsistentLayerTimeResult solve_consistent_layer_time(double t_raw, const std::f
     return res;
 }
 
+ConsistentLayerTimePace solve_consistent_layer_time_pace(double t_now, double f_min, const std::function<double(double)> &time_at_pace,
+                                                         double target, double tolerance, int max_estimates)
+{
+    ConsistentLayerTimePace res;
+    res.time = t_now;
+    const double tol = std::max(0., tolerance);
+    const double acc = std::max(0.05, 0.25 * tol);
+    f_min            = std::clamp(f_min, 1e-3, 1.);
+    int budget       = std::max(0, max_estimates);
+    if (target <= 0. || t_now >= target - acc || f_min > 1. - 1e-9 || budget <= 0)
+        return res;
+    const auto eval = [&](double f) {
+        ++res.estimates;
+        return time_at_pace(f);
+    };
+    --budget;
+    const Sample slow{ f_min, eval(f_min) };
+    if (slow.t <= t_now + 1e-6)
+        // The loops are no slower at the cap (already at or under the slowest speed): nothing to pace.
+        return res;
+    if (slow.t <= target + acc) {
+        // Still short (or just in reach) at the slowest pace: the wait covers the rest.
+        res.factor = slow.f;
+        res.time   = slow.t;
+        return res;
+    }
+    const Sample found = bracket_solve(slow, Sample{ 1., t_now }, target, target - acc, target + acc, false, budget, eval);
+    res.factor = found.f;
+    res.time   = found.t;
+    return res;
+}
+
 ConsistentLayerTimeStatus consistent_layer_time_status(double time, double target, double tolerance)
 {
     const double tol = std::max(0., tolerance);
@@ -184,6 +231,10 @@ std::string consistent_layer_time_comment(double t_raw, double target, const Con
                   result.time, target, result.factor, consistent_layer_time_status_name(result.status),
                   result.cooling_floor ? " cooling_floor=1" : "");
     std::string out(buf);
+    if (result.pace >= 0.) {
+        std::snprintf(buf, sizeof(buf), " pace=%.1f", result.pace);
+        out += buf;
+    }
     if (result.wait >= 0.) {
         std::snprintf(buf, sizeof(buf), " wait=%.2f", result.wait);
         out += buf;

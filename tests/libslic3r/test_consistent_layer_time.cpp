@@ -276,3 +276,94 @@ TEST_CASE("Consistent layer time: the per-layer comment with the wait", "[Consis
     CHECK(consistent_layer_time_comment(2.5, 8., res) ==
           "; CONSISTENT_LAYER_TIME t_raw=2.50 t_out=8.00 target=8.00 speed=0.500 status=ok wait=4.26\n");
 }
+
+// EDGE (consistent layer time PR 4, design 6.4): the time tower's paced loops, from their speed down to the slowest
+// tower speed. A model layer: `fixed` seconds plus loops that take `loops` seconds at pace 1 (time / pace).
+namespace {
+struct PacedLayer
+{
+    double fixed = 0.;
+    double loops = 0.;
+    int    runs  = 0;
+    double operator()(double f)
+    {
+        ++runs;
+        return fixed + loops / f;
+    }
+};
+} // namespace
+
+TEST_CASE("Consistent layer time: the time tower is paced to the target", "[ConsistentLayerTime]")
+{
+    PacedLayer layer{ 4., 1. }; // 5 s at pace 1, the target 8 s: pace 1/4 gives 8 s
+    const ConsistentLayerTimePace res = solve_consistent_layer_time_pace(layer(1.), 0.1, std::ref(layer), 8., 1.);
+    CHECK(res.factor < 1.);
+    CHECK(res.factor >= 0.1);
+    CHECK_THAT(res.time, WithinAbs(8., 0.25));
+    CHECK(res.estimates <= 6);
+}
+
+TEST_CASE("Consistent layer time: the time tower stops at its slowest speed and leaves the rest to the wait", "[ConsistentLayerTime]")
+{
+    PacedLayer layer{ 2., 1. }; // at the slowest pace (0.5) the layer takes 4 s of the 8
+    const ConsistentLayerTimePace res = solve_consistent_layer_time_pace(layer(1.), 0.5, std::ref(layer), 8., 1.);
+    CHECK_THAT(res.factor, WithinAbs(0.5, 1e-9));
+    CHECK_THAT(res.time, WithinAbs(4., 1e-9));
+    CHECK(res.estimates == 1);
+}
+
+TEST_CASE("Consistent layer time: a layer at the target is not paced", "[ConsistentLayerTime]")
+{
+    PacedLayer layer{ 7.9, 1. };
+    const ConsistentLayerTimePace res = solve_consistent_layer_time_pace(layer(1.), 0.1, std::ref(layer), 8., 1.);
+    CHECK(res.factor == 1.);
+    CHECK(res.estimates == 0);
+    PacedLayer nothing{ 5., 0. }; // no tower loops: slower changes nothing
+    const ConsistentLayerTimePace none = solve_consistent_layer_time_pace(nothing(1.), 0.1, std::ref(nothing), 8., 1.);
+    CHECK(none.factor == 1.);
+    CHECK_THAT(none.time, WithinAbs(5., 1e-9));
+}
+
+TEST_CASE("Consistent layer time: the per-layer comment with the tower pace", "[ConsistentLayerTime]")
+{
+    ConsistentLayerTimeResult res;
+    res.factor = 0.5;
+    res.time   = 8.;
+    res.status = ConsistentLayerTimeStatus::Ok;
+    res.wait   = 1.;
+    res.pace   = 12.5;
+    CHECK(consistent_layer_time_comment(2.5, 8., res) ==
+          "; CONSISTENT_LAYER_TIME t_raw=2.50 t_out=8.00 target=8.00 speed=0.500 status=ok pace=12.5 wait=1.00\n");
+}
+
+TEST_CASE("Consistent layer time: when the time tower is asked for", "[ConsistentLayerTime][Config]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "8" } });
+    CHECK(consistent_layer_time_tower_requested(config));
+    SECTION("the tower off")
+    {
+        config.set_deserialize_strict("consistent_layer_time_tower", "0");
+        CHECK_FALSE(consistent_layer_time_tower_requested(config));
+    }
+    SECTION("the mode off")
+    {
+        config.set_deserialize_strict("consistent_layer_time", "0");
+        CHECK_FALSE(consistent_layer_time_tower_requested(config));
+    }
+    SECTION("no target")
+    {
+        config.set_deserialize_strict("consistent_layer_time_target", "0");
+        CHECK_FALSE(consistent_layer_time_tower_requested(config));
+    }
+    SECTION("spiral vase")
+    {
+        config.set_deserialize_strict("spiral_mode", "1");
+        CHECK_FALSE(consistent_layer_time_tower_requested(config));
+    }
+    SECTION("by object")
+    {
+        config.set_deserialize_strict("print_sequence", "by object");
+        CHECK_FALSE(consistent_layer_time_tower_requested(config));
+    }
+}
