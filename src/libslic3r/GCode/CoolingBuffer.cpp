@@ -1236,7 +1236,10 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
             const double t_moves = double(this->estimate_layer_time(gcode, per_extruder_adjustments, true));
             const double wait    = std::max(0., target - t_moves);
             const double t_kept  = t_moves + wait;
-            if (std::abs(t_kept - target) < std::abs(result.time - target)) {
+            // Kept when it lands in the band (a layer in the band but under the cooling floor still waits, even if
+            // the park takes it past the target), or at least closer to the target than without it. A park further
+            // away than the time the layer lacks would overshoot: then the block is dropped.
+            if (std::abs(t_kept - target) <= params.tolerance || std::abs(t_kept - target) < std::abs(result.time - target)) {
                 keep        = true;
                 result.wait = wait;
                 result.time = t_kept;

@@ -395,6 +395,8 @@ struct Wait
     double e_before;
     double e_at_wait;
     double e_after;
+    // An extrusion follows the wait (not so after the last layer's: the end G-code follows).
+    bool   closed = false;
 };
 
 std::vector<Wait> waits(const std::string &gcode)
@@ -425,7 +427,7 @@ std::vector<Wait> waits(const std::string &gcode)
             continue;
         }
         if (starts_with(line, "G4 ") && tagged && word(line, 'P', v)) {
-            out.push_back({ layer, v / 1000., xy, e_last_extrusion, e_net, 0. });
+            out.push_back({ layer, v / 1000., xy, e_last_extrusion, e_net, 0., false });
             open.push_back(out.size() - 1);
             tagged = false;
             continue;
@@ -442,8 +444,10 @@ std::vector<Wait> waits(const std::string &gcode)
         const bool has_x = word(line, 'X', x), has_y = word(line, 'Y', y);
         const bool extrusion = (has_x || has_y) && de > 0.;
         if (extrusion) {
-            for (size_t i : open)
+            for (size_t i : open) {
                 out[i].e_after = e_net;
+                out[i].closed  = true;
+            }
             open.clear();
         }
         e_net += de;
@@ -460,7 +464,9 @@ DynamicPrintConfig wait_config(double target, const char *wait)
 {
     DynamicPrintConfig config = base_config();
     // No cooling floor, so the wait and the wait-off twin solve every layer the same way.
+    // A fast travel, so parking away and coming back fits in the seconds a short layer lacks.
     config.set_deserialize_strict({ { "slow_down_layer_time", "0" },
+                                    { "travel_speed", "400" },
                                     { "consistent_layer_time", "1" },
                                     { "consistent_layer_time_target", std::to_string(int(target)) },
                                     { "consistent_layer_time_tolerance", "1" },
@@ -597,7 +603,7 @@ TEST_CASE("Consistent layer time waits for the rest of the target", "[Consistent
 {
     // Reference for the outer walls: the mode off and the cooling slowdown off.
     DynamicPrintConfig reference_config = base_config();
-    reference_config.set_deserialize_strict({ { "slow_down_layer_time", "0" } });
+    reference_config.set_deserialize_strict({ { "slow_down_layer_time", "0" }, { "travel_speed", "400" } });
     GCodeProcessorResult reference_result;
     const Parsed         reference = parse(slice_pyramid(reference_config, reference_result));
     std::vector<float>   times(layer_times(reference_result).begin() + 1, layer_times(reference_result).end());
@@ -632,7 +638,7 @@ TEST_CASE("Consistent layer time waits for the rest of the target", "[Consistent
         g4_of_layer[w.layer] += w.seconds;
         ++g4_count[w.layer];
     }
-    size_t waited = 0, not_waited = 0;
+    size_t waited = 0, not_waited = 0, with_g4 = 0;
     for (size_t i = 0; i < on.clt.size(); ++i) {
         const int    layer  = on.clt_layer[i];
         const double t_twin = field(twin.clt[i], " t_out=");
@@ -643,24 +649,29 @@ TEST_CASE("Consistent layer time waits for the rest of the target", "[Consistent
         // The wait changes no speed: the solve is the twin's.
         CHECK(field(on.clt[i], " speed=") == field(twin.clt[i], " speed="));
         CHECK(g4_count[layer] <= 1);
-        if (layer + 1 >= on.layers) {
-            // The last layer has no block.
-            CHECK(wait == 0.);
-            continue;
-        }
+        if (layer + 1 >= on.layers)
+            continue; // the last printed layer: nothing above it (it may still wait, as the pause does)
         if (std::abs(t_twin - (target - tolerance)) < 0.05)
             continue; // on the edge of the band: either is right
         if (t_twin < target - tolerance) {
             // Short of the band: waits for the rest, after the park and return moves.
             ++waited;
-            CHECK(wait > 0.);
+            CHECK(std::abs(t_out - target) < std::abs(t_twin - target));
             CHECK(wait <= target - t_twin + 1e-3);
-            CHECK(wait >= target - t_twin - 3.);
-            CHECK_THAT(g4_of_layer[layer], WithinAbs(wait, 0.006));
-            CHECK_THAT(t_out, WithinAbs(target, 0.01));
-            CHECK(on.clt[i].find("status=ok") != std::string::npos);
-            // And the processor agrees.
-            CHECK_THAT(double(t[layer]), WithinAbs(target, tolerance));
+            if (wait > 0.) {
+                ++with_g4;
+                CHECK(wait >= target - t_twin - 3.);
+                CHECK(g4_count[layer] == 1);
+                CHECK_THAT(g4_of_layer[layer], WithinAbs(wait, 0.006));
+                CHECK_THAT(t_out, WithinAbs(target, 0.01));
+                CHECK(on.clt[i].find("status=ok") != std::string::npos);
+                // And the processor agrees.
+                CHECK_THAT(double(t[layer]), WithinAbs(target, tolerance));
+            } else {
+                // The park and return moves alone take it to the target or past it: kept with no G4.
+                CHECK(g4_count[layer] == 0);
+                CHECK(t_out >= target - 1e-6);
+            }
         } else {
             // In the band (or long): no wait.
             ++not_waited;
@@ -669,10 +680,11 @@ TEST_CASE("Consistent layer time waits for the rest of the target", "[Consistent
             CHECK_THAT(t_out, WithinAbs(t_twin, 1e-6));
         }
     }
-    CAPTURE(waited, not_waited, found.size());
+    CAPTURE(waited, not_waited, with_g4, found.size());
     CHECK(waited > 5);
+    CHECK(with_g4 > 5);
     CHECK(not_waited > 5);
-    CHECK(found.size() >= waited);
+    CHECK(found.size() >= with_g4);
 
     {
         INFO("each wait parks clear of the part, retracted by the normal length plus the extra, and gives it all back");
@@ -681,7 +693,8 @@ TEST_CASE("Consistent layer time waits for the rest of the target", "[Consistent
             for (const BoundingBoxf &b : footprints)
                 CHECK_FALSE(b.inflated(MinLayerTimePause::OBJECT_MARGIN - 0.01).contains(w.park));
             CHECK(w.e_at_wait <= w.e_before - 2. + 1e-4);
-            CHECK_THAT(w.e_after, WithinAbs(w.e_before, 1e-3));
+            if (w.closed)
+                CHECK_THAT(w.e_after, WithinAbs(w.e_before, 1e-3));
         }
     }
     {
@@ -744,6 +757,7 @@ TEST_CASE("Consistent layer time waits up to the cooling floor near the target",
     // floor still waits (to the target), and the floor's own slowdown is not used while a wait is possible.
     DynamicPrintConfig config = base_config();
     config.set_deserialize_strict({ { "slow_down_layer_time", "6" },
+                                    { "travel_speed", "400" },
                                     { "consistent_layer_time", "1" },
                                     { "consistent_layer_time_target", "6" },
                                     { "consistent_layer_time_tolerance", "3" },
