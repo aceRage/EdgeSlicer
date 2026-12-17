@@ -46,6 +46,7 @@
 #include "libslic3r/ZipWorkCleaner.hpp"
 #include "ModelBrowserPanel.hpp"
 #include "LayerlingPanel.hpp"
+#include "WebViewDialog.hpp"
 #include "slic3r/Utils/DiscordPresence.hpp"
 
 #ifdef __WINDOWS__
@@ -311,13 +312,16 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
 
             m_current_language_selected = combobox->GetSelection();
             if (m_current_language_selected >= 0 && m_current_language_selected < vlist.size()) {
-                app_config->set(param, vlist[m_current_language_selected]->CanonicalName.ToUTF8().data());
+                m_pending_language = vlist[m_current_language_selected]->CanonicalName.ToUTF8().data();
+                m_recreate_GUI = true;
 
-                wxGetApp().load_language(vlist[m_current_language_selected]->CanonicalName, false);
-                Close();
-                // Reparent(nullptr);
-                GetParent()->RemoveChild(this);
-                wxGetApp().recreate_GUI(_L("Changing application language"));
+                // The custom dropdown is still unwinding its selection event when this
+                // handler runs. Ending the modal dialog now can destroy the dialog and
+                // dropdown before their event handlers finish. GUI_App::open_preferences()
+                // applies the language change after this stack dialog is destroyed.
+                CallAfter([this]() {
+                    EndModal(wxID_OK);
+                });
             }
         }
 
@@ -377,15 +381,9 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
                 return;
-            } else {
-                wxGetApp().sm_request_user_logout();
-                config->set("region", region.ToStdString());
-                EndModal(wxID_CANCEL);
             }
-
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
+            wxGetApp().sm_request_user_logout();
+            config->set("region", region.ToStdString());
         } else {
             MessageDialog msg_wingow(nullptr,
                                      _L("Switching the region requires application restart.\n") + "\n" + _L("Do you want to continue?"),
@@ -395,12 +393,15 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
                 return;
             }
             config->set("region", region.ToStdString());
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
         }
 
-        wxGetApp().update_publish_status();
+        // Same shape as the language combobox (Snapmaker #1331): do not recreate while
+        // this modal PreferencesDialog and its dropdown are still on the stack.
+        // GUI_App::open_preferences() recreates after EndModal returns and dlg is destroyed.
+        m_recreate_GUI = true;
+        CallAfter([this]() {
+            EndModal(wxID_OK);
+        });
         e.Skip();
     });
 
@@ -1665,6 +1666,12 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
                 mf->m_home->refresh_models_entry();
         }
 
+        // Recent-project timestamps on the start page follow the clock format.
+        if (param == "use_12h_time_format") {
+            if (MainFrame* mf = wxGetApp().mainframe; mf != nullptr && mf->m_webview != nullptr)
+                mf->m_webview->SendRecentList(-1);
+        }
+
         #ifdef __WXMSW__
         if (param == "associate_3mf") {
              bool pbool = app_config->get("associate_3mf") == "true" ? true : false;
@@ -2485,6 +2492,10 @@ wxWindow* PreferencesDialog::create_page_general()
     std::vector<wxString> DefaultPage = {_L("Home"), _L("Prepare")};
     add_row(sec, create_item_combobox(_L("Default Page"), row(sec), _L("Set the page opened on startup."), "default_page", DefaultPage));
     add_row(sec, create_item_checkbox(_L("Show splash screen"), row(sec), _L("Show the splash screen during startup."), 50, "show_splash_screen"));
+    add_row(sec, create_item_checkbox(_L("Use 12-hour time format"), row(sec),
+        _L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+           "24-hour format."),
+        50, "use_12h_time_format"));
     add_row(sec, create_item_checkbox(_L("Show \"Tip of the day\" notification after start"), row(sec), _L("If enabled, useful hints are displayed at startup."), 50, "show_hints"));
     add_row(sec, create_item_checkbox(_L("Allow only one EdgeSlicer instance"), row(sec),
     #if __APPLE__

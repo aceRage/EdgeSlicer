@@ -63,6 +63,7 @@
 #include <exception>
 #include <cstdlib>
 #include <clocale>
+#include <cwchar>
 #include <regex>
 #include <thread>
 #include <string_view>
@@ -213,6 +214,7 @@
 #include "dark_mode.hpp"
 #include "wx/headerctrl.h"
 #include "wx/msw/headerctrl.h"
+#include <windows.h>
 
 typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
     HANDLE hProcess,
@@ -238,6 +240,10 @@ typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
 #include <boost/beast/core/detail/base64.hpp>
 #include <boost/nowide/fstream.hpp>
 #endif // ENABLE_THUMBNAIL_GENERATOR_DEBUG
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include <locale.h>
+#endif
 
 // Needed for forcing menu icons back under gtk2 and gtk3
 #if defined(__WXGTK20__) || defined(__WXGTK3__)
@@ -5935,13 +5941,25 @@ void GUI_App::force_menu_update()
 #endif //_MSW_DARK_MODE
 #endif //__WINDOWS__
 
+#if defined(_MSW_DARK_MODE) && defined(__WINDOWS__)
+static BOOL CALLBACK retheme_tooltip_window(HWND hwnd, LPARAM)
+{
+    wchar_t class_name[32] = {};
+    if (GetClassNameW(hwnd, class_name, int(std::size(class_name))) != 0 &&
+        std::wcscmp(class_name, L"tooltips_class32") == 0)
+        NppDarkMode::SetDarkExplorerTheme(hwnd);
+    return TRUE;
+}
+#endif
+
 void GUI_App::force_colors_update()
 {
 #ifdef _MSW_DARK_MODE
 #ifdef __WINDOWS__
     NppDarkMode::SetDarkMode(dark_mode());
-    if (WXHWND wxHWND = wxToolTip::GetToolTipCtrl())
-        NppDarkMode::SetDarkExplorerTheme((HWND)wxHWND);
+
+    // Retheme existing native tooltips after switching light/dark mode.
+    EnumThreadWindows(GetCurrentThreadId(), retheme_tooltip_window, 0);
     NppDarkMode::SetDarkTitleBar(mainframe->GetHWND());
 
 
@@ -8691,6 +8709,7 @@ bool GUI_App::load_language(wxString language, bool initial)
         }
     }
 
+    bool use_environment_locale = false;
     // Generic fallback chain for all platforms
     if (locale_language_info == nullptr || !wxLocale::IsAvailable(locale_language_info->Language)) {
         auto try_locale = [](const wxLanguageInfo* candidate) -> const wxLanguageInfo* {
@@ -8707,6 +8726,15 @@ bool GUI_App::load_language(wxString language, bool initial)
                                         % fallback_locale_info->CanonicalName.ToUTF8().data() % language_info->CanonicalName.ToUTF8().data();
             locale_language_info = fallback_locale_info;
         }
+#if !defined(_WIN32) && !defined(__APPLE__)
+        // Uses the environment's locale last, since wxLocale::IsAvailable() can't report it (the AppImage forces LC_ALL=C).
+        else if (locale_t environment_locale = newlocale(LC_ALL_MASK, "", locale_t(0))) {
+            freelocale(environment_locale);
+            use_environment_locale = true;
+            BOOST_LOG_TRIVIAL(info) << boost::format("No locale for %1% or its fallbacks is installed. Using the environment locale instead.")
+                                        % language_info->CanonicalName.ToUTF8().data();
+        }
+#endif
     }
 
     if (initial) {
@@ -8743,7 +8771,10 @@ bool GUI_App::load_language(wxString language, bool initial)
         //}
     }
 
-    if (locale_language_info == nullptr || ! wxLocale::IsAvailable(locale_language_info->Language)) {
+    const std::string locale_name = use_environment_locale ? "the environment locale" : into_u8(locale_language_info->CanonicalName);
+    BOOST_LOG_TRIVIAL(trace) << boost::format("Switching wxLocales to %1%") % locale_name;
+
+    if (!use_environment_locale && (locale_language_info == nullptr || ! wxLocale::IsAvailable(locale_language_info->Language))) {
     	// Loading the language dictionary failed.
         wxString message = "Switching EdgeSlicer to language " + language_info->CanonicalName + " failed.";
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -8763,10 +8794,13 @@ bool GUI_App::load_language(wxString language, bool initial)
     //FIXME wxWidgets cause havoc if the current locale is deleted. We just forget it causing memory leaks for now.
     m_wxLocale.release();
     m_wxLocale = Slic3r::make_unique<wxLocale>();
-    m_wxLocale->Init(locale_language_info->Language);
+    // Defers the wxstd catalog until after SetLanguage() below, so it matches the dictionary's language.
+    if (!m_wxLocale->Init(use_environment_locale ? wxLANGUAGE_DEFAULT : locale_language_info->Language, wxLOCALE_DONT_LOAD_DEFAULT))
+        BOOST_LOG_TRIVIAL(error) << boost::format("Failed to set the locale to %1%") % locale_name;
     // Override language at the active wxTranslations class (which is stored in the active m_wxLocale)
     // to load possibly different dictionary, for example, load Czech dictionary for Slovak language.
     wxTranslations::Get()->SetLanguage(language_dict);
+    wxTranslations::Get()->AddStdCatalog();
     m_wxLocale->AddCatalog(SLIC3R_APP_KEY);
     m_imgui->set_language(into_u8(language_info->CanonicalName));
 
@@ -8989,6 +9023,8 @@ void GUI_App::open_themes()
 void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_option)
 {
     bool app_layout_changed = false;
+    bool need_recreate_gui = false;
+    std::string pending_language;
     // Orca #13538: FXAA, the FPS cap and the FPS overlay take effect at once; redraw when they change.
     const std::string previous_opengl_fxaa             = app_config->get(SETTING_OPENGL_FXAA_ENABLED);
     const std::string previous_opengl_fps_cap          = app_config->get(SETTING_OPENGL_FPS_CAP);
@@ -8997,28 +9033,32 @@ void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_
     const std::string previous_realistic = app_config->get(SETTING_OPENGL_REALISTIC_MODE) + app_config->get(SETTING_OPENGL_REALISTIC_PHONG) +
                                            app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS);
     {
-        // the dialog needs to be destroyed before the call to recreate_GUI()
-        // or sometimes the application crashes into wxDialogBase() destructor
-        // so we put it into an inner scope
+        // Keep PreferencesDialog in an inner scope. It must be destroyed before
+        // recreate_GUI() destroys the old MainFrame and its child windows.
         PreferencesDialog dlg(mainframe, open_on_tab, highlight_option);
         dlg.ShowModal();
-        GLCanvas3D* canvas = this->plater_->get_current_canvas3D();
-        if (canvas)
-            canvas->force_set_focus();
-        if (app_config->get(SETTING_OPENGL_FXAA_ENABLED) != previous_opengl_fxaa ||
-            app_config->get(SETTING_OPENGL_FPS_CAP) != previous_opengl_fps_cap ||
-            app_config->get(SETTING_OPENGL_SHOW_FPS_OVERLAY) != previous_opengl_show_fps_overlay ||
-            app_config->get(SETTING_OPENGL_REALISTIC_MODE) + app_config->get(SETTING_OPENGL_REALISTIC_PHONG) +
-                app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS) != previous_realistic)
-            this->plater_->set_current_canvas_as_dirty();
-        // BBS
-        //app_layout_changed = dlg.settings_layout_changed();
+        need_recreate_gui = dlg.recreate_GUI();
+        pending_language = dlg.pending_language();
+
+        if (!need_recreate_gui) {
+            GLCanvas3D* canvas = this->plater_->get_current_canvas3D();
+            if (canvas)
+                canvas->force_set_focus();
+            if (app_config->get(SETTING_OPENGL_FXAA_ENABLED) != previous_opengl_fxaa ||
+                app_config->get(SETTING_OPENGL_FPS_CAP) != previous_opengl_fps_cap ||
+                app_config->get(SETTING_OPENGL_SHOW_FPS_OVERLAY) != previous_opengl_show_fps_overlay ||
+                app_config->get(SETTING_OPENGL_REALISTIC_MODE) + app_config->get(SETTING_OPENGL_REALISTIC_PHONG) +
+                    app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS) != previous_realistic)
+                this->plater_->set_current_canvas_as_dirty();
+            // BBS
+            //app_layout_changed = dlg.settings_layout_changed();
 #if ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-        if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
+            if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
 #else
-        if (dlg.seq_top_layer_only_changed())
+            if (dlg.seq_top_layer_only_changed())
 #endif // ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-            this->plater_->refresh_print();
+                this->plater_->refresh_print();
+        }
 #ifdef _WIN32
         if (is_editor()) {
             if (app_config->get("associate_3mf") == "true")
@@ -9038,14 +9078,23 @@ void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_
 #endif // _WIN32
     }
 
-    // BBS
-    /*
-    if (app_layout_changed) {
-        // hide full main_sizer for mainFrame
-        mainframe->GetSizer()->Show(false);
-        mainframe->update_layout();
-        mainframe->select_tab(size_t(0));
-    }*/
+    if (!pending_language.empty()) {
+        const std::string previous_language = app_config->get("language");
+        app_config->set("language", pending_language);
+        if (!load_language(wxString::FromUTF8(pending_language), false)) {
+            app_config->set("language", previous_language);
+            return;
+        }
+    }
+
+    if (need_recreate_gui) {
+        // Language sets pending_language; region switch only sets recreate_GUI (Edge-only).
+        const wxString recreate_msg = pending_language.empty() ? _L("Change Region")
+                                                               : _L("Changing application language");
+        recreate_GUI(recreate_msg);
+        if (pending_language.empty())
+            update_publish_status();
+    }
 }
 
 bool GUI_App::has_unsaved_preset_changes() const

@@ -1,5 +1,6 @@
 #include "NotificationManager.hpp"
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/WarningText.hpp"
 
 #include "HintNotification.hpp"
 #include "SlicingProgressNotification.hpp"
@@ -958,7 +959,10 @@ void NotificationManager::PopNotification::update(const NotificationData& n)
 
 void NotificationManager::PopNotification::append(const std::string& append_str)
 {
-	m_text1            = m_text1 + "\n" + append_str;
+	// EdgeSlicer: the Plater re-pushes every current warning of a step each time the step raises another one, so a
+	// text this notification already shows is not added again (libslic3r/WarningText.hpp).
+	if (! append_unique_block(m_text1, append_str))
+		return;
 	//m_hypertext      = n.hypertext;
 	//m_text2          = n.text2;
 	//const_cast<NotificationData&>(m_data).callback	 = n.callback;

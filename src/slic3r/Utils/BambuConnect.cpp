@@ -274,6 +274,36 @@ Installed detect_installed()
 }
 
 // -------------------------------------------------------------------------------------------
+// Plate print history
+// -------------------------------------------------------------------------------------------
+
+const char *const HISTORY_CONNECTION = "bambu_connect";
+
+HistoryRecord history_record_for(const Handoff &handoff)
+{
+    HistoryRecord r;
+    // Only a hand-off that reached Bambu Connect counts: a failed export or a URL the OS refused
+    // put nothing anywhere.
+    if (!handoff.file_written || !handoff.url_opened)
+        return r;
+    if (handoff.all_plates) {
+        for (size_t i = 0; i < handoff.plate_in_file.size(); ++i)
+            if (handoff.plate_in_file[i])
+                r.plates.push_back(int(i));
+    } else if (handoff.current_plate >= 0) {
+        r.plates.push_back(handoff.current_plate);
+    }
+    if (r.plates.empty())
+        return r;
+    // Leaf name only, either separator (the temp path holds the user's profile folder).
+    const size_t slash = handoff.file_path_utf8.find_last_of("/\\");
+    r.file_name  = slash == std::string::npos ? handoff.file_path_utf8 : handoff.file_path_utf8.substr(slash + 1);
+    r.connection = HISTORY_CONNECTION;
+    r.record     = true;
+    return r;
+}
+
+// -------------------------------------------------------------------------------------------
 // Temp folder housekeeping
 // -------------------------------------------------------------------------------------------
 

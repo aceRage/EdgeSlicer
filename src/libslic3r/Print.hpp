@@ -895,6 +895,11 @@ public:
     // detect_surfaces_type, which runs long before the support generator does.
     // docs/superpowers/specs/2026-09-05-over-support-surfaces.md
     void                        slice_support_annotations(std::vector<Polygons> &enforcers, std::vector<Polygons> &blockers) const;
+    // Patches painted with "Paint anchor points" (EnforcerBlockerType::ANCHOR) act as painted support enforcers, so
+    // support stands under them and the anchors (Support/SupportAnchors.hpp) attach: appends their per-layer projection
+    // to `enforcers`, so they win over blockers exactly as enforcer paint does. No-op with Support anchors Off or no
+    // anchor paint. Every site that projects the ENFORCER paint for support calls it.
+    void                        append_anchor_paint_enforcers(std::vector<Polygons> &enforcers) const;
     std::vector<Polygons>       slice_support_enforcers() const { return this->slice_support_volumes(ModelVolumeType::SUPPORT_ENFORCER); }
 
     // Ultra (over-support surfaces / walls): the one slice-time reconstruction of "where will the
@@ -2102,6 +2107,10 @@ public:
     //SoftFever
     bool &is_BBL_printer() { return m_isBBLPrinter; }
     const bool is_BBL_printer() const { return m_isBBLPrinter; }
+    // Ooze prevention never acts with single extruder multi-material or on a Bambu Lab printer (which has its own
+    // idle-nozzle pre-cooling). The G-code generator ignores the setting there; validate() refuses it on a Bambu Lab
+    // printer, and with single extruder multi-material when the prime tower is on.
+    bool ooze_prevention_unsupported() const { return m_config.single_extruder_multi_material.value || m_isBBLPrinter; }
     // Orca #12781: the wipe tower generator this print uses. Bambu Lab printers always get Type1;
     // the rest follow wipe_tower_type (default Type2). Same rule as resolve_wipe_tower_type(), plus
     // the GUI's vendor flag.

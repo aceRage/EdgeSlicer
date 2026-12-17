@@ -3727,6 +3727,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("only_one_wall_top", "quality_settings_wall_and_surfaces#only-one-wall");
         optgroup->append_single_option_line("min_width_top_surface", "quality_settings_wall_and_surfaces#threshold");
         optgroup->append_single_option_line("only_one_wall_first_layer", "quality_settings_wall_and_surfaces#only-one-wall");
+        optgroup->append_single_option_line("only_one_wall_bottom", "quality_settings_wall_and_surfaces#only-one-wall");
         optgroup->append_single_option_line("reduce_crossing_wall", "quality_settings_wall_and_surfaces#avoid-crossing-walls");
         optgroup->append_single_option_line("max_travel_detour_distance", "quality_settings_wall_and_surfaces#max-detour-length");
 
@@ -3786,6 +3787,9 @@ void TabPrint::build()
         optgroup->append_single_option_line("bottom_shell_layers");
         optgroup->append_single_option_line("bottom_shell_thickness");
         optgroup->append_single_option_line("bottom_layer_direction", "strength_settings_infill#direction");
+        optgroup->append_single_option_line("bottom_surface_expansion", "strength_settings_top_bottom_shells#surface-expansion");
+        optgroup->append_single_option_line("bottom_surface_expansion_margin", "strength_settings_top_bottom_shells#surface-expansion-margin");
+        optgroup->append_single_option_line("bottom_surface_expansion_direction", "strength_settings_top_bottom_shells#surface-expansion-direction");
         optgroup->append_single_option_line("center_of_surface_pattern", "strength_settings_top_bottom_shells#center-surface-pattern-on");
         optgroup->append_single_option_line("bottom_color_penetration_layers");
         optgroup->append_single_option_line("top_bottom_infill_wall_overlap");
@@ -4657,6 +4661,10 @@ void TabPrint::use_one_process()
     m_preset_bundle->clear_nozzle_processes();
     m_tools_expanded = false;
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: one process for every nozzle again (per-nozzle choices and changes cleared)";
+    // Owner bug 2026-12-14: the Plate's process now prints every nozzle. Made for another size than the project's nozzles (a 0.4
+    // process on an H2D set to two 0.8), it is replaced by one of their size, with a notification, as a nozzle size change does.
+    if (wxGetApp().plater() != nullptr)
+        wxGetApp().plater()->replace_incompatible_nozzle_processes();
     refresh_tool_selector();
     toggle_options();
     if (wxGetApp().plater() != nullptr) {
@@ -7765,6 +7773,15 @@ void TabFilament::toggle_options()
         toggle_line("filament_prime_volume_nc", is_BBL_printer && rack && !hotend_as_extruder);
         toggle_option("filament_prime_volume", !prime_saving);
         toggle_option("filament_prime_volume_nc", !prime_saving);
+
+        // Edge (U1 pre-cool design, D7): the precooling target and travel time after ramming are greyed, not hidden, where
+        // the slicer does not read them (precool_field_use(): the printer's Enable pre-heating, Bambu Lab multi-nozzle or
+        // rack, or another tool changer on the Type 2 tower).
+        const PreCoolFieldUse precool = precool_field_use(cfg, is_BBL_printer);
+        toggle_option("filament_pre_cooling_temperature", precool.extruder_change_target);
+        toggle_option("filament_ramming_travel_time", precool.extruder_change_travel);
+        toggle_option("filament_pre_cooling_temperature_nc", precool.hotend_change);
+        toggle_option("filament_ramming_travel_time_nc", precool.hotend_change);
     }
 
     // Per-nozzle process P5: with a nozzle size selected, only the values that can differ per nozzle are editable.
@@ -8587,6 +8604,9 @@ if (is_marlin_flavor)
         optgroup->append_single_option_line("machine_unload_filament_time");
         optgroup->append_single_option_line("machine_tool_change_time");
         optgroup->append_single_option_line("tool_change_temprature_wait");
+        // Edge (U1 pre-cool design, D2): Bambu multi-nozzle pre-cooling / pre-heating, and on other tool changers the
+        // prime tower pre-cool of the outgoing tool. The filament Multimaterial page greys its fields by this switch.
+        optgroup->append_single_option_line("enable_pre_heating");
 
         m_pages.insert(m_pages.end() - n_after_single_extruder_MM, page);
     }

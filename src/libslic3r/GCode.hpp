@@ -34,6 +34,7 @@
 
 #include <memory>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <set>
 #include <string>
@@ -65,8 +66,15 @@ public:
     // support layer we are on.
     std::string pre_toolchange(GCode &gcodegen, double print_z);
     std::string post_toolchange(GCode &gcodegen);
+    // Edge (U1 tower pre-cool): what fills the Type 2 tower's [tower_precool_gcode] for the current (outgoing) tool:
+    // "M400" and "M104 S<max(precool target, standby)> T<tool> ;cooldown tower pre-cool" (no trailing newline), or
+    // nothing. Call before the tool change, with the print_z pre_toolchange() will get.
+    std::string tower_precool(GCode &gcodegen, double print_z) const;
 
 private:
+    // The temperature pre_toolchange() parks the current tool at: 0 on its last use, its idle_temperature, or its print
+    // temperature + standby_temperature_delta; std::nullopt when it writes no line.
+    std::optional<int> standby_temperature(GCode &gcodegen, double print_z) const;
     int _get_temp(const GCode &gcodegen) const;
 };
 
@@ -963,6 +971,19 @@ private:
 
     // BBS
     Print* m_curr_print = nullptr;
+    // OrcaSlicer #17335: the layers of every object below the layer being exported, which needs_retraction() searches for
+    // overhangs a travel crosses: collected once per z range rather than once per travel.
+    struct OverhangLayersCache
+    {
+        bool                     valid = false;
+        float                    z_min = 0.f;
+        float                    z_max = 0.f;
+        std::vector<size_t>      idx_of_object_sorted;
+        // Of each object, sorted by the area of their overhangs' bounding box, largest first.
+        std::vector<LayerPtrs>   layers_of_objects;
+        std::vector<BoundingBox> boundingBox_for_objects;
+        VecOfPoints              objects_instances_shift;
+    } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction
