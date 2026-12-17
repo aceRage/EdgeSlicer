@@ -197,7 +197,9 @@ std::string slice_pyramid(const DynamicPrintConfig &config, GCodeProcessorResult
     // 15 x 15 mm base, 30 mm tall: from several seconds a layer at the base to a fraction of a second at the tip.
     Print       print;
     Model       model;
-    std::vector<TriangleMesh> meshes{ Slic3r::Test::mesh(TestMesh::pyramid, Vec3d::Zero(), 0.75) };
+    TriangleMesh pyramid = Slic3r::Test::mesh(TestMesh::pyramid);
+    pyramid.scale(0.75f);
+    std::vector<TriangleMesh> meshes{ std::move(pyramid) };
     init_print(std::move(meshes), print, model, config);
     return Slic3r::Test::gcode(print, result);
 }
