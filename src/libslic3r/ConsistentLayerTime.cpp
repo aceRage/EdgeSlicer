@@ -12,6 +12,11 @@ float consistent_layer_time_effective_target(const PrintConfig &config, const st
     if (!config.consistent_layer_time.value || config.consistent_layer_time_target.value <= 0. || config.spiral_mode.value ||
         config.print_sequence.value == PrintSequence::ByObject)
         return 0.f;
+    // Stage 1 is single-filament only (owner 2026-12-17): with more than one filament in use the mode does nothing and
+    // the G-code is as with it off (Print::validate warns). The layer timer leaves filament change times out, so a
+    // multi-filament layer brought to T by it would really take T plus its changes.
+    if (filaments.size() > 1)
+        return 0.f;
     double target = config.consistent_layer_time_target.value;
     for (const unsigned int filament : filaments)
         if (config.slow_down_for_layer_cooling.get_at(filament))
@@ -135,9 +140,9 @@ ConsistentLayerTimeResult solve_consistent_layer_time(double t_raw, const std::f
                 const double lo = std::max(T - acc, std::min(floor_s, T));
                 const double hi = T + acc;
                 if (cap.t > T + tol) {
-                    // Unreachable: as close as the cap allows, if the cap helps at all.
-                    if (cap.t < t_raw - 1e-6)
-                        take(cap);
+                    // Unreachable (owner 2026-12-17): the layer is left untouched, status "long". Speeding its inner
+                    // features up would change most of a wide part for no gain; later work adds other ways to shorten
+                    // such layers.
                 } else if (cap.t >= lo)
                     take(cap);
                 else
