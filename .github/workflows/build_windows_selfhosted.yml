@@ -802,7 +802,7 @@ jobs:
           if ($env:EDGESLICER_SIGN_FLASHNETWORK -ne '1') { $allow = @('FlashNetwork.dll') }
           # Bambu's camera files keep Bambu's signature (windows_sign.ps1 skipped them as validly
           # signed); -AllowBambuCameraFiles accepts that signer for cameratools\ only.
-          & (Join-Path $env:GITHUB_WORKSPACE 'scripts\windows_verify_signatures.ps1') -Path $tree -AllowUnsigned $allow -AllowBambuCameraFiles
+          & (Join-Path $env:GITHUB_WORKSPACE 'scripts\windows_verify_signatures.ps1') -Path $tree -AllowUnsigned $allow -AllowBambuCameraFiles -AllowPythonRuntimeFiles
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::the signed portable tree failed verification"; exit 1 }
 
       # ---- Sentry: debug symbols for opt-in crash reports ------------------------------------
@@ -933,7 +933,7 @@ jobs:
           $installer = Get-ChildItem -LiteralPath $build -Filter '*.exe' -File | Where-Object { $_.Name -match 'Installer' } | Select-Object -First 1
           if ($installer) { $targets += $installer.FullName }
           elseif (-not [string]::IsNullOrEmpty($env:NSIS_DIR)) { Write-Host "::error::NSIS is present but there is no installer to verify"; exit 1 }
-          & $verify -Path $targets -ExtractInstaller -AllowUnsigned $allow -AllowBambuCameraFiles
+          & $verify -Path $targets -ExtractInstaller -AllowUnsigned $allow -AllowBambuCameraFiles -AllowPythonRuntimeFiles
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::signature verification failed - nothing is uploaded"; exit 1 }
 
       - name: Collect artifacts and checksums

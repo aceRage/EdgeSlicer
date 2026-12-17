@@ -1,4 +1,5 @@
 #include "CalibrationWizardPage.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "I18N.hpp"
 #include "Widgets/Label.hpp"
 #include "MsgDialog.hpp"
@@ -457,7 +458,7 @@ void CaliPageCaption::create_wiki(wxWindow* parent)
         });
     m_wiki_text->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& e) {
         if (!m_wiki_url.empty())
-            wxLaunchDefaultBrowser(m_wiki_url);
+            Slic3r::GUI::launch_default_browser(m_wiki_url);
         });
 }
 
@@ -809,6 +810,13 @@ CaliPageSendingPanel::CaliPageSendingPanel(wxWindow* parent, wxWindowID id, cons
     Bind(EVT_SHOW_ERROR_INFO, [this](auto& e) {
         show_send_failed_info(true);
         });
+}
+
+CaliPageSendingPanel::~CaliPageSendingPanel()
+{
+    // Orca #18206: the worker reports into m_send_progress_bar, whose controls are children of this panel,
+    // and wxWindow destroys them only after this body returns.
+    CalibUtils::stop_print_worker();
 }
 
 void CaliPageSendingPanel::create(wxWindow* parent)

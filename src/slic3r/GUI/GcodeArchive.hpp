@@ -94,6 +94,13 @@ std::string dir();
 // ultra_gcode_archive_max, clamped to 1..10000.
 int max_records();
 
+// The U1 pre-print dialog is closing: what the archive still has to store for this send. "" when
+// nothing (the page did not finish, or an earlier hook of this send already stored it), else the
+// record's mode: "upload" for the Upload page, "print" for Upload + Print. An upload-only send on
+// the current page uploads the file itself (no zip, no start, no sw_FinishPreprint), so the
+// dialog's own success flag is the only hook it reaches.
+std::string mode_on_preprint_close(bool send_page, bool finished, bool archived_this_send);
+
 // GUI thread or any thread (it marshals). Everything about the plate a sidecar wants.
 Meta meta_for_plate(int plate, const std::string& mode);
 

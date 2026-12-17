@@ -2,6 +2,7 @@
 #define slic3r_Model_hpp_
 
 #include "libslic3r.h"
+#include <limits>
 #include "enum_bitmask.hpp"
 #include "Geometry.hpp"
 #include "ObjectID.hpp"
@@ -473,6 +474,9 @@ public:
     LayerHeightProfile      layer_height_profile;
     // Whether or not this object is printable
     bool                    printable { true };
+    // Orca #11801 / #15465: whether this object is snapped to the build plate after transformations
+    // (Auto-Drop). Shared by all instances of the object. Off keeps the object's Z.
+    bool                    auto_drop { true };
 
     // This vector holds position of selected support points for SLA. The data are
     // saved in mesh coordinates to allow using them for several instances.
@@ -618,7 +622,18 @@ public:
     Polygon       convex_hull_2d(const Transform3d &trafo_instance) const;
 
     void center_around_origin(bool include_modifiers = true);
-    void ensure_on_bed(bool allow_negative_z = false);
+    // Brings the instances to rest on the bed. Does nothing for an object with auto_drop off, unless
+    // `force`: an explicit "put this on the bed" action (Drop, the sinking icon, auto-orient; D10) drops
+    // it once and leaves the flag as it is.
+    void ensure_on_bed(bool allow_negative_z = false, bool force = false);
+    // After a mesh boolean (Orca #18014): put the object back on the bed unless it was sinking and still
+    // is. A result may sit above the bed, or a few microns below it (mcut nudges coplanar tools). An
+    // object with Auto-Drop off is left where it is.
+    void ensure_on_bed_after_boolean(bool was_sinking);
+    // Orca #17617: moves the rotation, scale and mirror of the first instance into the volumes and takes it out of
+    // every instance (and, with update_assembly, out of every initialised assembly pose), so that no instance moves:
+    // the volumes are shared by all of them. Then ensure_on_bed(), which keeps the Z of an object with Auto-Drop off.
+    void bake_instance_transformation_into_volumes(bool update_assembly = true);
 
     void translate_instances(const Vec3d& vector);
     void translate_instance(size_t instance_idx, const Vec3d& vector);
@@ -827,7 +842,7 @@ private:
         Internal::StaticSerializationWrapper<ModelConfigObject const> config_wrapper(config);
         Internal::StaticSerializationWrapper<LayerHeightProfile const> layer_heigth_profile_wrapper(layer_height_profile);
         ar(name, module_name, input_file, layerling_design, instances, volumes, config_wrapper, layer_config_ranges, layer_heigth_profile_wrapper,
-            sla_support_points, sla_points_status, sla_drain_holes, printable, origin_translation, brim_points,
+            sla_support_points, sla_points_status, sla_drain_holes, printable, auto_drop, origin_translation, brim_points,
             m_bounding_box_approx, m_bounding_box_approx_valid, 
             m_bounding_box_exact, m_bounding_box_exact_valid, m_min_max_z_valid,
             m_raw_bounding_box, m_raw_bounding_box_valid, m_raw_mesh_bounding_box, m_raw_mesh_bounding_box_valid,
@@ -840,7 +855,7 @@ private:
         // BBS: add backup, check modify
         SaveObjectGaurd gaurd(*this);
         ar(name, module_name, input_file, layerling_design, instances, volumes, config_wrapper, layer_config_ranges, layer_heigth_profile_wrapper,
-            sla_support_points, sla_points_status, sla_drain_holes, printable, origin_translation, brim_points,
+            sla_support_points, sla_points_status, sla_drain_holes, printable, auto_drop, origin_translation, brim_points,
             m_bounding_box_approx, m_bounding_box_approx_valid, 
             m_bounding_box_exact, m_bounding_box_exact_valid, m_min_max_z_valid,
             m_raw_bounding_box, m_raw_bounding_box_valid, m_raw_mesh_bounding_box, m_raw_mesh_bounding_box_valid,
@@ -1291,6 +1306,8 @@ public:
     bool is_fdm_support_painted() const { return !this->supported_facets.empty(); }
     bool is_seam_painted() const { return !this->seam_facets.empty(); }
     bool is_mm_painted() const { return !this->mmu_segmentation_facets.empty(); }
+    // Whether multi-material painting covers every facet.
+    bool is_mm_painted_everywhere() const;
     bool is_fuzzy_skin_painted() const { return !this->fuzzy_skin_facets.empty(); }
     bool is_texture_displacement_painted() const { return !this->texture_displacement_facets_all_empty(); }
     bool is_any_painted() const {
@@ -2151,6 +2168,10 @@ bool model_custom_supports_data_changed(const ModelObject& mo, const ModelObject
 // docs/superpowers/plans/2026-09-02-support-sets-and-groups.md 3.8.
 // The function assumes that volumes list is synchronized.
 bool model_support_group_data_changed(const ModelObject& mo, const ModelObject& mo_new);
+// Modifier support groups, PR 5: true if a labelled modifier started or stopped asking for a 0 mm top Z
+// distance. That decides how the part's bottom is classified over it, so it needs more than a re-run
+// of the support step.
+bool model_support_group_zero_gap_changed(const ModelObject& mo, const ModelObject& mo_new);
 
 // Test whether the now ModelObject has newer custom seam data than the old one.
 // The function assumes that volumes list is synchronized.
@@ -2192,6 +2213,15 @@ std::pair<int, int> find_reload_from_disk_match(const Model &new_model, const Mo
 void check_model_ids_validity(const Model &model);
 void check_model_ids_equal(const Model &model1, const Model &model2);
 #endif /* NDEBUG */
+
+// An object with a single part shows in the object list as one row, the object's: the part has no row and its
+// own settings cannot be seen or edited, yet they win over the object's when slicing. A Filament for Features
+// key on that hidden part (kept by an older project, Bambu Studio or a merge) silently defeated the object's
+// setting the user edits: no change, no reslice. Move those keys to the object, keeping what prints (the
+// part's value wins, as it did). The GUI does the same for every key when a part delete leaves one part.
+// Values above max_physical_filament (mixed or image rows, which the image fill tool binds to the part) stay.
+// Returns whether anything moved.
+bool hoist_sole_part_feature_filaments(ModelObject &object, int max_physical_filament = std::numeric_limits<int>::max());
 
 static const float SINKING_Z_THRESHOLD = -0.001f;
 static const double SINKING_MIN_Z_THRESHOLD = 0.05;

@@ -2175,6 +2175,8 @@ bool ShowcaseRenderer::ensure_slice_imperfections()
     if (m_scene == nullptr || !toolpaths_available())
         return false;
     PartPlate *plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    if (plate != nullptr)
+        plate->reload_released_moves(); // Low RAM mode: a plate left earlier released its moves
     const GCodeProcessorResult *result = plate != nullptr ? plate->get_slice_result() : nullptr;
     if (result == nullptr || result->moves.empty())
         return false;

@@ -1,10 +1,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <optional>
-#include <random>
 
 #include "libslic3r/Algorithm/LineSplit.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
@@ -26,12 +26,10 @@ using namespace Slic3r;
 
 namespace Slic3r::Feature::FuzzySkin {
 
-// Edge: test-only seed (set_test_random_seed). While set, every fuzzy_polyline() /
-// fuzzy_extrusion_line() call draws from its own generator seeded from the seed and the call's
-// input, so a slice is reproducible whatever thread a layer lands on. Never set by the app.
+// Edge: tests only (set_test_random_seed). When set, mixed into OutlineRandom after the outline
+// seed so a test can pin an extra stream. The app never sets this.
 static std::atomic<bool>     s_test_seed_set{false};
 static std::atomic<uint64_t> s_test_seed{0};
-static thread_local std::mt19937* t_test_gen = nullptr;
 
 void set_test_random_seed(std::optional<uint64_t> seed)
 {
@@ -39,59 +37,56 @@ void set_test_random_seed(std::optional<uint64_t> seed)
     s_test_seed_set.store(seed.has_value());
 }
 
-namespace {
-// Installs the per-call test generator for one fuzz call; does nothing unless a test seed is set.
-class TestSeedScope
+// Random values for fuzzing one outline, seeded from the outline itself, so slicing the same
+// object again gives the same fuzz on any thread. The slice height is part of the seed: the same
+// outline on neighbouring layers must not repeat its pattern, or the wall shows aligned patches.
+// SplitMix64, whose output is fully specified, unlike the standard distributions.
+class OutlineRandom
 {
 public:
-    TestSeedScope(coordf_t slice_z, const Point& first, size_t n)
+    OutlineRandom(coordf_t slice_z, const Point &first, size_t count)
     {
-        if (! s_test_seed_set.load())
-            return;
-        uint64_t z;
-        static_assert(sizeof(z) == sizeof(double));
-        const double zd = double(slice_z);
-        std::memcpy(&z, &zd, sizeof(z));
-        std::seed_seq seq{ uint32_t(s_test_seed.load()), uint32_t(s_test_seed.load() >> 32), uint32_t(z), uint32_t(z >> 32),
-                           uint32_t(first.x()), uint32_t(first.y()), uint32_t(n) };
-        m_gen.seed(seq);
-        m_prev     = t_test_gen;
-        t_test_gen = &m_gen;
-        m_active   = true;
+        uint64_t z_bits;
+        static_assert(sizeof(z_bits) == sizeof(slice_z));
+        std::memcpy(&z_bits, &slice_z, sizeof(z_bits));
+        for (uint64_t part : {z_bits, uint64_t(first.x()), uint64_t(first.y()), uint64_t(count)}) {
+            m_state ^= part;
+            m_state = next_bits();
+        }
+        // Edge: optional test-only extra mix. Unset in the app, so production matches upstream.
+        if (s_test_seed_set.load()) {
+            m_state ^= s_test_seed.load();
+            m_state = next_bits();
+        }
     }
-    ~TestSeedScope()
-    {
-        if (m_active)
-            t_test_gen = m_prev;
-    }
-    TestSeedScope(const TestSeedScope&)            = delete;
-    TestSeedScope& operator=(const TestSeedScope&) = delete;
+
+    // A value in [0, 1).
+    double next() { return double(next_bits() >> 11) * 0x1.0p-53; }
 
 private:
-    std::mt19937  m_gen;
-    std::mt19937* m_prev   = nullptr;
-    bool          m_active = false;
-};
-} // namespace
+    uint64_t next_bits()
+    {
+        uint64_t z = (m_state += 0x9E3779B97F4A7C15ull);
+        z          = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z          = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
+    }
 
-// Produces a random value between 0 and 1. Thread-safe.
-static double random_value() {
-    thread_local std::random_device rd;
-    // Hash thread ID for random number seed if no hardware rng seed is available
-    thread_local std::mt19937 gen(rd.entropy() > 0 ? rd() : std::hash<std::thread::id>()(std::this_thread::get_id()));
-    thread_local std::uniform_real_distribution<double> dist(0.0, 1.0);
-    return dist(t_test_gen != nullptr ? *t_test_gen : gen);
-}
+    uint64_t m_state = 0;
+};
 
 class UniformNoise: public noise::module::Module {
     public:
-        UniformNoise(): Module (GetSourceModuleCount ()) {};
+        explicit UniformNoise(OutlineRandom &random): Module (GetSourceModuleCount ()), m_random(random) {};
 
         virtual int GetSourceModuleCount() const { return 0; }
-        virtual double GetValue(double x, double y, double z) const { return random_value() * 2 - 1; }
+        virtual double GetValue(double x, double y, double z) const { return m_random.next() * 2 - 1; }
+
+    private:
+        OutlineRandom &m_random;
 };
 
-static std::unique_ptr<noise::module::Module> get_noise_module(const FuzzySkinConfig& cfg) {
+static std::unique_ptr<noise::module::Module> get_noise_module(const FuzzySkinConfig& cfg, OutlineRandom& random) {
     if (cfg.noise_type == NoiseType::Perlin) {
         auto perlin_noise = noise::module::Perlin();
         perlin_noise.SetFrequency(1 / cfg.noise_scale);
@@ -115,7 +110,7 @@ static std::unique_ptr<noise::module::Module> get_noise_module(const FuzzySkinCo
         voronoi_noise.SetDisplacement(1.0);
         return std::make_unique<noise::module::Voronoi>(voronoi_noise);
     } else {
-        return std::make_unique<UniformNoise>();
+        return std::make_unique<UniformNoise>(random);
     }
 }
 
@@ -488,12 +483,14 @@ void fuzzy_polyline(Points& poly, bool closed, coordf_t slice_z, const FuzzySkin
         return;
     }
 
-    std::unique_ptr<noise::module::Module> noise = get_noise_module(cfg);
-    const TestSeedScope test_seed(slice_z, poly.front(), poly.size());
+    if (poly.empty())
+        return;
+    OutlineRandom                          random(slice_z, poly.front(), poly.size());
+    std::unique_ptr<noise::module::Module> noise = get_noise_module(cfg, random);
 
     const double min_dist_between_points = cfg.point_distance * 3. / 4.; // hardcoded: the point distance may vary between 3/4 and 5/4 the supplied value
     const double range_random_point_dist = cfg.point_distance / 2.;
-    double dist_left_over = random_value() * (min_dist_between_points / 2.); // the distance to be traversed on the line before making the first new point
+    double dist_left_over = random.next() * (min_dist_between_points / 2.); // the distance to be traversed on the line before making the first new point
     const bool skip_overhangs = skip_overhangs_active(cfg, support);
     const bool was_closed     = closed;
     Point* p0 = &poly.back();
@@ -523,7 +520,7 @@ void fuzzy_polyline(Points& poly, bool closed, coordf_t slice_z, const FuzzySkin
         double p0p1_size = p0p1.norm();
         double p0pa_dist = dist_left_over;
         for (; p0pa_dist < p0p1_size;
-            p0pa_dist += min_dist_between_points + random_value() * range_random_point_dist)
+            p0pa_dist += min_dist_between_points + random.next() * range_random_point_dist)
         {
             Point pa = *p0 + (p0p1 * (p0pa_dist / p0p1_size)).cast<coord_t>();
             double r = noise->GetValue(unscale_(pa.x()), unscale_(pa.y()), slice_z) * cfg.thickness;
@@ -570,15 +567,17 @@ void fuzzy_extrusion_line(Arachne::ExtrusionJunctions& ext_lines, coordf_t slice
         return;
     }
 
-    std::unique_ptr<noise::module::Module> noise = get_noise_module(cfg);
-    const TestSeedScope test_seed(slice_z, ext_lines.front().p, ext_lines.size());
+    if (ext_lines.empty())
+        return;
+    OutlineRandom                          random(slice_z, ext_lines.front().p, ext_lines.size());
+    std::unique_ptr<noise::module::Module> noise = get_noise_module(cfg, random);
 
     const double min_dist_between_points = cfg.point_distance * 3. / 4.; // hardcoded: the point distance may vary between 3/4 and 5/4 the supplied value
     const double range_random_point_dist = cfg.point_distance / 2.;
     // ExtrusionJunction::w is a scaled coord_t, so this floor must be scaled too.
     // Flow::rounded_rectangle_extrusion_spacing() requires width > height * (1 - 0.25 * PI); keep 5% above it.
     const double min_extrusion_width = scaled<double>(layer_height * (1. - 0.25 * M_PI) * 1.05);
-    double dist_left_over = random_value() * (min_dist_between_points / 2.); // the distance to be traversed on the line before making the first new point
+    double dist_left_over = random.next() * (min_dist_between_points / 2.); // the distance to be traversed on the line before making the first new point
     const bool skip_overhangs = skip_overhangs_active(cfg, support);
 
     auto* p0 = &ext_lines.front();
@@ -618,7 +617,7 @@ void fuzzy_extrusion_line(Arachne::ExtrusionJunctions& ext_lines, coordf_t slice
         Vec2d  p0p1 = (p1.p - p0->p).cast<double>();
         double p0p1_size = p0p1.norm();
         double p0pa_dist = dist_left_over;
-        for (; p0pa_dist < p0p1_size; p0pa_dist += min_dist_between_points + random_value() * range_random_point_dist) {
+        for (; p0pa_dist < p0p1_size; p0pa_dist += min_dist_between_points + random.next() * range_random_point_dist) {
             Point pa = p0->p + (p0p1 * (p0pa_dist / p0p1_size)).cast<coord_t>();
             double r = noise->GetValue(unscale_(pa.x()), unscale_(pa.y()), slice_z) * cfg.thickness;
             if (skip_overhangs) {

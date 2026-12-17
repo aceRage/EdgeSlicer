@@ -39,12 +39,36 @@ struct UnsandboxedOverride
     std::string sha256;
 };
 
+// Owner 2026-12-01: a plugin may talk to devices on the local network only when the user allowed
+// it. One decision per plugin, bound to the plugin version it was made for: an update asks again.
+// Kept in trust.json (the helper cannot read it), never on the plugin's own sidecar.
+struct LanDecision
+{
+    std::string plugin_key;
+    std::string version;
+    bool        allowed{false};
+};
+
+enum class LanAccess { Unknown, Allowed, Denied };
+
 struct TrustStore
 {
     std::vector<Publisher>           shipped_publishers;
     std::vector<Publisher>           user_publishers;
     std::vector<Pin>                 pins;
     std::vector<UnsandboxedOverride> unsandboxed;
+    std::vector<LanDecision>         lan;
+    // Owner 2026-12-01 (localhost relay): services on this computer, same shape as lan.
+    std::vector<LanDecision>         localhost;
+    // Plugin imports (tests/design_plugin_downloads.md D5): "Always allow imports from this
+    // plugin", per plugin and version, same shape as lan ("imports" in trust.json).
+    std::vector<LanDecision>         imports;
+    // Owner 2026-12-03 (open shim): "Always open links from this plugin", per plugin and version,
+    // same shape ("links" in trust.json).
+    std::vector<LanDecision>         links;
+    // Owner 2026-12-03 (preset writes): "Always for this plugin version" for changes to the edited
+    // process / filament / printer presets, same shape ("presets" in trust.json).
+    std::vector<LanDecision>         presets;
     bool                             user_file_corrupt{false};
 };
 
@@ -73,6 +97,9 @@ struct TrustState
 {
     TrustKind   kind{TrustKind::Untrusted};
     std::string publisher;
+    // D2: Signed by a key shipped with EdgeSlicer (resources/python_plugins/trust_keys.json), not
+    // a user-added publisher. Only these may be imported in-process / run on the early steps.
+    bool        shipped_publisher{false};
     std::string sha256;
     std::string label;
     std::string error;
@@ -134,6 +161,39 @@ bool is_unsandboxed(const std::string& plugin_key, const std::string& sha256);
 bool is_unsandboxed(const std::string& plugin_key); // hashes the installed tree; false if missing
 bool allow_unsandboxed(const std::string& plugin_key, const std::string& sha256, std::string& error);
 bool clear_unsandboxed(const std::string& plugin_key, std::string& error);
+
+// Local-network access (Windows: the helper also gets privateNetworkClientServer). Unknown when
+// no decision exists for this exact version (never asked, or the plugin was updated since), and
+// on a corrupt trust.json (fail closed: never Allowed). Default deny.
+LanAccess lan_access(const std::string& plugin_key, const std::string& version);
+bool      set_lan_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
+// Forget the decision: the next first use asks again.
+bool      clear_lan_access(const std::string& plugin_key, std::string& error);
+
+// Localhost (owner 2026-12-01, option 2): services on this computer, reached through EdgeSlicer's
+// relay because Windows AppContainer blocks loopback even with the LAN capability. Same rules as
+// the LAN decision: per plugin and version, Unknown on a corrupt file, default deny. Stored in
+// trust.json next to the LAN list ("localhost").
+LanAccess localhost_access(const std::string& plugin_key, const std::string& version);
+bool      set_localhost_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
+bool      clear_localhost_access(const std::string& plugin_key, std::string& error);
+
+// Plugin imports (D5): Allowed after "Always allow imports from this plugin", Denied after
+// "Revoke import access" on the card (refused without a dialog until allowed again there),
+// Unknown otherwise (a dialog every time). Per plugin and version, like the LAN decision.
+LanAccess import_access(const std::string& plugin_key, const std::string& version);
+bool      set_import_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
+bool      clear_import_access(const std::string& plugin_key, std::string& error);
+
+// The per-plugin decisions share one implementation (Imports is not a network scope; it only
+// shares the storage shape; nor is Links, the http/https links a hosted plugin may open: Allowed
+// after "Always for this plugin", Denied after "Turn off link opening" on its card, Unknown asks;
+// nor is Presets, changes to the edited presets: Allowed after "Always for this plugin version",
+// Denied after "Turn off preset changes" on its card, Unknown asks).
+enum class NetworkScope { Lan, Localhost, Imports, Links, Presets };
+LanAccess network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version);
+bool      set_network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
+bool      clear_network_access(NetworkScope scope, const std::string& plugin_key, std::string& error);
 
 bool is_hash_pinned(const TrustStore& store, const std::string& plugin_key, const std::string& sha256);
 bool plugin_key_has_different_pin(const TrustStore& store, const std::string& plugin_key, const std::string& sha256);

@@ -11,6 +11,7 @@
 #include "slic3r/GUI/Gizmos/GizmoObjectManipulation.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/MeasureUtils.hpp"
 
@@ -3226,12 +3227,16 @@ void GLGizmoMeasure::ultra_apply_attachment_print_pose(const Transform3d& new_pr
     const Transform3d new_assemble = ti->get_assemble_transformation().get_matrix() * rel;
     const bool in_assembly_view    = m_parent.get_canvas_type() == GLCanvas3D::ECanvasType::CanvasAssembleView;
 
-    // Write BOTH poses on the ModelInstance directly and update the shown GLVolume through the selection,
-    // deliberately NOT via GLCanvas3D::do_rotate: its "fix flying instances" pass grounds any lifted
-    // separate object the moment the gizmo runs in the Prepare view, which un-did the fit. The part stays
-    // where the fit put it until "Merge parts" (a later manual move would still ground it -- merge first).
+    // Write BOTH poses on the ModelInstance directly and update the shown GLVolume through the selection:
+    // GLCanvas3D::do_rotate writes only the pose the canvas shows.
     ai->set_transformation(Geometry::Transformation(new_print));
     ai->set_assemble_transformation(Geometry::Transformation(new_assemble));
+    // Auto-Drop (D14): an attachment the fit lifted off the bed is lifted on purpose. Its Auto-Drop goes off (inside the
+    // caller's undo snapshot), so later moves keep it where the fit put it. "Merge parts" still grounds the merged object
+    // as one, since the target keeps the flag on (D13).
+    amo->invalidate_bounding_box();
+    if (auto_drop_floats(*amo))
+        wxGetApp().plater()->turn_off_auto_drop_after_lift(*amo, _u8L("the auto-fit"));
 
     auto selection = const_cast<Selection*>(&m_parent.get_selection());
     selection->setup_cache();

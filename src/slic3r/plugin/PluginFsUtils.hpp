@@ -11,6 +11,8 @@
 
 #define PLUGIN_SUBSCRIBED_DIR "_subscribed"
 #define PLUGIN_DATA_DIR "plugin_data"
+// EdgeSlicer's own per-plugin dependency locks (#1261): never a plugin package.
+#define PLUGIN_DEPENDENCY_LOCKS_DIR "dependency_locks"
 
 namespace Slic3r {
 
@@ -33,6 +35,11 @@ struct PluginPermissions
     // Grants for audit events that expose no target, keyed "<category>:<event>" (e.g.
     // "Socket:socket.__new__"). Matched verbatim; the filesystem wildcard does not apply.
     std::vector<std::string> events;
+    // "Allow all public HTTPS requests" (ticked on a network prompt): https requests and port-443
+    // connects/lookups to public internet addresses need no per-host grant. Never plain http,
+    // another port, the local network or this computer (plugin_net::public_https_allows). Stored
+    // as a JSON boolean; a missing or non-boolean value reads as false.
+    bool network_public_https = false;
     // Turns auditing off for the whole plugin: every audited event is allowed without a grant or
     // prompt, except the unconditional denied paths (the install-state sidecar, the app config,
     // EdgeSlicer's {data_dir}/plugins UltraNet folder), which stay blocked. Stored as a JSON
@@ -89,9 +96,14 @@ std::vector<std::string> get_plugin_directories(const std::string& cloud_user_id
 std::vector<PluginDescriptor> discover_plugin_packages(const std::vector<std::string>& dirs, std::string& error);
 
 bool is_ignored_plugin_directory(const boost::filesystem::path& path);
+// Folder names under orca_plugins that EdgeSlicer keeps for itself (_subscribed, plugin_data,
+// dependency_locks), compared case-insensitively. The scanner skips them and an install never
+// uses one as its folder or plugin id.
+bool is_reserved_plugin_directory_name(const std::string& name);
 bool is_safe_relative_path(const boost::filesystem::path& path);
 // Filesystem-safe plugin id: [A-Za-z0-9_.-], no leading '.', no '..', no '__' prefix.
-// The `test.` prefix (case-insensitive) is reserved for the test harness and is rejected.
+// The `test.` prefix (case-insensitive) is reserved for the test harness and is rejected, as are
+// the reserved folder names (is_reserved_plugin_directory_name).
 bool is_valid_plugin_id(const std::string& id);
 bool extract_zip_to_directory(const boost::filesystem::path& zip_path, const boost::filesystem::path& destination, std::string& error);
 

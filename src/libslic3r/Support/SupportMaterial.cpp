@@ -350,7 +350,7 @@ PrintObjectSupportMaterial::PrintObjectSupportMaterial(const PrintObject *object
     // nothing reads it, because every group-aware branch is guarded on m_groups.size() > 1.
     m_group_params.reserve(m_groups.size());
     for (const PrintObject::SupportGroup &group : m_groups)
-        m_group_params.emplace_back(*object, group.config);
+        m_group_params.emplace_back(support_group_parameters(*object, group));
 }
 
 // Using the std::deque as an allocator.
@@ -521,6 +521,19 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
         // interface stage is per group: each group projects only the contacts over its own parts,
         // with its own SupportParameters, and carves its interface out of what the previous groups
         // left in intermediate_layers (generate_interface_layers already subtracts from them).
+        // Modifier support groups, D5: settle the slivers once, on the contacts every later split
+        // of them starts from. A no-op without a labelled modifier.
+        if (support_groups_have_modifier_claims(m_groups)) {
+            std::vector<SupportGroupSurface> surfaces;
+            for (const auto *contacts : { &top_contacts, &bottom_contacts })
+                for (const SupportGeneratorLayer *layer : *contacts)
+                    if (layer != nullptr && ! layer->polygons.empty()) {
+                        const bool top = contacts == &top_contacts;
+                        surfaces.push_back({ support_group_object_layer_index(*layer, top, object_layer_zs), layer->polygons, top });
+                    }
+            object.set_support_group_modifiers_with_interface(
+                support_group_resolve_slivers(object, m_groups, m_group_claims, m_support_params, std::move(surfaces)));
+        }
         for (size_t g = 0; g < m_groups.size(); ++ g) {
             const SupportParameters &params_g = m_group_params[g];
             if (! params_g.has_interfaces())
@@ -540,6 +553,10 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
             append(interface_layers,      iface_g);
             append(base_interface_layers, base_iface_g);
         }
+        // Modifier support groups, PR 5: a 0 mm group's interface reaches up to the part in its own
+        // area; everywhere else the object's gap stays. A no-op without a 0 mm group.
+        append(interface_layers, support_group_fill_zero_gap(object, m_groups, m_group_claims, object_layer_zs,
+                                                             { &top_contacts, &interface_layers }, m_support_params.gap_xy, layer_storage));
         // stable_sort, not sort: at one print_z the groups must stay in GROUP order. The lowest
         // group is the one generate_support_toolpaths keeps in its layer cache (so every merge
         // there behaves as it does today), and a reproducible order is what makes the output
@@ -775,7 +792,8 @@ public:
             // Oversample the grid to avoid leaking of supports through or around the object walls.
             int extrusion_width_scaled = scale_(params.extrusion_width);
             int oversampling = std::clamp(int(scale_(m_support_spacing) / (extrusion_width_scaled + 100)), 1, 8);
-            m_pixel_size = std::max<double>(extrusion_width_scaled + 21, scale_(m_support_spacing / oversampling));
+            // Orca #18352: use the rounded grid_resolution the bbox is aligned to, so the blocks stay on the fill lines on every layer.
+            m_pixel_size = std::max<double>(extrusion_width_scaled + 21, double(grid_resolution) / oversampling);
             // Add one empty column / row boundaries.
             m_bbox.offset(m_pixel_size);
             // Grid size fitting the support polygons plus one pixel boundary around the polygons.
@@ -1428,6 +1446,10 @@ struct SupportAnnotations
         // Append custom supports.
         object.project_and_append_custom_facets(false, EnforcerBlockerType::ENFORCER, enforcers_layers);
         object.project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers_layers);
+        // The overhangs the fin walls hold (Support/FinWalls.hpp) get no support. No-op with the walls off.
+        object.append_fin_wall_blockers(blockers_layers);
+        // Painted anchor points enforce support too, like enforcer paint (added after the blockers, so they win). No-op with Support anchors Off.
+        object.append_anchor_paint_enforcers(enforcers_layers);
 
         // Expand the blocker a bit. Custom blockers produce strips
         // spanning just the projection between the two slices.
@@ -1449,8 +1471,6 @@ struct SlicesMarginCache
     float       offset { -1 };
     // Trimming polygons, including possibly the "build plate only" mask.
     Polygons    polygons;
-    // Trimming polygons, without the "build plate only" mask. If empty, use polygons.
-    Polygons    all_polygons;
 };
 
 // BBS
@@ -1673,7 +1693,7 @@ static inline std::tuple<Polygons, Polygons, double> detect_contacts(
 
         // Cache support trimming polygons derived from lower layer polygons, possible merged with "on build plate only" trimming polygons.
         auto slices_margin_update =
-            [&slices_margin, &layer, &lower_layer, &lower_layer_polygons, buildplate_only, has_enforcer, &annotations, layer_id]
+            [&slices_margin, &layer, &lower_layer, &lower_layer_polygons, buildplate_only, &annotations, layer_id]
         (float slices_margin_offset, float no_interface_offset) {
             if (slices_margin.offset != slices_margin_offset) {
                 slices_margin.offset = slices_margin_offset;
@@ -1682,9 +1702,6 @@ static inline std::tuple<Polygons, Polygons, double> detect_contacts(
                     // What is the purpose of no_interface_offset? Likely to not trim the contact layer by lower layer regions that are too thin to extrude?
                     offset2(lower_layer.lslices, -no_interface_offset * 0.5f, slices_margin_offset + no_interface_offset * 0.5f, SUPPORT_SURFACES_OFFSET_PARAMETERS);
                 if (buildplate_only && !annotations.buildplate_covered[layer_id].empty()) {
-                    if (has_enforcer)
-                        // Make a backup of trimming polygons before enforcing "on build plate only".
-                        slices_margin.all_polygons = slices_margin.polygons;
                     // Trim the inflated contact surfaces by the top surfaces as well.
                     slices_margin.polygons = union_(slices_margin.polygons, annotations.buildplate_covered[layer_id]);
                 }
@@ -1741,6 +1758,10 @@ static inline std::tuple<Polygons, Polygons, double> detect_contacts(
                 enforcer_polygons = diff(intersection(layer.lslices, enforcer_polygons_src),
                     // Inflate just a tiny bit to avoid intersection of the overhang areas with the object.
                     expand(lower_layer_polygons, 0.05f * no_interface_offset, SUPPORT_SURFACES_OFFSET_PARAMETERS));
+                if (buildplate_only && !annotations.buildplate_covered[layer_id].empty())
+                    // Enforcers are subject to the same restriction as automatic supports:
+                    // do not create a contact above an already printed surface.
+                    enforcer_polygons = diff(enforcer_polygons, annotations.buildplate_covered[layer_id]);
 #ifdef SLIC3R_DEBUG
                 SVG::export_expolygons(debug_out_path("support-top-contacts-enforcers-run%d-layer%d-z%f.svg", iRun, layer_id, layer.print_z),
                     { { layer.lslices,                                 { "layer.lslices",              "gray",   0.2f } },
@@ -1751,7 +1772,7 @@ static inline std::tuple<Polygons, Polygons, double> detect_contacts(
                 if (!enforcer_polygons.empty()) {
                     polygons_append(overhang_polygons, enforcer_polygons);
                     slices_margin_update(std::min(lower_layer_offset, float(scale_(gap_xy))), no_interface_offset);
-                    polygons_append(contact_polygons, diff(enforcer_polygons, slices_margin.all_polygons.empty() ? slices_margin.polygons : slices_margin.all_polygons));
+                    polygons_append(contact_polygons, diff(enforcer_polygons, slices_margin.polygons));
                 }
             }
     }
@@ -1991,53 +2012,6 @@ static inline void fill_contact_layer(
             , "top_contact_polygons3", iRun, layer_id, layer.print_z
 #endif // SLIC3R_DEBUG
             );
-    }
-
-    if (! enforcer_polygons.empty() && ! slices_margin.all_polygons.empty() && layer_id > 0) {
-        // Support enforcers used together with support enforcers. The support enforcers need to be handled separately from the rest of the support.
-        
-        SupportGridPattern support_grid_pattern(&enforcer_polygons, &slices_margin.all_polygons, grid_params);
-        // 1) Contact polygons will be projected down. To keep the interface and base layers from growing, return a contour a tiny bit smaller than the grid cells.
-        new_layer.enforcer_polygons = std::make_unique<Polygons>(support_grid_pattern.extract_support(grid_params.expansion_to_propagate, true
-#ifdef SLIC3R_DEBUG
-            , "top_contact_polygons4", iRun, layer_id, layer.print_z
-#endif // SLIC3R_DEBUG
-            ));
-        Polygons new_polygons;
-        bool needs_union = ! new_layer.polygons.empty();
-        if (reduce_interfaces) {
-            // 2) infill polygons, expand them by half the extrusion width + a tiny bit of extra.
-            // Reduce the amount of dense interfaces: Do not generate dense interfaces below overhangs with 60% overhang of the extrusions.
-            Polygons dense_interface_polygons = diff(enforcer_polygons, lower_layer_polygons_for_dense_interface());
-            if (! dense_interface_polygons.empty()) {
-                dense_interface_polygons =
-                    diff(
-                        // Regularize the contour.
-                        expand(dense_interface_polygons, no_interface_offset * 0.1f),
-                        slices_margin.all_polygons);
-                // Support islands, to be stretched into a grid.
-                //FIXME The regularization of dense_interface_polygons above may stretch dense_interface_polygons outside of the contact polygons,
-                // thus some dense interface areas may not get supported. Trim the excess with contact_polygons at the following line.
-                // See for example GH #4874.
-                Polygons dense_interface_polygons_trimmed = intersection(dense_interface_polygons, *new_layer.enforcer_polygons);
-                SupportGridPattern support_grid_pattern(&dense_interface_polygons_trimmed, &slices_margin.all_polygons, grid_params);
-                // Extend the polygons to extrude with the contact polygons of support enforcers.
-                new_polygons = support_grid_pattern.extract_support(grid_params.expansion_to_slice, false
-    #ifdef SLIC3R_DEBUG
-                    , "top_contact_polygons5", iRun, layer_id, layer.print_z
-    #endif // SLIC3R_DEBUG
-                    );
-            }
-        } else {
-            new_polygons = support_grid_pattern.extract_support(grid_params.expansion_to_slice, true
-    #ifdef SLIC3R_DEBUG
-                , "top_contact_polygons6", iRun, layer_id, layer.print_z
-    #endif // SLIC3R_DEBUG
-                );
-        }
-        append(new_layer.polygons, std::move(new_polygons));
-        if (needs_union)
-            new_layer.polygons = union_(new_layer.polygons);
     }
 
 #ifdef SLIC3R_DEBUG
@@ -2597,7 +2571,7 @@ static inline SupportGeneratorLayer* detect_bottom_contacts(
 }
 
 // Returns polygons to print + polygons to propagate downwards.
-// Called twice: First for normal supports, possibly trimmed by "on build plate only", second for support enforcers not trimmed by "on build plate only".
+// Called for normal supports and, when support may rest on the model, separately for enforcers.
 static inline std::pair<Polygons, Polygons> project_support_to_grid(const Layer &layer, const SupportGridParams &grid_params, const Polygons &overhangs, Polygons *layer_buildplate_covered
 #ifdef SLIC3R_DEBUG 
     , size_t iRun, size_t layer_id, const char *debug_name
@@ -2707,7 +2681,7 @@ SupportGeneratorLayersPtr PrintObjectSupportMaterial::bottom_contact_layers_and_
     // Sum of unsupported contact areas above the current layer.print_z.
     Polygons  overhangs_projection;
     // Sum of unsupported enforcer contact areas above the current layer.print_z.
-    // Only used if "supports on build plate only" is enabled and both automatic and support enforcers are enabled.
+    // Enforcers are projected separately only when support may rest on the model.
     Polygons  enforcers_projection;
     // Last top contact layer visited when collecting the projection of contact areas.
     int       contact_idx = int(top_contacts.size()) - 1;
@@ -2736,7 +2710,7 @@ SupportGeneratorLayersPtr PrintObjectSupportMaterial::bottom_contact_layers_and_
             // Consume the contact_polygons. The contact polygons are already expanded into a grid form, and they are a tiny bit smaller
             // than the grid cells.
             polygons_append(polygons_new,  std::move(*top_contact.contact_polygons));
-            if (top_contact.enforcer_polygons)
+            if (! buildplate_only && top_contact.enforcer_polygons)
                 polygons_append(enforcers_new, std::move(*top_contact.enforcer_polygons));
 #endif
             // These are the overhang surfaces. They are touching the object and they are not expanded away from the object.

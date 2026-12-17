@@ -48,14 +48,31 @@ bool validate_locked_requirements(const std::vector<std::string>& pkgs,
 
 // argv after the uv executable:
 //   pip install --no-config --python … --no-python-downloads --target … --only-binary :all:
-//   --no-build --require-hashes --index-url https://pypi.org/simple -r <requirements_file>
+//   --require-hashes --index-url https://pypi.org/simple -r <requirements_file>
 // Pre-built wheels from PyPI only, never a source build (no setup.py runs) and no other index.
+// --only-binary :all: is what rules out source builds: uv refuses it together with --no-build
+// (exit 2 before installing anything, owner hand test 2026-12-01).
 std::vector<std::string> uv_install_args(const std::string& python_executable,
                                          const std::string& target_dir,
                                          const std::string& requirements_file);
 
 // True when `key` is on the keep-list copied into uv's child environment.
 bool uv_child_environment_keeps(const char* key);
+
+// argv after the uv executable to resolve loosely pinned requirements to exact versions and wheel
+// hashes, with the same limits as uv_install_args (no config, the bundled Python and no Python
+// downloads, wheels only, PyPI only; --only-binary :all: already rules out source builds, and uv refuses
+// it together with --no-build):
+//   pip compile --no-config --python … --no-python-downloads --only-binary :all:
+//   --generate-hashes --no-header --no-annotate --index-url https://pypi.org/simple --quiet
+//   -o <output_file> <requirements_file>
+std::vector<std::string> uv_compile_args(const std::string& python_executable,
+                                         const std::string& requirements_file,
+                                         const std::string& output_file);
+
+// Runs the bundled uv with `args` in `cwd`, with the kept environment only, no console window and
+// a 120 s cap. `what` names the step in errors ("uv pip install").
+bool run_uv(const std::vector<std::string>& args, const boost::filesystem::path& cwd, const std::string& what, std::string& error);
 
 // Install Python dependencies into the shared packages directory via the bundled uv. Blocks, with
 // a 120 s cap. Each entry must pass validate_locked_requirements(). A dependency that drops an

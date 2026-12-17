@@ -1,4 +1,5 @@
 #include "BambuConnect.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -35,7 +36,7 @@ bool is_uri_component_unreserved(unsigned char c)
 
 std::string to_lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -215,7 +216,7 @@ Installed detect_linux(bool query_ran, const std::string &xdg_mime_output)
     if (!query_ran)
         return Installed::Unknown;
     std::string out = xdg_mime_output;
-    out.erase(std::remove_if(out.begin(), out.end(), [](unsigned char c) { return std::isspace(c) != 0; }), out.end());
+    out.erase(std::remove_if(out.begin(), out.end(), [](unsigned char c) { return Slic3r::is_ascii_space(c) != 0; }), out.end());
     return out.empty() ? Installed::No : Installed::Yes;
 }
 
@@ -270,6 +271,36 @@ Installed detect_installed()
     BOOST_LOG_TRIVIAL(info) << "Bambu Connect: xdg-mime ran " << ran << ", handler '" << output << "'";
     return detect_linux(ran, output);
 #endif
+}
+
+// -------------------------------------------------------------------------------------------
+// Plate print history
+// -------------------------------------------------------------------------------------------
+
+const char *const HISTORY_CONNECTION = "bambu_connect";
+
+HistoryRecord history_record_for(const Handoff &handoff)
+{
+    HistoryRecord r;
+    // Only a hand-off that reached Bambu Connect counts: a failed export or a URL the OS refused
+    // put nothing anywhere.
+    if (!handoff.file_written || !handoff.url_opened)
+        return r;
+    if (handoff.all_plates) {
+        for (size_t i = 0; i < handoff.plate_in_file.size(); ++i)
+            if (handoff.plate_in_file[i])
+                r.plates.push_back(int(i));
+    } else if (handoff.current_plate >= 0) {
+        r.plates.push_back(handoff.current_plate);
+    }
+    if (r.plates.empty())
+        return r;
+    // Leaf name only, either separator (the temp path holds the user's profile folder).
+    const size_t slash = handoff.file_path_utf8.find_last_of("/\\");
+    r.file_name  = slash == std::string::npos ? handoff.file_path_utf8 : handoff.file_path_utf8.substr(slash + 1);
+    r.connection = HISTORY_CONNECTION;
+    r.record     = true;
+    return r;
 }
 
 // -------------------------------------------------------------------------------------------

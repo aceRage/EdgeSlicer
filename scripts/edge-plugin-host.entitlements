@@ -34,7 +34,7 @@
     </array>
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
     <array>
-        <string>/Library/Application Support/EdgeSlicer/plugin_data/</string>
+        <string>/Library/Application Support/EdgeSlicer/orca_plugins/plugin_data/</string>
     </array>
     <!-- Network is off by default. A plugin that was granted p4 network still has that grant
          enforced on the Edge side; opening client sockets from the helper requires a signed

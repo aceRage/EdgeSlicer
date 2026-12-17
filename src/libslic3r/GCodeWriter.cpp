@@ -1321,7 +1321,7 @@ std::string GCodeWriter::_retract(double length, double restart_extra, const std
     return gcode;
 }
 
-std::string GCodeWriter::unretract(double extra)
+std::string GCodeWriter::unretract(double extra, double speed)
 {
     std::string gcode;
     
@@ -1339,7 +1339,7 @@ std::string GCodeWriter::unretract(double extra)
             GCodeG1Formatter w;
             w.emit_e(m_extruder->E());
             this->seed_formatter_guard(w);
-            w.emit_f(m_extruder->deretract_speed() * 60.);
+            w.emit_f((speed > 0. ? speed : m_extruder->deretract_speed()) * 60.);
             //BBS
             w.emit_comment(GCodeWriter::full_gcode_comment, " ; unretract");
             gcode += w.string();
@@ -1386,6 +1386,35 @@ std::string GCodeWriter::unlift()
     m_to_lift = 0.;
     return gcode;
 }
+
+std::string GCodeWriter::unlift_and_unretract(double extra, double speed)
+{
+    if (m_lifted <= 0 || m_extruder == nullptr || this->config.use_firmware_retraction || FLAVOR_IS(gcfMakerWare))
+        return this->unlift() + this->unretract(extra, speed);
+    const double dz = m_lifted;
+    const double z  = m_pos(2) - m_lifted;
+    m_lifted        = 0;
+    m_to_lift       = 0.;
+    m_pos(2)        = z;
+    m_has_deferred_z = false;
+    const double dE = m_extruder->unretract(extra);
+
+    GCodeG1Formatter w;
+    w.emit_z(z);
+    if (!is_zero(dE))
+        w.emit_e(m_extruder->E());
+    this->seed_formatter_guard(w);
+    double f = this->z_travel_speed();
+    if (dE > 0.) {
+        const double e_speed = speed > 0. ? speed : m_extruder->deretract_speed();
+        if (e_speed > 0.)
+            f = std::min(f, e_speed * dz / dE);
+    }
+    w.emit_f(f * 60.);
+    w.emit_comment(GCodeWriter::full_gcode_comment, " ; restore layer Z, unretract while descending");
+    return w.string();
+}
+
 
 bool GCodeWriter::can_reach(const Vec2d &bed_point) const
 {
@@ -1498,9 +1527,15 @@ std::string GCodeWriter::set_fan(unsigned int speed) const
 //BBS: set additional fan speed for BBS machine only
 std::string GCodeWriter::set_additional_fan(unsigned int speed)
 {
+    return set_additional_fan(AUX_FAN_STANDARD_GCODE_INDEX, speed);
+}
+
+// Bambu Studio 02.09.01.70: P2 is the standard auxiliary fan, P10 the optional one (the H3C's left fan).
+std::string GCodeWriter::set_additional_fan(int gcode_index, unsigned int speed)
+{
     std::ostringstream gcode;
 
-    gcode << "M106 " << "P2 " << "S" << (int)(255.0 * speed / 100.0);
+    gcode << "M106 " << "P" << gcode_index << " " << "S" << (int)(255.0 * speed / 100.0);
     if (GCodeWriter::full_gcode_comment) {
         if (speed == 0)
             gcode << " ; disable additional fan ";

@@ -1,4 +1,6 @@
 #include "AmsDualLayout.hpp"
+#include "libslic3r/AsciiCtype.hpp"
+#include "AmsTypes.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -15,7 +17,7 @@ uint32_t flag_bits_no_border(const std::string &str, int start, int count)
     std::string hex;
     hex.reserve(str.size());
     size_t i = 0;
-    while (i < str.size() && std::isspace(static_cast<unsigned char>(str[i])))
+    while (i < str.size() && Slic3r::is_ascii_space(static_cast<unsigned char>(str[i])))
         ++i;
     if (i + 1 < str.size() && str[i] == '0' && (str[i + 1] == 'x' || str[i + 1] == 'X'))
         i += 2;
@@ -66,10 +68,10 @@ bool is_virtual_slot(const std::string &ams_id)
 {
     if (ams_id == std::to_string(VIRTUAL_SLOT_MAIN) || ams_id == std::to_string(VIRTUAL_SLOT_DEPUTY))
         return true;
-    // A nozzle rack's holders (H3C): one per rack position, 253 down to 247 beside 255 and 254.
+    // A nozzle rack's holders (H3C 247..255, P3C 249..255): one per rack position beside 255 and 254.
     char      *end = nullptr;
     const long v   = std::strtol(ams_id.c_str(), &end, 10);
-    return end != ams_id.c_str() && *end == '\0' && v >= 247 && v <= 253;
+    return end != ams_id.c_str() && *end == '\0' && AmsTypes::is_rack_virtual_slot(int(v));
 }
 
 int extruder_of_virtual_slot(int virtual_slot_id, int extruder_count)

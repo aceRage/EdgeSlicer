@@ -33,8 +33,11 @@ set(lisbslic3r_sources
     Algorithm/RegionExpansion.cpp
     Algorithm/RegionExpansion.hpp
     AnyPtr.hpp
+    AgentTestMode.cpp
+    AgentTestMode.hpp
     AppConfig.cpp
     AppConfig.hpp
+    AsciiCtype.hpp
     BambuConfigCompat.cpp
     BambuConfigCompat.hpp
     PresetQuarantine.cpp
@@ -97,7 +100,14 @@ set(lisbslic3r_sources
     PaintDepth.hpp
     PaintSplit.cpp
     PaintSplit.hpp
+    PaintSplitEngine.cpp
+    PaintSplitEngine.hpp
     PaintSplitField.cpp
+    PaintSplitInternal.hpp
+    PaintSplitPreview.cpp
+    PaintSplitPreview.hpp
+    PaintSplitWorkerClient.cpp
+    PaintSplitWorkerClient.hpp
     PaintTransfer.cpp
     PaintTransfer.hpp
     RepairPaint.cpp
@@ -352,6 +362,7 @@ set(lisbslic3r_sources
     Format/AssembleList.hpp
     Format/bbs_3mf.cpp
     Format/bbs_3mf.hpp
+    Format/LazyFaceStrings.hpp
     Format/BambuExport.cpp
     Format/BambuExport.hpp
     Format/BambuKeyAliases.cpp
@@ -361,6 +372,8 @@ set(lisbslic3r_sources
     Format/BambuKnownKeys.cpp
     Format/BambuUiKeys.cpp
     Format/BambuUiKeys.hpp
+    Format/DRC.cpp
+    Format/DRC.hpp
     Format/GLTF.cpp
     Format/GLTF.hpp
     format.hpp
@@ -409,9 +422,13 @@ set(lisbslic3r_sources
     GCode/LayerTimeSpeedSmoothingFilter.hpp
     GCode/MinLayerTimePause.cpp
     GCode/MinLayerTimePause.hpp
+    GCode/MixedLayeringTower.cpp
+    GCode/MixedLayeringTower.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/ElegooGCodeProcessorHelper.cpp
+    GCode/MultiAcePurge.cpp
+    GCode/MultiAcePurge.hpp
     GCode/PreCoolingInjector.cpp
     GCode/PreCoolingInjector.hpp
     SliceCompare/Snapshot.cpp
@@ -451,6 +468,10 @@ set(lisbslic3r_sources
     GCode/WipePathHelpers.hpp
     GCode/ThumbnailData.cpp
     GCode/ThumbnailData.hpp
+    GCode/BedLevelingTool.cpp
+    GCode/BedLevelingTool.hpp
+    GCode/RequiredPlaceholders.cpp
+    GCode/RequiredPlaceholders.hpp
     GCode/StartupSound.cpp
     GCode/StartupSound.hpp
     GCode/Thumbnails.cpp
@@ -461,6 +482,7 @@ set(lisbslic3r_sources
     GCode/ToolOrderUtils.hpp
     GCode/WipeTower2.cpp
     GCode/WipeTower2.hpp
+    GCode/WipeTowerBands.hpp
     GCode/WipeTower.cpp
     GCode/WipeTower.hpp
     GCode/WipeTowerEstimate.cpp
@@ -496,11 +518,14 @@ set(lisbslic3r_sources
     Layer.cpp
     Layer.hpp
     LayerRegion.cpp
+    AutoDrop.cpp
+    AutoDrop.hpp
     LayOnFace.cpp
     LayOnFace.hpp
     libslic3r.cpp
     libslic3r.h
     LifecycleEvents.hpp
+    LifecycleFire.hpp
     Line.cpp
     Line.hpp
     LocalesUtils.cpp
@@ -555,6 +580,8 @@ set(lisbslic3r_sources
     FilamentGroupUtils.hpp
     FlushVolPredictor.cpp
     FlushVolPredictor.hpp
+    FlushVolumeOverrides.cpp
+    FlushVolumeOverrides.hpp
     filament_mixer.cpp
     filament_mixer.h
     filament_mixer_model.h
@@ -602,6 +629,7 @@ set(lisbslic3r_sources
     Optimize/Optimizer.hpp
     Orient.cpp
     Orient.hpp
+    ParallelForFirstError.hpp
     ParameterUtils.cpp
     ParameterUtils.hpp
     pchheader.cpp
@@ -624,6 +652,8 @@ set(lisbslic3r_sources
     Polyline.hpp
     PresetBundle.cpp
     PresetBundle.hpp
+    PresetGcodeSync.cpp
+    PresetGcodeSync.hpp
     StartupProfile.cpp
     StartupProfile.hpp
     Preset.cpp
@@ -643,9 +673,14 @@ set(lisbslic3r_sources
     PresetManagerModel.cpp
     PresetManagerModel.hpp
     PrintApply.cpp
+    PrintMode.cpp
+    PrintMode.hpp
     PrintBase.cpp
     MemoryGuardPolicy.hpp
+    MemoryMode.cpp
+    MemoryMode.hpp
     PrintBase.hpp
+    WarningText.hpp
     SlicingStatusCollector.hpp
     PrintConfig.cpp
     PrintConfig.hpp
@@ -742,6 +777,8 @@ set(lisbslic3r_sources
     Support/SupportMergePlan.hpp
     Support/SupportOverhangDetect.cpp
     Support/SupportOverhangDetect.hpp
+    Support/SupportOverlapCheck.cpp
+    Support/SupportOverlapCheck.hpp
     Support/SupportOverhangHighlight.cpp
     Support/SupportOverhangHighlight.hpp
     Support/SupportParameters.hpp
@@ -749,8 +786,18 @@ set(lisbslic3r_sources
     Support/Stabilizers.hpp
     Support/SupportLayerAt.cpp
     Support/SupportLayerAt.hpp
+    Support/SupportAnchors.cpp
+    Support/SupportAnchors.hpp
+    Support/BrimFins.cpp
+    Support/BrimFins.hpp
     Support/Fins.cpp
     Support/Fins.hpp
+    Support/FinWalls.cpp
+    Support/FinWalls.hpp
+    Support/FinBake.cpp
+    Support/FinBake.hpp
+    Support/FinMesh.cpp
+    Support/FinMesh.hpp
     Support/StabilizerMesh.cpp
     Support/StabilizerMesh.hpp
     Support/StabilizerBake.cpp
@@ -764,6 +811,7 @@ set(lisbslic3r_sources
     Support/TreeSupportCommon.hpp
     Support/TreeSupport.cpp
     Support/TreeSupport.hpp
+    SupportActivity.hpp
     SupportSet.cpp
     SupportSet.hpp
     SurfaceCollection.cpp
@@ -841,6 +889,8 @@ set(lisbslic3r_sources
     ZipWorkCleaner.hpp
     CoalescingWorker.cpp
     CoalescingWorker.hpp
+    SurfaceCollision.cpp
+    SurfaceCollision.hpp
 )
 
 if (APPLE)
@@ -857,6 +907,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
 # -DSLIC3R_UNITY_BUILD=ON: these sources do not survive being merged with their batch neighbours
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r SKIP
+    AgentTestMode.cpp               # tests/automation links it alone; a batch would pull its neighbours' dependencies
     Config.cpp                      # CEREAL_REGISTER_TYPE binds to every archive included before it
     Model.cpp                       # CEREAL_REGISTER_TYPE binds to every archive included before it
     ObjectID.cpp                    # CEREAL_REGISTER_TYPE binds to every archive included before it
@@ -903,6 +954,7 @@ slic3r_unity_build(libslic3r SKIP
     FlushVolCalc.cpp                # calls RGB2HSV() from libslic3r_gui; alone it is dropped by the linker in libslic3r_tests
     Showcase/ShowcaseVideo.cpp      # file-local vector helpers (V3, v_add, PI) with common names
     Showcase/ShowcaseEncoder.cpp    # boost::process pulls in <windows.h>; png.h setjmp
+    PaintSplitWorkerClient.cpp      # boost::process and <windows.h> (the Job Object)
     Showcase/ShowcasePath.cpp       # file-local helpers (lower, edit_distance, pv_*) with common names
     Showcase/ShowcaseRenderCli.cpp  # file-local helpers (cli_lower, parse_number) with common names
     Showcase/ShowcaseHdr.cpp        # file-local hdr_* helpers and a TBB include; kept out of the unity batches
@@ -955,9 +1007,21 @@ endif ()
 encoding_check(libslic3r)
 
 target_compile_definitions(libslic3r PUBLIC -DUSE_TBB -DTBB_USE_CAPTURED_EXCEPTION=0)
+# Python plugins: the lifecycle-event fire sites in Print / GCode / Preset (LifecycleFire.hpp)
+# compile only with the flag. PRIVATE, so libslic3r's consumers are unchanged; libslic3r_gui
+# sets it PUBLIC for the GUI fire sites. OFF builds never see the definition.
+if (EDGE_PYTHON_PLUGINS)
+    target_compile_definitions(libslic3r PRIVATE EDGE_PYTHON_PLUGINS)
+endif ()
 # Make source directory PUBLIC so other modules (like libslic3r_gui) can include headers like SentryWrapper.hpp
 target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
+if (WIN32)
+    # Orca #17290: expat is linked statically; upstream headers declare the API __declspec(dllimport)
+    # unless XML_STATIC is defined. Edge (Snapmaker #590): the pinned copy is built with 64-bit
+    # position counters (EXPAT_LARGE_SIZE), and the header has to agree with it.
+    target_compile_definitions(libslic3r PUBLIC XML_STATIC XML_LARGE_SIZE)
+endif()
 
 # Find the OCCT and related libraries
 set(OpenCASCADE_DIR "${OCCT_PREFIX}/lib/cmake/occt")
@@ -1024,6 +1088,7 @@ target_link_libraries(libslic3r
         JPEG::JPEG
         libslic3r_cgal
         manifold::manifold
+        draco::draco
         mcut
         meshoptimizer
         noise::noise

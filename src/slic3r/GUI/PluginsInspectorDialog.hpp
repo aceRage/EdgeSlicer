@@ -23,7 +23,10 @@ public:
     PluginsInspectorDialog(wxWindow* parent, std::string plugin_key, Tab tab);
     ~PluginsInspectorDialog() override;
 
-    static void show_for(wxWindow* parent, const std::string& plugin_key, Tab tab);
+    // capability_name / capability_type (optional): the capability whose config to show first
+    // (the Config button of one capability on the plugin card).
+    static void show_for(wxWindow* parent, const std::string& plugin_key, Tab tab, const std::string& capability_name = std::string(),
+                         const std::string& capability_type = std::string());
     static void notify_permissions_changed(const std::string& plugin_key);
 
     void reload();
@@ -44,6 +47,8 @@ private:
     Tab         m_tab { Tab::Permissions };
     wxWebView*  m_browser { nullptr };
     bool        m_ready { false };
+    // Sent with the next plugin payload only: the capability the Config button asked for.
+    nlohmann::json m_select_capability;
 };
 
 PluginsInspectorDialog::Tab inspector_tab_from_command(const std::string& command);

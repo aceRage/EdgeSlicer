@@ -59,7 +59,7 @@ struct Rect
 // yuv420p needs); the last column and row take the remainder so the cells fill the canvas exactly.
 Rect cell_rect(const Layout& layout, const Size& size, int index);
 
-enum class Encoder { None, Nvenc, Qsv, Amf, VideoToolbox, MediaFoundation, OpenH264, X264 };
+enum class Encoder { NoEncoder, Nvenc, Qsv, Amf, VideoToolbox, MediaFoundation, OpenH264, X264 };
 
 const char* encoder_name(Encoder e);
 

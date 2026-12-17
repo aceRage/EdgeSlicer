@@ -120,6 +120,35 @@ PROFILES = {
             ("support_interface_spacing", "0.15"),
         ],
     },
+    # MODIFIER GROUPS (tests/design_modifier_support_groups.md, PR 4): the bridge with a fourth
+    # box around partB's underside, written by make_fixtures.py. The box is turned into a
+    # PARAMETER_MODIFIER (subtype) carrying the group, so the group is on a MODIFIER, not on a
+    # part. Run with --part 4. The parts themselves carry nothing.
+    "modifier": {
+        "source":    os.path.join(HERE, "twopart_bridge_modbox.3mf"),
+        "out":       os.path.join(HERE, "twopart_modifier_group.3mf"),
+        "filaments": "Generic PLA;Generic PLA",
+        "subtype":   "modifier_part",
+        "metadata": [
+            ("support_group", "M"),
+            ("support_interface_top_layers", "5"),
+            ("support_interface_bottom_layers", "4"),
+            ("support_interface_spacing", "0.15"),
+            ("support_interface_filament", "2"),
+        ],
+    },
+    "modifier_geometry": {
+        "source":    os.path.join(HERE, "twopart_bridge_modbox.3mf"),
+        "out":       os.path.join(HERE, "twopart_modifier_group_geom.3mf"),
+        "filaments": "Generic PLA",
+        "subtype":   "modifier_part",
+        "metadata": [
+            ("support_group", "M"),
+            ("support_interface_top_layers", "5"),
+            ("support_interface_bottom_layers", "4"),
+            ("support_interface_spacing", "0.15"),
+        ],
+    },
 }
 
 # Set by main() from --profile; the module-level name is kept so the helpers below read the same.
@@ -139,13 +168,20 @@ def export_3mf(exe, datadir, src, dst):
         sys.exit("--export-3mf failed (%d):\n%s" % (proc.returncode, proc.stderr.decode("utf-8", "replace")[-2000:]))
 
 
-def inject(src, dst, part_id):
+def inject(src, dst, part_id, subtype=None):
     zin = zipfile.ZipFile(src)
     settings = zin.read("Metadata/model_settings.config").decode("utf-8")
     marker = '<part id="%d"' % part_id
     at = settings.find(marker)
     if at < 0:
         sys.exit("no %s in the exported model_settings.config" % marker)
+    if subtype:
+        # Modifier groups: turn this part into a volume of another type (modifier_part).
+        end = settings.index("\n", at)
+        line, n = re.subn(r'subtype="[^"]*"', 'subtype="%s"' % subtype, settings[at:end])
+        if n != 1:
+            sys.exit("no subtype attribute on %s" % marker)
+        settings = settings[:at] + line + settings[end:]
     insert_at = settings.index("\n", at) + 1
     lines = "".join('      <metadata key="%s" value="%s"/>\n' % kv for kv in GROUP_METADATA)
     settings = settings[:insert_at] + lines + settings[insert_at:]
@@ -186,7 +222,7 @@ def main():
         export_3mf(a.exe, a.datadir, source, exported)
 
         print("2. injecting the support group onto part %d" % a.part)
-        inject(exported, a.out, a.part)
+        inject(exported, a.out, a.part, profile.get("subtype"))
 
         print("3. re-exporting it, to prove the application reads the group back")
         verify = os.path.join(tmp, "verify.3mf")
@@ -196,6 +232,10 @@ def main():
             needle = '<metadata key="%s" value="%s"/>' % (key, value)
             if needle not in back:
                 sys.exit("the application did not write %s back - the injection did not take" % key)
+        if profile.get("subtype"):
+            needle = '<part id="%d" subtype="%s"' % (a.part, profile["subtype"])
+            if needle not in back:
+                sys.exit("the application did not keep part %d a %s" % (a.part, profile["subtype"]))
         print("   ok: every injected key survived a load+save by the slicer")
         print("wrote %s (%d bytes)" % (a.out, os.path.getsize(a.out)))
     finally:

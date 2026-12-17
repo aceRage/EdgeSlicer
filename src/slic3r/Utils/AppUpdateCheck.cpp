@@ -1,4 +1,5 @@
 #include "AppUpdateCheck.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -34,14 +35,14 @@ constexpr size_t MARKER_MAX_CHARS = 4000;
 std::string trim(const std::string& s)
 {
     size_t b = 0, e = s.size();
-    while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
-    while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
+    while (b < e && Slic3r::is_ascii_space(static_cast<unsigned char>(s[b]))) ++b;
+    while (e > b && Slic3r::is_ascii_space(static_cast<unsigned char>(s[e - 1]))) --e;
     return s.substr(b, e - b);
 }
 
 std::string to_lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -60,7 +61,7 @@ bool starts_with(const std::string& s, const std::string& prefix)
     return s.compare(0, prefix.size(), prefix) == 0;
 }
 
-bool is_word_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || (static_cast<unsigned char>(c) & 0x80); }
+bool is_word_char(char c) { return Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)) || (static_cast<unsigned char>(c) & 0x80); }
 
 bool all_digits(const std::string& s)
 {
@@ -157,7 +158,7 @@ std::string strip_inline_markup(const std::string& s)
     out.reserve(s.size());
     for (size_t i = 0; i < s.size(); ++i) {
         const char c = s[i];
-        if (c == '\\' && i + 1 < s.size() && std::ispunct(static_cast<unsigned char>(s[i + 1]))) {
+        if (c == '\\' && i + 1 < s.size() && Slic3r::is_ascii_punct(static_cast<unsigned char>(s[i + 1]))) {
             out += s[++i];
             continue;
         }

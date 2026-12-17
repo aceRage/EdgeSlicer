@@ -1,4 +1,5 @@
 #include "FFDiagnosticsDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -336,7 +337,7 @@ void FFDiagnosticsDialog::on_open_folder(wxCommandEvent &)
 {
     if (m_last_zip_path.empty())
         return;
-    wxLaunchDefaultApplication(wxFileName(m_last_zip_path).GetPath());
+    Slic3r::GUI::launch_default_application(wxFileName(m_last_zip_path).GetPath());
 }
 
 }} // namespace Slic3r::GUI

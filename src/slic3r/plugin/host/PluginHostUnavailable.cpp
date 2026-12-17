@@ -32,7 +32,7 @@ void bind_unavailable_submodule(py::module_& parent, const char* name, const cha
 
 void register_unported_capability_types(py::module_& module)
 {
-    bind_unavailable_submodule(module, "pages", "orca.pages.");
+    // orca.pages is a compatibility stub (pluginTypes/pages/PagesPluginCapability.cpp), not listed here.
     bind_unavailable_submodule(module, "printer_connection", "orca.printer_connection.");
     bind_unavailable_submodule(module, "resource_texture", "orca.resource_texture.");
 }

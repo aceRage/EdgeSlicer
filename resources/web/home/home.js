@@ -1523,6 +1523,14 @@
     if (p.update_available) badges.push({ text: t('update_available', 'Update available'), cls: 'warn' });
     if (p.in_process_pipeline) badges.push({ text: t('in_process_pipeline', 'Early slicing steps run unsandboxed in-process'), cls: 'warn' });
     if (p.running_unsandboxed) badges.push({ text: t('running_unsandboxed', 'Running unsandboxed'), cls: 'warn' });
+    if (p.lan_access === 'allowed') badges.push({ text: t('lan_allowed', 'Local network allowed'), cls: 'warn' });
+    if (p.localhost_access === 'allowed') badges.push({ text: t('localhost_allowed', 'Localhost allowed'), cls: 'warn' });
+    if (p.import_access === 'allowed') badges.push({ text: t('imports_allowed', 'Imports allowed'), cls: 'warn' });
+    else if (p.import_access === 'denied') badges.push({ text: t('imports_off', 'Imports off') });
+    if (p.link_access === 'allowed') badges.push({ text: t('links_allowed', 'Opens links'), cls: 'warn' });
+    else if (p.link_access === 'denied') badges.push({ text: t('links_off', 'Links off') });
+    if (p.preset_access === 'allowed') badges.push({ text: t('presets_allowed', 'Changes presets'), cls: 'warn' });
+    else if (p.preset_access === 'denied') badges.push({ text: t('presets_off', 'Preset changes off') });
     for (const typ of p.types || []) badges.push({ text: typ });
     badges.push({ text: p.source === 'catalog' ? t('source_catalog', 'Catalog') : t('source_local', 'Local file') });
 
@@ -1539,6 +1547,19 @@
       }));
       lab.appendChild(cb);
       lab.appendChild(el('span', '', (cap.type ? cap.type + ': ' : '') + (cap.name || '')));
+      // Orca 2.5 Plugins > Config > <capability>: the capability's own config page (or the JSON
+      // editor), saved as its global defaults. Loaded capabilities only (the type is known then).
+      if (p.loaded && cap.type && cap.name) {
+        const cfg = el('button', 'btn plug-cap-config', t('plugin_config', 'Config'));
+        cfg.type = 'button';
+        cfg.title = t('plugin_config_tip', "Open this capability's configuration");
+        cfg.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          post('plugin_configure', { key: p.plugin_key, name: cap.name, type: cap.type });
+        });
+        lab.appendChild(cfg);
+      }
       meta.appendChild(lab);
     }
 
@@ -1552,6 +1573,34 @@
     if (p.can_run) menu.push({ label: t('run_script', 'Run'), run: () => post('plugin_run', { key: p.plugin_key }) });
     if (p.running_unsandboxed) menu.push({ label: t('revoke_unsandboxed', 'Revoke unsandboxed run'),
       run: () => post('plugin_clear_unsandboxed', { key: p.plugin_key }) });
+    if (p.lan_access === 'allowed') menu.push({ label: t('lan_revoke', 'Revoke local network access'),
+      run: () => post('plugin_lan_revoke', { key: p.plugin_key }) });
+    else menu.push({ label: t('lan_allow', 'Allow local network access'),
+      run: () => post('plugin_lan_allow', { key: p.plugin_key }) });
+    if (p.localhost_access === 'allowed') menu.push({ label: t('localhost_revoke', 'Revoke localhost access'),
+      run: () => post('plugin_localhost_revoke', { key: p.plugin_key }) });
+    else menu.push({ label: t('localhost_allow', 'Allow localhost access'),
+      run: () => post('plugin_localhost_allow', { key: p.plugin_key }) });
+    // Plugin imports: Revoke turns them off; "Ask before imports" goes back to a question each time.
+    if (p.import_access === 'denied') menu.push({ label: t('import_ask', 'Ask before imports'),
+      run: () => post('plugin_import_ask', { key: p.plugin_key }) });
+    else menu.push({ label: t('import_revoke', 'Revoke import access'),
+      run: () => post('plugin_import_revoke', { key: p.plugin_key }) });
+    // Open shim: "Always open links" is undone here; Off refuses links without asking.
+    if (p.link_access === 'denied') menu.push({ label: t('links_ask', 'Ask before opening links'),
+      run: () => post('plugin_links_ask', { key: p.plugin_key }) });
+    else menu.push({ label: t('links_turn_off', 'Turn off link opening'),
+      run: () => post('plugin_links_off', { key: p.plugin_key }) });
+    // Preset writes: "Always" is undone here; Off refuses preset changes without asking.
+    if (p.preset_access === 'denied') menu.push({ label: t('presets_ask', 'Ask before changing presets'),
+      run: () => post('plugin_presets_ask', { key: p.plugin_key }) });
+    else menu.push({ label: t('presets_turn_off', 'Turn off preset changes'),
+      run: () => post('plugin_presets_off', { key: p.plugin_key }) });
+    // PR 3: EdgeSlicer's kept copies of what the plugin added, and the plugin's own storage.
+    if (p.imports_bytes > 0) menu.push({ label: t('open_imports', 'Open imports folder'),
+      run: () => post('plugin_open_imports', { key: p.plugin_key }) });
+    menu.push({ label: t('clear_plugin_data', 'Clear plugin data') + (p.storage_bytes > 0 ? ' (' + fmtSize(p.storage_bytes) + ')' : ''),
+      run: () => post('plugin_clear_data', { key: p.plugin_key }) });
     menu.push({ label: t('configure', 'Configure'), run: () => post('plugin_configure', { key: p.plugin_key }) });
     menu.push({ label: t('permissions', 'Permissions'), run: () => post('plugin_permissions', { key: p.plugin_key }) });
     if (p.update_available) menu.push({ label: t('update_available', 'Update available'), run: () => post('plugin_update', { key: p.plugin_key }) });

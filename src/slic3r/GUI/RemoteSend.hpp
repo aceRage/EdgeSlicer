@@ -141,6 +141,27 @@ struct Sink
     std::function<void(bool ok, const std::string& error, const nlohmann::json& result)>   done;
 };
 
+#ifdef EDGE_PYTHON_PLUGINS
+// Plugin lifecycle events for a phone send (EDGE_PYTHON_PLUGINS builds only; an OFF build has
+// neither the declarations nor the events). Orca's names: a Bambu print is a PrintJob, a Bambu
+// upload a SendJob, everything else (Moonraker, Elegoo, FlashForge, OctoPrint, the Snapmaker on
+// the LAN) an Upload, as PrintHostJobQueue fires them for a desktop send. A dry run fires nothing:
+// nothing leaves the PC.
+struct LifecyclePlan
+{
+    bool        fire { false };
+    int         started { 0 };  // a Slic3r::LifecycleEvent
+    int         finished { 0 }; // a Slic3r::LifecycleEvent
+    std::string name;           // the file or job name, never a path
+    std::string device_id;      // the printer id the phone named (a Bambu dev_id, "host", "ph:<id>", "sm:<id>")
+    std::string source;         // "phone_hub:bambu", "phone_hub:print_host:Moonraker", "phone_hub:snapmaker_lan" (+ ":reprint")
+};
+LifecyclePlan lifecycle_plan(const Prepared& p);
+// `sink` with the plan's Started fired now and its Finished fired on the first done() (Ok or
+// Error, the error text with URL credentials and query strings masked). Never throws.
+Sink with_lifecycle_events(const Prepared& p, Sink sink);
+#endif
+
 // GUI thread, first. A Bambu printer other than the selected one is selected (and so connected)
 // like picking it in the dialog's combo box; `wait` then says the caller should give its status
 // (SD card, connection) a moment to arrive before prepare(): the GUI thread must not block for it.

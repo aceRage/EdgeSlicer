@@ -256,7 +256,23 @@ void ObjectDataViewModelNode::set_sinking_icon(bool enable)
     if (m_sink_enable == enable)
         return;
     m_sink_enable = enable;
-    if ((m_type & itObject) && enable)
+    update_sinking_column_icon();
+}
+
+void ObjectDataViewModelNode::set_auto_drop_off_icon(bool enable)
+{
+    if (m_auto_drop_off == enable)
+        return;
+    m_auto_drop_off = enable;
+    update_sinking_column_icon();
+}
+
+// Auto-Drop (D16): the sinking column shows Auto-Drop off first (its click turns Auto-Drop on), then sinking.
+void ObjectDataViewModelNode::update_sinking_column_icon()
+{
+    if ((m_type & itObject) && m_auto_drop_off)
+        m_sinking_icon = create_scaled_bitmap("objlist_auto_drop_off");
+    else if ((m_type & itObject) && m_sink_enable)
         m_sinking_icon = create_scaled_bitmap("objlist_sinking");
     else
         m_sinking_icon = create_scaled_bitmap("dot");
@@ -1051,12 +1067,16 @@ wxDataViewItem ObjectDataViewModel::Delete(const wxDataViewItem &item)
 	wxDataViewItem parent(node_parent);
 
     if (node->m_type & itPlate) {
+        std::vector<ObjectDataViewModelNode*> children_to_reparent;
+        children_to_reparent.reserve(node->GetChildCount());
         for (auto child : node->GetChildren()) {
             assert((child->GetType() & itObject) != 0);
 
             if (child->m_plate_idx == node->m_plate_idx)
-                ReparentObject(m_plate_outside, child);
+                children_to_reparent.push_back(child);
         }
+        for (auto child : children_to_reparent)
+            ReparentObject(m_plate_outside, child);
 
         // FIX: should remove from children collection soon, or will conflict GetChildren
         m_plates.erase(std::remove(m_plates.begin(), m_plates.end(), node), m_plates.end());
@@ -2445,6 +2465,21 @@ void ObjectDataViewModel::SetSupportPaintState(const bool painted, wxDataViewIte
         return;
 
     node->set_support_icon(painted);
+    ItemChanged(obj_item);
+}
+
+bool ObjectDataViewModel::IsAutoDropOff(wxDataViewItem &item) const
+{
+    ObjectDataViewModelNode *node = static_cast<ObjectDataViewModelNode *>(item.GetID());
+    return node != nullptr && node->m_auto_drop_off;
+}
+
+void ObjectDataViewModel::SetAutoDropOffState(const bool off, wxDataViewItem obj_item)
+{
+    ObjectDataViewModelNode *node = static_cast<ObjectDataViewModelNode *>(obj_item.GetID());
+    if (!node) return;
+
+    node->set_auto_drop_off_icon(off);
     ItemChanged(obj_item);
 }
 

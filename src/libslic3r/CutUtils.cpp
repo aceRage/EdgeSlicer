@@ -5,6 +5,7 @@
 #include "Geometry.hpp"
 #include "libslic3r.h"
 #include "Model.hpp"
+#include "PaintSplitEngine.hpp"
 #include "FlexiJoint.hpp"
 #include "PushFit.hpp"
 #include "TacJoint.hpp"
@@ -516,7 +517,8 @@ static ModelVolume* add_cut_volume(TriangleMesh& mesh, ModelObject* object, cons
     vol->config.assign_config(src_volume->config);
     assert(vol->config.id().valid());
     assert(vol->config.id() != src_volume->config.id());
-    vol->set_material(src_volume->material_id(), *src_volume->material());
+    if (const ModelMaterial *material = src_volume->material())
+        vol->set_material(src_volume->material_id(), *material);
     vol->cut_info = src_volume->cut_info;
     // ImageMap phase 5c: the half's mesh is the source mesh carried into the cut's frame
     // (pre_transform), back out of it (cut_matrix), and re-centred by add_volume() - which moved it
@@ -698,6 +700,7 @@ static void process_pushfit_cut(ModelVolume* volume, ModelObjectCutAttributes at
     if (attributes.has(ModelObjectCutAttribute::CreateDowels)) {
         ModelObject* pin{ nullptr };
         volume->get_object()->clone_for_cut(&pin);
+        pin->auto_drop = true; // a new part laid out for printing: on the bed whatever the source's Auto-Drop
         PushFitPinOptions opt;
         opt.kerf_lo = kerf_lo;
         opt.kerf_hi = kerf_hi;
@@ -773,6 +776,7 @@ static void process_tac_joint_cut(ModelVolume*                  volume,
         pin_mesh.transform(print_pose);
         ModelObject* pin = nullptr;
         volume->get_object()->clone_for_cut(&pin);
+        pin->auto_drop = true; // a new part laid out for printing: on the bed whatever the source's Auto-Drop
         ModelVolume* vol = pin->add_volume(std::move(pin_mesh), ModelVolumeType::MODEL_PART);
         vol->name        = volume->name;
         vol->config.assign_config(volume->config);
@@ -883,6 +887,7 @@ static void process_connector_cut(  ModelVolume* volume, const Transform3d& inst
             ModelObject* dowel{ nullptr };
             // Clone the object to duplicate instances, materials etc.
             volume->get_object()->clone_for_cut(&dowel);
+            dowel->auto_drop = true; // a new part laid out for printing: on the bed whatever the source's Auto-Drop
 
             // add one more solid part same as connector if this connector is a dowel
             ModelVolume* vol = dowel->add_volume(*volume);
@@ -1150,6 +1155,12 @@ void Cut::post_process(ModelObject* object, ModelObjectPtrs& cut_object_ptrs, bo
     // reaching across it) is not a result: delete_extra_modifiers() would leave it empty.
     if (keep && std::any_of(object->volumes.begin(), object->volumes.end(), [](const ModelVolume* v) { return v->is_model_part(); })) {
         reset_instance_transformation(object, m_instance, m_cut_matrix, place_on_cut, flip);
+        // Auto-Drop off: a half that keeps its pose stays where it was cut, but one flipped or laid on
+        // its cut face is put on the bed once, as lay on face is (D10). The flag stays off.
+        if ((place_on_cut || flip) && !object->auto_drop) {
+            object->invalidate_bounding_box();
+            object->ensure_on_bed(false, true);
+        }
         cut_object_ptrs.push_back(object);
     }
     else
@@ -2343,30 +2354,13 @@ const ModelObjectPtrs& Cut::perform_with_cutter_solid(const indexed_triangle_set
         return mesh;
     };
 
-    // A region with several loops (a band, a trim with holes) is cut once per loop (keep.planes); the
-    // cutters below are then those planes' half-spaces, for placing the other parts (D19).
-    const bool                        nearest = keep.nearest_skin;
-    const bool                        follow  = nearest || !keep.cutters.empty(); // the piece decides other parts
-    const bool                        multi   = follow || keep.planes.size() > 1;
-    std::vector<indexed_triangle_set> cutters;
-    if (!keep.cutters.empty())
-        cutters = keep.cutters; // (unused by the nearest-skin split, which places other parts by its piece)
-    else if (multi && !nearest) {
-        BoundingBoxf3 bbox;
-        for (const ModelVolume* v : mo->volumes)
-            if (v->is_model_part() && !v->mesh().empty())
-                bbox.merge(mesh_in_cut_frame(v).bounding_box());
-        for (const PaintSplitPlane& pl : keep.planes)
-            cutters.push_back(paint_split_half_space(pl, bbox));
-    } else if (!nearest)
-        cutters.push_back(cutter);
+    // The nearest-skin split places the other parts by its piece (D19); the plane cut by the cutter.
+    const bool nearest = keep.nearest_skin;
 
     // The masked part first: a refusal must leave nothing cloned.
     const ModelVolume* mask_volume = mo->volumes[size_t(keep.mask_volume_idx)];
     const TriangleMesh mask_mesh   = mesh_in_cut_frame(mask_volume);
     PaintSplitPieces   pieces      = nearest ? paint_split_assign_nearest(mask_mesh.its, *keep.region, keep.component, keep.skin, keep.assign) :
-                                     follow ? paint_split_assign_cutters(mask_mesh.its, *keep.region, keep.component, keep.cutters, keep.assign) :
-                                     multi  ? paint_split_assign_loops(mask_mesh.its, *keep.region, keep.component, keep.planes, keep.assign) :
                                               paint_split_assign(mask_mesh.its, *keep.region, keep.component, cutter, piece_inside, keep.assign);
     if (!pieces.ok()) {
         rep.bad_loop = pieces.bad_loop;
@@ -2477,9 +2471,9 @@ const ModelObjectPtrs& Cut::perform_with_cutter_solid(const indexed_triangle_set
         TriangleMesh whole = mesh_in_cut_frame(volume);
         bool         to_piece = false;
         if (!keep.cut_only_painted_part) {
-            // Follow paint's cutters may hold either side; the piece itself says where the part belongs.
-            const double inside = follow ? paint_split_inside_fraction(whole.its, pieces.piece) : paint_split_inside_fraction(whole.its, cutters);
-            to_piece            = inside >= 0. && (follow || piece_inside ? inside : 1. - inside) > 0.5;
+            // The nearest-skin piece itself says where the part belongs; the plane cut, the cutter.
+            const double inside = nearest ? paint_split_inside_fraction(whole.its, pieces.piece) : paint_split_inside_fraction(whole.its, cutter);
+            to_piece            = inside >= 0. && (nearest || piece_inside ? inside : 1. - inside) > 0.5;
         }
         (to_piece ? rep.other_parts_to_piece : rep.other_parts_to_body)++;
         // Not cut, so not renamed: a part keeps its name through any number of paint splits.
@@ -2535,20 +2529,223 @@ const ModelObjectPtrs& Cut::perform_with_cutter_solid(const indexed_triangle_set
     return m_model.objects;
 }
 
+const ModelObjectPtrs& Cut::perform_paint_split_one_pass(const PaintSplitKeep& keep, PaintSplitReport* report)
+{
+    PaintSplitReport  local_report;
+    PaintSplitReport& rep = report != nullptr ? *report : local_report;
+    rep                   = PaintSplitReport();
+    const auto t_start    = std::chrono::steady_clock::now();
+    auto refuse = [this, &rep](PaintSplitError err) -> const ModelObjectPtrs& {
+        BOOST_LOG_TRIVIAL(error) << "Cut::perform_paint_split_one_pass - refused: " << paint_split_error_message(err);
+        rep.error = err;
+        m_model.clear_objects();
+        return m_model.objects;
+    };
+    if (m_model.objects.empty() || keep.region == nullptr || keep.components.empty())
+        return refuse(PaintSplitError::EmptyMask);
+    for (size_t k = 0; k < keep.components.size(); ++k)
+        if (!keep.region->component_ok(keep.components[k])) {
+            rep.bad_index = int(k);
+            return refuse(keep.region->error != PaintSplitError::None ? keep.region->error : PaintSplitError::BadComponent);
+        }
+    ModelObject* mo = m_model.objects.front();
+    if (keep.mask_volume_idx < 0 || size_t(keep.mask_volume_idx) >= mo->volumes.size() ||
+        !mo->volumes[size_t(keep.mask_volume_idx)]->is_model_part())
+        return refuse(PaintSplitError::BadComponent);
+
+    const auto           instance_matrix    = mo->instances[m_instance]->get_transformation().get_matrix_no_offset();
+    const Transformation cut_transformation = Transformation(m_cut_matrix);
+    const Transform3d    inverse_cut_matrix = cut_transformation.get_rotation_matrix().inverse() * translation_transform(-1. * cut_transformation.get_offset());
+    auto mesh_in_cut_frame = [&](const ModelVolume* volume) {
+        TriangleMesh mesh(volume->mesh());
+        mesh.transform(inverse_cut_matrix * instance_matrix * volume->get_matrix(), true);
+        return mesh;
+    };
+
+    // The masked part first: a refusal must leave nothing cloned.
+    const ModelVolume*    mask_volume = mo->volumes[size_t(keep.mask_volume_idx)];
+    const TriangleMesh    mask_mesh   = mesh_in_cut_frame(mask_volume);
+    PaintSplitMultiPieces pieces;
+    // R7: an external engine computes the nearest skin only; the Shell is built here.
+    if (keep.engine && keep.skin.style == PaintSplitStyle::NearestSkin) {
+        PaintSplitEngineControl ctl;
+        ctl.canceled = keep.engine_canceled;
+        ctl.progress = keep.engine_progress;
+        pieces       = keep.engine->split(mask_mesh.its, *keep.region, keep.components, keep.skin, keep.claims, ctl);
+    } else
+        pieces = paint_split_assign_nearest_multi(mask_mesh.its, *keep.region, keep.components, keep.skin, keep.claims);
+    if (!pieces.ok()) {
+        rep.bad_index = pieces.bad_index;
+        return refuse(pieces.error);
+    }
+    const size_t n           = pieces.pieces.size();
+    rep.returned_components  = pieces.returned_components;
+    rep.loose_parts          = int(pieces.loose.size());
+    rep.warnings             = pieces.warnings;
+    rep.times                = pieces.total;
+    rep.region_times         = pieces.times;
+    rep.region_piece_volume  = pieces.piece_volume;
+    rep.claims_reused        = pieces.claims_reused;
+    rep.body_volume          = pieces.body_volume;
+    rep.loose_volume         = pieces.loose_volume;
+    for (double v : pieces.piece_volume)
+        rep.piece_volume += v;
+    if (!pieces.claims.empty())
+        rep.claim = pieces.claims.front();
+
+    // E10 / D30: the mask part's pieces painted by facet provenance, uncut parts verbatim; the rest by finalize().
+    double                          paint_s = 0.;
+    std::vector<const ModelVolume*> exact_parts;
+    if (keep.exact_paint)
+        for (const ModelVolume* v : mo->volumes)
+            if (exact_cut_paint(*v, instance_matrix, m_attributes))
+                exact_parts.push_back(v);
+    auto is_exact = [&exact_parts](const ModelVolume* v) { return std::find(exact_parts.begin(), exact_parts.end(), v) != exact_parts.end(); };
+    std::vector<std::vector<int>> piece_maps(n), loose_maps(pieces.loose.size());
+    std::vector<int>              body_map;
+    if (is_exact(mask_volume)) {
+        const auto                        t0 = std::chrono::steady_clock::now();
+        const PaintTransfer::FacetMatcher matcher(mask_mesh.its);
+        for (size_t k = 0; k < n; ++k)
+            piece_maps[k] = paint_split_facet_map(matcher, pieces.pieces[k], pieces.pieces_from_source[k], rep);
+        body_map = paint_split_facet_map(matcher, pieces.body, pieces.body_from_source, rep);
+        for (size_t k = 0; k < pieces.loose.size(); ++k)
+            loose_maps[k] = paint_split_facet_map(matcher, pieces.loose[k], pieces.loose_from_source[k], rep);
+        rep.exact_paint = true;
+        paint_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    }
+    const SavedPaintings saved_paintings = save_paintings(mo, exact_parts);
+
+    const bool                as_parts = m_attributes.has(ModelObjectCutAttribute::KeepAsParts);
+    std::vector<ModelObject*> piece_objs(as_parts ? 1 : n, nullptr);
+    for (ModelObject*& o : piece_objs)
+        mo->clone_for_cut(&o);
+    ModelObject* lower{ nullptr };
+    if (!as_parts)
+        mo->clone_for_cut(&lower);
+    // Where a mesh of the cut frame goes: as parts everything into the one object, the body marked as from lower.
+    auto add_to = [&](TriangleMesh& mesh, const ModelVolume* src, int piece, const std::string& suffix) {
+        const Transform3d pre = cut_pre_transform(m_cut_matrix, instance_matrix, src);
+        ModelObject*      dst = as_parts ? piece_objs.front() : piece >= 0 ? piece_objs[size_t(piece)] : lower;
+        ModelVolume*      vol = add_cut_volume(mesh, dst, src, m_cut_matrix, suffix, ModelVolumeType::MODEL_PART, &pre);
+        if (vol != nullptr && as_parts && piece < 0)
+            vol->cut_info.is_from_upper = false;
+        return vol;
+    };
+    auto carry_exact = [&](ModelVolume* volume, const std::vector<std::pair<ModelVolume*, const std::vector<int>*>>& targets) {
+        const auto t0 = std::chrono::steady_clock::now();
+        carry_cut_painting(*volume, instance_matrix * volume->get_matrix(), targets);
+        volume->reset_extra_facets();
+        paint_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    };
+
+    for (size_t vi = 0; vi < mo->volumes.size(); ++vi) {
+        ModelVolume* volume = mo->volumes[vi];
+        const bool   exact  = is_exact(volume);
+        if (!exact)
+            volume->reset_extra_facets();
+        if (!volume->is_model_part()) {
+            volume->set_transformation(Transformation(instance_matrix * volume->get_matrix()));
+            for (ModelObject* o : piece_objs)
+                o->add_volume(*volume);
+            if (lower != nullptr)
+                lower->add_volume(*volume);
+            continue;
+        }
+        if (volume->mesh().empty())
+            continue;
+        if (int(vi) == keep.mask_volume_idx) {
+            std::vector<std::pair<ModelVolume*, const std::vector<int>*>> targets;
+            for (size_t k = 0; k < n; ++k) {
+                TriangleMesh piece(pieces.pieces[k]);
+                targets.emplace_back(add_to(piece, volume, int(k), as_parts ? "_A" + std::to_string(k + 1) : std::string()),
+                                     piece_maps[k].empty() ? nullptr : &piece_maps[k]);
+            }
+            TriangleMesh body(pieces.body);
+            targets.emplace_back(add_to(body, volume, -1, as_parts ? "_B" : std::string()), body_map.empty() ? nullptr : &body_map);
+            for (size_t k = 0; k < pieces.loose.size(); ++k) {
+                TriangleMesh loose(pieces.loose[k]);
+                targets.emplace_back(add_to(loose, volume, -1, "_loose" + std::to_string(k + 1)), loose_maps[k].empty() ? nullptr : &loose_maps[k]);
+            }
+            if (exact)
+                carry_exact(volume, targets);
+            continue;
+        }
+        // D19: another model part is not cut; it goes whole to the piece holding most of it, else to the body.
+        TriangleMesh whole = mesh_in_cut_frame(volume);
+        int          to    = -1;
+        if (!keep.cut_only_painted_part)
+            for (size_t k = 0; k < n && to < 0; ++k)
+                if (paint_split_inside_fraction(whole.its, pieces.pieces[k]) > 0.5)
+                    to = int(k);
+        (to >= 0 ? rep.other_parts_to_piece : rep.other_parts_to_body)++;
+        const size_t nf  = whole.its.indices.size();
+        ModelVolume* vol = add_to(whole, volume, to, std::string());
+        if (exact) {
+            std::vector<int> identity(nf);
+            std::iota(identity.begin(), identity.end(), 0);
+            carry_exact(volume, { { vol, &identity } });
+        }
+    }
+
+    ModelObjectPtrs cut_object_ptrs;
+    if (as_parts) {
+        reset_instance_transformation(piece_objs.front(), m_instance, m_cut_matrix);
+        cut_object_ptrs.push_back(piece_objs.front());
+    } else {
+        auto delete_extra_modifiers = [this](ModelObject* obj) {
+            if (!obj)
+                return;
+            const BoundingBoxf3 obj_bb      = obj->instance_bounding_box(m_instance);
+            const Transform3d   inst_matrix = obj->instances[m_instance]->get_transformation().get_matrix();
+            for (int i = int(obj->volumes.size()) - 1; i >= 0; --i)
+                if (const ModelVolume* vol = obj->volumes[i]; !vol->is_model_part() && !vol->is_cut_connector()) {
+                    auto bb = vol->mesh().transformed_bounding_box(inst_matrix * vol->get_matrix());
+                    if (!obj_bb.intersects(bb))
+                        obj->delete_volume(i);
+                }
+        };
+        for (ModelObject* o : piece_objs)
+            post_process(o, cut_object_ptrs, true, false, false);
+        post_process(lower, cut_object_ptrs, true, false, false);
+        for (ModelObject* o : cut_object_ptrs)
+            delete_extra_modifiers(o);
+        if (cut_object_ptrs.size() != n + 1) {
+            for (ModelObject* o : cut_object_ptrs)
+                m_model.objects.push_back(o); // deleted by refuse()
+            return refuse(PaintSplitError::EmptyBody);
+        }
+    }
+
+    const auto t_fin = std::chrono::steady_clock::now();
+    finalize(cut_object_ptrs, saved_paintings);
+    paint_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_fin).count();
+    rep.times.paint   = paint_s;
+    rep.times.total   = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
+    rep.times.wrapper = std::max(0., rep.times.total - rep.times.engine() - rep.times.paint);
+    BOOST_LOG_TRIVIAL(info) << "Paint split one pass cut: " << n << " piece(s), engine " << rep.times.engine() << " s, wrapper "
+                            << rep.times.wrapper << " s, paint " << rep.times.paint << " s (" << (rep.exact_paint ? "exact" : "remap")
+                            << ": " << rep.paint_copied << " copied, " << rep.paint_resampled << " resampled, " << rep.paint_unpainted
+                            << " on the cut faces)";
+    return m_model.objects;
+}
+
 const ModelObjectPtrs& Cut::perform_with_paint_split_planes(const PaintSplitKeep& keep, PaintSplitReport* report)
 {
-    if ((keep.nearest_skin || !keep.cutters.empty()) && !m_model.objects.empty())
+    if (keep.nearest_skin && !keep.components.empty() && !m_model.objects.empty())
+        return perform_paint_split_one_pass(keep, report);
+    if (keep.nearest_skin && !m_model.objects.empty())
         return perform_with_cutter_solid(indexed_triangle_set(), true, keep, report);
-    if (keep.planes.empty() || m_model.objects.empty()) {
+    // The Plane style cuts along one plane; a region with several edges is the nearest-skin split's (R4: the
+    // plane-per-edge cut was removed).
+    if (keep.planes.size() != 1 || m_model.objects.empty()) {
         if (report != nullptr) {
             *report       = PaintSplitReport();
-            report->error = PaintSplitError::BadComponent;
+            report->error = keep.planes.size() > 1 ? PaintSplitError::MultiLoop : PaintSplitError::BadComponent;
         }
         m_model.clear_objects();
         return m_model.objects;
     }
-    if (keep.planes.size() > 1)
-        return perform_with_cutter_solid(indexed_triangle_set(), true, keep, report);
     // One loop: the plane's half-space over every model part, as the gizmo always did.
     ModelObject*      mo              = m_model.objects.front();
     const Transform3d instance_matrix = mo->instances[m_instance]->get_transformation().get_matrix_no_offset();

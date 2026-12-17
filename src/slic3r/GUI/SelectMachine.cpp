@@ -1,4 +1,5 @@
 #include "SelectMachine.hpp"
+#include "PopupDeviceSort.hpp"
 #include "DeviceModelCode.hpp"
 #include "I18N.hpp"
 
@@ -2686,7 +2687,7 @@ void SelectMachineDialog::on_send_print()
 
     m_print_job->sdcard_state = (int) obj_->get_sdcard_state();
     m_print_job->has_sdcard   = bambu_storage_usable_for_lan(m_print_job->sdcard_state, wxGetApp().app_config->get_bool("allow_abnormal_storage"));
-    m_print_job->could_emmc_print = obj_->is_support_print_with_emmc;
+    m_print_job->could_emmc_print = obj_->can_lan_print_from_internal_storage();
 
 
     bool timelapse_option = select_timelapse->IsShown() ? m_checkbox_list["timelapse"]->GetValue() : true;
@@ -2729,11 +2730,12 @@ void SelectMachineDialog::on_send_print()
 
     m_print_job->on_success([this]() { finish_mode(); });
 
-    m_print_job->on_check_ip_address_fail([this]() {
-        wxCommandEvent* evt = new wxCommandEvent(EVT_CLEAR_IPADDRESS);
-        wxQueueEvent(this, evt);
+    // The job shows the error in the status bar, and its cancel button goes back to the prepare page,
+    // as for any other failed send. The IP dialog opens filled in with the stored IP and access code
+    // and changes them only when the user confirms new ones.
+    m_print_job->on_check_ip_address_fail([]() {
         wxGetApp().show_ip_address_enter_dialog();
-     });
+    });
 
     // update ota version
     NetworkAgent* agent = wxGetApp().getAgent();
@@ -2870,7 +2872,8 @@ void SelectMachineDialog::on_print_job_cancel(wxCommandEvent &evt)
 std::vector<std::string> SelectMachineDialog::sort_string(std::vector<std::string> strArray)
 {
     std::vector<std::string> outputArray;
-    std::sort(strArray.begin(), strArray.end());
+    // Natural, case-insensitive: "Printer 2" before "Printer 10" (PopupDeviceSort.hpp).
+    std::sort(strArray.begin(), strArray.end(), [](const std::string &a, const std::string &b) { return natural_compare(a, b) < 0 || (natural_compare(a, b) == 0 && a < b); });
     std::vector<std::string>::iterator st;
     for (st = strArray.begin(); st != strArray.end(); st++) { outputArray.push_back(*st); }
 
@@ -3405,9 +3408,11 @@ void SelectMachineDialog::update_show_status()
         return;
     }
 
-    // check sdcard when if lan mode printer (a printer that prints from internal storage needs none, as in Bambu Studio)
+    // check sdcard when if lan mode printer (a printer that prints from internal storage needs none, as in
+    // Bambu Studio - but only the models whose LAN sends store the job there: a P3C reports the capability
+    // and still needs a USB drive, or its FTPS upload fails with "553 Could not create file")
     if (obj_->is_lan_mode_printer()) {
-        if (obj_->get_sdcard_state() == MachineObject::SdcardState::NO_SDCARD && !obj_->is_support_print_with_emmc) {
+        if (obj_->get_sdcard_state() == MachineObject::SdcardState::NO_SDCARD && !obj_->can_lan_print_from_internal_storage()) {
             show_status(PrintDialogStatus::PrintStatusLanModeNoSdcard);
             return;
         }

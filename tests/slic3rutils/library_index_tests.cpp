@@ -173,6 +173,12 @@ TEST_CASE("library: pieces of a 3MF read from text", "[Library]")
     CHECK(model_metadata(MODEL_HEAD, "Designer") == "Jane \xC3\xA9");
     CHECK(model_metadata(MODEL_HEAD, "License") == "BY-NC-SA");
     CHECK(model_metadata(MODEL_HEAD, "Copyright").empty());
+    // Titles carry a second entity level (Bambu Studio, MakerWorld, EdgeSlicer from this change on),
+    // except in files from EdgeSlicer 2.4.0.0 .. 2.4.9.8.
+    CHECK(model_metadata(R"(<metadata name="Application">BambuStudio-02.09.02.62</metadata>)"
+                         R"(<metadata name="Title">M3 &amp;lt;10 &amp;amp;amp; Nut&amp;apos;s</metadata>)", "Title") == "M3 <10 &amp; Nut's");
+    CHECK(model_metadata(R"(<metadata name="Application">EdgeSlicer-2.4.9.8</metadata>)"
+                         R"(<metadata name="Title">M3 &amp;lt;10</metadata>)", "Title") == "M3 &lt;10");
 
     const auto names = plate_names(SETTINGS);
     REQUIRE(names.size() == 3);

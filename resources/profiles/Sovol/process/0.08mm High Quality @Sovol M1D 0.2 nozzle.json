@@ -1,0 +1,21 @@
+{
+    "type": "process",
+    "name": "0.08mm High Quality @Sovol M1D 0.2 nozzle",
+    "inherits": "0.10mm Standard @Sovol M1D 0.2 nozzle",
+    "from": "system",
+    "setting_id": "D00rM5Kl4Fz6ZSPB",
+    "instantiation": "true",
+    "default_acceleration": "4000",
+    "layer_height": "0.08",
+    "outer_wall_acceleration": "2000",
+    "outer_wall_speed": "40",
+    "overhang_1_4_speed": "20%",
+    "overhang_2_4_speed": "40%",
+    "overhang_3_4_speed": "10",
+    "overhang_4_4_speed": "10",
+    "prime_volume": "18",
+    "sparse_infill_pattern": "gyroid",
+    "compatible_printers": [
+        "Sovol M1D 0.2 nozzle"
+    ]
+}

@@ -15,6 +15,7 @@
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Plater.hpp"
+#include "Jobs/Job.hpp"
 #include "ImageToObjectDialog.hpp"
 #include "LayerlingPanel.hpp"
 #include "ObjectDataViewModel.hpp"
@@ -156,6 +157,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
 
                     }},
     { L("Support"), {{"brim_type", "",1},{"brim_width", "",2},{"brim_object_gap", "",3},{"brim_flow_ratio", "",3},{"brim_use_efc_outline", "",3},
+                    {"brim_filament_id", "",3}, // Orca #17655: per-object brim filament
                     {"enable_support", "",4},{"support_type", "",5},{"support_threshold_angle", "",6}, {"support_threshold_overlap", "",6}, {"support_on_build_plate_only", "",7},
                     {"support_filament", "",8},{"support_interface_filament", "",9},{"support_interface_nozzle_temperature", "",9},{"support_expansion", "",24},{"support_style", "",25},
                     {"tree_support_brim_width", "",26}, {"tree_support_branch_angle", "",10},{"tree_support_branch_angle_organic","",10}, {"tree_support_wall_count", "",11},{"tree_support_branch_diameter_angle", "",11},//tree support
@@ -168,8 +170,19 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"stabilizer_pillar_base_diameter","",35},{"stabilizer_bracing","",36},{"stabilizer_brace_max_unbraced","",37},{"stabilizer_brace_max_span","",38},{"stabilizer_column_shape","",39},{"stabilizer_column_width","",40},
                     {"stabilizer_column_length","",41},{"stabilizer_column_min_height","",42},{"stabilizer_wall_loops","",43},{"stabilizer_infill_density","",44},{"stabilizer_infill_pattern","",45},
                     {"support_fins","",46},{"support_fin_thickness","",47},{"support_fin_depth","",48},{"support_fin_height","",49},{"support_fin_spacing","",50},{"support_fin_gap","",51},{"support_fin_tine_spacing","",52},{"support_fin_tine_depth","",53},{"support_fin_tine_base_rows","",54},{"support_fin_lean_side_only","",55},
+                    // Rib stabilizers: the tine comb (support fins PR 3), after the fins.
+                    {"stabilizer_rib_tine_spacing","",56},{"stabilizer_rib_grip_from","",57},
                     // Per-object prime towers: the object's own tower on or off (design D13).
-                    {"object_prime_tower","",56}
+                    {"object_prime_tower","",58},
+                    // Overhang fin walls (support fins phase 1).
+                    {"support_fin_walls","",59},{"support_fin_wall_spacing","",60},{"support_fin_wall_cutouts","",61},
+                    // Support anchors (tests/design_support_anchor_tines.md, SA-1).
+                    {"support_anchors","",62},{"support_anchor_tip_diameter","",63},{"support_anchor_gap","",64},{"support_anchor_count","",65},{"support_anchor_spacing","",66},
+                    {"support_anchor_direction","",67},
+                    // Brim fins (tests/design_brim_upgrades.md, BF-1).
+                    {"brim_fins","",68},{"brim_fin_radius","",69},{"brim_fin_height","",70},{"brim_fin_gap","",71},{"brim_fin_web_gap","",72},
+                    {"brim_fin_web_width","",73},{"brim_fin_corner_angle","",74},{"brim_fin_corner_radius","",75},{"brim_fin_count","",76},
+                    {"brim_fin_web_layout","",77},{"brim_fin_web_offset","",78}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
                     }}
@@ -184,7 +197,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CAT
                     }},
     { L("Strength"), {{"wall_loops", "",1},{"top_shell_layers", L("Top Solid Layers"),1},{"top_shell_thickness", L("Top Minimum Shell Thickness"),1},{"top_color_penetration_layers", "",1},{"top_surface_density", L("Top Surface Density"),1},
                     {"bottom_shell_layers", L("Bottom Solid Layers"),1}, {"bottom_shell_thickness", L("Bottom Minimum Shell Thickness"),1},{"bottom_color_penetration_layers", "",1},{"bottom_surface_density", L("Bottom Surface Density"),1},
-                    {"sparse_infill_density", "",1},{"sparse_infill_pattern", "",1},{"adaptive_infill_mode", "",1},{"adaptive_infill_interior_density", "",1},{"adaptive_infill_gradient", "",1},{"sparse_infill_smooth_factor", "",1},{"sparse_infill_filament", "",1},{"lateral_lattice_angle_1", "",1},{"lateral_lattice_angle_2", "",1},{"infill_overhang_angle", "",1},{"lightning_overhang_angle", "",1},{"lightning_prune_angle", "",1},{"lightning_straightening_angle", "",1},{"infill_anchor", "",1},{"infill_anchor_max", "",1},{"top_surface_pattern", "",1},{"top_surface_expansion", "",1},{"top_surface_expansion_margin", "",1},{"top_surface_expansion_direction", "",1},{"undertop_surface_pattern", "",1},{"bottom_surface_pattern", "",1}, {"internal_solid_infill_pattern", "",1},
+                    {"sparse_infill_density", "",1},{"sparse_infill_pattern", "",1},{"sparse_infill_strategy", "",1},{"adaptive_infill_mode", "",1},{"adaptive_infill_interior_density", "",1},{"adaptive_infill_gradient", "",1},{"sparse_infill_smooth_factor", "",1},{"sparse_infill_filament", "",1},{"lateral_lattice_angle_1", "",1},{"lateral_lattice_angle_2", "",1},{"infill_overhang_angle", "",1},{"lightning_overhang_angle", "",1},{"lightning_prune_angle", "",1},{"lightning_straightening_angle", "",1},{"infill_anchor", "",1},{"infill_anchor_max", "",1},{"top_surface_pattern", "",1},{"top_surface_expansion", "",1},{"top_surface_expansion_margin", "",1},{"top_surface_expansion_direction", "",1},{"undertop_surface_pattern", "",1},{"bottom_surface_pattern", "",1},{"bottom_surface_expansion", "",1},{"bottom_surface_expansion_margin", "",1},{"bottom_surface_expansion_direction", "",1}, {"internal_solid_infill_pattern", "",1},
                     {"align_infill_direction_to_model", "", 1},
                     {"hollow_interior", "", 1}, {"hollow_shell_thickness", "", 1},
                     {"extra_solid_infills", "", 1},
@@ -228,7 +241,9 @@ bool SettingsFactory::is_part_support_key(const std::string& opt_key)
 
 std::string SettingsFactory::part_support_group(const ModelVolume* volume)
 {
-    if (volume == nullptr || !volume->is_model_part())
+    // Parts, and plain modifiers (modifier support groups): a modifier takes part only while this
+    // label is non-empty (PrintObject::volume_carries_support_group), so "" means "no group" for it.
+    if (volume == nullptr || !(volume->is_model_part() || volume->is_modifier()))
         return std::string();
     const ConfigOption* opt = volume->config.option("support_group");
     if (opt == nullptr)
@@ -272,7 +287,7 @@ std::vector<SimpleSettingData> SettingsFactory::get_visible_options(const std::s
         //Quality
         "wall_infill_order", "ironing_type", "inner_wall_line_width", "outer_wall_line_width", "top_surface_line_width",
         //Shell
-        "wall_loops", "top_shell_layers", "bottom_shell_layers", "top_shell_thickness", "bottom_shell_thickness", "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction",
+        "wall_loops", "top_shell_layers", "bottom_shell_layers", "top_shell_thickness", "bottom_shell_thickness", "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction", "bottom_surface_expansion", "bottom_surface_expansion_margin", "bottom_surface_expansion_direction",
         //Infill
         "sparse_infill_density", "sparse_infill_pattern", "top_surface_pattern", "undertop_surface_pattern", "bottom_surface_pattern", "infill_combination", "infill_direction", "infill_wall_overlap",
         //speed
@@ -716,32 +731,36 @@ wxMenu* MenuFactory::append_submenu_add_generic(wxMenu* menu, ModelVolumeType ty
 wxMenu* MenuFactory::append_submenu_add_handy_model(wxMenu* menu, ModelVolumeType type) {
     auto sub_menu = new wxMenu;
 
-    for (auto &item : {L("Orca Cube"), L("Orca Tolerance Test"), L("3DBenchy"), L("Autodesk FDM Test"),
-                       L("Voron Cube"), L("Stanford Bunny"), L("Orca String Hell") }) {
+    // The menu label, the files to load and the per-model behaviour in one table (as OrcaSlicer does).
+    // Edge ships these as 3MF/STL: it has no Draco (.drc) reader.
+    struct HandyModel
+    {
+        const char*              label;
+        std::vector<std::string> file_names;
+        bool                     arrange_after_import = false;
+        bool                     is_stringhell        = false;
+    };
+    static const std::vector<HandyModel> models = {
+        {L("Orca Cube"),           {"OrcaCube_v2.3mf", "OrcaPlug_v2.stl"},                   true},
+        {L("OrcaSliced Combo"),    {"OrcaSliced.3mf", "OrcaCube_v2.3mf", "OrcaPlug_v2.stl"}, true},
+        {L("Orca Badge"),          {"OrcaBadge.3mf"}},
+        {L("Orca Tolerance Test"), {"OrcaToleranceTest.stl"}},
+        {L("3DBenchy"),            {"3DBenchy.3mf"}},
+        {L("Cali Cat"),            {"calicat.stl"}},
+        {L("Autodesk FDM Test"),   {"ksr_fdmtest_v4.3mf"}},
+        {L("Voron Cube"),          {"Voron_Design_Cube_v7.3mf"}},
+        {L("Stanford Bunny"),      {"Stanford_Bunny.3mf"}},
+        {L("Orca String Hell"),    {"Orca_stringhell.3mf"},                                  false, true},
+    };
+
+    for (const HandyModel& item : models) {
         append_menu_item(
-            sub_menu, wxID_ANY, _(item), "",
-            [type, item](wxCommandEvent&) {
+            sub_menu, wxID_ANY, _(item.label), "",
+            [item](wxCommandEvent&) {
                 std::vector<boost::filesystem::path> input_files;
-                bool                                 is_stringhell = false;
-                std::string                          file_name     = item;
-                if (file_name == L("Orca Cube"))
-                    file_name = "OrcaCube_v2.3mf";
-                else if (file_name == L("Orca Tolerance Test"))
-                    file_name = "OrcaToleranceTest.stl";
-                else if (file_name == L("3DBenchy"))
-                    file_name = "3DBenchy.3mf";
-                else if (file_name == L("Autodesk FDM Test"))
-                    file_name = "ksr_fdmtest_v4.3mf";
-                else if (file_name == L("Voron Cube"))
-                    file_name = "Voron_Design_Cube_v7.3mf";
-                else if (file_name == L("Stanford Bunny"))
-                    file_name = "Stanford_Bunny.3mf";
-                else if (file_name == L("Orca String Hell")) {
-                    file_name     = "Orca_stringhell.3mf";
-                    is_stringhell = true;
-                } else
-                    return;
-                input_files.push_back((boost::filesystem::path(Slic3r::resources_dir()) / "handy_models" / file_name));
+                const bool                           is_stringhell = item.is_stringhell;
+                for (const std::string& file_name : item.file_names)
+                    input_files.push_back((boost::filesystem::path(Slic3r::resources_dir()) / "handy_models" / file_name));
                 Plater* currentPlater = plater();
                 if (currentPlater == nullptr)
                 {
@@ -760,6 +779,11 @@ wxMenu* MenuFactory::append_submenu_add_handy_model(wxMenu* menu, ModelVolumeTyp
                     }
                 }
                 model.InitializeAssemblyPositions(loadedObjects);
+                // Several files land on top of each other: spread them out.
+                if (item.arrange_after_import) {
+                    currentPlater->set_prepare_state(Job::PREPARE_STATE_DEFAULT);
+                    currentPlater->arrange();
+                }
 
                 // Suggest to change settings for stringhell
                 // This serves as mini tutorial for new users
@@ -1273,6 +1297,27 @@ void MenuFactory::append_menu_item_export_stl(wxMenu* menu, bool is_mulity_menu)
         }, m_parent);
 }
 
+void MenuFactory::append_menu_item_export_drc(wxMenu* menu, bool is_mulity_menu)
+{
+    append_menu_item(menu, wxID_ANY, _L("Export as one DRC") + dots, "",
+        [](wxCommandEvent&) { plater()->export_stl(false, true, false, FT_DRC); }, "", nullptr,
+        [is_mulity_menu]() {
+            const Selection& selection = plater()->canvas3D()->get_selection();
+            if (is_mulity_menu)
+                return selection.is_multiple_full_instance() || selection.is_multiple_full_object();
+            else
+                return selection.is_single_full_instance() || selection.is_single_full_object();
+        }, m_parent);
+    if (!is_mulity_menu)
+        return;
+    append_menu_item(menu, wxID_ANY, _L("Export as DRCs") + dots, "",
+        [](wxCommandEvent&) { plater()->export_stl(false, true, true, FT_DRC); }, "", nullptr,
+        []() {
+            const Selection& selection = plater()->canvas3D()->get_selection();
+            return selection.is_multiple_full_instance() || selection.is_multiple_full_object();
+        }, m_parent);
+}
+
 // Export the selected object(s)/instance(s) as a STEP file of solids.
 void MenuFactory::append_menu_item_export_step(wxMenu* menu)
 {
@@ -1654,9 +1699,10 @@ std::vector<ModelVolume*> selected_part_volumes()
         if (vol_idx < 0 || vol_idx >= (int) objects[obj_idx]->volumes.size())
             continue;
         ModelVolume* volume = objects[obj_idx]->volumes[vol_idx];
-        // A modifier, a support enforcer/blocker or a negative volume never carries a group -
-        // PrintObject::support_groups() only ever looks at is_model_part() volumes.
-        if (volume->is_model_part() && std::find(volumes.begin(), volumes.end(), volume) == volumes.end())
+        // Parts and plain modifiers carry a group (a modifier only while it has a label, which
+        // assign_support_group writes). A support enforcer/blocker or a negative volume never does.
+        if ((volume->is_model_part() || volume->is_modifier()) &&
+            std::find(volumes.begin(), volumes.end(), volume) == volumes.end())
             volumes.push_back(volume);
     }
     return volumes;
@@ -1923,7 +1969,8 @@ void MenuFactory::append_menu_items_support_group(wxMenu* menu)
     wxMenu* sub = new wxMenu();
 
     append_menu_item(sub, wxID_ANY, _L("None (object settings)"),
-        _L("Take these parts out of their support group: they follow the object's own support settings again"),
+        _L("Take the selection out of its support group: parts follow the object's own support settings again, "
+           "and a modifier stops acting on supports"),
         [](wxCommandEvent&) {
             assign_support_group(selected_part_volumes(), std::string(), nullptr, "Support group cleared");
         }, "", nullptr, []() { return true; }, m_parent);
@@ -1933,7 +1980,7 @@ void MenuFactory::append_menu_items_support_group(wxMenu* menu)
         sub->AppendSeparator();
     for (const std::string& name : names)
         append_menu_item(sub, wxID_ANY, from_u8(name),
-            format_wxstr(_L("Put the selected parts in the support group \"%1%\""), from_u8(name)),
+            format_wxstr(_L("Put the selection in the support group \"%1%\""), from_u8(name)),
             [name](wxCommandEvent&) {
                 const std::vector<ModelVolume*> sel = selected_part_volumes();
                 if (sel.empty())
@@ -1970,7 +2017,7 @@ void MenuFactory::append_menu_items_support_group(wxMenu* menu)
                 }, "", nullptr, []() { return true; }, m_parent);
         }
         append_submenu(sub, from_set, wxID_ANY, _L("New group from support set"),
-            _L("Create a group named after the set and write its resolved values onto the selected parts"),
+            _L("Create a group named after the set and write its resolved values onto the selection"),
             "", []() { return true; }, m_parent);
     }
 
@@ -1997,7 +2044,8 @@ void MenuFactory::append_menu_items_support_group(wxMenu* menu)
         }, "", nullptr, []() { return true; }, m_parent);
 
     append_submenu(menu, sub, wxID_ANY, title,
-        _L("Assign these parts to a named support group"), "",
+        _L("Assign the selection to a named support group. On a modifier, the group's support interface "
+           "is printed where the modifier covers the supported surface"), "",
         []() { return true; }, m_parent);
 }
 
@@ -2391,7 +2439,7 @@ void MenuFactory::create_object_menu()
     append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -2452,6 +2500,13 @@ void MenuFactory::create_extra_object_menu()
         _L("Turn this object's side stabilizers into real geometry, as a separate object or a part, so they print in any slicer"),
         [](wxCommandEvent&) { obj_list()->bake_stabilizers(); }, "", &m_object_menu,
         []() { return ObjectList::can_bake_stabilizers(); }, m_parent);
+    // Support fins as real geometry (a part of the object by default, so the tines fuse), so they print in
+    // other slicers too. Enabled once the object is sliced with its support fins on.
+    // tests/design_support_fins.md (PR 2)
+    append_menu_item(&m_object_menu, wxID_ANY, _L("Bake fins..."),
+        _L("Turn this object's support fins, fin walls and brim fins into real geometry, as a part of the object or a separate object, so they print in any slicer"),
+        [](wxCommandEvent&) { obj_list()->bake_fins(); }, "", &m_object_menu,
+        []() { return ObjectList::can_bake_fins(); }, m_parent);
     // Image Fill (Phase 2): on the object menu too - a single-part object never opens the part menu.
     append_menu_item_image_fill(&m_object_menu);
     // merge to single part
@@ -2473,7 +2528,7 @@ void MenuFactory::create_extra_object_menu()
     append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -2493,6 +2548,7 @@ void MenuFactory::create_extra_object_menu()
     // Set filament insert menu item here
     // Set Printable
     wxMenuItem* menu_item_printable = append_menu_item_printable(&m_object_menu);
+    append_menu_item_auto_drop(&m_object_menu);
     append_menu_item_per_object_process(&m_object_menu);
     // Enter per object parameters
     append_menu_item_per_object_settings(&m_object_menu);
@@ -2505,6 +2561,7 @@ void MenuFactory::create_extra_object_menu()
         append_menu_item_edit_in_layerling(&m_object_menu);
     append_menu_item_cad_fillet(&m_object_menu);
     append_menu_item_export_stl(&m_object_menu);
+    append_menu_item_export_drc(&m_object_menu);
     append_menu_item_export_step(&m_object_menu);
     append_menu_item_save_custom_model(&m_object_menu);
 }
@@ -2541,6 +2598,7 @@ void MenuFactory::create_part_menu()
     append_menu_item_delete(menu);
     append_menu_item_reload_from_disk(menu);
     append_menu_item_export_stl(menu);
+    append_menu_item_export_drc(menu);
     append_menu_item_cad_fillet(menu);
     append_menu_item_export_stl_part(menu);
     append_menu_item_fix_through_netfabb(menu);
@@ -2558,7 +2616,7 @@ void MenuFactory::create_part_menu()
     append_menu_item(menu, wxID_ANY, _L("Split"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "split_parts", nullptr,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(menu, wxID_ANY, _L("Split by painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(menu, wxID_ANY, _L("Split by painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "split_parts", nullptr,
         []() { return plater()->can_split_by_color(); }, m_parent);
     append_menu_item_image_fill(menu);
@@ -2638,7 +2696,7 @@ void MenuFactory::create_bbl_part_menu()
     append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", menu,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", menu,
         []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -3151,6 +3209,7 @@ wxMenu* MenuFactory::multi_selection_menu()
         menu->AppendSeparator();
 
         append_menu_item_set_printable(menu);
+        append_menu_item_auto_drop(menu);
         append_menu_item_per_object_process(menu);
         // Ultra: visibility for multi-object selections
         append_menu_items_visibility(menu);
@@ -3161,6 +3220,7 @@ wxMenu* MenuFactory::multi_selection_menu()
         append_menu_item_change_filament(menu);
         menu->AppendSeparator();
         append_menu_item_export_stl(menu, true);
+        append_menu_item_export_drc(menu, true);
         append_menu_item_export_step(menu);
         append_menu_item_save_custom_model(menu);
     }
@@ -3187,7 +3247,7 @@ wxMenu* MenuFactory::multi_selection_menu()
             append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
                 [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", menu,
                 []() { return plater()->can_split(false); }, m_parent);
-            append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+            append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
                 [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", menu,
                 []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -3438,6 +3498,23 @@ void MenuFactory::append_menu_item_change_filament(wxMenu* menu)
             [is_active_extruder]() { return !is_active_extruder; }, m_parent);
     }
     menu->Append(wxID_ANY, name, extruder_selection_menu, _L("Change Filament"));
+}
+
+wxMenuItem* MenuFactory::append_menu_item_auto_drop(wxMenu* menu)
+{
+    // Checked when every selected object has Auto-Drop on; a click sets all of them to the opposite, in one undo step.
+    wxMenuItem* item = append_menu_check_item(menu, wxID_ANY, _L("Auto-Drop"),
+        _L("Keep the object on the build plate: it drops back onto the plate after every move, rotation or scale. "
+           "Turn it off to keep the object at its height."),
+        [](wxCommandEvent&) {
+            Selection& selection = plater()->canvas3D()->get_selection();
+            selection.set_auto_drop(!selection.get_auto_drop());
+        }, menu);
+    m_parent->Bind(wxEVT_UPDATE_UI, [](wxUpdateUIEvent& evt) {
+        evt.Check(plater()->canvas3D()->get_selection().get_auto_drop());
+        plater()->set_current_canvas_as_dirty();
+    }, item->GetId());
+    return item;
 }
 
 void MenuFactory::append_menu_item_set_printable(wxMenu* menu)

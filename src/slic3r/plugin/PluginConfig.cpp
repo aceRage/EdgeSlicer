@@ -12,6 +12,7 @@
 #include <libslic3r/PresetBundle.hpp>
 #include <libslic3r/PrintConfig.hpp>
 #include <optional>
+#include <atomic>
 #include <set>
 #include <mutex>
 #include "libslic3r/Utils.hpp"
@@ -26,6 +27,7 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
+#include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
 #include <stdexcept>
 
 #include <string>
@@ -85,10 +87,12 @@ std::string running_plugin_version(const std::string& plugin_key)
 
 // Null wherever the plugin host runs without the GUI app (the unit tests). wxGetApp() dereferences
 // the app unconditionally, so ask wxWidgets instead.
+std::atomic<const PresetBundle*> g_bundle_for_testing{nullptr};
+
 const PresetBundle* active_preset_bundle()
 {
     const auto* app = dynamic_cast<const GUI::GUI_App*>(wxApp::GetInstance());
-    return app == nullptr ? nullptr : app->preset_bundle;
+    return app == nullptr ? g_bundle_for_testing.load(std::memory_order_acquire) : app->preset_bundle;
 }
 
 // PluginLoader stamps both halves onto the instance when it materializes the capability, so the
@@ -502,24 +506,104 @@ EffectiveCapabilityConfig active_capability_config(const PluginCapabilityId& id)
     return service.get_effective_config(overrides, id);
 }
 
+namespace {
+
+// The helper side of k_method_capability_config: EdgeSlicer answers for the capability's own
+// identity (name and type; the plugin key is the caller's).
+nlohmann::json hosted_config_call(const PluginCapabilityId& id, const char* op, const nlohmann::json* config = nullptr)
+{
+    nlohmann::json args = {{"op", op}, {"name", id.name}, {"type", plugin_capability_type_to_string(id.type)}};
+    if (config != nullptr)
+        args["config"] = *config;
+    return plugin_ipc::call_host(k_method_capability_config, args);
+}
+
+} // namespace
+
 nlohmann::json capability_get_config(const PluginCapabilityInterface& capability)
 {
+    const PluginCapabilityId id = capability_identity(capability, "get_config");
+    if (plugin_ipc::in_child_process()) {
+        const nlohmann::json reply = hosted_config_call(id, "get");
+        return reply.contains("config") ? reply.at("config") : nlohmann::json::object();
+    }
     // Shares its resolution with the dialogs, so a capability reads back exactly the config its UI
     // showed as effective. Stored in neither layer: an empty object, indexable unconditionally.
-    return active_capability_config(capability_identity(capability, "get_config")).config;
+    return active_capability_config(id).config;
 }
 
 std::string capability_get_config_version(const PluginCapabilityInterface& capability)
 {
+    const PluginCapabilityId id = capability_identity(capability, "get_config_version");
+    if (plugin_ipc::in_child_process())
+        return hosted_config_call(id, "get").value("version", std::string());
     // Must resolve through the same layer as get_config(), or a plugin would migrate one layer's
     // config by another's version stamp.
-    return active_capability_config(capability_identity(capability, "get_config_version")).stored_plugin_version;
+    return active_capability_config(id).stored_plugin_version;
 }
 
 bool capability_save_config(const PluginCapabilityInterface& capability, const nlohmann::json& config)
 {
-    return PluginManager::instance().get_config().store_capability_config(capability_identity(capability, "save_config"), config);
+    const PluginCapabilityId id = capability_identity(capability, "save_config");
+    if (plugin_ipc::in_child_process()) {
+        try {
+            return hosted_config_call(id, "save", &config).value("ok", false);
+        } catch (const std::exception& ex) {
+            BOOST_LOG_TRIVIAL(error) << "save_config: capability '" << id.name << "' could not save through EdgeSlicer: " << ex.what();
+            return false;
+        }
+    }
+    return PluginManager::instance().get_config().store_capability_config(id, config);
 }
+
+nlohmann::json handle_capability_config_call(const std::string& plugin_key, const nlohmann::json& args)
+{
+    if (!args.is_object())
+        throw std::invalid_argument("arguments must be an object");
+    const auto text = [&args](const char* key, std::size_t max) {
+        const auto it = args.find(key);
+        if (it == args.end() || !it->is_string())
+            throw std::invalid_argument(std::string(key) + " must be a string");
+        std::string value = it->get<std::string>();
+        if (value.empty() || value.size() > max)
+            throw std::invalid_argument(std::string(key) + " is empty or too long");
+        return value;
+    };
+    const std::string op = text("op", 16);
+    PluginCapabilityId id;
+    id.plugin_key = plugin_key;
+    id.name       = text("name", 256);
+    id.type       = plugin_capability_type_from_string(text("type", 64));
+    if (id.empty())
+        throw std::invalid_argument("unknown capability type");
+    // Only a capability EdgeSlicer registered for this plugin: no entries for names it made up.
+    if (!PluginManager::instance().get_plugin_capability(id, false))
+        throw std::runtime_error("capability \"" + id.name + "\" is not loaded for this plugin");
+
+    if (op == "get") {
+        // Read on the calling thread, as in-process Orca does from its slicing thread: the slice
+        // that runs a post-process step keeps the UI thread free, but must not depend on it.
+        const EffectiveCapabilityConfig effective = active_capability_config(id);
+        return nlohmann::json{{"config", effective.config},
+                              {"version", effective.stored_plugin_version},
+                              {"preset_override", effective.has_preset_override}};
+    }
+    if (op == "save") {
+        const auto it = args.find("config");
+        if (it == args.end())
+            throw std::invalid_argument("config is missing");
+        if (it->dump().size() > plugin_ipc::k_max_config_ui_bytes)
+            throw std::invalid_argument("config is larger than 1 MiB");
+        const bool ok = PluginManager::instance().get_config().store_capability_config(id, *it);
+        if (!ok)
+            BOOST_LOG_TRIVIAL(error) << "save_config from the plugin helper: the config of " << plugin_key << " / " << id.name
+                                     << " could not be written";
+        return nlohmann::json{{"ok", ok}};
+    }
+    throw std::invalid_argument("unknown op");
+}
+
+void set_active_preset_bundle_for_testing(const PresetBundle* bundle) { g_bundle_for_testing.store(bundle, std::memory_order_release); }
 
 std::string PluginConfig::capability_type_label(PluginCapabilityType type)
 {

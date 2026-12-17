@@ -284,11 +284,119 @@ static ConfigOption *unpack_filament_flow_override(const ConfigOption *filament_
     return unpacked;
 }
 
+// A filament's retraction override over the printer's value. ConfigOptionVector::apply_override writes values[0] into
+// every nil entry, which is right while the printer's vector holds one value for every filament. On a mixed-drive
+// grouping machine (X2D) it holds each filament's own extruder value, so a nil filament keeps its own entry: the right
+// extruder's Bowden 2 mm, not filament 1's Direct Drive 0.8 mm (flow variants PR 1, owner hand test 2026-11-27).
+static void apply_filament_retract_override(ConfigOption *machine, const ConfigOption *filament, bool keep_machine_for_nil)
+{
+    auto       *values    = dynamic_cast<ConfigOptionVectorBase *>(machine);
+    const auto *overrides = dynamic_cast<const ConfigOptionVectorBase *>(filament);
+    if (!keep_machine_for_nil || values == nullptr || overrides == nullptr || !filament->nullable() || machine->nullable() ||
+        machine->type() != filament->type()) {
+        machine->apply_override(filament);
+        return;
+    }
+    // Both hold one value per filament here; a longer override's extra entries have no filament to go to.
+    for (size_t i = 0; i < overrides->size() && i < values->size(); ++i)
+        if (!overrides->is_nil(i))
+            values->set_at(filament, i, i);
+}
+
+// Flow variants PR 1: the keys resolve_printer_extruder_variants reads on a mixed-drive grouping machine (X2D).
+static const std::vector<std::string> &printer_variant_layout_keys()
+{
+    static const std::vector<std::string> keys = [] {
+        std::vector<std::string> out { "printer_extruder_id", "printer_extruder_variant", "extruder_variant_list", "extruder_type",
+                                       "nozzle_volume_type", "nozzle_diameter", "single_extruder_multi_material", "filament_diameter",
+                                       "filament_map", "filament_nozzle_assignment" };
+        for (const std::string &key : print_config_def.extruder_option_keys())
+            if (is_printer_extruder_variant_option(key))
+                out.push_back(key);
+        return out;
+    }();
+    return keys;
+}
+
+// Those keys of an unresolved config on a mixed-drive grouping machine, else null.
+static std::shared_ptr<const DynamicPrintConfig> make_printer_variant_layout(const DynamicPrintConfig &config)
+{
+    if (printer_extruder_variant_filament_sources(config).empty())
+        return nullptr;
+    auto layout = std::make_shared<DynamicPrintConfig>();
+    layout->apply_only(config, printer_variant_layout_keys(), true);
+    return layout;
+}
+
+// The per-variant printer values of `layout` resolved for `filament_map` (one per filament), written into `out`.
+static void apply_printer_variant_layout(DynamicPrintConfig &out, const DynamicPrintConfig &layout, const std::vector<int> &filament_map)
+{
+    DynamicPrintConfig resolved = layout;
+    resolved.option<ConfigOptionInts>("filament_map", true)->values = filament_map;
+    resolve_printer_extruder_variants(resolved);
+    for (const std::string &key : print_config_def.extruder_option_keys())
+        if (is_printer_extruder_variant_option(key))
+            if (const ConfigOption *opt = resolved.option(key))
+                out.set_key_value(key, opt->clone());
+}
+
+bool Print::realign_printer_variants_to_filament_map(const std::vector<int> &filament_map)
+{
+    std::shared_ptr<const DynamicPrintConfig> layout;
+    {
+        std::scoped_lock<std::mutex> lock(m_printer_variant_layout_mutex);
+        layout = m_printer_variant_layout;
+    }
+    if (!layout)
+        return false;
+    DynamicPrintConfig machine;
+    apply_printer_variant_layout(machine, *layout, filament_map);
+
+    // The same overrides print_config_diffs applies: a filament's own non-nil value wins, the cut retraction only
+    // when the filament decides it.
+    const std::vector<std::string> &retract_keys = print_config_def.extruder_retract_keys();
+    const bool filament_decides_cut = m_config.enable_long_retraction_when_cut.value == LongRectrationLevel::EnableFilament;
+    DynamicPrintConfig changed;
+    for (const std::string &key : machine.keys()) {
+        const ConfigOption *value = machine.option(key);
+        // The machine value is what the config block shows (print_config_diffs leaves the full config without overrides).
+        if (ConfigOption *full = m_full_print_config.option(key); full != nullptr && !(*full == *value))
+            full->set(value);
+        std::unique_ptr<ConfigOption> printed(value->clone());
+        const bool cut_key = key == "long_retractions_when_cut" || key == "retraction_distances_when_cut";
+        if (std::find(retract_keys.begin(), retract_keys.end(), key) != retract_keys.end() && (!cut_key || filament_decides_cut)) {
+            const std::string filament_key = "filament_" + key;
+            // The filament_ overrides are not PrintConfig members: read them from the full config, as apply() does.
+            if (const ConfigOption *filament = m_full_print_config.option(filament_key)) {
+                std::unique_ptr<ConfigOption> unpacked;
+                if (is_filament_flow_variant_option(filament_key)) {
+                    unpacked.reset(unpack_filament_flow_override(filament, m_full_print_config));
+                    filament = unpacked.get();
+                }
+                if (!filament->is_nil())
+                    apply_filament_retract_override(printed.get(), filament, true);
+            }
+        }
+        ConfigOption *current = m_config.option(key);
+        if (current != nullptr && !(*current == *printed)) {
+            current->set(printed.get());
+            changed.set_key_value(key, printed.release());
+        }
+    }
+    if (changed.empty())
+        return false;
+    m_placeholder_parser.apply_config(changed);
+    return true;
+}
+
 static t_config_option_keys print_config_diffs(
     const PrintConfig        &current_config,
     const DynamicPrintConfig &new_full_config,
     DynamicPrintConfig       &filament_overrides,
-    int plate_index)
+    int plate_index,
+    // Flow variants PR 1: the printer's retraction vectors hold one value per filament (X2D), see
+    // apply_filament_retract_override.
+    bool per_filament_printer_values = false)
 {
     const std::vector<std::string> &extruder_retract_keys = print_config_def.extruder_retract_keys();
     const std::string               filament_prefix       = "filament_";
@@ -321,7 +429,7 @@ static t_config_option_keys print_config_diffs(
                 auto opt_copy = opt_new->clone();
                 if (!((opt_key == "long_retractions_when_cut" || opt_key == "retraction_distances_when_cut")
                     && new_full_config.option<ConfigOptionInt>("enable_long_retraction_when_cut")->value != LongRectrationLevel::EnableFilament)) // ugly code, remove it later if firmware supports
-                    opt_copy->apply_override(opt_new_filament);
+                    apply_filament_retract_override(opt_copy, opt_new_filament, per_filament_printer_values);
                 bool changed = !config_options_equal(opt_old, opt_copy);
                 if (changed)
                     print_diff.emplace_back(opt_key);
@@ -880,7 +988,8 @@ static void paint_surface_filaments(PrintRegionConfig &cfg, int painted_extruder
 // replace the sparse infill filament before that config's own feature keys are applied (Orca keeps an
 // explicit feature filament over the base extruder instead). So an "extruder" clears an earlier
 // explicit choice here too; otherwise a process choice would keep the object's filament, which is
-// neither the choice nor the paint.
+// neither the choice nor the paint. Exception (keep_object_feature_filaments(), PrintObject.cpp): a
+// part's "extruder" does not clear its object's own choice.
 static bool has_explicit_sparse_infill_filament(const PrintObjectRegions::LayerRangeRegions &layer_range, int region_id,
                                                const PrintRegionConfig &default_region_config)
 {
@@ -903,9 +1012,19 @@ static bool has_explicit_sparse_infill_filament(const PrintObjectRegions::LayerR
                     explicit_choice = choice->value > 0;
             };
             apply(&volume.get_object()->config.get());
+            const bool object_choice = explicit_choice;
             apply(&volume.config.get());
             if (! volume.material_id().empty())
                 apply(&volume.material()->config.get());
+            // keep_object_feature_filaments() (PrintObject.cpp): a part's own "extruder" no longer clears
+            // the object's choice; only the part's own sparse_infill_filament (Default included) replaces it.
+            if (object_choice && volume.get_object()->config.get().has(key)) {
+                const DynamicPrintConfig *material = volume.material_id().empty() ? nullptr : &volume.material()->config.get();
+                const bool part_filament = sets_base_filament(volume.config.get()) || (material != nullptr && sets_base_filament(*material));
+                const bool part_key      = volume.config.get().has(key) || (material != nullptr && material->has(key));
+                if (part_filament && ! part_key)
+                    explicit_choice = true;
+            }
             apply(layer_range.config);
             return explicit_choice;
         }
@@ -1035,7 +1154,9 @@ bool verify_update_print_object_regions(
             // Orca #17314: an explicitly chosen sparse infill filament is kept; painting then only colors the surfaces.
             if (paint_sparse_infill && !has_explicit_sparse_infill_filament(layer_range, region.parent, default_region_config))
                 cfg.sparse_infill_filament.value = region.extruder_id;
-            // Per-nozzle process: as generate_print_object_regions() does, a painted role takes its own nozzle's width.
+            // Per-nozzle process: as generate_print_object_regions() does, a painted role takes its own nozzle's settings
+            // and width.
+            restamp_painted_nozzle_region_values(cfg, parent_region.region->config());
             restamp_painted_nozzle_line_widths(cfg, parent_region.region->config());
             if (cfg != region.region->config()) {
                 // Region configuration changed.
@@ -1227,7 +1348,9 @@ static PrintObjectRegions* generate_print_object_regions(
             layer_ranges_regions.push_back({ range.layer_height_range, range.config });
     }
 
-    const bool is_mm_painted = num_extruders > 1 && std::any_of(model_volumes.cbegin(), model_volumes.cend(), [](const ModelVolume *mv) { return mv->is_mm_painted(); });
+    // EdgeSlicer print modes: Single / Copy / Mirror ignore the colour paint (print_mode_forced_filament()).
+    const bool is_mm_painted = num_extruders > 1 && print_mode_forced_filament() == 0 &&
+                               std::any_of(model_volumes.cbegin(), model_volumes.cend(), [](const ModelVolume *mv) { return mv->is_mm_painted(); });
     update_volume_bboxes(layer_ranges_regions, out->cached_volume_ids, model_volumes, out->trafo_bboxes, is_mm_painted ? 0.f : std::max(0.f, xy_contour_compensation));
 
     std::vector<PrintRegion*> region_set;
@@ -1391,6 +1514,9 @@ static PrintObjectRegions* generate_print_object_regions(
                         cfg.sparse_infill_filament.value = painted_extruder_id;
                     // Per-nozzle process: the parent's widths were stamped for the parent's filaments; a role the
                     // paint moved to another nozzle takes that nozzle's width (no-op without per-nozzle processes).
+                    // Its region settings too (wall loops, infill pattern...): the parent's were stamped for the
+                    // parent's tool. Settings first, so the widths see the painted region's own solid infill role.
+                    restamp_painted_nozzle_region_values(cfg, parent_region.region->config());
                     restamp_painted_nozzle_line_widths(cfg, parent_region.region->config());
                     // Keep PrintRegion config-interned. If a painted target resolves to the same
                     // config as its parent, alias it instead of creating a duplicate PrintRegion.
@@ -1584,6 +1710,22 @@ void Print::update_shrinkage_compensation(size_t num_extruders)
     for (const ModelObject *model_object : m_model.objects) {
         if (std::none_of(model_object->instances.begin(), model_object->instances.end(), [](const ModelInstance *mi) { return mi->is_printable(); }))
             continue;
+        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_filaments);
+        if (PrintObject::has_support_material(object_config)) {
+            append_support_extruders(object_config, (unsigned int)num_filaments, extruders);
+            // Support groups: a filament only a group's interface prints with is used too (never in a print mode).
+            if (print_mode_forced_filament() == 0)
+                append(extruders, PrintObject::support_group_interface_extruders(*model_object, object_config.support_interface_filament.value,
+                                                                                 (unsigned int)num_filaments));
+        } else if (PrintObject::has_support_addons(object_config) && object_config.support_filament != 0) {
+            // Stabilizers or fins without supports print with the support filament; 0 follows the object.
+            unsigned int i = (unsigned int)object_config.support_filament - 1;
+            extruders.emplace_back((i >= num_filaments) ? 0 : i);
+        }
+        // Orca #18065: painted all over, the object prints only its painted filaments, not its own one.
+        // A painted mixed slot is expanded to its physical components below, with the rest.
+        if (this->append_painted_everywhere_extruders(object_config, *model_object, extruders))
+            continue;
         std::vector<const ModelVolume*> modifiers;
         std::copy_if(model_object->volumes.begin(), model_object->volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_modifier(); });
         for (const ModelVolume *part : model_object->volumes) {
@@ -1599,14 +1741,6 @@ void Print::update_shrinkage_compensation(size_t num_extruders)
             }
         }
         append_model_object_extruders(*model_object, extruders);
-        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_filaments);
-        if (PrintObject::has_support_material(object_config))
-            append_support_extruders(object_config, (unsigned int)num_filaments, extruders);
-        else if (PrintObject::has_support_addons(object_config) && object_config.support_filament != 0) {
-            // Stabilizers or fins without supports print with the support filament; 0 follows the object.
-            unsigned int i = (unsigned int)object_config.support_filament - 1;
-            extruders.emplace_back((i >= num_filaments) ? 0 : i);
-        }
     }
     this->append_tool_change_extruders(extruders);
     // A mixed slot prints with its physical components.
@@ -1662,6 +1796,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     strip_visual_only_options(new_full_config);
     // Normalize the config.
     // Per-variant retraction vectors (the printer preset keeps every variant) become one value per tool.
+    // Flow variants PR 1: on a mixed-drive grouping machine (X2D) every slot is kept first, so the values can follow
+    // the filament map that is final only further down (the sliced map kept below, or the grouping's own).
+    std::shared_ptr<const DynamicPrintConfig> printer_variant_layout = make_printer_variant_layout(new_full_config);
     resolve_printer_extruder_variants(new_full_config);
     // Per-nozzle process P7: the nozzle size each tool carries in this project (nozzle_diameter_override) becomes its
     // nozzle_diameter before anything reads it. No-op without an override.
@@ -1739,6 +1876,10 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     m_default_object_config.option("mixed_filament_surface_indentation", true);
     m_default_object_config.option("mixed_filament_region_collapse", true);
     m_default_object_config.option("mixed_filament_definitions", true);
+    // EdgeSlicer print modes (print_mode_support printers): Single / Copy / Mirror slice with one filament, so no prime
+    // tower; Copy / Mirror take their exclusion area as bed_exclude_area. No-op in Multi and on every other printer.
+    const PrintModeState new_print_mode = resolve_print_mode(new_full_config);
+    apply_print_mode_to_config(new_print_mode, new_full_config);
     // BBS
     int used_filaments = this->extruders(true).size();
     const bool requested_enable_prime_tower =
@@ -1783,6 +1924,25 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", has_scarf_joint_seam:" << has_scarf_joint_seam;
     }
 
+    // Orca #17774: a plate's filament maps can be longer than the filament list after a printer
+    // switch removes filaments. Cut them to the filament count so the flush reorder does not
+    // read past the end of the list. A map that is already the right length is not changed.
+    // This works on this print's copy of the config; readers of the plate/project config are
+    // not changed. Run before the #17476 nozzle clamp and keep_sliced_filament_map so the
+    // input snapshot is the shortened map.
+    if (const auto *diameter_opt = new_full_config.option<ConfigOptionFloats>("filament_diameter")) {
+        if (!diameter_opt->values.empty()) {
+            const size_t filament_count = diameter_opt->values.size();
+            const char *const map_keys[] = { "filament_map", "filament_volume_map", "filament_nozzle_map" };
+            for (const char *key : map_keys) {
+                if (auto *map_opt = new_full_config.option<ConfigOptionInts>(key)) {
+                    if (map_opt->values.size() > filament_count)
+                        map_opt->values.resize(filament_count);
+                }
+            }
+        }
+    }
+
     // Orca #17476: a value outside [1, nozzle count] means nozzle 1. Normalize it here so the
     // slicing engine only sees in-range values. This works on this print's copy of the config;
     // readers of the plate/project config are not changed. Run before keep_sliced_filament_map
@@ -1810,6 +1970,15 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             incoming_map->values = m_config.filament_map.values;
         else
             m_filament_map_input = incoming_map->values;
+        // Flow variants PR 1: the X2D's per-filament retraction values for the map the slice will use (the kept sliced
+        // map matches what realign_printer_variants_to_filament_map wrote, so a re-apply sees no difference).
+        if (printer_variant_layout)
+            apply_printer_variant_layout(new_full_config, *printer_variant_layout, incoming_map->values);
+    }
+    const bool per_filament_printer_values = printer_variant_layout != nullptr;
+    {
+        std::scoped_lock<std::mutex> lock(m_printer_variant_layout_mutex);
+        m_printer_variant_layout = std::move(printer_variant_layout);
     }
     // The same for filament_volume_type, which the slice derives from that computed map on a dual-nozzle
     // printer with High Flow support (owner decision D2). An unchanged input keeps the derived types, so
@@ -1821,10 +1990,22 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             m_filament_volume_type_input = incoming_types->values;
     }
 
+    // Mixed nozzle sizes (owner hand test 2026-12-02): when only bigger nozzles print on the bed, the first layer is sized
+    // for them, here, so slicing, brim, skirt, the prime tower and the G-code all read one value. Runs after the filament
+    // map is final; the model decides it, so a moved or repainted part changes it and invalidates like any edit.
+    m_mixed_bed_first_layer = mixed_plate_bed_first_layer(model, new_full_config);
+    if (m_mixed_bed_first_layer.raised()) {
+        new_full_config.option<ConfigOptionFloat>("initial_layer_print_height", true)->value = m_mixed_bed_first_layer.height;
+        BOOST_LOG_TRIVIAL(info) << "[adaptive_merge] first layer " << m_mixed_bed_first_layer.original << " -> "
+                                << m_mixed_bed_first_layer.height << " mm: only nozzles of " << m_mixed_bed_first_layer.nozzle_diameter
+                                << " mm and up print on the bed";
+    }
+
     // Find modified keys of the various configs. Resolve overrides extruder retract values by filament profiles.
     DynamicPrintConfig   filament_overrides;
     //BBS: add plate index
-    t_config_option_keys print_diff       = print_config_diffs(m_config, new_full_config, filament_overrides, this->m_plate_index);
+    t_config_option_keys print_diff       = print_config_diffs(m_config, new_full_config, filament_overrides, this->m_plate_index,
+                                                               per_filament_printer_values);
     t_config_option_keys full_config_diff = full_print_config_diffs(m_full_print_config, new_full_config, this->m_plate_index);
     m_last_apply_changed_keys             = print_diff;
     if (!print_diff.empty() && this->is_step_done(psGCodeExport)) {
@@ -1862,6 +2043,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // The following call may stop the background processing.
     if (! print_diff.empty())
         update_apply_status(this->invalidate_state_by_config_options(new_full_config, print_diff));
+    // EdgeSlicer print modes: the print_mode keys are in print_diff, so a change has stopped the background work above.
+    // The object and region configs are built again below with the mode's one filament (as after a filament count change).
+    const bool print_mode_changed = new_print_mode != m_print_mode;
+    m_print_mode = new_print_mode;
+    PrintModeForcedFilamentScope print_mode_scope(m_print_mode.forced() ? m_print_mode.filament + 1 : 0);
     // Bambu Studio 2.9.1: the Type 1 tower's first layer purges at initial_layer_flow_ratio (here the region option
     // bottom_solid_infill_flow_ratio, otherwise read at G-code export only), so the tower is generated again.
     if (std::find(region_diff.begin(), region_diff.end(), "bottom_solid_infill_flow_ratio") != region_diff.end())
@@ -1902,6 +2088,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             num_extruders_changed  = true;
         }
     }
+    if (print_mode_changed)
+        num_extruders_changed = true;
 
     int   mixed_gradient_mode   = 0;
     float mixed_height_lower    = 0.04f;
@@ -2005,7 +2193,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 // Tool change G-codes are applied as color changes for a single extruder printer, no need to invalidate tool ordering.
                 //FIXME The tool ordering may be invalidated unnecessarily if the custom_gcode_per_print_z.mode is not applicable
                 // to the active print / model state, and then it is reset, so it is being applicable, but empty, thus the effect is the same.
-                (num_extruders > 1 && custom_per_printz_gcodes_tool_changes_differ(m_model.get_curr_plate_custom_gcodes().gcodes, model.get_curr_plate_custom_gcodes().gcodes)) ?
+                (num_extruders > 1 && custom_per_printz_gcodes_tool_changes_differ(m_model.get_curr_plate_custom_gcodes().gcodes, model.get_curr_plate_custom_gcodes().gcodes)) ||
+                // Shared tool pass S3 review (c): a Z holding a custom G-code is never grouped, so the groups are planned again.
+                m_tool_ordering.shared_pass().watches_config ?
                 // The Tool Ordering and the Wipe Tower are no more valid.
                 this->invalidate_steps({ psWipeTower, psGCodeExport }) :
                 // There is no change in Tool Changes stored in custom_gcode_per_print_z, therefore there is no need to update Tool Ordering.
@@ -2158,6 +2348,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 for (const PrintObjectStatus &print_object_status : print_objects_range)
                     update_apply_status(print_object_status.print_object->invalidate_step(posSupportMaterial));
             }
+            // Modifier support groups, PR 5: a 0 mm modifier group retypes the part's bottom above it
+            // (detect_surfaces_type, posPerimeters), so turning one on or off re-runs that step too.
+            if (model_support_group_zero_gap_changed(model_object, model_object_new))
+                for (const PrintObjectStatus &print_object_status : print_objects_range)
+                    update_apply_status(print_object_status.print_object->invalidate_step(posPerimeters));
             if (precise_seam_differ) {
                 // First stop background processing before shuffling or deleting the ModelVolumes in the ModelObject's list.
                 this->call_cancel_callback();
@@ -2392,7 +2587,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         std::vector<unsigned int> painting_extruders;
         const bool same_layer_mode_active = same_layer_pointillism_enabled(m_mixed_filament_mgr);
         if (const auto &volumes = print_object.model_object()->volumes;
-            num_extruders > 1 &&
+            num_extruders > 1 && ! m_print_mode.forced() &&
             std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume *v) { return ! v->mmu_segmentation_facets.empty(); }) != volumes.end()) {
 
             std::array<bool, static_cast<size_t>(EnforcerBlockerType::ExtruderMax) + 1> used_facet_states{};

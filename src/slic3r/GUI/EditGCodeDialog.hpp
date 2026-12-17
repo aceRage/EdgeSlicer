@@ -31,6 +31,12 @@ class ParamsViewCtrl;
 //          EditGCodeDialog
 //------------------------------------------
 
+// A G-code view with the editor's colours and syntax highlighting, for read-only views such as the
+// G-code compare (GcodeCompareDialog). Theme follows wxGetApp().dark_mode(); the font follows DPI.
+void apply_gcode_view_theme(wxStyledTextCtrl *ed);
+// Colours the whole document by GCodeLint's spans (no placeholder checks).
+void colourise_gcode_view(wxStyledTextCtrl *ed);
+
 class EditGCodeDialog : public DPIDialog
 {
     ParamsViewCtrl*   m_params_list   {nullptr};

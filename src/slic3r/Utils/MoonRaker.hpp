@@ -360,6 +360,8 @@ private:
     void on_response_arrived(const std::string& payload);
     void on_status_arrived(const std::string& payload);
     void on_notification_arrived(const std::string& payload);
+    // Hand a status message ({"data": params, "method": ...}) to every page that subscribed.
+    static void push_status_to_pages(const nlohmann::json& data);
 
     // MQTT message handlers
     void on_auth_arrived(const std::string& payload);
@@ -368,6 +370,17 @@ private:
     bool ask_for_tls_info(const nlohmann::json& params);
 
 public:
+    // Device page status keep-alive (Utils/StatusResubscribe.hpp). The GUI calls the tick every few
+    // seconds off the UI thread: when the page's status stream has stalled, Klippy came back or a
+    // refresh was asked for, the page's last subscribe and filter go to the printer again and the
+    // answer reaches the page as one full status message.
+    void status_watch_tick();
+    // Replay at the next tick (the Device tab was shown, the MQTT session reconnected).
+    static void request_status_refresh(const std::string& why);
+    // Camera monitor gate (Utils/CameraMonitorGate.hpp), on the same tick: a live view left
+    // running behind a Device tab hidden for minutes is stopped once.
+    void camera_gate_tick();
+
     // set engine
     bool set_engine(const std::shared_ptr<MqttClient>& engine, std::string& msg);
 

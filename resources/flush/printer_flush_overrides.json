@@ -1,0 +1,41 @@
+{
+    "_comment": "Measured flushing volumes (mm3) for colour pairs on one printer model. Both colours snap to the nearest palette colour (CIEDE2000) first. Elegoo Centauri Carbon 2 values and palette: ElegooSlicer's CC2 table (ElegooSlicer, AGPL-3.0). Read by src/libslic3r/FlushVolumeOverrides.cpp.",
+    "palette": [
+        { "name": "white", "hex": "#FFFFFF" },
+        { "name": "yellow", "hex": "#FFF242" },
+        { "name": "light_yellow_green", "hex": "#DBF47A" },
+        { "name": "green", "hex": "#09CC3A" },
+        { "name": "dark_green", "hex": "#077747" },
+        { "name": "blue_green", "hex": "#0B6283" },
+        { "name": "cyan_green", "hex": "#0BE2A0" },
+        { "name": "sky_blue", "hex": "#74D9F3" },
+        { "name": "light_blue", "hex": "#48A7FA" },
+        { "name": "dark_blue", "hex": "#2850DF" },
+        { "name": "purple", "hex": "#433089" },
+        { "name": "light_purple", "hex": "#A03BF7" },
+        { "name": "pink_purple", "hex": "#F32FF8" },
+        { "name": "light_pink_purple", "hex": "#D4B1DD" },
+        { "name": "pink", "hex": "#F95D77" },
+        { "name": "red", "hex": "#F72221" },
+        { "name": "brown", "hex": "#7C4C00" },
+        { "name": "orange", "hex": "#F88D36" },
+        { "name": "beige", "hex": "#FCEBD7" },
+        { "name": "light_brown", "hex": "#D2C5A3" },
+        { "name": "dark_brown", "hex": "#AF7832" },
+        { "name": "dark_gray", "hex": "#898989" },
+        { "name": "light_gray", "hex": "#BCBCBC" },
+        { "name": "black", "hex": "#000000" }
+    ],
+    "rules": [
+        {
+            "printer_models": [ "Elegoo Centauri Carbon 2" ],
+            "pairs": [
+                [ "#FFF242", "#FFFFFF", 900 ],
+                [ "#000000", "#FFF242", 900 ],
+                [ "#000000", "#FFFFFF", 900 ],
+                [ "#000000", "#F32FF8", 900 ],
+                [ "#000000", "#09CC3A", 810 ]
+            ]
+        }
+    ]
+}

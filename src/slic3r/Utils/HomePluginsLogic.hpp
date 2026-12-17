@@ -44,6 +44,23 @@ struct PluginView
     bool in_process_pipeline{false};
     // Phase 8: the user chose "Run anyway" when the OS sandbox could not be applied.
     bool running_unsandboxed{false};
+    // Owner 2026-12-01: the user's local-network decision for this plugin version: "allowed",
+    // "denied", or "" (not asked yet: default deny).
+    std::string lan_access;
+    // Owner 2026-12-01 (localhost relay): the same for services on this computer.
+    std::string localhost_access;
+    // Plugin imports (tests/design_plugin_downloads.md D5): "allowed" (always allow), "denied"
+    // (revoked on the card), or "" (asked every time).
+    std::string import_access;
+    // Open shim (owner 2026-12-03): links "allowed" (always open), "denied" (turned off on the
+    // card), or "" (asked every time).
+    std::string link_access;
+    // Preset writes (owner 2026-12-03): changes to the edited presets "allowed" (always), "denied"
+    // (turned off on the card), or "" (asked).
+    std::string preset_access;
+    // PR 3 (D14): sizes measured off the UI thread; -1 while unknown.
+    long long storage_bytes{-1};
+    long long imports_bytes{-1};
     // Phase 3: Home > Plugins Run. Empty, "running", "success", or "failure".
     std::string run_state;
     std::string run_message;

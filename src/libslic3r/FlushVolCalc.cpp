@@ -3,6 +3,7 @@
 #include "slic3r/Utils/ColorSpaceConvert.hpp"
 
 #include "FlushVolCalc.hpp"
+#include "FlushVolumeOverrides.hpp"
 
 
 namespace Slic3r {
@@ -53,6 +54,14 @@ int FlushVolCalculator::calc_flush_vol(unsigned char src_a, unsigned char src_r,
     }
     if (dst_a == 0) {
         dst_r = dst_g = dst_b = 255;
+    }
+
+    // Edge: the printer maker's measured volume for this colour pair, if it has one (the whole volume: the
+    // nozzle-volume minimum is not added on top, as in the maker's own slicer).
+    if (!m_printer_model.empty()) {
+        if (std::optional<int> measured = FlushVolumeOverrides::instance().lookup(
+                m_printer_model, {src_r, src_g, src_b}, {dst_r, dst_g, dst_b}))
+            return std::min(*measured, m_max_flush_vol);
     }
 
     float src_r_f, src_g_f, src_b_f, dst_r_f, dst_g_f, dst_b_f;

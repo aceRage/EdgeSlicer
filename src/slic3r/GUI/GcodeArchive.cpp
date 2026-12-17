@@ -1,4 +1,5 @@
 #include "GcodeArchive.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
@@ -75,6 +76,12 @@ int max_records()
         } catch (...) { n = 100; }
     }
     return std::max(1, std::min(10000, n));
+}
+
+std::string mode_on_preprint_close(bool send_page, bool finished, bool archived_this_send)
+{
+    if (!finished || archived_this_send) return "";
+    return send_page ? "upload" : "print";
 }
 
 // ----------------------------------------------------------------- helpers ----
@@ -595,7 +602,7 @@ bool remove(const std::string& id)
 
 static std::string lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -656,7 +663,7 @@ bool name_is_address(const std::string& name)
 {
     std::string word;
     for (size_t i = 0; i <= name.size(); ++i) {
-        if (i == name.size() || std::isspace((unsigned char) name[i])) {
+        if (i == name.size() || Slic3r::is_ascii_space((unsigned char) name[i])) {
             if (word_is_address(word)) return true;
             word.clear();
         } else {
@@ -722,7 +729,7 @@ std::map<std::string, std::string> load_model_names(const std::string& printers_
         { "BL-P001", "Bambu Lab X1 Carbon" }, { "BL-P002", "Bambu Lab X1" }, { "C11", "Bambu Lab P1P" },
         { "C12", "Bambu Lab P1S" },           { "C13", "Bambu Lab X1E" },    { "N1", "Bambu Lab A1 mini" },
         { "N2S", "Bambu Lab A1" },            { "N6", "Bambu Lab X2D" },     { "N7", "Bambu Lab P2S" },
-        { "N9", "Bambu Lab A2L" },            { "N10", "Bambu Lab H3C" },    { "O1C2", "Bambu Lab H2C" },   { "O1D", "Bambu Lab H2D" },
+        { "N9", "Bambu Lab A2L" },            { "N10", "Bambu Lab H3C" },    { "N11", "Bambu Lab P3C" },    { "O1C2", "Bambu Lab H2C" },   { "O1D", "Bambu Lab H2D" },
         { "O1E", "Bambu Lab H2D Pro" },       { "O1S", "Bambu Lab H2S" },
     };
     boost::system::error_code ec;
@@ -771,7 +778,7 @@ std::string model_key(const std::string& canonical)
 {
     std::string key;
     for (char c : lower_ascii(trimmed(canonical))) {
-        if (std::isspace((unsigned char) c)) {
+        if (Slic3r::is_ascii_space((unsigned char) c)) {
             if (!key.empty() && key.back() != ' ') key += ' ';
         } else {
             key += c;

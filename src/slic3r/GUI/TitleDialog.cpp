@@ -1,4 +1,5 @@
 #include "TitleDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include <wx/event.h>
 #include <wx/stattext.h>
 #include <wx/graphics.h>
@@ -295,7 +296,7 @@ void WebDialog::OnNewWindow(wxWebViewEvent& evt)
         return;
     }
     if (evt.GetURL().Contains("auth.flashforge.com") || evt.GetURL().Contains("desktop.voxelshare.com")) {
-        wxLaunchDefaultBrowser(evt.GetURL(), wxBROWSER_NEW_WINDOW);
+        Slic3r::GUI::launch_default_browser(evt.GetURL(), wxBROWSER_NEW_WINDOW);
     } else {
         m_browser->LoadURL(evt.GetURL());
     }

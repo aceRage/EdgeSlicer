@@ -40,6 +40,7 @@
 #include "ConfigManipulation.hpp"
 #include "OptionsGroup.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetGcodeSync.hpp"
 //BBS: GUI refactor
 #include "Notebook.hpp"
 #include "ParamsPanel.hpp"
@@ -171,6 +172,7 @@ protected:
 	ScalableButton*		m_btn_delete_preset;
 	// Filament and Process tabs only: stars the selected preset (favourite filaments / process presets), next to the preset combo.
 	ScalableButton*		m_btn_favorite {nullptr};
+	bool				m_searching {false};
 	int					m_favorite_subscription {0};
 	void				update_favorite_button();
 	//ScalableButton*		m_btn_edit_ph_printer {nullptr};
@@ -392,6 +394,8 @@ public:
 	wxString	title()	 const { return m_title; }
 	// Ultra: the phone API mirrors this tab's pages / option groups / lines.
 	const std::vector<PageShp>& get_pages() const { return m_pages; }
+	// Edge MCP (settings_list_pages / settings_page_select): the strip of page tabs (Quality, Strength, ...).
+	TabCtrl*	page_strip() const { return m_tabctrl; }
 	std::string	name()	 const { return m_presets->name(); }
     Preset::Type type()  const { return m_type; }
     // The tab is already constructed.
@@ -459,6 +463,11 @@ public:
 	void			update_tab_ui(bool update_plater_presets = false);
 	void			load_config(const DynamicPrintConfig& config);
 	virtual void	reload_config();
+#ifdef EDGE_PYTHON_PLUGINS
+    // Preset writes from plugins (plugin/PluginPresetWriteApi.hpp) go through load_config(); they are
+    // refused while the filament tab shows one nozzle size's values instead of the preset's own.
+    virtual bool    shows_nozzle_size_view() const { return false; }
+#endif
     void            update_mode();
     void            update_visibility();
     // The settings view this tab shows (level + optional Bambu filter, SettingsView.hpp). The one place the
@@ -511,6 +520,23 @@ public:
     virtual void				set_custom_gcode(const t_config_option_key& opt_key, const std::string& value);
 
 protected:
+    // Under each G-code field of a copied printer (Machine G-code) or filament (PR 3, Advanced): how it compares with
+    // the system preset's G-code (tests/design_printer_gcode_sync.md), "Compare with system" and "Review update".
+    struct GcodeSyncLine
+    {
+        wxStaticText *status  = nullptr;
+        wxWindow     *compare = nullptr;
+        wxWindow     *review  = nullptr;
+    };
+    std::map<std::string, GcodeSyncLine> m_gcode_sync_lines; // G-code key -> its line
+    // G-code key -> (signature of the compared texts, the result), so a value change elsewhere does not re-run the diff.
+    std::map<std::string, std::pair<std::string, GcodeSync::FieldStatus>> m_gcode_sync_cache;
+    // Appends the status line under the G-code field `key` of the group.
+    void                add_gcode_sync_line(ConfigOptionsGroupShp group, const std::string& key);
+    wxSizer*            gcode_sync_create_widget(wxWindow* parent, const std::string& key);
+    void                update_gcode_sync_widgets();
+    const GcodeSync::FieldStatus* gcode_sync_status(const std::string& key);
+
     void register_flow_variant_view(ConfigFlowDomain domain,
                                     const std::vector<PageShp>& pages,
                                     std::function<const std::vector<std::string>&()> options,
@@ -748,6 +774,8 @@ protected:
 	virtual void    on_value_change(const std::string& opt_key, const boost::any& value) override;
 
 	virtual void    notify_changed(ObjectBase * object) = 0;
+	// The object config behind an entry's own config (a part's object), or nullptr.
+	virtual const DynamicPrintConfig* parent_object_config(ObjectBase* /*entry*/) const { return nullptr; }
 
 	virtual void	reload_config();
 
@@ -799,6 +827,7 @@ public:
 	~TabPrintPart() {}
 protected:
 	virtual void    notify_changed(ObjectBase * object) override;
+	const DynamicPrintConfig* parent_object_config(ObjectBase* entry) const override;
 };
 
 class TabPrintLayer : public TabPrintModel
@@ -817,6 +846,9 @@ class TabFilament : public Tab
 private:
 	ogStaticText*	m_volumetric_speed_description_line {nullptr};
 	ogStaticText*	m_cooling_description_line {nullptr};
+    // Bambu Studio 02.09.01.70: the Cooling page's group of the standard and of the optional (H3C left) auxiliary fan.
+    ConfigOptionsGroupShp m_aux_fan_standard_optgroup;
+    ConfigOptionsGroupShp m_aux_fan_optional_optgroup;
 
     // Per-nozzle process P5: the Nozzle size switch. While a size is selected the Filament pages' fields read and
     // write m_size_view, a copy of the edited preset with that size's values applied; an edit is stored as the
@@ -826,6 +858,9 @@ private:
     std::vector<double> nozzle_size_choices() const override;
     void                after_flow_variant_view_refresh() override;
     bool                on_nozzle_size_value_change(const std::string& opt_key) override;
+#ifdef EDGE_PYTHON_PLUGINS
+    bool                shows_nozzle_size_view() const override;
+#endif
     void                adjust_options_list() override;
     void                rebuild_size_view();
     // The flow mode the page shows (fvtStandard / fvtHighFlow), -1 in Both.
@@ -898,6 +933,14 @@ private:
     wxSizer*            sound_create_widget(wxWindow* parent, bool end);
     void                update_sound_widgets();
     void                edit_sound(bool end);
+    // Printer G-code sync PR 3: at the top of Machine G-code, for a printer that is not linked to a system printer
+    // (detached, Create Printer): the closest system printer and "Link to system printer".
+    wxStaticText*       m_gcode_link_status             {nullptr};
+    wxWindow*           m_gcode_link_button             {nullptr};
+    std::string         m_gcode_link_signature; // of the texts the candidates were found for
+    std::vector<GcodeSync::AttachCandidate> m_gcode_link_candidates;
+    wxSizer*            gcode_link_create_widget(wxWindow* parent);
+    void                update_gcode_link_widget();
     // Per-nozzle process P5: under each extruder's Rack nozzle diameters, what is wrong with the text (or nothing).
     std::map<size_t, std::pair<wxWeakRef<wxTextCtrl>, wxWeakRef<wxStaticText>>> m_rack_controls; // extruder -> (text box, problem)
     void                update_rack_error(size_t extruder, const std::string& text);
@@ -944,6 +987,8 @@ public:
     void		update_sla();
     void        update_pages(); // update m_pages according to printer technology
 	void        on_gcode_flavor_changed();
+	// EdgeSlicer Bed leveling tool: a tool was picked; offer to update a custom start G-code that cannot read it.
+	void        on_bed_leveling_tool_changed();
 	void		extruders_count_changed(size_t extruders_count);
 	PageShp		build_kinematics_page();
 	void		build_unregular_pages(bool from_initial_build = false);

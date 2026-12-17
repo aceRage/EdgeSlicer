@@ -9,6 +9,7 @@
 // after replying.
 
 #include "ElegooCanvas.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "ElegooCc2.hpp"
 #include "ElegooSdcpMonitor.hpp"
 
@@ -44,6 +45,11 @@ public:
 
     bool open(std::string& error) override
     {
+        // Agent test mode: no printer connection.
+        if (Slic3r::AgentTestMode::refuse_host(m_host, "Elegoo CANVAS connection")) {
+            error = Slic3r::AgentTestMode::refusal("Elegoo CANVAS connection");
+            return false;
+        }
         close();
         m_ws = std::make_unique<websocket::stream<tcp::socket>>(m_ioc);
         m_ws->read_message_max(1024 * 1024);

@@ -1,4 +1,6 @@
 #include "WinFirewall.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/filesystem.hpp>
@@ -68,8 +70,8 @@ std::string profiles_text(int profiles)
 static std::string trim(const std::string& s)
 {
     size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b])) ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1])) --e;
+    while (b < e && Slic3r::is_ascii_space((unsigned char) s[b])) ++b;
+    while (e > b && Slic3r::is_ascii_space((unsigned char) s[e - 1])) --e;
     return s.substr(b, e - b);
 }
 
@@ -834,6 +836,10 @@ int run_fix_cli(int argc, char** argv)
 ElevatedOutcome run_elevated_fix(void* parent_hwnd, bool allow_public)
 {
     ElevatedOutcome out;
+    if (Slic3r::AgentTestMode::refuse("an elevated Windows Firewall change")) {
+        out.error = Slic3r::AgentTestMode::refusal("an elevated Windows Firewall change");
+        return out;
+    }
 #ifndef _WIN32
     (void) parent_hwnd; (void) allow_public;
     out.error = "Windows Firewall exists only on Windows";

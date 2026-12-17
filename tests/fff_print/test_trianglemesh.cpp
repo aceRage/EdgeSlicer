@@ -54,12 +54,6 @@ SCENARIO( "TriangleMesh: Basic mesh statistics") {
             REQUIRE(cube.facets_count() == facets.size());
         }
 
-#if 0
-        THEN( "Number of normals is equal to the number of facets.") {
-            REQUIRE(cube.normals().size() == facets.size());
-        }
-#endif
-
         THEN( "center() returns the center of the object.") {
             REQUIRE(cube.center() == Vec3d(10.0,10.0,10.0));
         }

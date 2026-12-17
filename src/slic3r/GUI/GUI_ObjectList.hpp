@@ -292,8 +292,9 @@ public:
     // ! ysFIXME - delete commented code after testing and rename "load_modifier" to something common
     //void                load_part(ModelObject& model_object, std::vector<ModelVolume*>& added_volumes, ModelVolumeType type, bool from_galery = false);
     void                load_modifier(const wxArrayString& input_files, ModelObject& model_object, std::vector<ModelVolume*>& added_volumes, ModelVolumeType type, bool from_galery = false);
-    void                load_generic_subobject(const std::string& type_name, const ModelVolumeType type);
-    void                load_shape_object(const std::string &type_name);
+    // interactive uses the size the user enters or saved as default; otherwise the shape gets its built-in default size.
+    void                load_generic_subobject(const std::string& type_name, const ModelVolumeType type, bool interactive = true);
+    void                load_shape_object(const std::string &type_name, bool interactive);
     void                load_mesh_object(const TriangleMesh &mesh, const wxString &name, bool center = true);
     // BBS
     void                switch_to_object_process();
@@ -375,6 +376,8 @@ public:
     // Add object's volumes to the list
     // Return selected items, if add_to_selection is defined
     wxDataViewItemArray add_volumes_to_object_in_list(size_t obj_idx, std::function<bool(const ModelVolume *)> add_to_selection = nullptr);
+    // Close an open cell editor; call it before deleting the rows it may refer to.
+    void cancel_item_editing();
     // Delete object from the list
     void delete_object_from_list();
     void delete_object_from_list(const size_t obj_idx);
@@ -494,6 +497,11 @@ public:
     // tests/research_stabilizer_bake.md
     void bake_stabilizers();
     static bool can_bake_stabilizers();
+    // Support fins baked into real geometry (a part of the object or a separate object), so they print
+    // in other slicers too. Enabled when the object is sliced and its support fins are not Off.
+    // tests/design_support_fins.md (PR 2)
+    void bake_fins();
+    static bool can_bake_fins();
     // Re-reads an object's own settings into its list row and the settings panel, after code (not
     // the user) changed ModelObject::config.
     void refresh_object_settings(int obj_idx);

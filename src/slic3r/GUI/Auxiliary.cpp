@@ -22,6 +22,9 @@
 #include <wx/tglbtn.h>
 
 #include <boost/log/trivial.hpp>
+#include <boost/algorithm/string/case_conv.hpp>
+
+#include <algorithm>
 
 #include "wxExtensions.hpp"
 #include "GUI_App.hpp"
@@ -39,16 +42,30 @@ wxDEFINE_EVENT(EVT_AUXILIARY_UPDATE_RENAME, wxCommandEvent);
 wxDEFINE_EVENT(EVT_AUXILIARY_DONE, wxCommandEvent);
 
 
+// The Creative Commons codes MakerWorld files carry (and the project page badges), then the
+// software licences the editor offered before. A stored value not in this list is shown as it is
+// and kept (DesignerPanel::init_license_list).
 const std::vector<std::string> license_list = {
     "",
-    "CC0",
     "BY",
     "BY-SA",
-    "BY-ND",
     "BY-NC",
     "BY-NC-SA",
+    "BY-ND",
     "BY-NC-ND",
+    "CC0",
+    "GPL License",
+    "MIT License",
+    "BSD License",
+    "Apache License",
 };
+
+static void mark_project_info_dirty()
+{
+    // Like adding a file: the backup takes it, and closing the project asks to save.
+    Slic3r::put_other_changes();
+    wxGetApp().plater()->set_plater_dirty(true);
+}
 
 static std::shared_ptr<ModelInfo> ensure_model_info()
 {
@@ -103,7 +120,22 @@ AuFile::AuFile(wxWindow *parent, fs::path file_path, wxString file_name, Auxilia
             if (m_file_path.extension() == ".pdf") { m_file_bitmap = m_bitmap_pdf; }
             
         }
-        if (m_type == ASSEMBLY_GUIDE) {m_file_bitmap = m_bitmap_pdf;}
+        if (m_type == ASSEMBLY_GUIDE) {
+            m_file_bitmap = m_bitmap_pdf;
+            // An assembly guide may also be a picture (jpg / png, as MakerWorld allows): show it.
+            std::string ext = m_file_path.extension().string();
+            boost::algorithm::to_lower(ext);
+            if (ext == ".jpg" || ext == ".jpeg" || ext == ".png") {
+                wxImage image(encode_path(m_file_path.string().c_str()));
+                if (image.IsOk() && image.GetWidth() > 0 && image.GetHeight() > 0) {
+                    const float proportion = float(image.GetWidth()) / float(image.GetHeight());
+                    wxSize      fit        = proportion >= 1 ? wxSize(AUFILE_SIZE.x, std::max(1, int(AUFILE_SIZE.x / proportion))) :
+                                                               wxSize(std::max(1, int(AUFILE_SIZE.y * proportion)), AUFILE_SIZE.y);
+                    image.Rescale(fit.x, fit.y);
+                    m_file_bitmap.bmp() = wxBitmap(image);
+                }
+            }
+        }
     }
     
     m_add_file = _L("Add File");
@@ -930,7 +962,7 @@ void AuxiliaryPanel::on_import_file(wxCommandEvent &event)
 
     if (file_model == s_default_folders[OTHERS]) {  wildcard = wxT("TXT files (*.txt)|*.txt"); }
     if (file_model == s_default_folders[BILL_OF_MATERIALS]){ wildcard = wxT("EXCEL files (*.xls)|*.xls|EXCEL files (*.xlsx)|*.xlsx|PDF files (*.pdf)|*.pdf"); }
-    if (file_model == s_default_folders[ASSEMBLY_GUIDE]) { wildcard = wxT("PDF files (*.pdf)|*.pdf"); }
+    if (file_model == s_default_folders[ASSEMBLY_GUIDE]) { wildcard = wxT("Assembly guide (*.pdf;*.jpg;*.jpeg;*.png)|*.pdf;*.jpg;*.jpeg;*.png|PDF files (*.pdf)|*.pdf|Pictures (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png"); }
 
     wxFileDialog dialog(this, _L("Choose files"), wxEmptyString, wxEmptyString, wildcard, wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
     if (dialog.ShowModal() == wxID_OK) {
@@ -1132,20 +1164,29 @@ void AuxiliaryPanel::update_all_cover()
  {
  }
 
- void DesignerPanel::init_license_list()
+ void DesignerPanel::init_license_list(const std::string &stored)
  {
      wxArrayString text_licese;
      for (int i = 0; i < license_list.size(); i++) {
-         text_licese.Add(license_list[i]);
+         text_licese.Add(wxString::FromUTF8(license_list[i]));
      }
+     // A licence the list does not know (e.g. "Standard Digital File License" from MakerWorld, or
+     // an older "CC License") is offered as it is, so showing the editor never changes it.
+     if (!stored.empty() && std::find(license_list.begin(), license_list.end(), stored) == license_list.end())
+         text_licese.Add(wxString::FromUTF8(stored));
      m_combo_license->Set(text_licese);
  }
 
  void DesignerPanel::on_select_license(wxCommandEvent&evt)
  {
      int selected = evt.GetInt();
-     if (selected >= 0 && selected < license_list.size()) {
-         ensure_model_info()->license = license_list[selected];
+     if (selected >= 0 && selected < int(m_combo_license->GetCount())) {
+         const std::string value = m_combo_license->GetString(selected).ToUTF8().data();
+         auto              info  = ensure_model_info();
+         if (info->license != value) {
+             info->license = value;
+             mark_project_info_dirty();
+         }
      }
  }
 
@@ -1155,42 +1196,60 @@ bool DesignerPanel::Show(bool show)
      return wxPanel::Show(show);
  }
 
+// The boxes are filled with ChangeValue (update_info), so these run only for the user's own
+// edits; each marks the project dirty so closing asks to save.
 void DesignerPanel::on_input_enter_designer(wxCommandEvent &evt) 
 { 
-    auto text  = evt.GetString();
-    wxGetApp().plater()->model().SetDesigner(std::string(text.ToUTF8().data()), "");
+    const std::string text = evt.GetString().ToUTF8().data();
+    auto &model = wxGetApp().plater()->model();
+    if (model.design_info != nullptr && model.design_info->Designer == text)
+        return;
+    // A different designer drops the MakerWorld designer id (Bambu Studio rule).
+    model.SetDesigner(text, "");
+    mark_project_info_dirty();
 }
 
 void DesignerPanel::on_input_enter_model(wxCommandEvent &evt) 
 {
-    auto text   = evt.GetString();
-    ensure_model_info()->model_name = std::string(text.ToUTF8().data());
+    const std::string text = evt.GetString().ToUTF8().data();
+    auto info = ensure_model_info();
+    if (info->model_name == text)
+        return;
+    info->model_name = text;
+    mark_project_info_dirty();
 }
 
 void DesignerPanel::on_input_enter_description(wxCommandEvent &evt) 
 {
-    auto text   = evt.GetString();
-    ensure_model_info()->description = std::string(text.ToUTF8().data());
+    const std::string text = evt.GetString().ToUTF8().data();
+    auto info = ensure_model_info();
+    if (info->description == text)
+        return;
+    info->description = text;
+    mark_project_info_dirty();
 }
 
 void DesignerPanel::update_info() 
 {
     if (wxGetApp().plater()->model().design_info != nullptr) {
         wxString text = wxString::FromUTF8(wxGetApp().plater()->model().design_info->Designer);
-        m_input_designer->GetTextCtrl()->SetValue(text);
+        m_input_designer->GetTextCtrl()->ChangeValue(text);
     } else {
-        m_input_designer->GetTextCtrl()->SetValue(wxEmptyString);
+        m_input_designer->GetTextCtrl()->ChangeValue(wxEmptyString);
     }
 
     if (wxGetApp().plater()->model().model_info != nullptr) {
-        m_input_model_name->GetTextCtrl()->SetValue(wxString::FromUTF8(wxGetApp().plater()->model().model_info->model_name));
+        m_input_model_name->GetTextCtrl()->ChangeValue(wxString::FromUTF8(wxGetApp().plater()->model().model_info->model_name));
         m_input_description->ChangeValue(wxString::FromUTF8(wxGetApp().plater()->model().model_info->description));
-        if (!m_combo_license->SetStringSelection(wxString::FromUTF8(wxGetApp().plater()->model().model_info->license))) {
+        const std::string &license = wxGetApp().plater()->model().model_info->license;
+        init_license_list(license);
+        if (!m_combo_license->SetStringSelection(wxString::FromUTF8(license))) {
             m_combo_license->SetSelection(0);
         }
     } else {
-        m_input_model_name->GetTextCtrl()->SetValue(wxEmptyString);
+        m_input_model_name->GetTextCtrl()->ChangeValue(wxEmptyString);
         m_input_description->ChangeValue(wxEmptyString);
+        init_license_list();
         m_combo_license->SetSelection(0);
     }
 }

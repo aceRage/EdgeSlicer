@@ -1,4 +1,5 @@
 #include "PrintHost.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include <atomic>
 #include <climits>
@@ -17,6 +18,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Channel.hpp"
+#include "libslic3r/LifecycleFire.hpp"
 #include "MoonRaker.hpp"
 #include "OctoPrint.hpp"
 #include "Duet.hpp"
@@ -502,6 +504,10 @@ void PrintHostJobQueue::priv::remove_source()
 
 void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
 {
+    // Agent test mode: nothing goes to a print host, the scripts that run before the upload included. The queue
+    // reports what a job throws as its error.
+    if (Slic3r::AgentTestMode::refuse("upload to a print host"))
+        throw std::runtime_error(Slic3r::AgentTestMode::refusal("upload to a print host"));
     emit_progress(0);   // Indicate the upload is starting
 
     // Ultra: what went where, read before upload() takes the data - the queue deletes the temporary
@@ -674,6 +680,20 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
             BOOST_LOG_TRIVIAL(info) << "PrintHostJobQueue: sent " << script;
     }
 
+    // Captured before upload() takes upload_data.
+    // device_id: the printer the person picked ("ph:<id>" of this model's devices, "host" for the
+    // preset's own address); source: which print host type took the file (Moonraker, ElegooLink,
+    // Flashforge, OctoPrint, ...), the same names the phone-hub send uses.
+    EDGE_LIFECYCLE_ONLY(const std::string upload_filename = the_job.upload_data.source_path.filename().string();
+                        const std::string upload_device   = archive_device.empty() ? std::string("host") : ("ph:" + archive_device);
+                        const std::string upload_source   = std::string("print_host:") + (the_job.printhost ? the_job.printhost->get_name() : "");
+                        std::string       upload_error;)
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::UploadStarted,
+        ctx.name      = upload_filename;
+        ctx.device_id = upload_device;
+        ctx.source    = upload_source;
+        ctx.code      = LifecycleEvtCode::Ok;);
+
     bool success = false;
     try {
         success = the_job.printhost->upload(std::move(the_job.upload_data),
@@ -683,12 +703,23 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
     } catch (const std::exception &e) {
         if (!error_emitted.load())
             error_fn(wxstring_from_exception(e));
+        EDGE_LIFECYCLE_ONLY(upload_error = e.what();)
         success = false;
     } catch (...) {
         if (!error_emitted.load())
             error_fn(_L("Unknown error"));
+        EDGE_LIFECYCLE_ONLY(upload_error = "Unknown error";)
         success = false;
     }
+
+    // As in Orca, msg carries only an exception's text (an error the host reported through
+    // error_fn is not repeated); unlike Orca, URL credentials and query strings are masked.
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::UploadFinished,
+        ctx.name      = upload_filename;
+        ctx.device_id = upload_device;
+        ctx.source    = upload_source;
+        ctx.code      = success ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error;
+        ctx.msg       = ::Slic3r::detail::lifecycle_mask_url_secrets(upload_error););
 
     if (success) {
         emit_progress(100);

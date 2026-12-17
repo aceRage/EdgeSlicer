@@ -965,6 +965,12 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
     ImGui::SameLine(caption_max + (++index_unit) * unit_size + (++index) * space_size);
     ImGui::PushItemWidth(unit_size);
     ImGui::BBLInputDouble(label_values[0][2], &display_position[2], 0.0f, 0.0f, "%.2f");
+    // Auto-Drop (design 2.6): a Z typed for an object with Auto-Drop on goes back to the bed; say why.
+    if (ImGui::IsItemHovered() && m_glcanvas.get_canvas_type() == GLCanvas3D::ECanvasType::CanvasView3D &&
+        !selection.is_single_volume_or_modifier() && !selection.is_wipe_tower() && selection.get_auto_drop())
+        imgui_wrapper->tooltip(_L("Auto-Drop is on, so the object rests on the bed and a typed Z is not kept. "
+                                  "Turn Auto-Drop off (Move tool, or the right-click menu) to keep a height."),
+                               ImGui::GetFontSize() * 20.0f);
     ImGui::SameLine(caption_max + (++index_unit) * unit_size + (++index) * space_size);
     imgui_wrapper->text(this->m_new_unit_string);
     // Ultra: convert the bottom-referenced display back to internal center space.
@@ -1051,9 +1057,9 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
                 auto *plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
                 parent_box  = plate->get_plate_box();
                 // Z: floor = the bed itself, ceiling = the build height, so Z works like X/Y: Bottom
-                // sits on the bed, Top touches the ceiling, Center is mid-height. No 0.1 mm shrink in Z,
-                // and the alignment commit does not drop floating instances back onto the bed, so a
-                // result above or below the bed stays where the user put it.
+                // sits on the bed, Top touches the ceiling, Center is mid-height. No 0.1 mm shrink in Z.
+                // An object the alignment leaves above the bed gets Auto-Drop turned off (D14), so it
+                // stays where the user put it; one below the bed stays sinking.
                 parent_box.min[2] = plate->get_origin().z();
                 // X/Y: keep the objects 0.1 mm inside the plate when an edge goes to the same-side
                 // plate edge (AlignMath applies it only there; centre targets stay exact).
@@ -1226,6 +1232,22 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
         imgui_wrapper->disabled_end();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             imgui_wrapper->tooltip(_L("Move the selection along Z so that its lowest point touches the bed."), ImGui::GetFontSize() * 20.0f);
+        // Auto-Drop (design 2.6): the same toggle as the right-click menu, beside Drop, for whole objects in the Prepare view.
+        if (m_glcanvas.get_canvas_type() == GLCanvas3D::ECanvasType::CanvasView3D && !selection.is_empty() &&
+            !selection.is_wipe_tower() && !selection.is_single_volume_or_modifier() &&
+            (selection.is_single_full_instance() || selection.is_single_full_object() || selection.is_multiple_full_object() ||
+             selection.is_multiple_full_instance())) {
+            ImGui::SameLine();
+            bool auto_drop = selection.get_auto_drop();
+            if (imgui_wrapper->checkbox(_L("Auto-Drop"), auto_drop)) {
+                selection.set_auto_drop(auto_drop);
+                UpdateAndShow(true);
+            }
+            if (ImGui::IsItemHovered())
+                imgui_wrapper->tooltip(_L("On: the object always rests on the bed. Off: it keeps the height you give it, for example "
+                                          "to sit on top of another object."),
+                                       ImGui::GetFontSize() * 20.0f);
+        }
         bool hide_other_plates = wxGetApp().app_config->get_bool("hide_other_plates_on_move");
         if (imgui_wrapper->checkbox(_L("Hide other plates while moving"), hide_other_plates))
             wxGetApp().app_config->set_bool("hide_other_plates_on_move", hide_other_plates);

@@ -79,8 +79,10 @@ struct Settings
     bool cooldown_during_tower = false;
 
     bool any() const { return temp || run_in || extra_prime; }
-    // Reads the process options; a key the config lacks takes its declared default.
-    static Settings from_config(const ConfigBase &config);
+    // Reads the process options; a key the config lacks takes its declared default. The Bambu Lab tower (and its
+    // footprint estimate) leaves the run-in out when wipe_tower_run_in_trigger is nozzle_change; WipeTower2 has no such
+    // trigger and reads the run-in as an interface option.
+    static Settings from_config(const ConfigBase &config, bool for_wipe_tower_2 = false);
 };
 
 FilamentKind filament_kind(const ConfigBase &config, unsigned int filament);
@@ -94,7 +96,11 @@ float        run_in_distance(const ConfigBase &config, unsigned int filament);
 // filament that can be switched to at an interface between two of `filaments`, plus half of
 // `line_width`; 0 when no run-in can happen. The generators and the estimate all use this, so the
 // area reserved before slicing covers every run-in the generator can print.
-double run_in_reserve(const ConfigBase &config, const std::vector<unsigned int> &filaments, double line_width);
+double run_in_reserve(const ConfigBase &config, const std::vector<unsigned int> &filaments, double line_width, bool for_wipe_tower_2 = false);
+// Edge: the same for the Bambu Lab tower's nozzle-change run-in ("Run in from outside the tower" with "Run in type" =
+// Nozzle changes and wall gaps on, on a printer with more than one nozzle): the longest run-in distance of `filaments`
+// plus half of `line_width`, so the estimate covers whatever WipeTower::reserve_entry_run_in() reserves; 0 otherwise.
+double entry_run_in_reserve(const ConfigBase &config, const std::vector<unsigned int> &filaments, double line_width);
 // The same from values the generators already hold, indexed by filament.
 double run_in_reserve(const Settings &settings, const std::vector<FilamentKind> &kinds, const std::vector<float> &distances,
                       const std::vector<unsigned int> &filaments, double line_width);

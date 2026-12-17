@@ -22,6 +22,7 @@
 #endif /* WIN32 */
 
 #include <cstdio>
+#include "libslic3r/AsciiCtype.hpp"
 #include <string>
 #include <cstring>
 #include <iostream>
@@ -66,6 +67,7 @@ using namespace nlohmann;
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Platform.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Support/FinBake.hpp"
 #include "libslic3r/CurvedTops.hpp"
 #include "libslic3r/SlicingStatusCollector.hpp"
 #include "libslic3r/SLAPrint.hpp"
@@ -114,6 +116,8 @@ using namespace nlohmann;
 #include "slic3r/GUI/BitmapCache.hpp"
 #include "slic3r/GUI/OpenGLManager.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PlateBedTypes.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
@@ -1677,7 +1681,7 @@ int CLI::run(int argc, char **argv)
         }
         const std::string dev_id = parts.size() > 0 ? parts[0] : std::string();
         std::string       code   = parts.size() > 1 ? parts[1] : std::string();
-        for (char& c : code) c = (char) ::toupper((unsigned char) c);
+        for (char& c : code) c = (char) Slic3r::ascii_toupper((unsigned char) c);
         const std::string lang = parts.size() > 2 && !parts[2].empty() ? parts[2] : std::string("en");
         Slic3r::GUI::HMSQuery q;
         wxString text;
@@ -1802,6 +1806,15 @@ int CLI::run(int argc, char **argv)
     bool gcode_filament_prices = true;
     if (auto* opt = m_config.option<ConfigOptionBool>("no_filament_prices"))
         gcode_filament_prices = !opt->value;
+    // Post-processing: the CLI never ran it. --post-process-after-slicing / --post-process-at-export run only the
+    // scripts given on this command line (--post-process), so a project, preset or settings file never starts one.
+    const auto *cli_pp_after_opt  = m_config.option<ConfigOptionBool>("post_process_after_slicing");
+    const auto *cli_pp_export_opt = m_config.option<ConfigOptionBool>("post_process_at_export");
+    const bool  cli_pp_after_slicing = cli_pp_after_opt != nullptr && cli_pp_after_opt->value;
+    const bool  cli_pp_at_export     = !cli_pp_after_slicing && cli_pp_export_opt != nullptr && cli_pp_export_opt->value;
+    std::vector<std::string> cli_pp_scripts;
+    if (const auto *opt = m_config.option<ConfigOptionStrings>("post_process"))
+        cli_pp_scripts = opt->values;
     // Presets by name are turned into flat JSON files that join the --load-settings /
     // --load-filaments lists, so everything downstream stays as it was.
     std::vector<std::string> load_configs_all(load_configs.begin(), load_configs.end());
@@ -2068,6 +2081,9 @@ int CLI::run(int argc, char **argv)
         params.start_hidden = m_config.opt_bool("hidden");
         params.no_hub_flag   = m_config.opt_bool("no_hub");
         params.take_hub_flag = m_config.opt_bool("take_hub");
+        // MCP port: main() already refused a start that may not serve (common::mcp_launch_refusal()).
+        params.mcp      = common::mcp_requested();
+        params.mcp_port = common::mcp_port();
 
         std::vector<std::string>    gcode_files;
         std::vector<std::string>    non_gcode_files;
@@ -2156,6 +2172,8 @@ int CLI::run(int argc, char **argv)
     std::vector<Preset*> project_presets;
     std::string new_printer_name, current_printer_name, new_process_name, current_process_name, current_printer_system_name, current_process_system_name, new_process_system_name, new_printer_system_name, printer_model_id, current_printer_model, printer_model;//, printer_inherits, print_inherits;
     std::vector<std::string> upward_compatible_printers, new_print_compatible_printers, current_print_compatible_printers, current_different_settings;
+    // Owner report 2026-12-01: the 3MF's nozzle sizes (preset with nozzle_diameter_override), for a Plate process cut for the finest one.
+    std::vector<double> current_project_nozzle_sizes;
     std::vector<std::string> current_filaments_name, current_filaments_system_name, current_inherits_group;
     // Keys present in the 3MF right after read_from_file, before create=true inserts defaults (S2).
     std::set<std::string> project_file_keys;
@@ -2180,6 +2198,10 @@ int CLI::run(int argc, char **argv)
             flush_and_exit(CLI_INVALID_PARAMS);
         }
     }
+
+    // Low RAM mode / --max-slicing-threads: the thread cap holds for the whole command line run (load and slice).
+    SlicingThreadCap slicing_thread_cap;
+    log_memory_step("cli: setup done");
 
     // Read input file(s) if any.
     BOOST_LOG_TRIVIAL(info) << "Will start to read model file now, file count :" << m_input_files.size() << "\n";
@@ -2391,6 +2413,7 @@ int CLI::run(int argc, char **argv)
                     // Convert the units and clear it, otherwise the project settings that an
                     // AMF does not have would be read (OrcaSlicer #17311).
                     cli_apply_amf_inch_flag(file, model, is_bbl_3mf);
+                    log_memory_step("cli: model file read");
                     // Snapshot keys the file actually carried before create=true reads insert defaults
                     // (printer_model, printable_area, bed_exclude_area, upward_compatible_machine, …).
                     if (project_file_keys.empty() && !config.empty())
@@ -2515,6 +2538,7 @@ int CLI::run(int argc, char **argv)
                     filament_count = current_filaments_name.size();
                     upward_compatible_printers = config.option<ConfigOptionStrings>("upward_compatible_machine", true)->values;
                     current_print_compatible_printers  = config.option<ConfigOptionStrings>("print_compatible_printers", true)->values;
+                    current_project_nozzle_sizes       = effective_nozzle_diameters(config);
                     current_different_settings = config.option<ConfigOptionStrings>("different_settings_to_system", true)->values;
 
                     //use Pointfs insteadof Points
@@ -3333,6 +3357,14 @@ int CLI::run(int argc, char **argv)
         }*/
     }
 
+    // Owner report 2026-12-01: a project whose nozzle sizes mix on a one-size printer preset (H2D 0.4 preset carrying a 0.8 and a
+    // 0.2) keeps the finest nozzle's process on Plate ("0.10mm Standard @BBL H2D 0.2 nozzle"), as the app lists it.
+    if (!process_compatible && new_printer_name.empty() && new_process_name.empty() &&
+        process_fits_finest_project_nozzle(current_print_compatible_printers, current_printer_system_name, current_project_nozzle_sizes)) {
+        BOOST_LOG_TRIVIAL(info) << boost::format("process %1% is for the finest nozzle of this mixed-size project, set to compatible") % current_process_name;
+        process_compatible = true;
+    }
+
     if (!process_compatible) {
         BOOST_LOG_TRIVIAL(error) <<__FUNCTION__ << boost::format(" %1%: process not compatible with printer.")%__LINE__;
         record_exit_reson(outfile_dir, CLI_PROCESS_NOT_COMPATIBLE, 0, cli_errors[CLI_PROCESS_NOT_COMPATIBLE], sliced_info);
@@ -3899,8 +3931,12 @@ int CLI::run(int argc, char **argv)
             //std::vector<float>& flush_vol_vector = m_print_config.option<ConfigOptionFloats>("flush_volumes_vector", true)->values;
             flush_vol_matrix.resize(project_filament_count*project_filament_count, 0.f);
             //flush_vol_vector.resize(project_filament_count);
-            //set multiplier to 1?
-            m_print_config.option<ConfigOptionFloat>("flush_multiplier", true)->set(new ConfigOptionFloat(1.f));
+            // Edge: the multiplier is the printer's (printer_flush_multiplier, 1.0 unless the vendor profile says
+            // otherwise), as the GUI starts a project with; it used to be forced to 1.
+            m_print_config.option<ConfigOptionFloat>("flush_multiplier", true)->value =
+                PresetBundle::resolve_flush_multiplier(std::string(), m_print_config.option("printer_flush_multiplier"));
+            // Edge: measured volumes for this printer model (FlushVolumeOverrides) replace computed ones.
+            const std::string flush_printer_model = m_print_config.has("printer_model") ? m_print_config.opt_string("printer_model") : std::string();
 
             const std::vector<int>& min_flush_volumes = Slic3r::GUI::get_min_flush_volumes(m_print_config);
 
@@ -3951,7 +3987,7 @@ int CLI::run(int argc, char **argv)
                             //BOOST_LOG_TRIVIAL(info) << boost::format("src_rgba {%1%,%2%,%3%,%4%} dst_rgba {%5%,%6%,%7%,%8%}")%(unsigned int)(from_rgb[0]) %(unsigned int)(from_rgb[1]) %(unsigned int)(from_rgb[2]) %(unsigned int)(from_rgb[3])
                             //       %(unsigned int)(to_rgb[0]) %(unsigned int)(to_rgb[1]) %(unsigned int)(to_rgb[2]) %(unsigned int)(to_rgb[3]);
 
-                            Slic3r::FlushVolCalculator calculator(min_flush_volumes[from_idx], Slic3r::g_max_flush_volume);
+                            Slic3r::FlushVolCalculator calculator(min_flush_volumes[from_idx], Slic3r::g_max_flush_volume, flush_printer_model);
 
                             flushing_volume = calculator.calc_flush_vol(from_rgb[3], from_rgb[0], from_rgb[1], from_rgb[2], to_rgb[3], to_rgb[0], to_rgb[1], to_rgb[2]);
                             if (is_from_support) {
@@ -4066,6 +4102,12 @@ int CLI::run(int argc, char **argv)
 
     // Apply command line options to a more specific DynamicPrintConfig which provides normalize()
     // (command line options override --load files)
+    log_memory_step("cli: presets loaded");
+    // Edge: without a project file the slice takes the printer's flush multiplier (printer_flush_multiplier), as a
+    // new GUI project does; a project keeps the multiplier it was saved with, and --flush_multiplier still wins.
+    if (!is_bbl_3mf && !m_extra_config.has("flush_multiplier"))
+        m_print_config.option<ConfigOptionFloat>("flush_multiplier", true)->value =
+            PresetBundle::resolve_flush_multiplier(std::string(), m_print_config.option("printer_flush_multiplier"));
     m_print_config.apply(m_extra_config, true);
     // A project the CLI exports must say these values differ from the presets, or the GUI puts
     // them back to the system preset's on open (record_cli_overrides_as_different).
@@ -4326,6 +4368,10 @@ int CLI::run(int argc, char **argv)
     //use Pointfs insteadof Points
     Pointfs current_printable_area = m_print_config.opt<ConfigOptionPoints>("printable_area")->values;
     Pointfs current_exclude_area = m_print_config.opt<ConfigOptionPoints>("bed_exclude_area")->values;
+    // EdgeSlicer print modes: Copy / Mirror (--print-mode) keep the copy's part of the bed free, so the plate and the
+    // arrange use that area, as the slice does (Print::apply). No-op on every other printer and mode.
+    if (const ConfigOptionPoints *mode_area = print_mode_exclude_area(resolve_print_mode(m_print_config), m_print_config))
+        current_exclude_area = mode_area->values;
     //update part plate's size
     double print_height = m_print_config.opt_float("printable_height");
     double height_to_lid = m_print_config.opt_float("extruder_clearance_height_to_lid");
@@ -5131,6 +5177,8 @@ int CLI::run(int argc, char **argv)
                     model.delete_object(size_t(0));
                 }
             }
+        } else if (opt_key == "bake_fins") {
+            // Runs after orientation, below.
         } else if (opt_key == "repair") {
             // Models are repaired by default.
             //for (auto &model : m_models)
@@ -5164,6 +5212,71 @@ int CLI::run(int argc, char **argv)
     }
     //BBS: clear the orient objects lists
     orients_requirement.clear();
+
+    // --bake-fins part: the GUI's "Bake fins..." for every object with support fins, fin walls or brim fins on, as a
+    // part of the object (wide tines, brim ears kept), so a gate or a hand-test file can slice a baked model
+    // (tests/design_brim_upgrades.md 6.2, tests/cli_testing_gaps.md). The objects are sliced once with the command's
+    // settings, baked, and the live settings switched off; the rest of the command then runs on the baked model.
+    if (std::find(m_transforms.begin(), m_transforms.end(), "bake_fins") != m_transforms.end()) {
+        const std::string bake_mode = m_config.opt_string("bake_fins");
+        if (bake_mode != "part") {
+            boost::nowide::cerr << "Invalid value for option --bake-fins: `" << bake_mode << "`. Valid value: part." << std::endl;
+            record_exit_reson(outfile_dir, CLI_INVALID_PARAMS, 0, cli_errors[CLI_INVALID_PARAMS], sliced_info);
+            flush_and_exit(CLI_INVALID_PARAMS);
+        }
+        FinBakeOptions bake_options;
+        bake_options.placement = FinBakePlacement::PartOfObject;
+        DynamicPrintConfig bake_config = m_print_config;
+        bake_config.apply(m_extra_config, true);
+        size_t baked = 0;
+        for (Model &model : m_models) {
+            if (model.objects.empty())
+                continue;
+            try {
+                Print bake_print;
+                bake_print.apply(model, bake_config);
+                bake_print.set_status_silent();
+                bake_print.process();
+                // Every print object first, then the model: apply_fin_bake changes the model the print was made from.
+                std::vector<std::pair<ObjectID, FinBakeResult>> results;
+                for (const PrintObject *po : bake_print.objects()) {
+                    const PrintObjectConfig &oc = po->config();
+                    if (! PrintObject::has_fins(oc) && ! PrintObject::has_fin_walls(oc) && ! PrintObject::has_brim_fins(oc))
+                        continue;
+                    // One part is shared by every instance: only when they all share the sliced one's rotation and scale.
+                    if (po->instances().size() != po->model_object()->instances.size()) {
+                        boost::nowide::cerr << "bake-fins: " << po->model_object()->name
+                                            << ": its copies are rotated or scaled differently, so one part cannot hold their fins; skipped." << std::endl;
+                        continue;
+                    }
+                    FinBakeResult res = bake_fins(*po, bake_options);
+                    if (! res.error.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << "bake_fins: " << po->model_object()->name << ": " << res.error;
+                        boost::nowide::cerr << "bake-fins: " << po->model_object()->name << ": " << res.error << std::endl;
+                        continue;
+                    }
+                    results.emplace_back(po->model_object()->id(), std::move(res));
+                }
+                for (auto &[id, res] : results)
+                    for (ModelObject *mo : model.objects)
+                        if (mo->id() == id) {
+                            if (apply_fin_bake(model, *mo, res, bake_options) != nullptr) {
+                                ++baked;
+                                BOOST_LOG_TRIVIAL(info) << "bake_fins: baked " << mo->name << " (" << res.brim_report.fins_standing
+                                                        << " brim fins, " << res.plan.fins.size() << " fins, " << res.walls.size() << " fin walls)";
+                            }
+                            break;
+                        }
+            } catch (const std::exception &e) {
+                boost::nowide::cerr << "bake-fins failed: " << e.what() << std::endl;
+                record_exit_reson(outfile_dir, CLI_SLICING_ERROR, 0, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                flush_and_exit(CLI_SLICING_ERROR);
+            }
+        }
+        BOOST_LOG_TRIVIAL(info) << "bake_fins: " << baked << " object(s) baked";
+        if (baked == 0)
+            boost::nowide::cerr << "bake-fins: no object was baked (none has support fins, fin walls or brim fins on that fit)." << std::endl;
+    }
 
     bool is_seq_print_for_curr_plate = false;
     if ((plate_to_slice < 0) || (plate_to_slice > partplate_list.get_plate_count()))
@@ -5224,6 +5337,7 @@ int CLI::run(int argc, char **argv)
 
     oriented_or_arranged |= need_arrange;
 
+    log_memory_step("cli: before arrange");
     BOOST_LOG_TRIVIAL(info) << boost::format("before arrange, need_arrange=%1%, duplicate_count %2%, filament_color_changed %3%")%need_arrange %duplicate_count %filament_color_changed;
     if (need_arrange || filament_color_changed)
     {
@@ -5503,6 +5617,8 @@ int CLI::run(int argc, char **argv)
                         unselected.clear();
                         unprintable.clear();
                         locked_aps.clear();
+                        // The model was copied back: its objects are new.
+                        selected_objects.clear();
                     }
                     else {
                         first_run = false;
@@ -5551,8 +5667,13 @@ int CLI::run(int argc, char **argv)
                             if (!locked)
                             {
                                 ap.itemid = selected.size();
-                                if (minst->printable)
+                                if (minst->printable) {
+                                    // Per-object prime towers: the object of each selected item, by its itemid.
+                                    if (selected_objects.size() < selected.size())
+                                        selected_objects.resize(selected.size(), nullptr);
+                                    selected_objects.push_back(mo);
                                     selected.emplace_back(ap);
+                                }
                                 else
                                     unprintable.emplace_back(ap);
                             }
@@ -5826,49 +5947,17 @@ int CLI::run(int argc, char **argv)
                 if (const auto *best_object_pos = m_print_config.option<ConfigOptionPoint>("best_object_pos"))
                     arrange_cfg.align_center = best_object_pos->value;
 
+                // Per-object prime towers (design 2.5): printing by object with prime_tower_per_object, a multi-colour
+                // copy and its tower are arranged as one unit (ModelArrange reserve_object_prime_tower, as the application
+                // arranges), so the arrange leaves room beside the copy for the tower the slicer places there.
+                if (arrange_cfg.is_seq_print && selected.size() > 1)
+                    for (ArrangePolygon &ap : selected)
+                        if (ap.itemid >= 0 && size_t(ap.itemid) < selected_objects.size() && selected_objects[size_t(ap.itemid)] != nullptr)
+                            reserve_object_prime_tower(ap, *selected_objects[size_t(ap.itemid)], m_print_config);
                 arrangement::update_arrange_params(arrange_cfg, &m_print_config, selected);
                 arrangement::update_selected_items_inflation(selected, &m_print_config, arrange_cfg);
                 arrangement::update_unselected_items_inflation(unselected, &m_print_config, arrange_cfg);
                 arrangement::update_selected_items_axis_align(selected, &m_print_config, arrange_cfg);
-                // Per-object prime towers (design 2.5): printing by object with prime_tower_per_object, a multi-colour
-                // copy needs room beside it for its own tower. Grow such an item by its estimated tower, so the arrange
-                // leaves that room (the slicer places the tower beside the copy afterwards).
-                if (arrange_cfg.is_seq_print && selected.size() > 1 && m_print_config.has("prime_tower_per_object") &&
-                    m_print_config.opt_bool("prime_tower_per_object") && m_print_config.has("enable_prime_tower") &&
-                    m_print_config.opt_bool("enable_prime_tower")) {
-                    auto filament_key = [this](const ModelObject &object, const char *key) -> int {
-                        if (const ConfigOption *opt = object.config.option(key); opt != nullptr && opt->getInt() > 0)
-                            return opt->getInt();
-                        return m_print_config.has(key) ? m_print_config.option(key)->getInt() : 0;
-                    };
-                    const double layer_height = m_print_config.has("layer_height") ? m_print_config.opt_float("layer_height") : 0.2;
-                    for (ArrangePolygon &ap : selected) {
-                        if (ap.itemid < 0 || size_t(ap.itemid) >= selected_objects.size())
-                            continue;
-                        const ModelObject &object = *selected_objects[size_t(ap.itemid)];
-                        // PR 5, D13: an object taken out of the per-object towers needs no room for one.
-                        if (const ConfigOption *own = object.config.option("object_prime_tower"); own != nullptr && !own->getBool())
-                            continue;
-                        std::vector<unsigned int> filaments;
-                        for (const ModelVolume *volume : object.volumes)
-                            if (volume->is_model_part())
-                                for (int extruder : volume->get_extruders())
-                                    if (extruder > 0)
-                                        filaments.push_back(unsigned(extruder - 1));
-                        for (const char *key : { "wall_filament", "sparse_infill_filament", "solid_infill_filament" })
-                            if (const int f = filament_key(object, key); f > 0)
-                                filaments.push_back(unsigned(f - 1));
-                        sort_remove_duplicates(filaments);
-                        if (filaments.size() < 2)
-                            continue;
-                        const WipeTowerFootprint tower = estimate_wipe_tower_footprint(m_print_config, resolve_wipe_tower_type(m_print_config), filaments, layer_height,
-                                                                                       object.instance_bounding_box(0).size().z());
-                        if (tower.depth <= EPSILON)
-                            continue;
-                        ap.inflation += scaled<coord_t>(std::max(tower.width, tower.depth) + 2. * tower.brim_width + 5.);
-                    }
-                }
-
                 beds=get_shrink_bedpts(&m_print_config, arrange_cfg);
 
                 partplate_list.preprocess_exclude_areas(arrange_cfg.excluded_regions, 1, scale_(1));
@@ -6608,7 +6697,9 @@ int CLI::run(int argc, char **argv)
                         DynamicPrintConfig new_print_config = m_print_config;
                         new_print_config.apply(*part_plate->config());
                         new_print_config.apply(m_extra_config, true);
+                        log_memory_step("cli: before Print::apply");
                         print->apply(model, new_print_config);
+                        log_memory_step("cli: after Print::apply");
                         BOOST_LOG_TRIVIAL(info) << boost::format("set no_check to %1%:")%no_check;
                         print->set_no_check_flag(no_check);//BBS
                         // CLI guard: check high/low temp filament mixing.
@@ -6832,6 +6923,7 @@ int CLI::run(int argc, char **argv)
                                     }
                                 }
                                 else {
+                                    log_memory_step("cli: before Print::process");
                                     print->process(&time_using_cache);
                                     BOOST_LOG_TRIVIAL(info) << "print::process: first time_using_cache is " << time_using_cache << " secs.";
                                 }
@@ -6912,6 +7004,35 @@ int CLI::run(int argc, char **argv)
                                     temp_time = (long long)Slic3r::Utils::get_current_time_utc();
                                     print_fff->set_gcode_filament_prices(gcode_filament_prices);
                                     outfile = print_fff->export_gcode(outfile, gcode_result, nullptr);
+                                    log_memory_step("cli: after G-code export");
+                                    // --post-process-after-slicing: the GUI's after-slicing path (in place, preview
+                                    // moves re-read, recorded on the Print). --post-process-at-export: the GUI's
+                                    // export path with the preference off (a copy that replaces the output).
+                                    if (cli_pp_after_slicing || cli_pp_at_export) {
+                                        DynamicPrintConfig pp_config = print_fff->full_print_config();
+                                        pp_config.set_key_value("post_process", new ConfigOptionStrings(cli_pp_scripts));
+                                        pp_config.set_key_value("slicing_pipeline_plugin", new ConfigOptionStrings());
+                                        try {
+                                            if (cli_pp_after_slicing) {
+                                                print_fff->post_process_gcode_after_slicing(outfile, outfile, gcode_result, &pp_config);
+                                            } else {
+                                                std::string pp_path = outfile, pp_name = outfile;
+                                                if (run_post_process_scripts(pp_path, true, "File", pp_name, pp_config)) {
+                                                    std::string copy_error;
+                                                    const CopyFileResult copied = copy_file(pp_path, outfile, copy_error, false);
+                                                    boost::system::error_code ec;
+                                                    boost::filesystem::remove(pp_path, ec);
+                                                    if (copied != SUCCESS)
+                                                        throw Slic3r::ExportError("Copying the post-processed G-code failed: " + copy_error);
+                                                }
+                                            }
+                                        } catch (const std::exception &ex) {
+                                            boost::nowide::cerr << "ERROR: plate " << (index + 1) << ": post-processing failed: " << ex.what() << std::endl;
+                                            BOOST_LOG_TRIVIAL(error) << "plate " << index + 1 << ": post-processing failed: " << ex.what();
+                                            record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                                            flush_and_exit(CLI_SLICING_ERROR);
+                                        }
+                                    }
                                     time_using_cache = time_using_cache + ((long long)Slic3r::Utils::get_current_time_utc() - temp_time);
                                     BOOST_LOG_TRIVIAL(info) << "export_gcode finished: time_using_cache update to " << time_using_cache << " secs.";
 
@@ -7048,6 +7169,10 @@ int CLI::run(int argc, char **argv)
                                         flush_and_exit(ret);
                                     }
                                 }
+                                // Low RAM mode (design_low_memory_slicing.md T1/T10): this plate is done, so it keeps only its
+                                // G-code and the first-layer data the 3MF export reads; the next plate slices without it.
+                                if (printer_technology == ptFFF && low_memory_mode() && part_plate->release_slice_data())
+                                    log_memory_step("cli: plate released");
                                 end_time = (long long)Slic3r::Utils::get_current_time_utc();
                                 sliced_plate_info.sliced_time = end_time - start_time;
                                 sliced_plate_info.sliced_time_with_cache = time_using_cache;
@@ -7753,6 +7878,9 @@ int CLI::run(int argc, char **argv)
             plate_bbox->first_extruder = print->get_tool_ordering().first_extruder();
             //bed type;
             BedType plate_bed_type = part_plate->get_bed_type();
+            // --bed-type overrides the plate's own bed type for the slice, so it is what the plate used.
+            if (m_given_option_keys.count("bed_type") > 0 || m_given_option_keys.count("curr_bed_type") > 0)
+                plate_bed_type = btDefault;
             if (plate_bed_type == btDefault) {
                 auto cur_bed_type  = m_print_config.option<ConfigOptionEnum<BedType>>("curr_bed_type");
                 if (cur_bed_type) {
@@ -8097,6 +8225,40 @@ bool CLI::setup(int argc, char **argv)
         input_file = resolve_cli_input_path(input_file);
 
     m_given_option_keys.insert(opt_order.begin(), opt_order.end());
+
+    // --bed-type <key>: the plate type for every plate that slices. It becomes curr_bed_type in the command
+    // line config, which is applied after the presets, the project and the plate's own bed type.
+    if (const ConfigOptionString *bed_type_opt = m_config.option<ConfigOptionString>("bed_type");
+        bed_type_opt != nullptr && m_given_option_keys.count("bed_type") > 0) {
+        BedType bed_type = btDefault;
+        if (!PlateBedTypes::parse_cli_bed_type(bed_type_opt->value, bed_type)) {
+            boost::nowide::cerr << "Invalid value for option --bed-type: `" << bed_type_opt->value
+                                << "`. Valid keys: " << PlateBedTypes::cli_bed_type_key_list()
+                                << " (the full names such as \"Textured PEI Plate\" work too)." << std::endl;
+            return false;
+        }
+        m_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
+    }
+
+    // --memory-mode auto|normal|low (Low RAM slicing mode; Auto = Low RAM at 8 GB of RAM or less) and
+    // --max-slicing-threads N (a thread cap whatever the mode, for G-code gates).
+    {
+        MemoryMode memory_mode = MemoryMode::Auto;
+        if (const ConfigOptionString *mode_opt = m_config.option<ConfigOptionString>("memory_mode");
+            mode_opt != nullptr && m_given_option_keys.count("memory_mode") > 0 && !parse_memory_mode(mode_opt->value, memory_mode)) {
+            boost::nowide::cerr << "Invalid value for option --memory-mode: `" << mode_opt->value << "`. Valid values: auto, normal, low." << std::endl;
+            return false;
+        }
+        set_memory_mode(memory_mode);
+        if (const ConfigOptionInt *threads_opt = m_config.option<ConfigOptionInt>("max_slicing_threads");
+            threads_opt != nullptr && m_given_option_keys.count("max_slicing_threads") > 0) {
+            if (threads_opt->value < 0) {
+                boost::nowide::cerr << "Invalid value for option --max-slicing-threads: " << threads_opt->value << " (0 = no cap)." << std::endl;
+                return false;
+            }
+            set_forced_slicing_thread_cap(unsigned(threads_opt->value));
+        }
+    }
 
     // Parse actions and transform options.
     for (auto const &opt_key : opt_order) {
@@ -8639,6 +8801,14 @@ extern "C" {
         for (size_t i = 0; i < argc; ++ i)
             argv_ptrs[i] = argv_narrow[i].data();
 
+        // MCP port: this library has its own copy of common_func, which the executable's check did not fill.
+        // Read --mcp here too and refuse again, so the library never serves on a real profile whatever loads it.
+        common::read_mcp_from_command_line(argc, argv_ptrs.data());
+        if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+            std::fprintf(stderr, "%s\n", refused.c_str());
+            return 2;
+        }
+
         // Dump before unwinding, while the stack still names what asked for the memory. Throwing
         // std::bad_alloc is standard-permitted here and is what reaches generic_exception_handle()
         // (GUI: "running out of memory" dialog), or std::terminate -> abort -> the Sentry crash handler.
@@ -8674,6 +8844,11 @@ int main(int argc, char **argv)
     // A relaunch waits for the instance it replaces first (see common_func.hpp).
     common::wait_for_relaunch_parent(argc, argv);
     common::set_datadir_from_command_line(argc, argv);
+    // MCP port: --mcp never runs on a real profile. Refused before anything reads a data folder.
+    if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+        std::fprintf(stderr, "%s\n", refused.c_str());
+        return 2;
+    }
     initSentry();
     auto soft_start_time = get_time_timestamp();    
     // Parse from copies, then blank secret option values in the originals: those sit at the

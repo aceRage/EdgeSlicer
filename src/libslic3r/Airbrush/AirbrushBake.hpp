@@ -17,10 +17,12 @@
 //     decision depends only on the field near it, the seed and the cell's position.
 //   * Tops and bottoms (|normal.z| >= flat_cos) never get mix steps: only the last layer shows,
 //     so a step there prints as whichever layer happened to be last (P0 photo 03). They get specks
-//     only, at a grain of at least min_grain_top_mm (0.8 mm, P0). A finer request there falls back
-//     to TONE - each 0.8 mm cell takes whichever of the background and the slots covers most of it -
-//     never to islands too small to print (they broke the white top skin on the P0 card).
-//   * Walls and slopes clamp the grain to min_grain_wall_mm (0.6 mm, P0).
+//     only, at the same grain as walls (owner 2026-12-13, #1445). The P0 top floor of 0.8 mm
+//     (min_grain_top_mm) is no longer applied: below it a top got 0.8 mm cells decided by majority,
+//     which turned a soft spray over a dome into square blocks. Specks finer than the P0 card's
+//     0.8 mm can pit a top skin; the owner accepted that risk.
+//   * Every face clamps the grain to min_grain_wall_mm (0.6 mm by default, the global minimum once
+//     airbrush_apply_nozzle_floors() has run).
 //
 // Merging (D16): leaves where the field decides "background" keep the paint that was there before
 // the airbrush. The field's BakeRecord remembers which triangles the airbrush wrote and what they
@@ -56,9 +58,11 @@ struct AirbrushBakeParams
 {
     float    grain_mm          = AIRBRUSH_DEFAULT_GRAIN_MM;
     float    min_grain_wall_mm = AIRBRUSH_MIN_GRAIN_WALL_MM;
+    // No longer applied by the bake (#1445: tops take the wall grain). Kept so parameter strings
+    // written before and after read and compare the same.
     float    min_grain_top_mm  = AIRBRUSH_MIN_GRAIN_TOP_MM;
     // A facet with |normal.z| >= flat_cos (30 degrees from horizontal by default) is a top or a
-    // bottom: specks only, top grain floor.
+    // bottom: specks only, no mix steps.
     float    flat_cos          = 0.866f;
     // Mix ladder steps between the part's filament and a slot; < 2 disables the ladder.
     int      mix_steps         = AIRBRUSH_DEFAULT_MIX_STEPS;
@@ -89,8 +93,8 @@ struct AirbrushBakeParams
 struct EffectiveGrain
 {
     float grain_mm      = AIRBRUSH_DEFAULT_GRAIN_MM;
-    // True when a top/bottom asked for a grain below its floor: the cells are min_grain_top_mm and
-    // decide by majority instead of by dithering.
+    // Always false since #1445 (tops take the requested grain). Until then: a top asked for a grain
+    // below its floor got min_grain_top_mm cells decided by majority. Kept for API compatibility.
     bool  tone_fallback = false;
 };
 EffectiveGrain effective_grain(const AirbrushBakeParams &params, bool flat);
@@ -101,8 +105,9 @@ EffectiveGrain effective_grain(const AirbrushBakeParams &params, bool flat);
 // diameter from the P0 card (0.4 mm nozzle: walls >= 0.6 mm, tops >= 0.8 mm):
 //   walls and slopes: 1.5 x nozzle  - below it the panel warns (specks may merge in slicing), the
 //                                     bake still honours the grain;
-//   tops and bottoms: 2 x nozzle    - below it the bake falls back to tone at this size (P1 rule).
-// A 0.4 mm nozzle gives exactly the P0 constants, so a 0.4 bake is unchanged.
+//   tops and bottoms: 2 x nozzle    - the P0 card's top floor. Informational only since #1445: the
+//                                     bake honours the grain on tops too (owner 2026-12-13).
+// A 0.4 mm nozzle gives exactly the P0 constants.
 static constexpr float AIRBRUSH_MIN_GRAIN_MM        = 0.1f;
 static constexpr float AIRBRUSH_REFERENCE_NOZZLE_MM = 0.4f;
 struct AirbrushFloors
@@ -115,8 +120,8 @@ struct AirbrushFloors
 AirbrushFloors airbrush_floors_for_nozzle(float nozzle_mm);
 // The nozzle a bake should use: the explicit design nozzle when set, else `printer_nozzle_mm`.
 float airbrush_design_nozzle(const AirbrushBakeParams &params, float printer_nozzle_mm);
-// Bake parameters for `grain_mm` painted for `nozzle_mm`: the wall clamp is the global minimum
-// (the grain is honoured), the top floor is the nozzle's.
+// Bake parameters for `grain_mm` painted for `nozzle_mm`: the grain clamp is the global minimum
+// (the grain is honoured everywhere); min_grain_top_mm is still set to the nozzle's (unused).
 void airbrush_apply_nozzle_floors(AirbrushBakeParams &params, float nozzle_mm);
 // True when `grain_mm` is finer than the nozzle prints cleanly on walls (the panel's hint and the
 // slice-time warning).
@@ -136,9 +141,35 @@ struct AirbrushBakeStats
     size_t grain_cells        = 0;
     size_t grain_cells_tone   = 0;   // cells above AIRBRUSH_TONE_COVERAGE
     size_t mix_on_flat_leaves = 0;   // always 0; counted so the tests can pin the rule
+    // Always false since #1445 (no top floor any more); kept so the tablet's bake stats (paint_v1
+    // spray answer) keep their shape. It was true when tops were raised to a floor and majority-decided.
     bool   top_tone_fallback  = false;
     float  grain_wall_mm      = 0.f;
     float  grain_top_mm       = 0.f;
+    // Touch-ups (fix/airbrush-keep-touchups): triangles whose paint other tools changed since the
+    // last bake, and the leaves on them that kept the other tool's paint.
+    size_t triangles_touched_up = 0;
+    size_t leaves_kept          = 0;
+};
+
+// Paint edited with other tools since the last bake (fill, smart fill, brush, eraser...), for
+// airbrush_bake() to keep. `before` is the whole painting as the last bake left it (the airbrush's
+// own result on the triangles it owned), `after` the painting now, both on the mesh being baked.
+// Wherever the two differ the paint was touched up, and the bake keeps the touch-up:
+//   * a leaf the new spray does not decide (background) keeps the touch-up;
+//   * a leaf the new spray decides the same way as the last bake keeps the touch-up (the spray did
+//     not change there, the touch-up is newer);
+//   * with `new_spray_wins` (the field carries strokes made since the last bake), a leaf the new
+//     spray decides differently from the last bake takes the new spray (it is newer than the
+//     touch-up: spraying over a filled area paints on top of the fill). Without it - a re-bake
+//     for a parameter change (grain, seed), a scale or a mesh edit - touch-ups always win, so
+//     re-dithering never lands specks on them.
+// Triangles where `before` and `after` agree bit for bit are baked exactly as without touch-ups.
+struct TouchUps
+{
+    const TriangleSelector::TriangleSplittingData *before = nullptr;
+    const TriangleSelector::TriangleSplittingData *after  = nullptr;
+    bool                                           new_spray_wins = false;
 };
 
 struct AirbrushBakeResult
@@ -159,16 +190,41 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set                     
                                  const AirbrushField                            &field,
                                  const TriangleSelector::TriangleSplittingData &current,
                                  const AirbrushBakeParams                       &params,
-                                 const LadderLookup                             &ladder = {});
+                                 const LadderLookup                             &ladder = {},
+                                 const TouchUps                                 &touchups = {});
+
+// The painting as the field's last bake left it on a mesh of `facets` triangles: `current` with the
+// record's owned triangles put back to what the airbrush wrote there (BakeRecord::baked). For a
+// record written before `baked` existed, `current` itself while it is still in sync. False when
+// there is no valid record for this mesh, or a legacy record whose paint was edited.
+bool airbrush_previous_bake(const AirbrushField &field, size_t facets, const TriangleSelector::TriangleSplittingData &current,
+                            TriangleSelector::TriangleSplittingData &out);
+
+// The reference airbrush_bake() keeps touch-ups against: airbrush_previous_bake(), or for a legacy
+// record whose paint was edited, the last bake made again from `committed` (the field as it was
+// baked, with its stored parameters) over `current`. False when neither is possible.
+bool airbrush_touchup_reference(const indexed_triangle_set &its, const AirbrushField &committed,
+                                const TriangleSelector::TriangleSplittingData &current, const LadderLookup &ladder,
+                                TriangleSelector::TriangleSplittingData &out);
+
+// True when two paintings differ on any triangle (bit for bit per triangle subtree).
+bool airbrush_paintings_differ(const TriangleSelector::TriangleSplittingData &a, const TriangleSelector::TriangleSplittingData &b);
+
+// Has the volume's paint been touched up with other tools on the airbrush's own triangles since the
+// last bake? ("Reset to spray" in the panel would drop those edits.) A legacy record that is out of
+// sync counts as touched up.
+bool airbrush_has_touchups(const ModelVolume &volume);
 
 // What to do when the volume's paint was edited since the last bake by something that does not know
 // about the field (design 3.7: another slicer, or the plain brush on an airbrushed facet).
 enum class OnForeignPaintEdit {
-    // Do nothing and return false; the GUI asks the user first (P2).
+    // Do nothing and return false.
     Refuse,
     // Re-bake from the field: the edits on the airbrush's own facets are replaced by the paint that
-    // was there before the airbrush; edits elsewhere are kept.
+    // was there before the airbrush; edits elsewhere are kept ("Reset to spray").
     Overwrite,
+    // Re-bake and keep the edits (TouchUps above). The default since fix/airbrush-keep-touchups.
+    Keep,
 };
 
 // The convenience the GUI (P2) and the tests use: bake volume.airbrush_field into
@@ -176,7 +232,8 @@ enum class OnForeignPaintEdit {
 // False (and nothing changed) when the volume has no field, the bake failed, or the paint was edited
 // elsewhere and `on_edit` is Refuse.
 bool airbrush_bake_volume(ModelVolume &volume, const AirbrushBakeParams &params, const LadderLookup &ladder = {},
-                          AirbrushBakeStats *stats = nullptr, OnForeignPaintEdit on_edit = OnForeignPaintEdit::Refuse);
+                          AirbrushBakeStats *stats = nullptr, OnForeignPaintEdit on_edit = OnForeignPaintEdit::Keep,
+                          bool new_spray_wins = false);
 
 // Is the volume's painting still the one the field's last bake produced (D16)? False when someone
 // edited the paint without the airbrush, or the field was never baked.

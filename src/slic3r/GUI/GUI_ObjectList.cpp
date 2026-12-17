@@ -1,4 +1,5 @@
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "GUI_ObjectList.hpp"
 #include "SvgSplitDialog.hpp" // Load... of an .svg part
@@ -15,6 +16,7 @@
 #include "OptionsGroup.hpp"
 #include "Tab.hpp"
 #include "wxExtensions.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PaintTransfer.hpp"
 #include "libslic3r/MeshRepair.hpp"
@@ -24,6 +26,10 @@
 #include "libslic3r/MeshRound.hpp"
 #include "libslic3r/SliceBake.hpp"
 #include "libslic3r/Support/StabilizerBake.hpp"
+#include "libslic3r/Support/FinBake.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Layer.hpp"
+#include <boost/format.hpp>
 #include "libslic3r/Print.hpp"
 #include "libslic3r/HeightPatternInput.hpp"
 #include "GLCanvas3D.hpp"
@@ -36,6 +42,7 @@
 #include "Widgets/ProgressDialog.hpp"
 #include "SingleChoiceDialog.hpp"
 #include "StepMeshDialog.hpp"
+#include "PrimitiveSizeDialog.hpp"
 #include "RemeshDialog.hpp"
 #include "RoundDialog.hpp"
 #include "SliceBakeDialog.hpp"
@@ -43,6 +50,8 @@
 #include "Jobs/SliceBakeJob.hpp"
 #include "Jobs/StabilizerBakeJob.hpp"
 #include "StabilizerBakeDialog.hpp"
+#include "Jobs/FinBakeJob.hpp"
+#include "FinBakeDialog.hpp"
 #include "Jobs/Worker.hpp"
 #include <wx/filedlg.h>
 #include "QuadRemeshDialog.hpp"
@@ -52,6 +61,9 @@
 #include "libslic3r/EmbossPlacement.hpp"
 
 #include <boost/algorithm/string.hpp>
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/constants.hpp>
+#include <boost/algorithm/string/split.hpp>
 #include <wx/progdlg.h>
 #include <wx/listbook.h>
 #include <wx/numformatter.h>
@@ -59,9 +71,12 @@
 
 #include "slic3r/Utils/FixModelByWin10.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <map>
 #include <set>
 #include <boost/log/trivial.hpp>
@@ -727,7 +742,9 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
             tooltip = _(L("Click the icon to edit color painting of the object"));
     }
     else if (col->GetModelColumn() == (unsigned int)colSinking) {
-        if (node->HasSinking())
+        if (node->HasAutoDropOff())
+            tooltip = _(L("Auto-Drop is off, so this object keeps its height. Click the icon to turn Auto-Drop on and put it on the bed"));
+        else if (node->HasSinking())
             tooltip = _(L("Click the icon to shift this object to the bed"));
     }
     else if (col->GetModelColumn() == (unsigned int)colName && (pt.x >= 2 * wxGetApp().em_unit() && pt.x <= 4 * wxGetApp().em_unit()))
@@ -788,9 +805,9 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
         }
         m_objects_model->SetExtruder(extruder, item);
 
-        static const char *keys[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament",
+        static const char *keys[] = {"wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
-                                     "support_filament", "support_interface_filament"};
+                                     "support_filament", "support_interface_filament", "brim_filament_id"};
         for (auto key : keys)
             if (object->config.has(key) && object->config.opt_int(key) > filaments_count)
                 object->config.erase(key);
@@ -981,9 +998,9 @@ void ObjectList::update_filament_values_for_items_when_delete_filament(const siz
         }
         m_objects_model->SetExtruder(extruder, item);
 
-        static const char* keys[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament",
+        static const char* keys[] = {"wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
-                                     "support_filament", "support_interface_filament"};
+                                     "support_filament", "support_interface_filament", "brim_filament_id"};
         for (auto key : keys) {
             if (object->config.has(key)) {
                 if (object->config.opt_int(key) == filament_id + 1)
@@ -1259,17 +1276,33 @@ void ObjectList::update_name_in_model(const wxDataViewItem& item) const
     if (m_objects_model->GetItemType(item) & itObject) {
         std::string name = m_objects_model->GetName(item).ToUTF8().data();
         if (obj->name != name) {
+            EDGE_LIFECYCLE_ONLY(const std::string previous_name = obj->name;)
             obj->name = name;
             // if object has just one volume, rename this volume too
             if (obj->volumes.size() == 1)
                 obj->volumes[0]->name = obj->name;
             Slic3r::save_object_mesh(*obj);
+            EDGE_LIFECYCLE_FIRE(LifecycleEvent::ObjectRenamed,
+                ctx.name          = name;
+                ctx.previous_name = previous_name;
+                ctx.id            = std::to_string(obj->id().id);
+                ctx.index         = obj_idx;
+                ctx.source        = "object";);
         }
         return;
     }
 
     if (volume_id < 0) return;
+    EDGE_LIFECYCLE_ONLY(const std::string previous_name = obj->volumes[volume_id]->name;)
     obj->volumes[volume_id]->name = m_objects_model->GetName(item).ToUTF8().data();
+    // Orca returns early (and fires nothing) when the name did not change; EdgeSlicer keeps its
+    // assignment and only skips the event.
+    EDGE_LIFECYCLE_FIRE_IF(obj->volumes[volume_id]->name != previous_name, LifecycleEvent::ObjectRenamed,
+        ctx.name          = obj->volumes[volume_id]->name;
+        ctx.previous_name = previous_name;
+        ctx.id            = std::to_string(obj->volumes[volume_id]->id().id);
+        ctx.index         = volume_id;
+        ctx.source        = "volume";);
 }
 
 void ObjectList::update_name_in_list(int obj_idx, int vol_idx) const
@@ -1577,9 +1610,13 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
             GLCanvas3D *cnv    = plater->canvas3D();
             int obj_idx, vol_idx;
             get_selected_item_indexes(obj_idx, vol_idx, item);
-            if (obj_idx != -1) {
+            if (obj_idx != -1 && !(*m_objects)[obj_idx]->auto_drop) {
+                // Auto-Drop (D16): the icon of an object with Auto-Drop off turns it on, which drops the object (D9).
+                cnv->get_selection().set_auto_drop({ obj_idx }, true);
+            } else if (obj_idx != -1) {
                 Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
-                (*m_objects)[obj_idx]->ensure_on_bed();
+                // Orca #16501: shift on request also when Auto-Drop is off (D10), which keeps the flag.
+                (*m_objects)[obj_idx]->ensure_on_bed(false, true);
                 cnv->reload_scene(true, true);
                 update_info_items(obj_idx);
                 notify_instance_updated(obj_idx);
@@ -2448,41 +2485,112 @@ void ObjectList::load_modifier(const wxArrayString& input_files, ModelObject& mo
     }
 }
 
-static TriangleMesh create_mesh(const std::string& type_name, const BoundingBoxf3& bb)
+// The dimensions the size dialog asks for, filled with the default size of the primitive.
+static std::vector<PrimitiveSizeDialog::Field> primitive_size_fields(const std::string& type_name)
 {
     const double side = wxGetApp().plater()->canvas3D()->get_size_proportional_to_max_bed_size(0.1);
 
+    if (type_name == "Cube")
+        return {{_L("X"), side}, {_L("Y"), side}, {_L("Z"), side}};
+    if (type_name == "Cylinder" || type_name == "Cone")
+        return {{_L("Diameter"), side}, {_L("Height"), side}};
+    if (type_name == "Sphere")
+        return {{_L("Diameter"), side}};
+    if (type_name == "Disc")
+        return {{_L("Diameter"), side}, {_L("Height"), 0.2}};
+    if (type_name == "Torus")
+        // TRN Size of a torus (ring): the diameter of its hole and the thickness of the ring.
+        return {{_L("Inner diameter"), 0.75 * side}, {_L("Tube diameter"), 0.25 * side}};
+    return {};
+}
+
+// Replaces the default values with the size the user saved for the primitive, stored as space separated numbers.
+static void apply_saved_primitive_size(std::vector<PrimitiveSizeDialog::Field>& fields, const std::string& saved)
+{
+    std::vector<std::string> tokens;
+    boost::split(tokens, saved, boost::is_space(), boost::token_compress_on);
+    if (tokens.size() != fields.size())
+        return;
+    std::vector<double> values;
+    for (const std::string& token : tokens) {
+        const double value = string_to_double_decimal_point(token);
+        if (!std::isfinite(value) || value <= 0.)
+            return;
+        values.push_back(value);
+    }
+    for (size_t i = 0; i < fields.size(); ++i)
+        fields[i].value = values[i];
+}
+
+// interactive starts from the size the user saved and asks for the size unless the user turned the dialog off;
+// otherwise the primitive gets its built-in default size. nullopt when the user cancels.
+static std::optional<std::vector<double>> primitive_size(const std::string& type_name, bool interactive)
+{
+    std::vector<PrimitiveSizeDialog::Field> fields     = primitive_size_fields(type_name);
+    AppConfig*                              app_config = wxGetApp().app_config;
+    if (interactive && !fields.empty()) {
+        apply_saved_primitive_size(fields, app_config->get("primitive_size", type_name));
+        if (app_config->get_bool("enable_primitive_size_dialog")) {
+            PrimitiveSizeDialog dlg(wxGetApp().mainframe, _L(type_name), fields);
+            if (dlg.ShowModal() != wxID_OK)
+                return std::nullopt;
+            if (dlg.dont_show_again())
+                app_config->set_bool("enable_primitive_size_dialog", false);
+            if (dlg.save_as_default()) {
+                std::string saved;
+                for (double value : dlg.get_values())
+                    saved += (saved.empty() ? "" : " ") + float_to_string_decimal_point(value);
+                app_config->set_str("primitive_size", type_name, saved);
+            }
+            return dlg.get_values();
+        }
+    }
+    std::vector<double> size;
+    for (const PrimitiveSizeDialog::Field& field : fields)
+        size.push_back(field.value);
+    return size;
+}
+
+// Angle step that keeps the facets of a circle of this radius within 0.002 mm of it, in 16 to 720 segments.
+static double primitive_angle_step(double radius)
+{
+    const double step = 2. * std::acos(1. - std::min(1., 0.002 / radius));
+    return std::clamp(step, 2. * PI / 720., 2. * PI / 16.);
+}
+
+// size holds the values of primitive_size_fields(type_name).
+static TriangleMesh create_mesh(const std::string& type_name, const std::vector<double>& size, const BoundingBoxf3& bb)
+{
     TriangleMesh mesh;
     if (type_name == "Cube")
         // Sitting on the print bed, left front front corner at (0, 0).
-        mesh = TriangleMesh(its_make_cube(side, side, side));
-    else if (type_name == "Cylinder")
+        mesh = TriangleMesh(its_make_cube(size[0], size[1], size[2]));
+    else if (type_name == "Cylinder" || type_name == "Disc")
         // Centered around 0, sitting on the print bed.
-        // The cylinder has the same volume as the box above.
-        mesh = TriangleMesh(its_make_cylinder(0.5 * side, side));
+        mesh = TriangleMesh(its_make_cylinder(0.5 * size[0], size[1], primitive_angle_step(0.5 * size[0])));
     else if (type_name == "Sphere")
         // Centered around 0, half the sphere below the print bed, half above.
-        // The sphere has the same volume as the box above.
-        mesh = TriangleMesh(its_make_sphere(0.5 * side, PI / 90));
+        mesh = TriangleMesh(its_make_sphere(0.5 * size[0], primitive_angle_step(0.5 * size[0])));
     else if (type_name == "Slab")
         // Sitting on the print bed, left front front corner at (0, 0).
         mesh = TriangleMesh(its_make_cube(bb.size().x() * 1.5, bb.size().y() * 1.5, bb.size().z() * 0.5));
     else if (type_name == "Cone")
-        mesh = TriangleMesh(its_make_cone(0.5 * side, side));
-    else if (type_name == "Disc")
-        mesh = TriangleMesh(its_make_cylinder(0.5 * side, 0.2f));
-    else if (type_name == "Torus")
-        mesh = TriangleMesh(its_make_torus(0.5 * side, 0.125 * side,(PI / 60)));
+        mesh = TriangleMesh(its_make_cone(0.5 * size[0], size[1], primitive_angle_step(0.5 * size[0])));
+    else if (type_name == "Torus") {
+        const double tube_radius = 0.5 * size[1];
+        const double radius      = 0.5 * size[0] + tube_radius;
+        mesh = TriangleMesh(its_make_torus(radius, tube_radius, primitive_angle_step(radius + tube_radius), primitive_angle_step(tube_radius)));
+    }
     return mesh;
 }
 
-void ObjectList::load_generic_subobject(const std::string& type_name, const ModelVolumeType type)
+void ObjectList::load_generic_subobject(const std::string& type_name, const ModelVolumeType type, bool interactive)
 {
     // BBS: single snapshot
     Plater::SingleSnapshot single(wxGetApp().plater());
 
     if (type == ModelVolumeType::INVALID) {
-        load_shape_object(type_name);
+        load_shape_object(type_name, interactive);
         return;
     }
 
@@ -2501,6 +2609,10 @@ void ObjectList::load_generic_subobject(const std::string& type_name, const Mode
     if (instance_idx == -1)
         return;
 
+    const std::optional<std::vector<double>> size = primitive_size(type_name, interactive);
+    if (!size)
+        return;
+
     take_snapshot("Add primitive");
 
     // Selected object
@@ -2508,7 +2620,7 @@ void ObjectList::load_generic_subobject(const std::string& type_name, const Mode
     // Bounding box of the selected instance in world coordinate system including the translation, without modifiers.
     BoundingBoxf3 instance_bb = model_object.instance_bounding_box(instance_idx);
 
-    TriangleMesh mesh = create_mesh(type_name, instance_bb);
+    TriangleMesh mesh = create_mesh(type_name, *size, instance_bb);
 
 	// Mesh will be centered when loading.
     ModelVolume *new_volume = model_object.add_volume(std::move(mesh), type);
@@ -2582,7 +2694,7 @@ void ObjectList::switch_to_object_process()
     }
 }
 
-void ObjectList::load_shape_object(const std::string &type_name)
+void ObjectList::load_shape_object(const std::string &type_name, bool interactive)
 {
     const Selection& selection = wxGetApp().plater()->canvas3D()->get_selection();
     //assert(selection.get_object_idx() == -1); // Add nothing is something is selected on 3DScene
@@ -2593,11 +2705,15 @@ void ObjectList::load_shape_object(const std::string &type_name)
     if (obj_idx < 0)
         return;
 
+    const std::optional<std::vector<double>> size = primitive_size(type_name, interactive);
+    if (!size)
+        return;
+
     Plater::TakeSnapshot snapshot(wxGetApp().plater(), "Add Primitive");
 
     // Create mesh
     BoundingBoxf3 bb;
-    TriangleMesh mesh = create_mesh(type_name, bb);
+    TriangleMesh mesh = create_mesh(type_name, *size, bb);
     // BBS: remove "Shape" prefix
     load_mesh_object(mesh, _(type_name));
     wxGetApp().mainframe->update_title();
@@ -3188,6 +3304,14 @@ void ObjectList::merge(bool to_multipart_object)
                 new_object->layer_config_ranges.emplace(range);
         }
 
+        // Auto-Drop (D13): the assembly keeps its Z only when every merged object had Auto-Drop off. A lid floated over
+        // its box and merged sits on the bed as one object.
+        {
+            std::vector<const ModelObject*> sources;
+            for (int obj_idx : obj_idxs)
+                sources.push_back((*m_objects)[obj_idx]);
+            new_object->auto_drop = merged_auto_drop(sources);
+        }
         //BBS: ensure on bed, and no need to center around origin
         new_object->ensure_on_bed();
         new_object->center_around_origin();
@@ -3305,6 +3429,10 @@ void ObjectList::assemble_separately()
     // BBS init assemble transformation
     Geometry::Transformation t = new_object->instances[0]->get_transformation();
     new_object->instances[0]->set_assemble_transformation(t);
+    // Auto-Drop (D14): extracted parts that float keep their place only with Auto-Drop off, inside this undo step.
+    new_object->auto_drop = mo->auto_drop;
+    if (auto_drop_floats(*new_object))
+        wxGetApp().plater()->turn_off_auto_drop_after_lift(*new_object, _u8L("Assemble Separately"));
     notify_instance_updated(m_objects->size() - 1);
 
     paste_objects_into_list({ model.objects.size() - 1 });
@@ -3424,6 +3552,8 @@ void ObjectList::boolean()
         new_object->add_instance(*instance);
     if (new_object->instances.empty())
         new_object->add_instance();
+    // Auto-Drop: the result keeps the source's flag, and with it off, its Z.
+    new_object->auto_drop = object->auto_drop;
 
     new_object->ensure_on_bed();
 
@@ -3865,8 +3995,12 @@ void ObjectList::delete_all_connectors_for_object(int obj_idx)
             obj->delete_connectors();
 
             if (obj->volumes.empty() || !obj->has_solid_mesh()) {
+                EDGE_LIFECYCLE_ONLY(const std::string deleted_obj_name = obj->name;)
                 model.delete_object(idx);
                 wxGetApp().plater()->get_partplate_list().notify_instance_removed(idx, -1);
+                EDGE_LIFECYCLE_FIRE(LifecycleEvent::ObjectDeleted,
+                    ctx.name = deleted_obj_name;
+                    ctx.code = LifecycleEvtCode::Ok;);
                 m_objects_model->Delete(m_objects_model->GetItemById(idx));
                 continue;
             }
@@ -4340,6 +4474,10 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray* selectio
         }
     }
 
+    // Auto-Drop (D16): objects with Auto-Drop off are marked in the sinking column.
+    if (m_objects_model->IsAutoDropOff(item_obj) != !model_object->auto_drop)
+        m_objects_model->SetAutoDropOffState(!model_object->auto_drop, item_obj);
+
     {
         bool shows = this->GetColumn(colSupportPaint)->IsShown();
         bool should_show = false;
@@ -4388,7 +4526,7 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray* selectio
         bool shows = this->GetColumn(colSinking)->IsShown();
         bool should_show = false;
         for (int i = 0; i < m_objects->size(); ++i) {
-            if (wxGetApp().plater()->canvas3D()->is_object_sinking(i)) {
+            if (!(*m_objects)[i]->auto_drop || wxGetApp().plater()->canvas3D()->is_object_sinking(i)) {
                 should_show = true;
                 break;
             }
@@ -4435,6 +4573,10 @@ void ObjectList::add_object_to_list(size_t obj_idx, bool call_selection_changed,
     std::string warning_bitmap = get_warning_icon_name(model_object->mesh().stats());
     const auto item = m_objects_model->AddObject(model_object, warning_bitmap, model_object->is_cut());
     Expand(m_objects_model->GetParent(item));
+
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::ObjectAdded,
+        ctx.name = model_object->name;
+        ctx.code = LifecycleEvtCode::Ok;);
 
     if (!do_info_update)
         return;
@@ -4564,8 +4706,17 @@ wxDataViewItemArray ObjectList::add_volumes_to_object_in_list(size_t obj_idx, st
     return items;
 }
 
+// Orca #18227: the renderer keeps the edited item and reads it back when the editor loses focus, also after its node is deleted.
+void ObjectList::cancel_item_editing()
+{
+    for (unsigned int col = 0; col < GetColumnCount(); ++col)
+        if (wxDataViewRenderer* renderer = GetColumn(col)->GetRenderer(); renderer && renderer->GetEditorCtrl())
+            renderer->CancelEditing();
+}
+
 void ObjectList::delete_object_from_list()
 {
+    cancel_item_editing();
     auto item = GetSelection();
     if (!item)
         return;
@@ -4577,16 +4728,19 @@ void ObjectList::delete_object_from_list()
 
 void ObjectList::delete_object_from_list(const size_t obj_idx)
 {
+    cancel_item_editing();
     select_item([this, obj_idx]() { return m_objects_model->Delete(m_objects_model->GetItemById(obj_idx)); });
 }
 
 void ObjectList::delete_volume_from_list(const size_t obj_idx, const size_t vol_idx)
 {
+    cancel_item_editing();
     select_item([this, obj_idx, vol_idx]() { return m_objects_model->Delete(m_objects_model->GetItemByVolumeId(obj_idx, vol_idx)); });
 }
 
 void ObjectList::delete_instance_from_list(const size_t obj_idx, const size_t inst_idx)
 {
+    cancel_item_editing();
     select_item([this, obj_idx, inst_idx]() { return m_objects_model->Delete(m_objects_model->GetItemByInstanceId(obj_idx, inst_idx)); });
 }
 
@@ -4618,6 +4772,7 @@ void ObjectList::delete_from_model_and_list(const std::vector<ItemForDelete>& it
     if (items_for_delete.empty())
         return;
 
+    cancel_item_editing();
     m_prevent_list_events = true;
     //BBS
     bool need_update = false;
@@ -6072,6 +6227,18 @@ void ObjectList::set_volume_type(ModelVolumeType new_type, bool preserve_ps_subt
             continue;
 
         sel.volume->set_type(target);
+        // Support groups: a part or a modifier keeps its group across part <-> modifier (it then
+        // acts as a modifier group / part group). An enforcer, blocker or negative volume can never
+        // carry one, so drop the label and the group's values instead of leaving dead data behind.
+        if (target != ModelVolumeType::MODEL_PART && target != ModelVolumeType::PARAMETER_MODIFIER &&
+            (sel.volume->config.has("support_group") ||
+             std::any_of(SettingsFactory::part_support_keys().begin(), SettingsFactory::part_support_keys().end(),
+                         [&sel](const std::string &key) { return sel.volume->config.has(key); }))) {
+            sel.volume->config.erase("support_group");
+            for (const std::string &key : SettingsFactory::part_support_keys())
+                sel.volume->config.erase(key);
+            object_config_options_changed({ (*m_objects)[sel.object_idx], sel.volume });
+        }
         if (sel.volume->emboss_shape.has_value() && Slic3r::Emboss::type_change_needs_new_mesh(old_type, target))
             remake_emboss.push_back(sel.volume->id());
 
@@ -6096,6 +6263,10 @@ void ObjectList::set_volume_type(ModelVolumeType new_type, bool preserve_ps_subt
         SetSelections(new_selection);
         m_prevent_list_events = false;
     }
+
+    // Support groups: the badge follows the type change (a label may have been dropped above).
+    update_support_group_badges();
+    support_groups_dialog_refresh();
 
     for (const ObjectID &id : remake_emboss)
         for (const ModelObject *object : *m_objects)
@@ -7027,7 +7198,8 @@ static bool stabilizers_baking_allowed(const PrintObject* po, const ModelObject*
     for (const char* key : { "stabilizer_supports", "stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_diameter",
                              "stabilizer_tip_gap", "stabilizer_pillar_diameter", "stabilizer_max_island_width",
                              "stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_brace_max_unbraced", "stabilizer_brace_max_span", "stabilizer_column_shape", "stabilizer_column_width",
-                             "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern" }) {
+                             "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern",
+                             "stabilizer_rib_tine_spacing", "stabilizer_rib_grip_from" }) {
         const ConfigOption* now    = stabilizer_model_option(mo, key);
         const ConfigOption* sliced = po->config().option(key);
         if (now != nullptr && sliced != nullptr && !(*now == *sliced)) {
@@ -7088,8 +7260,10 @@ void ObjectList::bake_stabilizers()
     StabilizerBakeOptions options;
     {
         // The tip settings are shown, not chosen: the bake uses exactly those of the slice.
+        const bool ribs = po->config().stabilizer_column_shape.value == scsRib;
         StabilizerBakeDialog dlg(wxGetApp().mainframe, from_u8(name), mode_label, po->config().stabilizer_tip_diameter.value,
-                                 po->config().stabilizer_tip_gap.value, by_object, part_allowed);
+                                 po->config().stabilizer_tip_gap.value, by_object, part_allowed, ribs,
+                                 std::max(po->config().stabilizer_tip_gap.value, stabilizers::RIB_MIN_GAP));
         if (dlg.ShowModal() != wxID_OK)
             return;
         options = dlg.options();
@@ -7099,6 +7273,155 @@ void ObjectList::bake_stabilizers()
     if (!worker.is_idle())
         return;
     replace_job(worker, std::make_unique<StabilizerBakeJob>(plater, po, mo->id(), options, name));
+}
+
+// Support fins baked into real geometry - libslic3r/Support/FinBake.hpp does the work, FinBakeDialog
+// collects the options (with a preview of the planned fins) and FinBakeJob runs it off the UI thread.
+// The technique is Slant3D's designed-in supports, as specified by Support Fins (gittrahan/support-fins,
+// printfins.com, MIT); EdgeSlicer's own implementation.
+//
+// tests/design_support_fins.md (PR 2)
+
+// As for the stabilizers: the object's fin settings as they stand now against those of the slice, so a
+// bake right after another (source switched Off) or after a settings change is not offered.
+static bool fins_baking_allowed(const PrintObject* po, const ModelObject* mo, bool* stale = nullptr)
+{
+    if (stale != nullptr)
+        *stale = false;
+    if (po == nullptr || mo == nullptr)
+        return false;
+    // The fins or the fin walls (fins walls PR 5), on in the slice and in the object's settings now.
+    auto live = [mo](const char* key, int sliced) {
+        const ConfigOption* mode = stabilizer_model_option(mo, key);
+        return sliced != 0 && mode != nullptr && mode->getInt() != 0;
+    };
+    // Brim fins (tests/design_brim_upgrades.md BF-3) bake with them.
+    if (!live("support_fins", int(po->config().support_fins.value)) && !live("support_fin_walls", int(po->config().support_fin_walls.value)) &&
+        !live("brim_fins", int(po->config().brim_fins.value)))
+        return false;
+    for (const char* key : { "support_fins", "support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing",
+                             "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows",
+                             "support_fin_lean_side_only", "support_fin_walls", "support_fin_wall_spacing", "support_fin_wall_cutouts",
+                             "support_threshold_angle", "brim_fins", "brim_fin_radius", "brim_fin_height", "brim_fin_gap",
+                             "brim_fin_web_gap", "brim_fin_web_width", "brim_fin_web_layout", "brim_fin_web_offset", "brim_fin_corner_angle", "brim_fin_corner_radius",
+                             "brim_fin_count" }) {
+        const ConfigOption* now    = stabilizer_model_option(mo, key);
+        const ConfigOption* sliced = po->config().option(key);
+        if (now != nullptr && sliced != nullptr && !(*now == *sliced)) {
+            if (stale != nullptr)
+                *stale = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ObjectList::can_bake_fins()
+{
+    ObjectList* list = wxGetApp().obj_list();
+    if (list == nullptr)
+        return false;
+    std::vector<int> obj_idxs, vol_idxs;
+    list->get_selection_indexes(obj_idxs, vol_idxs);
+    if (obj_idxs.size() != 1)
+        return false;
+    // The fins are planned from the layer outlines, so a slice is all it takes.
+    return fins_baking_allowed(baked_print_object_for(obj_idxs.front(), posSlice), list->object(obj_idxs.front()));
+}
+
+void ObjectList::bake_fins()
+{
+    if (!wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager().check_gizmos_closed_except(GLGizmosManager::Undefined))
+        return;
+
+    std::vector<int> obj_idxs, vol_idxs;
+    get_selection_indexes(obj_idxs, vol_idxs);
+    if (obj_idxs.size() != 1)
+        return;
+    const int obj_idx = obj_idxs.front();
+
+    const PrintObject* po = baked_print_object_for(obj_idx, posSlice);
+    ModelObject* mo = object(obj_idx);
+    bool stale = false;
+    if (!fins_baking_allowed(po, mo, &stale)) {
+        wxGetApp().notification_manager()->push_plater_warning_notification(stale ?
+            _u8L("The object's fin settings changed since the plate was sliced. Slice the plate again before baking the fins.") :
+            _u8L("Turn on the object's support fins, fin walls or brim fins and slice the plate before baking them."));
+        return;
+    }
+
+    Plater* plater = wxGetApp().plater();
+    const std::string name = mo->name.empty() ? std::string("object") : mo->name;
+
+    // The preview: the fins and walls planned from the slice now (no mesh), while nothing reslices it.
+    FinBakePreviewData preview;
+    {
+        wxBusyCursor busy;
+        const FinBakeResult planned = plan_fin_bake(*po, FinBakeOptions{});
+        if (!planned.error.empty()) {
+            wxGetApp().notification_manager()->push_plater_warning_notification(
+                (boost::format(_u8L("Could not bake the fins of \"%1%\": %2%.")) % name % planned.error).str());
+            return;
+        }
+        ExPolygons part, fins;
+        for (const Layer* layer : po->layers())
+            if (layer->print_z <= planned.fin_top + EPSILON)
+                expolygons_append(part, layer->lslices);
+        for (const fins::FinMeshLayer& band : planned.bands)
+            expolygons_append(fins, band.sections);
+        preview.part = union_ex(part);
+        preview.fins = union_ex(fins);
+        for (const fins::FinSlice& s : planned.slices)
+            preview.tines.insert(preview.tines.end(), s.tines.begin(), s.tines.end());
+        preview.fin_count  = planned.plan.fins.size();
+        preview.tine_count = planned.tines;
+        preview.fin_top    = planned.fin_top;
+        preview.wall_count      = planned.walls.size();
+        preview.wall_tine_count = planned.wall_tines;
+        preview.wall_windows    = planned.wall_report.windows;
+        preview.walls_on        = planned.walls_on;
+        preview.fins_on         = planned.fins_on;
+        preview.brim_fins_on    = planned.brim_fins_on;
+        preview.brim_fin_count  = planned.brim_report.fins_standing;
+        preview.brim_web_count  = planned.brim_webs;
+        preview.brim_fin_gap    = planned.brim_sliced_settings.gap;
+        preview.brim_web_gap    = planned.brim_sliced_settings.web_gap;
+        preview.brim_ears       = planned.brim_fins_on && is_brim_ears_type(planned.brim_type);
+        // The brim fins' webs are tines in the slices too; the preview draws them all.
+    }
+    // Baking twice adds the fins twice (design 2.9): say so when a brim fin part is there already.
+    preview.brim_part_exists = preview.brim_fins_on && has_baked_brim_fins(*mo);
+
+    // One part is shared by every instance, so it can only follow instances that share the sliced one's
+    // rotation and scale - those are exactly the PrintObject's own instances.
+    const bool part_allowed = po->instances().size() == mo->instances.size();
+    const bool by_object    = po->print() != nullptr && po->print()->config().print_sequence.value == PrintSequence::ByObject;
+    // The modes baked: "Auto", "Painted", "walls Full", or both.
+    wxString mode_label;
+    if (po->config().support_fins.value != sfmOff)
+        mode_label = po->config().support_fins.value == sfmPainted ? _L("Painted") : _L("Auto");
+    if (po->config().support_fin_walls.value != sfwOff) {
+        const wxString walls = po->config().support_fin_walls.value == sfwFull ? _L("walls Full") : _L("walls Auto");
+        mode_label = mode_label.empty() ? walls : mode_label + ", " + walls;
+    }
+    if (po->config().brim_fins.value != bfmOff) {
+        const wxString brim = _L("brim fins");
+        mode_label = mode_label.empty() ? brim : mode_label + ", " + brim;
+    }
+
+    FinBakeOptions options;
+    {
+        FinBakeDialog dlg(wxGetApp().mainframe, from_u8(name), mode_label, preview, po->config().support_fin_gap.value,
+                          po->config().layer_height.value, po->config().support_filament.value, by_object, part_allowed);
+        if (dlg.ShowModal() != wxID_OK)
+            return;
+        options = dlg.options();
+    }
+
+    Worker& worker = plater->get_ui_job_worker();
+    if (!worker.is_idle())
+        return;
+    replace_job(worker, std::make_unique<FinBakeJob>(plater, po, mo->id(), options, name));
 }
 
 void ObjectList::refresh_object_settings(int obj_idx)
@@ -7466,10 +7789,18 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
     else if (col == colSinking) {
         Plater *    plater = wxGetApp().plater();
         GLCanvas3D *cnv    = plater->canvas3D();
-        Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
         int obj_idx, vol_idx;
         get_selected_item_indexes(obj_idx, vol_idx, item);
-        (*m_objects)[obj_idx]->ensure_on_bed();
+        if (obj_idx < 0 || obj_idx >= int(m_objects->size()))
+            return;
+        if (!(*m_objects)[obj_idx]->auto_drop) {
+            // Auto-Drop (D16): the icon of an object with Auto-Drop off turns it on, which drops the object (D9).
+            cnv->get_selection().set_auto_drop({ obj_idx }, true);
+            return;
+        }
+        Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
+        // Orca #16501: shift on request also when Auto-Drop is off (D10), which keeps the flag.
+        (*m_objects)[obj_idx]->ensure_on_bed(false, true);
         cnv->reload_scene(true, true);
         update_info_items(obj_idx);
         notify_instance_updated(obj_idx);
@@ -7500,8 +7831,8 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
     auto column = GetColumn(col);
     const auto renderer = column->GetRenderer();
     if (!renderer->GetEditorCtrl()) {
-        renderer->StartEditing(item, GetItemRect(item, column));
-        if (col == colName) // TODO: for colName editing, disable shortcuts
+        // Orca #18226: layers and ranges open no editor, so no EDITING_DONE would restore the shortcuts.
+        if (renderer->StartEditing(item, GetItemRect(item, column)) && col == colName)
             SetAcceleratorTable(wxNullAcceleratorTable);
     }
 #ifdef __WXOSX__
@@ -7520,8 +7851,8 @@ void ObjectList::OnEditingDone(wxDataViewEvent &event)
             int plate_idx = -1;
             m_objects_model->GetItemType(event.GetItem(), plate_idx);
             if (plate_idx >= 0) {
-                auto plate = wxGetApp().plater()->get_partplate_list().get_plate(plate_idx);
-                m_objects_model->SetCurSelectedPlateFullName(plate_idx, plate->get_plate_name());
+                if (auto plate = wxGetApp().plater()->get_partplate_list().get_plate(plate_idx))
+                    m_objects_model->SetCurSelectedPlateFullName(plate_idx, plate->get_plate_name());
             }
         }
     }
@@ -7635,6 +7966,7 @@ void ObjectList::on_plate_added(PartPlate* part_plate)
 
 void ObjectList::on_plate_deleted(int plate_idx)
 {
+    cancel_item_editing();
     m_objects_model->DeletePlate(plate_idx);
 
     wxDataViewItemArray top_list;
@@ -7646,6 +7978,7 @@ void ObjectList::on_plate_deleted(int plate_idx)
 
 void ObjectList::reload_all_plates(bool notify_partplate)
 {
+    cancel_item_editing();
     m_prevent_canvas_selection_update = true;
 
     // Unselect all objects before deleting them, so that no change of selection is emitted during deletion.
@@ -7822,32 +8155,9 @@ ModelObject* ObjectList::object(const int obj_idx) const
 
 void ObjectList::apply_object_instance_transfrom_to_all_volumes(ModelObject *model_object, bool need_update_assemble_matrix)
 {
-    const Geometry::Transformation &instance_transformation  = model_object->instances[0]->get_transformation();
-    Vec3d                           original_instance_center = instance_transformation.get_offset();
-
-    if (need_update_assemble_matrix) {
-        // apply the instance_transform(except offset) to assemble_transform
-        Geometry::Transformation instance_transformation_copy = instance_transformation;
-        instance_transformation_copy.set_offset(Vec3d(0, 0, 0)); // remove the effect of offset
-        const Transform3d &instance_inverse_matrix = instance_transformation_copy.get_matrix().inverse();
-        const Transform3d &assemble_matrix         = model_object->instances[0]->get_assemble_transformation().get_matrix();
-        Transform3d        new_assemble_transform  = assemble_matrix * instance_inverse_matrix;
-        model_object->instances[0]->set_assemble_from_transform(new_assemble_transform);
-    }
-
-    // apply the instance_transform to volumn
-    const Transform3d &transformation_matrix = instance_transformation.get_matrix();
-    for (ModelVolume *volume : model_object->volumes) {
-        const Transform3d &volume_matrix = volume->get_matrix();
-        Transform3d        new_matrix    = transformation_matrix * volume_matrix;
-        volume->set_transformation(new_matrix);
-    }
-    model_object->instances[0]->set_transformation(Geometry::Transformation());
-
-    model_object->ensure_on_bed();
-    // keep new instance center the same as the original center
-    model_object->translate(-original_instance_center);
-    model_object->translate_instances(original_instance_center);
+    // Orca #17617: every instance keeps its place on the plate and in the assembly view (the maths is in
+    // ModelObject::bake_instance_transformation_into_volumes(), where it is unit tested).
+    model_object->bake_instance_transformation_into_volumes(need_update_assemble_matrix);
 
     // update the cache data in selection to keep the data of ModelVolume and GLVolume are consistent
     wxGetApp().plater()->update();

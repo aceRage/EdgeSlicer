@@ -25,6 +25,7 @@
 #include <array>
 #include <cstdint>
 #include <float.h>
+#include <optional>
 #include <set>
 #include <unordered_set>
 
@@ -278,6 +279,10 @@ private:
     // EDGE (#642 memory guard): set when the toolpaths were not loaded because memory ran low while
     // slicing; libvgcode then holds only a per-layer summary (layers, times, roles) and draws nothing.
     mutable bool m_no_render_path { false };
+    // EDGE (Low RAM mode PR 3, D6): the toolpaths were loaded without travel moves (travel hidden in Low RAM).
+    // Showing travel loads them again with it, at the next idle (m_travel_reload_queued).
+    bool m_travels_skipped { false };
+    bool m_travel_reload_queued { false };
     bool m_is_dark = false;
 
     libvgcode::Viewer m_viewer;
@@ -480,8 +485,8 @@ public:
     bool   bench_multicolour_active() const { return m_viewer.is_multicolour_preview_active(); }
     // ORCA (#15769): select a view type in the preview combo box and apply it
     void select_view_type(libvgcode::EViewType type);
-    // ORCA: apply the "preview_default_view_type" preference, see the definition for the supported values
-    void apply_default_view_type();
+    // ORCA: apply the "preview_default_view_type" preference, or the view of the calibration being previewed
+    void apply_default_view_type(std::optional<libvgcode::EViewType> calibration_view = std::nullopt);
     // ORCA: stable, locale independent name of a view type, as stored in the application config
     static std::string view_type_to_config_name(libvgcode::EViewType type);
     static bool view_type_from_config_name(const std::string& name, libvgcode::EViewType& type);

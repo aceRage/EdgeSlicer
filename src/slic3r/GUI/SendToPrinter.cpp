@@ -1,4 +1,5 @@
 #include "SendToPrinter.hpp"
+#include "PopupDeviceSort.hpp"
 #include "I18N.hpp"
 
 #include "libslic3r/Utils.hpp"
@@ -858,7 +859,8 @@ void SendToPrinterDialog::on_print_job_cancel(wxCommandEvent &evt)
 std::vector<std::string> SendToPrinterDialog::sort_string(std::vector<std::string> strArray)
 {
     std::vector<std::string> outputArray;
-    std::sort(strArray.begin(), strArray.end());
+    // Natural, case-insensitive: "Printer 2" before "Printer 10" (PopupDeviceSort.hpp).
+    std::sort(strArray.begin(), strArray.end(), [](const std::string &a, const std::string &b) { return natural_compare(a, b) < 0 || (natural_compare(a, b) == 0 && a < b); });
     std::vector<std::string>::iterator st;
     for (st = strArray.begin(); st != strArray.end(); st++) { outputArray.push_back(*st); }
 

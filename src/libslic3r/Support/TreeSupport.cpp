@@ -1000,6 +1000,10 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
     m_vertical_enforcer_points.clear();
     m_object->project_and_append_custom_facets(false, EnforcerBlockerType::ENFORCER, enforcers, &m_vertical_enforcer_points);
     m_object->project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers);
+    // The overhangs the fin walls hold (Support/FinWalls.hpp) get no support. No-op with the walls off.
+    m_object->append_fin_wall_blockers(blockers);
+    // Painted anchor points enforce support too, like enforcer paint (added after the blockers, so they win). No-op with Support anchors Off.
+    m_object->append_anchor_paint_enforcers(enforcers);
 
     if (is_auto(stype) && config_remove_small_overhangs) {
         // remove small overhangs
@@ -1516,8 +1520,26 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                 //m_object->print()->set_status(70, (boost::format(_u8L("Support: generate toolpath at layer %d")) % layer_id).str());
 
                 SupportLayer* ts_layer = m_object->get_support_layer(layer_id);
-                Flow support_flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
-                Flow interface_flow = support_material_interface_flow(m_object, ts_layer->height); // update flow using real support layer height
+                // Mixed nozzle diameters: a layer the support merge plan pinned to another nozzle prints its base and
+                // interface at that nozzle's line width, and the spacing and density below follow that width, so a 0.8
+                // does not lay 0.22 mm lines at the 0.2's pitch (owner hand test 2026-12-03, plate 4). The planned
+                // diameters are 0 on every single-diameter plate, which keeps the flows below.
+                const bool planned_base      = ts_layer->planned_nozzle_diameter > EPSILON;
+                const bool planned_interface = ts_layer->planned_interface_nozzle_diameter > EPSILON;
+                Flow support_flow = planned_base ?
+                    m_support_params.support_material_flow_for_nozzle(ts_layer->planned_nozzle_diameter, float(ts_layer->height),
+                                                                      ts_layer->planned_filament_id) :
+                    Flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
+                Flow interface_flow = planned_interface ?
+                    m_support_params.support_material_interface_flow_for_nozzle(ts_layer->planned_interface_nozzle_diameter,
+                                                                                float(ts_layer->height), ts_layer->planned_interface_filament_id) :
+                    support_material_interface_flow(m_object, ts_layer->height); // update flow using real support layer height
+                const coordf_t layer_interface_density = planned_interface ?
+                    std::min(1., interface_flow.spacing() / (object_config.support_interface_spacing.value + interface_flow.spacing())) :
+                    interface_density;
+                const coordf_t layer_bottom_interface_density = planned_interface ?
+                    std::min(1., interface_flow.spacing() / (object_config.support_bottom_interface_spacing.value + interface_flow.spacing())) :
+                    bottom_interface_density;
                 coordf_t support_spacing         = object_config.support_base_pattern_spacing.value + support_flow.spacing();
                 coordf_t support_density         = std::min(1., support_flow.spacing() / support_spacing);
                 ts_layer->support_fills.no_sort = false;
@@ -1648,7 +1670,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                         else {
                             polys.push_back(poly);
                         }
-                        fill_params.density = interface_density;
+                        fill_params.density = layer_interface_density;
                         fill_params.dont_adjust = true;
                     }
                     // Ultra (support groups, Stage 4b): the roof this layer carries was drawn once,
@@ -1666,7 +1688,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                         // roof_1st_layer
                         // ORCA: Roof1stLayer may be printed with base material when it acts as a contact layer.
                         bool interface_as_base = area_group.interface_as_base;
-                        fill_params.density = interface_density;
+                        fill_params.density = layer_interface_density;
                         // Note: spacing means the separation between two lines as if they are tightly extruded
                         filler_Roof1stLayer->spacing = interface_flow.spacing();
                         filler_Roof1stLayer->angle = m_support_params.support_interface_angle(area_group.interface_id);
@@ -1678,7 +1700,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                         // generate a perimeter first to support interface better
                         ExtrusionEntityCollection* temp_support_fills = new ExtrusionEntityCollection();
                         make_perimeter_and_infill(temp_support_fills->entities, poly, 1, interface_base_flow, interface_role,
-                            filler_Roof1stLayer.get(), interface_density, false);
+                            filler_Roof1stLayer.get(), layer_interface_density, false);
                         temp_support_fills->no_sort = true; // make sure loops are first
                         if (!temp_support_fills->entities.empty())
                             ts_layer->support_fills.entities.push_back(temp_support_fills);
@@ -1687,7 +1709,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                     } else if (area_group.type == SupportLayer::FloorType) {
                         // floor_areas
                         bool interface_as_base = area_group.interface_as_base;
-                        fill_params.density = bottom_interface_density;
+                        fill_params.density = layer_bottom_interface_density;
                         filler_interface->spacing = interface_flow.spacing();
 
                         fill_params.dont_sort = (m_object_config->support_interface_pattern == smipGrid ||
@@ -1703,7 +1725,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                     } else if (area_group.type == SupportLayer::RoofType) {
                         // roof_areas
                         bool interface_as_base = area_group.interface_as_base;
-                        fill_params.density       = interface_density;
+                        fill_params.density       = layer_interface_density;
                         filler_interface->spacing = interface_flow.spacing();
 
                         fill_params.dont_sort = (m_object_config->support_interface_pattern == smipGrid ||
@@ -1724,8 +1746,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                         // (fold_base_areas_multi_diameter) is one extrusion of the slab height, by the nozzle the plan
                         // picked. base_slab_height is 0 on every single-diameter plate.
                         if (ts_layer->base_slab_height > EPSILON && ! (layer_id == 0 && m_raft_layers == 0))
-                            flow = Flow(float(support_extrusion_width), float(ts_layer->base_slab_height),
-                                        float(ts_layer->planned_nozzle_diameter > EPSILON ? ts_layer->planned_nozzle_diameter : nozzle_diameter));
+                            flow = support_flow.with_height(float(ts_layer->base_slab_height));
                         bool need_infill = with_infill;
                         if(m_object_config->support_base_pattern==smpDefault)
                             need_infill &= area_group.need_infill;
@@ -2018,6 +2039,22 @@ void TreeSupport::generate()
         group_context.params.reserve(group_context.groups.size());
         for (const PrintObject::SupportGroup &group : group_context.groups)
             group_context.params.emplace_back(*m_object, group.config);
+        // Modifier support groups, D5: settle the slivers once, on the roofs and floors
+        // draw_circles() made, before generate_toolpaths() splits them layer by layer. Top roof
+        // first, so the layers under it read the same answer. A no-op without a labelled modifier.
+        if (support_groups_have_modifier_claims(group_context.groups)) {
+            std::vector<SupportGroupSurface> surfaces;
+            for (const SupportLayer *ts_layer : m_object->support_layers()) {
+                if (! ts_layer->roof_areas.empty())
+                    surfaces.push_back({ support_group_object_layer_index_at(ts_layer->print_z, group_context.object_layer_zs, true),
+                                         to_polygons(ts_layer->roof_areas), true });
+                if (! ts_layer->floor_areas.empty())
+                    surfaces.push_back({ support_group_object_layer_index_at(ts_layer->print_z, group_context.object_layer_zs, false),
+                                         to_polygons(ts_layer->floor_areas), false });
+            }
+            m_object->set_support_group_modifiers_with_interface(
+                support_group_resolve_slivers(*m_object, group_context.groups, group_context.claims, m_support_params, std::move(surfaces)));
+        }
     }
     generate_toolpaths(group_context.active() ? &group_context : nullptr);
     profiler.stage_finish(STAGE_GENERATE_TOOLPATHS);
@@ -2815,7 +2852,7 @@ void TreeSupport::draw_circles()
                         } else
                             expanded_base_areas.emplace_back(expoly);
                     }
-                    ts_layer->base_areas = std::move(expanded_base_areas);
+                    ts_layer->base_areas = intersection_ex(expanded_base_areas, m_machine_border);
                 }
 
                 // Orca: Final tree base polygons may be too close above model surfaces.
@@ -4257,6 +4294,17 @@ TreeSupportData::TreeSupportData(const PrintObject &object, coordf_t xy_distance
         else
             m_layer_outlines_below.push_back(union_ex(m_layer_outlines_below.end()[-1], outline));
     }
+    // Fin walls: no-op with the walls off.
+    {
+        std::vector<Polygons> walls;
+        object.append_fin_wall_obstacles(walls);
+        if (! walls.empty()) {
+            m_fin_wall_obstacles.assign(object.layers().size(), ExPolygons());
+            for (size_t i = 0; i < walls.size() && i < m_fin_wall_obstacles.size(); ++i)
+                if (! walls[i].empty())
+                    m_fin_wall_obstacles[i] = union_ex(walls[i]);
+        }
+    }
 }
 
 const ExPolygons& TreeSupportData::get_collision(coordf_t radius, size_t layer_nr) const
@@ -4334,6 +4382,9 @@ const ExPolygons& TreeSupportData::calculate_collision(const RadiusLayerPair& ke
     assert(key.layer_nr < m_layer_outlines.size());
 
     ExPolygons collision_areas = offset_ex(m_layer_outlines[key.layer_nr], scale_(key.radius+m_xy_distance));
+    // Fin walls (collision only; never with the walls off).
+    if (key.layer_nr < m_fin_wall_obstacles.size() && ! m_fin_wall_obstacles[key.layer_nr].empty())
+        collision_areas = union_ex(collision_areas, offset_ex(m_fin_wall_obstacles[key.layer_nr], scale_(key.radius)));
     collision_areas = expolygons_simplify(collision_areas, scale_(m_radius_sample_resolution));
     // collision_areas.emplace_back(m_machine_border);
     const auto ret = m_collision_cache.insert({ key, std::move(collision_areas) });

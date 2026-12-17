@@ -1,4 +1,5 @@
 #include "RemoteEvents.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
@@ -183,13 +184,13 @@ static std::string job_key(const std::string& job)
         const size_t n = std::strlen(suffix);
         if (str.size() <= n) return false;
         for (size_t i = 0; i < n; ++i)
-            if (std::tolower((unsigned char) str[str.size() - n + i]) != std::tolower((unsigned char) suffix[i])) return false;
+            if (Slic3r::ascii_tolower((unsigned char) str[str.size() - n + i]) != Slic3r::ascii_tolower((unsigned char) suffix[i])) return false;
         return true;
     };
     static const char* const exts[] = { ".gcode.3mf", ".gcode.gz", ".3mf", ".gcode", ".gco", ".bgcode" };
     for (const char* e : exts)
         if (ends_with_ci(s, e)) { s.resize(s.size() - std::strlen(e)); break; }
-    for (char& c : s) c = (char) std::tolower((unsigned char) c);
+    for (char& c : s) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     // Whatever the extension left behind.
     while (!s.empty() && (s.back() == ' ' || s.back() == '	' || s.back() == '.')) s.pop_back();
     return s;
@@ -655,6 +656,22 @@ static std::vector<PrintErrorEventAction> print_error_event_actions(const std::s
     return out;
 }
 
+bool is_push_suppressed_hms(const std::string& code)
+{
+    // A2L firmware advisory, see the header: prints are unaffected, so no push.
+    static const char* const SUPPRESSED[] = {"0500050000010031"};
+    for (const char* c : SUPPRESSED)
+        if (code == c) return true;
+    return false;
+}
+
+std::string first_push_hms_code(const std::vector<std::string>& codes)
+{
+    for (const std::string& c : codes)
+        if (!is_push_suppressed_hms(c)) return c;
+    return std::string();
+}
+
 // GUI thread: reading a MachineObject is field access, no network and no locks - which is why the
 // Bambu half of the snapshot is taken on the heartbeat itself.
 static void snapshot_bambu(Snapshot& s)
@@ -707,6 +724,8 @@ static void snapshot_bambu(Snapshot& s)
             // a notification. HMS_COMMON and HMS_INFO are the printer's chatter and stay off.
             for (HMSItem& item : m->hms_list) {
                 if (item.msg_level != HMS_FATAL && item.msg_level != HMS_SERIOUS) continue;
+                // Still on the Device page, but not a push: see is_push_suppressed_hms.
+                if (is_push_suppressed_hms(item.get_long_error_code())) continue;
                 p.error_code   = item.get_long_error_code();
                 p.error_is_hms = true; // not the print_error: a stop's reason may still follow
                 if (HMSQuery* q = wxGetApp().get_hms_query())
@@ -720,6 +739,7 @@ static void snapshot_bambu(Snapshot& s)
         for (HMSItem& item : m->hms_list) {
             if (item.msg_level != HMS_FATAL && item.msg_level != HMS_SERIOUS) continue;
             const std::string c = item.get_long_error_code();
+            if (is_push_suppressed_hms(c)) continue;
             if (std::find(p.active_codes.begin(), p.active_codes.end(), c) == p.active_codes.end()) p.active_codes.push_back(c);
         }
         s.printers[p.id] = p;

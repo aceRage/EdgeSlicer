@@ -15,6 +15,7 @@
 #include "libslic3r/Arrange.hpp"
 #include "Plater.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "GLCanvas3D.hpp"
@@ -579,6 +580,16 @@ public:
     //invalid sliced result
     void update_slice_result_valid_state(bool valid = false);
 
+    // Low RAM mode (tests/design_low_memory_slicing.md, PR 2): a sliced plate the user leaves keeps only its G-code.
+    // release_slice_data() frees the Print's layers (Print::release_slice_data()) and the result's moves
+    // (GCodeProcessorResult::release_moves()); the result stays valid. Call only while the background process is
+    // not working on this plate. True if anything was freed.
+    bool release_slice_data();
+    // Brings back the moves of a released result from its G-code file (Print::reload_gcode_moves()) before
+    // something needs them (the preview). If the file cannot be read, the plate turns unsliced. True when
+    // the result has its moves afterwards (or never released them).
+    bool reload_released_moves();
+
     void update_slicing_percent(float percent)
     {
         m_slice_percent = percent;
@@ -673,6 +684,8 @@ class PartPlateList : public ObjectBase
     PrinterTechnology  printer_technology;
 
     std::vector<PartPlate*> m_plate_list;
+    // Orca #17569: custom G-codes of plates removed by delete / undo / redo, restored if the plate comes back.
+    std::map<ObjectID, CustomGCode::Info> m_custom_gcodes_by_plate_id;
     std::map<int, PrintBase*> m_print_list;
     std::map<int, GCodeResult*> m_gcode_result_list;
     std::mutex m_plates_mutex;
@@ -915,6 +928,9 @@ public:
 
     //move the plate to position index
     int move_plate_to_index(int old_index, int new_index);
+    // Orca #17569: custom G-codes are keyed by plate index; re-key them by plate ID after plates are reordered.
+    std::vector<ObjectID> get_plate_ids() const;
+    void remap_custom_gcodes(const std::vector<ObjectID>& plate_ids_before);
 
     //lock plate
     int lock_plate(int index, bool state);

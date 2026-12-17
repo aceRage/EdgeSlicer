@@ -18,9 +18,14 @@
 // layers: they are an addition like the side stabilizers (Stabilizers.hpp), with or without Enable
 // supports, never a support type. Tines are always on an object layer's print_z with its height:
 // with supports off, between supports or with an independent support layer height, the fins insert
-// their own support layers at the object's heights and keep out of every support layer whose Z range
-// overlaps theirs, so nothing prints twice. A tine that would cross other support is left out (and
-// counted), never moved to another height.
+// their own support layers at the object's heights, so nothing prints twice.
+//
+// Fins win the space (owner, 2026-11-27): fins hold most tall parts better than support does, so the
+// normal and tree support the generators made is cut back from the fins' footprint by the fin gap
+// (displace_supports_for_fins, run before the side stabilizers), and the fins are planned exactly as
+// the bake plans them, with nothing but support blockers in their way. The side stabilizers are not
+// cut back: the fins keep out of every stabilizer whose Z range overlaps theirs, and a tine that would
+// cross one is left out (and counted), never moved to another height.
 //
 // The planner and the slicer work on plain layer outlines and a FinSettings, not on a PrintObject, so
 // the bake (PR 2) and the tests run them the same way.
@@ -31,6 +36,7 @@
 #include "Stabilizers.hpp"
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -51,6 +57,8 @@ static constexpr double FOOT_HEIGHT = 1.;
 static constexpr double FOOT_GROWTH = 1.;
 // A part whose centre of mass lies less than this beyond its bed contact is balanced: fins on both sides.
 static constexpr double LEAN_MIN = 0.5;
+// A painted fin's centre line starts this far behind its painted spot, inside the part, mm.
+static constexpr double PAINTED_INSET = 2.;
 // A tine bridges at most the fin gap plus this, mm; a wider opening (the part drawing away above a
 // fin) gets no tine there.
 static constexpr double TINE_MAX_EXTRA_SPAN = 1.;
@@ -68,6 +76,9 @@ struct FinSettings
     bool            tine_base_rows = true;  // tines every other layer up to TINE_BASE_ROWS_HEIGHT
     bool            lean_side_only = true;
     double          line_width     = 0.42;  // the support line width, mm
+    // The overhang fin walls are on (FinWalls.hpp): a spot painted on a downward face asks for a wall under it
+    // (owner D8), so the fins leave it to the walls instead of reporting it unreachable.
+    bool            downward_to_walls = false;
 
     bool auto_fins() const { return mode == sfmAuto; }
     bool painted_fins() const { return mode != sfmOff; }
@@ -129,8 +140,10 @@ struct FinReport
     size_t             painted               = 0;  // painted fin spots
     size_t             painted_placed        = 0;
     size_t             painted_on_auto       = 0;  // an automatic fin already stands there
+    size_t             painted_shared        = 0;  // a painted fin of the same stroke already stands there
     bool               painted_without_paint = false;
     std::vector<Vec3d> unreachable;                // painted spots no fin standing on the bed reaches
+    size_t             painted_to_walls      = 0;  // painted spots on a downward face, left to the fin walls
     size_t             blocked               = 0;  // fins removed by painted support blockers
     size_t             tines                 = 0;
     size_t             tines_skipped         = 0;  // tines left out where other support prints
@@ -159,18 +172,98 @@ struct FinSlice
     ExPolygons body;
     Polylines  tines;
     ExPolygons tine_areas;
+    // The bake only (FinBake.hpp): the fin walls' one-bead tops along their centre lines, kept apart from the tines
+    // because a tine is rebuilt from its first and last point and a tip follows a bent centre line. The live
+    // generator prints the tips with the tines (to_fin_slices) and leaves these empty.
+    Polylines  tips;
+    ExPolygons tip_areas;
 };
 
 // The plan's sections at the layers. Each fin layer stands on the one below (it never grows), keeps the
 // gap off the part on its layer and on the layers up to the gap above, and keeps out of `obstacles[i]`
 // (other support on overlapping Z ranges, blocker volumes) grown by half a line. A fin whose band touches
 // `blockers[i]` (painted support blockers) on any layer is left out whole. Either may be null.
+// `clip` (may be null) is part_clearance(layers, settings.gap), computed once by the caller.
 std::vector<FinSlice> slice_fins(const std::vector<FinLayer> &layers, const FinSettings &settings, const FinPlan &plan,
                                  const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
-                                 FinReport *report, const std::function<void()> &throw_if_canceled);
+                                 FinReport *report, const std::function<void()> &throw_if_canceled,
+                                 const std::vector<ExPolygons> *clip = nullptr);
 
-// The painted fin spots of a PrintObject (paint state SUPPORT_FIN, one spot per patch).
+// How often plan_fins and plan_walls (FinWalls.hpp) ran in this process, for the one-plan-per-slice test.
+size_t fin_plan_count();
+size_t wall_plan_count();
+
+// --- shared by the fins and the overhang fin walls (FinWalls.hpp) ------------------------------------
+
+// What a fin or a wall keeps the gap off on each layer: the part on its layer and on the layers up to the gap
+// above (the next layer always, or an overhang would print straight onto the wall's top), grown by the gap.
+// The fins count a layer as within the gap by its top; `by_bottom` (the fin walls) by its bottom, so the
+// space under a ceiling is the gap rounded up to whole layers, never less.
+std::vector<ExPolygons> part_clearance(const std::vector<FinLayer> &layers, double gap, bool by_bottom = false);
+
+// `obstacles` grown by half a line, one per layer (empty where there are none, or all empty for null).
+std::vector<ExPolygons> grown_obstacles(size_t n, const std::vector<ExPolygons> *obstacles, double line_width);
+
+// One band (a fin or a fin wall) through the layers from the bed up. On layer i the section is band_at(i)
+// (false ends the band) minus clip[i] and keep_out[i]; on the bed on_bed (may be null) filters it, above it
+// the section never grows (it is cut to the layer below's); slivers under half a line and specks under
+// 0.3 x 0.3 mm are dropped, and an empty section ends the band. on_layer(i, sec) sees each section and may
+// change it: what it leaves is what the next layer stands on.
+// `standable` (may be null: on the bed only, the edge fins' and Auto walls' rule) gives, per layer, where a band may
+// start above the bed (on the part's top, a gap under it): there the section is not cut to the layer below's, and an
+// empty section does not end the band (band_at still does).
+void slice_band(const std::vector<FinLayer> &layers, const std::vector<ExPolygons> &clip, const std::vector<ExPolygons> &keep_out,
+                double line_width, const std::function<bool(size_t, ExPolygons &)> &band_at,
+                const std::function<void(ExPolygons &)> &on_bed, const std::function<void(size_t, ExPolygons &)> &on_layer,
+                const std::vector<ExPolygons> *standable = nullptr);
+
+// The tine of fin `f` on a layer: a single bead along the centre line from inside the wall `section`, across the
+// opening, tine_depth into the part's section. False when the wall is not on the centre line there, the part is
+// not in front of it, or the opening is wider than a tine bridges (gap + TINE_MAX_EXTRA_SPAN).
+bool make_tine(const Fin &f, const FinLayer &layer, const ExPolygons &section, const FinSettings &settings, Polyline &path,
+               ExPolygon &area);
+
+// The sections into the object's support layers at the object layers' heights (support layers are inserted
+// where none exist): bodies as solid concentric loops, tines as one-bead open paths, with the object layer's
+// support flow. The tines are moved out of `slices`.
+void emit_fin_slices(PrintObject &object, std::vector<FinSlice> &slices);
+
+// The fin spots of painted patches: one per patch, or for a patch longer than `spacing` (along its long axis)
+// one per spacing of its length, spread along it (owner 2026-12-07: a long stroke gets fins along it).
+std::vector<stabilizers::PaintedSpot> fin_spots_of_patches(const std::vector<stabilizers::PaintedPatch> &patches, double spacing);
+// The painted fin spots of a PrintObject (paint state SUPPORT_FIN), split at the object's fin spacing.
 std::vector<stabilizers::PaintedSpot> painted_fin_spots(const PrintObject &object);
+
+// A painted fin spot on a downward face (no side to stand a fin beside, facing the bed): with the fin walls on
+// it asks for a wall under it (D8).
+bool is_downward_spot(const stabilizers::PaintedSpot &spot);
+
+// Per object layer: the support blocker volumes (`volumes`, obstacles for slice_fins) and the painted
+// support blockers (`painted`, which remove the fins they touch).
+void fin_blockers(const PrintObject &object, std::vector<ExPolygons> &volumes, std::vector<ExPolygons> &painted);
+
+// The fins of a PrintObject for one support step: planned once, sliced once with nothing but support blockers in
+// the way (what the live fins print with no stabilizers about, and what the bake builds), with the clearance the
+// live slicing reuses. The displacement, the fin walls and the live fins all read this one plan.
+struct FinStepPlan
+{
+    std::vector<FinLayer>   layers;
+    FinSettings             settings;
+    FinPlan                 plan;
+    FinReport               report;       // plan_fins' report
+    std::vector<ExPolygons> clip;         // part_clearance(layers, settings.gap)
+    std::vector<ExPolygons> volumes;      // fin_blockers
+    std::vector<ExPolygons> painted;
+    FinReport               free_report;  // the slicing with blockers only
+    std::vector<ExPolygons> footprint;    // walls and tines of that slicing, per layer
+};
+
+// Null unless support_fins is on, the object has at least two layers and no raft.
+std::shared_ptr<const FinStepPlan> make_fin_step_plan(const PrintObject &object, const std::function<void()> &throw_if_canceled);
+
+// The fins' footprint per object layer (walls and tines), planned and sliced with nothing but support
+// blockers in the way: what the live fins print with no stabilizers about, and what the bake builds.
+std::vector<ExPolygons> fin_footprints(const PrintObject &object, const std::function<void()> &throw_if_canceled);
 
 // The objects whose support fins are on (by their own config or the print's): an export for Bambu Studio
 // drops the setting, so they would print there without fins.
@@ -182,5 +275,19 @@ std::vector<std::string> objects_with_live_fins(const Model &model, const Dynami
 // layer heights where none exist. No-op unless support_fins is on; refused (report.refused_raft) with a
 // raft. Runs inside the support step, after the support generators and the side stabilizers.
 fins::FinReport generate_fin_supports(PrintObject &object, const std::function<void()> &throw_if_canceled);
+
+// Fins win the space: cuts the support the generators made (support_fills, interface partitions, islands
+// and tree areas) back from the fins' footprint by the fin gap plus a support line, on every support
+// layer whose Z range overlaps a fin layer. Run after the support generators and before the side
+// stabilizers and generate_fin_supports. No-op unless support_fins is on (fins off: the support is
+// untouched); nothing with a raft. Returns the number of support extrusions cut or dropped.
+struct FinDisplaceReport
+{
+    size_t cut       = 0;  // support extrusions cut or dropped
+    size_t tree_cut  = 0;  // of those, on tree support layers, where a fin wall crossed a branch
+    size_t floating  = 0;  // tree branch sections left with nothing under them by the cut (fin walls on only)
+    double floating_z = -1.;
+};
+size_t displace_supports_for_fins(PrintObject &object, const std::function<void()> &throw_if_canceled, FinDisplaceReport *report = nullptr);
 
 } // namespace Slic3r

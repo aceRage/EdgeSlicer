@@ -203,7 +203,8 @@ function ShowProjectInfo( p3MF )
 // keep only the named attributes: img src (https only, no userinfo), alt, width, height, title;
 // a href (http(s) or '#', no userinfo) and title. Formatting tags keep no attributes. srcset,
 // <source>, on*, dynsrc,
-// lowsrc, imagesrcset, style, svg, ping and longdesc are therefore dropped. The page is file://
+// lowsrc, imagesrcset, svg, ping and longdesc are therefore dropped; style is reduced to the
+// SafeStyle whitelist on formatting tags and dropped elsewhere. The page is file://
 // so mixed content is not blocked — that is why srcset/<source> are removed, not prefix-checked.
 // Parsing in a DOMParser document is inert (no script runs, nothing loads).
 function EscapeHtml( s )
@@ -243,6 +244,56 @@ function SafeKeepUrl( raw, httpsOnly )
 	}
 }
 
+// Q4 (owner 2026-11-30): MakerWorld descriptions keep their colour, weight, slant, underline,
+// alignment and (bounded) size. A style attribute keeps only those properties, each checked by
+// value; a declaration with url(, expression, var(, a backslash, a comment, a quote, @ or < >
+// (or any other property: position, behavior, display ...) is dropped.
+var SAFE_STYLE_COLOR=/^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla)\(\s*[0-9.]+%?\s*(,\s*[0-9.]+%?\s*){2,3}\)|[a-z]{3,20})$/;
+var SAFE_STYLE_RULES={
+	'color':function(v){ return SAFE_STYLE_COLOR.test(v); },
+	'background-color':function(v){ return SAFE_STYLE_COLOR.test(v); },
+	'font-weight':function(v){ return /^(normal|bold|bolder|lighter|[1-9]00)$/.test(v); },
+	'font-style':function(v){ return /^(normal|italic|oblique)$/.test(v); },
+	'text-decoration':function(v){ return /^(none|underline|line-through|overline)(\s+(underline|line-through|overline))*$/.test(v); },
+	'text-decoration-line':function(v){ return /^(none|underline|line-through|overline)(\s+(underline|line-through|overline))*$/.test(v); },
+	'text-align':function(v){ return /^(left|right|center|justify|start|end)$/.test(v); },
+	'font-size':function(v){
+		if( /^(xx-small|x-small|small|medium|large|x-large|xx-large|smaller|larger)$/.test(v) )
+			return true;
+		let m=/^([0-9]+(\.[0-9]+)?)(px|pt|em|rem|%)$/.exec(v);
+		if( !m )
+			return false;
+		let n=parseFloat(m[1]);
+		let range={px:[8,48],pt:[6,36],em:[0.5,3],rem:[0.5,3],'%':[50,300]}[m[3]];
+		return n>=range[0] && n<=range[1];
+	}
+};
+
+function SafeStyle( raw )
+{
+	let out=[];
+	let decls=String(raw).split(';');
+	for( let i=0;i<decls.length;i++ )
+	{
+		let d=decls[i];
+		let colon=d.indexOf(':');
+		if( colon<0 )
+			continue;
+		let prop=d.substring(0,colon).trim().toLowerCase();
+		let val=d.substring(colon+1).trim().toLowerCase().replace(/\s*!important$/,'');
+		if( !SAFE_STYLE_RULES.hasOwnProperty(prop) )
+			continue;
+		if( /url\s*\(|expression|var\s*\(|[\\<>"'@]|\/\*|\*\/|javascript|behavior|binding/.test(val) )
+			continue;
+		if( SAFE_STYLE_RULES[prop](val) )
+			out.push(prop+': '+val);
+	}
+	return out.join('; ');
+}
+
+var SAFE_STYLE_TAGS={p:1,div:1,span:1,font:1,h1:1,h2:1,h3:1,h4:1,h5:1,h6:1,li:1,ul:1,ol:1,td:1,th:1,
+	b:1,i:1,em:1,strong:1,u:1,s:1,strike:1,small:1,mark:1,sub:1,sup:1,blockquote:1,a:1,figcaption:1};
+
 function SafeHtml( html )
 {
 	let doc=new DOMParser().parseFromString('<!DOCTYPE html><html><body>'+String(html)+'</body></html>','text/html');
@@ -262,7 +313,7 @@ function SafeHtml( html )
 		table:{},thead:{},tbody:{},tfoot:{},tr:{},
 		th:{colspan:1,rowspan:1},td:{colspan:1,rowspan:1},
 		figure:{},figcaption:{},picture:{},
-		abbr:{title:1},cite:{},q:{}
+		abbr:{title:1},cite:{},q:{},font:{}
 	};
 	let all=doc.body.querySelectorAll('*');
 	for( let i=0;i<all.length;i++ )
@@ -273,6 +324,15 @@ function SafeHtml( html )
 		for( let j=el.attributes.length-1;j>=0;j-- )
 		{
 			let name=el.attributes[j].name.toLowerCase();
+			if( name=='style' && allow[tag] && SAFE_STYLE_TAGS[tag] )
+			{
+				let style=SafeStyle(el.attributes[j].value);
+				if( style )
+					el.setAttribute('style',style);
+				else
+					el.removeAttribute(el.attributes[j].name);
+				continue;
+			}
 			if( !ok[name] )
 			{
 				el.removeAttribute(el.attributes[j].name);
@@ -292,6 +352,36 @@ function SafeHtml( html )
 	return doc.body.innerHTML;
 }
 
+// The file name part of a (URI-encoded) picture name or path.
+function CoverBaseName( value )
+{
+	let s=String(value||'');
+	try { s=decodeURIComponent(s); } catch(e) {}
+	let parts=s.split(/[\/\\]/);
+	return parts[parts.length-1];
+}
+
+// The gallery shows the cover picture first (cover_img / ProfileCover names it), as Bambu Studio
+// does; the other pictures keep their order. A list without that picture is left as it is.
+function CoverFirst( list, cover )
+{
+	if( !Array.isArray(list) )
+		return [];
+	let name=CoverBaseName(cover);
+	if( !name )
+		return list;
+	let out=list.slice();
+	for( let i=1;i<out.length;i++ )
+	{
+		if( out[i] && CoverBaseName(out[i]['filename'])==name )
+		{
+			out.unshift(out.splice(i,1)[0]);
+			break;
+		}
+	}
+	return out;
+}
+
 function ShowModelInfo( pModel )
 {
 	//==========Model Info==========
@@ -300,12 +390,6 @@ function ShowModelInfo( pModel )
 	let UploadType=pModel.upload_type.toLowerCase();
 	let sLicence=pModel.license.toUpperCase();
 	let sModelDesc=decodeURIComponent(pModel.description);
-	
-	if( pModel.hasOwnProperty('model_id') )
-	{
-		let m_id=pModel['model_id']+'';
-		UpdateModelID( m_id.trim() );
-	}
 	
 	SendWXDebugInfo("Model Name:  "+sModelName);
 	
@@ -363,9 +447,9 @@ function ShowModelInfo( pModel )
 			break;
 	}
 	
-	$('#Model_Desc').html( SafeHtml(html_decode(sModelDesc)) );
+	$('#Model_Desc').html( SafeHtml(sModelDesc) );
 			
-	let ModelPreviewList=pModel.preview_img;				
+	let ModelPreviewList=CoverFirst(pModel.preview_img, pModel.cover_img);				
     let TotalPreview=ModelPreviewList.length;
 	
 	if( ModelSwiper!=null )
@@ -584,9 +668,9 @@ function ShowProfilelInfo( pProfile )
 	$('#ProfileName').text(sProfileName);
     $('#ProfileAuthor').text(sProfileAuthor);
 		
-	$('#Profile_Desc').html( SafeHtml(html_decode(sProfileDesc)) );
+	$('#Profile_Desc').html( SafeHtml(sProfileDesc) );
 			
-	let ProfilePreviewList=pProfile.preview_img;				
+	let ProfilePreviewList=CoverFirst(pProfile.preview_img, pProfile.cover_img);				
     let TotalPreview=ProfilePreviewList.length;
 	
 	if( ProfileSwiper!=null )

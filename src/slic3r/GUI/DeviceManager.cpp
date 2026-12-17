@@ -1,4 +1,5 @@
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/AsciiCtype.hpp"
 #include "DeviceManager.hpp"
 #include "AccountStatus.hpp"
 #include "FilamentCommands.hpp"
@@ -13,6 +14,8 @@
 #include "BambuNetInfo.hpp"
 #include "AmsMatch.hpp"
 #include "BambuRackTemps.hpp"
+#include "SkipObjects.hpp"
+#include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/Time.hpp"
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/BambuFlowSupport.hpp"
@@ -568,6 +571,11 @@ bool MachineObject::is_lan_mode_printer() const
     if (!dev_connection_type.empty() && dev_connection_type == "lan")
         return true;
     return result;
+}
+
+bool MachineObject::can_lan_print_from_internal_storage() const
+{
+    return GUI::bambu_lan_internal_storage_print(printer_type, is_support_print_with_emmc);
 }
 
 PrinterSeries MachineObject::get_printer_series() const
@@ -2192,6 +2200,12 @@ int MachineObject::command_task_resume()
     return this->publish_json(j.dump(), 1);
 }
 
+int MachineObject::command_task_partskip(const std::vector<int>& part_ids)
+{
+    const json j = GUI::SkipObjects::Bambu::skip_command(part_ids, std::to_string(MachineObject::m_sequence_id++));
+    return this->publish_json(j.dump(), 1);
+}
+
 int MachineObject::command_set_bed(int temp)
 {
     std::string gcode_str = (boost::format("M140 S%1%\n") % temp).str();
@@ -2323,34 +2337,18 @@ int MachineObject::command_ams_calibrate(int ams_id)
 
 int MachineObject::command_ams_filament_settings(int ams_id, int slot_id, std::string filament_id, std::string setting_id, std::string tray_color, std::string tray_type, int nozzle_temp_min, int nozzle_temp_max)
 {
-    int tag_tray_id = 0;
-    int tag_ams_id  = ams_id;
-    int tag_slot_id = slot_id;
-
-    if (tag_ams_id == VIRTUAL_TRAY_ID) {
-        tag_tray_id = VIRTUAL_TRAY_ID;
-        tag_ams_id  = 255; // TODO: Orca hack
-    } else {
-        tag_tray_id = tag_slot_id;
-    }
-
-
-    BOOST_LOG_TRIVIAL(info) << "command_ams_filament_settings, ams_id = " << tag_ams_id << ", slot_id = " << tag_slot_id << ", tray_id = " << tag_tray_id << ", tray_color = " << tray_color
-                            << ", tray_type = " << tray_type << ", filament_id = " << filament_id
-                            << ", setting_id = " << setting_id << ", temp_min: = " << nozzle_temp_min << ", temp_max: = " << nozzle_temp_max;
+    // The payload is built in one place (FilamentCommands.hpp), unit tested per AMS kind; the
+    // single-extruder external spool (VIRTUAL_TRAY_ID) goes out as ams_id 255 / tray_id 254, a
+    // two-extruder printer's 254 / 255 as themselves with tray_id 254 (Bambu Studio).
     json j;
-    j["print"]["command"]       = "ams_filament_setting";
-    j["print"]["sequence_id"]   = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["ams_id"]        = tag_ams_id;
-    j["print"]["slot_id"]       = tag_slot_id;
-    j["print"]["tray_id"]       = tag_tray_id;
-    j["print"]["tray_info_idx"] = filament_id;
-    j["print"]["setting_id"]    = setting_id;
-    // format "FFFFFFFF"   RGBA
-    j["print"]["tray_color"]        = tray_color;
-    j["print"]["nozzle_temp_min"]   = nozzle_temp_min;
-    j["print"]["nozzle_temp_max"]   = nozzle_temp_max;
-    j["print"]["tray_type"]         = tray_type;
+    j["print"]                = GUI::FilamentCommands::ams_filament_setting_json(ams_id, slot_id, filament_id, setting_id, tray_color, tray_type,
+                                                                                 nozzle_temp_min, nozzle_temp_max, is_multi_extruders());
+    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+
+    BOOST_LOG_TRIVIAL(info) << "command_ams_filament_settings, ams_id = " << j["print"]["ams_id"] << ", slot_id = " << slot_id
+                            << ", tray_id = " << j["print"]["tray_id"] << ", tray_color = " << tray_color << ", tray_type = " << tray_type
+                            << ", filament_id = " << filament_id << ", setting_id = " << setting_id << ", temp_min: = " << nozzle_temp_min
+                            << ", temp_max: = " << nozzle_temp_max;
 
     return this->publish_json(j.dump());
 }
@@ -3095,6 +3093,8 @@ void MachineObject::reset()
     subscribe_counter = 3;
     job_id_ = "";
     m_plate_index = -1;
+    m_print_plate_idx = -1;
+    m_partskip_ids.clear();
 
     // reset print_json
     json empty_j;
@@ -3110,7 +3110,12 @@ void MachineObject::reset()
 
 void MachineObject::set_print_state(std::string status)
 {
+    EDGE_LIFECYCLE_ONLY(const bool changed = (print_status != status);)
     print_status = status;
+    EDGE_LIFECYCLE_FIRE_IF(changed, LifecycleEvent::PrintStateChanged,
+        ctx.name = dev_id;
+        ctx.code = LifecycleEvtCode::Ok;
+        ctx.msg  = print_status;);
 }
 
 int MachineObject::connect(bool is_anonymous, bool use_openssl, bool session_up)
@@ -3176,8 +3181,13 @@ bool MachineObject::is_connecting()
 
 void MachineObject::set_online_state(bool on_off)
 {
+    EDGE_LIFECYCLE_ONLY(const bool changed = (m_is_online != on_off);)
     m_is_online = on_off;
     if (!on_off) m_active_state = NotActive;
+    EDGE_LIFECYCLE_FIRE_IF(changed, on_off ? LifecycleEvent::DeviceOnline : LifecycleEvent::DeviceOffline,
+        ctx.name = dev_id;
+        ctx.code = LifecycleEvtCode::Ok;
+        ctx.msg  = on_off ? "online" : "offline";);
 }
 
 bool MachineObject::is_info_ready()
@@ -4110,6 +4120,13 @@ int MachineObject::parse_json(std::string payload, bool key_field_only)
                         if (!printer_type.empty() && connection_type() == "lan")
                             print_json.load_compatible_settings(printer_type, "");
                         print_json.diff2all_base_reset(j_pre);
+                    }
+                    // Part Skip (Bambu Studio parses the same two fields of each push as it
+                    // arrives): the objects skipped so far, and the plate running.
+                    GUI::SkipObjects::Bambu::parse_s_obj(j_pre["print"], m_partskip_ids);
+                    {
+                        const int plate = GUI::SkipObjects::Bambu::plate_from_push(j_pre["print"]);
+                        if (plate >= 1) m_print_plate_idx = plate;
                     }
                 }
             }
@@ -5674,10 +5691,7 @@ int MachineObject::parse_json(std::string payload, bool key_field_only)
                             }
                         }
 
-                        if (is_succeed) {
-                            last_cali_version = cali_version;
-                            has_get_pa_calib_tab = true;
-                        }
+                        note_pa_tab_reply(is_succeed);
 
                         if (jj.contains("filaments") && jj["filaments"].is_array()) {
                             try {
@@ -6539,6 +6553,7 @@ void MachineObject::parse_new_info(json print)
         is_support_upgrade_kit = get_flag_bits(cfg, 14);
         is_support_command_homing = get_flag_bits(fun, 32);
         is_support_nozzle_rack = get_flag_bits(fun, 60);
+        is_support_partskip = GUI::SkipObjects::Bambu::partskip_flag(fun);
     }
 
     /*fun2 - may be longer than 64 bits, read without a border (Bambu DevUtil::get_flag_bits_no_border)*/
@@ -6626,7 +6641,7 @@ void MachineObject::parse_new_info(json print)
                     nozzle_obj.nozzle_flow = BambuFlowSupport::nozzle_flow_from_device_code(type[1]);
 
                 if (type.length() >= 2) {
-                    switch ((char) std::toupper((unsigned char) type[1])) {
+                    switch ((char) Slic3r::ascii_toupper((unsigned char) type[1])) {
                     case 'H': nozzle_obj.volume_exact = NozzleVolumeType::nvtHighFlow; break;
                     case 'U': nozzle_obj.volume_exact = NozzleVolumeType::nvtTPUHighFlow; break;
                     case 'T': nozzle_obj.volume_exact = NozzleVolumeType::nvtTPU285; break; // BBS 2.9.1 T_FLOW
@@ -7169,7 +7184,7 @@ void MachineObject::check_ams_filament_valid()
         auto ams_id = ams_pair.first;
         auto &ams = ams_pair.second;
         if (ams && ams->is_rack())
-            continue; // no commands to a rack AMS (H3C AMS 3H) yet
+            continue; // no automatic resets on a rack AMS (H3C AMS 3H); its slot dialog does send ams_filament_setting
         std::ostringstream stream;
         if (ams->nozzle < 0 || ams->nozzle >= m_extder_data.extders.size()) {
             return;
@@ -8052,6 +8067,11 @@ void DeviceManager::on_machine_alive(std::string json_str)
 
 
             BOOST_LOG_TRIVIAL(info) << "SsdpDiscovery::New Machine, ip = " << Slic3r::GUI::wxGetApp().format_IP(dev_ip) << ", printer_name= " << dev_name << ", printer_type = " << printer_type_str << ", signal = " << printer_signal;
+
+            // First discovery of a new device (an announcement from a known one is the branch above).
+            EDGE_LIFECYCLE_FIRE(LifecycleEvent::DeviceDiscovered,
+                ctx.name = dev_id;
+                ctx.code = LifecycleEvtCode::Ok;);
         }
         update_local_machine(*obj);
     }
@@ -8264,6 +8284,7 @@ MachineObject* DeviceManager::insert_local_device(const BBLocalMachine& machine,
     auto           it = localMachineList.find(machine.dev_id);
     if (it != localMachineList.end()) {
         obj = it->second;
+        obj->set_dev_ip(machine.dev_ip); // Orca #14840: re-adding a printer with a new IP must not keep the old one
     } else {
         obj = new MachineObject(m_agent, machine.dev_name, machine.dev_id, machine.dev_ip);
         localMachineList.insert(std::make_pair(machine.dev_id, obj));
@@ -8409,6 +8430,11 @@ void DeviceManager::clean_user_info()
         }
     }
     userMachineList.clear();
+
+    // Orca fires this on every sign-out clean-up, whatever was selected.
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::DeviceSelected,
+        ctx.name = selected_machine;
+        ctx.code = LifecycleEvtCode::Ok;);
 }
 
 bool DeviceManager::set_selected_machine(std::string dev_id, bool need_disconnect)
@@ -8509,6 +8535,9 @@ bool DeviceManager::set_selected_machine(std::string dev_id, bool need_disconnec
             data.second.checked_filament.clear();
         }
     }
+    EDGE_LIFECYCLE_FIRE_IF(selected_machine != dev_id, LifecycleEvent::DeviceSelected,
+        ctx.name = dev_id; // empty is a deselection
+        ctx.code = LifecycleEvtCode::Ok;);
     selected_machine = dev_id;
     // Somebody chose this printer deliberately - the Device tab, or the hub's send / control path
     // in the hidden instance. The hidden instance's LAN watch rotation leaves that choice alone

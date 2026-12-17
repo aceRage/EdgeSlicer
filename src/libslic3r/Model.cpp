@@ -1,5 +1,6 @@
 #include "Model.hpp"
 #include "libslic3r.h"
+#include "AutoDrop.hpp"
 #include "BuildVolume.hpp"
 #include "Exception.hpp"
 #include "Model.hpp"
@@ -13,6 +14,7 @@
 #include "Airbrush/AirbrushBake.hpp"
 
 #include "Format/AMF.hpp"
+#include "Format/DRC.hpp"
 #include "Format/GLTF.hpp"
 #include "Format/svg.hpp"
 // BBS
@@ -24,6 +26,7 @@
 #include <algorithm>
 #include <float.h>
 #include <memory>
+#include <mutex>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
@@ -396,6 +399,8 @@ Model Model::read_from_file(const std::string&                                  
         delete_temp_file(temp_stl);
     }
 #endif
+    else if (boost::algorithm::iends_with(input_file, ".drc"))
+        result = load_drc(input_file.c_str(), &model);
     else if (boost::algorithm::iends_with(input_file, ".glb") || boost::algorithm::iends_with(input_file, ".gltf")) {
         GltfInfo gltf_info;
         result = load_gltf(input_file.c_str(), &model, gltf_info, message, nullptr, stlFn);
@@ -1082,6 +1087,8 @@ void Model::convert_multipart_object(unsigned int max_extruders)
     object->input_file = this->objects.front()->input_file;
     object->name = boost::filesystem::path(this->objects.front()->input_file).stem().string();
     //FIXME copy the config etc?
+    // Auto-Drop (D13): off only when every object put together has it off.
+    object->auto_drop = merged_auto_drop(std::vector<const ModelObject*>(this->objects.begin(), this->objects.end()));
 
     unsigned int extruder_counter = 0;
 
@@ -1432,7 +1439,8 @@ static void add_cut_volume(TriangleMesh& mesh, ModelObject* object, const ModelV
     vol->config.assign_config(src_volume->config);
     assert(vol->config.id().valid());
     assert(vol->config.id() != src_volume->config.id());
-    vol->set_material(src_volume->material_id(), *src_volume->material());
+    if (const ModelMaterial *material = src_volume->material())
+        vol->set_material(src_volume->material_id(), *material);
     vol->cut_info = src_volume->cut_info;
 }
 
@@ -1466,6 +1474,7 @@ ModelObject& ModelObject::assign_copy(const ModelObject &rhs)
     this->image_object_recipe         = rhs.image_object_recipe;
     this->layer_height_profile        = rhs.layer_height_profile;
     this->printable                   = rhs.printable;
+    this->auto_drop                   = rhs.auto_drop;
     this->origin_translation          = rhs.origin_translation;
     this->cut_id.copy(rhs.cut_id);
     // RE-EDITABLE CUTS: the recipe describes the cut this object came out of, so a
@@ -1512,6 +1521,7 @@ ModelObject& ModelObject::assign_copy(ModelObject &&rhs)
     this->image_object_recipe         = std::move(rhs.image_object_recipe);
     this->layer_height_profile        = std::move(rhs.layer_height_profile);
     this->printable                   = std::move(rhs.printable);
+    this->auto_drop                   = rhs.auto_drop;
     this->origin_translation          = std::move(rhs.origin_translation);
     this->copy_transformation_caches(rhs);
 
@@ -1693,6 +1703,9 @@ void ModelObject::delete_volume(size_t idx)
         for (ModelInstance* inst : this->instances)
         {
             inst->set_transformation(Geometry::Transformation(inst->get_transformation().get_matrix() * v_t));
+            // ORCA: Same for the pose in the assembly view, otherwise the object turns or moves there.
+            if (inst->is_assemble_initialized())
+                inst->set_assemble_from_transform(inst->get_assemble_transformation().get_matrix() * v_t);
         }
         Geometry::Transformation t;
         v->set_transformation(t);
@@ -2140,8 +2153,12 @@ void ModelObject::center_around_origin(bool include_modifiers)
     this->origin_translation += shift;
 }
 
-void ModelObject::ensure_on_bed(bool allow_negative_z)
+void ModelObject::ensure_on_bed(bool allow_negative_z, bool force)
 {
+    // Orca #15465: an object with Auto-Drop off keeps its Z, unless the caller asks for the drop (D10).
+    if (!auto_drop && !force)
+        return;
+
     double z_offset = 0.0;
 
     if (allow_negative_z) {
@@ -2162,6 +2179,50 @@ void ModelObject::ensure_on_bed(bool allow_negative_z)
 
     if (z_offset != 0.0)
         translate_instances(z_offset * Vec3d::UnitZ());
+}
+
+void ModelObject::ensure_on_bed_after_boolean(bool was_sinking)
+{
+    if (!was_sinking || this->min_z() >= SINKING_Z_THRESHOLD)
+        this->ensure_on_bed();
+}
+
+void ModelObject::bake_instance_transformation_into_volumes(bool update_assembly)
+{
+    if (this->instances.empty())
+        return;
+
+    // ORCA: Rotation, scale and mirror of the first instance, without its offset.
+    const Transform3d instance_matrix         = this->instances.front()->get_transformation().get_matrix_no_offset();
+    const Transform3d instance_inverse_matrix = instance_matrix.inverse();
+
+    // ORCA: Apply this transform to the volumes.
+    for (ModelVolume *volume : this->volumes) {
+        const Transform3d new_matrix = instance_matrix * volume->get_matrix();
+        volume->set_transformation(new_matrix);
+    }
+
+    // ORCA: Remove it from every instance, so that none of them moves: the volumes are shared by all instances.
+    for (ModelInstance *instance : this->instances) {
+        // ORCA: Skip instances without an assembly pose: setting one here would mark them as initialized.
+        if (update_assembly && instance->is_assemble_initialized()) {
+            const Transform3d new_assemble_transform = instance->get_assemble_transformation().get_matrix() * instance_inverse_matrix;
+            instance->set_assemble_from_transform(new_assemble_transform);
+        }
+
+        const Vec3d offset     = instance->get_offset();
+        Transform3d new_matrix = instance->get_transformation().get_matrix_no_offset() * instance_inverse_matrix;
+        // ORCA: Usual case, same rotation and scale as the first instance: exact identity instead of rounding noise.
+        if (new_matrix.isApprox(Transform3d::Identity()))
+            new_matrix.setIdentity();
+        new_matrix.translation() = offset;
+        instance->set_transformation(Geometry::Transformation(new_matrix));
+    }
+
+    // ORCA: The setters above do not invalidate the cached bounding boxes.
+    this->invalidate_bounding_box();
+    // Auto-Drop: returns at once for an object with the flag off, so it keeps its Z.
+    this->ensure_on_bed();
 }
 
 void ModelObject::translate_instances(const Vec3d& vector)
@@ -2270,7 +2331,8 @@ void ModelObject::convert_units(ModelObjectPtrs& new_objects, ConversionType con
             vol->config.assign_config(volume->config);
             assert(vol->config.id().valid());
             assert(vol->config.id() != volume->config.id());
-            vol->set_material(volume->material_id(), *volume->material());
+            if (const ModelMaterial *material = volume->material())
+                vol->set_material(volume->material_id(), *material);
             vol->source.input_file = volume->source.input_file;
             vol->source.object_idx = (int)new_objects.size();
             vol->source.volume_idx = vol_idx;
@@ -2599,6 +2661,9 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
             }
             new_object->config.assign_config(this->config);
             new_object->config.apply(volume->config, true);
+            // Auto-Drop (D12): the pieces inherit the parent's flag. Plater asks once before keeping a floating
+            // piece of a parent that has it on (split_needs_auto_drop_question).
+            new_object->auto_drop = this->auto_drop;
 
             assert(new_object->config.id().valid());
             assert(new_object->config.id() != this->config.id());
@@ -2629,20 +2694,16 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
             // BBS: clear volume's config, as we already set them into object
             new_vol->config.reset();
 
+            const Vec3d volume_offset = new_vol->get_offset();
             for (ModelInstance* model_instance : new_object->instances)
             {
-                const Vec3d shift = model_instance->get_transformation().get_matrix_no_offset() * new_vol->get_offset();
+                const Vec3d shift = model_instance->get_transformation().get_matrix_no_offset() * volume_offset;
                 model_instance->set_offset(model_instance->get_offset() + shift);
 
-                //BBS: add assemble_view related logic
-                Geometry::Transformation instance_transformation_copy = model_instance->get_transformation();
-                instance_transformation_copy.set_offset(-new_vol->get_offset());
-                const Transform3d &assemble_matrix = model_instance->get_assemble_transformation().get_matrix();
-                const Transform3d &instance_inverse_matrix = instance_transformation_copy.get_matrix().inverse();
-                Transform3d new_instance_inverse_matrix = instance_inverse_matrix * model_instance->get_transformation().get_matrix_no_offset().inverse();
-                Transform3d new_assemble_transform      = assemble_matrix * new_instance_inverse_matrix;
-                model_instance->set_assemble_from_transform(new_assemble_transform);
-                model_instance->set_offset_to_assembly(new_vol->get_offset());
+                // Absorb the part's local offset before clearing it below.
+                const Transform3d &assembly = model_instance->get_assemble_transformation().get_matrix();
+                model_instance->set_assemble_from_transform(assembly * Geometry::translation_transform(volume_offset));
+                model_instance->set_offset_to_assembly(volume_offset);
             }
 
             pieces.push_back({ new_object, new_vol->get_offset(), piece_bbox });
@@ -3179,13 +3240,25 @@ int ModelVolume::extruder_id() const
     return extruder_id;
 }
 
+// Guards the lazily filled caches of the ModelVolumes (is_splittable(), get_extruders()). The PrintObjects made from one
+// ModelObject, one per distinct instance transformation, share its ModelVolumes and run their slicing steps at the same
+// time, so they may ask the same volume at once.
+static std::mutex model_volume_cache_mutex;
+
 bool ModelVolume::is_splittable() const
 {
-    // the call mesh.is_splittable() is expensive, so cache the value to calculate it only once
-    if (m_is_splittable == -1)
-        m_is_splittable = its_is_splittable(this->mesh().its);
-
-    return m_is_splittable == 1;
+    // The call its_is_splittable() is expensive, so cache the value to calculate it only once. The PrintObjects made from
+    // one ModelObject ask at the same time while they prepare their infill, so the cache is read and written under a
+    // lock; the call itself runs outside it, and only callers that find the cache empty at the same time make it twice.
+    {
+        std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+        if (m_is_splittable != -1)
+            return m_is_splittable == 1;
+    }
+    const int splittable = its_is_splittable(this->mesh().its) ? 1 : 0;
+    std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+    m_is_splittable = splittable;
+    return splittable == 1;
 }
 
 // BBS
@@ -3198,21 +3271,33 @@ std::vector<int> ModelVolume::get_extruders() const
         || this->is_precise_seam()) // Precise Seam is non-printing helper geometry
         return std::vector<int>();
 
-    if (mmu_segmentation_facets.timestamp() != mmuseg_ts) {
+    // The painted filaments are cached by the timestamp of the paint. Several PrintObjects of one ModelObject ask while they
+    // slice at the same time, so the cache is read and written under a lock, as in is_splittable(); the facets are
+    // collected outside it.
+    std::vector<int> volume_extruders;
+    const Timestamp  paint_ts = mmu_segmentation_facets.timestamp();
+    bool             cached   = false;
+    {
+        std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+        if (paint_ts == mmuseg_ts) {
+            volume_extruders = mmuseg_extruders;
+            cached           = true;
+        }
+    }
+    if (! cached) {
         std::vector<indexed_triangle_set> its_per_type;
-        mmuseg_extruders.clear();
-        mmuseg_ts = mmu_segmentation_facets.timestamp();
         mmu_segmentation_facets.get_facets(*this, its_per_type);
         for (int idx = 1; idx < its_per_type.size(); idx++) {
             indexed_triangle_set& its = its_per_type[idx];
             if (its.indices.empty())
                 continue;
 
-            mmuseg_extruders.push_back(idx);
+            volume_extruders.push_back(idx);
         }
+        std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+        mmuseg_extruders = volume_extruders;
+        mmuseg_ts        = paint_ts;
     }
-
-    std::vector<int> volume_extruders = mmuseg_extruders;
 
     int volume_extruder_id = this->extruder_id();
     if (volume_extruder_id > 0)
@@ -3639,9 +3724,11 @@ void ModelVolume::mirror(Axis axis)
 void ModelVolume::scale_geometry_after_creation(const Vec3f& versor)
 {
     const auto field = this->airbrush_field;
-    TriangleSelector::TriangleSplittingData under;
-    if (field)
+    TriangleSelector::TriangleSplittingData under, paint;
+    if (field) {
         under = Airbrush::airbrush_paint_under(*field, mesh().its.indices.size(), mmu_segmentation_facets.get_data());
+        paint = mmu_segmentation_facets.get_data();   // touch-ups made with other tools come along
+    }
 	const_cast<TriangleMesh*>(m_mesh.get())->scale(versor);
     if (m_convex_hull->empty())
         //BBS: recompute the convex hull if it is null for previous too small
@@ -3652,16 +3739,18 @@ void ModelVolume::scale_geometry_after_creation(const Vec3f& versor)
     if (field) {
         Transform3d t = Transform3d::Identity();
         t.scale(versor.cast<double>());
-        Airbrush::airbrush_carry_field(*this, *field, mesh().its, {}, t, &under);
+        Airbrush::airbrush_carry_field(*this, *field, mesh().its, paint, t, &under);
     }
 }
 
 void ModelVolume::transform_this_mesh(const Transform3d &mesh_trafo, bool fix_left_handed)
 {
     const auto field = this->airbrush_field;
-    TriangleSelector::TriangleSplittingData under;
-    if (field)
+    TriangleSelector::TriangleSplittingData under, paint;
+    if (field) {
         under = Airbrush::airbrush_paint_under(*field, this->mesh().its.indices.size(), mmu_segmentation_facets.get_data());
+        paint = mmu_segmentation_facets.get_data();   // touch-ups made with other tools come along
+    }
 	TriangleMesh mesh = this->mesh();
 	mesh.transform(mesh_trafo, fix_left_handed);
 	this->set_mesh(std::move(mesh));
@@ -3672,15 +3761,17 @@ void ModelVolume::transform_this_mesh(const Transform3d &mesh_trafo, bool fix_le
     this->set_new_unique_id();
     // Airbrush P3 (A4): the field follows the mesh and is baked again.
     if (field)
-        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, {}, mesh_trafo, &under);
+        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, paint, mesh_trafo, &under);
 }
 
 void ModelVolume::transform_this_mesh(const Matrix3d &matrix, bool fix_left_handed)
 {
     const auto field = this->airbrush_field;
-    TriangleSelector::TriangleSplittingData under;
-    if (field)
+    TriangleSelector::TriangleSplittingData under, paint;
+    if (field) {
         under = Airbrush::airbrush_paint_under(*field, this->mesh().its.indices.size(), mmu_segmentation_facets.get_data());
+        paint = mmu_segmentation_facets.get_data();   // touch-ups made with other tools come along
+    }
 	TriangleMesh mesh = this->mesh();
 	mesh.transform(matrix, fix_left_handed);
 	this->set_mesh(std::move(mesh));
@@ -3692,7 +3783,7 @@ void ModelVolume::transform_this_mesh(const Matrix3d &matrix, bool fix_left_hand
     if (field) {
         Transform3d t = Transform3d::Identity();
         t.linear()    = matrix;
-        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, {}, t, &under);
+        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, paint, t, &under);
     }
 }
 
@@ -3710,6 +3801,14 @@ void ModelVolume::convert_from_meters()
     this->scale_geometry_after_creation(1000.f);
     this->set_offset(Vec3d(0, 0, 0));
     this->source.is_converted_from_meters = true;
+}
+
+bool ModelVolume::is_mm_painted_everywhere() const
+{
+    const TriangleSelector::TriangleSplittingData &data = this->mmu_segmentation_facets.get_data();
+    // Unpainted facets are not stored, and the unpainted parts of a split facet are stored as NONE.
+    return data.triangles_to_split.size() == this->mesh().its.indices.size() &&
+           !data.used_states[static_cast<size_t>(EnforcerBlockerType::NONE)];
 }
 
 // Orca: Implement prusa's filament shrink compensation approach
@@ -4435,6 +4534,15 @@ void ModelInstance::get_arrange_polygon(void *ap, const Slic3r::DynamicPrintConf
         if (op1 && (extruder_id = op1->getInt()) > 0) ret.extrude_ids.push_back(extruder_id);
     }
 
+    // Orca #17655: a chosen brim filament prints the object's brim. Base option + getInt() for the enum, as above.
+    {
+        const ConfigOption *brim_type = object->config.has("brim_type") ? object->config.option("brim_type") : config_global.option("brim_type");
+        auto                brim_opt  = object->get_config_value<ConfigOptionInt>(config_global, "brim_filament_id");
+        int                 brim_id;
+        if (brim_type != nullptr && brim_type->getInt() != int(btNoBrim) && brim_opt && (brim_id = brim_opt->getInt()) > 0)
+            ret.extrude_ids.push_back(brim_id);
+    }
+
     if (ret.extrude_ids.empty()) //the default extruder
         ret.extrude_ids.push_back(1);
 }
@@ -4754,8 +4862,11 @@ bool model_support_group_data_changed(const ModelObject& mo, const ModelObject& 
         k.emplace_back("support_group");
         return k;
     }();
+    // Modifier support groups: a modifier's label and values decide a group too (an unlabelled
+    // modifier's values are compared as well - cheap, and a re-run of the support step over
+    // inert keys changes nothing).
     return model_property_changed(mo, mo_new,
-        [](const ModelVolumeType t) { return t == ModelVolumeType::MODEL_PART; },
+        [](const ModelVolumeType t) { return t == ModelVolumeType::MODEL_PART || t == ModelVolumeType::PARAMETER_MODIFIER; },
         [](const ModelVolume &mv_old, const ModelVolume &mv_new) {
             for (const std::string &key : keys) {
                 const ConfigOption *a = mv_old.config.option(key);
@@ -4767,6 +4878,18 @@ bool model_support_group_data_changed(const ModelObject& mo, const ModelObject& 
             }
             return true;
         });
+}
+
+bool model_support_group_zero_gap_changed(const ModelObject& mo, const ModelObject& mo_new)
+{
+    auto zero_gap = [](const ModelVolume &mv) {
+        const auto *label = dynamic_cast<const ConfigOptionString*>(mv.config.option("support_group"));
+        const ConfigOption *gap = mv.config.option("support_top_z_distance");
+        return label != nullptr && ! label->value.empty() && gap != nullptr && gap->getFloat() < EPSILON;
+    };
+    return model_property_changed(mo, mo_new,
+        [](const ModelVolumeType t) { return t == ModelVolumeType::PARAMETER_MODIFIER; },
+        [&zero_gap](const ModelVolume &mv_old, const ModelVolume &mv_new) { return zero_gap(mv_old) == zero_gap(mv_new); });
 }
 
 bool model_custom_seam_data_changed(const ModelObject& mo, const ModelObject& mo_new)
@@ -4934,6 +5057,35 @@ void check_model_ids_equal(const Model &model1, const Model &model2)
 }
 
 #endif /* NDEBUG */
+
+bool hoist_sole_part_feature_filaments(ModelObject &object, int max_physical_filament)
+{
+    if (object.volumes.size() != 1 || ! object.volumes.front()->is_model_part())
+        return false;
+    ModelVolume  &part           = *object.volumes.front();
+    const auto   *part_extruder  = part.config.get().option<ConfigOptionInt>("extruder");
+    const bool    sets_extruder  = part_extruder != nullptr && part_extruder->value != 0;
+    bool          changed        = false;
+    for (const char *key : { "wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
+                             "top_surface_filament", "bottom_surface_filament", "ironing_filament" }) {
+        const ConfigOption *opt = part.config.get().option(key);
+        if (opt == nullptr)
+            continue;
+        // A mixed or image row id stays: the image fill tool keeps its binding on the part.
+        if (opt->getInt() > max_physical_filament)
+            continue;
+        // Wall / sparse / solid infill filament 0 is "default": below a part "extruder" it drops the object's
+        // choice (keep_object_feature_filaments), otherwise slicing ignores it and the object's value prints.
+        const std::string k(key);
+        const bool ignored_default = opt->getInt() == 0 && ! sets_extruder &&
+            (k == "wall_filament" || k == "sparse_infill_filament" || k == "solid_infill_filament");
+        if (! ignored_default)
+            object.config.set_key_value(key, opt->clone());
+        part.config.erase(key);
+        changed = true;
+    }
+    return changed;
+}
 
 }
 

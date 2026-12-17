@@ -703,7 +703,9 @@ WipingPanel::WipingPanel(wxWindow* parent, const std::vector<float>& matrix, con
 
 int WipingPanel::calc_flushing_volume(const wxColour& from_, const wxColour& to_ ,int min_flush_volume)
 {
-    Slic3r::FlushVolCalculator calculator(min_flush_volume, m_max_flush_volume);
+    // Edge: measured volumes for the active printer model (FlushVolumeOverrides) replace computed ones.
+    const std::string printer_model = Slic3r::GUI::wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_string("printer_model");
+    Slic3r::FlushVolCalculator calculator(min_flush_volume, m_max_flush_volume, printer_model);
 
     return calculator.calc_flush_vol(from_.Alpha(), from_.Red(), from_.Green(), from_.Blue(), to_.Alpha(), to_.Red(), to_.Green(), to_.Blue());
 }

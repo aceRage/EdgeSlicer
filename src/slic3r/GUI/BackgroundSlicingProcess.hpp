@@ -219,6 +219,8 @@ private:
 
 	// Helper to wrap the FFF slicing & G-code generation.
 	void	process_fff();
+	// SLIC3R_PP_OUTPUT_NAME for post-processing right after slicing (worker thread, G-code exported).
+	std::string slice_time_output_name() const;
 
     // Temporary: for mimicking the fff file export behavior with the raster output
     void	process_sla();
@@ -253,6 +255,10 @@ private:
 	// but once set, it cannot be re-set.
 	std::string 				m_export_path;
 	bool 						m_export_path_on_removable_media = false;
+	// The project's file name without its folder and extension, read on the UI thread in apply(): the base of the
+	// default export name that slice_time_output_name() shows post-processing scripts. Empty for an unsaved project.
+	std::string 				m_pp_project_stem;
+	mutable std::mutex 			m_pp_project_stem_mutex;
 	// Print host upload job to schedule after slicing is complete, used by schedule_upload(),
 	// empty by default (ie. no upload to schedule)
 	PrintHostJob                m_upload_job;

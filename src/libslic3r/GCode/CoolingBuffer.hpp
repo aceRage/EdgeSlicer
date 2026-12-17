@@ -5,6 +5,7 @@
 #include "../PrintConfig.hpp"
 #include "GCodeProcessor.hpp"
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 #include <string>
@@ -33,6 +34,9 @@ public:
     // Per-nozzle process P4: the filament each G-code tool prints when the G-code names assigned tools
     // (output_tool_filaments); a T<n> is read back as that filament.
     void        set_output_tool_filaments(std::vector<int> tool_filaments) { m_output_tool_filaments = std::move(tool_filaments); }
+    // Mixed first slab (review S7): per filament (0-based), the layer ids above the first on which its bed slab is
+    // extruded; its fans count those as layer 0. Set before the layers are processed; empty without a bed slab.
+    void        set_first_layer_phase_layer_ids(std::map<unsigned int, std::set<size_t>> layer_ids) { m_first_layer_phase_layer_ids = std::move(layer_ids); }
     std::string process_layer(std::string &&gcode, size_t layer_id, bool flush);
     // Orca #17540: remembers the motion limits that G-code outside the layers sets, such as the start G-code,
     // to time the layers.
@@ -58,7 +62,14 @@ private:
     // Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
     // Returns the adjusted G-code.
     std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
+    // EdgeSlicer, part fan per tool: the SET_FAN_SPEED lines written after the T line of `tool` (a G-code tool),
+    // its fan at fan_speed (percent), the others at 0. Empty when that tool names no fan.
+    std::string tool_part_fan_gcode(unsigned int tool, int fan_speed, unsigned int part_cooling_fan_min_pwm) const;
 
+    // EdgeSlicer, part fan per tool: tool_part_fan_name per G-code tool, and the distinct names in the order they are
+    // written. Both empty (the feature off) unless the flavor is Klipper and two or more different names are set.
+    std::vector<std::string>    m_tool_part_fan_names;
+    std::vector<std::string>    m_tool_part_fan_order;
     // G-code snippet cached for the support layers preceding an object layer.
     std::string                 m_gcode;
     // Internal data.
@@ -67,7 +78,10 @@ private:
     std::vector<float>          m_current_pos;
     // Current known fan speed or -1 if not known yet.
     int                         m_fan_speed;
-    int                         m_additional_fan_speed;
+    // Bambu Studio 02.09.01.70: the machine's auxiliary fans (P2, and P10 on the H3C) and the speed last
+    // written to each, -1 if not known yet.
+    std::vector<AuxFanSlot>     m_aux_fan_slots;
+    std::vector<int>            m_aux_fan_speeds;
     // Cached from GCodeWriter.
     // Printing extruder IDs, zero based.
     std::vector<unsigned int>   m_extruder_ids;
@@ -78,6 +92,13 @@ private:
     unsigned int filament_of_output_tool(unsigned int tool) const
     {
         return tool < m_output_tool_filaments.size() && m_output_tool_filaments[tool] >= 0 ? unsigned(m_output_tool_filaments[tool]) : tool;
+    }
+    std::map<unsigned int, std::set<size_t>> m_first_layer_phase_layer_ids;
+    // The layer the current filament's fans are set for: 0 while its bed slab is extruded, else the layer itself.
+    size_t fan_layer_id(size_t layer_id) const
+    {
+        auto it = m_first_layer_phase_layer_ids.find(m_current_extruder);
+        return it != m_first_layer_phase_layer_ids.end() && it->second.count(layer_id) != 0 ? 0 : layer_id;
     }
     // Referencs GCode::m_config, which is FullPrintConfig. While the PrintObjectConfig slice of FullPrintConfig is being modified,
     // the PrintConfig slice of FullPrintConfig is constant, thus no thread synchronization is required.

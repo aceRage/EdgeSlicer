@@ -60,6 +60,9 @@ struct Plugin
 
     // Materialized capability instances. Empty unless loaded.
     std::vector<std::shared_ptr<PluginCapabilityInterface>> capabilities;
+    // D3: imported in edge-plugin-host, not here. module stays null; the capabilities are
+    // HostedCapability proxies that run the plugin through the helper.
+    bool hosted = false;
 
     Plugin()                         = default;
     Plugin(const Plugin&)            = delete;
@@ -73,9 +76,11 @@ struct Plugin
           module_name(std::move(other.module_name)),
           plugin_sys_paths(std::move(other.plugin_sys_paths)),
           plugin_modules(std::move(other.plugin_modules)),
-          capabilities(std::move(other.capabilities))
+          capabilities(std::move(other.capabilities)),
+          hosted(other.hosted)
     {
         other.module = nullptr;
+        other.hosted = false;
     }
 
     Plugin& operator=(Plugin&& other) noexcept
@@ -88,14 +93,16 @@ struct Plugin
             plugin_sys_paths  = std::move(other.plugin_sys_paths);
             plugin_modules    = std::move(other.plugin_modules);
             capabilities      = std::move(other.capabilities);
+            hosted            = other.hosted;
             other.module      = nullptr;
+            other.hosted      = false;
         }
         return *this;
     }
 
     ~Plugin() { release_module(); }
 
-    bool is_loaded() const { return module != nullptr; }
+    bool is_loaded() const { return module != nullptr || hosted; }
 
     // Removes the module namespace and plugin-owned sys.path entries before dropping the module
     // reference. If the interpreter is already finalized, PythonInterpreter deliberately leaves
@@ -141,6 +148,7 @@ struct PluginPermissionMutation
     std::vector<Entry>  remove;
     std::optional<bool> threading;
     std::optional<bool> full_access;
+    std::optional<bool> network_public_https;
 };
 
 class PluginManager
@@ -257,6 +265,10 @@ public:
     // not spawn extra notifications (a slice hits this once per pipeline step).
     void report_capability_skip(const std::string& msg);
     std::vector<std::string> take_capability_skip_warnings();
+    // True the first time (per run of EdgeSlicer) a capability of this type is resolved by name
+    // because the preset's "plugins" manifest does not list it. A slice resolves it once per
+    // pipeline step, so the note is logged once, not once per step (owner log 2026-11-30).
+    bool first_resolved_by_name(PluginCapabilityType type, const std::string& capability_name);
 
     void set_capability_enabled(const PluginCapabilityId& id, bool enabled);
 
@@ -398,6 +410,7 @@ private:
     mutable std::condition_variable m_load_cv;
     std::vector<std::string> m_capability_skip_warnings;
     std::map<std::string, std::chrono::steady_clock::time_point> m_capability_skip_notified;
+    std::unordered_set<std::string> m_resolved_by_name_logged;
 
     // Sidecar readers and writers serialize on Slic3r::install_state_mutex() (PluginFsUtils),
     // shared with the audit grant writers. Taken before m_mutex, never after it.
@@ -506,7 +519,10 @@ void execute_capabilities_from_refs(const ConfigOptionStrings& capabilities,
     // a plater exists, a GUI warning naming the plugin. Do not fail the slice: skip-with-warning
     // is the documented missing-plugin semantics.
     auto warn_skip = [&plugin_mgr](const std::string& msg) { plugin_mgr.report_capability_skip(msg); };
-    if (has_any && !plugin_mgr.wait_for_all_plugin_loads(std::chrono::seconds(10))) {
+    // 60 s (was 10): every plugin loads in the sandboxed helper, one helper at a time, so a few
+    // plugins at start-up take longer than 10 s, and the first slice then skipped them
+    // (owner hand test 2026-11-29).
+    if (has_any && !plugin_mgr.wait_for_all_plugin_loads(std::chrono::seconds(60))) {
         warn_skip(tag + ": timed out waiting for plugin loads; unresolved capabilities will be skipped");
     }
 
@@ -530,8 +546,11 @@ void execute_capabilities_from_refs(const ConfigOptionStrings& capabilities,
         // silently skipping the step.
         if (!ref) {
             ref = plugin_mgr.resolve_capability_ref(capability, type);
-            if (ref)
-                BOOST_LOG_TRIVIAL(warning) << tag << ": capability '" << capability << "' missing from the plugins manifest; resolved by name";
+            // Normal for a capability picked but not yet saved in the preset (the manifest is
+            // filled on save): an info note, once per capability.
+            if (ref && plugin_mgr.first_resolved_by_name(type, capability))
+                BOOST_LOG_TRIVIAL(info) << tag << ": capability '" << capability
+                                        << "' is not in the preset's plugins manifest (preset not saved since it was picked); resolved by name";
         }
 
         if (!ref) {

@@ -218,6 +218,13 @@ public:
         IC_VIEW_OPTIONS_HOVER,
         IC_VIEW_OPTIONS_DARK,
         IC_VIEW_OPTIONS_DARK_HOVER,
+        // Edge: the streamer mode toggle next to it (light, hover, dark, dark hover, on, dark on)
+        IC_STREAMER_MODE,
+        IC_STREAMER_MODE_HOVER,
+        IC_STREAMER_MODE_DARK,
+        IC_STREAMER_MODE_DARK_HOVER,
+        IC_STREAMER_MODE_ON,
+        IC_STREAMER_MODE_DARK_ON,
         IC_NAME_COUNT,
     };
 

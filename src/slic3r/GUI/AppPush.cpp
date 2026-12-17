@@ -1081,6 +1081,34 @@ std::pair<int, std::string> remove(const std::string& id)
     return { 200, masked_json().dump() };
 }
 
+std::string device_key_for_token(const std::string& platform, const std::string& token)
+{
+    const std::string t = trim(token), p = trim(platform);
+    if (t.empty()) return std::string();
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (const Device& d : g_devices)
+        if (d.token == t && (p.empty() || d.platform == p)) return d.p256dh;
+    return std::string();
+}
+
+std::string device_key_for_id(const std::string& id)
+{
+    if (id.empty()) return std::string();
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (const Device& d : g_devices)
+        if (d.id == id) return d.p256dh;
+    return std::string();
+}
+
+std::vector<std::pair<std::string, std::string>> device_keys()
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (const Device& d : g_devices)
+        if (!d.p256dh.empty()) out.emplace_back(d.p256dh, d.label);
+    return out;
+}
+
 int forget_all_devices()
 {
     size_t n;

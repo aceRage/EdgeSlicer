@@ -49,6 +49,13 @@
   Co., Ltd" - the two signers seen on Bambu's camera DLLs). Anywhere else, or by anyone else, those
   names get no allowance.
 
+.PARAMETER AllowPythonRuntimeFiles
+  The plugin runtime's preset (EDGE_PYTHON_PLUGINS=ON packages, docs/plugins/packaging.md): the
+  three DLLs of the bundled CPython that the Python Software Foundation signs, python\DLLs\libcrypto-3.dll,
+  libssl-3.dll and libffi-8.dll, keep that signature (CN "Python Software Foundation", reported as
+  OK-3P). Anywhere else, or by anyone else, those names get no allowance. Harmless for a package
+  without the plugin runtime: it has no python\ folder.
+
 .PARAMETER ExtractInstaller
   Also unpack each NSIS installer given in -Path with 7-Zip ($env:SEVENZIP, else
   C:\Program Files\7-Zip\7z.exe) and check the PE files inside.
@@ -82,6 +89,7 @@ param(
   [string[]]$AllowUnsigned = @(),
   [string[]]$ThirdPartySigner = @(),
   [switch]$AllowBambuCameraFiles,
+  [switch]$AllowPythonRuntimeFiles,
   [switch]$ExtractInstaller,
   [switch]$AllFiles,
   [switch]$ShowAuthenticodeHash,
@@ -104,6 +112,12 @@ $BambuCameraSigners = @('Shenzhen Tuozhu Technology Co., Ltd.', 'Shanghai Lunkuo
 if ($AllowBambuCameraFiles) {
   foreach ($f in @('*cameratools\BambuSource.dll', '*cameratools\live555.dll')) {
     $ThirdPartySigner += ('{0}={1}' -f $f, ($BambuCameraSigners -join '|'))
+  }
+}
+# The bundled CPython's own signed DLLs (see -AllowPythonRuntimeFiles).
+if ($AllowPythonRuntimeFiles) {
+  foreach ($f in @('*python\DLLs\libcrypto-3.dll', '*python\DLLs\libssl-3.dll', '*python\DLLs\libffi-8.dll')) {
+    $ThirdPartySigner += ('{0}={1}' -f $f, 'Python Software Foundation')
   }
 }
 $ThirdPartyRules = @()

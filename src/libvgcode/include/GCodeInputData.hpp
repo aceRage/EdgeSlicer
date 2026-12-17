@@ -31,6 +31,19 @@ struct GCodeInputData
     // Palette for color print colors
     //
     Palette color_print_colors;
+    //
+    // EDGE (Low RAM mode PR 3): travel moves left out of `vertices` (the preview hides travel), as their time per
+    // layer and time mode. load() adds them to the total, travel and layer times, so those read as with every
+    // travel loaded. Empty when nothing was left out.
+    //
+    std::vector<std::array<float, TIME_MODES_COUNT>> skipped_travel_layer_times;
+    //
+    // EDGE: indices into `vertices` of the vertices that start a path right after a left-out travel. No line runs
+    // from the vertex before one of these to it: the tool travelled there. Without this the end of one extrusion
+    // and the start of the next, now neighbours of the same type, would be drawn as one straight line.
+    // Ascending; empty when nothing was left out.
+    //
+    std::vector<uint32_t> path_breaks;
 };
 
 } // namespace libvgcode

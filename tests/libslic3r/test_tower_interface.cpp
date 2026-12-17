@@ -385,6 +385,11 @@ TEST_CASE("Towers with the options off are unchanged", "[.TowerInterfaceBaseline
     }
 }
 
+// The U1 profile turns Type 2 material blocks on (#1270). Banded, the two-cube plate lays every purge on its own material,
+// so no change is an interface (D8). The cases that need an interface on every later change take the bands off; the
+// banded tower's interfaces are checked on their own below ("Banded U1 tower: ...").
+constexpr const char *BLOCKS_OFF = "0";
+
 // ---------------------------------------------------------------------------------------------------
 // A: interface temperature
 // ---------------------------------------------------------------------------------------------------
@@ -397,7 +402,8 @@ TEST_CASE("Heat up for tower interfaces waits for the interface temperature and 
             Print             print;
             Model             model;
             const auto        cfg   = machine_config(*m, { { "wipe_tower_interface_temp", "1" },
-                                                           { "filament_tower_interface_print_temp", "251,262" } });
+                                                           { "filament_tower_interface_print_temp", "251,262" },
+                                                           { "wipe_tower_material_blocks", BLOCKS_OFF } });
             const std::string gcode = slice(print, model, cfg, *m);
 
             const TowerChanges changes = tower_changes(print);
@@ -442,7 +448,8 @@ TEST_CASE("The run-in starts outside the tower and enters only through wall gaps
             Model      model;
             const auto cfg = machine_config(*m, { { "wipe_tower_interface_run_in", "1" },
                                                   { "wipe_tower_wall_gap", "1" },
-                                                  { "filament_tower_interface_pre_extrusion_dist", "10,10" } });
+                                                  { "filament_tower_interface_pre_extrusion_dist", "10,10" },
+                                                  { "wipe_tower_material_blocks", BLOCKS_OFF } });
             const WipeTowerFootprint before = estimate(cfg);
             slice(print, model, cfg, *m);
             const WipeTowerData &wtd = print.wipe_tower_data();
@@ -546,7 +553,8 @@ TEST_CASE("Extra prime pushes the interface pre-extrusion length plus 2 mm", "[T
                 Model      model;
                 const auto cfg = machine_config(*m, { { "wipe_tower_interface_extra_prime", "1" },
                                                       { "wipe_tower_interface_run_in", run_in ? "1" : "0" },
-                                                      { "filament_tower_interface_pre_extrusion_length", "3,3" } });
+                                                      { "filament_tower_interface_pre_extrusion_length", "3,3" },
+                                                      { "wipe_tower_material_blocks", BLOCKS_OFF } });
                 slice(print, model, cfg, *m);
                 const TowerChanges changes = tower_changes(print);
                 REQUIRE(! changes.later.empty());
@@ -566,6 +574,108 @@ TEST_CASE("Extra prime pushes the interface pre-extrusion length plus 2 mm", "[T
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// D: the banded Type 2 tower (material blocks, D8)
+// ---------------------------------------------------------------------------------------------------
+
+// One cube on the U1, walls in PLA, solid infill in PETG: PETG is absent between the bottom and the top shells, and PLA
+// fills PETG's band there. The first PETG purge after that stretch lands on PLA. It is a split change (PLA rams in its own
+// band, PETG wipes in its band) and an interface: heat-up, run-in through its own wall gap, extra prime. A purge that
+// lands on its own material is no interface. The U1 profile staggers the purge starts, so this also runs with stagger.
+TEST_CASE("Banded U1 tower: the interface heats, runs in and primes where a purge lands on the other material", "[TowerInterface]")
+{
+    Print      print;
+    Model      model;
+    const auto cfg = machine_config(U1, { { "wipe_tower_material_blocks", "1" },
+                                          { "wipe_tower_interface_temp", "1" },
+                                          { "filament_tower_interface_print_temp", "251,262" },
+                                          { "wipe_tower_interface_run_in", "1" },
+                                          { "wipe_tower_wall_gap", "1" },
+                                          { "filament_tower_interface_pre_extrusion_dist", "10,10" },
+                                          { "wipe_tower_interface_extra_prime", "1" },
+                                          { "filament_tower_interface_pre_extrusion_length", "3,3" } });
+    REQUIRE(cfg.opt_bool("wipe_tower_stagger_toolchange_start"));
+    ModelObject *object = model.add_object();
+    object->name        = "cube";
+    object->add_volume(cube());
+    object->config.set("solid_infill_filament", 2);
+    object->add_instance();
+    object->center_around_origin();
+    object->instances.front()->set_offset(Vec3d(U1.bed_center.x(), U1.bed_center.y(), 0.));
+    object->ensure_on_bed();
+    print.is_BBL_printer() = false;
+    print.apply(model, cfg);
+    print.validate();
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+    REQUIRE(gcode.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos); // banded
+
+    const TowerChanges changes = tower_changes(print);
+    REQUIRE(changes.later.size() >= 4);
+    size_t interfaces = 0;
+    for (const WipeTower::ToolChangeResult *tcr : changes.later) {
+        const std::string &g       = tcr->gcode;
+        const size_t       at_wipe = g.find("; CP TOOLCHANGE WIPE");
+        INFO(g);
+        REQUIRE(at_wipe != std::string::npos);
+        if (g.find("; tower interface\n") == std::string::npos) {
+            CHECK(g.find("M109 S262") == std::string::npos);
+            CHECK(g.find("M109 S251") == std::string::npos);
+            CHECK(g.find("; tower interface run-in") == std::string::npos);
+            CHECK(g.find("G1 E5.0000 F100") == std::string::npos);
+            continue;
+        }
+        ++interfaces;
+        CHECK(tcr->new_tool == 1);                                         // PETG onto PLA
+        CHECK(g.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos); // a split change
+        const size_t at_wait = g.find("M109 S262");
+        const size_t at_run  = g.find("; tower interface run-in");
+        const size_t prime   = g.find("G1 E5.0000 F100\n");
+        REQUIRE(at_wait != std::string::npos);
+        REQUIRE(at_run != std::string::npos);
+        REQUIRE(prime != std::string::npos);
+        CHECK(at_wait < at_wipe);
+        CHECK(at_run < prime);
+        CHECK(prime < at_wipe);
+        CHECK(g.find("tower interface done, normal temperature", at_wipe) != std::string::npos);
+    }
+    CHECK(interfaces >= 1);
+    CHECK(interfaces < changes.later.size());
+
+    // Every run-in starts outside the tower and crosses the wall line where that layer and the three below have a gap.
+    const WipeTowerData &wtd     = print.wipe_tower_data();
+    const float          pw      = float(cfg.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0)) * 1.25f;
+    const auto           layers  = tower_segments(print);
+    size_t               run_ins = 0;
+    for (size_t l = 0; l < layers.size(); ++l)
+        for (const Segment &s : layers[l]) {
+            const bool horizontal = std::abs(s.a.y() - s.b.y()) < 1e-3f;
+            const bool left_out   = std::min(s.a.x(), s.b.x()) < -5.f;
+            const bool right_out  = std::max(s.a.x(), s.b.x()) > wtd.width + 5.f;
+            if (!horizontal || !(left_out || right_out))
+                continue;
+            ++run_ins;
+            const float   y    = s.a.y();
+            const float   wall = left_out ? 0.f : wtd.width;
+            const Segment path{ Vec2f(left_out ? -10.f : wtd.width + 10.f, y), Vec2f(wall + (left_out ? 0.5f : -0.5f) * pw, y) };
+            for (size_t below = 0; below < 4 && below <= l; ++below)
+                for (const Segment &t : layers[l - below]) {
+                    if (std::abs(t.a.y() - y) < 1e-3f && std::abs(t.b.y() - y) < 1e-3f)
+                        continue; // the run-in itself
+                    INFO("layer " << l << " run-in at y " << y << " crossed on layer " << (l - below) << " by (" << t.a.x() << ", "
+                                  << t.a.y() << ") - (" << t.b.x() << ", " << t.b.y() << ")");
+                    CHECK_FALSE(segments_cross(path, t));
+                }
+        }
+    // tower_changes() counts the tower's first layer with a change as its first layer; on this cube that is the plan's
+    // second layer, whose PETG purge lands on the first layer's PLA and is an interface too.
+    size_t all_interfaces = 0;
+    for (size_t at = gcode.find("; tower interface\n"); at != std::string::npos; at = gcode.find("; tower interface\n", at + 1))
+        ++all_interfaces;
+    CHECK(all_interfaces >= interfaces);
+    CHECK(run_ins == all_interfaces);
 }
 
 // ---------------------------------------------------------------------------------------------------

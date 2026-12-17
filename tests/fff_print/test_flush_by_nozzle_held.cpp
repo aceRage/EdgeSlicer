@@ -249,7 +249,7 @@ Replay check_held_rule(const Print &print, const std::string &gcode, bool tower)
 
 } // namespace
 
-TEST_CASE("H2C: two filaments on their own rack nozzles never flush", "[FlushByNozzleHeld][GCode]")
+TEST_CASE("H2C: two filaments on their own rack nozzles never flush", "[FlushByNozzleHeld][GCode][slow]")
 {
     const bool tower = GENERATE(true, false);
     DYNAMIC_SECTION((tower ? "prime tower" : "no prime tower"))
@@ -311,6 +311,52 @@ TEST_CASE("H2D: a change onto the other extruder flushes what that nozzle last h
     }
 }
 
+TEST_CASE("H2D: the change template's nozzle ids are the outgoing and the incoming extruder", "[FlushByNozzleHeld][GCode]")
+{
+    // H2D has no rack: nozzle id == extruder index. current_nozzle_id used to stay at the shim's 0, so the outgoing
+    // flush line "M620.10 A0 ... H{nozzle_diameter_at_nozzle_id[current_nozzle_id]}" said the left nozzle's size on
+    // right-to-left changes. A marker appended to the template prints both ids for every change.
+    const bool tower = GENERATE(true, false);
+    DYNAMIC_SECTION((tower ? "prime tower" : "no prime tower"))
+    {
+        // Filaments 1 and 3 on the right extruder, filament 2 on the left one: filament index != extruder index, so
+        // the ids have to come from filament_map.
+        DynamicPrintConfig cfg = machine_config(H2D, 3, tower, "2,1,2");
+        cfg.option<ConfigOptionString>("change_filament_gcode", true)->value +=
+            "\n; NOZZLE_IDS cf=[current_filament_id] nf=[next_filament_id] cur=[current_nozzle_id] nxt=[next_nozzle_id]\n";
+        Print             print;
+        Model             model;
+        const std::string gcode = slice(print, model, cfg, 3);
+        const std::vector<int> &fmap = print.config().filament_map.values;
+        REQUIRE(fmap == std::vector<int>{ 2, 1, 2 });
+        static const std::regex marker(R"(^; NOZZLE_IDS cf=(\d+) nf=(\d+) cur=(\d+) nxt=(\d+)\s*$)");
+        std::istringstream      ss(gcode);
+        int                     markers = 0, right_to_left = 0, left_to_right = 0;
+        for (std::string line; std::getline(ss, line);) {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            std::smatch m;
+            if (!std::regex_match(line, m, marker))
+                continue;
+            ++markers;
+            const int cf = std::stoi(m[1].str()), nf = std::stoi(m[2].str());
+            const int cur = std::stoi(m[3].str()), nxt = std::stoi(m[4].str());
+            INFO("change filament " << cf << " -> " << nf);
+            REQUIRE(cf < 3);
+            REQUIRE(nf < 3);
+            CHECK(cur == fmap[size_t(cf)] - 1);
+            CHECK(nxt == fmap[size_t(nf)] - 1);
+            if (cur == 1 && nxt == 0)
+                ++right_to_left;
+            if (cur == 0 && nxt == 1)
+                ++left_to_right;
+        }
+        CHECK(markers > 0);
+        CHECK(right_to_left > 0);
+        CHECK(left_to_right > 0);
+    }
+}
+
 TEST_CASE("H2C: two filaments on one rack nozzle flush from the outgoing filament", "[FlushByNozzleHeld][GCode]")
 {
     const bool tower = GENERATE(true, false);
@@ -368,6 +414,66 @@ TEST_CASE("H2C: four filaments, one on the left nozzle and three in the rack", "
             CHECK(r.flush_from_held > 0);
         }
     }
+}
+
+TEST_CASE("H2C: a flush matrix with a non-zero diagonal still gives each rack filament its own nozzle", "[FlushByNozzleHeld][GCode][FlushDiagonal]")
+{
+    // A Bambu Studio project's per-nozzle flush list read as one square leaves the matrix with a non-zero diagonal
+    // (design_h2c_rack_nozzle_grouping.md: 647, 222, 545 mm3 ... in the user's project). The grouping charged
+    // matrix[f][f] on every layer a filament had a rack nozzle to itself, so "one nozzle each" scored worse than
+    // "share one nozzle" and three right filaments shared one rack nozzle, flushing on every change between them.
+    // Filaments 1-3 on the right extruder (rack), filament 4 on the left one; no rack pins; every layer prints all four.
+    auto matrix = [](double diagonal) {
+        std::ostringstream ss;
+        for (size_t from = 0; from < 4; ++from)
+            for (size_t to = 0; to < 4; ++to)
+                ss << (from == 0 && to == 0 ? "" : ",") << (from == to ? diagonal : 100. + 10. * double(from) + double(to));
+        return ss.str();
+    };
+    struct Result
+    {
+        std::vector<int>    nozzle;
+        std::vector<Change> changes;
+    };
+    auto run = [&](double diagonal) {
+        DynamicPrintConfig cfg = machine_config(H2C, 4, false, "2,2,2,1");
+        cfg.set_deserialize_strict({ { "flush_volumes_matrix", matrix(diagonal) } });
+        Print       print;
+        Model       model;
+        Result      r;
+        int         first = -1;
+        std::string gcode = slice(print, model, cfg, 4);
+        r.nozzle          = nozzle_map_of(gcode);
+        r.changes         = changes_of(gcode, first);
+        return r;
+    };
+
+    const Result clean = run(0.);
+    REQUIRE(clean.nozzle.size() == 4);
+    // The clean matrix: each right filament on a rack nozzle of its own, none on the left nozzle.
+    CHECK(clean.nozzle[0] != clean.nozzle[1]);
+    CHECK(clean.nozzle[0] != clean.nozzle[2]);
+    CHECK(clean.nozzle[1] != clean.nozzle[2]);
+    for (size_t f = 0; f < 3; ++f)
+        CHECK(clean.nozzle[f] != clean.nozzle[3]);
+    REQUIRE_FALSE(clean.changes.empty());
+    for (const Change &c : clean.changes) {
+        INFO("clean matrix, change " << c.from << " -> " << c.to);
+        CHECK(c.flush_length == 0.);
+    }
+
+    const Result scrambled = run(900.);
+    // The non-zero diagonal makes no difference: the same nozzle per filament and no flush on any change.
+    CHECK(scrambled.nozzle == clean.nozzle);
+    REQUIRE_FALSE(scrambled.changes.empty());
+    double total = 0.;
+    for (const Change &c : scrambled.changes) {
+        INFO("non-zero diagonal, change " << c.from << " -> " << c.to);
+        CHECK(c.flush_length == 0.);
+        total += c.flush_length;
+    }
+    CHECK(total == 0.);
+    CHECK(scrambled.changes.size() == clean.changes.size());
 }
 
 TEST_CASE("Single nozzle with AMS: every change flushes from the outgoing filament", "[FlushByNozzleHeld][GCode]")

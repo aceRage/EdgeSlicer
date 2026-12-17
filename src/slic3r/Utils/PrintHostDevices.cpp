@@ -1,4 +1,5 @@
 #include "PrintHostDevices.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -124,7 +125,7 @@ static std::string trimmed(const std::string& s)
 static std::string lowered(const std::string& s)
 {
     std::string out = s;
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return out;
 }
 

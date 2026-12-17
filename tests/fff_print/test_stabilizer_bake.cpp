@@ -374,7 +374,7 @@ TEST_CASE("Painted stabilizer points add struts by the modes", "[Stabilizers][St
         CHECK_FALSE(has_warning(po, PrintStateBase::SlicingStabilizerManualUnpainted));
     }
 
-    SECTION("Manual without paint: nothing, and a warning naming the object")
+    SECTION("Manual without paint: nothing, and no warning")
     {
         Bench b;
         add_pin(b.model);
@@ -382,9 +382,7 @@ TEST_CASE("Painted stabilizer points add struts by the modes", "[Stabilizers][St
         const PrintObject &po = *b.print.objects().front();
         CHECK(stabilizers::plan_struts(po).empty());
         CHECK(stabilizer_support_area(po) < 0.01);
-        std::string message;
-        CHECK(has_warning(po, PrintStateBase::SlicingStabilizerManualUnpainted, &message));
-        CHECK(message.find("pin") != std::string::npos);
+        CHECK_FALSE(has_warning(po, PrintStateBase::SlicingStabilizerManualUnpainted));
     }
 
     SECTION("Off: nothing, painted points or not")

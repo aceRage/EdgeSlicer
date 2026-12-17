@@ -393,6 +393,12 @@ bool GLGizmosManager::init_icon_textures()
         { IC_VIEW_OPTIONS_HOVER,      "view_options_hover" },
         { IC_VIEW_OPTIONS_DARK,       "view_options_dark" },
         { IC_VIEW_OPTIONS_DARK_HOVER, "view_options_dark_hover" },
+        { IC_STREAMER_MODE,            "streamer_mode" },
+        { IC_STREAMER_MODE_HOVER,      "streamer_mode_hover" },
+        { IC_STREAMER_MODE_DARK,       "streamer_mode_dark" },
+        { IC_STREAMER_MODE_DARK_HOVER, "streamer_mode_dark_hover" },
+        { IC_STREAMER_MODE_ON,         "streamer_mode_on" },
+        { IC_STREAMER_MODE_DARK_ON,    "streamer_mode_dark_on" },
     };
     for (const auto& [id, name] : view_options_icons)
         if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/" + name + ".svg", 64, 64, texture_id))
@@ -753,17 +759,18 @@ bool GLGizmosManager::on_mouse_wheel(const wxMouseEvent &evt)
             return true;
     }
 
+    // Orca: only a vertical wheel event with a direction is a step. A macOS trackpad also sends horizontal
+    // events, and events with a rotation of 0 (see ImGuiWrapper::update_mouse_data()).
+    if (evt.GetWheelAxis() != wxMOUSE_WHEEL_VERTICAL || evt.GetWheelRotation() == 0)
+        return false;
+
     if (/*m_current == SlaSupports || m_current == Hollow ||*/ m_current == FdmSupports || m_current == Seam || m_current == MmSegmentation || m_current == FuzzySkin || m_current == BrimEars || m_current == Sculpt ||
-        m_current == PaintSplit) {
+        m_current == PaintSplit || m_current == TextureDisplacement) {
         float rot = (float)evt.GetWheelRotation() / (float)evt.GetWheelDelta();
-        if (gizmo_event((rot > 0.f ? SLAGizmoEventType::MouseWheelUp : SLAGizmoEventType::MouseWheelDown), Vec2d::Zero(), evt.ShiftDown(), evt.AltDown()
-            // BBS
-#ifdef __WXOSX_MAC__
-            , evt.RawControlDown()
-#else
-            , evt.ControlDown()
-#endif
-            ))
+        // Orca: on macOS take both Cmd, which the shortcut tooltips name, and Control, which was the only
+        // key taken before. Elsewhere both are the Ctrl key.
+        const bool control_down = evt.CmdDown() || evt.RawControlDown();
+        if (gizmo_event((rot > 0.f ? SLAGizmoEventType::MouseWheelUp : SLAGizmoEventType::MouseWheelDown), Vec2d::Zero(), evt.ShiftDown(), evt.AltDown(), control_down))
             processed = true;
     }
 

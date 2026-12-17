@@ -66,6 +66,7 @@ private:
 
     ModelObject*        object() const;
     const Row*          selected_row() const;
+    static wxString     members_display(const Row& row);
     // The selected object-list parts that belong to this window's object.
     std::vector<ModelVolume*> selection() const;
     void                build_ui();

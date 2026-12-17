@@ -261,7 +261,7 @@ TEST_CASE("Firmware retraction changes wipe G-code only when wipe is also on", "
     }
 }
 
-TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][RetractionSplit][Regression]")
+TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][RetractionSplit][Regression][slow]")
 {
     const char *wall_generator = GENERATE("classic", "arachne");
     const char *relative_e = GENERATE("0", "1");
@@ -883,6 +883,8 @@ namespace {
 DynamicPrintConfig cone_reservation_config(const char *wall_type, const char *cone_angle)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // Edge: laid out with Orca's old flush_multiplier default (0.3; 1.0 since the per-printer multiplier).
+    config.set_key_value("flush_multiplier", new ConfigOptionFloat(0.3));
     config.set_num_extruders(2);
     config.set_num_filaments(2);
     config.option<ConfigOptionFloats>("filament_diameter")->values           = {1.75, 1.75};

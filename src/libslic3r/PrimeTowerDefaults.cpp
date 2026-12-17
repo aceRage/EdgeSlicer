@@ -50,6 +50,7 @@ const std::vector<std::string>& bambu_default_tower_keys()
         "wipe_tower_interface_run_in",
         "wipe_tower_interface_extra_prime",
         "wipe_tower_interface_trigger",
+        "wipe_tower_run_in_trigger",
         "single_extruder_multi_material_priming",
         "preload_all_filaments",
     };
@@ -68,6 +69,12 @@ const std::vector<std::string>& excluded_tower_keys()
         "prime_tower_per_object",
         // ... and its per-object opt-out (an object setting).
         "object_prime_tower",
+        // Type 2 material bands: WipeTower2 only (a Bambu Lab tower always separates categories).
+        "wipe_tower_material_blocks",
+        // Edge-only: moves the chute flush onto the tower (not a Bambu Studio option).
+        "flush_into_prime_tower",
+        // The purge mode: a choice per print (Bambu Studio keeps it in the project), not a tower default.
+        "prime_volume_mode",
     };
     return keys;
 }

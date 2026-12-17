@@ -328,6 +328,10 @@ public:
     // union contours of all layers below
     std::vector<ExPolygons> m_layer_outlines_below;
 
+    // The overhang fin walls' footprint, grown by the fin gap and a line (Support/FinWalls.hpp): collision only, so
+    // branches route around the walls without resting on them. Empty with the walls off.
+    std::vector<ExPolygons> m_fin_wall_obstacles;
+
     std::vector<double> m_max_move_distances;
 
     /*!

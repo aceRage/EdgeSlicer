@@ -4,6 +4,7 @@
 #include "libslic3r.h"
 #include "Utils.hpp"
 #include "MemoryGuardPolicy.hpp"
+#include "MemoryMode.hpp"
 #include <set>
 #include <vector>
 #include <string>
@@ -180,7 +181,63 @@ public:
         SlicingFinsPaintUnreachable,
         SlicingFinsPaintedUnpainted,
         SlicingFinsTinesSkipped,
-        SlicingFinsByObjectFootprint
+        SlicingFinsByObjectFootprint,
+        // Rib stabilizers (stabilizer_column_shape Rib): refused for the object (a raft), ribs or tines left out, painted
+        // points a rib does not reach, and the by-object clearance not seeing the ribs. Raised in posSupportMaterial;
+        // appended, one id each.
+        SlicingRibsRefused,
+        SlicingRibsLost,
+        SlicingRibsPaintUnreachable,
+        SlicingRibsByObjectFootprint,
+        // Overhang fin walls (Support/FinWalls.hpp): overhang area no wall holds with supports off, and walls or tines left
+        // out where other support prints. Raised in posSupportMaterial; appended, one id each.
+        SlicingFinWallsBare,
+        SlicingFinWallsLost,
+        // Tree branch sections the fin walls' cut left floating, and painted downward fin spots no wall reaches.
+        SlicingFinWallsTreeCut,
+        SlicingFinWallsPaintUnreachable,
+        // Bed leveling tool (bed_leveling_tool) names a tool the printer does not have: the start G-code levels with the
+        // first tool (Auto). Raised during export_gcode; appended, own id.
+        SlicingBedLevelingTool,
+        // Bed leveling tool set, but the printer's (customised) start G-code never reads bed_leveling_extruder. Own id.
+        SlicingBedLevelingToolIgnored,
+        // Wipe tower Type 1 with a wipe tower, but the printer's change filament G-code never reads flush_length
+        // (GCode/RequiredPlaceholders.hpp). Own id.
+        SlicingTowerType1NoFlushLength,
+        // Flush into prime tower (tests/design_tower_only_flush.md, D8): the plate tower that holds the flush covers more
+        // than tower_flush_large_share() of the bed. Raised in psWipeTower; appended, own id.
+        SlicingTowerFlushLarge,
+        // Per-object Auto-Drop (tests/design_per_object_auto_drop.md, D6): the object floats above the bed, so its first
+        // layers are empty and it prints only on supports. Raised in posSlice; appended, own id. Not tied to the flag.
+        SlicingObjectFloating,
+        // Modifier support groups (tests/design_modifier_support_groups.md section 5, PR 3). Appended, own ids.
+        // A labelled modifier that ends up with no support interface, so its group does nothing.
+        SlicingSupportGroupModifierIdle,
+        // A labelled modifier asks for its own top Z distance; it prints at the object's (D1a).
+        SlicingSupportGroupModifierGap,
+        // A group's interface filament sits on a nozzle that cannot print the object's layer height.
+        SlicingSupportGroupInterfaceLayerHeight,
+        // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md 2.6-2.7). Raised in posSupportMaterial, one of each per
+        // object, except SlicingBrimFinsNeighbour, raised once in psSkirtBrim. Appended, own ids.
+        SlicingBrimFinsRefused,
+        SlicingBrimFinsDropped,
+        SlicingBrimFinsWebsSkipped,
+        SlicingBrimFinsFilament,
+        SlicingBrimFinsByObjectFootprint,
+        SlicingBrimFinsNeighbour,
+        // Chamber temperature control asked for by a filament (activate_chamber_temp_control) on a printer without it
+        // (support_chamber_temp_control off): no chamber command is written. Raised during export_gcode; appended, own id.
+        SlicingChamberNoControl,
+        // Support extrusions inside the object's own slices (Support/SupportOverlapCheck.hpp, PR #1431). Raised in
+        // posSupportMaterial, one per object; appended, own id.
+        SlicingSupportOverlapsModel,
+        // Mixed layer heights with a prime tower (tests/design_mixed_layer_heights_tower.md, D3): the extra tool changes
+        // the plate makes, and a tower over tower_flush_large_share() of the bed. Raised in psWipeTower; appended, own ids.
+        SlicingMixedLayeringToolChanges,
+        SlicingMixedLayeringTowerLarge,
+        // PR 3: the tower made overlaps an object, or came out larger than the pre-slice box (warn_mixed_layering_tower_placement()).
+        // Raised in psSkirtBrim; own id.
+        SlicingMixedLayeringTowerPlacement
     };
 
     typedef size_t TimeStamp;
@@ -590,11 +647,11 @@ public:
     };
     typedef std::function<void(const SlicingStatus&)>  status_callback_type;
     // Default status console print out in the form of percent => message.
-    void                    set_status_default() { m_status_callback = nullptr; }
+    void                    set_status_default() { set_status_callback(nullptr); }
     // No status output or callback whatsoever, useful mostly for automatic tests.
-    void                    set_status_silent() { m_status_callback = [](const SlicingStatus&){}; }
+    void                    set_status_silent() { set_status_callback([](const SlicingStatus&){}); }
     // Register a custom status callback.
-    void                    set_status_callback(status_callback_type cb) { m_status_callback = cb; }
+    void                    set_status_callback(status_callback_type cb) { std::scoped_lock<std::mutex> lock(m_status_callback_mutex); m_status_callback = std::move(cb); }
     // Calls a registered callback to update the status, or print out the default message.
     void                    set_status(int percent, const std::string &message, unsigned int flags = SlicingStatus::DEFAULT, int warning_step = -1) const;
 
@@ -704,7 +761,11 @@ protected:
         if (avail == 0)
             return;
 
-        static const size_t threshold = memory_guard_threshold_bytes(std::getenv(MEMORY_GUARD_FORCE_MB_ENV), MEM_GUARD_THRESHOLD);
+        // The env override (0 when unset) wins; otherwise 512 MB, or max(512 MB, min(10 % of RAM, 1 GiB)) in Low RAM mode.
+        static const size_t forced_threshold = memory_guard_threshold_bytes(std::getenv(MEMORY_GUARD_FORCE_MB_ENV), 0);
+        static const size_t total_ram        = Slic3r::total_physical_memory();
+        const size_t threshold = forced_threshold > 0 ? forced_threshold :
+            memory_guard_threshold_for_mode(low_memory_mode(), total_ram, MEM_GUARD_THRESHOLD);
         if (avail < threshold) {
             // Require sustained low memory (2 consecutive samples = 1 second)
             // to avoid false triggers from transient OS cache fluctuations.
@@ -779,6 +840,9 @@ private:
     // The mutex will be used to guard the worker thread against entering a stage
     // while the data influencing the stage is modified.
     mutable std::mutex                      m_state_mutex;
+    // Held while the status callback runs or is replaced: the objects run their steps concurrently, a callback may keep
+    // state of its own, such as the warnings the command line collects, and the GUI replaces it while a slice runs.
+    mutable std::mutex                      m_status_callback_mutex;
 
     friend PrintTryCancel;
 };
@@ -821,6 +885,10 @@ protected:
     // cancel callback, which stops the background processing and so would wait for this very thread.
     bool            invalidate_step_from_worker(PrintStepEnum step)
         { std::scoped_lock<std::mutex> lock(this->state_mutex()); return m_state.invalidate(step, []() {}); }
+    // invalidate_steps() without the cancel callback, for a print nothing is processing (Low RAM release).
+    // The caller holds state_mutex().
+    bool            invalidate_steps_without_cancel(std::initializer_list<PrintStepEnum> il)
+        { return m_state.invalidate_multiple(il.begin(), il.end(), []() {}); }
 
 	bool            is_step_started_unguarded(PrintStepEnum step) const { return m_state.is_started_unguarded(step); }
 	bool            is_step_done_unguarded(PrintStepEnum step) const { return m_state.is_done_unguarded(step); }
@@ -865,6 +933,11 @@ protected:
         { return m_state.invalidate_all(PrintObjectBase::cancel_callback(m_print)); }
     bool            invalidate_all_steps_without_cancel()
         { return m_state.invalidate_all([](){}); }
+    // invalidate_step() for the background processing thread, about a step of its own print (mixed first slab, re-review
+    // R2: an object whose ladders were planned with another plate slab set). Skips the cancel callback, which would wait
+    // for this very thread.
+    bool            invalidate_step_from_worker(PrintObjectStepEnum step)
+        { std::scoped_lock<std::mutex> lock(PrintObjectBase::state_mutex(m_print)); return m_state.invalidate(step, []() {}); }
 
     bool            is_step_started_unguarded(PrintObjectStepEnum step) const { return m_state.is_started_unguarded(step); }
     bool            is_step_done_unguarded(PrintObjectStepEnum step) const { return m_state.is_done_unguarded(step); }

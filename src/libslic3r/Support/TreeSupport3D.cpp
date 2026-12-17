@@ -232,6 +232,10 @@ static std::vector<std::pair<TreeSupportSettings, std::vector<size_t>>> group_me
     std::vector<Polygons>    blockers_layers{ print_object.slice_support_blockers() };
     print_object.project_and_append_custom_facets(false, EnforcerBlockerType::ENFORCER, enforcers_layers);
     print_object.project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers_layers);
+    // The overhangs the fin walls hold (Support/FinWalls.hpp) get no support. No-op with the walls off.
+    print_object.append_fin_wall_blockers(blockers_layers);
+    // Painted anchor points enforce support too, like enforcer paint (added after the blockers, so they win). No-op with Support anchors Off.
+    print_object.append_anchor_paint_enforcers(enforcers_layers);
     const int                support_threshold      = config.support_threshold_angle.value;
     const bool               support_threshold_auto = support_threshold == 0;
     // +1 makes the threshold inclusive
@@ -1345,7 +1349,9 @@ static void generate_initial_areas(
     //FIXME Vojtech: This is not sufficient for support enforcers to work.
     //FIXME There is no account for the support overhang angle.
     //FIXME There is no account for the width of the collision regions.
-    const coord_t extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + (min_xy_dist ? config.support_line_width / 2 : 0)
+    // Orca #18228 (Bambu 119d51b3b6): not reduced without min_xy_dist, as the lag insertion below that made up for it
+    // is disabled (#if 0).
+    const coord_t extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + config.support_line_width / 2
         //FIXME this is a heuristic value for support enforcers to work.
 //        + 10 * config.support_line_width;
         ;
@@ -3625,7 +3631,7 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
         if (! group_claims.empty()) {
             group_params.reserve(support_groups.size());
             for (const PrintObject::SupportGroup &group : support_groups) {
-                group_params.emplace_back(print_object, group.config);
+                group_params.emplace_back(support_group_parameters(print_object, group));
                 // with_sheath follows the shared parameters: it is a BASE property of a tree, not
                 // an interface one, and the base geometry is shared (R4.3).
                 group_params.back().with_sheath = true;
@@ -3673,6 +3679,18 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
             // value is the area where support may be placed. As this is calculated in CreateLayerPathing it is saved and reused in draw_areas
             std::vector<SupportElements> move_bounds(num_support_layers);
 
+            // Modifier support groups, D5: settle the slivers once, on the overhangs the tips are
+            // split on (overhangs[] is indexed by object layer + raft layers), before the
+            // parallel tip placement reads the claims. A no-op without a labelled modifier.
+            if (! group_claims.empty() && support_groups_have_modifier_claims(support_groups)) {
+                const size_t num_raft = config.raft_layers.size();
+                std::vector<SupportGroupSurface> surfaces;
+                for (size_t oi = num_raft; oi < overhangs.size(); ++ oi)
+                    if (! overhangs[oi].empty())
+                        surfaces.push_back({ oi - num_raft, overhangs[oi], true });
+                print_object.set_support_group_modifiers_with_interface(
+                    support_group_resolve_slivers(print_object, support_groups, group_claims, support_params, std::move(surfaces)));
+            }
             // ### Place tips of the support tree
             for (size_t mesh_idx : processing.second)
                 generate_initial_areas(*print.get_object(mesh_idx), volumes, config, overhangs, 
@@ -3756,6 +3774,11 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                                  [](const SupportGeneratorLayer *l, const SupportGeneratorLayer *r) { return *l < *r; });
                 interface_layers      = std::move(out_interface);
                 base_interface_layers = std::move(out_base_interface);
+                // Modifier support groups, PR 5: the slabs up to the part under a 0 mm group.
+                append(interface_layers, support_group_fill_zero_gap(print_object, support_groups, group_claims, object_layer_zs,
+                                                                     { &top_contacts, &interface_layers }, support_params.gap_xy, layer_storage));
+                std::stable_sort(interface_layers.begin(), interface_layers.end(),
+                                 [](const SupportGeneratorLayer *l, const SupportGeneratorLayer *r) { return *l < *r; });
             }
 
             auto t_draw = std::chrono::high_resolution_clock::now();

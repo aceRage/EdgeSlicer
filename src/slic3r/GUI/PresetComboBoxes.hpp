@@ -29,6 +29,11 @@ namespace GUI {
 
 class BitmapCache;
 
+// Preferences "Hide generic filaments when the printer has its own" (app config
+// "hide_generic_filament_dupes", default on): the sidebar filament lists and Apply All leave out the
+// OrcaFilamentLibrary "@System" filaments PresetBundle::shadowed_generic_filaments() names.
+bool hide_generic_filament_dupes();
+
 // ---------------------------------
 // ***  PresetComboBox  ***
 // ---------------------------------

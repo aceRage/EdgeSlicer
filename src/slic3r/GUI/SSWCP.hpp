@@ -180,6 +180,11 @@ private:
     // orca console
     void sw_LaunchConsole();
     void sw_Log();
+    // The page's telemetry log (Snapmaker's snapLog): written to our log at debug level.
+    void sw_SnapLog();
+    // The page asks to hear when the app goes to the background. EdgeSlicer keeps the page in the
+    // foreground (a background page skips its heartbeats and status queries), so it is told so once.
+    void sw_SubscribeForegroundChange();
     void sw_SetLogLevel();
 
     // mac quit

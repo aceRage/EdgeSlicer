@@ -20,6 +20,12 @@ class Layers
 {
 public:
     void update(const PathVertex& vertex, uint32_t vertex_id);
+    // EDGE (Low RAM mode PR 3): time of moves on this layer that have no vertex (travel left out of the preview).
+    void add_time(std::size_t layer_id, const std::array<float, TIME_MODES_COUNT>& times) {
+        if (layer_id < m_items.size())
+            for (std::size_t i = 0; i < TIME_MODES_COUNT; ++i)
+                m_items[layer_id].times[i] += times[i];
+    }
     void reset();
     
     bool empty() const { return m_items.empty(); }
@@ -42,7 +48,7 @@ public:
     void set_view_range(Interval::value_type min, Interval::value_type max) { m_view_range.set(min, max); }
     
     bool layer_contains_colorprint_options(std::size_t layer_id) const {
-        return (layer_id < m_items.size()) ? m_items[layer_id].contains_colorprint_options : false;
+        return (layer_id < m_items.size()) ? m_items[layer_id].colorprint_options > 0 : false;
     }
 
     std::size_t size_in_bytes_cpu() const;
@@ -53,11 +59,18 @@ private:
         float z{ 0.0f };
         Range range;
         std::array<float, TIME_MODES_COUNT> times{ 0.0f, 0.0f };
-        bool contains_colorprint_options{ false };
+        // the pauses and custom G-codes on the layer that are not part of a filament change, see update_colorprint_options()
+        uint32_t colorprint_options{ 0 };
     };
-    
+
+    void update_colorprint_options(const PathVertex& vertex);
+
     std::vector<Item> m_items;
     Range m_view_range;
+    // the layers of the pauses and custom G-codes since the last extrusion, and whether a tool change came since it, see
+    // update_colorprint_options()
+    std::vector<std::size_t> m_open_options;
+    bool m_tool_changed{ false };
 };
 
 } // namespace libvgcode

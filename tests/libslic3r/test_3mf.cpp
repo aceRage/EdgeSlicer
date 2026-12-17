@@ -8,6 +8,7 @@
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/ProjectSwapGuard.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Semver.hpp"
@@ -32,6 +33,7 @@
 #include <chrono>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <thread>
 
 #ifndef _WIN32
@@ -768,6 +770,101 @@ SCENARIO("Support group data survives a project 3MF round trip", "[3mf][SupportG
                 // reader nothing but the key.
                 REQUIRE(dst_model.mesh().its.vertices.size() == src_model.mesh().its.vertices.size());
                 REQUIRE(dst_model.mesh().its.indices.size() == src_model.mesh().its.indices.size());
+            }
+        }
+    }
+}
+
+// Modifier support groups (tests/design_modifier_support_groups.md section 6, PR 4): a plain
+// modifier carrying a support_group label is saved like any other volume config - no new keys -
+// and must come back a labelled MODIFIER, not a part, with every value intact.
+SCENARIO("A labelled modifier's support group survives a project 3MF round trip", "[3mf][SupportGroups]") {
+    GIVEN("a two-part object with a box modifier in group \"PETG\" under the plate") {
+        Model src_model;
+        ModelObject* src_object = src_model.add_object();
+        src_object->name = "modifier_group";
+        src_object->add_volume(make_cube(10., 10., 20.))->name = "pillar";
+        src_object->add_volume(make_cube(30., 10.,  2.))->name = "plate";
+        src_object->volumes[1]->set_offset({ -10., 0., 20. });
+        ModelVolume* m = src_object->add_volume(make_cube(12., 12., 4.));
+        m->name = "petg_box";
+        m->set_type(ModelVolumeType::PARAMETER_MODIFIER);
+        m->set_offset({ 5., -1., 18. });
+        m->config.set_key_value("support_group",                new ConfigOptionString("PETG"));
+        m->config.set_key_value("support_interface_filament",    new ConfigOptionInt(2));
+        m->config.set_key_value("support_interface_top_layers",  new ConfigOptionInt(3));
+        m->config.set_key_value("support_interface_spacing",     new ConfigOptionFloat(0.));
+        // An unlabelled modifier with a stray support key: stays inert (D8) and must stay unlabelled.
+        ModelVolume* plain = src_object->add_volume(make_cube(4., 4., 4.));
+        plain->name = "plain_modifier";
+        plain->set_type(ModelVolumeType::PARAMETER_MODIFIER);
+        plain->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(4));
+        src_object->add_instance();
+        src_object->ensure_on_bed();
+
+        WHEN("the project is stored and loaded again") {
+            const std::string test_file = std::string(TEST_DATA_DIR) + "/test_3mf/support_groups_modifier.3mf";
+            DynamicPrintConfig store_config = DynamicPrintConfig::full_print_config();
+            const boost::filesystem::path tmp_root = edge_test::snorca_tests_dir();
+            boost::filesystem::create_directories(tmp_root);
+            Slic3r::set_temporary_dir(tmp_root.string());
+            // Same coEnums keys_map workaround as the scenario above.
+            for (const std::string& key : store_config.keys())
+                if (const ConfigOption* opt = store_config.option(key); opt != nullptr && opt->type() == coEnums) {
+                    store_config.erase(key);
+                    store_config.option(key, true);
+                }
+
+            StoreParams store_params;
+            store_params.path     = test_file.c_str();
+            store_params.model    = &src_model;
+            store_params.config   = &store_config;
+            store_params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+            const bool stored = store_bbs_3mf(store_params);
+
+            Model                 dst_model;
+            DynamicPrintConfig    dst_config;
+            ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::EnableSilent };
+            PlateDataPtrs         plate_data;
+            std::vector<Preset*>  project_presets;
+            bool                  is_bbl_3mf = false;
+            Semver                file_version;
+            const bool loaded = stored && load_bbs_3mf(test_file.c_str(), &dst_config, &ctxt, &dst_model,
+                                                       &plate_data, &project_presets, &is_bbl_3mf, &file_version,
+                                                       nullptr,
+                                                       LoadStrategy::LoadModel | LoadStrategy::LoadConfig |
+                                                       LoadStrategy::AddDefaultInstances | LoadStrategy::Silence);
+            release_PlateData_list(plate_data);
+            boost::filesystem::remove(test_file);
+
+            THEN("the modifiers come back as modifiers, with their configs byte-identical") {
+                REQUIRE(stored);
+                REQUIRE(loaded);
+                REQUIRE(dst_model.objects.size() == 1);
+                const ModelObject* dst_object = dst_model.objects.front();
+                REQUIRE(dst_object->volumes.size() == 4);
+                std::map<std::string, const ModelVolume*> by_name;
+                for (const ModelVolume* v : dst_object->volumes)
+                    by_name[v->name] = v;
+                for (const ModelVolume* want : src_object->volumes) {
+                    INFO("volume " << want->name);
+                    REQUIRE(by_name.count(want->name) == 1);
+                    const ModelVolume* have = by_name[want->name];
+                    REQUIRE(have->type() == want->type());
+                    REQUIRE(have->config.get().keys() == want->config.get().keys());
+                    for (const std::string& key : want->config.get().keys()) {
+                        INFO("key " << key);
+                        REQUIRE(*have->config.get().option(key) == *want->config.get().option(key));
+                    }
+                }
+                const ModelVolume* petg = by_name["petg_box"];
+                REQUIRE(petg->is_modifier());
+                REQUIRE(petg->config.get().opt_string("support_group") == "PETG");
+                REQUIRE(PrintObject::volume_carries_support_group(*petg));
+                REQUIRE_FALSE(PrintObject::volume_carries_support_group(*by_name["plain_modifier"]));
+                // The resolver sees one modifier group with its own interface filament.
+                const std::vector<unsigned int> extruders = PrintObject::support_group_interface_extruders(*dst_object, 0);
+                REQUIRE(extruders == std::vector<unsigned int>{ 1u });
             }
         }
     }
@@ -1781,6 +1878,37 @@ TEST_CASE("A project whose components reference themselves fails to load", "[3mf
     bool  loaded = true;
     REQUIRE_NOTHROW(loaded = load_project(path, model));
     REQUIRE_FALSE(loaded);
+}
+
+TEST_CASE("Components that share an off-center mesh keep their placement", "[3mf][Regression]")
+{
+    // Orca #17942: the importer centers a mesh on its first use and shares it with every later component that uses
+    // it, so each of those volumes has to apply the same centering shift before its component transform.
+    // One box mesh (x 10..12, y 0..4, z 0..1) used by four components: rotated 90 degrees about X (its first use),
+    // rotated the same way and moved 20 mm along X, scaled 2x along X and moved 40 mm, moved 80 mm.
+    Model model;
+    REQUIRE(load_project(std::string(TEST_DATA_DIR) + "/test_3mf/shared_mesh_components.3mf", model));
+    REQUIRE(model.objects.size() == 1);
+    const ModelVolumePtrs &volumes = model.objects.front()->volumes;
+    REQUIRE(volumes.size() == 4);
+
+    // Where each component puts the box, in object coordinates.
+    const std::vector<std::pair<Vec3d, Vec3d>> expected = {
+        { { 10., -1., 0. }, { 12., 0., 4. } },
+        { { 30., -1., 0. }, { 32., 0., 4. } },
+        { { 60., 0., 0. }, { 64., 4., 1. } },
+        { { 90., 0., 0. }, { 92., 4., 1. } },
+    };
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        INFO("volume " << i);
+        REQUIRE(volumes[i]->mesh_ptr() == volumes.front()->mesh_ptr());
+        const BoundingBoxf3 box = volumes[i]->mesh().transformed_bounding_box(volumes[i]->get_matrix());
+        for (int axis = 0; axis < 3; ++axis) {
+            INFO("axis " << axis);
+            CHECK(box.min(axis) == Approx(expected[i].first(axis)).margin(1e-6));
+            CHECK(box.max(axis) == Approx(expected[i].second(axis)).margin(1e-6));
+        }
+    }
 }
 
 TEST_CASE("An object loads up to the component reference budget and fails past it", "[3mf][Regression]")
@@ -3247,4 +3375,291 @@ TEST_CASE("BBS 3MF round-trips a plate's skirt start angle", "[3mf][Regression]"
     REQUIRE(has_plate);
     REQUIRE(has_angle);
     REQUIRE(angle == Approx(12.5).margin(1e-6));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Per-object Auto-Drop (Orca #11801 / #15465 / #16633; tests/design_per_object_auto_drop.md)
+
+// Stores a one-plate project holding one 10 mm cube per entry of `auto_drops`, each lifted by `lift` mm.
+static void store_auto_drop_project(const std::string &path, const std::vector<bool> &auto_drops, double lift = 0.)
+{
+    prepare_3mf_temp_dir();
+    Model model;
+    for (size_t i = 0; i < auto_drops.size(); ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube_" + std::to_string(i);
+        object->add_volume(make_cube(10., 10., 10.))->name = object->name;
+        object->add_instance()->set_offset(Vec3d(20. * double(i), 0., lift));
+        object->auto_drop = auto_drops[i];
+    }
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    PlateData          plate;
+    plate.plate_index = 0;
+    StoreParams        sp;
+    sp.path            = path.c_str();
+    sp.model           = &model;
+    sp.config          = &cfg;
+    sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    sp.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(sp));
+}
+
+TEST_CASE("Auto-Drop: a project in the Orca 2.4.x layout keeps auto drop off from its build item", "[3mf][AutoDrop][Regression]")
+{
+    // Orca #16633: 2.4.0-2.4.2 wrote auto_drop on the build item and left it off the object.
+    const std::string path    = make_temp_3mf_path("auto_drop_legacy_item.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {false});
+    REQUIRE(replace_in_3mf_entry(path, "model_settings.config", " auto_drop=\"0\"", ""));
+    REQUIRE(replace_in_3mf_entry(path, "3dmodel.model", "printable=\"1\"/>", "printable=\"1\" auto_drop=\"0\"/>"));
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 1);
+    CHECK_FALSE(model.objects.front()->auto_drop);
+}
+
+TEST_CASE("Auto-Drop: the flag round-trips and is written only when off", "[3mf][AutoDrop]")
+{
+    const std::string path    = make_temp_3mf_path("auto_drop_round_trip.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {true, false}, 5.);
+
+    // D4: the attribute is written for the object that has it off, and only for that one.
+    const std::string settings = extract_zip_entry(path, "Metadata/model_settings.config");
+    REQUIRE_FALSE(settings.empty());
+    size_t count = 0;
+    for (size_t pos = settings.find("auto_drop="); pos != std::string::npos; pos = settings.find("auto_drop=", pos + 1))
+        ++count;
+    CHECK(count == 1);
+    CHECK(settings.find("auto_drop=\"0\"") != std::string::npos);
+    CHECK(settings.find("auto_drop=\"1\"") == std::string::npos);
+    // Never on the build items, which Orca 2.4.0-2.4.2 used.
+    CHECK(extract_zip_entry(path, "3D/3dmodel.model").find("auto_drop") == std::string::npos);
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->auto_drop);
+    CHECK_FALSE(model.objects[1]->auto_drop);
+    // The loader itself moves nothing: the lifted cubes keep their Z.
+    CHECK_THAT(model.objects[1]->instance_bounding_box(0).min.z(), Catch::Matchers::WithinAbs(5., 1e-6));
+}
+
+TEST_CASE("Auto-Drop: a project with every flag on has no auto_drop attribute", "[3mf][AutoDrop]")
+{
+    const std::string path    = make_temp_3mf_path("auto_drop_all_on.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {true, true});
+    CHECK(extract_zip_entry(path, "Metadata/model_settings.config").find("auto_drop") == std::string::npos);
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->auto_drop);
+    CHECK(model.objects[1]->auto_drop);
+}
+
+TEST_CASE("Auto-Drop: Orca's always-written auto_drop=\"1\" reads as on, \"0\" as off", "[3mf][AutoDrop]")
+{
+    const std::string path    = make_temp_3mf_path("auto_drop_orca_layout.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {false, false});
+    // Orca writes the attribute on every object; make the first one an explicit "1".
+    REQUIRE(replace_in_3mf_entry(path, "model_settings.config", " auto_drop=\"0\"", " auto_drop=\"1\""));
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->auto_drop);
+    CHECK_FALSE(model.objects[1]->auto_drop);
+}
+
+// Loads `path` like load_project(), plus LoadStrategy::AutoDropKeepFloating when `keep_floating`.
+static bool load_project_auto_drop(const std::string &path, Model &model, bool keep_floating)
+{
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     project_presets;
+    bool                      is_bbl_3mf = false;
+    Semver                    file_version;
+    LoadStrategy strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::Silence;
+    if (keep_floating)
+        strategy = strategy | LoadStrategy::AutoDropKeepFloating;
+    const bool loaded = load_bbs_3mf(path.c_str(), &config, &ctxt, &model, &plates, &project_presets, &is_bbl_3mf, &file_version,
+                                     nullptr, strategy, nullptr, 0, nullptr);
+    release_PlateData_list(plates);
+    for (Preset *preset : project_presets)
+        delete preset;
+    return loaded;
+}
+
+TEST_CASE("Auto-Drop: a project without the attribute keeps floating objects when the import preference is off (D8)", "[3mf][AutoDrop]")
+{
+    // A 2.4.9.9 project: no auto_drop anywhere, one cube on the bed and one floating 5 mm up.
+    const std::string path    = make_temp_3mf_path("auto_drop_migration.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    prepare_3mf_temp_dir();
+    {
+        Model model;
+        for (int i = 0; i < 2; ++i) {
+            ModelObject *object = model.add_object();
+            object->name        = "cube_" + std::to_string(i);
+            object->add_volume(make_cube(10., 10., 10.));
+            object->add_instance()->set_offset(Vec3d(20. * i, 0., 5. * i));
+        }
+        DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+        PlateData          plate;
+        plate.plate_index = 0;
+        StoreParams sp;
+        sp.path     = path.c_str();
+        sp.model    = &model;
+        sp.config   = &cfg;
+        sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+        sp.plate_data_list.push_back(&plate);
+        REQUIRE(store_bbs_3mf(sp));
+    }
+    REQUIRE(extract_zip_entry(path, "Metadata/model_settings.config").find("auto_drop") == std::string::npos);
+
+    SECTION("preference on: both on")
+    {
+        Model model;
+        REQUIRE(load_project_auto_drop(path, model, false));
+        REQUIRE(model.objects.size() == 2);
+        CHECK(model.objects[0]->auto_drop);
+        CHECK(model.objects[1]->auto_drop);
+    }
+    SECTION("preference off: the floating one reads as off, the one on the bed stays on")
+    {
+        Model model;
+        REQUIRE(load_project_auto_drop(path, model, true));
+        REQUIRE(model.objects.size() == 2);
+        CHECK(model.objects[0]->auto_drop);
+        CHECK_FALSE(model.objects[1]->auto_drop);
+        CHECK_THAT(model.objects[1]->instance_bounding_box(0).min.z(), Catch::Matchers::WithinAbs(5., 1e-6));
+    }
+    SECTION("a stored auto_drop=\"1\" (Orca) on a floating object is not migrated")
+    {
+        // The second <object> of model_settings.config is the floating cube.
+        REQUIRE(rewrite_3mf_entries(path, [](std::string &name, std::string &data) {
+            if (!boost::algorithm::ends_with(name, "model_settings.config"))
+                return false;
+            const size_t first  = data.find("<object id=");
+            const size_t second = first == std::string::npos ? first : data.find("<object id=", first + 1);
+            if (second == std::string::npos)
+                return false;
+            data.insert(second + 8, "auto_drop=\"1\" ");
+            return true;
+        }));
+        Model model;
+        REQUIRE(load_project_auto_drop(path, model, true));
+        REQUIRE(model.objects.size() == 2);
+        CHECK(model.objects[1]->auto_drop);
+    }
+}
+
+
+// OpenSCAD (lazy union, "color" 3MF material type) writes one m:colorgroup holding every color,
+// leaves the object pindex at 0 ("Default") and sets the real color per triangle with p1.
+TEST_CASE("OpenSCAD colorgroup colors map to filaments on import", "[3mf]")
+{
+    Model                     model;
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     presets;
+    bool                      is_bbl = false;
+    Semver                    version;
+    const std::string         path = std::string(TEST_DATA_DIR) + "/test_3mf/openscad_colorgroup.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl, &version, nullptr,
+                         LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances));
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+
+    REQUIRE(model.objects.size() == 3);
+    std::map<std::string, int> extruder_by_name;
+    for (const ModelObject *obj : model.objects) {
+        const ConfigOption *opt = obj->config.get().option("extruder");
+        extruder_by_name[obj->name] = opt ? opt->getInt() : 0;
+    }
+    // red, blue, red; the unused "Default" color does not take filament 1
+    CHECK(extruder_by_name["OpenSCAD Model 1"] == 1);
+    CHECK(extruder_by_name["OpenSCAD Model 2"] == 2);
+    CHECK(extruder_by_name["OpenSCAD Model 3"] == 1);
+}
+
+// Triangles that mix p1 and no p1 must not depend on their order: both objects fall back to pindex (blue).
+TEST_CASE("Mixed per-triangle p1 paints the p1 triangles over the pindex color on import", "[3mf]")
+{
+    Model                     model;
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     presets;
+    bool                      is_bbl = false;
+    Semver                    version;
+    const std::string         path = std::string(TEST_DATA_DIR) + "/test_3mf/openscad_mixed_p1.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl, &version, nullptr,
+                         LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances));
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+
+    REQUIRE(model.objects.size() == 2);
+    std::map<std::string, int>         extruder_by_name;
+    std::map<std::string, std::string> painted_by_name;
+    for (const ModelObject *obj : model.objects) {
+        const ConfigOption *opt = obj->config.get().option("extruder");
+        extruder_by_name[obj->name] = opt ? opt->getInt() : 0;
+        REQUIRE(obj->volumes.size() == 1);
+        const ModelVolume *v = obj->volumes.front();
+        for (int i = 0; i < int(v->mesh().its.indices.size()); ++i)
+            if (std::string s = v->mmu_segmentation_facets.get_triangle_as_string(i); !s.empty())
+                painted_by_name[obj->name] += std::to_string(i) + ":" + s + " ";
+    }
+    // Each object is blue (pindex 2) with one red triangle (p1 1), in either triangle order. Red comes first in the
+    // colorgroup, so red is filament 1 and blue filament 2: the objects take 2 and the red triangle is painted 1 ("4").
+    // Checking the value, not just equality, also fails when neither object gets an extruder (both 0).
+    CHECK(extruder_by_name["p1 first"] == 2);
+    CHECK(extruder_by_name["p1 last"] == 2);
+    CHECK(painted_by_name["p1 first"] == "0:4 ");
+    CHECK(painted_by_name["p1 last"].size() > 0);
+    CHECK(painted_by_name["p1 last"].find(":4 ") != std::string::npos);
+    CHECK(std::count(painted_by_name["p1 last"].begin(), painted_by_name["p1 last"].end(), ':') == 1);
+}
+
+// Filaments past 17 need TriangleSelector's continuation nibbles (18 = "0FC"); they used to be dropped silently.
+// openscad_p1_20_colors.3mf: one prism on color 0, side j (1..19) has its first triangle (index 2j) in color j.
+TEST_CASE("Per-triangle p1 past filament 17 paints with continuation nibbles on 3mf import", "[3mf]")
+{
+    Model                     model;
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     presets;
+    bool                      is_bbl = false;
+    Semver                    version;
+    const std::string         path = std::string(TEST_DATA_DIR) + "/test_3mf/openscad_p1_20_colors.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl, &version, nullptr,
+                         LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances));
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+
+    REQUIRE(model.objects.size() == 1);
+    const ModelObject *obj = model.objects.front();
+    const ConfigOption *opt = obj->config.get().option("extruder");
+    CHECK((opt ? opt->getInt() : 0) == 1);
+    REQUIRE(obj->volumes.size() == 1);
+    const FacetsAnnotation &paint = obj->volumes.front()->mmu_segmentation_facets;
+    const std::map<int, std::string> expected{{2, "8"},    {4, "0C"},   {6, "1C"},   {30, "DC"},  {32, "EC"},
+                                              {34, "0FC"}, {36, "1FC"}, {38, "2FC"}};
+    for (const auto &kv : expected)
+        CHECK(paint.get_triangle_as_string(kv.first) == kv.second);
+    int painted = 0;
+    for (int i = 0; i < 80; ++i)
+        painted += !paint.get_triangle_as_string(i).empty();
+    CHECK(painted == 19);
 }

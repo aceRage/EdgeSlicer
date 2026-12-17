@@ -254,6 +254,45 @@ function check(label, cond) {
 }
 
 {
+    // Q4: MakerWorld formatting survives, checked by property and by value.
+    const out = SafeHtml('<p style="text-align:center; color:#ff0000; position:fixed">a</p>'
+        + '<span style="font-size:18px;font-weight:bold;font-style:italic;text-decoration:underline;background-color:rgb(255, 255, 0)">b</span>'
+        + '<span style="font-size:400px">c</span>'
+        + '<span style="color:red;background-image:url(https://x/y.png)">d</span>'
+        + '<span style="color:expression(alert(1))">e</span>'
+        + '<span style="color:var(--x)">f</span>'
+        + '<span style="color:re\\64">g</span>'
+        + '<span style="color:red/**/">h</span>'
+        + '<span style="behavior:url(x.htc)">i</span>');
+    const doc = new JSDOM('<body>' + out + '</body>').window.document;
+    const el = doc.body.children;
+    check('style: text-align and colour kept, position dropped',
+        el[0].getAttribute('style') === 'text-align: center; color: #ff0000');
+    check('style: size, weight, slant, underline, background colour kept',
+        el[1].getAttribute('style') === 'font-size: 18px; font-weight: bold; font-style: italic; text-decoration: underline; background-color: rgb(255, 255, 0)');
+    check('style: out-of-range font-size dropped', !el[2].hasAttribute('style'));
+    check('style: url() declaration dropped, colour kept', el[3].getAttribute('style') === 'color: red');
+    check('style: expression dropped', !el[4].hasAttribute('style'));
+    check('style: var() dropped', !el[5].hasAttribute('style'));
+    check('style: backslash escape dropped', !el[6].hasAttribute('style'));
+    check('style: comment dropped', !el[7].hasAttribute('style'));
+    check('style: behavior dropped', !el[8].hasAttribute('style'));
+    check('style: img keeps no style', !/style/i.test(SafeHtml('<img src="https://a/b.png" style="color:red">')));
+}
+
+{
+    const w = loadProjectPage();
+    const pics = [{ filename: 'a.png', filepath: 'data:image/png;base64,AA' },
+                  { filename: 'b%20c.png', filepath: 'data:image/png;base64,BB' },
+                  { filename: 'd.png', filepath: 'data:image/png;base64,DD' }];
+    const first = w.CoverFirst(pics, 'Auxiliaries%2FModel%20Pictures%2Fb%20c.png');
+    check('cover picture is shown first, the others keep their order',
+        first.length === 3 && first[0].filename === 'b%20c.png' && first[1].filename === 'a.png' && first[2].filename === 'd.png');
+    check('a cover not among the pictures leaves the order', w.CoverFirst(pics, 'zz.png')[0].filename === 'a.png');
+    check('no cover leaves the order', w.CoverFirst(pics, '')[0].filename === 'a.png');
+}
+
+{
     const out = SafeHtml('<svg><image href="http://10.0.0.1/x.png"></image></svg>');
     check('svg image href is dropped', !/<svg/i.test(out) && !/<image/i.test(out) && !/10\.0\.0\.1/.test(out));
 }

@@ -1,4 +1,5 @@
 #include "MQTT.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "MqttReconnectPolicy.hpp"
 #include "MqttLogRedact.hpp"
 #include <thread>
@@ -236,6 +237,11 @@ MqttClient::MqttClient(const std::string& server_address,
 // @return: true if connection successful, false otherwise
 bool MqttClient::Connect(std::string& msg)
 {
+    // Agent test mode: no broker but one on this computer.
+    if (Slic3r::AgentTestMode::refuse_url(server_address_, "MQTT connection")) {
+        msg = Slic3r::AgentTestMode::refusal("MQTT connection");
+        return false;
+    }
     // The owner wants this session up: from here a system resume may bounce
     // it, and a fresh outage may be reported once more.
     wants_connection_.store(true, std::memory_order_release);
@@ -945,10 +951,27 @@ void MqttClient::connected(const std::string& cause)
     is_reconnecting.store(false, std::memory_order_release);
     failure_reported_.store(false, std::memory_order_release);
 
-    ever_connected_.store(true, std::memory_order_release);
+    const bool again = ever_connected_.exchange(true, std::memory_order_acq_rel);
 
     connOpts_.set_automatic_reconnect(std::chrono::seconds(2), std::chrono::seconds(30));
     BOOST_LOG_TRIVIAL(info) << "[MQTT_INFO] auto-reconnect enabled after successful connection";
+
+    // A session that was up before is back: the owner may have state on the far side to restore
+    // (the Device page's printer.objects.subscribe, Moonraker_Mqtt's status keep-alive).
+    if (again) {
+        std::function<void()> cb;
+        {
+            std::lock_guard<std::mutex> lock(cb_mtx_);
+            cb = reconnected_callback_;
+        }
+        if (cb) {
+            try {
+                cb();
+            } catch (const std::exception& e) {
+                BOOST_LOG_TRIVIAL(error) << "[MQTT_INFO] reconnected callback failed: " << e.what();
+            }
+        }
+    }
 }
 
 void MqttClient::resubscribe_topics() {
@@ -1027,6 +1050,7 @@ MqttClient::~MqttClient()
         message_callback_            = nullptr;
         message_callback1_           = nullptr;
         connection_failure_callback_ = nullptr;
+        reconnected_callback_        = nullptr;
     }
 
     connected_.store(false, std::memory_order_release);

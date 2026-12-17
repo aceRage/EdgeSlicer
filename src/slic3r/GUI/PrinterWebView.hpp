@@ -34,6 +34,7 @@
 #include "../Utils/PrintHostDevices.hpp"
 #include "../Utils/DevicePageLoad.hpp"
 #include "PrinterStoragePanel.hpp"
+#include "SkipObjectsDesk.hpp"
 
 class wxChoice;
 class wxStaticText;
@@ -44,6 +45,9 @@ namespace Slic3r {
 namespace GUI {
 
 class ElegooCanvasPanel;
+class SkipObjectsWatch;
+class MultiAceDevicePanel;
+class MultiAcePreflightPanel;
 
 
 class PrinterWebView : public wxPanel{
@@ -102,10 +106,36 @@ public:
     // The same page for any row id (the Printers tab's "Open Device page").
     static wxString shared_device_page_url(const std::string& row_id);
 
+    // The multiACE and multiACE preflight tabs (MultiAceDevicePanel.hpp) for a U1 multiACE printer preset
+    // (has_virtual_tools); `enabled` false hides them. `addresses`: where multiACE may be, best first
+    // (MultiAce::address_candidates).
+    void set_multiace(bool enabled, const std::vector<std::string>& addresses);
+    // Shows multiACE's preflight page (MultiAce::preflight_page_url) in its tab and switches to that tab. `reload`
+    // false leaves a page that already shows that URL as it is (opening it again would take the next waiting file out
+    // of multiACE's inbox and lose a preflight in progress).
+    void open_multiace_preflight(const std::string& page_url, bool reload);
+
+    // Skip objects P3 (SkipObjectsDialog.hpp): the "Skip objects" button at the right of the bar above
+    // the page, for the Moonraker printer the page shows. It is there whenever the page is such a
+    // printer's, enabled when the phone's row for it says available, else disabled with the row's
+    // message as its tooltip (not printing, labels off, no [exclude_object], offline...).
+    //   set_skip_printhost: a print-host page - the picked device, or the preset's own print host when
+    //     `picked` has no address; only a host type that may be Klipper (PrintHostDevices::speaks_moonraker)
+    //     gets the button. The preset's own address is "host", another device its read-only "ph:<id>".
+    //   set_skip_snapmaker: the Snapmaker U1 page (the Device tab's connect, or its LAN twin sm:<sn>).
+    //   set_skip_none: any other page.
+    void set_skip_printhost(const PrintHostDevices::Device& picked);
+    void set_skip_snapmaker();
+    void set_skip_none();
+
     void sys_color_changed();
     void msw_rescale();
 
 private:
+    // What the panel shows under the bar.
+    enum class View { Page, Storage, MultiAce, Preflight };
+    void show_view(View view);
+    void ensure_multiace_panels();
     void SendAPIKey();
     // Loads the picked device's web UI. Uses the preset's print_host_webui only for the device that
     // carries the preset's own address: that override is a property of that one machine's URL.
@@ -127,6 +157,13 @@ private:
     wxChoice*     m_device_choice { nullptr };
     ::Button*     m_tab_page { nullptr };
     ::Button*     m_tab_storage { nullptr };
+    ::Button*     m_tab_multiace { nullptr };
+    ::Button*     m_tab_preflight { nullptr };
+    MultiAceDevicePanel*    m_multiace { nullptr };
+    MultiAcePreflightPanel* m_preflight { nullptr };
+    bool                    m_multiace_enabled { false };
+    std::vector<std::string> m_multiace_addresses;
+    View          m_view { View::Page };
     PrinterStoragePanel* m_storage { nullptr };
     ElegooCanvasPanel*   m_canvas { nullptr };
     std::string          m_canvas_model; // the preset's printer_model the card was last set for
@@ -142,6 +179,20 @@ private:
     std::shared_ptr<std::atomic<bool>> m_rows_reading { std::make_shared<std::atomic<bool>>(false) };
     // Tells the shared device page whether it is on screen (it polls only then).
     void set_device_page_active(bool active);
+
+    // Skip objects P3.
+    enum class SkipMode { None, PrintHost, Snapmaker };
+    void set_skip_mode(SkipMode mode, const std::string& host_target, const wxString& name);
+    void poll_skip_objects();
+    void apply_skip_objects(const SkipObjects::Desk::ButtonState& state);
+    void open_skip_objects();
+    ::Button*                         m_skip_objects { nullptr };
+    SkipMode                          m_skip_mode { SkipMode::None };
+    std::string                       m_skip_host_target; // PrintHost: "host" or "ph:<id>"
+    std::string                       m_skip_target;      // the hub id the last row was read for
+    wxString                          m_skip_name;
+    wxTimer                           m_skip_timer;
+    std::unique_ptr<SkipObjectsWatch> m_skip_watch;
     std::string   m_retry_url;      // the URL to load again when the timer fires
     std::string   m_retry_page;     // its page (no query), which the retry count belongs to
     int           m_retry_count { 0 };

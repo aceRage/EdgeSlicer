@@ -1,6 +1,7 @@
 #include "Preferences.hpp"
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
+#include "SelectionHighlightStyle.hpp"
 #include "CostsDialog.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
@@ -13,6 +14,7 @@
 #include "I18N.hpp"
 #include "GUI.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include <wx/language.h>
 #include <wx/notebook.h>
 #include "Notebook.hpp"
@@ -36,11 +38,15 @@
 #include "HomePanel.hpp"
 #include "HomeVaults.hpp"
 #include "ZipCleanup.hpp"
+#ifdef EDGE_PYTHON_PLUGINS
+#include "PluginImportCleanup.hpp"
+#endif
 #include "format.hpp"
 #include "libslic3r/ZipOpen.hpp"
 #include "libslic3r/ZipWorkCleaner.hpp"
 #include "ModelBrowserPanel.hpp"
 #include "LayerlingPanel.hpp"
+#include "WebViewDialog.hpp"
 #include "slic3r/Utils/DiscordPresence.hpp"
 
 #ifdef __WINDOWS__
@@ -306,13 +312,16 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
 
             m_current_language_selected = combobox->GetSelection();
             if (m_current_language_selected >= 0 && m_current_language_selected < vlist.size()) {
-                app_config->set(param, vlist[m_current_language_selected]->CanonicalName.ToUTF8().data());
+                m_pending_language = vlist[m_current_language_selected]->CanonicalName.ToUTF8().data();
+                m_recreate_GUI = true;
 
-                wxGetApp().load_language(vlist[m_current_language_selected]->CanonicalName, false);
-                Close();
-                // Reparent(nullptr);
-                GetParent()->RemoveChild(this);
-                wxGetApp().recreate_GUI(_L("Changing application language"));
+                // The custom dropdown is still unwinding its selection event when this
+                // handler runs. Ending the modal dialog now can destroy the dialog and
+                // dropdown before their event handlers finish. GUI_App::open_preferences()
+                // applies the language change after this stack dialog is destroyed.
+                CallAfter([this]() {
+                    EndModal(wxID_OK);
+                });
             }
         }
 
@@ -372,15 +381,9 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
                 return;
-            } else {
-                wxGetApp().sm_request_user_logout();
-                config->set("region", region.ToStdString());
-                EndModal(wxID_CANCEL);
             }
-
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
+            wxGetApp().sm_request_user_logout();
+            config->set("region", region.ToStdString());
         } else {
             MessageDialog msg_wingow(nullptr,
                                      _L("Switching the region requires application restart.\n") + "\n" + _L("Do you want to continue?"),
@@ -390,12 +393,15 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
                 return;
             }
             config->set("region", region.ToStdString());
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
         }
 
-        wxGetApp().update_publish_status();
+        // Same shape as the language combobox (Snapmaker #1331): do not recreate while
+        // this modal PreferencesDialog and its dropdown are still on the stack.
+        // GUI_App::open_preferences() recreates after EndModal returns and dlg is destroyed.
+        m_recreate_GUI = true;
+        CallAfter([this]() {
+            EndModal(wxID_OK);
+        });
         e.Skip();
     });
 
@@ -759,7 +765,38 @@ wxBoxSizer *PreferencesDialog::create_item_auto_reslice(wxString title, wxWindow
     input->Enable(checkbox->GetValue());
     input->Refresh();
 
+    m_auto_reslice_checkbox = checkbox;
+    m_auto_reslice_delay    = input;
+    m_auto_reslice_title    = checkbox_title;
+    m_auto_reslice_tooltip  = checkbox_tooltip;
+
     return sizer_row;
+}
+
+// Low RAM mode PR 3 (D5): in Low RAM the auto-slice row shows off and greyed, with a tooltip saying why. The stored
+// choice is left alone, so it comes back when Memory use goes back to Normal.
+void PreferencesDialog::update_auto_reslice_for_memory_mode(const std::string &memory_mode_value)
+{
+    if (m_auto_reslice_checkbox == nullptr || m_auto_reslice_delay == nullptr)
+        return;
+    const bool low_ram = low_memory_mode_for_config_value(memory_mode_value);
+    const bool enabled = app_config->get_bool("auto_slice_after_change");
+    const wxString tooltip = low_ram ?
+        _L("Off in Low RAM mode (Preferences > Slicing > Memory use while slicing): a slice started by itself would keep "
+           "a second result in memory next to the plate's last one. Press Slice when you are ready. "
+           "Your choice here comes back in Normal mode.") :
+        m_auto_reslice_tooltip;
+    m_auto_reslice_checkbox->SetValue(low_ram ? false : enabled);
+    m_auto_reslice_checkbox->Enable(!low_ram);
+    m_auto_reslice_checkbox->SetToolTip(tooltip);
+    if (m_auto_reslice_title != nullptr) {
+        m_auto_reslice_title->SetToolTip(tooltip);
+        m_auto_reslice_title->SetForegroundColour(low_ram ? DESIGN_GRAY400_COLOR : DESIGN_GRAY900_COLOR);
+        m_auto_reslice_title->Refresh();
+    }
+    m_auto_reslice_delay->Enable(!low_ram && enabled);
+    m_auto_reslice_checkbox->Refresh();
+    m_auto_reslice_delay->Refresh();
 }
 
 wxBoxSizer *PreferencesDialog::create_item_autosave_input(wxString title, wxWindow *parent, wxString tooltip, std::string param)
@@ -999,6 +1036,92 @@ wxWindow *PreferencesDialog::create_item_zip_work_folder(wxWindow *parent, wxStr
     return item_panel;
 }
 
+#ifdef EDGE_PYTHON_PLUGINS
+// Plugin imports (tests/design_plugin_downloads.md PR 3): files plugins added to the plate are kept
+// in <cache>/EdgeSlicer/PluginImports for Reload from disk. Same shape as the ZIP row above; the
+// size comes from the clean-up worker.
+wxWindow *PreferencesDialog::create_item_plugin_imports_folder(wxWindow *parent, wxString tooltip)
+{
+    auto item_panel = new wxWindow(parent, wxID_ANY);
+    item_panel->SetBackgroundColour(*wxWHITE);
+    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+    wxBoxSizer *row   = new wxBoxSizer(wxHORIZONTAL);
+
+    row->Add(0, 0, 0, wxEXPAND | wxLEFT, 23);
+    auto label = new wxStaticText(item_panel, wxID_ANY, _L("Files from plugins"));
+    label->SetForegroundColour(DESIGN_GRAY900_COLOR);
+    label->SetFont(::Label::Body_13);
+    label->SetToolTip(tooltip);
+    label->Wrap(-1);
+
+    const wxString root = from_path(plugin_import::imports_root());
+    auto path_text = new wxStaticText(item_panel, wxID_ANY, root, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_MIDDLE);
+    path_text->SetForegroundColour(DESIGN_GRAY600_COLOR);
+    path_text->SetFont(::Label::Body_13);
+    path_text->SetToolTip(root);
+
+    auto open = new Button(item_panel, _L("Open folder"));
+    open->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+    open->Bind(wxEVT_BUTTON, [](wxCommandEvent &e) {
+        const boost::filesystem::path dir = plugin_import::imports_root();
+        boost::system::error_code     ec;
+        boost::filesystem::create_directories(dir, ec);
+        desktop_open_folder(into_u8(from_path(dir)));
+        e.Skip();
+    });
+
+    auto clean = new Button(item_panel, _L("Clean now"));
+    clean->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+    clean->SetToolTip(_L("Delete every file plugins added except the ones the objects on the plate use."));
+
+    row->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    row->Add(path_text, 1, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
+    row->Add(open, 0, wxALL, FromDIP(5));
+    row->Add(clean, 0, wxALL, FromDIP(5));
+
+    wxBoxSizer *size_row = new wxBoxSizer(wxHORIZONTAL);
+    size_row->Add(0, 0, 0, wxEXPAND | wxLEFT, 23);
+    auto size_text = new wxStaticText(item_panel, wxID_ANY, _L("Size: calculating..."));
+    size_text->SetForegroundColour(DESIGN_GRAY600_COLOR);
+    size_text->SetFont(::Label::Body_13);
+    size_row->Add(size_text, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+
+    outer->Add(row, 0, wxEXPAND);
+    outer->Add(size_row, 0, wxEXPAND);
+    item_panel->SetSizer(outer);
+    item_panel->Layout();
+
+    const int listener = PluginImportCleanup::add_listener(
+        [size_text, item_panel](const PluginImportCleanup::Usage &usage, const plugin_import::CleanResult *result) {
+            wxString text = format_wxstr(_L("Size: %1%"), format_zip_size(usage.imports_bytes));
+            if (result != nullptr)
+                text += " - " + format_wxstr(_L("%1% removed, %2% kept"), result->removed, result->kept + result->failed);
+            size_text->SetLabelText(text);
+            item_panel->Layout();
+        });
+    item_panel->Bind(wxEVT_DESTROY, [item_panel, listener](wxWindowDestroyEvent &e) {
+        if (e.GetEventObject() == item_panel)
+            PluginImportCleanup::remove_listener(listener);
+        e.Skip();
+    });
+
+    clean->Bind(wxEVT_BUTTON, [this, size_text](wxCommandEvent &e) {
+        MessageDialog dlg(this,
+                          _L("Delete all files plugins added to the plate? Files the objects on the plate came from are kept. "
+                             "Objects already on the plate and saved projects are not affected."),
+                          _L("Clean now"), wxYES_NO | wxICON_QUESTION);
+        if (dlg.ShowModal() == wxID_YES) {
+            size_text->SetLabelText(_L("Cleaning..."));
+            PluginImportCleanup::start(PluginImportCleanup::Mode::Now);
+        }
+        e.Skip();
+    });
+
+    PluginImportCleanup::start(PluginImportCleanup::Mode::UsageOnly);
+    return item_panel;
+}
+#endif
+
 // Ultra (G-code archive): how many sends to keep. Digits only, and clamped to 1..10000 when the
 // field is left, so a stray value never makes the archive grow without bound or delete everything.
 wxBoxSizer *PreferencesDialog::create_item_gcode_archive_max(wxWindow *parent, wxString tooltip)
@@ -1147,7 +1270,8 @@ wxBoxSizer *PreferencesDialog::create_item_gizmo_panel_opacity(wxWindow *parent,
 }
 
 // Selected-object highlight. "selection_highlight_style": "glow" (default: white/yellow edge with
-// a soft halo that stays off neighbouring parts) or "thin" (a crisp 1-2 px outline, no halo).
+// a soft halo that stays off neighbouring parts), "thin" (a crisp 1-2 px outline, no halo) or
+// "none" (no outline and no halo; only the faint fill over the selection). Unknown = glow.
 // "selection_glow_strength": 0-200 % of the default halo. Both are read by GLCanvas3D every
 // highlighted frame, so redrawing the 3D views is all a change needs.
 wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
@@ -1178,21 +1302,22 @@ wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
         return title;
     };
 
-    const bool thin = app_config->get(style_param) == "thin";
-    const wxString style_tooltip = _L("How selected objects and parts are outlined in the 3D view.\nGlow: a white edge (yellow in the assembly view) with a soft halo over the background; the halo never covers neighbouring parts.\nThin outline: a crisp thin line around the selection, no halo - best for assemblies with touching parts.");
+    const SelectionHighlightKind kind = parse_selection_highlight_kind(app_config->get(style_param));
+    const wxString style_tooltip = _L("How selected objects and parts are outlined in the 3D view.\nGlow: a white edge (yellow in the assembly view) with a soft halo over the background; the halo never covers neighbouring parts.\nThin outline: a crisp thin line around the selection, no halo - best for assemblies with touching parts.\nNo outline: no line and no halo at all, only a faint grey tint over the selection - best for colour views where an outline would cover touching parts.");
     wxBoxSizer *style_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto style_combo = new ::ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, DESIGN_LARGE_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     style_combo->SetFont(::Label::Body_13);
     style_combo->GetDropDown().SetFont(::Label::Body_13);
     style_combo->Append(_L("Glow"));
     style_combo->Append(_L("Thin outline"));
-    style_combo->SetSelection(thin ? 1 : 0);
+    style_combo->Append(_L("No outline"));
+    style_combo->SetSelection(kind == SelectionHighlightKind::None ? 2 : (kind == SelectionHighlightKind::Thin ? 1 : 0));
     style_combo->SetToolTip(style_tooltip);
     style_sizer->Add(0, 0, 0, wxEXPAND | wxLEFT, 23);
     style_sizer->Add(make_title(_L("Selection highlight"), style_tooltip), 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     style_sizer->Add(style_combo, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
 
-    const wxString strength_tooltip = _L("Strength of the Glow halo around the selection, in percent of the default. 0 % leaves only the edge line. Only used by the Glow style.");
+    const wxString strength_tooltip = _L("Strength of the Glow halo around the selection, in percent of the default. 0 % leaves only the edge line. Only used by the Glow style (the box stays editable for the other styles; the value is kept).");
     float strength = 100.0f;
     try {
         strength = std::clamp(std::stof(app_config->get(strength_param)), 0.0f, 200.0f);
@@ -1235,8 +1360,10 @@ wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
 
     // Bound on the combo itself: it re-sends both a drop-down pick and an arrow-key change there.
     style_combo->Bind(wxEVT_COMBOBOX, [this, style_param, style_combo, redraw_3d_views](wxCommandEvent &e) {
-        const bool thin_selected = style_combo->GetSelection() == 1;
-        app_config->set(style_param, thin_selected ? "thin" : "glow");
+        const int  selected = style_combo->GetSelection();
+        const auto picked   = selected == 2 ? SelectionHighlightKind::None :
+                              (selected == 1 ? SelectionHighlightKind::Thin : SelectionHighlightKind::Glow);
+        app_config->set(style_param, selection_highlight_kind_value(picked));
         app_config->save();
         redraw_3d_views();
         e.Skip();
@@ -1440,6 +1567,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         if (param == "allow_filament_temp_mixing" && wxGetApp().plater())
             wxGetApp().plater()->notify_filament_usage_changed();
 
+        if (param == "hide_generic_filament_dupes" && wxGetApp().plater())
+            wxGetApp().plater()->sidebar().update_all_preset_comboboxes(false);
+
         // OrcaSlicer #14705: apply the preview dimming change immediately to the loaded preview
         if (param == "preview_dim_previous_layers") {
             if (Plater* plater = wxGetApp().plater()) {
@@ -1488,6 +1618,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         // re-runs only its G-code export (BackgroundSlicingProcess::apply()).
         if (param == "gcode_include_filament_prices" && wxGetApp().plater())
             wxGetApp().plater()->post_slice_state_change_update();
+        // Post-processing after slicing: the same, for plates of non-Bambu printers with scripts or plugins.
+        if (param == "post_process_after_slicing" && wxGetApp().plater())
+            wxGetApp().plater()->post_slice_state_change_update();
 
         // Print-by-object advisory notices: take effect immediately rather than waiting for the
         // next plate switch / slice attempt to re-evaluate.
@@ -1531,6 +1664,12 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         if (param == "model_browser_beta") {
             if (MainFrame* mf = wxGetApp().mainframe; mf != nullptr && mf->m_home != nullptr)
                 mf->m_home->refresh_models_entry();
+        }
+
+        // Recent-project timestamps on the start page follow the clock format.
+        if (param == "use_12h_time_format") {
+            if (MainFrame* mf = wxGetApp().mainframe; mf != nullptr && mf->m_webview != nullptr)
+                mf->m_webview->SendRecentList(-1);
         }
 
         #ifdef __WXMSW__
@@ -2011,7 +2150,9 @@ void PreferencesDialog::finish_row(PrefSection *sec, wxSizer *content, bool inde
     auto *outer = new wxBoxSizer(wxVERTICAL);
     outer->Add(line, 1, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(3));
     panel->SetSizer(outer);
-    panel->SetMinSize(wxSize(-1, FromDIP(36)));
+    // At least 36 DIP, but never less than the content: a row with two lines (selection highlight)
+    // needs both, and a fixed minimum height hides everything below the first line.
+    panel->SetMinSize(wxSize(-1, std::max(FromDIP(36), outer->CalcMin().y)));
 
     pref_paint_row(panel, panel->GetBackgroundColour());
 
@@ -2351,6 +2492,10 @@ wxWindow* PreferencesDialog::create_page_general()
     std::vector<wxString> DefaultPage = {_L("Home"), _L("Prepare")};
     add_row(sec, create_item_combobox(_L("Default Page"), row(sec), _L("Set the page opened on startup."), "default_page", DefaultPage));
     add_row(sec, create_item_checkbox(_L("Show splash screen"), row(sec), _L("Show the splash screen during startup."), 50, "show_splash_screen"));
+    add_row(sec, create_item_checkbox(_L("Use 12-hour time format"), row(sec),
+        _L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+           "24-hour format."),
+        50, "use_12h_time_format"));
     add_row(sec, create_item_checkbox(_L("Show \"Tip of the day\" notification after start"), row(sec), _L("If enabled, useful hints are displayed at startup."), 50, "show_hints"));
     add_row(sec, create_item_checkbox(_L("Allow only one EdgeSlicer instance"), row(sec),
     #if __APPLE__
@@ -2572,8 +2717,8 @@ wxWindow* PreferencesDialog::create_page_projects()
                                       "project_strip_shell_open", shellOpenOptions, shellOpenConfigOptions));
     add_row(sec, create_item_checkbox(_L("Keep my printer when opening project files"), row(sec),
         _L("When opening a project made for another printer, switch back to the last printer you selected or sliced with, instead of the printer embedded in the file."), 50, "keep_printer_on_open"));
-    add_row(sec, create_item_checkbox(_L("Drop imported models to the bed"), row(sec),
-        _L("When off, imported models keep the Z position stored in the file instead of being dropped onto the build plate."), 50, "auto_drop_on_import"));
+    add_row(sec, create_item_checkbox(_L("Auto-Drop imported models"), row(sec),
+        _L("Imported models start with Auto-Drop on, so they rest on the build plate. When off, they start with Auto-Drop off and keep the Z position stored in the file. Each object's Auto-Drop can be changed later from its right-click menu."), 50, "auto_drop_on_import"));
     add_row(sec, create_item_checkbox(_L("Show the step mesh parameter setting dialog."), row(sec), _L("If enabled,a parameter settings dialog will appear during STEP file import."), 50, "enable_step_mesh_setting"));
 
     sec = begin_section(page, "projects.warnings", _L("Warnings when loading"));
@@ -2630,6 +2775,21 @@ wxWindow* PreferencesDialog::create_page_projects()
         [this](wxString value) {
             app_config->set(ZIP_WORK_CLEANUP_DAYS_KEY, std::to_string(zip_cleanup_days_from_value(into_u8(value))));
         }), true);
+#ifdef EDGE_PYTHON_PLUGINS
+    // Plugin imports (PR 3): kept for Reload from disk, cleaned like the ZIP work folder.
+    PluginImportCleanup::ensure_defaults(app_config);
+    add_row(sec, create_item_plugin_imports_folder(row(sec),
+        _L("Where files a plugin adds to the plate are kept, so Reload from disk works. Plugins cannot read or change this folder.")));
+    add_row(sec, create_item_checkbox(_L("Delete files from plugins automatically"), row(sec),
+        _L("When this is on, files plugins added are deleted in the background after the number of days below, and the "
+           "oldest go first once a plugin's files pass 2 GB. Files the objects on the plate came from are never deleted."),
+        50, PluginImportCleanup::CLEANUP_KEY));
+    add_row(sec, create_item_input(_L("Delete after"), _L("days"), row(sec),
+        _L("How old a plugin's files must be before they are deleted automatically (1 to 3650 days)."), PluginImportCleanup::CLEANUP_DAYS_KEY,
+        [this](wxString value) {
+            app_config->set(PluginImportCleanup::CLEANUP_DAYS_KEY, std::to_string(zip_cleanup_days_from_value(into_u8(value))));
+        }), true);
+#endif
 
 #ifdef _WIN32
     sec = begin_section(page, "projects.associations", _L("Associate files to EdgeSlicer"));
@@ -2664,7 +2824,54 @@ wxWindow* PreferencesDialog::create_page_slicing()
            "The trade-off: if the PC really runs out of memory, the slicer may freeze or crash and unsaved work can be lost. "
            "Slicing started from the phone or hub is always stopped when memory runs out, regardless of this setting."),
         50, "warn_low_memory_slicing"));
+    add_row(sec, create_item_checkbox(_L("Run post-processing after slicing (the preview shows the result)"), row(sec),
+        _L("Run the process's post-processing scripts and post-processing plugins right after each slice, on the plate's G-code, "
+           "so the preview's toolpaths and G-code view, and every export, upload or sliced 3MF, show exactly what the "
+           "scripts made (the time and filament estimates stay those of the slice). The export then uses that G-code as it "
+           "is and does not run the scripts again.\n"
+           "At slice time the scripts see SLIC3R_PP_HOST=File and, as SLIC3R_PP_OUTPUT_NAME, the default export file name "
+           "in a temporary folder (the real folder and a print host are not known yet). A file name a script asks for "
+           "(the .output_name file) is applied when you export or upload.\n"
+           "Turn this off for a script that misbehaves when run on every slice, needs the print host's name, or needs the "
+           "final export path: the scripts then run when you export or upload, and the preview shows the G-code from before them.\n"
+           "Bambu Lab printers always run post-processing after slicing, whatever this setting says: their send path needs it."),
+        50, "post_process_after_slicing"));
+    {
+        // Low RAM slicing mode (design_low_memory_slicing.md D1/D2). Applied when the next slice starts.
+        std::vector<wxString>    memoryModeOptions       = { _L("Auto"), _L("Normal"), _L("Low RAM") };
+        std::vector<std::string> memoryModeConfigOptions = { "auto", "normal", "low" };
+        unsigned int memoryModeIndex = 0;
+        {
+            const std::string current = app_config->get("memory_mode");
+            auto it = std::find(memoryModeConfigOptions.begin(), memoryModeConfigOptions.end(), current);
+            if (it != memoryModeConfigOptions.end())
+                memoryModeIndex = unsigned(it - memoryModeConfigOptions.begin());
+        }
+        auto [memoryModeSizer, memoryModeCombo] = create_item_combobox_base(_L("Memory use while slicing"), row(sec),
+            _L("Low RAM keeps less in memory so big and multi-plate projects slice on PCs with 8 GB of RAM or less. "
+               "It slices with fewer threads at once, so slicing is slower, and it warns earlier when memory runs low. "
+               "A sliced plate you leave keeps only its G-code: going back to it re-reads its preview from the G-code, "
+               "and editing it slices it again from the start. "
+               "The preview leaves travel moves out until you show them, undo keeps fewer steps after heavy mesh edits, "
+               "and auto slicing is off. "
+               "The G-code is exactly the same.\n"
+               "Auto: Low RAM on PCs with 8 GB of RAM or less, Normal otherwise."),
+            "memory_mode", memoryModeOptions, memoryModeIndex);
+        memoryModeCombo->GetDropDown().Bind(wxEVT_COMBOBOX, [this, memoryModeConfigOptions](wxCommandEvent &e) {
+            const int sel = e.GetSelection();
+            if (sel >= 0 && size_t(sel) < memoryModeConfigOptions.size()) {
+                app_config->set("memory_mode", memoryModeConfigOptions[sel]);
+                // Low RAM mode PR 3 (D5): grey or restore "Auto slice after changes" at once.
+                update_auto_reslice_for_memory_mode(memoryModeConfigOptions[sel]);
+            }
+            e.Skip();
+        });
+        add_row(sec, memoryModeSizer);
+        update_auto_reslice_for_memory_mode(app_config->get("memory_mode"));
+    }
     add_row(sec, create_item_checkbox(_L("Auto arrange plate after cloning"), row(sec), _L("Auto arrange plate after object cloning"), 50, "auto_arrange"));
+    add_row(sec, create_item_checkbox(_L("Show options when adding a primitive"), row(sec),
+        _L("If enabled, a dialog asks for the dimensions of a primitive shape before it is added."), 50, "enable_primitive_size_dialog"));
     add_row(sec, create_item_checkbox(_L("Show print-by-object caution notices"), row(sec),
         _L("Show the advisory notices suggesting auto-arrange, and the pre-slice caution, when Print sequence is set to \"By object\". Turn off here or via \"Do not show again\" on the notice itself."), 50, "show_print_by_object_caution"));
     add_row(sec, create_item_checkbox(_L("Allow high/low temperature filament mixing"), row(sec), _L("If enabled, allows printing with both high-temperature and low-temperature filaments simultaneously."), 50, "allow_filament_temp_mixing",
@@ -2693,10 +2900,18 @@ wxWindow* PreferencesDialog::create_page_slicing()
     add_row(sec, create_item_checkbox(_L("Remember last print action"), row(sec),
         _L("If enabled, EdgeSlicer will remember the last selected option in the print button's dropdown (for example Print, Print plate, Export plate sliced file, or Export G-code file) and restore it on the next startup and when the printer or preset changes, when the current printer still offers it."),
         50, "remember_print_action"));
+    add_row(sec, create_item_checkbox(_L("Hide generic filaments when the printer has its own"), row(sec),
+        _L("Leave a generic library filament (\"<name> @System\") out of the sidebar filament lists and Apply All when the printer has its own preset of the same filament installed, so the printer's tuned preset is the one you pick. The filament you have selected always stays in the list, and the Filament settings tab still lists every preset."),
+        50, "hide_generic_filament_dupes"));
     add_row(sec, create_item_checkbox(_L("Prefer Last Used Print Profile"), row(sec),
         _L("When a project's print profile is not available, pick the profile you last used at the same layer height instead of the first compatible one."), 50, "prefer_last_print_profile"));
-    add_row(sec, create_item_checkbox(_L("Seamless System Filament Edits"), row(sec),
-        _L("Saving a modified system preset silently saves and selects \"<name> - Custom\" instead of asking for a new name every time."), 50, "auto_shadow_system_presets"));
+    add_row(sec, create_item_checkbox(_L("Apply clean G-code updates to copied printers and filaments automatically"), row(sec),
+        _L("When EdgeSlicer updates a system printer's machine G-code (or a system filament's filament G-code) and your copy has its "
+           "own edited G-code, the update is merged into your G-code at startup when the two do not overlap. The preset file keeps "
+           "your old text until you save the preset. Off: you are told about the update and review it yourself (Printer settings > "
+           "Machine G-code, Filament settings > Advanced). Updates that overlap your edits are never applied automatically. "
+           "Takes effect at the next start."),
+        50, "gcode_sync_auto_apply"));
     add_row(sec, create_item_button(_L("Clear my choice on the unsaved presets."), _L("Clear"), row(sec), L"", _L("Clear my choice on the unsaved presets."), []() {
         wxGetApp().app_config->set("save_preset_choise", "");
     }));
@@ -2894,6 +3109,14 @@ wxWindow* PreferencesDialog::create_page_advanced()
     sec = begin_section(page, "advanced.develop", _L("Develop mode"), false);
     add_row(sec, create_item_checkbox(_L("Develop mode"), row(sec), _L("Develop mode"), 50, "developer_mode"));
     add_row(sec, create_item_checkbox(_L("Skip AMS blacklist check"), row(sec), _L("Skip AMS blacklist check"), 50, "skip_ams_blacklist_check"), true);
+#ifdef _WIN32
+    // Rust worker P1 (tests/design_paint_split_rust_worker.md D2): opt-in until the worker matches the built-in engine.
+    add_row(sec, create_item_checkbox(_L("Paint Split: external engine"), row(sec),
+        _L("Develop mode only. Paint Split computes Show cut and Apply in a separate process (edgeslicer-paint-split.exe next to "
+           "EdgeSlicer.exe). When that process is missing, crashes or stops answering, the built-in engine is used instead. "
+           "Takes effect the next time Paint Split opens."),
+        50, "paint_split_worker"), true);
+#endif
 
     return page;
 }

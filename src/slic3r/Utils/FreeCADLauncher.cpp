@@ -1,4 +1,5 @@
 #include "FreeCADLauncher.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -33,7 +34,7 @@ std::string join(const std::string &dir, const std::string &name, Platform platf
 // Strips surrounding quotes and a trailing ",<icon index>" from a registry path value.
 std::string clean_registry_path(std::string value)
 {
-    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())))
+    while (!value.empty() && Slic3r::is_ascii_space(static_cast<unsigned char>(value.back())))
         value.pop_back();
     if (!value.empty() && value.front() == '"') {
         size_t close = value.find('"', 1);

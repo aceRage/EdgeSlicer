@@ -517,6 +517,13 @@ void ProjectStrip::new_project()
         m_sessions.select(id);
         // On the printer of the project it was started from, without that project's unsaved preset edits (they stay with it).
         fresh->new_project(true, false, from_u8(name));
+        // A new tab's sidebar is built with one filament row, and starting a project does not run on_filaments_change(): if
+        // the project starts with a different number of filaments, the sidebar's rows follow. The Sidebar's own pass only:
+        // the Plater's one can ask about auto-generated gradients, which a "+" click must not.
+        if (PresetBundle *bundle = wxGetApp().preset_bundle;
+            bundle != nullptr && !bundle->filament_presets.empty() &&
+            fresh->sidebar().combos_filament().size() != bundle->filament_presets.size())
+            fresh->sidebar().on_filaments_change(bundle->filament_presets.size());
     }
     if (ProjectSlot *slot = m_sessions.find(id))
         slot->main_tab = int(MainTabs::Editor3D);
@@ -567,6 +574,20 @@ void ProjectStrip::open_project(const wxString &file_in)
     if (ProjectSlot *slot = m_sessions.find(id))
         slot->main_tab = int(MainTabs::Editor3D);
     after_switch(id, started, 0, "open");
+}
+
+bool ProjectStrip::copy_slot(int id)
+{
+    // As Save as: a hidden project is shown first, then the copy is written from it.
+    if (id != m_sessions.active_id() && !select_project(id))
+        return false;
+    Plater *p = plater();
+    if (p == nullptr)
+        return false;
+    const bool ok = p->copy_project() == wxID_YES;
+    sync_active();
+    Refresh();
+    return ok;
 }
 
 bool ProjectStrip::save_slot(int id, bool save_as)
@@ -1441,11 +1462,12 @@ void ProjectStrip::show_item_menu(int id)
     if (slot == nullptr)
         return;
     wxMenu    menu;
-    const int id_save = wxWindow::NewControlId(), id_save_as = wxWindow::NewControlId(), id_send = wxWindow::NewControlId(),
+    const int id_save = wxWindow::NewControlId(), id_save_as = wxWindow::NewControlId(), id_copy = wxWindow::NewControlId(), id_send = wxWindow::NewControlId(),
               id_close = wxWindow::NewControlId(), id_close_others = wxWindow::NewControlId(), id_reveal = wxWindow::NewControlId(),
               id_window = wxWindow::NewControlId();
     menu.Append(id_save, _L("Save"));
     menu.Append(id_save_as, _L("Save as..."));
+    menu.Append(id_copy, _L("Copy to..."));
     menu.AppendSeparator();
     // P2: switch to it, then the print / send of its plate (as Ctrl+Shift+G).
     menu.Append(id_send, _L("Send..."));
@@ -1467,6 +1489,8 @@ void ProjectStrip::show_item_menu(int id)
         save_slot(id, false);
     else if (chosen == id_save_as)
         save_slot(id, true);
+    else if (chosen == id_copy)
+        copy_slot(id);
     else if (chosen == id_send)
         send_project(id);
     else if (chosen == id_close)

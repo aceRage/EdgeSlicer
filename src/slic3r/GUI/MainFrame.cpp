@@ -1,7 +1,9 @@
 #include "MainFrame.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "PrintSelectKeys.hpp"
 
 #include <wx/control.h>
+#include <wx/display.h>
 #include <wx/panel.h>
 #include <wx/notebook.h>
 #include <wx/listbook.h>
@@ -16,6 +18,7 @@
 #include <wx/filename.h>
 #include <wx/debug.h>
 #include <wx/utils.h>
+#include <wx/datetime.h>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
@@ -54,6 +57,9 @@
 #include "WebViewDialog.hpp"
 #include "HomePanel.hpp"
 #include "LayerlingPanel.hpp"
+#ifdef EDGE_PYTHON_PLUGINS
+#include "PluginPageTabs.hpp"
+#endif
 #include "../Utils/Process.hpp"
 #include "format.hpp"
 // BBS
@@ -68,6 +74,7 @@
 #include <fstream>
 #include <string_view>
 #include <thread>
+#include <atomic>
 #include <iomanip>
 #include <sstream>
 #include <cstdlib>
@@ -83,6 +90,9 @@
 #include "UnsavedChangesDialog.hpp"
 #include "MsgDialog.hpp"
 #include "Notebook.hpp"
+#include "TabVisibility.hpp"
+#include "TabVisibilityPopup.hpp"
+#include "Widgets/Button.hpp"
 #include "Theme.hpp"
 #include "GUI_Factories.hpp"
 #include "GUI_ObjectList.hpp"
@@ -104,6 +114,14 @@
 #endif // _WIN32
 #include "../Utils/MQTT.hpp"
 #include "../Utils/MqttReconnectPolicy.hpp"
+#include "../Utils/LogExport.hpp"
+#include "common_func/common_func.hpp"
+#include <wx/radiobox.h>
+#include <wx/stattext.h>
+#include <wx/stdpaths.h>
+#include <atomic>
+#include "../Utils/MoonRaker.hpp"
+#include "../Utils/CameraMonitorGate.hpp"
 #include <slic3r/GUI/CreatePresetsDialog.hpp>
 #include "sentry_wrapper/SentryWrapper.hpp"
 #include "GenericDownloadDialog.hpp"
@@ -658,6 +676,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         if (m_project_strip != nullptr)
             m_project_strip->save_session_for_restart();
 
+        // Orca #18227: shutdown() ends an open name editor, which then reads its row; reset() deletes the rows.
+        if (ObjectList* obj_list = wxGetApp().obj_list())
+            obj_list->cancel_item_editing();
         m_plater->reset();
         // Project strip: the parked projects' temporary files (each one by its own path).
         if (m_project_strip != nullptr)
@@ -747,6 +768,37 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
         }, m_autosave_timer->GetId());
         update_autosave_timer();
+
+        // The Device page's status keep-alive: the work (a publish or two) runs off the UI
+        // thread, one tick at a time, holding the connected host for its duration.
+        m_status_watch_timer = new wxTimer(this);
+        Bind(wxEVT_TIMER, [](wxTimerEvent&) {
+            static std::atomic<bool> busy { false };
+            std::shared_ptr<PrintHost> host;
+            wxGetApp().get_connect_host(host);
+            std::shared_ptr<Moonraker_Mqtt> mqtt = std::dynamic_pointer_cast<Moonraker_Mqtt>(host);
+            if (!mqtt || busy.exchange(true))
+                return;
+            try {
+                std::thread([mqtt]() {
+                    try {
+                        mqtt->status_watch_tick();
+                    } catch (const std::exception& e) {
+                        BOOST_LOG_TRIVIAL(error) << "[MainFrame] status keep-alive: " << e.what();
+                    }
+                    try {
+                        mqtt->camera_gate_tick();
+                    } catch (const std::exception& e) {
+                        BOOST_LOG_TRIVIAL(error) << "[MainFrame] camera gate: " << e.what();
+                    }
+                    busy.store(false);
+                }).detach();
+            } catch (const std::exception& e) {
+                busy.store(false);
+                BOOST_LOG_TRIVIAL(error) << "[MainFrame] status keep-alive thread: " << e.what();
+            }
+        }, m_status_watch_timer->GetId());
+        m_status_watch_timer->Start(5000);
 ;    }
     this->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent &evt) {
 #ifdef __APPLE__
@@ -829,9 +881,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         if (evt.CmdDown() && evt.GetKeyCode() == 'P')
 #endif
         {
-            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit
+            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit.
+            // Do not touch plater() afterward: a language change may have recreated the GUI.
             wxGetApp().open_preferences();
-            plater()->get_current_canvas3D()->force_set_focus();
             return;
         }
 
@@ -1014,6 +1066,23 @@ WXLRESULT MainFrame::MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam
         }
         break;
 
+    /* View > Window size > Lock aspect ratio: keep the capture (client) rect's ratio while an edge or
+     * corner is dragged. Maximize, snap and DPI moves do not send WM_SIZING and stay free (design D7).
+     * The adjusted rect then goes on to wx and DefWindowProc as usual. */
+    case WM_SIZING:
+        if (m_aspect_locked && wParam >= WMSZ_LEFT && wParam <= WMSZ_BOTTOMRIGHT) {
+            RECT*        rc     = reinterpret_cast<RECT*>(lParam);
+            const wxSize min_sz = GetMinSize();
+            const wxSize max_sz = GetMaxSize();
+            const SizeWH min_outer { (std::max)(0, min_sz.x), (std::max)(0, min_sz.y) };
+            const SizeWH max_outer { max_sz.x > 0 ? max_sz.x : GetSystemMetrics(SM_CXMAXTRACK),
+                                     max_sz.y > 0 ? max_sz.y : GetSystemMetrics(SM_CYMAXTRACK) };
+            int l = rc->left, t = rc->top, r = rc->right, b = rc->bottom;
+            constrain_sizing_rect(SizingEdge(int(wParam)), l, t, r, b, m_aspect, capture_insets(), min_outer, max_outer);
+            rc->left = l; rc->top = t; rc->right = r; rc->bottom = b;
+        }
+        break;
+
     case WM_GETMINMAXINFO: {
         auto mmi = (MINMAXINFO*) lParam;
         HandleGetMinMaxInfo(mmi);
@@ -1050,6 +1119,184 @@ void MainFrame::on_system_resume()
     BOOST_LOG_TRIVIAL(info) << "[MainFrame] system resume; MQTT sessions will be bounced in "
                             << MqttReconnectPolicy::RESUME_SETTLE_MS << " ms";
     m_resume_reconnect_timer->StartOnce(int(MqttReconnectPolicy::RESUME_SETTLE_MS));
+}
+
+// ---- View > Window size (tests/design_window_aspect_presets.md) ----
+
+Insets MainFrame::capture_insets() const
+{
+#ifdef __WIN32__
+    // Same numbers as WM_NCCALCSIZE above (not maximized): the invisible resize borders on the left,
+    // right and bottom, and 1 px at the top. Read at the time of use, so they follow the DPI.
+    RECT border;
+    SetRectEmpty(&border);
+    AdjustWindowRectEx(&border, GetWindowLongPtr(GetHandle(), GWL_STYLE) & ~WS_CAPTION, FALSE, 0);
+    return { -border.left, 1, border.right, border.bottom };
+#else
+    // macOS and Linux: the frame is what a capture records (design D1).
+    return {};
+#endif
+}
+
+SizeWH MainFrame::capture_size() const
+{
+#ifdef __WIN32__
+    const wxSize sz = GetClientSize();
+#else
+    const wxSize sz = GetSize();
+#endif
+    return { sz.x, sz.y };
+}
+
+static SizeWH window_min_outer(const wxWindow* win)
+{
+    const wxSize min_sz = win->GetMinSize();
+    return { (std::max)(0, min_sz.x), (std::max)(0, min_sz.y) };
+}
+
+bool MainFrame::window_preset_fits(SizeWH capture) const
+{
+    const wxRect wa = wxDisplay(this).GetClientArea();
+    return preset_fits(capture, { wa.width, wa.height }, capture_insets(), window_min_outer(this));
+}
+
+void MainFrame::apply_window_size_preset(AspectRatio ratio, SizeWH fixed)
+{
+    // "Restore previous size" goes back to the state before the first preset (session only, D9).
+    const bool record_prev = !m_has_prev_window;
+    if (record_prev) {
+        m_prev_window_maximized = IsMaximized() || IsFullScreen();
+        m_prev_window_rect      = m_prev_window_maximized ? wxRect() : GetRect();
+    }
+
+    // Leave full screen and un-maximize first, then size once the restore has settled (D7).
+    const bool was_maximized = IsMaximized() || IsFullScreen();
+    if (IsFullScreen())
+        ShowFullScreen(false);
+    if (IsMaximized())
+        Maximize(false);
+
+    auto apply = [this, ratio, fixed, record_prev]() {
+        if (record_prev) {
+            if (m_prev_window_rect.IsEmpty())
+                m_prev_window_rect = GetRect(); // the normal rect of a window that was maximized
+            m_has_prev_window = true;
+        }
+        const wxRect wa = wxDisplay(this).GetClientArea();
+        const SizeWH work { wa.width, wa.height };
+        const Insets insets    = capture_insets();
+        const SizeWH min_outer = window_min_outer(this);
+        SizeWH capture = fixed;
+        if (capture.w <= 0)
+            capture = largest_fit(ratio, work, insets, min_outer);
+        else if (!preset_fits(capture, work, insets, min_outer))
+            capture = {}; // greyed in the menu; never size to something other than the label (D4)
+        if (capture.w <= 0 || capture.h <= 0) {
+            BOOST_LOG_TRIVIAL(info) << "[MainFrame] window size preset " << ratio.w << ":" << ratio.h << " does not fit this display";
+            return;
+        }
+        const SizeWH outer { capture.w + insets.horz(), capture.h + insets.vert() };
+        // Keep the top-left corner on the same monitor, nudged back into the work area (D11).
+        const wxPoint pos = GetPosition();
+        int x = pos.x, y = pos.y;
+        keep_in_work_area(x, y, outer, wa.x, wa.y, work);
+        SetSize(x, y, outer.w, outer.h);
+        // Read back what the window got; if the frame added something unexpected, correct once by the difference.
+        SizeWH got = capture_size();
+        if (got.w != capture.w || got.h != capture.h) {
+            SetSize(x, y, outer.w + capture.w - got.w, outer.h + capture.h - got.h);
+            got = capture_size();
+        }
+
+        m_has_last_preset_ratio = true;
+        m_last_preset_ratio     = reduce_ratio(ratio.w, ratio.h);
+        // A preset of another ratio while locked: the lock follows it, so the next drag keeps the new ratio.
+        if (m_aspect_locked)
+            m_aspect = m_last_preset_ratio;
+        BOOST_LOG_TRIVIAL(info) << "[MainFrame] window size preset: capture " << capture.w << "x" << capture.h
+                                << ", outer " << outer.w << "x" << outer.h << ", got " << got.w << "x" << got.h;
+    };
+    if (was_maximized)
+        CallAfter(apply);
+    else
+        apply();
+}
+
+void MainFrame::restore_previous_window_size()
+{
+    if (!m_has_prev_window)
+        return;
+    const bool   was_maximized = IsMaximized() || IsFullScreen();
+    const wxRect rect          = m_prev_window_rect;
+    const bool   maximize      = m_prev_window_maximized;
+    m_has_prev_window          = false;
+    if (IsFullScreen())
+        ShowFullScreen(false);
+    if (IsMaximized())
+        Maximize(false);
+    auto apply = [this, rect, maximize]() {
+        if (!rect.IsEmpty())
+            SetSize(rect);
+        if (maximize)
+            Maximize(true);
+    };
+    if (was_maximized)
+        CallAfter(apply);
+    else
+        apply();
+}
+
+void MainFrame::set_aspect_lock(bool locked)
+{
+    m_aspect_locked = locked;
+    if (locked)
+        m_aspect = lock_ratio(capture_size(), m_has_last_preset_ratio ? &m_last_preset_ratio : nullptr);
+    BOOST_LOG_TRIVIAL(info) << "[MainFrame] aspect lock " << (locked ? "on " : "off ") << m_aspect.w << ":" << m_aspect.h;
+}
+
+void MainFrame::append_window_size_menu(wxMenu* viewMenu)
+{
+    wxMenu* size_menu = new wxMenu();
+    struct Preset { AspectRatio ratio; SizeWH size; };
+    // Design D2. Sizes are real screen pixels of the recorded rectangle (D3).
+    const Preset groups[2][2] = { { { { 16, 9 }, { 1920, 1080 } }, { { 16, 9 }, { 1280, 720 } } },
+                                  { { { 4, 3 }, { 1440, 1080 } }, { { 4, 3 }, { 1024, 768 } } } };
+    for (int g = 0; g < 2; ++g) {
+        if (g > 0)
+            size_menu->AppendSeparator();
+        for (const Preset& p : groups[g]) {
+            const wxString label = wxString::Format("%d:%d - %d x %d", p.ratio.w, p.ratio.h, p.size.w, p.size.h);
+            append_menu_item(size_menu, wxID_ANY, label,
+                wxString::Format(_L("Resize the window so a window capture records exactly %d x %d pixels"), p.size.w, p.size.h),
+                [this, p](wxCommandEvent&) { apply_window_size_preset(p.ratio, p.size); }, "", this,
+                [this, p]() { return window_preset_fits(p.size); }, this);
+        }
+        const AspectRatio ratio = groups[g][0].ratio;
+        const wxString ratio_text = wxString::Format("%d:%d", ratio.w, ratio.h);
+        append_menu_item(size_menu, wxID_ANY, wxString::Format(_L("%s - largest that fits"), ratio_text),
+            _L("Resize the window to the largest size of this aspect ratio that fits the screen"),
+            [this, ratio](wxCommandEvent&) { apply_window_size_preset(ratio, {}); }, "", this,
+            [this, ratio]() {
+                const wxRect wa = wxDisplay(this).GetClientArea();
+                return largest_fit(ratio, { wa.width, wa.height }, capture_insets(), window_min_outer(this)).w > 0;
+            },
+            this);
+    }
+    size_menu->AppendSeparator();
+#ifdef __WIN32__
+    // The lock is Windows only in v1 (D10): macOS follows with setAspectRatio:, Linux later.
+    append_menu_check_item(size_menu, wxID_ANY, _L("Lock aspect ratio"),
+        _L("Keep the window's aspect ratio while resizing it by an edge or corner"),
+        [this](wxCommandEvent&) { set_aspect_lock(!m_aspect_locked); }, this,
+        []() { return true; }, [this]() { return m_aspect_locked; }, this);
+#endif
+    append_menu_item(size_menu, wxID_ANY, _L("Restore previous size"),
+        _L("Return the window to its size from before the first window size preset"),
+        [this](wxCommandEvent&) { restore_previous_window_size(); }, "", this,
+        [this]() { return m_has_prev_window; }, this);
+
+    append_submenu(viewMenu, size_menu, wxID_ANY, _L("Window size"), _L("Window size presets for screen recording"), "",
+        []() { return true; }, this);
 }
 
 void  MainFrame::show_log_window()
@@ -1239,12 +1486,20 @@ void MainFrame::shutdown(bool isRecreate)
     // with this frame, and a request that ran after that crashed (c2a7d4de, 2026-09-22). A quit
     // also takes this instance off the hub's list now, so the hub stops routing requests here;
     // a language switch's rebuild reopens the gate once the new frame exists (recreate_GUI).
+    // MCP port: the endpoint closes (a rebuild only suspends it) before the gate drops what its
+    // calls have queued for this thread.
+    wxGetApp().mcp_frame_closing(isRecreate);
     RemoteAccess::close_gui_gate(!isRecreate);
     if (!isRecreate)
         RemoteAccess::get().stop();
     // The Layerling tab's local server and any download in progress.
     if (m_layerling)
         m_layerling->shutdown();
+#ifdef EDGE_PYTHON_PLUGINS
+    // Plugin page tabs stop taking plugin callbacks; they go with the notebook.
+    if (m_plugin_pages)
+        m_plugin_pages->shutdown();
+#endif
     // The ZIP work-folder clean-up thread (cancelled between files, so this is quick).
     if (!isRecreate)
         ZipCleanup::shutdown();
@@ -1252,6 +1507,8 @@ void MainFrame::shutdown(bool isRecreate)
     Slic3r::set_backup_callback(nullptr);
     if (m_autosave_timer != nullptr)
         m_autosave_timer->Stop();
+    if (m_status_watch_timer != nullptr)
+        m_status_watch_timer->Stop();
 #ifdef _WIN32
 	if (m_hDeviceNotify) {
 		::UnregisterDeviceNotification(HDEVNOTIFY(m_hDeviceNotify));
@@ -1649,6 +1906,31 @@ void MainFrame::init_tabpanel() {
     wxBoxSizer *side_tools = create_side_tools();
     m_tabpanel = new Notebook(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, side_tools,
                               wxNB_TOP | wxTAB_TRAVERSAL | wxNB_NOPAGETHEME);
+
+    // Hidden tabs (owner 2026-12-03): the saved set applies to every page as it is inserted (Calibration
+    // and Layerling come back hidden, plugin tabs too), and selecting a hidden tab shows it again.
+    if (wxGetApp().is_editor()) {
+        m_hidden_tabs = TabVisibility::parse(wxGetApp().app_config->get(TabVisibility::config_key()));
+        m_tabpanel->SetHiddenOnInsertQuery([this](size_t idx) { return is_tab_hidden(idx); });
+        m_tabpanel->SetOnHiddenPageShown([this](size_t idx) {
+            const std::string key = tab_key_at(idx);
+            if (TabVisibility::set_hidden(m_hidden_tabs, key, false)) {
+                BOOST_LOG_TRIVIAL(info) << "tab '" << key << "' was hidden and is selected: shown again";
+                wxGetApp().app_config->set(TabVisibility::config_key(), TabVisibility::serialize(m_hidden_tabs));
+            }
+        });
+
+        // The gear right after the last tab.
+        m_tab_gear = new Button(m_tabpanel->GetBtnsListCtrl(), "", "tab_settings_gear", wxNO_BORDER);
+        m_tab_gear->SetCornerRadius(0);
+        m_tab_gear->SetBackgroundColor(StateColor(std::pair{wxColour(107, 107, 108), (int) StateColor::Hovered},
+                                                  std::pair{wxColour(59, 68, 70), (int) StateColor::Normal}));
+        m_tab_gear->SetTextColor(StateColor(std::pair{wxColour(254, 254, 254), (int) StateColor::Normal}));
+        m_tab_gear->SetToolTip(_L("Show or hide tabs"));
+        m_tab_gear->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_tab_visibility_menu(); });
+        wxGetApp().UpdateDarkUI(m_tab_gear);
+        m_tabpanel->GetBtnsListCtrl()->SetTrailingTool(m_tab_gear);
+    }
     m_tabpanel->SetBackgroundColour(*wxWHITE);
 
 #ifndef __WXOSX__ // Don't call SetFont under OSX to avoid name cutting in ObjectList
@@ -1715,6 +1997,7 @@ void MainFrame::init_tabpanel() {
                 wxWebView* printer_webview = m_printer_view->get_browser();
                 wxGetApp().page_state_notify_webview(printer_webview, "inactive");
             }
+            CameraMonitorGate::app_gate().set_page_visible(false, CameraMonitorGate::now_ms());
         }
 
         // Send "active" to current tab if entering a monitored tab
@@ -1730,6 +2013,9 @@ void MainFrame::init_tabpanel() {
                 wxWebView* printer_webview = m_printer_view->get_browser();
                 wxGetApp().page_state_notify_webview(printer_webview, "active");
             }
+            // The page never re-subscribes on its own once it has: give it a fresh snapshot.
+            Moonraker_Mqtt::request_status_refresh("Device tab shown");
+            CameraMonitorGate::app_gate().set_page_visible(true, CameraMonitorGate::now_ms());
             prev_monitored_tab = tpMonitor;
         } else {
             // Update prev_monitored_tab only when leaving a monitored tab
@@ -1740,6 +2026,10 @@ void MainFrame::init_tabpanel() {
 
         if (m_layerling)
             m_layerling->set_active(panel == m_layerling);
+#ifdef EDGE_PYTHON_PLUGINS
+        if (m_plugin_pages)
+            m_plugin_pages->on_page_selected(panel);
+#endif
 
         if (panel)
             panel->SetFocus();
@@ -1864,6 +2154,15 @@ void MainFrame::init_tabpanel() {
     if (wxGetApp().is_editor())
         update_layerling_tab();
 
+#ifdef EDGE_PYTHON_PLUGINS
+    // Plugin page tabs: after every built-in tab. Plugins load later (their tabs come as they do);
+    // a language switch rebuilds this frame and the tabs with it.
+    if (wxGetApp().is_editor()) {
+        m_plugin_pages = std::make_shared<PluginPageTabs>(m_tabpanel);
+        m_plugin_pages->sync();
+    }
+#endif
+
     if (m_plater) {
         Slic3r::StartupScopedTimer t("MainFrame::init_tabpanel step=initial_config");
         // load initial config
@@ -1891,9 +2190,140 @@ int MainFrame::device_page_position() const
 
 int MainFrame::calibration_page_position() const
 {
-    const int count = int(m_tabpanel->GetPageCount());
-    const int idx   = m_layerling != nullptr ? m_tabpanel->FindPage(m_layerling) : wxNOT_FOUND;
-    return idx != wxNOT_FOUND ? idx : count;
+    const int idx = m_layerling != nullptr ? m_tabpanel->FindPage(m_layerling) : wxNOT_FOUND;
+    return idx != wxNOT_FOUND ? idx : builtin_pages_end();
+}
+
+int MainFrame::builtin_pages_end() const
+{
+#ifdef EDGE_PYTHON_PLUGINS
+    if (m_plugin_pages)
+        return m_plugin_pages->first_index();
+#endif
+    return int(m_tabpanel->GetPageCount());
+}
+
+std::string MainFrame::tab_key_at(size_t idx) const
+{
+    if (m_tabpanel == nullptr || idx >= m_tabpanel->GetPageCount())
+        return std::string();
+    const wxWindow* page = m_tabpanel->GetPage(idx);
+    if (page == nullptr)
+        return std::string();
+    // Pages found by window first: Calibration and Layerling move, the Device page is one of three windows.
+    if (page == m_layerling)
+        return TabVisibility::layerling_key();
+    if (page == m_calibration_holder)
+        return TabVisibility::calibration_key();
+    if (page == m_monitor_holder || page == m_printer_view || page == m_ff_device)
+        return TabVisibility::key_for_position(tpMonitor);
+#ifdef EDGE_PYTHON_PLUGINS
+    if (m_plugin_pages) {
+        std::string key = m_plugin_pages->hide_key_for(page);
+        if (!key.empty())
+            return key;
+    }
+#endif
+    if (page == m_home)
+        return TabVisibility::key_for_position(tpHome);
+    if (page == m_stream)
+        return TabVisibility::key_for_position(tpStream);
+    if (page == m_printers_holder)
+        return TabVisibility::key_for_position(tpPrinters);
+    if (page == m_project_holder)
+        return TabVisibility::key_for_position(tpProject);
+    // Prepare, Preview and Showcase all show the plater (one per open project).
+    if (MainTabs::hosts_plater(int(idx)) &&
+        (page == m_plater || std::find(m_platers.begin(), m_platers.end(), page) != m_platers.end()))
+        return TabVisibility::key_for_position(int(idx));
+    return std::string();
+}
+
+bool MainFrame::is_tab_hidden(size_t idx) const
+{
+    if (m_hidden_tabs.empty())
+        return false;
+    const std::string key = tab_key_at(idx);
+    return TabVisibility::can_hide(key) && m_hidden_tabs.count(key) > 0;
+}
+
+void MainFrame::apply_hidden_tabs()
+{
+    if (m_tabpanel == nullptr)
+        return;
+    const int sel = m_tabpanel->GetSelection();
+    for (size_t i = 0; i < m_tabpanel->GetPageCount(); ++i)
+        // The selected page keeps its button (it is never left on screen without one).
+        m_tabpanel->SetPageHidden(i, int(i) != sel && is_tab_hidden(i));
+}
+
+void MainFrame::set_tab_hidden(const std::string& key, bool hide)
+{
+    if (!TabVisibility::set_hidden(m_hidden_tabs, key, hide))
+        return;
+    if (hide) {
+        // Hiding the tab on screen: go to Prepare first.
+        const int sel = m_tabpanel->GetSelection();
+        if (sel >= 0 && tab_key_at(size_t(sel)) == key)
+            select_tab(size_t(tp3DEditor));
+    }
+    apply_hidden_tabs();
+    wxGetApp().app_config->set(TabVisibility::config_key(), TabVisibility::serialize(m_hidden_tabs));
+    wxGetApp().app_config->save();
+    BOOST_LOG_TRIVIAL(info) << "tab '" << key << "' " << (hide ? "hidden" : "shown") << " from the tab gear";
+}
+
+void MainFrame::show_all_tabs()
+{
+    if (m_hidden_tabs.empty())
+        return;
+    m_hidden_tabs.clear();
+    apply_hidden_tabs();
+    wxGetApp().app_config->set(TabVisibility::config_key(), TabVisibility::serialize(m_hidden_tabs));
+    wxGetApp().app_config->save();
+    BOOST_LOG_TRIVIAL(info) << "every tab shown from the tab gear";
+}
+
+void MainFrame::select_startup_tab(size_t tab)
+{
+    if (m_tabpanel != nullptr && tab < m_tabpanel->GetPageCount() && m_tabpanel->IsPageHidden(tab))
+        tab = size_t(tp3DEditor);
+    select_tab(tab);
+}
+
+void MainFrame::show_tab_visibility_menu()
+{
+    if (m_tabpanel == nullptr || m_tab_gear == nullptr)
+        return;
+    if (m_tab_popup != nullptr) {
+        // A click on the gear while open closes it.
+        m_tab_popup->Dismiss();
+        return;
+    }
+    // The click that closed the popup (outside it, on the gear) comes here next: leave it closed.
+    if (wxGetLocalTimeMillis().GetValue() - m_tab_popup_closed_ms < 300)
+        return;
+
+    std::vector<TabVisibilityPopup::Row> rows;
+    std::set<std::string>                listed;
+    for (size_t i = 0; i < m_tabpanel->GetPageCount(); ++i) {
+        const std::string key = tab_key_at(i);
+        if (key.empty() || !listed.insert(key).second)
+            continue;
+        wxString label = m_tabpanel->GetPageText(i);
+        label.Trim(false).Trim(true);
+        if (label.empty())
+            label = key == TabVisibility::key_for_position(tpHome) ? _L("Home") : wxString::FromUTF8(key);
+        rows.push_back({key, label, TabVisibility::is_locked(key), m_hidden_tabs.count(key) == 0});
+    }
+
+    m_tab_popup = new TabVisibilityPopup(
+        this, rows, [this](const std::string& key, bool shown) { set_tab_hidden(key, !shown); }, [this]() { show_all_tabs(); },
+        [this]() {
+            m_tab_popup           = nullptr;
+            m_tab_popup_closed_ms = wxGetLocalTimeMillis().GetValue();
+        });
+    m_tab_popup->popup_at(m_tab_gear->ClientToScreen(wxPoint(0, m_tab_gear->GetSize().GetHeight())));
 }
 
 void MainFrame::update_layerling_tab()
@@ -1906,7 +2336,13 @@ void MainFrame::update_layerling_tab()
         if (m_layerling == nullptr)
             m_layerling = new LayerlingPanel(m_tabpanel);
         m_layerling->Show(false);
-        m_tabpanel->AddPage(m_layerling, _L("Layerling"), std::string("tab_layerling_active"), std::string("tab_layerling_active"), false);
+        // The last built-in page: before any plugin page tab.
+        const int at = builtin_pages_end();
+        if (at >= int(m_tabpanel->GetPageCount()))
+            m_tabpanel->AddPage(m_layerling, _L("Layerling"), std::string("tab_layerling_active"), std::string("tab_layerling_active"), false);
+        else
+            m_tabpanel->InsertPage(at, m_layerling, _L("Layerling"), std::string("tab_layerling_active"), std::string("tab_layerling_active"),
+                                   false);
 #ifdef _MSW_DARK_MODE
         wxGetApp().UpdateDarkUIWin(this);
 #endif
@@ -3110,6 +3546,10 @@ void MainFrame::on_sys_color_changed()
         m_printers->sys_color_changed();
     if (m_layerling)
         m_layerling->sys_color_changed();
+#ifdef EDGE_PYTHON_PLUGINS
+    if (m_plugin_pages)
+        m_plugin_pages->sys_color_changed();
+#endif
     WebView::RecreateAll();
 
     this->Refresh();
@@ -3392,7 +3832,7 @@ void MainFrame::open_mobile_hub()
                 // The hub page is served by the loopback-only control plane, never by the
                 // listener a tunnel can front. No secret in the URL: /hub/ itself is the one
                 // route that does not need it, and the page sends it as a header afterwards.
-                wxLaunchDefaultBrowser(wxString::Format("http://127.0.0.1:%d/hub/", info.admin_port));
+                Slic3r::GUI::launch_default_browser(wxString::Format("http://127.0.0.1:%d/hub/", info.admin_port));
             } else {
                 MessageDialog(nullptr,
                               RemoteHub::no_hub() ? _L("No phone hub is running. This copy was started with --no-hub (or has an edgeslicer_no_hub marker file), "
@@ -3483,6 +3923,11 @@ void MainFrame::init_menubar_as_editor()
             [this](){return m_plater != nullptr && can_save_as(); }, this);
 #endif
 
+        // Saves a copy and keeps working in the open project (no shortcut: Ctrl+Shift+S is Save Project as).
+        append_menu_item(fileMenu, wxID_ANY, _L("Copy project to") + dots, _L("Save a copy of the project, and keep working in this one"),
+            [this](wxCommandEvent&) { if (m_plater) m_plater->copy_project(); }, "", nullptr,
+            [this](){return m_plater != nullptr && can_save_as(); }, this);
+
 
         fileMenu->AppendSeparator();
 
@@ -3520,6 +3965,12 @@ void MainFrame::init_menubar_as_editor()
             [this](){return can_export_model(); }, this);
         append_menu_item(export_menu, wxID_ANY, _L("Export all objects as STLs") + dots, _L("Export all objects as STLs"),
             [this](wxCommandEvent&) { if (m_plater) m_plater->export_stl(false, false, true); }, "menu_export_stl", nullptr,
+            [this](){return can_export_model(); }, this);
+        append_menu_item(export_menu, wxID_ANY, _L("Export all objects as one DRC") + dots, _L("Export all objects as one DRC"),
+            [this](wxCommandEvent&) { if (m_plater) m_plater->export_stl(false, false, false, FT_DRC); }, "menu_export_stl", nullptr,
+            [this](){return can_export_model(); }, this);
+        append_menu_item(export_menu, wxID_ANY, _L("Export all objects as DRCs") + dots, _L("Export all objects as DRCs"),
+            [this](wxCommandEvent&) { if (m_plater) m_plater->export_stl(false, false, true, FT_DRC); }, "menu_export_stl", nullptr,
             [this](){return can_export_model(); }, this);
         append_menu_item(export_menu, wxID_ANY, _L("Export as STEP") + dots,
             _L("Export the selected objects, or all objects on the current plate, as a STEP file of solids"),
@@ -3861,6 +4312,9 @@ void MainFrame::init_menubar_as_editor()
             },
             this);
 
+        // Window size presets and the aspect-ratio lock, for screen recording.
+        append_window_size_menu(viewMenu);
+
         viewMenu->AppendSeparator();
         append_menu_check_item(viewMenu, wxID_ANY, _L("Show 3Dconnexion Settings"), _L("Show/Hide 3Dconnexion devices settings dialog"),
             [this](wxCommandEvent&) {
@@ -3914,6 +4368,16 @@ void MainFrame::init_menubar_as_editor()
             },
             this, [this]() { return m_plater->is_view3D_shown() || m_plater->is_preview_shown(); }, []() { return wxGetApp().show_center_of_mass(); }, this);
 
+        // Edge: where two parts' surfaces touch or cross, in Prepare (the view options list has it too).
+        append_menu_check_item(viewMenu, wxID_ANY, _L("Show Surface Collision"),
+            _L("Show where the surfaces of two parts touch (blue) or cross into each other (red), like the outline drawn where an object meets the bed. Prepare only."),
+            [this](wxCommandEvent &) {
+                wxGetApp().toggle_show_surface_collision();
+                m_plater->set_current_canvas_as_dirty();
+                m_plater->get_current_canvas3D()->post_event(SimpleEvent(wxEVT_PAINT));
+            },
+            this, [this]() { return m_plater->is_view3D_shown(); }, []() { return wxGetApp().show_surface_collision(); }, this);
+
         /*viewMenu->AppendSeparator();
         append_menu_check_item(viewMenu, wxID_ANY, _L("Show &Wireframe") + "\t" + ctrl + shift + _L("Enter"), _L("Show wireframes in 3D scene."),
             [this](wxCommandEvent&) { m_plater->toggle_show_wireframe(); m_plater->get_current_canvas3D()->post_event(SimpleEvent(wxEVT_PAINT)); }, this,
@@ -3954,15 +4418,9 @@ void MainFrame::init_menubar_as_editor()
     append_menu_item(
         parent_menu, wxID_ANY, _L("Preferences") + "\t" + ctrl + ",", "",
         [this](wxCommandEvent &) {
-            PreferencesDialog dlg(this);
-            dlg.ShowModal();
-            plater()->get_current_canvas3D()->force_set_focus();
-#if ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-            if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
-#else
-            if (dlg.seq_top_layer_only_changed())
-#endif
-                plater()->refresh_print();
+            // Use GUI_App::open_preferences so language changes are applied only
+            // after the stack PreferencesDialog has been destroyed.
+            wxGetApp().open_preferences();
         },
         "", nullptr, []() { return true; }, this, 1);
     append_menu_item(
@@ -3989,9 +4447,9 @@ void MainFrame::init_menubar_as_editor()
     append_menu_item(
         m_topbar->GetTopMenu(), wxID_ANY, _L("Preferences") + "\t" + ctrl + "P", "",
         [this](wxCommandEvent &) {
-            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit
+            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit.
+            // Do not touch plater() afterward: a language change may have recreated the GUI.
             wxGetApp().open_preferences();
-            plater()->get_current_canvas3D()->force_set_focus();
         },
         "", nullptr, []() { return true; }, this);
     // Themes live in a window of their own so Preferences stays quick to open. No shortcut: the
@@ -4130,7 +4588,7 @@ void MainFrame::init_menubar_as_editor()
                 // Use gitee mirror for China users
                 url = "https://gitee.com/n0isyfox/orca-slicer-docs/wikis/%E6%A0%A1%E5%87%86/%E6%89%93%E5%8D%B0%E5%8F%82%E6%95%B0%E6%A0%A1%E5%87%86";
             }
-            wxLaunchDefaultBrowser(url, wxBROWSER_NEW_WINDOW);
+            Slic3r::GUI::launch_default_browser(url, wxBROWSER_NEW_WINDOW);
         }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
 
@@ -4266,7 +4724,7 @@ void MainFrame::init_menubar_as_editor()
         [this]() {return m_plater->is_view3D_shown();; }, this);
     // help
     append_menu_item(calib_menu, wxID_ANY, _L("Tutorial"), _L("Calibration help"),
-        [this](wxCommandEvent&) { wxLaunchDefaultBrowser("https://github.com/SoftFever/OrcaSlicer/wiki/Calibration", wxBROWSER_NEW_WINDOW); }, "", nullptr,
+        [this](wxCommandEvent&) { Slic3r::GUI::launch_default_browser("https://github.com/SoftFever/OrcaSlicer/wiki/Calibration", wxBROWSER_NEW_WINDOW); }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
 
     m_menubar->Append(calib_menu,wxString::Format("&%s", _L("Calibration")));
@@ -4891,7 +5349,7 @@ bool MainFrame::open_printer_device_page(const std::string& id, const PrintersMo
         return true;
     }
     case OpenWay::Browser:
-        if (wxLaunchDefaultBrowser(wxString::FromUTF8(target.url)))
+        if (Slic3r::GUI::launch_default_browser(wxString::FromUTF8(target.url)))
             return true;
         why = "The system browser did not open " + target.url;
         return false;
@@ -5163,7 +5621,12 @@ void MainFrame::get_recent_projects(nlohmann::json& data, int images) {
             BOOST_LOG_TRIVIAL(error) << e.what(); 
         }        
         if (!ec) {
-            std::string time = wxDateTime(t).FormatISOCombined(' ').ToStdString();
+            const wxDateTime date(t);
+            const bool       use_12h = wxGetApp().app_config->get_bool("use_12h_time_format");
+            // "YYYY-MM-DD HH:MM:SS", or "YYYY-MM-DD hh:MM AM/PM" with the 12-hour option: without the seconds,
+            // the AM/PM still fits the home page's recent-project tile.
+            std::string time = use_12h ? (date.FormatISODate() + " " + from_u8(format_clock_time(date.GetHour(), date.GetMinute(), true))).ToStdString() :
+                                         date.FormatISOCombined(' ').ToStdString();
             item["time"]      = time;
             if (i <= images) {
 
@@ -5188,7 +5651,10 @@ void MainFrame::get_recent_projects(boost::property_tree::wptree &tree, int imag
         boost::system::error_code ec;
         std::time_t t = boost::filesystem::last_write_time(proj, ec);
         if (!ec) {
-            std::wstring time = wxDateTime(t).FormatISOCombined(' ').ToStdWstring();
+            const wxDateTime date(t);
+            const bool       use_12h = wxGetApp().app_config->get_bool("use_12h_time_format");
+            std::wstring time = use_12h ? (date.FormatISODate() + " " + from_u8(format_clock_time(date.GetHour(), date.GetMinute(), true))).ToStdWstring() :
+                                          date.FormatISOCombined(' ').ToStdWstring();
             item.put(L"time", time);
             if (i <= images) {
                 auto thumbnail = m_recent_projects.GetThumbnailUrl(i);
@@ -5457,17 +5923,47 @@ void MainFrame::show_sync_dialog()
 
 void MainFrame::export_logs()
 {
-    // 1. Get log folder path
-    auto log_folder = boost::filesystem::path(data_dir()) / "log";
+    namespace le = Slic3r::LogExport;
 
-    // 2. Check if log folder exists
+    // 1. The log folder must have something in it.
+    const auto log_folder = boost::filesystem::path(data_dir()) / "log";
     if (!boost::filesystem::exists(log_folder) || boost::filesystem::is_empty(log_folder)) {
         MessageDialog dlg(this, _L("No logs found."), _L("Export Logs"), wxOK | wxICON_INFORMATION);
         dlg.ShowModal();
         return;
     }
 
-    // 3. Show save file dialog
+    // 2. What to export. The default is small enough for a chat attachment.
+    le::Scope scope = le::Scope::LastSession;
+    {
+        wxDialog choice(this, wxID_ANY, _L("Export Logs"));
+        wxArrayString items;
+        items.Add(_L("Last session (recommended, small)"));
+        items.Add(_L("Last 24 hours"));
+        items.Add(_L("All logs (can be large)"));
+        auto* radio = new wxRadioBox(&choice, wxID_ANY, _L("Which logs to export"), wxDefaultPosition, wxDefaultSize, items, 1, wxRA_SPECIFY_COLS);
+        radio->SetSelection(0);
+        auto* hint = new wxStaticText(&choice, wxID_ANY,
+            _L("The ZIP is kept under 9.5 MB so it fits a Discord message. Serial numbers, IP addresses, access codes, tokens, "
+               "e-mail addresses and your user name are masked in the exported copy; your own log files are not changed."));
+        hint->Wrap(FromDIP(420));
+        auto* sizer = new wxBoxSizer(wxVERTICAL);
+        sizer->Add(radio, 0, wxALL | wxEXPAND, FromDIP(12));
+        sizer->Add(hint, 0, wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, FromDIP(12));
+        sizer->Add(choice.CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, FromDIP(12));
+        choice.SetSizerAndFit(sizer);
+        wxGetApp().UpdateDlgDarkUI(&choice);
+        choice.CentreOnParent();
+        if (choice.ShowModal() != wxID_OK)
+            return;
+        switch (radio->GetSelection()) {
+        case 1: scope = le::Scope::Last24h; break;
+        case 2: scope = le::Scope::AllLogs; break;
+        default: scope = le::Scope::LastSession; break;
+        }
+    }
+
+    // 3. Where to save it.
     std::time_t t = std::time(0);
     std::tm* now_time = std::localtime(&t);
     std::stringstream buf;
@@ -5491,78 +5987,73 @@ void MainFrame::export_logs()
     // Write version info and flush to log file before zipping
     GUI_App::log_version_info();
 
-    // 4. Create ZIP file and add all logs
-    try {
-        Zipper zipper(into_u8(zip_path), Zipper::TIGHT_COMPRESSION);
+    // 4. Collect, mask, trim and zip on a worker thread; masking a long log takes a while.
+    le::ExportOptions opt;
+    opt.scope    = scope;
+    opt.zip_path = boost::filesystem::path(into_u8(zip_path));
+    opt.dirs.push_back({log_folder, "log/", false, false});
+    opt.dirs.push_back({boost::filesystem::path(data_dir()) / "plugin_host", "plugin_host/", false, false});
+    opt.dirs.push_back({boost::filesystem::path(data_dir()) / "FlashNetwork", "FlashNetwork/", true, true});
+    opt.extra_files.push_back({boost::filesystem::path(data_dir()) / "go2rtc.yaml", "go2rtc.yaml"});
+    {
+        // Crash dumps are only listed, never packed (they hold process memory and cannot be masked).
+        const boost::filesystem::path exe_dir = boost::filesystem::path(into_u8(wxStandardPaths::Get().GetExecutablePath())).parent_path();
+        opt.crash_dirs.push_back(exe_dir / "crash");
+#ifdef _WIN32
+        if (const char* local = std::getenv("LOCALAPPDATA"); local != nullptr && *local != '\0')
+            opt.crash_dirs.push_back(boost::filesystem::path(local) / SLIC3R_APP_KEY / "reports");
+#endif
+    }
+#ifdef SLIC3R_VERSION
+    opt.app_version = SLIC3R_VERSION;
+#endif
+    opt.user_names.push_back(into_u8(wxGetUserId()));
+    opt.host_names.push_back(into_u8(wxGetHostName()));
+    for (const char* var : {"USERNAME", "USER"})
+        if (const char* v = std::getenv(var); v != nullptr && *v != '\0')
+            opt.user_names.push_back(v);
+    for (const char* var : {"COMPUTERNAME", "HOSTNAME"})
+        if (const char* v = std::getenv(var); v != nullptr && *v != '\0')
+            opt.host_names.push_back(v);
 
-        // Iterate through log directory
-        for (auto& entry : boost::filesystem::directory_iterator(log_folder)) {
-            if (boost::filesystem::is_regular_file(entry.path())) {
-                std::string filename = entry.path().filename().string();
-
-                // Read file content
-                std::ifstream file(entry.path().string(), std::ios::binary);
-                if (!file.is_open()) {
-                    BOOST_LOG_TRIVIAL(warning) << "Failed to open log file: " << entry.path().string();
-                    continue;
-                }
-
-                std::string content((std::istreambuf_iterator<char>(file)),
-                                   std::istreambuf_iterator<char>());
-                file.close();
-
-                // Add to ZIP
-                zipper.add_entry(filename, content.c_str(), content.size());
-            }
+    le::ExportResult result;
+    std::atomic<bool> done{false};
+    std::thread worker([&] {
+        result = le::build_export_zip(opt);
+        done   = true;
+    });
+    {
+        wxProgressDialog progress(_L("Export Logs"), _L("Preparing logs: masking personal data and compressing..."), 100, this,
+                                  wxPD_APP_MODAL | wxPD_AUTO_HIDE);
+        while (!done) {
+            progress.Pulse();
+            wxMilliSleep(60);
         }
+    }
+    worker.join();
 
-        // Ultra: include the FlashNetwork logs (Flashforge device stack) and the
-        // go2rtc relay config so one zip carries everything a report needs.
-        auto add_tree = [&zipper](const boost::filesystem::path& root, const std::string& prefix) {
-            if (!boost::filesystem::exists(root))
-                return;
-            for (auto& entry : boost::filesystem::recursive_directory_iterator(root)) {
-                if (!boost::filesystem::is_regular_file(entry.path()))
-                    continue;
-                if (boost::filesystem::file_size(entry.path()) > 64 * 1024 * 1024)
-                    continue; // don't ship runaway files
-                std::ifstream file(entry.path().string(), std::ios::binary);
-                if (!file.is_open())
-                    continue;
-                std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                const std::string rel = boost::filesystem::relative(entry.path(), root).generic_string();
-                zipper.add_entry(prefix + rel, content.c_str(), content.size());
-            }
-        };
-        add_tree(boost::filesystem::path(data_dir()) / "FlashNetwork", "FlashNetwork/");
-        {
-            const auto go2rtc_cfg = boost::filesystem::path(data_dir()) / "go2rtc.yaml";
-            if (boost::filesystem::exists(go2rtc_cfg)) {
-                std::ifstream file(go2rtc_cfg.string(), std::ios::binary);
-                if (file.is_open()) {
-                    std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                    zipper.add_entry("go2rtc.yaml", content.c_str(), content.size());
-                }
-            }
-        }
-
-        zipper.finalize();
-
-        // 5. Show success message
-        MessageDialog success_dlg(this,
-            _L("Logs exported successfully."),
-            _L("Export Logs"),
-            wxOK | wxICON_INFORMATION);
-        success_dlg.ShowModal();
-
-    } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << "Failed to export logs: " << e.what();
+    // 5. Show the result: size, path and an Open folder button.
+    if (!result.ok) {
+        BOOST_LOG_TRIVIAL(error) << "Failed to export logs: " << result.error;
         MessageDialog error_dlg(this,
-            wxString::Format(_L("Failed to export logs: %s"), e.what()),
+            wxString::Format(_L("Failed to export logs: %s"), from_u8(result.error)),
             _L("Export Logs"),
             wxOK | wxICON_ERROR);
         error_dlg.ShowModal();
+        return;
     }
+
+    const double mb = double(result.zip_size) / (1024.0 * 1024.0);
+    wxString msg = wxString::Format(_L("Logs exported (%s, %.2f MB):\n%s"), from_u8(le::scope_label(scope)), mb, zip_path);
+    if (result.files_trimmed > 0)
+        msg += "\n\n" + _L("Some logs were trimmed to keep the ZIP small; NOTE.txt inside the ZIP says what was cut.");
+    if (result.zip_size > le::kDefaultZipCap)
+        msg += "\n\n" + _L("The ZIP is still larger than 9.5 MB. Choose \"Last session\" or send it by another route.");
+    MessageDialog done_dlg(this, msg, _L("Export Logs"), wxYES_NO | wxICON_INFORMATION);
+    done_dlg.SetButtonLabel(wxID_YES, _L("Open folder"));
+    done_dlg.SetButtonLabel(wxID_NO, _L("Close"));
+    if (done_dlg.ShowModal() == wxID_YES)
+        desktop_open_any_folder(into_u8(zip_path));
 }
 
 

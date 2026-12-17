@@ -1,4 +1,5 @@
 #include "ShowcaseBlender.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "ShowcaseAssets.hpp"
 #include "ShowcaseLens.hpp"
@@ -113,7 +114,7 @@ bp_json bp_camera(const BlenderCamera &c)
 std::string bp_image_ext(const std::string &ext)
 {
     std::string e = ext;
-    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return e == "jpeg" ? "jpg" : e.empty() ? "png" : e;
 }
 
@@ -639,7 +640,7 @@ bool build_blender_package(const PackageInput &in, PackageResult &out, std::stri
     if (in.has_hdri && !in.hdri.bytes.empty()) {
         std::string stem;
         for (char c : in.hdri.id)
-            stem.push_back(std::isalnum((unsigned char)c) || c == '_' || c == '-' ? c : '_');
+            stem.push_back(Slic3r::is_ascii_alnum((unsigned char)c) || c == '_' || c == '-' ? c : '_');
         if (stem.empty())
             stem = "environment";
         hdri_path = "environment/" + stem + "." + (in.hdri.ext == "exr" ? "exr" : "hdr");

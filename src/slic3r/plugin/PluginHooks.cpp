@@ -8,6 +8,8 @@
 #include "pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp"
 #include "OrcaApiVersion.hpp"
 #include "ipc/PluginHostClient.hpp"
+#include "HostedPluginImport.hpp"
+#include "host/PluginHostLayers.hpp"
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Exception.hpp"
@@ -120,10 +122,40 @@ void run_post_process_plugins(const std::string& gcode_path,
     execute_capabilities_from_refs<SlicingPipelinePluginCapability>(*caps, plugs, PluginCapabilityType::SlicingPipeline, execute_fn);
 }
 
-void install_slicing_pipeline_hook()
+// Step.posSlice for a plugin in the sandboxed helper: a copy of the object's layers goes to the
+// helper, the plugin edits it, and the edits are checked and applied here (all or nothing).
+ExecutionResult run_hosted_layer_step(Print& print, PrintObject& object, SlicingPipelinePluginCapability& cap, const std::string& capability_name)
+{
+    nlohmann::json               snapshot;
+    plugin_layers::SnapshotMeta  meta;
+    std::string                  error;
+    if (!plugin_layers::snapshot_object(object, snapshot, meta, error))
+        return ExecutionResult::failure(PluginResult::FatalError, error);
+    nlohmann::json        edits;
+    std::string           host_error;
+    ExecutionResult       r = plugin_ipc::PluginHostClient::instance().execute_layer_geometry(
+        cap.audit_plugin_key(), capability_name, std::move(snapshot), &print.full_print_config(), [&print]() { return print.canceled(); },
+        edits, host_error);
+    if (print.canceled())
+        throw CanceledException();
+    if (!host_error.empty() && r.status == PluginResult::Success)
+        r = ExecutionResult::failure(PluginResult::FatalError, host_error);
+    if (r.status != PluginResult::Success)
+        return r;
+    plugin_layers::ApplyStats stats;
+    if (!plugin_layers::apply_result(object, meta, edits, stats, error))
+        return ExecutionResult::failure(PluginResult::FatalError, error);
+    BOOST_LOG_TRIVIAL(info) << "Slicing pipeline plugin '" << capability_name << "' (sandboxed helper) changed " << stats.regions
+                            << " region(s), re-made the islands of " << stats.layers_remade << " layer(s)";
+    return r;
+}
+
+// in_process_steps: Preferences > "Allow plugins on the early slicing steps" (read at start-up).
+// Without it only plugins in the sandboxed helper run here, and only on Step.posSlice.
+void install_slicing_pipeline_hook(bool in_process_steps)
 {
     Print::set_slicing_pipeline_hook_fn(
-        [](Print& print, const PrintObject* object, SlicingPipelineStepPlugin step) {
+        [in_process_steps](Print& print, const PrintObject* object, SlicingPipelineStepPlugin step) {
             const auto* caps  = print.config().option<ConfigOptionStrings>("slicing_pipeline_plugin");
             const auto* plugs = print.full_print_config().option<ConfigOptionStrings>("plugins");
             if (caps == nullptr || caps->values.empty())
@@ -135,17 +167,27 @@ void install_slicing_pipeline_hook()
                 [&](std::shared_ptr<SlicingPipelinePluginCapability> cap, const PluginCapabilityRef& ref) {
                     ExecutionResult r;
                     try {
-                        PythonGILState gil;
-                        if (!gil)
-                            throw std::runtime_error("Python interpreter is shutting down");
                         if (print.canceled())
                             throw CanceledException();
-                        SlicingPipelineContext ctx;
-                        ctx.orca_version = k_orca_api_version;
-                        ctx.step         = step;
-                        ctx.print        = &print;
-                        ctx.object       = object;
-                        r = cap->execute(ctx);
+                        if (plugin_import::as_hosted(cap.get()) != nullptr) {
+                            // D2/D3: a hosted plugin never sees the live Print. Step.posSlice goes
+                            // through the layer copy; the other early steps are not proxied.
+                            if (step != SlicingPipelineStepPlugin::posSlice || object == nullptr)
+                                return;
+                            r = run_hosted_layer_step(print, *const_cast<PrintObject*>(object), *cap, ref.capability_name);
+                        } else {
+                            if (!in_process_steps)
+                                return;
+                            PythonGILState gil;
+                            if (!gil)
+                                throw std::runtime_error("Python interpreter is shutting down");
+                            SlicingPipelineContext ctx;
+                            ctx.orca_version = k_orca_api_version;
+                            ctx.step         = step;
+                            ctx.print        = &print;
+                            ctx.object       = object;
+                            r = cap->execute(ctx);
+                        }
                     } catch (const CanceledException&) {
                         throw;
                     } catch (const std::exception& ex) {
@@ -188,12 +230,11 @@ void install()
 {
     install_capability_resolver();
     // H7 / D4: the early slicing steps run plugin code inside EdgeSlicer, unsandboxed, with a
-    // live Print. Off by default (Preferences > Python plugins); read once, at start-up.
-    // Without it a slicing-pipeline plugin only runs at psGCodePostProcess, in the helper.
-    if (plugin_prefs::enabled(plugin_prefs::k_in_process_steps))
-        install_slicing_pipeline_hook();
-    else
-        Print::set_slicing_pipeline_hook_fn(nullptr);
+    // live Print, only with this preference on (off by default; read once, at start-up).
+    // Proxied layer geometry (2026-11-29): with it off the hook still runs plugins in the
+    // sandboxed helper on Step.posSlice, through a checked copy of the layers. The hook does
+    // nothing for a print that names no slicing-pipeline plugin (Print::process).
+    install_slicing_pipeline_hook(plugin_prefs::enabled(plugin_prefs::k_in_process_steps));
     install_gcode_post_process_hook();
     install_lifecycle_event_hook();
 }

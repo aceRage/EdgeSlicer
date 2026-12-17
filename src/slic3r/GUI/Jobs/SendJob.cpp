@@ -1,4 +1,5 @@
 #include "SendJob.hpp"
+#include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/MTUtils.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -6,6 +7,7 @@
 #include "slic3r/Utils/BambuConnectStatus.hpp"
 #include "slic3r/GUI/GcodeArchive.hpp"
 #include "slic3r/GUI/PlatePrintHistoryRecorder.hpp"
+#include "slic3r/GUI/SkipObjects.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -127,6 +129,13 @@ void SendJob::process(Ctl &ctl)
                                   "Use Send to Bambu Connect to print on it."));
         return;
     }
+
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::SendJobStarted,
+        ctx.name      = m_project_name;
+        ctx.device_id = m_dev_id;
+        ctx.source    = "send_job";);
+    EDGE_LIFECYCLE_ONLY(m_lifecycle_started = true;)
+
     int total_plate_num = m_plater->get_partplate_list().get_plate_count();
 
     PartPlate* plate = m_plater->get_partplate_list().get_plate(job_data.plate_idx);
@@ -248,7 +257,11 @@ void SendJob::process(Ctl &ctl)
                         if (code > 100 || code < 0 || stage == BBL::SendingPrintJobStage::PrintingStageERROR) {
                             if (!info.empty())
                                 last_error_info = info;
-                            if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
+                            if (bambu_upload_error_is_storage(info)) {
+                                // "STOR rejected: 553 Could not create file": no USB drive / card, or it is full.
+                                // The raw error stays in the panel's details.
+                                m_plater->update_print_error_info(code, bambu_storage_unavailable_message(), info);
+                            } else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
                                 m_plater->update_print_error_info(code, desc_file_too_large, info);
                             }
                             else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST) {
@@ -397,6 +410,11 @@ void SendJob::process(Ctl &ctl)
             GcodeArchive::archive(params.filename, am);
         }
 
+        // Skip objects from the phone: an upload started later from the printer's screen is still a
+        // print EdgeSlicer sent (PrintJob explains the index).
+        if (!params.filename.empty())
+            SkipObjects::Bambu::record_send(m_dev_id, params.filename, params.project_name, params.plate_index);
+
         // Plate print history: the plate's file is on the printer's storage (not started).
         {
             PlateHistoryRecorder::Send h;
@@ -441,6 +459,17 @@ void SendJob::finalize(bool canceled, std::exception_ptr &eptr)
     } catch (...) {
         eptr = std::current_exception();
     }
+
+    EDGE_LIFECYCLE_ONLY(
+    if (m_lifecycle_started && !m_lifecycle_finished) {
+        EDGE_LIFECYCLE_FIRE(LifecycleEvent::SendJobFinished,
+            ctx.name      = m_project_name;
+            ctx.device_id = m_dev_id;
+            ctx.source    = "send_job";
+            ctx.code      = canceled ? LifecycleEvtCode::Warn : (eptr ? LifecycleEvtCode::Error : (m_job_finished ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error));
+            ctx.msg       = canceled ? "cancelled" : (eptr ? "exception" : (m_job_finished ? "" : "failed")););
+        m_lifecycle_finished = true;
+    })
 
     if (canceled || eptr)
         return;

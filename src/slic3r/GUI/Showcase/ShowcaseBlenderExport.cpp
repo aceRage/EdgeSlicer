@@ -363,6 +363,8 @@ bool ShowcaseView::gather_blender_package(Showcase::PackageInput &in, bool toolp
     // Toolpaths: the slice's moves as tubes.
     if (toolpaths) {
         PartPlate *plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+        if (plate != nullptr)
+            plate->reload_released_moves(); // Low RAM mode: a plate left earlier released its moves
         const GCodeProcessorResult *result = plate != nullptr ? plate->get_slice_result() : nullptr;
         if (result == nullptr || result->moves.empty()) {
             error = _u8L("The plate is not sliced: slice it first to export its toolpaths.");

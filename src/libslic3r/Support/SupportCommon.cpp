@@ -18,6 +18,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <map>
 #include <tbb/parallel_for.h>
 
 #include "SupportCommon.hpp"
@@ -1780,6 +1781,62 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
 
     object.support_group_masks(groups);
 
+    const size_t num_layers = object.layers().size();
+
+    // Modifier support groups (tests/design_modifier_support_groups.md 3.1 / 3.2): every labelled
+    // modifier is sliced on its own, because the LATER modifier in the object list wins (D4) even
+    // across groups - one mask per group could not say which of two overlapping modifiers is later.
+    // Empty for every object without a labelled modifier, and then nothing below changes.
+    struct ModifierClaimSource {
+        size_t                order;  // index in ModelObject::volumes
+        size_t                group;
+        size_t                slot;   // index in groups[group].modifier_volumes
+        std::vector<Polygons> mask;
+    };
+    std::vector<ModifierClaimSource> modifiers;
+    if (const ModelObject *model_object = object.model_object(); model_object != nullptr) {
+        for (size_t g = 0; g < groups.size(); ++ g)
+            for (size_t k = 0; k < groups[g].modifier_volumes.size(); ++ k) {
+                const ModelVolume *volume = groups[g].modifier_volumes[k];
+                const auto it = std::find(model_object->volumes.begin(), model_object->volumes.end(), volume);
+                ModifierClaimSource src { size_t(it - model_object->volumes.begin()), g, k, object.slice_volumes_at_layers({ volume }) };
+                src.mask.resize(num_layers);
+                modifiers.emplace_back(std::move(src));
+            }
+        // Last in the object list first: it takes its area before the earlier ones can.
+        std::sort(modifiers.begin(), modifiers.end(),
+                  [](const ModifierClaimSource &l, const ModifierClaimSource &r) { return l.order > r.order; });
+    }
+    // D2, the volume rule: a spot of interface follows the modifier when the modifier covers the
+    // supported surface there, or the interface layers just under it (for a floor: just above it).
+    // A claim is read at the object layer the contact is there FOR, so the modifier's slices from
+    // a few layers below (roof depth plus gap) and above (floor depth plus gap) join each layer's
+    // mask. Roofs and floors read the same claim array, so the window is one symmetric band: a
+    // modifier ending a few layers inside the model above a roof claims it too. Runs BEFORE the tree
+    // projection below, which then copies the mask from the layers above down to the roof's layer.
+    if (! modifiers.empty() && num_layers > 0) {
+        const PrintObjectConfig &cfg = object.config();
+        const double layer_height = std::max(EPSILON, cfg.layer_height.value);
+        const size_t window = std::max(
+            size_t(shared_params.num_top_interface_layers)    + size_t(std::ceil(std::max(0., cfg.support_top_z_distance.value)    / layer_height)),
+            size_t(shared_params.num_bottom_interface_layers) + size_t(std::ceil(std::max(0., cfg.support_bottom_z_distance.value) / layer_height))) + 1;
+        for (ModifierClaimSource &src : modifiers) {
+            std::vector<Polygons> windowed(num_layers);
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers),
+                [&src, &windowed, window, num_layers](const tbb::blocked_range<size_t> &range) {
+                    for (size_t i = range.begin(); i < range.end(); ++ i) {
+                        Polygons acc;
+                        const size_t lo = i > window ? i - window : 0;
+                        const size_t hi = std::min(num_layers - 1, i + window);
+                        for (size_t j = lo; j <= hi; ++ j)
+                            append(acc, src.mask[j]);
+                        windowed[i] = acc.empty() ? Polygons() : union_(acc);
+                    }
+                });
+            src.mask = std::move(windowed);
+        }
+    }
+
     // Ultra (support groups, Stage 4): a TREE's roof carries no object-layer index of its own, and
     // it is not printed at the part's own layers either - it sits under the part, from the Z gap
     // down through however many roof layers there are. A part floating above the bed therefore has
@@ -1795,24 +1852,27 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
     // The normal generator projects nothing: its contacts carry idx_object_layer_above and land on
     // the right layer exactly, so Stage 3's output is untouched.
     if (is_tree(object.config().support_type.value) && ! object.layers().empty()) {
-        const double layer_height = std::max(EPSILON, object.config().layer_height.value);
-        const size_t project_down = size_t(shared_params.num_top_interface_layers) +
-            size_t(std::ceil(object.config().support_top_z_distance.value / layer_height)) + 2;
-        for (PrintObject::SupportGroup &group : groups) {
-            if (group.mask.empty())
-                continue;
-            std::vector<Polygons> projected(group.mask.size());
-            tbb::parallel_for(tbb::blocked_range<size_t>(0, group.mask.size()),
-                [&group, &projected, project_down](const tbb::blocked_range<size_t> &range) {
+        const size_t project_down = support_group_tree_projection_depth(object, shared_params);
+        auto project = [project_down](std::vector<Polygons> &mask) {
+            if (mask.empty())
+                return;
+            std::vector<Polygons> projected(mask.size());
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, mask.size()),
+                [&mask, &projected, project_down](const tbb::blocked_range<size_t> &range) {
                     for (size_t i = range.begin(); i < range.end(); ++ i) {
                         Polygons acc;
-                        for (size_t j = i; j <= i + project_down && j < group.mask.size(); ++ j)
-                            append(acc, group.mask[j]);
+                        for (size_t j = i; j <= i + project_down && j < mask.size(); ++ j)
+                            append(acc, mask[j]);
                         projected[i] = acc.empty() ? Polygons() : union_(acc);
                     }
                 });
-            group.mask = std::move(projected);
-        }
+            mask = std::move(projected);
+        };
+        for (PrintObject::SupportGroup &group : groups)
+            project(group.mask);
+        // Modifier support groups: the windowed modifier slices are projected the same way.
+        for (ModifierClaimSource &src : modifiers)
+            project(src.mask);
     }
 
     // How far a contact layer can sit OUTSIDE the outline of the part it supports. Three terms, and
@@ -1847,11 +1907,54 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
     else if (is_tree(object_config.support_type.value))
         reach += float(scale_(0.5 * object_config.tree_support_branch_diameter.value));
 
-    const size_t num_layers = object.layers().size();
     claims.assign(groups.size(), std::vector<Polygons>(num_layers));
+    // D5 (PR 3): keep who took what in the modifier pass, and who owned it before, so the sliver
+    // rule can hand a narrow piece back to the right group. Nothing is kept without a modifier.
+    for (PrintObject::SupportGroup &group : groups) {
+        group.modifier_claims.clear();
+        group.part_claim.clear();
+        if (! modifiers.empty()) {
+            group.modifier_claims.assign(group.modifier_volumes.size(), std::vector<Polygons>(num_layers));
+            group.part_claim.assign(num_layers, Polygons());
+        }
+    }
     tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers),
-        [&groups, &claims, reach, block](const tbb::blocked_range<size_t> &range) {
+        [&groups, &claims, &modifiers, reach, block](const tbb::blocked_range<size_t> &range) {
             for (size_t i = range.begin(); i < range.end(); ++ i) {
+                // Modifier support groups, pass 1 (design 3.2): labelled modifiers, the last in the
+                // object list first. A modifier beats any part group (D3), so other groups' parts do
+                // not block it. Inside the model its edge is exact; outside every part's outline it
+                // reaches out by `reach`, as far as a contact is stretched beyond the outline (D6).
+                // A modifier in group 0 ("object settings here") takes area out of the part groups
+                // and then lets it fall to group 0, the remainder.
+                Polygons              mod_taken;
+                std::vector<Polygons> mod_claim;
+                if (! modifiers.empty()) {
+                    mod_claim.assign(groups.size(), Polygons());
+                    Polygons parts_all;
+                    for (const PrintObject::SupportGroup &group : groups)
+                        if (i < group.mask.size())
+                            append(parts_all, group.mask[i]);
+                    if (! parts_all.empty())
+                        parts_all = union_(parts_all);
+                    for (const ModifierClaimSource &src : modifiers) {
+                        const Polygons &m = src.mask[i];
+                        if (m.empty())
+                            continue;
+                        Polygons c = parts_all.empty() ? expand(m, reach) :
+                            union_(intersection(m, parts_all), diff(expand(m, reach), parts_all));
+                        if (! c.empty() && ! mod_taken.empty())
+                            c = diff(c, mod_taken);
+                        if (c.empty())
+                            continue;
+                        append(mod_claim[src.group], c);
+                        groups[src.group].modifier_claims[src.slot][i] = c;
+                        append(mod_taken, std::move(c));
+                    }
+                    if (! mod_taken.empty())
+                        mod_taken = union_(mod_taken);
+                }
+                // Pass 2: today's part pass, line for line. Its claims lose whatever pass 1 took.
                 Polygons taken;
                 for (size_t g = 1; g < groups.size(); ++ g) {
                     Polygons c;
@@ -1880,11 +1983,287 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
                         append(taken, c);
                     claims[g][i] = std::move(c);
                 }
-                claims[0][i] = taken.empty() ? Polygons() : union_(taken);
+                if (modifiers.empty()) {
+                    claims[0][i] = taken.empty() ? Polygons() : union_(taken);
+                    continue;
+                }
+                Polygons all;
+                for (size_t g = 1; g < groups.size(); ++ g) {
+                    Polygons &c = claims[g][i];
+                    groups[g].part_claim[i] = c;
+                    if (! c.empty() && ! mod_taken.empty())
+                        c = diff(c, mod_taken);
+                    if (! mod_claim[g].empty())
+                        c = c.empty() ? union_(mod_claim[g]) : union_(c, mod_claim[g]);
+                    append(all, c);
+                }
+                claims[0][i] = all.empty() ? Polygons() : union_(all);
             }
         });
     BOOST_LOG_TRIVIAL(info) << "Support generator - " << groups.size() << " support groups";
     return claims;
+}
+
+size_t support_group_tree_projection_depth(const PrintObject &object, const SupportParameters &shared_params)
+{
+    const double layer_height = std::max(EPSILON, object.config().layer_height.value);
+    return size_t(shared_params.num_top_interface_layers) +
+        size_t(std::ceil(object.config().support_top_z_distance.value / layer_height)) + 2;
+}
+
+bool support_groups_have_modifier_claims(const std::vector<PrintObject::SupportGroup> &groups)
+{
+    return std::any_of(groups.begin(), groups.end(),
+                       [](const PrintObject::SupportGroup &group) { return ! group.modifier_claims.empty(); });
+}
+
+bool support_group_is_zero_gap(const PrintObject &object, const PrintObject::SupportGroup &group)
+{
+    return ! group.name.empty() && group.config.support_top_z_distance.value < EPSILON &&
+           object.config().support_top_z_distance.value > EPSILON;
+}
+
+size_t support_group_zero_gap_layers(const PrintObject &object)
+{
+    const double layer_height = std::max(EPSILON, object.config().layer_height.value);
+    return std::max<size_t>(1, size_t(std::lround(object.config().support_top_z_distance.value / layer_height)));
+}
+
+SupportParameters support_group_parameters(const PrintObject &object, const PrintObject::SupportGroup &group)
+{
+    SupportParameters params(object, group.config);
+    if (support_group_is_zero_gap(object, group)) {
+        params.zero_gap_slabs = true;
+        const size_t slabs = support_group_zero_gap_layers(object);
+        if (params.num_top_interface_layers > 1)
+            params.num_top_interface_layers = std::max<size_t>(1, params.num_top_interface_layers - std::min(slabs, params.num_top_interface_layers - 1));
+    }
+    return params;
+}
+
+SupportGeneratorLayersPtr support_group_fill_zero_gap(
+    const PrintObject                               &object,
+    const std::vector<PrintObject::SupportGroup>    &groups,
+    const std::vector<std::vector<Polygons>>        &claims,
+    const std::vector<coordf_t>                     &object_layer_zs,
+    std::initializer_list<const SupportGeneratorLayersPtr*> sources,
+    coordf_t                                         gap_xy,
+    SupportGeneratorLayerStorage                    &layer_storage)
+{
+    SupportGeneratorLayersPtr out;
+    if (claims.size() != groups.size() || object_layer_zs.empty())
+        return out;
+    const coordf_t gap = object.config().support_top_z_distance.value;
+    const auto layers = object.layers();
+    const size_t num_layers = std::min(layers.size(), object_layer_zs.size());
+    // The interface already printed at a print_z, by any group: a slab never doubles it.
+    std::map<coordf_t, Polygons> existing;
+    for (const SupportGeneratorLayersPtr *src : sources)
+        for (const SupportGeneratorLayer *l : *src)
+            if (l != nullptr && ! l->polygons.empty())
+                polygons_append(existing[l->print_z], l->polygons);
+    for (size_t g = 0; g < groups.size(); ++ g) {
+        if (! support_group_is_zero_gap(object, groups[g]))
+            continue;
+        // Per object layer under a surface: the slab area, kept apart for the topmost slab (ironed).
+        std::map<size_t, Polygons> mid, top;
+        for (const SupportGeneratorLayersPtr *src : sources)
+            for (const SupportGeneratorLayer *l : *src) {
+                if (l == nullptr || l->polygons.empty())
+                    continue;
+                // The surface this layer supports across the object's gap: the object layer whose
+                // bottom sits `gap` above it. A layer deeper in a stack has none, and adds nothing.
+                size_t k = size_t(-1);
+                const coordf_t surface_z = l->print_z + gap;
+                for (size_t i = 1; i < num_layers && layers[i]->bottom_z() < surface_z + layers[i]->height; ++ i)
+                    if (std::abs(layers[i]->bottom_z() - surface_z) < 0.5 * layers[i]->height) {
+                        k = i;
+                        break;
+                    }
+                if (k == size_t(-1))
+                    continue;
+                const size_t idx = support_group_object_layer_index(*l, true, object_layer_zs);
+                Polygons piece = support_group_piece(l->polygons, &claims[g], idx, g);
+                if (piece.empty())
+                    continue;
+                // Only right under the part: the stretched grid cells of a contact stay where they are.
+                piece = intersection(piece, to_polygons(layers[k]->lslices));
+                if (piece.empty())
+                    continue;
+                for (size_t j = 0; j < k; ++ j) {
+                    if (layers[j]->print_z <= l->print_z + EPSILON)
+                        continue;
+                    Polygons slab = diff(piece, offset(layers[j]->lslices, float(scale_(gap_xy))));
+                    if (slab.empty())
+                        continue;
+                    polygons_append(j + 1 == k ? top[j] : mid[j], std::move(slab));
+                }
+            }
+        for (auto *bucket : { &mid, &top })
+            for (auto &[j, polys] : *bucket) {
+                Polygons area = union_(polys);
+                if (auto it = existing.find(layers[j]->print_z); it != existing.end())
+                    area = diff(area, it->second);
+                if (area.empty())
+                    continue;
+                SupportGeneratorLayer &dst = layer_storage.allocate(SupporLayerType::TopInterface);
+                dst.print_z       = layers[j]->print_z;
+                dst.bottom_z      = layers[j]->print_z - layers[j]->height;
+                dst.height        = layers[j]->height;
+                dst.support_group = uint16_t(g);
+                dst.zero_gap_top  = bucket == &top;
+                dst.polygons      = std::move(area);
+                out.push_back(&dst);
+            }
+    }
+    if (! out.empty())
+        BOOST_LOG_TRIVIAL(info) << "Support generator - " << out.size() << " interface slabs fill the gap under 0 mm support groups";
+    return out;
+}
+
+// Modifier support groups, D5 (tests/design_modifier_support_groups.md 3.3). A filament change
+// for a 1 mm scrap is a bad trade, so after the split:
+//  1. a piece of a modifier's interface too narrow for two interface lines (it vanishes under an
+//     opening of one interface line width) goes back to the group that owns that spot without the
+//     modifier - the part pass's claim there, or the object's own (group 0);
+//  2. a scrap the surviving modifier pieces leave of an interface island, that narrow and touching
+//     one of them, is taken by that modifier (the later one in the object list, as D4, on a tie).
+// Whole connected pieces move; the opening only decides which. Hand-backs run first, so a scrap is
+// only ever measured against the pieces that survived and nothing moves twice. The decision is
+// written into the claims - serially, top surface first - so every later split of the same
+// surface (the interface layers under a contact, the extrusion-time split, ironing, a tree's roof
+// layers below its tips, which read the projected claims) reads the same answer instead of
+// re-deciding a borderline piece. Part-group claims are touched only where a modifier claim is.
+std::vector<const ModelVolume*> support_group_resolve_slivers(const PrintObject                         &object,
+                                                              std::vector<PrintObject::SupportGroup>    &groups,
+                                                              std::vector<std::vector<Polygons>>        &claims,
+                                                              const SupportParameters                   &shared_params,
+                                                              std::vector<SupportGroupSurface>           surfaces)
+{
+    std::vector<const ModelVolume*> out;
+    const ModelObject *model_object = object.model_object();
+    if (claims.empty() || claims.size() != groups.size() || model_object == nullptr || ! support_groups_have_modifier_claims(groups))
+        return out;
+    const size_t num_layers = claims.front().size();
+
+    struct Mod { size_t order; size_t group; size_t slot; bool active; };
+    std::vector<Mod> mods;
+    for (size_t g = 0; g < groups.size(); ++ g)
+        for (size_t k = 0; k < groups[g].modifier_volumes.size() && k < groups[g].modifier_claims.size(); ++ k) {
+            const auto it = std::find(model_object->volumes.begin(), model_object->volumes.end(), groups[g].modifier_volumes[k]);
+            mods.push_back({ size_t(it - model_object->volumes.begin()), g, k, false });
+        }
+    // The later modifier in the object list first, as in the claim builder (D4).
+    std::sort(mods.begin(), mods.end(), [](const Mod &l, const Mod &r) { return l.order > r.order; });
+    auto mclaim = [&groups](const Mod &m) -> std::vector<Polygons> & { return groups[m.group].modifier_claims[m.slot]; };
+
+    const float  width = float(shared_params.support_material_interface_flow.scaled_width());
+    // A moved piece takes a margin of half a line with it, so a split of a slightly different
+    // outline of the same surface (polygons_to_extrude(), a tree's roof) does not leave a hair of
+    // the old owner behind. The margin is always cut to what the giving side owns.
+    const float  grow  = 0.5f * width;
+    const size_t depth = is_tree(object.config().support_type.value) ? support_group_tree_projection_depth(object, shared_params) : 0;
+    auto narrow = [width](const ExPolygon &piece) { return opening(ExPolygons{ piece }, width).empty(); };
+    auto rebuild_union = [&claims, &groups](size_t j) {
+        Polygons all;
+        for (size_t g = 1; g < groups.size(); ++ g)
+            append(all, claims[g][j]);
+        claims[0][j] = all.empty() ? Polygons() : union_(all);
+    };
+    // The object layers one decision is written to: the surface's own and, for a tree roof, the
+    // layers its roof is printed at, which read the claims projected down from it.
+    auto layers_of = [depth, num_layers](const SupportGroupSurface &surface) {
+        const size_t hi = surface.idx_object_layer;
+        const size_t lo = surface.top && hi >= depth ? hi - depth : (surface.top ? 0 : hi);
+        return std::make_pair(lo, std::min(hi, num_layers - 1));
+    };
+    // Modifier `m` gives `area` back to whoever owns it without the modifier.
+    auto hand_back = [&](const Mod &m, const Polygons &area, const SupportGroupSurface &surface) {
+        const auto [lo, hi] = layers_of(surface);
+        for (size_t j = lo; j <= hi; ++ j) {
+            std::vector<Polygons> &mc = mclaim(m);
+            if (mc[j].empty())
+                continue;
+            const Polygons e = intersection(area, mc[j]);
+            if (e.empty())
+                continue;
+            mc[j] = diff(mc[j], e);
+            if (m.group > 0)
+                claims[m.group][j] = diff(claims[m.group][j], e);
+            for (size_t h = 1; h < groups.size(); ++ h)
+                if (j < groups[h].part_claim.size() && ! groups[h].part_claim[j].empty())
+                    if (Polygons bits = intersection(e, groups[h].part_claim[j]); ! bits.empty())
+                        claims[h][j] = claims[h][j].empty() ? union_(bits) : union_(claims[h][j], bits);
+            rebuild_union(j);
+        }
+    };
+    // Modifier `m` takes `area`, except what another modifier holds.
+    auto take = [&](const Mod &m, const Polygons &area, const SupportGroupSurface &surface) {
+        const auto [lo, hi] = layers_of(surface);
+        for (size_t j = lo; j <= hi; ++ j) {
+            Polygons held;
+            for (const Mod &other : mods)
+                append(held, mclaim(other)[j]);
+            const Polygons e = held.empty() ? area : diff(area, held);
+            if (e.empty())
+                continue;
+            for (size_t h = 1; h < groups.size(); ++ h)
+                if (h != m.group && ! claims[h][j].empty())
+                    claims[h][j] = diff(claims[h][j], e);
+            if (m.group > 0)
+                claims[m.group][j] = claims[m.group][j].empty() ? union_(e) : union_(claims[m.group][j], e);
+            std::vector<Polygons> &mc = mclaim(m);
+            mc[j] = mc[j].empty() ? union_(e) : union_(mc[j], e);
+            rebuild_union(j);
+        }
+    };
+
+    // Top surface first; the order is the decision order, so keep it deterministic.
+    std::stable_sort(surfaces.begin(), surfaces.end(),
+                     [](const SupportGroupSurface &l, const SupportGroupSurface &r) { return l.idx_object_layer > r.idx_object_layer; });
+    for (const SupportGroupSurface &surface : surfaces) {
+        const size_t i = surface.idx_object_layer;
+        if (i >= num_layers || surface.polygons.empty())
+            continue;
+        if (std::none_of(mods.begin(), mods.end(), [&](const Mod &m) { return ! mclaim(m)[i].empty(); }))
+            continue;
+        const Polygons &src = surface.polygons;
+        // 1. Modifier slivers go back.
+        for (const Mod &m : mods) {
+            if (mclaim(m)[i].empty())
+                continue;
+            for (const ExPolygon &piece : intersection_ex(src, mclaim(m)[i]))
+                if (narrow(piece))
+                    hand_back(m, expand(ExPolygons{ piece }, grow), surface);
+        }
+        // 2. Scraps of the island next to a surviving modifier piece are taken by it.
+        std::vector<Polygons> kept(mods.size());
+        Polygons              kept_all;
+        for (size_t k = 0; k < mods.size(); ++ k)
+            if (! mclaim(mods[k])[i].empty()) {
+                kept[k] = intersection(src, mclaim(mods[k])[i]);
+                append(kept_all, kept[k]);
+            }
+        if (! kept_all.empty())
+            for (const ExPolygon &scrap : diff_ex(src, kept_all)) {
+                if (! narrow(scrap))
+                    continue;
+                const Polygons around = expand(ExPolygons{ scrap }, grow);
+                for (size_t k = 0; k < mods.size(); ++ k)
+                    if (! kept[k].empty() && ! intersection(around, kept[k]).empty()) {
+                        take(mods[k], around, surface);
+                        break;
+                    }
+            }
+        for (Mod &m : mods)
+            if (! m.active && ! mclaim(m)[i].empty() && ! intersection(src, mclaim(m)[i]).empty())
+                m.active = true;
+    }
+    std::sort(mods.begin(), mods.end(), [](const Mod &l, const Mod &r) { return l.order < r.order; });
+    for (const Mod &m : mods)
+        if (m.active)
+            out.emplace_back(groups[m.group].modifier_volumes[m.slot]);
+    return out;
 }
 
 // Ultra (support groups, plan Stage 3 3.5): a sibling of every contact layer holding only the part
@@ -2304,7 +2683,9 @@ void generate_support_toolpaths(
                             *top_contact_layer.layer, true, *object_layer_zs);
                         for (size_t g = 0; g < num_groups; ++ g) {
                             const SupportGroupToolpaths &grp = (*groups)[g];
-                            if (! grp.params->ironing)
+                            // PR 5: a 0 mm group irons its topmost slab, right under the part, not
+                            // this contact one gap below it (see iron_zero_gap_slab below).
+                            if (! grp.params->ironing || grp.params->zero_gap_slabs)
                                 continue;
                             Polygons piece = support_group_piece(src, grp.claim, idx_object_layer, g);
                             if (piece.empty())
@@ -2490,8 +2871,8 @@ void generate_support_toolpaths(
                     const double planned_interface_nozzle = raft_contact ? 0. : support_layer.planned_interface_nozzle_diameter;
                     const Flow   planned_interface_flow   = planned_interface_nozzle > EPSILON ?
                         (interface_as_base ?
-                            support_params.support_material_flow_for_nozzle(planned_interface_nozzle, float(layer_ex.layer->height)) :
-                            support_params.support_material_interface_flow_for_nozzle(planned_interface_nozzle, float(layer_ex.layer->height))) :
+                            support_params.support_material_flow_for_nozzle(planned_interface_nozzle, float(layer_ex.layer->height), support_layer.planned_interface_filament_id) :
+                            support_params.support_material_interface_flow_for_nozzle(planned_interface_nozzle, float(layer_ex.layer->height), support_layer.planned_interface_filament_id)) :
                         Flow();
                     auto interface_flow = layer_ex.layer->bridging ?
                         Flow::bridging_flow(layer_ex.layer->height, planned_interface_nozzle > EPSILON ? planned_interface_nozzle :
@@ -2511,6 +2892,11 @@ void generate_support_toolpaths(
                     double density = raft_contact ? support_params.raft_interface_density :
                         interface_as_base ? support_params.support_density :
                         bottom_interface ? support_params.bottom_interface_density : support_params.top_interface_density;
+                    // Mixed nozzle diameters: lines at another nozzle's spacing keep the gap the user set between them.
+                    if (! raft_contact && planned_interface_nozzle > EPSILON)
+                        density = interface_as_base ? support_params.support_density_for(planned_interface_flow.spacing()) :
+                                  bottom_interface ? support_params.bottom_interface_density_for(planned_interface_flow.spacing()) :
+                                                     support_params.top_interface_density_for(planned_interface_flow.spacing());
                     filler->spacing = raft_contact ? support_params.raft_interface_flow.spacing() :
                         planned_interface_nozzle > EPSILON ? planned_interface_flow.spacing() :
                         interface_as_base ? support_params.support_material_flow.spacing() : support_params.support_material_interface_flow.spacing();
@@ -2531,6 +2917,25 @@ void generate_support_toolpaths(
                 extrude_interface(bottom_contact_layer, bottom_interfaces ? InterfaceLayerType::BottomContact : InterfaceLayerType::InterfaceAsBase);
             const bool interface_layer_enabled = !interface_layer.empty() &&
                 (interface_layer.layer->layer_type == SupporLayerType::BottomInterface ? bottom_interfaces : top_interfaces);
+            // Modifier support groups, PR 5: the topmost interface slab under a 0 mm group is the surface
+            // the part sits on, so that group's ironing goes here. Taken before the slab is filled.
+            auto iron_zero_gap_slab = [&](SupportGeneratorLayerExtruded &layer_ex) {
+                if (! group_mode || layer_ex.empty() || ! layer_ex.layer->zero_gap_top)
+                    return;
+                const size_t g = size_t(layer_ex.layer->support_group);
+                if (g >= num_groups || ! (*groups)[g].params->ironing)
+                    return;
+                LayerCache::GroupIroningItem gi;
+                gi.group = g;
+                gi.angle = (*groups)[g].params->support_interface_angle(support_layer.interface_id());
+                gi.polys = layer_ex.polygons_to_extrude();
+                if (! gi.polys.empty())
+                    layer_cache.group_irons.push_back(std::move(gi));
+            };
+            iron_zero_gap_slab(interface_layer);
+            if (group_mode)
+                for (auto &extra : layer_cache.extra_interface_layers)
+                    iron_zero_gap_slab(*extra);
             extrude_interface(interface_layer,      interface_layer_enabled ? InterfaceLayerType::Interface : InterfaceLayerType::InterfaceAsBase);
             // Ultra (support groups): the sibling interface layers produced for the other groups at
             // this print_z. Each carries its own support_group tag, so extrude_interface_grouped
@@ -2556,13 +2961,17 @@ void generate_support_toolpaths(
                 // Mixed nozzle diameters (AdaptiveLayerMerge step 4): the transition prints with the support body
                 // filament, so it follows the nozzle the base was pinned to. Never set with support groups.
                 Flow interface_flow = support_layer.planned_nozzle_diameter > EPSILON ?
-                    params_g.support_material_flow_for_nozzle(support_layer.planned_nozzle_diameter, float(layer_ex.layer->height)) :
+                    params_g.support_material_flow_for_nozzle(support_layer.planned_nozzle_diameter, float(layer_ex.layer->height), support_layer.planned_filament_id) :
                     params_g.support_material_flow.with_height(float(layer_ex.layer->height));
                 // ORCA #14678: the base interface follows the top interface density unless only bottom interfaces exist.
-                const double base_interface_density_g = params_g.num_top_interface_layers > 0 || params_g.num_bottom_interface_layers == 0 ?
-                    params_g.top_interface_density : params_g.bottom_interface_density;
+                const bool   planned_base = support_layer.planned_nozzle_diameter > EPSILON;
+                const bool   top_density  = params_g.num_top_interface_layers > 0 || params_g.num_bottom_interface_layers == 0;
+                const double base_interface_density_g = planned_base ?
+                    (top_density ? params_g.top_interface_density_for(interface_flow.spacing()) :
+                                   params_g.bottom_interface_density_for(interface_flow.spacing())) :
+                    (top_density ? params_g.top_interface_density : params_g.bottom_interface_density);
                 filler->angle   = support_interface_angle;
-                filler->spacing = params_g.support_material_interface_flow.spacing();
+                filler->spacing = planned_base ? interface_flow.spacing() : params_g.support_material_interface_flow.spacing();
                 filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / base_interface_density_g));
                 fill_expolygons_generate_paths(
                     // Destination
@@ -2632,12 +3041,14 @@ void generate_support_toolpaths(
                 // support merge plan reserved for it, so its line width follows that nozzle instead of the
                 // support_filament default. planned_nozzle_diameter is 0 on every single-diameter plate.
                 const Flow base_flow_src = support_layer.planned_nozzle_diameter > EPSILON ?
-                    support_params.support_material_flow_for_nozzle(support_layer.planned_nozzle_diameter, float(support_params.support_material_flow.height())) :
+                    support_params.support_material_flow_for_nozzle(support_layer.planned_nozzle_diameter, float(support_params.support_material_flow.height()), support_layer.planned_filament_id) :
                     support_params.support_material_flow;
                 auto flow = base_flow_src.with_height(float(base_layer.layer->height));
                 filler->spacing = base_flow_src.spacing();
-                filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / support_params.support_density));
-                float density = float(support_params.support_density);
+                float density = float(support_layer.planned_nozzle_diameter > EPSILON ?
+                    support_params.support_density_for(base_flow_src.spacing()) : support_params.support_density);
+                filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor /
+                    (support_layer.planned_nozzle_diameter > EPSILON ? double(density) : support_params.support_density)));
                 bool  sheath  = support_params.with_sheath;
                 bool  no_sort = false;
                 bool  done    = false;
@@ -2647,6 +3058,10 @@ void generate_support_toolpaths(
                     filler->angle = Geometry::deg2rad(float(config.support_angle.value + 90.));
                     density = float(config.raft_first_layer_density.value * 0.01);
                     flow = support_params.first_layer_flow;
+                    // Mixed first slab (D3): a base merged into a nozzle's bed slab is as high as that slab, not the
+                    // plate's first layer. A plain first layer keeps its height, so nothing else changes.
+                    if (base_layer.layer->height > flow.height() + EPSILON)
+                        flow = flow.with_height(float(base_layer.layer->height));
                     // use the proper spacing for first layer as we don't need to align
                     // its pattern to the other layers
                     //FIXME When paralellizing, each thread shall have its own copy of the fillers.

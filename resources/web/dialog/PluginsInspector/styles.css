@@ -501,6 +501,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
   min-width: 0;
 }
 
+.config-scope {
+  font-size: 12px;
+  color: var(--mute);
+}
+
+.config-scope:empty {
+  display: none;
+}
+
 .config-error {
   padding: 6px 8px;
   border-radius: 4px;

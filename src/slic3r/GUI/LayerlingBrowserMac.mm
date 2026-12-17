@@ -6,6 +6,7 @@
 #import <WebKit/WebKit.h>
 
 #include "LayerlingBrowser.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -104,7 +105,7 @@ void open_external(const std::string &url)
 {
     if (!untrusted::is_safe_to_open_externally(url))
         return;
-    wxGetApp().CallAfter([url]() { wxLaunchDefaultBrowser(wxString::FromUTF8(url)); });
+    wxGetApp().CallAfter([url]() { Slic3r::GUI::launch_default_browser(wxString::FromUTF8(url)); });
 }
 
 } // namespace

@@ -582,6 +582,70 @@
         "Generic PLA",
         "Generic PLA"
       ]
+    },
+    {
+      "name": "group_modifier",
+      "groups": true,
+      "baseline_has_groups": false,
+      "comment": "ON MODE, modifier support groups (tests/design_modifier_support_groups.md, PR 4), normal supports, TWO filaments. No PART carries a group: a labelled MODIFIER around partB's underside does (make_group_fixture.py --profile modifier --part 4). A baseline without modifier groups leaves the modifier's support keys inert, so the candidate must differ, schedule T1 for the modifier's own interface filament, and draw it under partB only.",
+      "models": [
+        "tests/data/support_corpus/twopart_modifier_group.3mf"
+      ],
+      "args": [
+        "--enable-support=1",
+        "--support-type=normal(auto)",
+        "--support-style=grid"
+      ],
+      "filaments": [
+        "Generic PLA",
+        "Generic PLA"
+      ],
+      "expect_tool": "T1",
+      "expect_tool_part": {
+        "tool": "T1",
+        "feature": "Support interface",
+        "axis": "x",
+        "min_share": 0.95
+      }
+    },
+    {
+      "name": "group_modifier_geom",
+      "groups": true,
+      "baseline_has_groups": false,
+      "comment": "ON MODE, modifier support groups, ONE filament. The same labelled modifier without support_interface_filament: only the interface geometry under partB may move, with no tool change anywhere.",
+      "models": [
+        "tests/data/support_corpus/twopart_modifier_group_geom.3mf"
+      ],
+      "args": [
+        "--enable-support=1",
+        "--support-type=normal(auto)",
+        "--support-style=grid"
+      ]
+    },
+    {
+      "name": "group_modifier_tree_organic",
+      "groups": true,
+      "baseline_has_groups": false,
+      "comment": "ON MODE, modifier support groups, organic tree, TWO filaments. The modifier's interface filament is scheduled and drawn under partB's roof only.",
+      "models": [
+        "tests/data/support_corpus/twopart_modifier_group.3mf"
+      ],
+      "args": [
+        "--enable-support=1",
+        "--support-type=tree(auto)",
+        "--support-style=organic"
+      ],
+      "filaments": [
+        "Generic PLA",
+        "Generic PLA"
+      ],
+      "expect_tool": "T1",
+      "expect_tool_part": {
+        "tool": "T1",
+        "feature": "Support interface",
+        "axis": "x",
+        "min_share": 0.95
+      }
     }
   ],
   "common_args": [

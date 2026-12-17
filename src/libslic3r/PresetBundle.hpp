@@ -8,6 +8,7 @@
 #include "MixedFilament.hpp"
 #include "NozzleProcess.hpp"
 #include "NozzleRackMemory.hpp"
+#include "PresetGcodeSync.hpp"
 
 #include <memory>
 #include <functional>
@@ -187,6 +188,15 @@ public:
 
     // BBS Load user presets
     PresetsConfigSubstitutions load_user_presets(std::string user, ForwardCompatibilitySubstitutionRule rule);
+    // Printer G-code sync (PresetGcodeSync.hpp): the shipped-text history load_user_presets() uses
+    // (nullptr: GcodeSync::History::app()), whether clean merges are applied at load (preference
+    // "gcode_sync_auto_apply", read by load_presets()), and what the last load changed in memory.
+    const GcodeSync::History*         gcode_history               = nullptr;
+    bool                              gcode_sync_auto_apply_clean = false;
+    // The app config's "gcode_sync" section ("<printer>|<key>" -> "keep:<hash>" ...), read by load_presets().
+    std::map<std::string, std::string> gcode_sync_marks;
+    std::vector<GcodeSync::LoadEvent> gcode_sync_events; // printers' and (PR 3, LoadEvent::filament) filaments'
+    std::vector<GcodeSync::LoadEvent> filament_gcode_sync_events; // the filaments' alone, until the printers are loaded
     PresetsConfigSubstitutions load_user_presets(AppConfig &config, std::map<std::string, std::map<std::string, std::string>>& my_presets, ForwardCompatibilitySubstitutionRule rule);
     // What import_presets() left out besides the presets the user chose not to overwrite.
     struct PresetImportReport
@@ -381,6 +391,19 @@ public:
 
     // Orca: update selected filament and print
     void           update_selections(AppConfig &config);
+
+    // Edge: the flush multiplier is per printer. The app config's per-printer "flush_multiplier" (written by the
+    // Flushing volumes dialog) wins; otherwise the printer preset's printer_flush_multiplier; otherwise 1.0.
+    // The old app-wide "flush_multiplier" ([app] section, Orca default 0.3) is not read any more.
+    static constexpr const char *FLUSH_MULTIPLIER_PRINTER_SETTING = "flush_multiplier";
+    static double resolve_flush_multiplier(const std::string &saved_per_printer, const ConfigOption *printer_value);
+    // The selected printer's multiplier, as above.
+    double         printer_flush_multiplier(const AppConfig &config) const;
+    // Sets project_config's flush_multiplier to printer_flush_multiplier(config).
+    void           apply_printer_flush_multiplier(const AppConfig &config);
+    // Keeps a multiplier the user chose for the selected printer; a value equal to the printer preset's drops the
+    // saved change, so a later vendor update of printer_flush_multiplier still reaches this printer.
+    void           store_printer_flush_multiplier(AppConfig &config, double multiplier) const;
     void set_calibrate_printer(std::string name);
 
     void set_is_validation_mode(bool mode) { validation_mode = mode; }
@@ -396,7 +419,12 @@ public:
                                                                                                std::string &      preset_setting_id);
 
     Preset *                    get_similar_printer_preset(std::string printer_model, std::string printer_variant);
-    
+    // OrcaSlicer #17659: the variant a printer preset stands for where a nozzle is picked: its printer_variant, or its nozzle
+    // diameter when it is a user preset that changed the nozzle and kept the variant of the preset it is based on.
+    static std::string          printer_preset_variant(const Preset &preset);
+    // OrcaSlicer #17659: the preset of the selected printer's variant `printer_variant` a pick of the nozzle switches to.
+    Preset *                    get_printer_preset_of_variant(const std::string &printer_variant);
+
     PresetCollection            prints;
     PresetCollection            sla_prints;
     PresetCollection            filaments;
@@ -465,8 +493,42 @@ public:
 
     // Load configuration that comes from a model file containing configuration, such as 3MF et al.
     // This method is called by the Plater.
-    void                        load_config_model(const std::string &name, DynamicPrintConfig config, Semver file_version = Semver())
-        { this->load_config_file_config(name, true, std::move(config), file_version); }
+    // `file_keys`: the keys the file itself holds, when `config` was filled up with defaults first (Plater::load_files).
+    void                        load_config_model(const std::string &name, DynamicPrintConfig config, Semver file_version = Semver(),
+                                                  const t_config_option_keys *file_keys = nullptr)
+        { this->load_config_file_config(name, true, std::move(config), file_version, false, false, file_keys); }
+
+    // Project values the last load_config_model() put back to the system preset's (see
+    // ExternalPresetResetPolicy): one entry per preset that lost some, empty when nothing was lost.
+    struct ProjectValueReset
+    {
+        Preset::Type             type = Preset::TYPE_INVALID;
+        int                      filament_slot = -1; // 0-based slot for a filament, -1 otherwise
+        std::string              preset_name;        // the preset the project opened on
+        std::vector<std::string> keys;
+    };
+    const std::vector<ProjectValueReset> &project_value_resets() const { return m_project_value_resets; }
+    // "Keep project values": open the last project's settings again, keeping every value it holds (the presets come up
+    // modified). It reloads the project's settings as they were opened, so it is refused (false) once the printer has
+    // changed since, and when there is nothing to keep.
+    bool                        can_keep_project_values() const;
+    // The printer the project opened on (Keep selects it again), empty when there is nothing to keep.
+    std::string                 project_values_printer() const { return m_last_project_load ? m_last_project_load->project_printer : std::string(); }
+    bool                        keep_project_values();
+    // The app itself moved the project to another printer right after opening it ("keep printer on open"): Keep may
+    // still bring the project's printer and values back.
+    void                        project_values_follow_printer_switch()
+        { if (m_last_project_load) m_last_project_load->printer = this->printers.get_selected_preset_name(); }
+    // The project is saved or replaced: nothing to keep any more.
+    void                        forget_project_value_resets() { m_project_value_resets.clear(); m_last_project_load.reset(); }
+    // H2C flush fix PR 2: the last load_config_model() found a damaged flush_volumes_matrix (normalize_loaded_flush_matrix):
+    // the GUI recalculates it from the filament colours and says so, then clears this.
+    bool                        flush_matrix_needs_recalc() const { return m_flush_matrix_needs_recalc; }
+    void                        clear_flush_matrix_needs_recalc() { m_flush_matrix_needs_recalc = false; }
+    // The vendor profile versions the current presets are based on, "<vendor id>=<version>", written into a
+    // project as "profile_vendor_versions": on open, presets of a vendor whose installed version still matches keep
+    // the project's values.
+    std::vector<std::string>    project_vendor_versions() const;
 
     // Load an external config file containing the print, filament and printer presets.
     // Instead of a config file, a G-code may be loaded containing the full set of parameters.
@@ -692,7 +754,36 @@ public:
     // The filament preset an alias stands for in filament slot `filament_slot` (0-based). On a machine with
     // different nozzle sizes per head only presets cut for that head's nozzle qualify; otherwise (and when
     // none qualifies) it is the plain alias lookup.
-    std::string                 get_filament_name_by_alias_for_slot(const std::string &alias, size_t filament_slot) const;
+    // `prefer_printer_specific`: when one alias stands for both a generic library filament and the printer's
+    // own system preset (a user copy of a system printer is compatible with both), take the printer's own.
+    std::string                 get_filament_name_by_alias_for_slot(const std::string &alias, size_t filament_slot,
+                                                                    bool prefer_printer_specific = true) const;
+
+    // EdgeSlicer: generic filament dedupe for the filament lists (sidebar per-slot combos, Apply All).
+    // A generic filament is a system preset of the OrcaFilamentLibrary vendor with no compatible_printers
+    // (shown as "<name> @System"). It is shadowed when the active printer has its own system preset of the
+    // same filament that is visible (installed) and compatible, matched by generic_filament_matches().
+    static bool                 is_generic_library_filament(const Preset &preset);
+    // Same alias, or same filament_vendor + filament_type with the printer preset's alias being the generic
+    // alias plus a digits-only suffix (Polymaker's fibre percentage: "Fiberon PA12-CF" -> "Fiberon PA12-CF10").
+    static bool                 generic_filament_matches(const Preset &generic, const Preset &specific);
+    // Names of the visible, compatible generic filaments shadowed in every listed filament slot (1-based ids;
+    // a slot counts only a printer preset cut for its nozzle). Empty `filament_ids` = no slot narrowing.
+    // Callers keep their selected preset whether it is in the set or not.
+    std::set<std::string>       shadowed_generic_filaments(const std::vector<unsigned int> &filament_ids = {}) const;
+    // Owner report 2026-12-09: which preset carries a filament (by `alias`) over a printer switch. On a user
+    // copy of a system printer the library "<name> @System" and the printer's own "<name> @U1" are both
+    // compatible and share the alias; the first by name used to win. Ranks, best first:
+    //   FilamentAliasRank::PrinterSpecific  a system preset of that alias that is not a generic library filament,
+    //   FilamentAliasRank::UserDerived      a user (or custom) preset of that alias, or one whose parent has it,
+    //   FilamentAliasRank::Generic          the generic library "@System" preset,
+    //   FilamentAliasRank::None             another filament.
+    enum class FilamentAliasRank { None = 0, Generic = 1, UserDerived = 2, PrinterSpecific = 3 };
+    static FilamentAliasRank    filament_alias_rank(const PresetCollection &filaments, const Preset &candidate, const std::string &alias);
+    // Slots of `before` (the filament presets ahead of a printer switch) that the switch moved from a
+    // non-generic preset onto a generic library filament: { slot (0-based), old name, new name }.
+    struct FilamentGenericFallback { size_t slot; std::string from; std::string to; };
+    std::vector<FilamentGenericFallback> filament_generic_fallbacks(const std::vector<std::string> &before) const;
     // The variant to activate when a model that already had `previous` variants enabled is saved with
     // `enabled`: empty when nothing was added, otherwise default_printer_variant(enabled) (the first
     // newly added variant would be the smallest nozzle, "0.2", when only 0.4 was enabled before).
@@ -829,6 +920,31 @@ public:
     // The edited printer's config with this project's nozzle sizes applied (nozzle_diameter and the layer-height limits,
     // apply_nozzle_diameter_override) and nozzle_diameter_override set: what the Tabs list nozzle sizes and widths from.
     DynamicPrintConfig          printer_config_with_project_sizes() const;
+    // Owner report 2026-12-01: the nozzle size the Plate's process list is cut for when this project's sizes mix nozzle sizes on a
+    // printer preset of one size (H2D 0.4 preset carrying a 0.8 and a 0.2): the finest one. Owner bug 2026-12-14: also their one
+    // size when every nozzle carries a size other than the preset's (H2D 0.4 preset with two 0.8). 0 = the printer preset's list.
+    // The rule: project_plate_nozzle_size (NozzleOverride.hpp).
+    double                      plate_process_nozzle() const;
+    // Owner hand test 2026-12-03: a process replaced because it was made for another nozzle size (extruder -1 = the Plate).
+    struct ProcessReplacement
+    {
+        int         extruder{ -1 };
+        std::string old_name;
+        std::string new_name;
+        double      made_for{ 0. }; // the size the old one was made for (0 = unknown)
+        double      nozzle{ 0. };   // the size it applies to
+    };
+    // On a project whose sizes mix on a one-size printer preset (plate_process_nozzle() > 0): a Plate process not made for the
+    // finest nozzle is replaced by the one choose_process_replacement() picks (same layer height, user before system, else the
+    // nozzle's default process). The project's changes to the old one are dropped. Not while a tool's profile is shown.
+    // Returns true when it replaced it (recorded for take_process_replacements()).
+    bool                        replace_incompatible_plate_process();
+    // The processes that fit `nozzle` on this printer model, as replacement candidates.
+    std::vector<NozzleProcessCandidate> nozzle_process_replacement_candidates(double nozzle) const;
+    // The default process of this printer model's system variant for `nozzle` ("" when it has none).
+    std::string                 nozzle_size_default_process(double nozzle) const;
+    // The replacements made since the last call (the GUI shows one notification each).
+    std::vector<ProcessReplacement> take_process_replacements();
     // Whether this project overrides any extruder's size.
     bool                        has_nozzle_diameter_override() const;
     // Set 0-based extruder `tool` to `diameter` (0 = the preset's size). Returns true when the override changed.
@@ -840,8 +956,12 @@ public:
     void                        remember_nozzle_diameter_override(AppConfig &config) const;
     // After a printer switch: another printer model brings its own remembered sizes (none: the preset's); the same
     // model keeps the project's sizes, cut to its extruder count. Another model (startup included) also gets its remembered
-    // nozzles back (restore_nozzle_rack). Returns true when a remembered rack was put back.
+    // nozzles back (restore_nozzle_rack). Returns true when a remembered rack was put back. When the project's sizes change,
+    // the compatibility marks are refreshed (no reselection), so the Plate's process list follows the finest nozzle.
     bool                        update_nozzle_diameter_override_for_printer(AppConfig &config);
+private:
+    bool                        update_nozzle_diameter_override_for_printer_sizes(AppConfig &config);
+public:
 
     // ---- The project's nozzles remembered per printer (NozzleRackMemory.hpp, owner bugs 2026-11-06) ----
     // The nozzles of this project now: each extruder's size, flow type and rack.
@@ -926,6 +1046,25 @@ private:
         bool        auto_picked{ false };
     };
     NozzleToolView              m_tool_view;
+    std::vector<ProcessReplacement> m_process_replacements;
+    // What the last project load put back (project_value_resets()), and the project's settings as they came in, kept
+    // only while there is something for keep_project_values() to restore.
+    std::vector<ProjectValueReset> m_project_value_resets;
+    bool                           m_flush_matrix_needs_recalc{ false };
+    // Normalize a flush_volumes_matrix read from the selected printer's app config entry (Snapmaker #876) before it is
+    // used; false when it is damaged and must not be applied.
+    bool                           normalize_stored_flush_matrix(std::vector<double> &values) const;
+    struct LastProjectLoad
+    {
+        std::string        name_or_path;
+        DynamicPrintConfig config;
+        Semver             file_version;
+        std::set<std::string> held_keys;
+        std::string        printer;         // the printer Keep may start from: the project's, or the one the app switched to
+        std::string        project_printer; // the printer the project opened on
+    };
+    std::unique_ptr<LastProjectLoad> m_last_project_load;
+    bool                        m_keep_project_values{ false };
     void                        apply_plate_keys_to_tool_view();
     // While a tool is shown, the process list offers what fits the tool's nozzle (its size, this printer model).
     void                        apply_tool_view_compatibility();
@@ -965,7 +1104,8 @@ private:
     // Load print, filament & printer presets from a config. If it is an external config, then the name is extracted from the external path.
     // and the external config is just referenced, not stored into user profile directory.
     // If it is not an external config, then the config will be stored into the user profile directory.
-    void                        load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version = Semver(), bool selected = false, bool is_custom_defined = false);
+    void                        load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version = Semver(), bool selected = false, bool is_custom_defined = false,
+                                                        const t_config_option_keys *file_keys = nullptr);
     /*ConfigSubstitutions         load_config_file_config_bundle(
         const std::string &path, const boost::property_tree::ptree &tree, ForwardCompatibilitySubstitutionRule compatibility_rule);*/
 

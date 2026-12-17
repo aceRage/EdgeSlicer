@@ -212,6 +212,13 @@ static t_config_enum_values s_keys_map_InfillPattern {
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
 //Orca
+static t_config_enum_values s_keys_map_InfillStrategy{
+    { "default",      int(InfillStrategy::Default) },
+    { "crossing",     int(InfillStrategy::Crossing) },
+    { "non_crossing", int(InfillStrategy::NonCrossing) },
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillStrategy)
+
 static t_config_enum_values s_keys_map_AdaptiveInfillMode{
     { "disabled",       int(AdaptiveInfillMode::Disabled) },
     { "distance_warp",  int(AdaptiveInfillMode::DistanceWarp) },
@@ -491,6 +498,51 @@ static const t_config_enum_values s_keys_map_SupportFinsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinsMode)
 
+// Support anchors: Auto (automatic sites plus painted patches) or Painted (painted patches only, SA-2).
+static const t_config_enum_values s_keys_map_SupportAnchorsMode = {
+    { "off",     samOff     },
+    { "auto",    samAuto    },
+    { "painted", samPainted }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorsMode)
+
+// Brim fins (Support/BrimFins.hpp): Auto (every sharp corner of the first layer, plus the Brim Ears points), Painted (the
+// Brim Ears points only).
+static const t_config_enum_values s_keys_map_BrimFinsMode = {
+    { "off",     bfmOff     },
+    { "auto",    bfmAuto    },
+    { "painted", bfmPainted }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinsMode)
+
+// Brim fins (BF-4): where a corner fin's webs join the part.
+static const t_config_enum_values s_keys_map_BrimFinWebLayout = {
+    { "corner", bfwlCorner },
+    { "side",   bfwlSide   },
+    { "both",   bfwlBoth   }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinWebLayout)
+
+static const t_config_enum_values s_keys_map_SupportAnchorDirection = {
+    { "vertical",   sadVertical   },
+    { "horizontal", sadHorizontal },
+    { "both",       sadBoth       }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorDirection)
+
+static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
+    { "off",  sfwOff  },
+    { "auto", sfwAuto },
+    { "full", sfwFull }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallsMode)
+
+static const t_config_enum_values s_keys_map_SupportFinWallCutouts = {
+    { "none",    sfwcNone    },
+    { "diamond", sfwcDiamond }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallCutouts)
+
 // Bambu Studio 02.09.01.70 PrintConfig.cpp:929-942.
 static const t_config_enum_values s_keys_map_ReduceInfillRetractionMode = {
     { "Disabled", rirDisabled },
@@ -507,10 +559,20 @@ static const t_config_enum_values s_keys_map_FilamentMetalStickiness = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FilamentMetalStickiness)
 
+// Bambu Studio 02.09.01.70 (PrintConfig.cpp:860-866).
+static const t_config_enum_values s_keys_map_FanDirection = {
+    { "undefine", fdUndefine },
+    { "left",     fdLeft },
+    { "right",    fdRight },
+    { "both",     fdBoth }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FanDirection)
+
 static const t_config_enum_values s_keys_map_StabilizerColumnShape = {
     { "round",        scsRound       },
     { "rounded_rect", scsRoundedRect },
-    { "auto",         scsAuto        }
+    { "auto",         scsAuto        },
+    { "rib",          scsRib         }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(StabilizerColumnShape)
 
@@ -618,11 +680,117 @@ static t_config_enum_values s_keys_map_PrimeVolumeMode {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PrimeVolumeMode)
 
+// EdgeSlicer print modes (Sovol M1D). The keys are what the CLI takes (--print-mode copy).
+static t_config_enum_values s_keys_map_PrintModeType {
+    { "multi",  int(PrintModeType::pmMulti) },
+    { "single", int(PrintModeType::pmSingle) },
+    { "copy",   int(PrintModeType::pmCopy) },
+    { "mirror", int(PrintModeType::pmMirror) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PrintModeType)
+
 // Ultra (dual-nozzle) shared helpers (see PrintConfig.hpp).
 bool has_nozzle_rack(const PrintConfig &config)
 {
     const std::vector<int> &counts = config.extruder_max_nozzle_count.values;
     return std::any_of(counts.begin(), counts.end(), [](int c) { return c > 1; });
+}
+
+size_t virtual_tool_count(const ConfigBase &config)
+{
+    const auto *map    = config.option<ConfigOptionInts>("physical_extruder_map");
+    const auto *nozzle = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *semm   = config.option<ConfigOptionBool>("single_extruder_multi_material");
+    if (map == nullptr || nozzle == nullptr || nozzle->values.size() < 2 || (semm != nullptr && semm->value))
+        return 0;
+    return map->values.size() > nozzle->values.size() ? map->values.size() : 0;
+}
+
+bool tower_precool_printer(const ConfigBase &config, bool is_bbl_printer)
+{
+    if (is_bbl_printer)
+        return false;
+    const auto *nozzle = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *semm   = config.option<ConfigOptionBool>("single_extruder_multi_material");
+    const auto *tower  = config.option<ConfigOptionEnum<WipeTowerType>>("wipe_tower_type");
+    return nozzle != nullptr && nozzle->values.size() > 1 && (semm == nullptr || !semm->value) && !has_virtual_tools(config) &&
+           (tower == nullptr || tower->value == WipeTowerType::Type2);
+}
+
+PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer)
+{
+    const auto *pre_heating = printer.option<ConfigOptionBool>("enable_pre_heating");
+    const auto *nozzles     = printer.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *rack_counts = printer.option<ConfigOptionInts>("extruder_max_nozzle_count");
+    const auto *as_extruder = printer.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    const bool  switch_on   = pre_heating != nullptr && pre_heating->value;
+    const bool  two_nozzles = nozzles != nullptr && nozzles->values.size() > 1;
+    const bool  rack        = rack_counts != nullptr && std::any_of(rack_counts->values.begin(), rack_counts->values.end(), [](int c) { return c > 1; });
+    // hotend_as_extruder(const PrintConfig &) from the raw values: the rack hotends of one extruder each keep a filament.
+    const bool hotend_as_extruder = (as_extruder != nullptr && as_extruder->value) ||
+                                    (rack && nozzles != nullptr && nozzles->values.size() == 1 && rack_counts->values.size() == 1);
+    const bool bbl_multi_nozzle   = is_bbl_printer && (two_nozzles || hotend_as_extruder);
+    const bool tool_changer       = tower_precool_printer(printer, is_bbl_printer);
+
+    PreCoolFieldUse use;
+    use.extruder_change_target = switch_on && (bbl_multi_nozzle || tool_changer);
+    use.extruder_change_travel = bbl_multi_nozzle || (switch_on && tool_changer);
+    use.hotend_change          = is_bbl_printer && rack && !hotend_as_extruder;
+    use.tower_dwell            = switch_on && tool_changer;
+    return use;
+}
+
+bool flush_into_prime_tower_supported(const std::string &printer_model)
+{
+    // PR 2: the A1 and A1 mini, experimental (their flush is slicer G-code like the X1's, but the template also hands the
+    // firmware M620.10 A1 ... L[flush_length], and what it does with it is unknown).
+    // PR 3: the H2S, experimental (its flush is the firmware's M620.10 ... L[flush_length]; the tower mode sends L0).
+    static const char *models[] = { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S",
+                                    "Bambu Lab A1", "Bambu Lab A1 mini", "Bambu Lab H2S" };
+    for (const char *model : models)
+        if (printer_model == model)
+            return true;
+    return false;
+}
+
+bool flush_into_prime_tower_experimental(const std::string &printer_model)
+{
+    return printer_model == "Bambu Lab H2S" || printer_model == "Bambu Lab A1" || printer_model == "Bambu Lab A1 mini";
+}
+
+double tower_flush_large_share() { return 0.2; }
+
+bool tower_flush_tower_too_large(double tower_area, double bed_area)
+{
+    return bed_area > 0. && tower_area > tower_flush_large_share() * bed_area;
+}
+
+const std::vector<std::string> &tower_flush_zeroed_keys()
+{
+    static const std::vector<std::string> keys{ "flush_volumes_matrix", "flush_volumes_vector" };
+    return keys;
+}
+
+bool zero_tower_flush_keys(DynamicPrintConfig &config)
+{
+    bool changed = false;
+    for (const std::string &key : tower_flush_zeroed_keys())
+        if (auto *opt = dynamic_cast<ConfigOptionFloats *>(config.option(key)); opt != nullptr)
+            for (double &value : opt->values)
+                if (value != 0.) {
+                    value   = 0.;
+                    changed = true;
+                }
+    return changed;
+}
+
+bool flush_into_prime_tower_active(const ConfigBase &config)
+{
+    const ConfigOption *on = config.option("flush_into_prime_tower");
+    if (on == nullptr || !on->getBool())
+        return false;
+    const auto *model = dynamic_cast<const ConfigOptionString *>(config.option("printer_model"));
+    return model != nullptr && flush_into_prime_tower_supported(model->value);
 }
 
 bool hotend_as_extruder(const PrintConfig &config)
@@ -631,6 +799,19 @@ bool hotend_as_extruder(const PrintConfig &config)
         return true;
     const std::vector<int> &counts = config.extruder_max_nozzle_count.values;
     return config.nozzle_diameter.values.size() == 1 && counts.size() == 1 && counts.front() > 1;
+}
+
+PrimeVolumeMode effective_prime_volume_mode(const PrintConfig &config)
+{
+    const PrimeVolumeMode mode = config.prime_volume_mode.value;
+    return mode == PrimeVolumeMode::pvmFast && !config.support_fast_purge_mode.value ? PrimeVolumeMode::pvmDefault : mode;
+}
+
+double effective_flush_multiplier(const PrintConfig &config, size_t extruder)
+{
+    if (effective_prime_volume_mode(config) == PrimeVolumeMode::pvmFast && !config.flush_multiplier_fast.values.empty())
+        return config.flush_multiplier_fast.get_at(extruder);
+    return config.flush_multiplier.value;
 }
 
 // Mixed nozzle sizes (Phase 1), ported from OrcaSlicer PR #13782 (LixNix) - see PrintConfig.hpp.
@@ -853,6 +1034,47 @@ std::vector<std::vector<float>> flush_matrix_for_changes(const std::vector<doubl
     return table;
 }
 
+FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments)
+{
+    if (filaments == 0 || values.empty())
+        return FlushMatrixLoad::Clean;
+    // Any entry [i][i] of `blocks` blocks of m x m above the epsilon. One filament never flushes, so its single
+    // entry is meaningless and never counts.
+    auto dirty_diagonal = [&values](size_t m, size_t blocks) {
+        if (m < 2)
+            return false;
+        for (size_t b = 0; b < blocks; ++b)
+            for (size_t i = 0; i < m; ++i)
+                if (std::abs(values[b * m * m + i * m + i]) > FLUSH_MATRIX_DIAGONAL_EPSILON)
+                    return true;
+        return false;
+    };
+    // Per nozzle only when the length decides it (the filaments == 0 form): nozzle_nums equal squares and not one
+    // square. 2 x m x m never is a perfect square; 4 x m x m always is and stays one matrix (a U1's 4 x 4 for two
+    // filaments). A list of another filament count than the project's is made one m x m all the same, so the resize
+    // after it keeps each value on its pair instead of scrambling the list.
+    const FlushMatrixLayout layout = flush_matrix_layout(values.size(), nozzle_nums);
+    if (layout.per_nozzle()) {
+        const size_t        m     = layout.filaments;
+        const bool          dirty = dirty_diagonal(m, layout.blocks);
+        std::vector<double> one(m * m, 0.);
+        for (size_t i = 0; i < m; ++i)
+            for (size_t j = 0; j < m; ++j) {
+                if (i == j)
+                    continue;
+                double v = 0.;
+                for (size_t b = 0; b < layout.blocks; ++b)
+                    v = std::max(v, values[b * m * m + i * m + j]);
+                one[i * m + j] = v;
+            }
+        values = std::move(one);
+        return dirty ? FlushMatrixLoad::Damaged : FlushMatrixLoad::Collapsed;
+    }
+    if (values.size() == filaments * filaments && dirty_diagonal(filaments, 1))
+        return FlushMatrixLoad::Damaged;
+    return FlushMatrixLoad::Clean;
+}
+
 // Parse the per-extruder nozzle-stat encoding "VolumeType#count|VolumeType#count|..." into a map per extruder.
 std::vector<std::map<NozzleVolumeType, int>> get_extruder_nozzle_stats(const std::vector<std::string>& strs)
 {
@@ -1006,6 +1228,12 @@ static const t_config_enum_values s_keys_map_TowerInterfaceTrigger{
     {"material_family_change", titMaterialFamilyChange},
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TowerInterfaceTrigger)
+
+static const t_config_enum_values s_keys_map_TowerRunInTrigger{
+    {"interface", trtInterface},
+    {"nozzle_change", trtNozzleChange},
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TowerRunInTrigger)
 
 thread_local bool SystemPresetTowerKeysScope::s_active = false;
 
@@ -1832,6 +2060,15 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Use only one wall on first layer, to give more space to the bottom infill pattern.");
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("only_one_wall_bottom", coBool);
+    def->label = L("Only one wall on bottom surfaces");
+    def->category = L("Quality");
+    def->tooltip = L("Use only one wall on bottom surfaces above the first layer, such as the underside of a part or a ledge printed on "
+                     "supports, to give more space to the bottom infill pattern. Overhangs printed without supports lose their inner walls "
+                     "too.\n\nBottom surfaces narrower than the one wall threshold keep their walls.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("extra_perimeters_on_overhangs", coBool);
     def->label = L("Extra perimeters on overhangs");
     def->category = L("Quality");
@@ -2105,6 +2342,100 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{150, true} });
 
+    // Bambu Studio 02.09.01.70 filament overhang overrides (PrintConfig.cpp:101-108, 7548-7581; Tab.cpp:4663-4673):
+    // Filament > Setting Overrides > Speed. With override_process_overhang_speed on, the filament's overhang slowdown
+    // switch, its overhang speeds and its bridge speed replace the process ones for the walls and bridges it prints.
+    // Same keys, types (mm/s, nullable, per flow variant: filament_flow_variant_options) and defaults as Bambu's,
+    // which copies them from its process keys. Read by GCode::_extrude through FilamentOverhangOverride.
+    def = this->add("override_process_overhang_speed", coBools);
+    def->label = L("Override overhang speed");
+    def->category = L("Speed");
+    def->tooltip = L("Override the overhang speed in process page.\n\n"
+                     "When on, this filament's overhang slowdown switch, overhang speeds and bridge speed are used "
+                     "instead of the process ones.");
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionBoolsNullable{ false });
+
+    def = this->add("filament_enable_overhang_speed", coBools);
+    def->label = L("Slow down for overhang");
+    def->category = L("Speed");
+    def->tooltip = L("Enable this option to slow printing down for different overhang degree.");
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionBoolsNullable{ true });
+
+    def = this->add("filament_overhang_1_4_speed", coFloats);
+    def->label = "(10%, 25%)";
+    def->category = L("Speed");
+    def->full_label = "(10%, 25%)";
+    def->tooltip = L("Speed for walls whose overhang is between 10% and 25% of the line width. 0 means using the wall speed.");
+    def->sidetext = "mm/s";	// milimeters per second, don't need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
+
+    def = this->add("filament_overhang_2_4_speed", coFloats);
+    def->label = "[25%, 50%)";
+    def->category = L("Speed");
+    def->full_label = "[25%, 50%)";
+    def->tooltip = L("Speed for walls whose overhang is between 25% and 50% of the line width. 0 means using the wall speed.");
+    def->sidetext = "mm/s";	// milimeters per second, don't need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
+
+    def = this->add("filament_overhang_3_4_speed", coFloats);
+    def->label = "[50%, 75%)";
+    def->category = L("Speed");
+    def->full_label = "[50%, 75%)";
+    def->tooltip = L("Speed for walls whose overhang is between 50% and 75% of the line width. 0 means using the wall speed.");
+    def->sidetext = "mm/s";	// milimeters per second, don't need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
+
+    def = this->add("filament_overhang_4_4_speed", coFloats);
+    def->label = "[75%, 100%)";
+    def->category = L("Speed");
+    def->full_label = "[75%, 100%)";
+    def->tooltip = L("Speed for walls whose overhang is between 75% and 100% of the line width. 0 means using the wall speed.");
+    def->sidetext = "mm/s";	// milimeters per second, don't need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
+
+    // Owner decision D6 (2026-11-25): we have no fifth process bucket. This is the speed of the fully unsupported
+    // (0% overlap) part of a wall, the slot our process fills with the bridge speed (or the 4/4 speed with "Slow
+    // down for curled perimeters"). Bridge infill keeps filament_bridge_speed there.
+    def = this->add("filament_overhang_totally_speed", coFloats);
+    def->label = "100%";
+    def->category = L("Speed");
+    def->full_label = "100%";
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Speed of 100% overhang wall which has 0 overlap with the lower layer. "
+                     "0 means using the bridge speed there (the 75%-100% speed with Slow down for curled perimeters).");
+    def->sidetext = "mm/s";	// milimeters per second, don't need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{ 10 });
+
+    def = this->add("filament_bridge_speed", coFloats);
+    def->label = L("Bridge");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of bridge and completely overhang wall. A percentage internal bridge speed is taken of this "
+                     "speed. 0 means using the process bridge speed.");
+    def->sidetext = "mm/s";	// milimeters per second, don't need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{ 25 });
+
     def = this->add("brim_width", coFloat);
     def->label = L("Brim width");
     def->category = L("Support");
@@ -2144,7 +2475,8 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("object: brim uses each object's filament (default). nearest_wall: each brim "
                      "extrusion uses the filament of the nearest first-layer wall, so brims match "
                      "what they touch (multi-filament prints only). Applies to by-layer printing; "
-                     "by-object (sequential) prints use the object's filament.");
+                     "by-object (sequential) prints use the object's filament. "
+                     "An object with its own Brim filament in Filament for Features ignores this setting.");
     def->enum_keys_map = &ConfigOptionEnum<BrimFilamentSource>::get_enum_values();
     def->enum_values.emplace_back("object");
     def->enum_values.emplace_back("nearest_wall");
@@ -2152,6 +2484,18 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.emplace_back(L("Nearest wall"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<BrimFilamentSource>(bfsObject));
+
+    // Orca #17655: a filament of its own for the brim, per print or per object. 0 (Default) keeps the brim
+    // with the first filament that prints the object on the first layer.
+    def = this->add("brim_filament_id", coInt);
+    def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
+    def->label = L("Brim");
+    def->category = L("Extruders");
+    def->tooltip = L("Filament to print the brim.\n\"Default\" prints it with the first filament that prints the object on the first layer, "
+                     "or as the Brim filament setting in the Brim group says (Nearest wall). A filament chosen here wins over Nearest wall.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("brim_object_gap", coFloat);
     def->label = L("Brim-object gap");
@@ -2227,6 +2571,142 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): a low cone-shaped wedge standing on the
+    // bed at a corner, a gap from the part, joined to it by full-height webs. Its own switch: it works with any brim
+    // type or none. Printed as support (support filament, speed and flow) in v1.
+    def = this->add("brim_fins", coEnum);
+    def->label = L("Brim fins");
+    def->category = L("Support");
+    def->tooltip = L("Low cone-shaped wedges standing on the build plate at the part's corners, where warping starts, "
+                     "joined to the part by thin vertical webs that are easy to break off. They work with any brim type "
+                     "or with no brim: a brim stops at a fin's foot, so nothing prints twice.\n"
+                     "Auto: a fin at every sharp corner of the first layer, plus one at every point placed with the "
+                     "Brim Ears tool.\n"
+                     "Painted: a fin only at the points placed with the Brim Ears tool, each the size of its point.\n"
+                     "Brim fins print as support, in the support filament. Arrange does not leave room for them.");
+    def->enum_keys_map = &ConfigOptionEnum<BrimFinsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("painted");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Painted"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<BrimFinsMode>(bfmOff));
+
+    def = this->add("brim_fin_radius", coFloat);
+    def->label = L("Brim fin radius");
+    def->category = L("Support");
+    def->tooltip = L("Radius of an automatic brim fin's foot on the build plate, measured from the corner. A fin at a "
+                     "Brim Ears point takes the point's own radius (2 to 20 mm).");
+    def->sidetext = L("mm");
+    def->min = 2.;
+    def->max = 20.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(6.));
+
+    def = this->add("brim_fin_height", coFloat);
+    def->label = L("Brim fin height");
+    def->category = L("Support");
+    def->tooltip = L("How high a brim fin stands against the part. The fin narrows from its radius on the build plate "
+                     "to a small top, so radius and height set its slope.");
+    def->sidetext = L("mm");
+    def->min = 0.4;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+    def = this->add("brim_fin_gap", coFloat);
+    def->label = L("Brim fin gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between a brim fin's body and the part, on every layer. The webs cross it. "
+                     "0 makes the whole fin touch the part, with no webs: it holds most and must be cut off.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 1.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.2));
+
+    def = this->add("brim_fin_web_gap", coFloat);
+    def->label = L("Brim fin web gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between the end of a web and the part. 0 makes the webs touch the part's wall and fuse "
+                     "to it. On the first layer the webs end on the uncompensated outline, so with elephant foot "
+                     "compensation they stop that much short there.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 0.3;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_fin_web_width", coFloat);
+    def->label = L("Brim fin web width");
+    def->category = L("Support");
+    def->tooltip = L("Thickness of a web. 0 means one support line. A thicker web holds more and is harder to break off.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 2.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_fin_web_layout", coEnum);
+    def->label = L("Brim fin web layout");
+    def->category = L("Support");
+    def->tooltip = L("Where a corner's brim fin joins the part.\n"
+                     "Corner tip: one web into the very tip of the corner, where it is least visible.\n"
+                     "Side pair: two webs, one square to each side of the corner, a little back from the tip.\n"
+                     "Both: the tip web and the side pair. Holds most, and leaves the most marks.\n"
+                     "A fin at a Brim Ears point on a side has one web square to the side.");
+    def->enum_keys_map = &ConfigOptionEnum<BrimFinWebLayout>::get_enum_values();
+    def->enum_values.push_back("corner");
+    def->enum_values.push_back("side");
+    def->enum_values.push_back("both");
+    def->enum_labels.push_back(L("Corner tip"));
+    def->enum_labels.push_back(L("Side pair"));
+    def->enum_labels.push_back(L("Both"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<BrimFinWebLayout>(bfwlCorner));
+
+    def = this->add("brim_fin_web_offset", coFloat);
+    def->label = L("Brim fin side web offset");
+    def->category = L("Support");
+    def->tooltip = L("How far back from the corner's tip the side pair's webs stand, along each side.");
+    def->sidetext = L("mm");
+    def->min = 0.5;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.5));
+
+    def = this->add("brim_fin_corner_angle", coFloat);
+    def->label = L("Brim fin corner angle");
+    def->category = L("Support");
+    def->tooltip = L("The largest corner angle of the first layer that gets a brim fin. A square corner is 90 degrees.");
+    def->sidetext = "°";	// degrees, don't need translation
+    def->min = 0.;
+    def->max = 180.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(125.));
+
+    def = this->add("brim_fin_corner_radius", coFloat);
+    def->label = L("Brim fin corner radius");
+    def->category = L("Support");
+    def->tooltip = L("A corner rounded up to this radius still counts as a corner and gets a brim fin. Rounder corners, "
+                     "and round parts, get none.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+    def = this->add("brim_fin_count", coInt);
+    def->label = L("Brim fin count");
+    def->category = L("Support");
+    def->tooltip = L("The most brim fins on one outline. The corner farthest from the part's middle comes first and the "
+                     "rest are spread evenly along the outline. 0 puts a fin at every corner.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("compatible_printers", coStrings);
     def->label = L("Select printers");
     def->mode = comAdvanced;
@@ -2279,6 +2759,12 @@ void PrintConfigDef::init_fff_params()
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("print_compatible_printers", coStrings);
+    def->set_default_value(new ConfigOptionStrings());
+    def->cli = ConfigOptionDef::nocli;
+
+    // "<vendor id>=<profile version>" of the vendor profiles a project's presets were based on when it was saved
+    // (PresetBundle::project_vendor_versions()). Bookkeeping only: never in the G-code config block.
+    def = this->add("profile_vendor_versions", coStrings);
     def->set_default_value(new ConfigOptionStrings());
     def->cli = ConfigOptionDef::nocli;
 
@@ -2366,6 +2852,83 @@ void PrintConfigDef::init_fff_params()
     def->max=100;
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionInts{80});
+
+    // Bambu Studio 02.09.01.70 (PrintConfig.cpp:2483-2551): the auxiliary fans' own early layers and ramp.
+    def = this->add("close_additional_fan_first_x_layers", coInts);
+    def->label = L("For the first");
+    def->tooltip = L("Set special auxiliary cooling fan for the first certain layers. "
+                     "-1 uses the part cooling fan's \"No cooling for the first\" layers.");
+    def->sidetext = L("layers");
+    def->min = -1;
+    def->max = 100000;
+    def->mode = comSimple;
+    // EDGE: Bambu's default is 1; -1 keeps presets that do not set it as they printed before the port.
+    def->set_default_value(new ConfigOptionInts { -1 });
+
+    def = this->add("additional_fan_full_speed_layer", coInts);
+    def->label = L("Full fan speed at layer");
+    def->tooltip = L("Auxiliary fan speed will be ramped up linearly from layer \"For the first\" to maximum at layer \"Full fan speed at layer\". \"Full fan speed at layer\" will be ignored if lower than \"For the first\", in which case the fan will be running at maximum allowed speed at layer \"For the first\" + 1.");
+    def->min = 0;
+    def->max = 100000;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionInts { 0 });
+
+    def = this->add("first_x_layer_fan_speed", coFloats);
+    def->label = L("Fan speed");
+    def->tooltip = L("Special auxiliary cooling fan speed, effective only for the first x layers");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionFloats { 0 });
+
+    def = this->add("close_optional_fan_first_x_layers", coInts);
+    def->label = L("For the first");
+    def->tooltip = L("Set special optional auxiliary cooling fan for the first certain layers.");
+    def->sidetext = L("layers");
+    def->min = 0;
+    def->max = 100000;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionInts { 1 });
+
+    def = this->add("optional_fan_full_speed_layer", coInts);
+    def->label = L("Full fan speed at layer");
+    def->tooltip = L("Optional auxiliary fan speed will be ramped up linearly from layer \"For the first\" to maximum at layer \"Full fan speed at layer\". \"Full fan speed at layer\" will be ignored if lower than \"For the first\", in which case the fan will be running at maximum allowed speed at layer \"For the first\" + 1.");
+    def->min = 0;
+    def->max = 100000;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionInts { 0 });
+
+    def = this->add("first_x_layer_optional_fan_speed", coFloats);
+    def->label = L("Fan speed");
+    def->tooltip = L("Special optional auxiliary cooling fan speed, effective only for the first x layers");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionFloats { 0 });
+
+    def = this->add("optional_cooling_fan_speed", coInts);
+    def->label = L("Fan speed");
+    def->tooltip = L("Speed of the optional auxiliary part cooling fan. It will run at this speed during printing except the first several layers "
+                     "which are defined by no cooling layers");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionInts { 0 });
+
+    // Bambu Studio 02.09.01.70 (PrintConfig.cpp:1959): EDGE applies it only when the printer's fan_speedup_time is 0.
+    def = this->add("pre_start_fan_time", coFloats);
+    def->label = L("Pre start fan time");
+    def->tooltip = L("Force fan start early(0-5 second) when encountering overhangs. "
+                     "This is because the fan needs time to physically increase its speed. "
+                     "Not used when the printer's own fan speed-up time is set.");
+    def->sidetext = L("s");
+    def->min = 0.;
+    def->max = 5.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 0. });
 
     def = this->add("close_fan_the_first_x_layers", coInts);
     def->label = L("No cooling for the first");
@@ -2599,6 +3162,47 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Direction in which the top surface expansion grows.\n"
                      " - Inward grows into the holes and gaps left by features rising from the middle of a top surface.\n"
                      " - Outward grows the outer edge of the surface, connecting surfaces separated by features that can divide a surface, such as a lattice pattern.\n"
+                     " - Inward and Outward does both.");
+    def->enum_keys_map = &ConfigOptionEnum<TopSurfaceExpansionDirection>::get_enum_values();
+    def->enum_values.push_back("inward_and_outward");
+    def->enum_values.push_back("inward");
+    def->enum_values.push_back("outward");
+    def->enum_labels.push_back(L("Inward and Outward"));
+    def->enum_labels.push_back(L("Inward"));
+    def->enum_labels.push_back(L("Outward"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<TopSurfaceExpansionDirection>(TopSurfaceExpansionDirection::InwardAndOutward));
+
+    def = this->add("bottom_surface_expansion", coFloat);
+    def->label = L("Bottom surface expansion");
+    def->category = L("Strength");
+    def->tooltip = L("Expands the bottom surfaces above the first layer, bridges included, by this distance to connect distinct bottom surfaces and fill gaps.\n"
+                     "Useful for cases where a bottom surface is interrupted by the part it rests on, such as a plate printed over posts. "
+                     "Expanding it lets the bottom or bridge infill run across the posts as one continuous layer, anchored on them.\n"
+                     "A bottom surface never grows into a top surface.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("bottom_surface_expansion_margin", coFloat);
+    def->label = L("Bottom expansion wall margin");
+    def->category = L("Strength");
+    def->tooltip = L("Using “Bottom surface expansion” may cause a surface that did not previously touch the model's outer walls to now do so.\n"
+                     "This can cause contraction marks on the outer walls.\n"
+                     "By adding a small margin, this contraction will not occur directly on the walls, thereby preventing a visible mark.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("bottom_surface_expansion_direction", coEnum);
+    def->label = L("Bottom expansion direction");
+    def->category = L("Strength");
+    def->tooltip = L("Direction in which the bottom surface expansion grows.\n"
+                     " - Inward grows into the holes and gaps left by the parts a bottom surface rests on, such as posts under a plate.\n"
+                     " - Outward grows the outer edge of the surface further over the part it rests on, connecting surfaces that part separates.\n"
                      " - Inward and Outward does both.");
     def->enum_keys_map = &ConfigOptionEnum<TopSurfaceExpansionDirection>::get_enum_values();
     def->enum_values.push_back("inward_and_outward");
@@ -3287,6 +3891,15 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable { 10. });
 
+    // BBS 2.9.2 (P3C fdm_filament_template_p3c): idle-nozzle floor during pre-cooling, degrees C.
+    // Negative: no extra floor (Bambu Studio PrintConfig.cpp default -1). The P3C template sets 80.
+    def = this->add("min_temperature_when_ec", coFloats);
+    def->label = L("Idle nozzle floor");
+    def->tooltip = L("Lowest temperature an idle nozzle may cool to between uses. Negative disables the extra floor.");
+    def->sidetext = "°C";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloats { -1. });
+
     // Ultra (H2C rack): BambuStudio PrintConfig.cpp:3041. The nozzle-change pre-cool target,
     // read by the wipe tower's nozzle-change block (M104 T<e> S<t> N0 ;Wipe tower nozzle change
     // pre cooling). 0 disables it. The BBL H2C filament profiles in this tree already carry the
@@ -3305,7 +3918,9 @@ void PrintConfigDef::init_fff_params()
     // pre-cool itself does not need it. Read only when the printer sets enable_pre_heating.
     def = this->add("filament_pre_cooling_temperature", coInts);
     def->label = L("Extruder change");
-    def->tooltip = L("To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled.");
+    def->tooltip = L("To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled. "
+                     "Other tool changers (Enable pre-heating and Ooze prevention on): the outgoing tool is set to this temperature "
+                     "when it starts ramming on the prime tower, never below its standby temperature.");
     def->sidetext = "°C";
     def->min = 0;
     def->mode = comAdvanced;
@@ -3333,7 +3948,9 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_travel_time", coFloats);
     def->label    = L("Extruder change");
     def->tooltip  = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
-                      "the ramming is complete. The setting define the travel time.");
+                      "the ramming is complete. The setting define the travel time. "
+                      "Other tool changers: used with the precooling target, the outgoing tool travels over the prime tower "
+                      "for this time while it cools, and a tool without ramming then visits the tower too.");
     def->sidetext = L("s");
     def->min      = 0;
     def->mode     = comAdvanced;
@@ -3792,10 +4409,13 @@ void PrintConfigDef::init_fff_params()
     // every category into its own block, so PLA is never purged onto PETG, TPU or a support material.
     def = this->add("filament_adhesiveness_category", coInts);
     def->label = L("Adhesiveness category");
-    def->tooltip = L("Filament category. The prime tower of Bambu Lab printers purges filaments of different categories "
-                     "into separate blocks, so materials that do not bond are not purged onto each other.");
+    def->tooltip = L("Filament category. The prime tower of Bambu Lab printers, and the Type 2 prime tower with "
+                     "\"Separate materials\" on, purge filaments of different categories into separate blocks, so materials "
+                     "that do not bond are not purged onto each other. 0 takes the category from the filament type (PLA, "
+                     "PETG, TPU, ...); give two filaments the same value to purge them together, or different values to "
+                     "keep them apart.");
     def->min = 0;
-    def->mode = comDevelop;
+    def->mode = comAdvanced; // Edge D10 (Type 2 material blocks): was comDevelop
     def->set_default_value(new ConfigOptionInts{ 0 });
 
     // Bambu Studio 02.09.01.70 PrintConfig.cpp:3310-3327 (Filament > Basic information).
@@ -3926,6 +4546,29 @@ void PrintConfigDef::init_fff_params()
     def->min = 1;
     def->max = 5; // Maximum number of lines for infill pattern
     def->set_default_value(new ConfigOptionInt(1));
+
+    // Orca #17645. EdgeSlicer: Default keeps EdgeSlicer's paths at every line count.
+    def             = this->add("sparse_infill_strategy", coEnum);
+    def->label      = L("Sparse infill strategy");
+    def->category   = L("Strength");
+    def->tooltip    = L("How the lines of the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic and "
+                        "Support Cubic patterns meet.\n"
+                        " - Default: EdgeSlicer's usual infill. The lines run straight across each other. With multiline "
+                        "infill, Adaptive Cubic and Support Cubic print copies of each line next to it and hook their "
+                        "ends onto the other lines, as with a single line.\n"
+                        " - Crossing: the lines run straight across each other. With multiline infill, each line is printed "
+                        "as copies side by side, and the copies of two lines overlap where they cross.\n"
+                        " - Non-crossing: the lines turn back where they meet instead of crossing, so the lines touch "
+                        "without overlapping and no filament is laid twice at the crossings.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillStrategy>::get_enum_values();
+    def->enum_values.push_back("default");
+    def->enum_values.push_back("crossing");
+    def->enum_values.push_back("non_crossing");
+    def->enum_labels.push_back(L("Default"));
+    def->enum_labels.push_back(L("Crossing"));
+    def->enum_labels.push_back(L("Non-crossing"));
+    def->mode       = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillStrategy>(InfillStrategy::Default));
 
     def             = this->add("adaptive_infill_mode", coEnum);
     def->label      = L("Adaptive density (experimental)");
@@ -4945,17 +5588,34 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool{ false });
 
+    // Bambu Studio's purge mode (PurgeModeDialog), a project setting there. Edge: a process setting on the
+    // Multimaterial page, shown on Bambu Lab printers (ConfigManipulation); a project's old value is read into the
+    // process on open (PresetBundle::load_config_file_config). effective_prime_volume_mode() says what a slice uses.
     def = this->add("prime_volume_mode", coEnum);
-    def->label = L("Prime volume mode");
+    def->label = L("Purge mode");
+    def->category = L("Multimaterial");
+    def->tooltip = L("How a Bambu Lab printer purges at a filament change.\n"
+                     "Standard: the prime tower primes each filament's prime volume (filament settings).\n"
+                     "Prime saving: the prime tower primes 15 mm³ per change instead, so the tower is smaller and the print "
+                     "faster. Bambu Studio offers it on H2C and H3C; it may mix colours slightly or leave small surface defects.\n"
+                     "Fast: flushes at the filaments' fast purge temperature with the fast flush multiplier. Only on printers "
+                     "that support fast purging (A2L 0.4 nozzle); elsewhere it slices as Standard.");
     def->enum_keys_map = &ConfigOptionEnum<PrimeVolumeMode>::get_enum_values();
     def->enum_values.push_back("Default");
     def->enum_values.push_back("Saving");
     def->enum_values.push_back("Fast");
-    def->enum_labels.push_back(L("Default"));
-    def->enum_labels.push_back(L("Saving"));
+    def->enum_labels.push_back(L("Standard"));
+    def->enum_labels.push_back(L("Prime saving"));
     def->enum_labels.push_back(L("Fast"));
-    def->mode = comDevelop;
+    def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<PrimeVolumeMode>{ PrimeVolumeMode::pvmDefault });
+
+    // Bambu Studio printer key: the printer flushes in Fast purge mode (A2L 0.4 nozzle). Printer profile key, no UI.
+    def = this->add("support_fast_purge_mode", coBool);
+    def->label = "Support fast purge mode";
+    def->tooltip = "The printer supports the Fast purge mode";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool{ false });
 
     def = this->add("extruder_nozzle_count", coInts);
     def->label = "Extruder nozzle count";
@@ -5325,9 +5985,35 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionFloats({ 0 }));
 
+    // Edge (tower cool phase 3, D2): also sizes the outgoing tool's dwell on the Type 2 prime tower of other tool changers
+    // (WipeTower2), with tower_precool_max_time. Shown in Printer > Multimaterial > Advanced there (index 0, read for
+    // every tool when the list has one value; a profile listing one per tool or variant, such as the Sovol M1D, keeps
+    // the others); Bambu Lab printers keep one value per extruder variant and do not show it.
     def = this->add("hotend_cooling_rate", coFloats);
+    def->label = L("Hotend cooling rate");
+    def->tooltip = L("How fast an idle hotend cools, in degrees per second.\n"
+                     "Tool changers with Enable pre-heating: the outgoing tool stays over the prime tower after its ram "
+                     "for (print temperature - precooling target) / this rate seconds while it cools, at most the "
+                     "Maximum tower cool-down time, plus the filament's Travel time after ramming. 0 means no computed time.");
+    def->sidetext = "°C/s"; // no translation, as "°C"
+    def->min = 0;
+    def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{ 2 });
+
+    // Edge (tower cool phase 3, D3): the cap of the computed dwell above. 0 keeps the tower pre-cool of PR 2 (the
+    // filament's travel time only).
+    def = this->add("tower_precool_max_time", coFloat);
+    def->label = L("Maximum tower cool-down time");
+    def->tooltip = L("Tool changers with Enable pre-heating: the longest time the outgoing tool waits over the prime "
+                     "tower, moving, for its nozzle to cool to the filament's precooling target (computed from the "
+                     "Hotend cooling rate). Slicing shows a notice when this limit cuts the time. The filament's Travel "
+                     "time after ramming is added on top. 0 means no computed cool-down time.");
+    def->sidetext = L("s");
+    def->min = 0;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(15.));
 
     def = this->add("hotend_heating_rate", coFloats);
     def->nullable = true;
@@ -5342,10 +6028,16 @@ void PrintConfigDef::init_fff_params()
     // BBS: BambuStudio PrintConfig.cpp:2642. The printer cools an idle nozzle between uses and
     // heats it back in time for its next use (GCode/PreCoolingInjector: "M104 T<hotend> S<t> N0
     // ;Multi extruder pre cooling/heating"). Set by the Bambu H2D, H2D Pro, H2C and X2D profiles.
+    // Edge (U1 pre-cool design, D2): shown in Printer > Multimaterial > Advanced. On a non-Bambu tool
+    // changer it turns on the prime tower pre-cool of the outgoing tool (WipeTower2, with ooze prevention).
     def = this->add("enable_pre_heating", coBool);
-    def->label = "Enable pre-heating";
-    def->tooltip = "Cool an idle nozzle between uses and heat it back before it prints again.";
-    def->mode = comDevelop;
+    def->label = L("Enable pre-heating");
+    def->tooltip = L("Bambu Lab printers with several nozzles: the printer cools an idle nozzle between uses and heats it back "
+                     "before it prints again.\n"
+                     "Other tool changers: the outgoing tool starts cooling to its filament's precooling target "
+                     "(Filament > Multimaterial) while it rams on the prime tower, before it is put away. This needs the "
+                     "prime tower and Ooze prevention, which still sets the standby temperature and heats the tool back.");
+    def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("nozzle_flush_dataset", coInts);
@@ -5390,6 +6082,34 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Enable this option if machine has auxiliary part cooling fan. G-code command: M106 P2 S(0-255).");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    // Bambu Studio 02.09.01.70 (PrintConfig.cpp:4315-4340).
+    def = this->add("sync_auxiliary_fan_to_second_fan", coBool);
+    def->label = L("Sync auxiliary fan to second fan");
+    def->tooltip = L("Enable this if the printer has a second auxiliary part cooling fan that should use the same speed as the auxiliary fan");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("aux_fan_independent_control", coBool);
+    def->label = L("Independent optional auxiliary fan control");
+    def->tooltip = L("Enable this if the printer has an optional auxiliary part cooling fan that can be adjusted separately from the standard one");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("aux_fan_standard_side", coEnum);
+    def->label = L("Standard auxiliary fan side");
+    def->tooltip = L("Physical side of the standard auxiliary part cooling fan. Only used to tell the two fans apart in the user interface");
+    def->enum_keys_map = &ConfigOptionEnum<FanDirection>::get_enum_values();
+    def->enum_values.push_back("undefine");
+    def->enum_values.push_back("left");
+    def->enum_values.push_back("right");
+    def->enum_values.push_back("both");
+    def->enum_labels.push_back(L("Undefine"));
+    def->enum_labels.push_back(L("Left"));
+    def->enum_labels.push_back(L("Right"));
+    def->enum_labels.push_back(L("Both"));
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionEnum<FanDirection>(fdRight));
 
     def = this->add("fan_speedup_time", coFloat);
 	// Label is set in Tab.cpp in the Line object.
@@ -5442,6 +6162,18 @@ void PrintConfigDef::init_fff_params()
     def->max = 100;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));
+
+    // EdgeSlicer: part fan per tool (Sovol M1D and other Klipper machines whose tools have their own part fans).
+    def = this->add("tool_part_fan_name", coStrings);
+    def->label = L("Part fan name (Klipper)");
+    def->tooltip = L("For printers whose tools have their own part cooling fans, controlled by Klipper's SET_FAN_SPEED: "
+                     "the name of this tool's fan in the printer's Klipper configuration (for example fan0). "
+                     "At every tool change the fan of the tool that takes over is set to the current part cooling "
+                     "fan speed, and the other tools' fans are switched off. "
+                     "Leave it empty for printers whose firmware handles this itself. Used only with Klipper "
+                     "G-code and when at least two different fan names are set.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionStrings { "" });
 
 
     def = this->add("time_cost", coFloat);
@@ -8000,6 +8732,72 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // EdgeSlicer: the tool a multi-tool printer's start G-code homes Z and probes the bed with. 0 = Auto (the first tool
+    // the print uses), N = tool N (one-based, like the filament selectors). The start G-code reads it through the
+    // bed_leveling_extruder placeholder; a value above the printer's tool count slices as Auto with a warning.
+    def = this->add("bed_leveling_tool", coInt);
+    def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
+    def->label = L("Bed leveling tool");
+    def->tooltip = L("For troubleshooting bed meshes on a multi-tool printer. Auto levels with the first tool the print uses. "
+                     "Pick a tool to have that nozzle cleaned, home Z and probe the bed instead; the print then switches to "
+                     "its first tool. Only takes effect when the printer's start G-code uses the bed_leveling_extruder "
+                     "placeholder (the Snapmaker U1 profiles do).");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    // EdgeSlicer print modes (Sovol M1D: tool 0 is the left nozzle, tools 1-6 the right nozzle's filament slots). The
+    // mode and its tool are project settings (s_project_options), like the plate type; the printer says whether it has
+    // them. The machine G-code writes each mode's commands through the print_mode_name / print_mode_extruder /
+    // print_mode_temperature(_initial_layer) placeholders (GCode.cpp), which follow the effective mode (PrintMode.hpp).
+    def = this->add("print_mode_support", coBool);
+    def->label = L("Print modes");
+    def->tooltip = L("The printer offers the print modes Multi, Single, Copy and Mirror (Sovol M1D). Off: the mode "
+                     "settings are ignored and every print is Multi.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("print_mode_copy_exclude_area", coPoints);
+    def->label = L("Copy mode exclude area");
+    def->tooltip = L("In Copy mode, the bed exclude area: the part of the bed the left nozzle cannot print on because the "
+                     "right nozzle prints the copy there. Same format as Bed exclude area.");
+    def->mode = comDevelop;
+    def->gui_type = ConfigOptionDef::GUIType::one_string;
+    def->set_default_value(new ConfigOptionPoints{ Vec2d(0, 0) });
+
+    def = this->add("print_mode_mirror_exclude_area", coPoints);
+    def->label = L("Mirror mode exclude area");
+    def->tooltip = L("In Mirror mode, the bed exclude area: the part of the bed the left nozzle cannot print on because the "
+                     "right nozzle prints the mirrored copy there. Same format as Bed exclude area.");
+    def->mode = comDevelop;
+    def->gui_type = ConfigOptionDef::GUIType::one_string;
+    def->set_default_value(new ConfigOptionPoints{ Vec2d(0, 0) });
+
+    def = this->add("print_mode", coEnum);
+    def->label = L("Print mode");
+    def->tooltip = L("Multi: every filament, with tool changes. Single: one tool prints everything. Copy: the left nozzle "
+                     "prints with filament 1 and the right nozzle prints a copy beside it. Mirror: as Copy, the copy "
+                     "mirrored. Only on printers that offer print modes.");
+    def->enum_keys_map = &ConfigOptionEnum<PrintModeType>::get_enum_values();
+    def->enum_values.push_back("multi");
+    def->enum_values.push_back("single");
+    def->enum_values.push_back("copy");
+    def->enum_values.push_back("mirror");
+    def->enum_labels.push_back(L("Multi"));
+    def->enum_labels.push_back(L("Single"));
+    def->enum_labels.push_back(L("Copy"));
+    def->enum_labels.push_back(L("Mirror"));
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionEnum<PrintModeType>(pmMulti));
+
+    def = this->add("print_mode_tool", coInt);
+    def->label = L("Print mode tool");
+    def->tooltip = L("Single: the tool that prints everything (0 = left nozzle). Copy and Mirror: the right nozzle's slot "
+                     "that prints the copy (1 or more; 0 means 1).");
+    def->min = 0;
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("seam_position", coEnum);
     def->label = L("Seam position");
     def->category = L("Quality");
@@ -8568,6 +9366,17 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Enable this option to omit the custom Change filament G-code only at the beginning of the print. "
                     "The tool change command (e.g., T0) will be skipped throughout the entire print. "
                     "This is useful for manual multi-material printing, where we use M600/PAUSE to trigger the manual filament change action.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // U1 multiACE (docs/wiki/U1-multiACE.md, GCode/MultiAcePurge.hpp): ACE_SET_PURGE around each tool change.
+    def = this->add("multiace_purge_from_flush_volumes", coBool);
+    def->label = L("Send flushing volumes to multiACE");
+    def->tooltip = L("For a printer with multiACE: before each tool change that swaps the filament on a head, set multiACE's "
+                     "flush length from the flushing volumes (ACE_SET_PURGE LENGTH=..., up to 200 mm), and reset it after "
+                     "the change. multiACE uses these lengths only when its own purge matrix setting is on. For multiACE's multi mode "
+                     "(slot N of every changer feeds head N); leave it off in head mode. "
+                     "Off: multiACE flushes by its own settings.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -9515,14 +10324,20 @@ void PrintConfigDef::init_fff_params()
                      "Rounded rectangle: every pillar is a column with a filleted rectangular cross-section, like a "
                      "prime tower, which is much stiffer than a thin round pillar.\n"
                      "Auto: round pillars, and a rounded-rectangle column for a pillar at least the column height "
-                     "tall that stands alone or still has a stretch longer than the max unbraced height.");
+                     "tall that stands alone or still has a stretch longer than the max unbraced height.\n"
+                     "Rib: no struts or pillars. An edge-on rib stands on the plate against the part's side in each "
+                     "stabilizer direction, up to the highest ring: 15% of its height deep at the plate, narrowing to a "
+                     "4 mm flat top, 1.2 mm thick plus 0.004 mm per mm of height (at most 2.4 mm). It keeps the tip gap "
+                     "(at least 0.2 mm) off the part, and one-layer tines bridge that gap every rib tine spacing.");
     def->enum_keys_map = &ConfigOptionEnum<StabilizerColumnShape>::get_enum_values();
     def->enum_values.push_back("round");
     def->enum_values.push_back("rounded_rect");
     def->enum_values.push_back("auto");
+    def->enum_values.push_back("rib");
     def->enum_labels.push_back(L("Round"));
     def->enum_labels.push_back(L("Rounded rectangle"));
     def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Rib"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<StabilizerColumnShape>(scsRound));
 
@@ -9595,6 +10410,32 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Gyroid"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+
+    // Rib stabilizers (stabilizer_column_shape = rib): the tine comb. The technique (sway braces with an
+    // evenly spaced tine comb) follows Support Fins (gittrahan/support-fins, MIT); EdgeSlicer's own code.
+    def = this->add("stabilizer_rib_tine_spacing", coFloat);
+    def->label = L("Rib tine spacing");
+    def->category = L("Support");
+    def->tooltip = L("With the Rib column shape: the height between two tines of a rib. A tine is a single bead, one "
+                     "layer tall, that bridges the gap between the rib and the part and fuses a little into the part, "
+                     "so the part cannot sway away from the rib; it snaps off by bending. 0 prints plain ribs without tines.");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(6.));
+
+    def = this->add("stabilizer_rib_grip_from", coFloat);
+    def->label = L("Rib tines from");
+    def->category = L("Support");
+    def->tooltip = L("With the Rib column shape: the height above the plate of the first rib tine; the others follow "
+                     "every rib tine spacing above it. Never on the first layer. Raise it to keep tine marks off the "
+                     "bottom of the part.");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
 
     // Support fins (Support/Fins.hpp). The fin keys share OrcaSlicer PR #15839's support_fin_* names where the
     // meaning is the same (thickness, height, spacing, tine spacing and depth, base rows, lean side only), so a
@@ -9705,6 +10546,155 @@ void PrintConfigDef::init_fff_params()
                      "contact). A part balanced on its edge gets fins on both sides either way.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
+
+    // Overhang fin walls (Support/FinWalls.hpp). Credit: Support Fins (gittrahan/support-fins, printfins.com, MIT).
+    def = this->add("support_fin_walls", coEnum);
+    def->label = L("Fin walls under overhangs");
+    def->category = L("Support");
+    def->tooltip = L("Thin breakaway walls that stand on the build plate under an overhang, in rows across it and along "
+                     "its free edge, their tops one fin gap under its underside. Where a wall meets a sloped underside "
+                     "from the side it gets one-layer tines, like the support fins. The overhangs the walls hold get no "
+                     "other support; supports, when on, still cover the rest. Printed with the support filament, speed "
+                     "and line width; Enable supports does not need to be on. Not with a raft. The fin thickness, gap "
+                     "and tine settings apply to the walls too, and the gap under the overhang is rounded up to whole "
+                     "layers (0.28 mm at 0.28 mm layers).\n\n"
+                     "Off: no walls.\n"
+                     "Auto: walls standing on the build plate under the overhangs they can reach.\n"
+                     "Full: also walls standing on the part's own top surfaces (one fin gap above them, in whole "
+                     "layers), short walls under small overhangs and fill rows under whatever Auto left bare, so the "
+                     "part should need no other support. Holes and slots narrower than 6 mm get no walls, since a "
+                     "wall inside one cannot be pulled out.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportFinWallsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("full");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Full"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportFinWallsMode>(sfwOff));
+
+    def = this->add("support_fin_wall_spacing", coFloat);
+    def->label = L("Fin wall spacing");
+    def->category = L("Support");
+    def->tooltip = L("Largest distance between neighbouring fin walls under an overhang. The overhang bridges between them.");
+    def->sidetext = L("mm");
+    def->min = 3.;
+    def->max = 30.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10.));
+
+    // Cutouts through the fin walls (FinWalls.hpp). Credit: Support Fins (gittrahan/support-fins, printfins.com, MIT).
+    def = this->add("support_fin_wall_cutouts", coEnum);
+    def->label = L("Fin wall cutouts");
+    def->category = L("Support");
+    def->tooltip = L("Windows through the fin walls, to save filament and make the walls easier to break away.\n\n"
+                     "None: solid walls.\n"
+                     "Diamond: diamond windows 3 to 6 mm wide through walls with room for them. Each window's roof "
+                     "rises at 60 degrees, so it prints without bridging. Solid rails stay along the foot and under "
+                     "the top (1.2 mm each), 2 mm posts at the wall's ends and corners and 1.6 mm webs between the "
+                     "windows. Walls too short or too low for a 3 mm window stay solid, and no window is cut near a "
+                     "tine.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportFinWallCutouts>::get_enum_values();
+    def->enum_values.push_back("none");
+    def->enum_values.push_back("diamond");
+    def->enum_labels.push_back(L("None"));
+    def->enum_labels.push_back(L("Diamond"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportFinWallCutouts>(sfwcNone));
+
+    // Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md): tines of interface
+    // material that fill the support's top Z gap under the lowest points of a part the bed does not hold.
+    def = this->add("support_anchors", coEnum);
+    def->label = L("Support anchors");
+    def->category = L("Support");
+    def->tooltip = L("Small tines of support interface material that fill the top Z gap between the support and the "
+                     "part at a few points, so a part that prints entirely on supports is held to them and its first "
+                     "layer is laid onto material that touches it. Needs Enable supports.\n\n"
+                     "Off: no anchors.\n"
+                     "Auto: anchors under the lowest supported points of an object the build plate does not hold "
+                     "(lifted above the bed, or resting on it on a point or a sliver), plus every patch painted with "
+                     "\"Paint anchor points\" in Support painting. A tine needs an underside wider than its tip, so a "
+                     "rounded or steep bottom (a ball) gets no vertical tine; horizontal ones (Anchor direction) can hold it.\n"
+                     "Painted: only the painted patches.\n"
+                     "With Auto or Painted the painted patches also act as support enforcers: support is made under "
+                     "them, exactly as under enforcer paint (which also wins over support blockers), so they need no "
+                     "enforcer paint of their own.\n\n"
+                     "Each layer that holds tines gets one more visit by each interface filament they print with that "
+                     "would not print there otherwise (a tool change on multi-filament printers; support groups may "
+                     "each have their own interface filament).");
+    def->enum_keys_map = &ConfigOptionEnum<SupportAnchorsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("painted");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Painted"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportAnchorsMode>(samOff));
+
+    def = this->add("support_anchor_direction", coEnum);
+    def->label = L("Anchor direction");
+    def->category = L("Support");
+    def->tooltip = L("Which anchors are made.\n"
+                     "Vertical: dots of interface material in the top Z gap under the part.\n"
+                     "Horizontal: short beads across the XY gap from the support beside the part to its outer wall, on its "
+                     "lowest supported layers. They hold rounded and tilted parts sideways; a flat bottom has no support "
+                     "beside it and gets none.\n"
+                     "Both: both kinds.\n"
+                     "A point painted on a steep side asks for a horizontal anchor whatever this says.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportAnchorDirection>::get_enum_values();
+    def->enum_values.push_back("vertical");
+    def->enum_values.push_back("horizontal");
+    def->enum_values.push_back("both");
+    def->enum_labels.push_back(L("Vertical"));
+    def->enum_labels.push_back(L("Horizontal"));
+    def->enum_labels.push_back(L("Both"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportAnchorDirection>(sadVertical));
+
+    def = this->add("support_anchor_tip_diameter", coFloat);
+    def->label = L("Anchor tip diameter");
+    def->category = L("Support");
+    def->tooltip = L("Diameter of the tip of each anchor where it meets the part. A tip narrower than two interface "
+                     "lines prints as one small closed loop (or a short stroke under one line wide).");
+    def->sidetext = L("mm");
+    def->min = 0.4;
+    def->max = 5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.8));
+
+    def = this->add("support_anchor_gap", coFloat);
+    def->label = L("Anchor gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between the anchor tips and the part. 0 = touching. Vertical anchors: rounded up to whole "
+                     "layers; a gap equal to or larger than the top Z distance makes no vertical anchors. Horizontal "
+                     "anchors: the exact sideways gap to the part's wall (at most the support XY distance); they always "
+                     "touch the layer above them. With 0 and the same material as the part (or no support interface "
+                     "filament set) the tips weld to the part.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 2;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("support_anchor_count", coInt);
+    def->label = L("Anchors per site");
+    def->category = L("Support");
+    def->tooltip = L("Most anchors at each anchor site, the first (lowest) one included. 1 = only the lowest point.");
+    def->min = 1;
+    def->max = 50;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(6));
+
+    def = this->add("support_anchor_spacing", coFloat);
+    def->label = L("Anchor spacing");
+    def->category = L("Support");
+    def->tooltip = L("Least distance between two anchors of a site. Never less than twice the tip diameter.");
+    def->sidetext = L("mm");
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(5.));
 
     // FDM hollowing: an even-thickness shell around an empty cavity (FDMHollowing.hpp).
     def = this->add("hollow_interior", coBool);
@@ -10215,7 +11205,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("prime_tower_per_object", coBool);
     def->label = L("Prime tower per object");
     def->tooltip = L("With print sequence By object, give each multi-colour object its own small prime tower beside it, "
-                     "printed with that object. At most 2 towers per plate.");
+                     "printed with that object. At most 4 towers per plate.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -10269,7 +11259,20 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Flush multiplier");
     def->tooltip = L("The actual flushing volumes is equal to the flush multiplier multiplied by the flushing volumes in the table.");
     //def->sidetext = "";
-    def->set_default_value(new ConfigOptionFloat(0.3));
+    // Edge: 1.0, as in Bambu Studio and ElegooSlicer (upstream Orca uses 0.3). A new project starts with the
+    // printer's printer_flush_multiplier (PresetBundle::resolve_flush_multiplier); a project file keeps its own.
+    def->set_default_value(new ConfigOptionFloat(1.0));
+
+    // Edge: the printer's own flush multiplier. A vendor profile may set it (Anycubic Kobra X: 0.7). A change made
+    // in the Flushing volumes dialog is kept per printer in the app config and wins over this value.
+    def = this->add("printer_flush_multiplier", coFloat);
+    def->label = L("Flush multiplier");
+    def->tooltip = L("The flush multiplier a project starts with on this printer. The actual flushing volumes are "
+                     "the flushing volumes in the table multiplied by the flush multiplier.");
+    def->min = 0;
+    def->max = 3;
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloat(1.0));
 
     // Ultra (dual-nozzle): keys consumed by the filament->nozzle grouping compute (get_recommended_filament_maps).
     def = this->add("flush_multiplier_fast", coFloats);
@@ -10663,7 +11666,10 @@ void PrintConfigDef::init_fff_params()
                      "This spreads startup ooze and ironing marks across several purge lines instead "
                      "of stacking them at the same wall gap.\n"
                      "The tower's first layer, local-Z dithering tool changes, and tower-interface "
-                     "run-in changes keep the legacy start so the wall gap and the purge stay aligned.");
+                     "run-in changes keep the legacy start so the wall gap and the purge stay aligned.\n"
+                     "On the Bambu Lab tower each block's tool changes take the four corners of the tower in turn "
+                     "(the wall changes at every visit), with the wall gap and the purge direction following; "
+                     "a plate with merged slabs of mixed nozzle sizes always does this.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -10711,15 +11717,31 @@ void PrintConfigDef::init_fff_params()
 
     def          = this->add("wipe_tower_interface_run_in", coBool);
     def->label   = L("Run in from outside the tower");
-    def->tooltip = L("At a tower interface tool change, start the purge the filament's tower interface run-in distance "
-                     "(filament setting) outside the side of the tower and extrude from there into it, so the blob that "
-                     "builds up while the pressure returns lands outside the tower instead of on it. The run-in line enters "
-                     "through a gap cut in the tower's outer wall on that layer and the three layers below, so it never drags "
-                     "across the wall: this needs \"Wall gap\" and does nothing without it. The prime tower's reserved area "
-                     "grows by the run-in distance, so objects and the skirt keep clear of the run-in; the start is also kept "
-                     "on the printable bed.");
+    def->tooltip = L("Start the purge outside the side of the tower and extrude from there into it, so the blob that "
+                     "builds up while the pressure returns does not land on the tower. \"Run in type\" picks the tool changes.\n"
+                     "This needs \"Wall gap\": the run-in line only ever enters the tower through a gap in its outer wall, "
+                     "so it is greyed out and does nothing while wall gaps are off.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    // Edge (design_h2d_ooze_cooldown.md Rev 2): the run-in's own trigger, so it can work without the interface options.
+    def          = this->add("wipe_tower_run_in_trigger", coEnum);
+    def->label   = L("Run in type");
+    def->tooltip = L("Default: runs on the tool changes \"Interface features apply on\" picks. The purge starts the "
+                     "filament's full tower interface run-in distance outside the tower and runs in through a wall gap cut "
+                     "on that layer and the three below, so the tower's area grows by that distance. Not used while "
+                     "\"Enable tower interface features\" is on.\n\n"
+                     "Nozzle changes: runs on every switch to the other nozzle, whatever the material (Bambu Lab tower). "
+                     "The nozzle comes down just outside the tower wall, restoring the retracted filament on the way down, "
+                     "and runs a thin line into the purge start, as long as the filament's tower interface run-in "
+                     "distance. The tower's area grows by that distance.");
+    def->enum_keys_map = &ConfigOptionEnum<TowerRunInTrigger>::get_enum_values();
+    def->enum_values.emplace_back("interface");
+    def->enum_values.emplace_back("nozzle_change");
+    def->enum_labels.emplace_back(L("Default"));
+    def->enum_labels.emplace_back(L("Nozzle changes"));
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<TowerRunInTrigger>(trtInterface));
 
     def          = this->add("wipe_tower_interface_extra_prime", coBool);
     def->label   = L("Extra prime at tower interfaces");
@@ -10795,6 +11817,49 @@ void PrintConfigDef::init_fff_params()
     def->min = 100.;
     def->max = 300.;
     def->set_default_value(new ConfigOptionPercent(100.));
+
+    // Edge (design tests/design_type2_tower_material_blocks.md, D1/D12): WipeTower2 only; the Type 1 tower
+    // always separates categories.
+    def = this->add("wipe_tower_material_blocks", coBool);
+    def->label = L("Separate materials");
+    def->tooltip = L("Purges filaments of different material categories (PLA, PETG, TPU, support, ...) into separate bands of "
+                     "the prime tower, so materials that do not bond are not purged onto each other. The category comes from "
+                     "the filament type, or from the filament's Adhesiveness category when one is set. Makes the tower deeper "
+                     "when the plate mixes categories; plates with one category are not changed. Mixed colour sublayer "
+                     "tool changes purge into their material's band too, except with \"No sparse layers (beta)\", where the tower "
+                     "is planned as without this option. "
+                     "The tower's outer wall and brim are still printed by one filament per layer, which can change from "
+                     "layer to layer.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // Edge (design tests/design_tower_only_flush.md): X1 / X1 Carbon / X1E / P1P / P1S (PR 1) and the H2S, experimental (PR 3).
+    def = this->add("flush_into_prime_tower", coBool);
+    def->label = L("Flush into prime tower");
+    def->tooltip = L("Flushes the old filament into the prime tower instead of the purge chute at each filament change. "
+                     "The tower prints the filament's prime volume plus the flush volume (flush volumes x multiplier, less what "
+                     "flushing into infill, objects or support takes), so it becomes much larger, and the purge speed is limited by "
+                     "\"Maximum wipe tower print speed\" and the filament's max volumetric speed. A small amount still goes to the "
+                     "chute (the cut, load and nozzle wipe), and any flush the tower cannot fully print stays at the chute. "
+                     "Bambu Lab X1, X1 Carbon, X1E, P1P, P1S, A1, A1 mini and H2S only, with a prime tower and without per-object "
+                     "prime towers. Experimental on the A1, A1 mini and H2S: the printer firmware may still purge during load.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // Edge (tests/spike_shared_tool_pass.md, decision 4): the shared tool pass for objects of different layer heights.
+    // S1 plans the groups (ToolOrdering::shared_pass()), S2 prints them (GCode::process_layer), S3 turns it on by default,
+    // shows it outside Developer mode and groups plates without a prime tower too (owner D5).
+    def = this->add("mixed_layering_shared_pass", coBool);
+    def->label = L("Share tool changes between objects");
+    def->tooltip = L("On a plate whose objects have different layer heights, prints layers of different objects that lie less "
+                     "than the finest layer height apart in one pass per filament, so they share their tool changes: fewer "
+                     "filament changes, less purging and a smaller prime tower. The nozzle rises above the higher object "
+                     "between the objects. Only for objects at least 2 mm (or 3 nozzle diameters) apart from each other and "
+                     "from the prime tower that share a filament, and only when it saves tool changes; plates without a prime "
+                     "tower too (tool changers, filament changes between objects). Plates whose objects share one layer "
+                     "height print as before.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("wipe_tower_extra_flow", coPercent);
     def->label = L("Extra flow for purging");
@@ -11164,7 +12229,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Drop centre lines shorter than");
     def->category = L("Quality");
     def->tooltip = L("Arachne only. Open centre lines shorter than this many times their own width are not printed, which "
-    "saves short starts and stops. Higher values remove more and longer lines.\n\n"
+    "saves short starts and stops. Higher values remove more and longer lines. "
+    "A short wall that is all there is of an island, such as the tip of a spike, is always kept.\n\n"
     "NOTE: Bottom and top surfaces always use 0.5 to prevent visual gaps on the outside of the model. "
     "Adjust 'One wall threshold' in the Advanced settings below to adjust the sensitivity of what is considered a top-surface. "
     "'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled.");
@@ -11315,7 +12381,9 @@ void PrintConfigDef::init_extruder_option_keys()
         "retract_when_changing_layer", "retract_length_toolchange", "retract_restart_extra_toolchange", "extruder_colour",
         "default_filament_profile","retraction_distances_when_cut","long_retractions_when_cut",
         // Snapmaker: flow-variant (already defined; resized with nozzle_diameter)
-        "nozzle_volume_type"
+        "nozzle_volume_type",
+        // EdgeSlicer: part fan per tool
+        "tool_part_fan_name"
     };
 
     m_extruder_retract_keys = {
@@ -12125,6 +13193,15 @@ const std::vector<std::string>& filament_flow_variant_options()
         "filament_ramming_travel_time_nc",
         "filament_ramming_volumetric_speed",
         "filament_ramming_volumetric_speed_nc",
+        // Bambu Studio 02.09.01.70 filament overhang overrides (filament_options_with_variant, PrintConfig.cpp:8578-8585).
+        "override_process_overhang_speed",
+        "filament_enable_overhang_speed",
+        "filament_overhang_1_4_speed",
+        "filament_overhang_2_4_speed",
+        "filament_overhang_3_4_speed",
+        "filament_overhang_4_4_speed",
+        "filament_overhang_totally_speed",
+        "filament_bridge_speed",
     };
     return options;
 }
@@ -12255,9 +13332,10 @@ int printer_extruder_variant_slot(const ConfigBase &config, size_t extruder_idx)
     const auto *variants = config.option<ConfigOptionStrings>("printer_extruder_variant");
     if (ids == nullptr || variants == nullptr || ids->values.size() != variants->values.size())
         return -1;
-    const auto *types   = config.option<ConfigOptionEnumsGeneric>("extruder_type");
     const auto *volumes = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-    const int   type    = types != nullptr && extruder_idx < types->values.size() ? types->values[extruder_idx] : int(etDirectDrive);
+    // Flow variants PR 1 (D3): the drive as resolved_extruder_types derives it. extruder_type itself is dropped on
+    // load, so the X2D's right extruder used to look for "Direct Drive Standard" and fall back to its first slot.
+    const int   type    = resolved_extruder_types(config, extruder_idx + 1)[extruder_idx];
     NozzleVolumeType volume = volumes != nullptr && extruder_idx < volumes->values.size() ? NozzleVolumeType(volumes->values[extruder_idx]) :
                                                                                             nvtStandard;
     if (volume == nvtHybrid)
@@ -12275,36 +13353,52 @@ int printer_extruder_variant_slot(const ConfigBase &config, size_t extruder_idx)
     return first;
 }
 
-std::vector<int> slice_info_extruder_types(const ConfigBase &config, size_t extruder_count)
+std::vector<int> resolved_extruder_types(const ConfigBase &config, size_t extruder_count)
 {
-    std::vector<int> types;
-    if (const auto *opt = config.option<ConfigOptionEnumsGeneric>("extruder_type"))
-        types = opt->values;
-    if (extruder_count == 0 || types.size() >= extruder_count) {
-        if (types.size() > extruder_count)
-            types.resize(extruder_count);
-        return types;
-    }
-    const auto *variants = config.option<ConfigOptionStrings>("extruder_variant_list");
-    std::vector<int> out(extruder_count, types.empty() ? int(etDirectDrive) : types.back());
+    const auto      *types    = config.option<ConfigOptionEnumsGeneric>("extruder_type");
+    const auto      *variants = config.option<ConfigOptionStrings>("extruder_variant_list");
+    std::vector<int> out(extruder_count, int(etDirectDrive));
     for (size_t e = 0; e < extruder_count; ++e) {
-        if (variants != nullptr && e < variants->values.size()) {
-            const std::string &v = variants->values[e];
-            if (boost::starts_with(v, "Bowden")) {
-                out[e] = int(etBowden);
-                continue;
-            }
-            if (boost::starts_with(v, "Direct Drive")) {
-                out[e] = int(etDirectDrive);
-                continue;
-            }
-        }
-        if (e < types.size())
-            out[e] = types[e];
-        else if (e > 0)
-            out[e] = out[e - 1];
+        const bool listed_bowden = variants != nullptr && e < variants->values.size() && boost::starts_with(variants->values[e], "Bowden");
+        const bool named_bowden  = types != nullptr && e < types->values.size() && types->values[e] == int(etBowden);
+        if (listed_bowden || named_bowden)
+            out[e] = int(etBowden);
     }
     return out;
+}
+
+std::vector<int> resolved_extruder_types(const ConfigBase &config)
+{
+    const auto *nozzle_diameter = dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_diameter"));
+    return resolved_extruder_types(config, nozzle_diameter != nullptr ? std::max<size_t>(1, nozzle_diameter->size()) : 1);
+}
+
+bool has_mixed_extruder_types(const ConfigBase &config)
+{
+    const std::vector<int> types = resolved_extruder_types(config);
+    return std::adjacent_find(types.begin(), types.end(), std::not_equal_to<>()) != types.end();
+}
+
+double toolchange_deretract_speed(const ConfigBase &config, int new_filament_id)
+{
+    if (new_filament_id < 0 || !has_mixed_extruder_types(config))
+        return 0.;
+    const auto *deretract = config.option<ConfigOptionFloats>("deretraction_speed");
+    const auto *retract   = config.option<ConfigOptionFloats>("retraction_speed");
+    // Extruder::deretract_speed: rounded to whole mm/s, the retraction speed when 0.
+    double speed = deretract != nullptr && !deretract->values.empty() ? std::floor(deretract->get_at(size_t(new_filament_id)) + 0.5) : 0.;
+    if (!(speed > 0.) && retract != nullptr && !retract->values.empty())
+        speed = std::floor(retract->get_at(size_t(new_filament_id)) + 0.5);
+    return speed > 0. ? speed : 0.;
+}
+
+std::vector<int> slice_info_extruder_types(const ConfigBase &config, size_t extruder_count)
+{
+    if (extruder_count == 0) {
+        const auto *opt = config.option<ConfigOptionEnumsGeneric>("extruder_type");
+        return opt != nullptr ? opt->values : std::vector<int>();
+    }
+    return resolved_extruder_types(config, extruder_count);
 }
 
 std::vector<size_t> printer_extruder_variant_sources(const DynamicPrintConfig &config)
@@ -12317,14 +13411,31 @@ std::vector<size_t> printer_extruder_variant_sources(const DynamicPrintConfig &c
     if (slots.empty() || nozzle_diameter == nullptr || nozzle_diameter->size() != slots.size())
         return {};
 
-    // Which slot each extruder reads. Bambu's grouping machines (H2D, H2C, X2D) index these vectors by
-    // filament, not by extruder, so they keep the values Preset::normalize used to cut them down to.
+    // Which slot each extruder reads. Bambu's grouping machines (H2D, H2C) index these vectors by filament, not
+    // by extruder, so they keep the values Preset::normalize used to cut them down to. A grouping machine whose
+    // extruders have different drives (the X2D: left Direct Drive, right Bowden) reads each extruder's own slot,
+    // which printer_extruder_variant_filament_sources then hands to that extruder's filaments (flow variants PR 1).
     int        extruder_count = 0;
-    const bool grouping       = config.support_different_extruders(extruder_count);
+    const bool grouping       = config.support_different_extruders(extruder_count) && !has_mixed_extruder_types(config);
     std::vector<size_t> sources(slots.size());
     for (size_t e = 0; e < slots.size(); ++e)
         sources[e] = grouping ? e : size_t(std::max(0, printer_extruder_variant_slot(config, e)));
     return sources;
+}
+
+std::vector<size_t> printer_extruder_variant_filament_sources(const DynamicPrintConfig &config)
+{
+    int extruder_count = 0;
+    if (!config.support_different_extruders(extruder_count) || !has_mixed_extruder_types(config))
+        return {};
+    const std::vector<size_t> sources   = printer_extruder_variant_sources(config);
+    const size_t              filaments = flow_variant_filament_count(config);
+    if (sources.empty() || filaments == 0)
+        return {};
+    std::vector<size_t> out(filaments);
+    for (size_t f = 0; f < filaments; ++f)
+        out[f] = sources[std::min(sources.size() - 1, process_extruder_for_filament(config, (unsigned int) f, sources.size()))];
+    return out;
 }
 
 size_t printer_extruder_variant_value_index(const ConfigBase &config, const std::vector<size_t> &sources, const std::string &key,
@@ -12352,9 +13463,13 @@ bool upgrade_missing_power_loss_recovery(DynamicPrintConfig &config)
 
 void resolve_printer_extruder_variants(DynamicPrintConfig &config)
 {
-    const std::vector<size_t> sources = printer_extruder_variant_sources(config);
+    std::vector<size_t> sources = printer_extruder_variant_sources(config);
     if (sources.empty())
         return;
+    // A mixed-drive grouping machine (X2D) reads these vectors by filament: one value per filament, from the slot
+    // of the extruder filament_map puts it on (flow variants PR 1). Every other machine keeps one value per extruder.
+    if (std::vector<size_t> per_filament = printer_extruder_variant_filament_sources(config); !per_filament.empty())
+        sources = std::move(per_filament);
     const size_t slot_count = config.option<ConfigOptionInts>("printer_extruder_id")->values.size();
     for (const std::string &key : print_config_def.extruder_option_keys()) {
         if (!is_printer_extruder_variant_option(key))
@@ -12424,6 +13539,89 @@ size_t get_config_idx(const ConfigBase &config, ConfigFlowDomain domain, unsigne
     }
 
     return 0;
+}
+
+// ---- Filament overhang overrides (Bambu Studio 02.09.01.70, D6) ------------------------------------
+
+namespace {
+// The value at `idx` of a Floats / Bools option, nullable or not, or `fallback` when the key is missing, the vector
+// is empty or the slot is nil. An index past the vector reads the first slot (ConfigOptionVector::get_at).
+template<class TNullable, class TPlain, class T>
+T overhang_override_value(const ConfigBase &config, const char *key, size_t idx, T fallback)
+{
+    const ConfigOption *opt = config.option(key);
+    if (const auto *nullable = dynamic_cast<const TNullable *>(opt); nullable != nullptr) {
+        if (nullable->values.empty())
+            return fallback;
+        const size_t i = idx < nullable->values.size() ? idx : 0;
+        if (nullable->is_nil(i))
+            return fallback;
+        return T(nullable->values[i]);
+    }
+    if (const auto *plain = dynamic_cast<const TPlain *>(opt); plain != nullptr && !plain->values.empty())
+        return T(plain->values[idx < plain->values.size() ? idx : 0]);
+    return fallback;
+}
+
+double overhang_override_speed(const ConfigBase &config, const char *key, size_t idx)
+{
+    const double fallback = static_cast<const ConfigOptionFloatsNullable *>(print_config_def.get(key)->default_value.get())->values.front();
+    const double value    = overhang_override_value<ConfigOptionFloatsNullable, ConfigOptionFloats>(config, key, idx, fallback);
+    return std::isfinite(value) && value > 0. ? value : 0.;
+}
+} // namespace
+
+FilamentOverhangOverride filament_overhang_override(const ConfigBase &config, unsigned int filament_id)
+{
+    FilamentOverhangOverride ovr;
+    const size_t idx = get_config_idx(config, ConfigFlowDomain::Filament, filament_id);
+    ovr.on = overhang_override_value<ConfigOptionBoolsNullable, ConfigOptionBools>(config, "override_process_overhang_speed", idx, false);
+    if (!ovr.on)
+        return ovr;
+    ovr.enable   = overhang_override_value<ConfigOptionBoolsNullable, ConfigOptionBools>(config, "filament_enable_overhang_speed", idx, true);
+    ovr.speed[0] = overhang_override_speed(config, "filament_overhang_1_4_speed", idx);
+    ovr.speed[1] = overhang_override_speed(config, "filament_overhang_2_4_speed", idx);
+    ovr.speed[2] = overhang_override_speed(config, "filament_overhang_3_4_speed", idx);
+    ovr.speed[3] = overhang_override_speed(config, "filament_overhang_4_4_speed", idx);
+    ovr.totally  = overhang_override_speed(config, "filament_overhang_totally_speed", idx);
+    ovr.bridge   = overhang_override_speed(config, "filament_bridge_speed", idx);
+    return ovr;
+}
+
+bool any_filament_overhang_override_enabled(const ConfigBase &config)
+{
+    const auto *on = dynamic_cast<const ConfigOptionVectorBase *>(config.option("override_process_overhang_speed"));
+    if (on == nullptr)
+        return false;
+    for (size_t i = 0; i < on->size(); ++i)
+        if (overhang_override_value<ConfigOptionBoolsNullable, ConfigOptionBools>(config, "override_process_overhang_speed", i, false) &&
+            overhang_override_value<ConfigOptionBoolsNullable, ConfigOptionBools>(config, "filament_enable_overhang_speed", i, true))
+            return true;
+    return false;
+}
+
+bool overhang_slowdown_enabled(const FilamentOverhangOverride &ovr, bool process_enable)
+{
+    return ovr.on ? ovr.enable : process_enable;
+}
+
+double overhang_bridge_speed(const FilamentOverhangOverride &ovr, double process_bridge_speed)
+{
+    return ovr.on && ovr.bridge >= 0.5 ? ovr.bridge : process_bridge_speed;
+}
+
+double overhang_bucket_speed(const FilamentOverhangOverride &ovr, int bucket, double process_abs)
+{
+    return ovr.on && bucket >= 0 && bucket < 4 ? ovr.speed[bucket] : process_abs;
+}
+
+double overhang_fully_unsupported_speed(const FilamentOverhangOverride &ovr, bool bridge_infill, bool slowdown_curled,
+                                        double oh4_abs, double bridge_speed)
+{
+    if (ovr.on && !bridge_infill && ovr.totally >= 0.5)
+        return ovr.totally;
+    // Orca #17144: the bridge speed for bridge infill; with the curled slowdown every other role keeps the 4/4 speed.
+    return slowdown_curled && !bridge_infill ? oh4_abs : bridge_speed;
 }
 
 // ---- Per-nozzle process values (per-nozzle process P1) -------------------------------------------
@@ -12655,13 +13853,27 @@ double filament_cooling_before_tower_at(const ConfigBase &config, unsigned int f
             cooling = opt->values[idx];
     }
     if (with_switcher_extra) {
+        // Flow variants PR 1 (owner decision D4): extruders of different types as resolved_extruder_types derives
+        // them; extruder_type itself is dropped on load, so the X2D never got the extra 10.
         const auto *switcher = dynamic_cast<const ConfigOptionBool *>(config.option("has_filament_switcher"));
-        const auto *types    = dynamic_cast<const ConfigOptionEnumsGeneric *>(config.option("extruder_type"));
-        if (switcher != nullptr && switcher->value && types != nullptr && types->values.size() > 1 &&
-            std::adjacent_find(types->values.begin(), types->values.end(), [](int lhs, int rhs) { return lhs != rhs; }) != types->values.end())
+        if (switcher != nullptr && switcher->value && has_mixed_extruder_types(config))
             cooling += 10.;
     }
     return cooling;
+}
+
+double min_temperature_when_ec_at(const ConfigBase &config, unsigned int filament_id)
+{
+    const auto *opt = dynamic_cast<const ConfigOptionFloats *>(config.option("min_temperature_when_ec"));
+    if (opt == nullptr || opt->values.empty())
+        return 0.;
+    // Not a flow-variant key: PresetBundle stores one value per filament. Packed get_config_idx
+    // would skip slots on a P3C Std+HF filament (step_size 2) and read filament 0's floor for 1+.
+    // Past the end is no floor (BambuStudio indexes by filament id), not get_at's fallback to slot 0.
+    if (filament_id >= opt->values.size())
+        return 0.;
+    const double v = opt->values[filament_id];
+    return v >= 0. ? v : 0.;
 }
 
 double ResolvedFilamentFlow::uncached_flow_ratio(const ConfigBase &config, unsigned int filament_id)
@@ -12794,6 +14006,24 @@ ResolvedFilamentFlow ResolvedFilamentFlow::resolve(const ConfigBase &config)
 }
 
 // ==== end Snapmaker: flow-variant support ========================================================
+
+// Bambu Studio 02.09.01.70 (PrintConfig.cpp:8284-8303).
+std::vector<AuxFanSlot> collect_aux_fan_slots(const ConfigBase &config)
+{
+    // No auxiliary fan on this machine: neither the standard (P2) nor the optional (P10) slot exists.
+    const ConfigOptionBool *auxiliary_fan = config.option<ConfigOptionBool>("auxiliary_fan");
+    if (auxiliary_fan == nullptr || ! auxiliary_fan->value)
+        return {};
+    // The standard fan (P2) always exists; P10 is added only when the machine has an independent or a synced optional fan.
+    std::vector<AuxFanSlot> slots{ AuxFanSlot{ false, AUX_FAN_STANDARD_GCODE_INDEX, true } };
+    const ConfigOptionBool *independent = config.option<ConfigOptionBool>("aux_fan_independent_control");
+    const ConfigOptionBool *synced      = config.option<ConfigOptionBool>("sync_auxiliary_fan_to_second_fan");
+    const bool has_independent = independent != nullptr && independent->value;
+    const bool has_synced      = synced != nullptr && synced->value;
+    if (has_independent || has_synced)
+        slots.push_back(AuxFanSlot{ true, AUX_FAN_OPTIONAL_GCODE_INDEX, has_independent });
+    return slots;
+}
 
 void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)
 {
@@ -13203,6 +14433,7 @@ const std::set<std::string_view>& gcode_full_config_banned_keys()
         "printhost_user",
         "printhost_password",
         "printhost_port",
+        "profile_vendor_versions",
     };
     return s_keys;
 }
@@ -14027,7 +15258,7 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
         return 1; \
     }
 PRINT_CONFIG_CACHE_INITIALIZE((
-    PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintConfig, FullPrintConfig,
+    PrintObjectOverflowConfig, PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintIdleFloorConfig, PrintAuxFanConfig, PrintConfig, FullPrintConfig,
     SLAMaterialConfig, SLAPrintConfig, SLAPrintObjectConfig, SLAPrinterConfig, SLAFullPrintConfig))
 static int print_config_static_initialized = print_config_static_initializer();
 
@@ -14039,12 +15270,32 @@ static int print_config_static_initialized = print_config_static_initializer();
         auto *dst = dynamic_cast<CLASS_NAME*>(&target); \
         if (dst == nullptr) \
             return false; \
-        visit_option_pairs(*dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
+        this->apply_members_to(*dst); \
         return true; \
+    } \
+    void CLASS_NAME::apply_members_to(CLASS_NAME &dst) const \
+    { \
+        visit_option_pairs(dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
     }
-BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectOverflowConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
     (SLAMaterialConfig)(SLAPrintConfig)(SLAPrintObjectConfig)(SLAPrinterConfig))
 #undef PRINT_CONFIG_APPLY_TO_DEFINITION
+
+// The own options of the derived configs: the rest of their apply_members_to() and operator<.
+#define PRINT_CONFIG_DERIVED_OWN_DEFINITION(r, data, CLASS_NAME) \
+    void CLASS_NAME::apply_own_members_to(CLASS_NAME &dst) const \
+    { \
+        dst.for_each_option_pair(*this, [](const char*, const ConfigOption &a, const ConfigOption &b) { \
+            const_cast<ConfigOption&>(a).set(&b); return true; }); \
+    } \
+    bool CLASS_NAME::own_options_less(const CLASS_NAME &rhs) const \
+    { \
+        int c = 0; \
+        this->for_each_option_pair(rhs, [&c](const char*, const auto &a, const auto &b) { if (a < b) c = -1; else if (! (a == b)) c = 1; return c == 0; }); \
+        return c < 0; \
+    }
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_DERIVED_OWN_DEFINITION, _, (PrintObjectConfig)(PrintConfig)(FullPrintConfig)(SLAFullPrintConfig))
+#undef PRINT_CONFIG_DERIVED_OWN_DEFINITION
 
 //BBS: remove unused command currently
 CLIActionsConfigDef::CLIActionsConfigDef()
@@ -14356,6 +15607,14 @@ CLITransformConfigDef::CLITransformConfigDef()
     def->tooltip = L("Convert the units of model.");
     def->set_default_value(new ConfigOptionBool(false));
 
+    // EdgeSlicer: the GUI's "Bake fins..." from the command line (tests/design_brim_upgrades.md BF-3).
+    def = this->add("bake_fins", coString);
+    def->label = "Bake fins";
+    def->tooltip = "Bake the support fins, fin walls and brim fins of every object that has them on into the model, as a part "
+                   "of the object (wide tines and webs), and switch the live settings off. Only `part` is supported.";
+    def->cli_params = "part";
+    def->set_default_value(new ConfigOptionString("part"));
+
     def = this->add("orient", coInt);
     def->label = L("Orient Options");
     def->tooltip = L("Orient options: 0-disable, 1-enable, others-auto");
@@ -14579,6 +15838,30 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->cli_params = "\"1,2,3,1\"";
     def->set_default_value(new ConfigOptionInts());
 
+    def = this->add("bed_type", coString);
+    def->label = L("Bed type");
+    def->tooltip = L("Plate (bed) type for every plate that is sliced, for preset slices and for --load projects. "
+                     "Short keys: cool, engineering, high_temp, textured_pei, textured_cool, supertack, graphic_effect. "
+                     "The full names (\"Textured PEI Plate\") are accepted too. Without it the plate keeps its own bed type "
+                     "(project) or the printer default.");
+    def->cli_params = "textured_pei";
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("memory_mode", coString);
+    def->label = L("Memory mode");
+    def->tooltip = L("Memory use while slicing: auto, normal or low. Low RAM keeps less in memory and slices with fewer "
+                     "threads at once; the G-code is the same. Auto is Low RAM on PCs with 8 GB of RAM or less. Default: auto.");
+    def->cli_params = "low";
+    def->set_default_value(new ConfigOptionString("auto"));
+
+    def = this->add("max_slicing_threads", coInt);
+    def->label = L("Maximum slicing threads");
+    def->tooltip = L("Cap the number of threads that slice at once, whatever the memory mode (0: no cap). "
+                     "For testing that the thread count leaves the G-code alone.");
+    def->cli_params = "2";
+    def->min = 0;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("allow_multicolor_oneplate", coBool);
     def->label = L("Allow multiple colors on one plate");
     def->tooltip = L("If enabled, Arrange will allow multiple colors on one plate.");
@@ -14667,6 +15950,24 @@ CLIMiscConfigDef::CLIMiscConfigDef()
                      "\"; total filament cost\", and filament_cost and time_cost in the config block) or into the "
                      "settings of an exported 3MF with G-code, like the GUI preference \"Include costs in exported "
                      "G-code\" switched off. Without it the CLI writes them, as it always has.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // EdgeSlicer: the CLI never ran post-processing. These run only the scripts given on this command line
+    // (--post-process), never ones from a project, preset or settings file, and no plugins.
+    def = this->add("post_process_after_slicing", coBool);
+    def->label = L("Run post-processing after slicing");
+    def->tooltip = L("Run the post-processing scripts given with --post-process on this command line in place on each "
+                     "plate's G-code right after it is exported, as the GUI does with \"Run post-processing after "
+                     "slicing\" on (host File, SLIC3R_PP_OUTPUT_NAME = the output file). Scripts from a project, preset or "
+                     "settings file never run, and neither do plugins. A rename the script asks for is ignored.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("post_process_at_export", coBool);
+    def->label = L("Run post-processing as at export");
+    def->tooltip = L("Like --post-process-after-slicing, but the way the GUI exports with that preference off: the scripts "
+                     "edit a copy of the G-code, which then replaces the output file. For comparing the two paths in tests.");
     def->cli_params = "option";
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -14771,6 +16072,20 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->tooltip = L("Use a hub that is already running as a client, but never start, restart or take over the hub or its camera relay, and never ask a running hub to quit. Also set by EDGESLICER_NO_HUB=1 or by a file named edgeslicer_no_hub next to the executable.");
     def->cli_params = "option";
     def->set_default_value(new ConfigOptionBool(false));
+
+    // MCP port (OrcaSlicer #17819). Both are read from the raw command line before anything else
+    // (common::mcp_launch_refusal()); they are defined here so the parser accepts them.
+    def = this->add("mcp", coBool);
+    def->label = L("Serve the MCP endpoint (agent test mode)");
+    def->tooltip = L("For automated tests only. Starts the MCP endpoint on 127.0.0.1 and puts this copy in agent test mode: nothing is sent to a printer, no other computer is contacted and no browser or other program is opened. Needs --datadir with a scratch folder; refused on the default data folder.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("mcp_port", coInt);
+    def->label = L("MCP endpoint port");
+    def->tooltip = L("The loopback port of the MCP endpoint; 0 or left out lets the system pick one, which <datadir>/mcp/server.json then names. Implies --mcp.");
+    def->cli_params = "port";
+    def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("take_hub", coBool);
     def->label = L("Start or take over the hub");
@@ -15116,7 +16431,7 @@ OtherPresetsConfigDef::OtherPresetsConfigDef()
 static std::map<t_custom_gcode_key, t_config_option_keys> s_CustomGcodeSpecificPlaceholders{
     // Machine G-code
     {"file_start_gcode",            {}},
-    {"machine_start_gcode",         {}},
+    {"machine_start_gcode",         {"bed_leveling_extruder", "bed_leveling_nozzle_temperature"}},
     {"machine_end_gcode",           {"layer_num", "layer_z", "max_layer_z", "filament_extruder_id",
                                       "current_filament_id", "current_nozzle_id",
                                       "nozzle_diameter_at_nozzle_id", "nozzle_volume_types"}},
@@ -15194,6 +16509,13 @@ CustomGcodeSpecificConfigDef::CustomGcodeSpecificConfigDef()
                      "the index of the filament that is being unloaded. The index is zero-based (first filament has "
                      "index 0). Machine end G-code gets the value from the last filament end G-code at the end of the print.");
 
+    // EdgeSlicer: Bed leveling tool (printer setting bed_leveling_tool), start G-code only.
+    new_def("bed_leveling_extruder", coInt, "Bed leveling extruder",
+            "Zero-based index of the tool the start G-code should home Z and probe the bed with: the printer's Bed leveling "
+            "tool setting, or initial_extruder when it is Auto (or names a tool the printer does not have).");
+    new_def("bed_leveling_nozzle_temperature", coInt, "Bed leveling nozzle temperature",
+            "Nozzle temperature of the filament on the bed leveling tool. When the project has no filament for that tool, "
+            "the first tool's (initial_extruder's) nozzle temperature.");
     new_def("current_filament_id", coInt, "Current filament ID", "Index of the currently active filament. The index is zero-based (first filament has index 0).");
     new_def("current_nozzle_id", coInt, "Current nozzle ID", "Index of the currently active nozzle. The index is zero-based (first nozzle has index 0).");
     new_def("nozzle_diameter_at_nozzle_id", coFloats, "Nozzle diameters", "Nozzle diameters indexed by nozzle ID.");
@@ -15551,17 +16873,24 @@ float get_real_skirt_dist(const DynamicPrintConfig& cfg) {
         loops = 1;
     }
 
-    float width = cfg.opt_float("initial_layer_line_width");
+    float nozzle = 0.4f;
+    auto* nd = cfg.opt<ConfigOptionFloats>("nozzle_diameter");
+    if (nd && !nd->values.empty())
+        nozzle = *std::max_element(nd->values.begin(), nd->values.end());
+
+    // Orca #17416: a line width can be a percent of the nozzle diameter ("120%" is not 120 mm).
+    auto line_width = [&](const char *key) -> float {
+        const ConfigOption *opt = cfg.option(key);
+        if (const auto *width = dynamic_cast<const ConfigOptionFloatOrPercent *>(opt))
+            return float(width->get_abs_value(nozzle));
+        return opt ? float(opt->getFloat()) : 0.f;
+    };
+    float width = line_width("initial_layer_line_width");
     if (width <= 0.f) {
-        width = cfg.opt_float("line_width");
+        width = line_width("line_width");
     }
     if (width <= 0.f) {
-        auto* nd = cfg.opt<ConfigOptionFloats>("nozzle_diameter");
-        if (nd && !nd->values.empty()) {
-            width = *std::max_element(nd->values.begin(), nd->values.end());
-        } else {
-            width = 0.4f;
-        }
+        width = nozzle;
     }
 
     return dist + loops * width;

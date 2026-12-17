@@ -117,6 +117,39 @@ constexpr std::time_t TEMP_MAX_AGE_S = 3 * 24 * 60 * 60;
 // (stale_temp_files) are removed from it on every call.
 std::string prepare_temp_dir();
 
+// -------------------------------------------------------------------------------------------
+// Plate print history
+// -------------------------------------------------------------------------------------------
+
+// The connection key a hand-off is recorded with in a plate's print history (PlatePrintHistory.hpp);
+// the history pop-up shows it as "Bambu Connect".
+extern const char *const HISTORY_CONNECTION;
+
+// What one hand-off did, as Plater::send_to_bambu_connect saw it.
+struct Handoff
+{
+    bool              all_plates    = false;
+    int               current_plate = 0;     // 0-based
+    // One flag per plate (0-based): the plate is in the file handed over. Only read for all_plates.
+    std::vector<bool> plate_in_file;
+    bool              file_written  = false; // the .gcode.3mf exists in the temp folder
+    bool              url_opened    = false; // the OS accepted the bambu-connect:// URL
+    std::string       file_path_utf8;        // the temp file; only its leaf name is kept
+};
+
+// What the plate history gets for a hand-off. Bambu Connect picks the printer itself, so no printer
+// name is known; the model is the printer preset's (PlateHistoryRecorder fills it). The action is
+// "uploaded only": the file was handed over, nobody knows whether the print was started.
+struct HistoryRecord
+{
+    bool             record = false; // false: record nothing (export failed or Connect did not open)
+    std::vector<int> plates;         // 0-based
+    std::string      connection;     // HISTORY_CONNECTION
+    std::string      file_name;      // leaf name, never the temp path (the history is saved in the 3MF)
+};
+
+HistoryRecord history_record_for(const Handoff &handoff);
+
 #ifdef __APPLE__
 // BambuConnectMac.mm: path of the app registered for bambu-connect://, empty when there is none.
 std::string macos_url_handler_app_path();

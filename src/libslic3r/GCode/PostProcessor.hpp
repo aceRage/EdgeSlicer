@@ -38,6 +38,33 @@ inline bool run_post_process_scripts(std::string &src_path, const DynamicPrintCo
 	return run_post_process_scripts(src_path, false, "File", src_path_name, config);
 }
 
+// EdgeSlicer, "Run post-processing after slicing" (owner 2026-12-01, tests/design_postprocess_preview.md addendum).
+// True when there is something for run_post_process_scripts() to run: a non-blank post_process line, or a selected
+// slicing pipeline plugin while the plugin dispatcher is registered.
+bool has_post_processing(const DynamicPrintConfig &config);
+
+// Whether a plate's G-code is post-processed in place right after slicing, so the preview reads the edited file
+// and every export, upload and packed .gcode.3mf uses it as it is. Bambu printers always do (their send path needs
+// it); other printers follow the GUI preference "post_process_after_slicing" (default on) or the CLI switch.
+inline bool post_process_after_slicing(bool is_bbl_printer, bool preference_on) { return is_bbl_printer || preference_on; }
+
+// Runs the scripts and plugins in place on the G-code at gcode_path, the file the preview maps, with host "File" and
+// SLIC3R_PP_OUTPUT_NAME = seen_output_name. On return requested_output_name holds the output name after the run:
+// seen_output_name, or the name a script asked for through "<gcode>.output_name" (Prusa rename channel). The rename is
+// not applied here: the export or upload applies it with apply_slice_time_rename().
+// Returns false when nothing was configured. Throws like run_post_process_scripts().
+bool run_post_process_after_slicing(const std::string &gcode_path, const std::string &seen_output_name, const DynamicPrintConfig &config,
+                                    std::function<bool()> canceled, std::string &requested_output_name);
+
+// The export path or print host upload path after a rename a script asked for at slice time.
+// target: where the export or upload goes now (the user's file name, or the upload name on the host).
+// seen: the SLIC3R_PP_OUTPUT_NAME the script saw at slice time; requested: what it asked for.
+// No rename (requested empty or equal to seen): target. A file export (target_is_file) of a rename inside the folder
+// the script saw (a bare file name, or a full path in that folder) keeps the target's folder and takes the new file
+// name; a rename into another folder is used as it is. An upload keeps the target's folder on the host and takes
+// only the new file name.
+std::string apply_slice_time_rename(const std::string &target, const std::string &seen, const std::string &requested, bool target_is_file);
+
 // BBS
 extern void gcode_add_line_number(const std::string &path, const DynamicPrintConfig &config);
 
@@ -53,6 +80,9 @@ struct PackedGcodePlate
 {
     std::string              *gcode_file { nullptr };
     const DynamicPrintConfig *config { nullptr };
+    // The plate's G-code was already post-processed in place after slicing (Print::gcode_post_processed()):
+    // it is packed as it is, so the scripts never run twice on it.
+    bool                      post_processed { false };
 };
 
 // Run post-processing on a copy of each plate's G-code (the viewer's mapping stays on the

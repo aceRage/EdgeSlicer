@@ -254,6 +254,17 @@ void append_support_filament_ids(const ModelObject &object, const DynamicPrintCo
         ids.push_back(glb_support);
 }
 
+// Orca #17655: the chosen brim filament (object override, else the global value) while the object prints a brim.
+void append_brim_filament_id(const ModelObject &object, const DynamicPrintConfig &global, bool has_brim, std::vector<int> &ids)
+{
+    if (!has_brim)
+        return;
+    const int brim = object.config.has("brim_filament_id") ? object.config.option("brim_filament_id")->getInt() :
+                                                             config_int_or(global, "brim_filament_id", 0);
+    if (brim > 0)
+        ids.push_back(brim);
+}
+
 // Same conversion as LayerRanges::assign (PrintApply.cpp): input ranges become a continuous
 // non-overlapping sequence, with nullptr-config gaps (including a trailing range to DBL_MAX).
 struct PlateLayerRange
@@ -400,6 +411,7 @@ void append_object_plate_filament_ids(const ModelObject        &object,
             append_support_filament_ids(object, global_config, ids);
         else if (object_prints_stabilizers(object, global_config))
             append_support_filament_ids(object, global_config, ids, false);
+        append_brim_filament_id(object, global_config, has_brim, ids);
         return;
     }
 
@@ -447,6 +459,7 @@ void append_object_plate_filament_ids(const ModelObject        &object,
         append_support_filament_ids(object, global_config, ids);
     else if (object_prints_stabilizers(object, global_config))
         append_support_filament_ids(object, global_config, ids, false);
+    append_brim_filament_id(object, global_config, has_brim, ids);
 }
 
 void append_object_plate_filament_ids(const ModelObject &object, const DynamicPrintConfig &global_config, std::vector<int> &ids)

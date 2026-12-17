@@ -370,7 +370,8 @@ void lay_on_face(ModelObject &object, size_t instance_idx, const Vec3d &normal)
     const Vec3d       tnormal  = trafo.get_matrix().matrix().block(0, 0, 3, 3).inverse().transpose() * normal;
     const Transform3d rotation = Transform3d(Eigen::Quaterniond().setFromTwoVectors(tnormal, -Vec3d::UnitZ()));
     instance.set_transformation(Geometry::Transformation(trafo.get_offset_matrix() * rotation * trafo.get_matrix_no_offset()));
-    // Drop this instance only: ensure_on_bed() skips instances without auto_drop and measures the first instance.
+    // Drop this instance only: ensure_on_bed() moves every instance by the first one's shift and skips objects with
+    // Auto-Drop off, and laying on a face is an explicit drop (D10) that keeps the flag as it is.
     object.translate_instance(instance_idx, -object.instance_bounding_box(instance_idx).min.z() * Vec3d::UnitZ());
 }
 

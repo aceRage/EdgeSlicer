@@ -1,4 +1,5 @@
 #include "PrintHostDialogs.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/UploadName.hpp"
 
@@ -2265,7 +2266,7 @@ bool FlashforgePrintHostSendDialog::validate_before_close()
 std::string FlashforgePrintHostSendDialog::normalize_material(const std::string& material) const
 {
     std::string normalized = boost::to_upper_copy(material);
-    normalized.erase(std::remove_if(normalized.begin(), normalized.end(), [](unsigned char ch) { return !std::isalnum(ch); }), normalized.end());
+    normalized.erase(std::remove_if(normalized.begin(), normalized.end(), [](unsigned char ch) { return !Slic3r::is_ascii_alnum(ch); }), normalized.end());
 
     if (normalized.empty())
         return {};

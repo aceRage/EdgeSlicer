@@ -1,4 +1,5 @@
 #include "CreatePresetsDialog.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include <boost/log/trivial.hpp>
 #include <vector>
 #include <set>
@@ -11,6 +12,7 @@
 #include <boost/nowide/cstdio.hpp>
 #include <wx/webview.h>
 #include <wx/display.h>
+#include <wx/settings.h>
 #include <cstdio>
 #include "Widgets/WebView.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -228,8 +230,8 @@ static int natural_compare_nocase(const std::string &a, const std::string &b)
             ib = jb;
             continue;
         }
-        const unsigned char la = (unsigned char) std::tolower(ca);
-        const unsigned char lb = (unsigned char) std::tolower(cb);
+        const unsigned char la = (unsigned char) Slic3r::ascii_tolower(ca);
+        const unsigned char lb = (unsigned char) Slic3r::ascii_tolower(cb);
         if (la != lb) return la < lb ? -1 : 1;
         ++ia;
         ++ib;
@@ -3884,6 +3886,9 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
             m_presets_window->Fit();
             int width  = m_presets_window->GetSize().GetWidth();
             int height = m_presets_window->GetSize().GetHeight();
+            // Past the width cap the list gets a horizontal scrollbar, which takes its height from the list and can cover the checkboxes
+            if (width > 1200)
+                height += wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, m_scrolled_preset_window);
             m_scrolled_preset_window->SetMinSize(wxSize(std::min(1200, width), std::min(600, height)));
             m_scrolled_preset_window->SetMaxSize(wxSize(std::min(1200, width), std::min(600, height)));
             m_scrolled_preset_window->SetSize(wxSize(std::min(1200, width), std::min(600, height)));

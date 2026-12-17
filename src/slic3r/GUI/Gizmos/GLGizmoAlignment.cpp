@@ -3,9 +3,11 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/Model.hpp"
 
 #include <algorithm>
+#include <map>
 
 namespace Slic3r {
 namespace GUI {
@@ -422,9 +424,30 @@ void GLGizmoAlignment::apply_transformation(int obj_idx, int inst_idx, const Vec
 void GLGizmoAlignment::finish_operation(const std::string &operation_name, bool force_volume_move)
 {
     get_selection().notify_instance_update(-1, -1);
-    // do_move() takes the one and only undo snapshot (the model is still unchanged at that point).
-    // Whole objects skip the "fix flying instances" pass, parts keep it.
-    m_canvas.do_move(operation_name, force_volume_move, /*fix_flying_instances=*/force_volume_move);
+    if (force_volume_move) {
+        // Parts: do_move() takes the one and only undo snapshot (the model is still unchanged at that point).
+        m_canvas.do_move(operation_name, true);
+        return;
+    }
+    // Whole objects. Auto-Drop (D14): an object the operation left above the bed (aligned in Z to a raised one) is
+    // lifted on purpose. Its Auto-Drop goes off in the same undo step, so do_move() and later moves keep it there.
+    wxGetApp().plater()->take_snapshot(operation_name);
+    const Selection          &selection = get_selection();
+    Model                    &model     = wxGetApp().plater()->model();
+    std::map<int, double>     min_z;
+    for (unsigned int idx : selection.get_volume_idxs()) {
+        const GLVolume *v = selection.get_volume(idx);
+        if (v == nullptr || v->is_modifier || v->is_wipe_tower || v->object_idx() < 0 || v->object_idx() >= int(model.objects.size()))
+            continue;
+        const double z = v->transformed_convex_hull_bounding_box().min.z();
+        auto [it, inserted] = min_z.emplace(v->object_idx(), z);
+        if (!inserted)
+            it->second = std::min(it->second, z);
+    }
+    for (const auto &[obj_idx, z] : min_z)
+        if (z >= AUTO_DROP_FLOATING_Z)
+            wxGetApp().plater()->turn_off_auto_drop_after_lift(*model.objects[obj_idx], _u8L("the alignment"));
+    m_canvas.do_move("");
 }
 
 bool GLGizmoAlignment::validate_selection_for_align() const
