@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
-#include <catch2/catch_all.hpp>
+#include <catch2/catch.hpp>
 
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
@@ -16,11 +16,6 @@
 #include <cstdlib>
 #include <optional>
 
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/catch_approx.hpp>
-#include <catch2/matchers/catch_matchers.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/MultiPoint.hpp"
@@ -161,7 +156,7 @@ SCENARIO("Various Clipper operations - xs/t/11_clipper.t", "[ClipperUtils]") {
             REQUIRE(result.size() == 1);
         }
         THEN("intersection_pl - result has same length as subject polyline") {
-            REQUIRE(result.front().length() == Catch::Approx(subject.length()));
+            REQUIRE(result.front().length() == Approx(subject.length()));
         }
     }
 
@@ -224,7 +219,7 @@ SCENARIO("Various Clipper operations - t/clipper.t", "[ClipperUtils]") {
                 ExPolygon match({ { 20, 18 }, { 10, 18 }, { 10, 12 }, { 20, 12 } },
                                 { { 14, 16 }, { 16, 16 }, { 16, 14 }, { 14, 14 } });
                 REQUIRE(intersection.size() == 1);
-                REQUIRE(intersection.front().area() == Catch::Approx(match.area()));
+                REQUIRE(intersection.front().area() == Approx(match.area()));
             }
         }
     }
@@ -245,7 +240,7 @@ SCENARIO("Various Clipper operations - t/clipper.t", "[ClipperUtils]") {
             ExPolygons diff = Slic3r::diff_ex(Polygons{ square, square2 }, Polygons{ hole });
             THEN("difference of a cw from two ccw is a contour with one hole") {
                 REQUIRE(diff.size() == 1);
-                REQUIRE(diff.front().area() == Catch::Approx(ExPolygon({ {40, 40}, {0, 40}, {0, 0}, {40, 0} }, { {15, 25}, {25, 25}, {25, 15}, {15, 15} }).area()));
+                REQUIRE(diff.front().area() == Approx(ExPolygon({ {40, 40}, {0, 40}, {0, 0}, {40, 0} }, { {15, 25}, {25, 25}, {25, 15}, {15, 15} }).area()));
             }
         }
     }
@@ -306,7 +301,7 @@ TEST_CASE("Top level expolygons of an even-odd union", "[ClipperUtils]") {
     REQUIRE(top_level.size() == 1);
     REQUIRE(top_level.front().holes.size() == 2);
     REQUIRE(nested.size() == 2);
-    REQUIRE(area_sum == Catch::Approx(area(top_level) + area(nested)));
+    REQUIRE(area_sum == Approx(area(top_level) + area(nested)));
     REQUIRE(top_level_expolygons(reference).size() == 1);
 }
 
@@ -691,7 +686,7 @@ TEST_CASE("Loops chained outside in keep their nesting where Clipper2 misplaces 
     // The hole's loop comes right after the outline's, which has no other loop inside it.
     const auto outline = std::max_element(chained.begin(), chained.end(), [](const Polygon &a, const Polygon &b) { return a.area() < b.area(); });
     REQUIRE(outline + 1 != chained.end());
-    CHECK((outline + 1)->area() == Catch::Approx(- misnesting_subject.back().area()));
+    CHECK((outline + 1)->area() == Approx(- misnesting_subject.back().area()));
 }
 
 TEST_CASE("A misplaced hole hugging an island inside it still goes to the outline", "[ClipperUtils]") {
@@ -909,4 +904,61 @@ TEST_CASE("A safety offset keeps the hole of a ring cut to the bounding box of a
     CHECK_THAT(area(diff_clipped(subject, ring, ApplySafetyOffset::Yes)), Catch::Matchers::WithinRel(subject_area, 1e-9));
     CHECK(intersection_clipped(subject, ring, ApplySafetyOffset::Yes).empty());
     CHECK_THAT(area(diff(subject, offset(cut, float(scaled<double>(0.1))))), Catch::Matchers::WithinRel(subject_area, 1e-9));
+}
+
+// Organic tree support trims each branch slice with diff_clipped(slice, collision, ApplySafetyOffset::Yes). The bbox
+// clip may leave a collision path crossing itself outside the box with its overall orientation flipped, and the
+// safety offset then treated it as a hole: the collision inside the box was lost and the branch printed through the
+// part (owner's support_collision.3mf, plate 1, layers 196-198, 2026-12-11).
+TEST_CASE("Clipped booleans with a safety offset keep a clipping path that flips when clipped", "[ClipperUtils][TreeSupport]")
+{
+    auto mm_polygon = [](std::initializer_list<std::pair<double, double>> pts) {
+        Polygon out;
+        for (const auto &p : pts)
+            out.points.emplace_back(scaled<coord_t>(p.first), scaled<coord_t>(p.second));
+        return out;
+    };
+    auto mm2 = [](double scaled_area) { return scaled_area * SCALING_FACTOR * SCALING_FACTOR; };
+
+    // A simple CCW path covering a sliver of the 10 x 10 mm square. Clipped to the square's box, its vertices
+    // left of and above the box are dropped, and what is left crosses itself and has a negative area.
+    const Polygon  clip_path = mm_polygon({ { 95, 162 }, { 14, 36 }, { -8, 84 }, { 14, 19 }, { 14, 17 }, { -18, -2 }, { 11, 14 }, { 104, -119 } });
+    const Polygons subject   = { mm_polygon({ { 0, 0 }, { 10, 0 }, { 10, 10 }, { 0, 10 } }) };
+    const Polygons clip      = { clip_path };
+    REQUIRE(clip_path.area() > 0.);
+    const double covered = mm2(area(intersection(subject, clip)));
+    REQUIRE(covered > 1.);
+
+    const BoundingBox bbox = get_extents(subject).inflated(SCALED_EPSILON);
+    const Polygons plain = ClipperUtils::clip_clipper_polygons_with_subject_bbox(clip, bbox);
+    REQUIRE(plain.size() == 1);
+    // The precondition of the bug: the plainly clipped path is reversed.
+    REQUIRE(plain.front().area() < 0.);
+    // Inside the box it still covers what the path covers (a nonzero boolean is right).
+    CHECK(mm2(area(intersection(subject, plain))) == Approx(covered).epsilon(1e-6));
+    // ... but with the safety offset the reversed path is offset as a hole and the covered part survives the
+    // difference: what diff_clipped() did before the fix.
+    CHECK(mm2(area(intersection(diff(subject, plain, ApplySafetyOffset::Yes), clip))) > 1.);
+
+    SECTION("diff_clipped trims the covered part") {
+        const Polygons expected = diff(subject, clip, ApplySafetyOffset::Yes);
+        const Polygons got      = diff_clipped(subject, clip, ApplySafetyOffset::Yes);
+        INFO("covered " << covered << " mm2, left inside the clipping path " << mm2(area(intersection(got, clip))) << " mm2");
+        CHECK(mm2(area(intersection(got, clip))) < 1e-3);
+        CHECK(mm2(area(got)) == Approx(mm2(area(expected))).epsilon(1e-6));
+    }
+    SECTION("diff_clipped on ExPolygons trims the covered part") {
+        const ExPolygons got = diff_clipped(union_ex(subject), union_ex(clip), ApplySafetyOffset::Yes);
+        CHECK(mm2(area(intersection(to_polygons(got), clip))) < 1e-3);
+        const ExPolygons got2 = diff_clipped(union_ex(subject), clip, ApplySafetyOffset::Yes);
+        CHECK(mm2(area(intersection(to_polygons(got2), clip))) < 1e-3);
+    }
+    SECTION("intersection_clipped keeps the covered part") {
+        const Polygons got = intersection_clipped(subject, clip, ApplySafetyOffset::Yes);
+        CHECK(mm2(area(got)) == Approx(mm2(area(intersection(subject, clip, ApplySafetyOffset::Yes)))).epsilon(1e-6));
+    }
+    SECTION("without a safety offset nothing changes") {
+        CHECK(mm2(area(diff_clipped(subject, clip))) == Approx(mm2(area(diff(subject, clip)))).epsilon(1e-6));
+        CHECK(mm2(area(intersection_clipped(subject, clip))) == Approx(covered).epsilon(1e-6));
+    }
 }

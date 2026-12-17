@@ -1,4 +1,4 @@
-#include <catch2/catch_all.hpp>
+#include <catch2/catch.hpp>
 
 #include <cmath>
 #include <iostream>
@@ -9,8 +9,6 @@
 #include "libslic3r/Polygon.hpp"
 #include <math.h>
 
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/catch_approx.hpp>
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/SVG.hpp"
@@ -40,7 +38,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 					THEN("Area is 22^2mm2") {
 						REQUIRE(output.size() == 1);
-						REQUIRE(output.front().area() == Catch::Approx(22. * 22. * s * s));
+						REQUIRE(output.front().area() == Approx(22. * 22. * s * s));
 					}
 				}
 				DYNAMIC_SECTION("minus 1mm, miter " << miter << "x") {
@@ -54,7 +52,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 					THEN("Area is 18^2mm2") {
 						REQUIRE(output.size() == 1);
-						REQUIRE(output.front().area() == Catch::Approx(18. * 18. * s * s));
+						REQUIRE(output.front().area() == Approx(18. * 18. * s * s));
 					}
 				}
 			}
@@ -72,7 +70,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 					THEN("Area is 22^2mm2") {
 						REQUIRE(output.size() == 1);
-						REQUIRE(output.front().area() == Catch::Approx(22. * 22. * s * s));
+						REQUIRE(output.front().area() == Approx(22. * 22. * s * s));
 					}
 				}
 				DYNAMIC_SECTION("minus 1mm, miter " << miter << "x") {
@@ -86,7 +84,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 					THEN("Area is 18^2mm2") {
 						REQUIRE(output.size() == 1);
-						REQUIRE(output.front().area() == Catch::Approx(18. * 18. * s * s));
+						REQUIRE(output.front().area() == Approx(18. * 18. * s * s));
 					}
 				}
 			}
@@ -114,7 +112,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 						THEN("Area is 22^2-8^2 mm2") {
 							REQUIRE(output.size() == 1);
-							REQUIRE(output.front().area() == Catch::Approx((22. * 22. - 8. * 8.) * s * s));
+							REQUIRE(output.front().area() == Approx((22. * 22. - 8. * 8.) * s * s));
 						}
 					}
 					WHEN("minus 1mm") {
@@ -128,7 +126,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 						THEN("Area is 18^2-12^2 mm2") {
 							REQUIRE(output.size() == 1);
-							REQUIRE(output.front().area() == Catch::Approx((18. * 18. - 12. * 12.) * s * s));
+							REQUIRE(output.front().area() == Approx((18. * 18. - 12. * 12.) * s * s));
 						}
 					}
 				}
@@ -148,7 +146,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 						THEN("Area is 22^2-8^2 mm2") {
 							REQUIRE(output.size() == 1);
-							REQUIRE(output.front().area() == Catch::Approx((22. * 22. - 8. * 8.) * s * s));
+							REQUIRE(output.front().area() == Approx((22. * 22. - 8. * 8.) * s * s));
 						}
 					}
 					WHEN("minus 1mm") {
@@ -162,7 +160,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 						THEN("Area is 18^2-12^2 mm2") {
 							REQUIRE(output.size() == 1);
-							REQUIRE(output.front().area() == Catch::Approx((18. * 18. - 12. * 12.) * s * s));
+							REQUIRE(output.front().area() == Approx((18. * 18. - 12. * 12.) * s * s));
 						}
 					}
 				}
@@ -194,7 +192,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 					THEN("Area matches") {
 						REQUIRE(output.size() == 1);
-						REQUIRE(output.front().area() == Catch::Approx(area_offsetted));
+						REQUIRE(output.front().area() == Approx(area_offsetted));
 					}
 				}
 			}
@@ -213,7 +211,7 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 #endif
 					THEN("Area matches") {
 						REQUIRE(output.size() == 1);
-						REQUIRE(output.front().area() == Catch::Approx(area_offsetted));
+						REQUIRE(output.front().area() == Approx(area_offsetted));
 					}
 				}
 			}
@@ -231,7 +229,7 @@ TEST_CASE("A clockwise polygon offsets as a hole and stays clockwise", "[Clipper
 		REQUIRE(output.size() == 1);
 		CHECK(output.front().is_clockwise());
 		const double side = 10. - 2. * delta;
-		CHECK(- output.front().area() == Catch::Approx(side * side * s * s));
+		CHECK(- output.front().area() == Approx(side * side * s * s));
 	}
 }
 
@@ -241,8 +239,8 @@ TEST_CASE("A hole on the edge of its contour is still cut out when both are offs
 		Slic3r::Polygon({ Vec2crd{ 0, 0 }, Vec2crd{ 20 * s, 0 }, Vec2crd{ 20 * s, 20 * s }, Vec2crd{ 0, 20 * s } }),
 		Slic3r::Polygon({ Vec2crd{ 0, 5 * s }, Vec2crd{ 0, 15 * s }, Vec2crd{ 10 * s, 15 * s }, Vec2crd{ 10 * s, 5 * s } }),
 	};
-	CHECK(area(Slic3r::offset_ex(input, float(1. * s), jtMiter, 2.)) == Catch::Approx((22. * 22. - 8. * 8.) * s * s));
-	CHECK(area(Slic3r::offset_ex(input, float(-1. * s), jtMiter, 2.)) == Catch::Approx((18. * 18. - 10. * 12.) * s * s));
+	CHECK(area(Slic3r::offset_ex(input, float(1. * s), jtMiter, 2.)) == Approx((22. * 22. - 8. * 8.) * s * s));
+	CHECK(area(Slic3r::offset_ex(input, float(-1. * s), jtMiter, 2.)) == Approx((18. * 18. - 10. * 12.) * s * s));
 }
 
 TEST_CASE("A contour grows beside a clockwise polygon of a larger area", "[ClipperUtils]") {
