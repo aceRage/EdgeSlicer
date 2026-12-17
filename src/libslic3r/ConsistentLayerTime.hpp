@@ -12,7 +12,8 @@
 //
 // Order (design 6.2, PR 2 has inner-feature speed only):
 //  - within the tolerance: left alone (one estimate);
-//  - too long: speed up, f in [1, 1 + max_speedup]; still too long at the cap = "long", left at the cap;
+//  - too long: speed up, f in [1, 1 + max_speedup]; still too long at the cap = "long", left untouched (factor 1,
+//    owner 2026-12-17: no speed-up at all for a layer that cannot reach the target);
 //  - too short: slow down, f in [1 / (1 + max_slowdown), 1]; still too short at the cap = "short", left at the cap,
 //    unless the layer is then still under the filament's cooling floor (its minimum layer time): there the eligible
 //    lines are slowed further, down to their minimum print speed, until the floor is reached. That keeps the cooling
@@ -26,16 +27,21 @@ namespace Slic3r {
 
 class PrintConfig;
 
+// Appended to a ";_EXTRUDE_SET_SPEED" comment by the generator for a segment it slowed below its path's own speed
+// (overhang and curled-perimeter slowdowns): the mode never retimes such a block. Written only while the mode acts;
+// CoolingBuffer strips it.
+inline constexpr const char *CLT_FIXED_SPEED_MARKER = ";_CLT_FIXED";
+
 // The target a print uses, in seconds: consistent_layer_time_target raised to the longest slow_down_layer_time of the
 // given filaments (0-based) whose cooling slowdown is on (design 6.1: the mode never undercuts a filament's cooling
 // floor). 0 when the mode is off or does nothing in this print: target 0 (automatic, not available before PR 7),
-// spiral vase, printing by object.
+// spiral vase, printing by object, or more than one filament in use (stage 1 is single-filament only).
 float consistent_layer_time_effective_target(const PrintConfig &config, const std::vector<unsigned int> &filaments);
 
 enum class ConsistentLayerTimeStatus {
     // Within the tolerance of the target.
     Ok,
-    // Longer than the target + tolerance even at the speed-up cap.
+    // Longer than the target + tolerance even at the speed-up cap: left untouched.
     Long,
     // Shorter than the target - tolerance even at the slowdown cap (and the cooling floor, if it applied).
     Short,

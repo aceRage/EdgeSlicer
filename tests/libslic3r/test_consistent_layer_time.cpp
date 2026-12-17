@@ -72,24 +72,38 @@ TEST_CASE("Consistent layer time: a long layer is sped up to the target", "[Cons
     CHECK(res.estimates <= 9);
 }
 
-TEST_CASE("Consistent layer time: a long layer beyond the speed-up cap is left at the cap", "[ConsistentLayerTime]")
+TEST_CASE("Consistent layer time: a long layer beyond the speed-up cap is left untouched", "[ConsistentLayerTime]")
 {
+    // Owner 2026-12-17: a layer that cannot reach the target is not sped up at all (factor 1, its own time, "long").
     ModelLayer layer{ 10., 20. };
     const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params_for(15.));
     CHECK(res.status == ConsistentLayerTimeStatus::Long);
-    CHECK_THAT(res.factor, WithinAbs(1.5, 1e-12));
-    CHECK_THAT(res.time, WithinAbs(10. + 20. / 1.5, 1e-9));
+    CHECK(res.factor == 1.);
+    CHECK_THAT(res.time, WithinAbs(30., 1e-12));
     CHECK(res.estimates == 1);
+    CHECK(consistent_layer_time_comment(30., 15., res).find(" speed=1.000 status=long") != std::string::npos);
 }
 
-TEST_CASE("Consistent layer time: the volumetric cap limits a speed-up", "[ConsistentLayerTime]")
+TEST_CASE("Consistent layer time: a layer the volumetric cap keeps long is left untouched", "[ConsistentLayerTime]")
 {
-    // The lines reach their volumetric cap at 1.2 x, so the 1.5 x cap buys nothing more.
+    // The lines reach their volumetric cap at 1.2 x, so the target is out of reach: no speed-up.
     ModelLayer layer{ 10., 20. };
     layer.hi_clamp = 1.2;
     const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params_for(20.));
     CHECK(res.status == ConsistentLayerTimeStatus::Long);
-    CHECK_THAT(res.time, WithinAbs(10. + 20. / 1.2, 1e-9));
+    CHECK(res.factor == 1.);
+    CHECK_THAT(res.time, WithinAbs(30., 1e-12));
+}
+
+TEST_CASE("Consistent layer time: the volumetric cap limits a reachable speed-up", "[ConsistentLayerTime]")
+{
+    // 30 s, target 24: 1.43 x is needed, the lines stop at 1.45 x; still in reach.
+    ModelLayer layer{ 10., 20. };
+    layer.hi_clamp = 1.45;
+    const auto res = solve_consistent_layer_time(layer(1.), std::ref(layer), params_for(24.));
+    CHECK(res.status == ConsistentLayerTimeStatus::Ok);
+    CHECK(res.factor > 1.);
+    CHECK(res.time >= 24. - 0.5);
 }
 
 TEST_CASE("Consistent layer time: a layer with nothing to retime is reported, not changed", "[ConsistentLayerTime]")
@@ -203,15 +217,20 @@ TEST_CASE("Consistent layer time: the effective target", "[ConsistentLayerTime]"
     PrintConfig config;
     config.apply(dyn, true);
 
-    SECTION("raised to the longest minimum layer time of the filaments in use")
+    SECTION("raised to the minimum layer time of the filament in use")
     {
         CHECK(consistent_layer_time_effective_target(config, { 0 }) == 6.f);
-        CHECK(consistent_layer_time_effective_target(config, { 0, 1 }) == 9.f);
+        CHECK(consistent_layer_time_effective_target(config, { 1 }) == 9.f);
     }
     SECTION("a filament without the cooling slowdown does not raise it")
     {
         config.slow_down_for_layer_cooling.values = { 1, 0 };
-        CHECK(consistent_layer_time_effective_target(config, { 0, 1 }) == 6.f);
+        CHECK(consistent_layer_time_effective_target(config, { 1 }) == 6.f);
+    }
+    SECTION("more than one filament in use: the mode does nothing (stage 1, owner 2026-12-17)")
+    {
+        CHECK(consistent_layer_time_effective_target(config, { 0, 1 }) == 0.f);
+        CHECK(consistent_layer_time_effective_target(config, {}) == 6.f);
     }
     SECTION("off, target 0, spiral vase and by object do nothing")
     {

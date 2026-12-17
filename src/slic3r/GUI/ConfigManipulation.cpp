@@ -1503,10 +1503,18 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         toggle_field("consistent_layer_time_wait_retract",
                      consistent_layer_time && config->opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") != cltwOff);
     if (config->has("layer_time_speed_smoothing")) {
-        toggle_field("layer_time_speed_smoothing", !consistent_layer_time);
+        // Greyed only while the mode acts by these settings: with a target of 0, spiral vase or printing by object it
+        // does nothing and the smoothing works as set. (A multi-filament plate, where the mode does nothing too, is not
+        // known here; the slicing warning says so.)
+        const bool clt_acts = consistent_layer_time && config->has("consistent_layer_time_target") &&
+                              config->opt_float("consistent_layer_time_target") > 0. &&
+                              !(config->has("spiral_mode") && config->opt_bool("spiral_mode")) &&
+                              !(config->has("print_sequence") &&
+                                config->opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject);
+        toggle_field("layer_time_speed_smoothing", !clt_acts);
         for (auto el : { "layer_time_speed_max_variation", "layer_time_speed_max_speedup", "layer_time_speed_max_slowdown",
                          "layer_time_speed_max_time_increase", "layer_time_speed_slowdown_scope" })
-            toggle_field(el, !consistent_layer_time);
+            toggle_field(el, !clt_acts);
         const auto ltssm = config->opt_enum<LayerTimeSpeedSmoothMode>("layer_time_speed_smoothing");
         const bool ltssm_speed_up  = is_layer_time_speed_up(ltssm);
         const bool ltssm_slow_down = is_layer_time_slowdown(ltssm);
