@@ -117,3 +117,42 @@ TEST_CASE("Precool fields on Bambu Lab printers", "[PreCoolFields]")
         CHECK_FALSE(use.hotend_change);
     }
 }
+
+// Edge (tower cool phase 3, tests/design_u1_tower_cool_phase3.md 5.3): the printer's hotend_cooling_rate and
+// tower_precool_max_time are live only where the Type 2 tower reads them for the outgoing tool's dwell.
+TEST_CASE("Tower dwell fields", "[PreCoolFields]")
+{
+    SECTION("tool changer, switch on: live")
+    {
+        CHECK(precool_field_use(printer(4, true), false).tower_dwell);
+    }
+    SECTION("tool changer, switch off: grey")
+    {
+        CHECK_FALSE(precool_field_use(printer(4, false), false).tower_dwell);
+    }
+    SECTION("single extruder, SEMM, Type 1 tower: grey")
+    {
+        CHECK_FALSE(precool_field_use(printer(1, true), false).tower_dwell);
+        DynamicPrintConfig semm = printer(4, true);
+        semm.set_key_value("single_extruder_multi_material", new ConfigOptionBool(true));
+        CHECK_FALSE(precool_field_use(semm, false).tower_dwell);
+        DynamicPrintConfig type1 = printer(4, true);
+        type1.set_key_value("wipe_tower_type", new ConfigOptionEnum<WipeTowerType>(WipeTowerType::Type1));
+        CHECK_FALSE(precool_field_use(type1, false).tower_dwell);
+    }
+    SECTION("Bambu Lab two nozzles: not this dwell (its own ram timing)")
+    {
+        CHECK_FALSE(precool_field_use(printer(2, true), true).tower_dwell);
+    }
+    SECTION("defaults: rate 2 C/s, cap 15 s")
+    {
+        const DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+        REQUIRE(cfg.option("hotend_cooling_rate") != nullptr);
+        CHECK(cfg.option("hotend_cooling_rate")->serialize() == "2");
+        CHECK(cfg.opt_float("tower_precool_max_time") == 15.);
+        const ConfigOptionDef *def = print_config_def.get("tower_precool_max_time");
+        REQUIRE(def != nullptr);
+        CHECK(def->min == 0.);
+        CHECK_FALSE(print_config_def.get("hotend_cooling_rate")->label.empty());
+    }
+}

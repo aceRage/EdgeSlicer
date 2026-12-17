@@ -1249,6 +1249,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "filament_pre_cooling_temperature"
             || opt_key == "filament_pre_cooling_temperature_nc"
             || opt_key == "hotend_cooling_rate"
+            || opt_key == "tower_precool_max_time" // Edge: tower cool phase 3, the dwell WipeTower2 writes
             || opt_key == "wipe_tower_cone_angle"
             || opt_key == "wipe_tower_extra_spacing"
             || opt_key == "wipe_tower_max_purge_speed"
@@ -4103,6 +4104,35 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                                      "pre-cooled on the prime tower without %1%."),
                                 missing.size() == 1 ? missing.front() : missing.front() + _u8L(" and ") + missing.back()),
                  m_config.ooze_prevention.value ? "enable_prime_tower" : "ooze_prevention");
+    }
+
+    // Edge (tower cool phase 3, D14): one notice per filament whose computed cool-down on the tower is cut by
+    // tower_precool_max_time (the first layer's temperature too, where it is higher).
+    if (m_config.enable_pre_heating.value && extruders.size() > 1 && this->has_wipe_tower() &&
+        tower_precool_printer(m_config, this->is_BBL_printer())) {
+        for (unsigned int e : extruders) {
+            const int target = WipeTower2::tower_precool_target(m_config, e);
+            if (target <= 0)
+                continue;
+            float needed = 0.f, capped = 0.f;
+            int   from   = 0;
+            for (int temp : { int(get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, e)),
+                              int(get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, e)) }) {
+                float n = 0.f;
+                const float c = WipeTower2::tower_precool_dwell(m_config, e, temp, &n);
+                if (n > needed) {
+                    needed = n;
+                    capped = c;
+                    from   = temp;
+                }
+            }
+            if (needed > capped + 0.05f)
+                warn(Slic3r::format(_u8L("Filament %1%: cooling from %2% °C to its precooling target on the prime tower needs "
+                                         "about %3% s at the hotend cooling rate; it is limited to %4% s (Maximum tower "
+                                         "cool-down time), so the tool may not reach the target before it is put away."),
+                                    e + 1, from, int(std::lround(needed)), int(std::lround(capped))),
+                     "tower_precool_max_time");
+        }
     }
 
     if (this->has_wipe_tower() && ! m_objects.empty()) {

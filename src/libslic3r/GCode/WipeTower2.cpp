@@ -23,6 +23,7 @@
 #include "GCodeWriter.hpp"
 #include "WipeTowerInterface.hpp"
 #include "WipeTowerBands.hpp"
+#include "PreCoolingInjector.hpp" // Edge (tower cool phase 3): PreCooling::extruder_variant_value()
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
@@ -1573,6 +1574,17 @@ WipeTower2::WipeTower2(const PrintConfig&                     config,
     if (m_first_layer_speed == 0.f) // just to make sure autospeed doesn't break it.
         m_first_layer_speed = default_speed / 2.f;
 
+    // Edge (tower cool phase 3): the first layer's travel speed (as GCodeWriter::travel_speed()), and what the computed
+    // dwell of the tower pre-cool reads from the process and printer.
+    {
+        const auto ilt             = get_value_at(config, config.initial_layer_travel_speed, ConfigFlowDomain::Process, initial_tool);
+        m_first_layer_travel_speed = float(ilt.percent ? ilt.value * 0.01 * m_travel_speed : ilt.value);
+        if (m_first_layer_travel_speed <= 0.f)
+            m_first_layer_travel_speed = m_travel_speed;
+    }
+    m_standby_temperature_delta = config.standby_temperature_delta.value;
+    m_precool_max_time          = std::max(0.f, float(config.tower_precool_max_time.value));
+
     // Autospeed may be used...
     if (m_infill_speed == 0.f)
         m_infill_speed = 80.f;
@@ -1685,6 +1697,9 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_wipe_tower_max_purge_speed         = o.m_wipe_tower_max_purge_speed;
     m_perimeter_speed                    = o.m_perimeter_speed;
     m_first_layer_speed                  = o.m_first_layer_speed;
+    m_first_layer_travel_speed           = o.m_first_layer_travel_speed;
+    m_standby_temperature_delta          = o.m_standby_temperature_delta;
+    m_precool_max_time                   = o.m_precool_max_time;
     m_first_layer_idx                    = o.m_first_layer_idx;
     m_wall_type                          = o.m_wall_type;
     m_used_fillet                        = o.m_used_fillet;
@@ -1911,6 +1926,72 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
         if (!opt.is_nil(i) && !std::isnan(opt.values[i]))
             m_filpar[idx].precool_travel_time = std::max(0.f, float(opt.values[i]));
     }
+    // Edge (tower cool phase 3): the computed dwell's inputs, read only with a target.
+    m_filpar[idx].precool_idle_temperature = 0;
+    m_filpar[idx].precool_cooling_rate     = 0.f;
+    if (m_filpar[idx].precool_target > 0) {
+        m_filpar[idx].precool_idle_temperature = config.idle_temperature.values.empty() ? 0 : config.idle_temperature.get_at(idx);
+        m_filpar[idx].precool_cooling_rate     = tower_precool_cooling_rate(config, idx);
+    }
+}
+
+int WipeTower2::tower_precool_temperature(int print_temperature, int target, int idle_temperature, int standby_delta)
+{
+    if (target <= 0)
+        return 0;
+    // OozePrevention::standby_temperature(): the idle temperature when set, else print temperature + delta (the caller
+    // checked that one of the two is set, tower_precool_target()). OozePrevention::tower_precool() takes the larger.
+    const int standby = idle_temperature != 0 ? idle_temperature : print_temperature + standby_delta;
+    return std::max(target, standby);
+}
+
+float WipeTower2::tower_precool_dwell(int print_temperature, int precool_temperature, float cooling_rate, float cap, float* needed)
+{
+    float time = 0.f;
+    if (precool_temperature > 0 && precool_temperature < print_temperature && cooling_rate > 0.f && std::isfinite(cooling_rate))
+        time = float(print_temperature - precool_temperature) / cooling_rate;
+    if (cap <= 0.f)
+        time = 0.f; // 0 = no computed dwell (PR 2's tower pre-cool)
+    if (needed != nullptr)
+        *needed = time;
+    return std::min(time, std::max(0.f, cap));
+}
+
+float WipeTower2::tower_precool_cooling_rate(const PrintConfig& config, size_t filament)
+{
+    // One value per tool (index 0 for every tool when the list is shorter), or one per extruder variant on a printer
+    // whose list is packed by variant, as the Bambu pre-cooling pass reads it.
+    const double rate = PreCooling::extruder_variant_value(config, config.hotend_cooling_rate.values, filament, 0.);
+    return std::isfinite(rate) && rate > 0. ? float(rate) : 0.f;
+}
+
+float WipeTower2::tower_precool_dwell(const PrintConfig& config, size_t filament, int print_temperature, float* needed)
+{
+    const int target = tower_precool_target(config, filament);
+    const int idle   = config.idle_temperature.values.empty() ? 0 : config.idle_temperature.get_at(filament);
+    const int p      = tower_precool_temperature(print_temperature, target, idle, config.standby_temperature_delta.value);
+    return tower_precool_dwell(print_temperature, p, tower_precool_cooling_rate(config, filament),
+                               float(config.tower_precool_max_time.value), needed);
+}
+
+bool WipeTower2::tool_used_after_active_change(size_t tool) const
+{
+    // Without a planned change to look from, keep the dwell (a later use cannot be ruled out).
+    if (m_layer_info == m_plan.end() || m_active_tool_change == nullptr)
+        return true;
+    const std::vector<WipeTowerInfo::ToolChange> &changes = m_layer_info->tool_changes;
+    const WipeTowerInfo::ToolChange *const        begin   = changes.data();
+    const WipeTowerInfo::ToolChange *const        end     = begin + changes.size();
+    if (m_active_tool_change < begin || m_active_tool_change >= end)
+        return true;
+    for (const WipeTowerInfo::ToolChange *tc = m_active_tool_change + 1; tc < end; ++tc)
+        if (tc->new_tool == tool)
+            return true;
+    for (auto it = m_layer_info + 1; it != m_plan.end(); ++it)
+        for (const WipeTowerInfo::ToolChange &tc : it->tool_changes)
+            if (tc.new_tool == tool)
+                return true;
+    return false;
 }
 
 int WipeTower2::tower_precool_target(const PrintConfig& config, size_t filament)
@@ -2349,7 +2430,7 @@ float WipeTower2::predict_ramming_end_x(int old_tool, float layer_height) const
 // while the outgoing tool cools (the Bambu tower's reverse travel after its ram, WipeTower.cpp). Back and forth between
 // where the ram ended and the farther end of the row, an even number of passes, so the head ends where it started and
 // the rest of the tool change is unchanged. At most the travel speed; slower when the row is short for the time.
-void WipeTower2::precool_travel_moves(WipeTowerWriter2& writer, float xl, float xr, float seconds) const
+void WipeTower2::precool_travel_moves(WipeTowerWriter2& writer, float xl, float xr, float seconds, float max_speed_mm_s) const
 {
     const float x0 = writer.x();
     const float y  = writer.y();
@@ -2359,7 +2440,7 @@ void WipeTower2::precool_travel_moves(WipeTowerWriter2& writer, float xl, float 
     const float length = std::abs(x_far - x0);
     if (seconds <= 0.f || length < 1.f)
         return;
-    const float max_speed = std::max(1.f, m_travel_speed);                       // mm/s
+    const float max_speed = std::max(1.f, max_speed_mm_s);                       // mm/s
     const int   max_passes = 20;
     int         passes     = 2 * int(std::floor(seconds * max_speed / (2.f * length)));
     passes                 = std::clamp(passes, 2, max_passes);
@@ -2418,9 +2499,22 @@ void WipeTower2::toolchange_Unload(WipeTowerWriter2&                 writer,
     // tower afterwards for its travel time while it cools. GCode (append_tcr2) fills [tower_precool_gcode] with
     // "M400" and "M104 S<max(target, standby)> T<tool> ;cooldown tower pre-cool", or nothing; ooze prevention's standby
     // line still follows at the change. A tool with no ram visits the tower only for a travel time (precool_visit).
+    //
+    // Edge (tower cool phase 3, design 5.1/5.2, D4/D7/D12): the travel after the ram also gets the time the nozzle needs to
+    // cool from the print temperature to P (the pre-cool line's temperature) at the printer's hotend_cooling_rate, at most
+    // tower_precool_max_time, before the filament's travel time; not on the tool's last use (its heater goes off after
+    // the change), and not once the tower is finished. Cap or rate 0: PR 2's output.
     const FilamentParameters &old_fp        = m_filpar[m_current_tool];
     const bool                precool_cools = tower_precool && !m_semm && old_fp.precool_target > 0 && old_fp.precool_target < old_temperature;
-    const bool                precool_travel = precool_cools && old_fp.precool_travel_time > 0.f && !is_over_tower_height;
+    float                     precool_dwell = 0.f;
+    if (precool_cools && !is_over_tower_height && m_precool_max_time > 0.f && old_fp.precool_cooling_rate > 0.f &&
+        tool_used_after_active_change(m_current_tool))
+        precool_dwell = tower_precool_dwell(old_temperature,
+                                            tower_precool_temperature(old_temperature, old_fp.precool_target,
+                                                                      old_fp.precool_idle_temperature, m_standby_temperature_delta),
+                                            old_fp.precool_cooling_rate, m_precool_max_time);
+    const float               precool_time   = precool_dwell + old_fp.precool_travel_time;
+    const bool                precool_travel = precool_cools && precool_time > 0.f && !is_over_tower_height;
     const bool                precool        = precool_cools && (do_ramming || precool_travel);
     m_precool_visit                          = precool_travel && !do_ramming;
     if (precool)
@@ -2494,8 +2588,11 @@ void WipeTower2::toolchange_Unload(WipeTowerWriter2&                 writer,
             e_done = 0;
         }
     }
-    if (precool_travel)
-        precool_travel_moves(writer, xl, xr, old_fp.precool_travel_time);
+    if (precool_travel) {
+        // Edge (tower cool phase 3): over first-layer lines the computed dwell keeps to the first layer's travel speed.
+        const float max_speed = precool_dwell > 0.f && is_first_layer() ? std::min(m_travel_speed, m_first_layer_travel_speed) : m_travel_speed;
+        precool_travel_moves(writer, xl, xr, precool_time, max_speed);
+    }
     Vec2f end_of_ramming(writer.x(), writer.y());
     writer.change_analyzer_line_width(m_perimeter_width); // so the next lines are not affected by ramming_line_width_multiplier
 

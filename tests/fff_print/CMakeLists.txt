@@ -29,6 +29,7 @@ add_executable(${_TEST_NAME}_tests
 	test_gcodeprocessor_times.cpp
 	test_gcodewriter.cpp
 	test_avoid_crossing_perimeters.cpp
+	test_avoid_crossing_walls.cpp
 	test_input_shaping.cpp
 	test_calib_gcode.cpp
 	test_temp_retract_grid.cpp
@@ -115,6 +116,7 @@ add_executable(${_TEST_NAME}_tests
 	test_low_ram_release.cpp
 	test_post_process_after_slicing.cpp
 	test_tree_support.cpp
+	test_tree_support_path_anchors.cpp
 	test_organic_foot_gap.cpp
 	test_ooze_prevention_bambu.cpp
 	test_support_overlap_check.cpp
