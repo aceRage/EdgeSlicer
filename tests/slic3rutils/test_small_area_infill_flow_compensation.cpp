@@ -123,7 +123,7 @@ TEST_CASE("Reverting the curve row restores the preset's model in the edited con
     preset.set_key_value(key, new ConfigOptionStrings(preset_model));
     edited.set_key_value(key, new ConfigOptionStrings(edited_model));
 
-    GUI::ConfigOptionsGroup group(nullptr, wxEmptyString, &edited, true);
+    GUI::ConfigOptionsGroup group(nullptr, wxEmptyString, &edited);
     // As Tab::create_line_with_widget does: the row's option is registered, but no Field is built.
     group.get_option(key);
     REQUIRE(group.opt_map().count(key) == 1);
