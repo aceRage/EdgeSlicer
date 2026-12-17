@@ -606,29 +606,31 @@ wxRect CurveEditorPanel::chart_rect(const wxReadOnlyDC* paint_dc) const
     const wxSize dpi = GetDPI();
     const wxFont font = GetFont();
     if (m_plot_rect && m_plot_size == size && m_plot_dpi == dpi && m_plot_font == font) return *m_plot_rect;
-    std::optional<wxInfoDC> info_dc;
-    if (!paint_dc) {
-        info_dc.emplace(const_cast<CurveEditorPanel*>(this));
-        info_dc->SetFont(font);
-        paint_dc = &*info_dc;
-    }
-    const wxReadOnlyDC& dc = *paint_dc;
-    const int gap = FromDIP(8);
-    const int top = dc.GetCharHeight() + gap + dc.GetCharHeight() / 2;
-    const int bottom = 2 * dc.GetCharHeight() + 3 * gap;
-    const int height = std::max(1, size.y - top - bottom);
-    const auto& bounds = m_view_limits.bounds;
-    const int label_width = std::max(dc.GetTextExtent(m_appearance.reference_label).x,
-        axis_label_width(bounds.min_y, bounds.max_y, m_view_limits.minimum_span, height, dc, gap));
-    // Leave room for a hovered point's marker at the right edge.
-    const int right = gap;
-    // Tick length, label spacing and a small outer padding.
-    const int left = label_width + 3 * FromDIP(2);
-    m_plot_size = size;
-    m_plot_dpi = dpi;
-    m_plot_font = font;
-    m_plot_rect = wxRect(left, top, std::max(1, size.x - left - right), height);
-    return *m_plot_rect;
+    // wxInfoDC is not movable; MSVC rejects std::optional<wxInfoDC> (C2641/C2780). Use a
+    // local DC when the paint path did not pass one, without storing it in optional.
+    auto compute = [&](const wxReadOnlyDC& dc) -> wxRect {
+        const int gap = FromDIP(8);
+        const int top = dc.GetCharHeight() + gap + dc.GetCharHeight() / 2;
+        const int bottom = 2 * dc.GetCharHeight() + 3 * gap;
+        const int height = std::max(1, size.y - top - bottom);
+        const auto& bounds = m_view_limits.bounds;
+        const int label_width = std::max(dc.GetTextExtent(m_appearance.reference_label).x,
+            axis_label_width(bounds.min_y, bounds.max_y, m_view_limits.minimum_span, height, dc, gap));
+        // Leave room for a hovered point's marker at the right edge.
+        const int right = gap;
+        // Tick length, label spacing and a small outer padding.
+        const int left = label_width + 3 * FromDIP(2);
+        m_plot_size = size;
+        m_plot_dpi = dpi;
+        m_plot_font = font;
+        m_plot_rect = wxRect(left, top, std::max(1, size.x - left - right), height);
+        return *m_plot_rect;
+    };
+    if (paint_dc)
+        return compute(*paint_dc);
+    wxInfoDC info_dc(const_cast<CurveEditorPanel*>(this));
+    info_dc.SetFont(font);
+    return compute(info_dc);
 }
 
 wxPoint CurveEditorPanel::chart_point(double x_value, double y_value, const wxRect& plot) const
