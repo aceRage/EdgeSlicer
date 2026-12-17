@@ -1319,6 +1319,7 @@ static std::vector<std::string> s_Preset_print_options {
      "layer_time_speed_max_slowdown", "layer_time_speed_max_time_increase", "layer_time_speed_slowdown_scope",
      "consistent_layer_time", "consistent_layer_time_target", "consistent_layer_time_tolerance",
      "consistent_layer_time_start_layer", "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown",
+     "consistent_layer_time_wait", "consistent_layer_time_wait_retract",
      "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
      "initial_layer_infill_speed", "only_one_wall_top", 
      "timelapse_type",

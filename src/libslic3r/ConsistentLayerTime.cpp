@@ -163,22 +163,33 @@ ConsistentLayerTimeResult solve_consistent_layer_time(double t_raw, const std::f
         }
     }
 
-    if (T > 0. && res.time > T + tol)
-        res.status = ConsistentLayerTimeStatus::Long;
-    else if (T > 0. && res.time < T - tol)
-        res.status = ConsistentLayerTimeStatus::Short;
-    else
-        res.status = ConsistentLayerTimeStatus::Ok;
+    res.status = consistent_layer_time_status(res.time, T, tol);
     return res;
+}
+
+ConsistentLayerTimeStatus consistent_layer_time_status(double time, double target, double tolerance)
+{
+    const double tol = std::max(0., tolerance);
+    if (target > 0. && time > target + tol)
+        return ConsistentLayerTimeStatus::Long;
+    if (target > 0. && time < target - tol)
+        return ConsistentLayerTimeStatus::Short;
+    return ConsistentLayerTimeStatus::Ok;
 }
 
 std::string consistent_layer_time_comment(double t_raw, double target, const ConsistentLayerTimeResult &result)
 {
     char buf[200];
-    std::snprintf(buf, sizeof(buf), "; CONSISTENT_LAYER_TIME t_raw=%.2f t_out=%.2f target=%.2f speed=%.3f status=%s%s\n", t_raw,
+    std::snprintf(buf, sizeof(buf), "; CONSISTENT_LAYER_TIME t_raw=%.2f t_out=%.2f target=%.2f speed=%.3f status=%s%s", t_raw,
                   result.time, target, result.factor, consistent_layer_time_status_name(result.status),
                   result.cooling_floor ? " cooling_floor=1" : "");
-    return std::string(buf);
+    std::string out(buf);
+    if (result.wait >= 0.) {
+        std::snprintf(buf, sizeof(buf), " wait=%.2f", result.wait);
+        out += buf;
+    }
+    out += '\n';
+    return out;
 }
 
 } // namespace Slic3r

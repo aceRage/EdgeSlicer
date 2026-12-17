@@ -230,3 +230,49 @@ TEST_CASE("Consistent layer time: the effective target", "[ConsistentLayerTime]"
         CHECK(consistent_layer_time_effective_target(config, { 0 }) == 6.f);
     }
 }
+
+// PR 3 (and the PR 2 floor overshoot): the frustum's fourth layer, 2.53 s, with its inner lines all at the filament's
+// minimum print speed from a factor of 0.12 on (9.6 s there). Searched from a factor of 0.02, the floor bracket spent
+// its runs on the flat stretch and, out of runs, kept the slowest point it had: 9.56 s for an 8 s floor (PR 2 printed
+// 9.62 s). The caller now passes the factor where the lines all clamp, and the search lands in the floor band.
+TEST_CASE("Consistent layer time: the cooling floor search starts where the inner lines all reach their minimum speed", "[ConsistentLayerTime]")
+{
+    ModelLayer layer{ 1.563, 0.967 };
+    layer.lo_clamp = 0.12;
+    auto params          = params_for(8.);
+    params.cooling_floor = 8.;
+    params.floor_factor  = 0.12;
+    const double t_raw = layer(1.);
+    const auto   res   = solve_consistent_layer_time(t_raw, std::ref(layer), params);
+    CAPTURE(t_raw, res.time, res.factor, res.estimates);
+    CHECK(res.cooling_floor);
+    CHECK(res.time >= 8.);
+    CHECK(res.time <= 8.5);
+    CHECK(res.status == ConsistentLayerTimeStatus::Ok);
+}
+
+TEST_CASE("Consistent layer time: the status of a layer time", "[ConsistentLayerTime]")
+{
+    CHECK(consistent_layer_time_status(8., 8., 2.) == ConsistentLayerTimeStatus::Ok);
+    CHECK(consistent_layer_time_status(6., 8., 2.) == ConsistentLayerTimeStatus::Ok);
+    CHECK(consistent_layer_time_status(5.9, 8., 2.) == ConsistentLayerTimeStatus::Short);
+    CHECK(consistent_layer_time_status(10.1, 8., 2.) == ConsistentLayerTimeStatus::Long);
+    // No target: nothing is long or short.
+    CHECK(consistent_layer_time_status(100., 0., 2.) == ConsistentLayerTimeStatus::Ok);
+}
+
+TEST_CASE("Consistent layer time: the per-layer comment with the wait", "[ConsistentLayerTime]")
+{
+    ConsistentLayerTimeResult res;
+    res.factor = 0.5;
+    res.time   = 8.;
+    res.status = ConsistentLayerTimeStatus::Ok;
+    // The wait off: no wait field (the PR 2 line).
+    CHECK(consistent_layer_time_comment(2.5, 8., res).find("wait=") == std::string::npos);
+    res.wait = 0.;
+    CHECK(consistent_layer_time_comment(9., 8., res) ==
+          "; CONSISTENT_LAYER_TIME t_raw=9.00 t_out=8.00 target=8.00 speed=0.500 status=ok wait=0.00\n");
+    res.wait = 4.256;
+    CHECK(consistent_layer_time_comment(2.5, 8., res) ==
+          "; CONSISTENT_LAYER_TIME t_raw=2.50 t_out=8.00 target=8.00 speed=0.500 status=ok wait=4.26\n");
+}

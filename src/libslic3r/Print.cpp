@@ -1044,6 +1044,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "consistent_layer_time_start_layer",
         "consistent_layer_time_max_speedup",
         "consistent_layer_time_max_slowdown",
+        "consistent_layer_time_wait",
+        "consistent_layer_time_wait_retract",
         // Edge: minimum layer time pause position (G-code export only).
         "min_layer_time_pause_park",
         "min_layer_time_pause_park_x",
@@ -3638,6 +3640,11 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                       float_to_string_decimal_point(target, 1))
                          .str(),
                      "consistent_layer_time_target");
+            // PR 3: the wait over the prime tower needs one; the time tower that gives a single filament one is a
+            // later step.
+            if (m_config.consistent_layer_time_wait.value == cltwPrimeTower && !this->has_wipe_tower())
+                warn(L("Consistent layer time waits away from the print: this print has no prime tower to wait over."),
+                     "consistent_layer_time_wait");
         }
     }
 

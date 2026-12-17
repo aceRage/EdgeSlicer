@@ -112,6 +112,27 @@ std::optional<Vec2d> park_point(const Sites &sites, MinLayerTimePausePark mode, 
     return away_from_print(sites, from, reachable);
 }
 
+std::optional<Vec2d> tower_wait_point(const Sites &sites, const std::function<bool(const Vec2d &)> &reachable)
+{
+    if (!sites.tower || !sites.tower->defined)
+        return std::nullopt;
+    const Vec2d p = sites.tower->center();
+    if (!on_bed(sites, p) || (reachable && !reachable(p)))
+        return std::nullopt;
+    return p;
+}
+
+std::string wait_gcode(float seconds)
+{
+    const long ms = std::lround(double(std::max(0.f, seconds)) * 1000.);
+    char       buf[128];
+    if (ms <= 0)
+        std::snprintf(buf, sizeof(buf), "%s 0.00s\n", WAIT_COMMENT_TAG);
+    else
+        std::snprintf(buf, sizeof(buf), "%s %.2fs\nG4 P%ld\n", WAIT_COMMENT_TAG, double(ms) / 1000., ms);
+    return buf;
+}
+
 std::string dwell_gcode(float target, float layer_time)
 {
     const float missing = target - std::max(0.f, layer_time);

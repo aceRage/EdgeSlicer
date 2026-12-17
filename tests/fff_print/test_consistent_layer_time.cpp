@@ -19,6 +19,9 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/LayerTimeSpread.hpp"
+#include "libslic3r/GCode/MinLayerTimePause.hpp"
+#include "libslic3r/GCodeWriter.hpp"
+#include "libslic3r/Preset.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 
@@ -196,7 +199,7 @@ DynamicPrintConfig base_config()
     return config;
 }
 
-std::string slice_pyramid(const DynamicPrintConfig &config, GCodeProcessorResult &result)
+std::string slice_pyramid(const DynamicPrintConfig &config, GCodeProcessorResult &result, std::vector<BoundingBoxf> *footprints = nullptr)
 {
     // 15 x 15 mm base, 30 mm tall: from several seconds a layer at the base to a fraction of a second at the tip.
     Print       print;
@@ -205,7 +208,17 @@ std::string slice_pyramid(const DynamicPrintConfig &config, GCodeProcessorResult
     pyramid.scale(0.75f);
     std::vector<TriangleMesh> meshes{ std::move(pyramid) };
     init_print(std::move(meshes), print, model, config);
-    return Slic3r::Test::gcode(print, result);
+    std::string out = Slic3r::Test::gcode(print, result);
+    if (footprints != nullptr) {
+        const Vec3d origin = print.get_plate_origin();
+        for (const PrintObject *object : print.objects())
+            for (const PrintInstance &instance : object->instances()) {
+                const BoundingBoxf3 bb = const_cast<PrintInstance &>(instance).get_bounding_box();
+                footprints->emplace_back(Vec2d(bb.min.x() - origin.x(), bb.min.y() - origin.y()),
+                                         Vec2d(bb.max.x() - origin.x(), bb.max.y() - origin.y()));
+            }
+    }
+    return out;
 }
 
 const std::vector<float> &layer_times(const GCodeProcessorResult &result)
@@ -231,7 +244,9 @@ TEST_CASE("Consistent layer time off leaves the G-code byte-identical", "[Consis
                                      { "consistent_layer_time_tolerance", "5" },
                                      { "consistent_layer_time_start_layer", "5" },
                                      { "consistent_layer_time_max_speedup", "100%" },
-                                     { "consistent_layer_time_max_slowdown", "200%" } });
+                                     { "consistent_layer_time_max_slowdown", "200%" },
+                                     { "consistent_layer_time_wait", "away" },
+                                     { "consistent_layer_time_wait_retract", "3" } });
         GCodeProcessorResult r;
         const std::string    gcode = without_config(slice_pyramid(off, r));
         INFO(first_difference(reference, gcode));
@@ -265,9 +280,11 @@ TEST_CASE("Consistent layer time never changes the outer wall", "[ConsistentLaye
     CAPTURE(target, times.front(), times.back());
 
     DynamicPrintConfig config = base_config();
+    // The wait off (PR 3): this case checks the inner-feature solve on its own, short layers included.
     config.set_deserialize_strict({ { "consistent_layer_time", "1" },
                                     { "consistent_layer_time_target", std::to_string(int(target)) },
-                                    { "consistent_layer_time_tolerance", "1" } });
+                                    { "consistent_layer_time_tolerance", "1" },
+                                    { "consistent_layer_time_wait", "off" } });
     const double tolerance = 1.;
     GCodeProcessorResult result;
     const std::string    gcode = slice_pyramid(config, result);
@@ -360,4 +377,391 @@ TEST_CASE("Consistent layer time never changes the outer wall", "[ConsistentLaye
         CAPTURE(values.size(), all);
         CHECK(values.size() <= 1);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 3: the wait for the rest of the target (design 6.2 step 3, 6.4).
+
+namespace {
+
+struct Wait
+{
+    int    layer;
+    double seconds;
+    // The XY of the last move before the dwell: the park position.
+    Vec2d  park;
+    // Net E (relative to the print start) at the end of the last extrusion before the wait, at the G4, and just
+    // before the first extrusion after it.
+    double e_before;
+    double e_at_wait;
+    double e_after;
+};
+
+std::vector<Wait> waits(const std::string &gcode)
+{
+    std::vector<Wait>  out;
+    std::istringstream in(gcode);
+    int                layer = -1;
+    bool               relative = false, tagged = false;
+    double             e_abs = 0., e_net = 0., e_last_extrusion = 0.;
+    Vec2d              xy(0., 0.);
+    std::vector<size_t> open; // waits still waiting for the next extrusion
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (starts_with(line, ";LAYER_CHANGE") || starts_with(line, "; CHANGE_LAYER")) {
+            ++layer;
+            continue;
+        }
+        if (starts_with(line, MinLayerTimePause::WAIT_COMMENT_TAG)) {
+            tagged = true;
+            continue;
+        }
+        if (starts_with(line, "M83")) relative = true;
+        if (starts_with(line, "M82")) relative = false;
+        double v = 0.;
+        if (starts_with(line, "G92 ") && word(line, 'E', v)) {
+            e_abs = v;
+            continue;
+        }
+        if (starts_with(line, "G4 ") && tagged && word(line, 'P', v)) {
+            out.push_back({ layer, v / 1000., xy, e_last_extrusion, e_net, 0. });
+            open.push_back(out.size() - 1);
+            tagged = false;
+            continue;
+        }
+        if (!(starts_with(line, "G1 ") || starts_with(line, "G0 ") || starts_with(line, "G2 ") || starts_with(line, "G3 ")))
+            continue;
+        double de = 0.;
+        if (word(line, 'E', v)) {
+            de = relative ? v : v - e_abs;
+            if (!relative)
+                e_abs = v;
+        }
+        double x = xy.x(), y = xy.y();
+        const bool has_x = word(line, 'X', x), has_y = word(line, 'Y', y);
+        const bool extrusion = (has_x || has_y) && de > 0.;
+        if (extrusion) {
+            for (size_t i : open)
+                out[i].e_after = e_net;
+            open.clear();
+        }
+        e_net += de;
+        xy = Vec2d(x, y);
+        if (extrusion)
+            e_last_extrusion = e_net;
+    }
+    for (size_t i : open)
+        out[i].e_after = e_net;
+    return out;
+}
+
+DynamicPrintConfig wait_config(double target, const char *wait)
+{
+    DynamicPrintConfig config = base_config();
+    // No cooling floor, so the wait and the wait-off twin solve every layer the same way.
+    config.set_deserialize_strict({ { "slow_down_layer_time", "0" },
+                                    { "consistent_layer_time", "1" },
+                                    { "consistent_layer_time_target", std::to_string(int(target)) },
+                                    { "consistent_layer_time_tolerance", "1" },
+                                    { "consistent_layer_time_wait", wait },
+                                    { "consistent_layer_time_wait_retract", "2" } });
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("Consistent layer time wait options", "[ConsistentLayerTime][Config]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    CHECK(config.opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") == cltwPrimeTower);
+    CHECK(config.opt_float("consistent_layer_time_wait_retract") == 0.);
+    config.set_deserialize_strict({ { "consistent_layer_time_wait", "away" }, { "consistent_layer_time_wait_retract", "1.5" } });
+    CHECK(config.opt_serialize("consistent_layer_time_wait") == "away");
+    CHECK(config.opt_serialize("consistent_layer_time_wait_retract") == "1.5");
+    config.set_deserialize_strict("consistent_layer_time_wait", "off");
+    CHECK(config.opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") == cltwOff);
+    CHECK(PrintConfig().has("consistent_layer_time_wait"));
+    const std::vector<std::string> &options = Preset::print_options();
+    for (const char *key : { "consistent_layer_time_wait", "consistent_layer_time_wait_retract" })
+        CHECK(std::find(options.begin(), options.end(), key) != options.end());
+}
+
+TEST_CASE("Consistent layer time waits over the middle of the prime tower", "[ConsistentLayerTime]")
+{
+    MinLayerTimePause::Sites sites;
+    sites.bed = BoundingBoxf(Vec2d(0., 0.), Vec2d(250., 250.));
+    sites.objects.emplace_back(Vec2d(100., 100.), Vec2d(150., 150.));
+    const auto everywhere = std::function<bool(const Vec2d &)>();
+
+    SECTION("no tower: nothing (the caller parks away from the print)")
+    {
+        CHECK_FALSE(MinLayerTimePause::tower_wait_point(sites, everywhere));
+    }
+    sites.tower = BoundingBoxf(Vec2d(180., 200.), Vec2d(220., 230.));
+    SECTION("the middle of the tower, clear of the objects")
+    {
+        const auto p = MinLayerTimePause::tower_wait_point(sites, everywhere);
+        REQUIRE(p);
+        CHECK_THAT(p->x(), WithinAbs(200., 1e-9));
+        CHECK_THAT(p->y(), WithinAbs(215., 1e-9));
+        CHECK(sites.tower->contains(*p));
+        for (const BoundingBoxf &b : sites.objects)
+            CHECK_FALSE(b.inflated(MinLayerTimePause::OBJECT_MARGIN).contains(*p));
+    }
+    SECTION("out of the active extruder's reach: nothing")
+    {
+        CHECK_FALSE(MinLayerTimePause::tower_wait_point(sites, [](const Vec2d &q) { return q.x() < 150.; }));
+    }
+    SECTION("off the bed: nothing")
+    {
+        sites.tower = BoundingBoxf(Vec2d(240., 240.), Vec2d(270., 270.));
+        CHECK_FALSE(MinLayerTimePause::tower_wait_point(sites, everywhere));
+    }
+}
+
+TEST_CASE("Consistent layer time wait G-code", "[ConsistentLayerTime]")
+{
+    CHECK(MinLayerTimePause::wait_gcode(4.256f) == std::string(MinLayerTimePause::WAIT_COMMENT_TAG) + " 4.26s\nG4 P4256\n");
+    // The park and return alone reach the target: the block stays, without a G4.
+    CHECK(MinLayerTimePause::wait_gcode(0.f) == std::string(MinLayerTimePause::WAIT_COMMENT_TAG) + " 0.00s\n");
+}
+
+TEST_CASE("The extra wait retraction is taken and given back at the park position", "[ConsistentLayerTime][GCodeWriter]")
+{
+    const bool relative = GENERATE(false, true);
+    CAPTURE(relative);
+    GCodeWriter writer;
+    writer.config.use_relative_e_distances.value = relative;
+    writer.config.retraction_length.values       = { 0.8 };
+    writer.config.retract_restart_extra.values   = { 0. };
+    writer.set_extruders(std::vector<unsigned int>{ 0 });
+    writer.set_extruder(0);
+    REQUIRE(writer.extruder() != nullptr);
+    writer.set_position(Vec3d(50., 60., 1.));
+    writer.set_current_position_clear(true);
+    const double e0 = writer.extruder()->E();
+
+    auto [there, back] = writer.park_and_return(Vec2d(5., 5.), 1., 0., 2.);
+    REQUIRE(!there.empty());
+    REQUIRE(!back.empty());
+    // Walk the moves: E (net), and where the head is when E changes.
+    double     e = e0, e_min = e0;
+    Vec2d      xy(50., 60.);
+    std::vector<std::pair<double, Vec2d>> e_moves; // E change and the XY it happens at
+    auto walk = [&](const std::string &gcode) {
+        std::istringstream in(gcode);
+        for (std::string line; std::getline(in, line);) {
+            double v = 0., x = xy.x(), y = xy.y();
+            word(line, 'X', x);
+            word(line, 'Y', y);
+            xy = Vec2d(x, y);
+            if (word(line, 'E', v)) {
+                const double de = relative ? v : v - e;
+                e += de;
+                e_moves.emplace_back(de, xy);
+                e_min = std::min(e_min, e);
+            }
+        }
+    };
+    walk(there);
+    const double e_at_wait  = e;
+    const Vec2d  xy_at_wait = xy;
+    walk(back);
+    // At the wait: the normal retraction plus the extra.
+    CHECK_THAT(e_at_wait - e0, WithinAbs(-2.8, 1e-6));
+    CHECK_THAT(e_min - e0, WithinAbs(-2.8, 1e-6));
+    CHECK_THAT(xy_at_wait.x(), WithinAbs(5., 1e-6));
+    CHECK_THAT(xy_at_wait.y(), WithinAbs(5., 1e-6));
+    // Balanced: the writer's state (E) is unchanged, so the block can be dropped again.
+    CHECK_THAT(e - e0, WithinAbs(0., 1e-6));
+    CHECK_THAT(writer.extruder()->E(), WithinAbs(e0, 1e-12));
+    // The extra goes back over the park position; only the normal 0.8 mm goes back over the part.
+    REQUIRE(e_moves.size() == 4);
+    CHECK_THAT(e_moves[1].first, WithinAbs(-2., 1e-6));
+    CHECK_THAT(e_moves[2].first, WithinAbs(2., 1e-6));
+    CHECK_THAT(e_moves[1].second.x(), WithinAbs(5., 1e-6));
+    CHECK_THAT(e_moves[2].second.x(), WithinAbs(5., 1e-6));
+    CHECK_THAT(e_moves[3].first, WithinAbs(0.8, 1e-6));
+    CHECK_THAT(e_moves[3].second.x(), WithinAbs(50., 1e-6));
+
+    SECTION("no extra: the minimum layer time pause's block as before")
+    {
+        auto [there0, back0] = writer.park_and_return(Vec2d(5., 5.), 1., 0.);
+        CHECK(there0.find("extra") == std::string::npos);
+        CHECK(there.substr(0, there0.size()) == there0);
+    }
+}
+
+TEST_CASE("Consistent layer time waits for the rest of the target", "[ConsistentLayerTime][GCode][slow]")
+{
+    // Reference for the outer walls: the mode off and the cooling slowdown off.
+    DynamicPrintConfig reference_config = base_config();
+    reference_config.set_deserialize_strict({ { "slow_down_layer_time", "0" } });
+    GCodeProcessorResult reference_result;
+    const Parsed         reference = parse(slice_pyramid(reference_config, reference_result));
+    std::vector<float>   times(layer_times(reference_result).begin() + 1, layer_times(reference_result).end());
+    REQUIRE(times.size() > 20);
+    std::sort(times.begin(), times.end());
+    const double target    = std::max(3., std::round(double(times[times.size() / 2])));
+    const double tolerance = 1.;
+    CAPTURE(target);
+
+    // The same solve without the wait.
+    GCodeProcessorResult twin_result;
+    const Parsed         twin = parse(slice_pyramid(wait_config(target, "off"), twin_result));
+    // With the wait away from the print, 2 mm extra retraction.
+    GCodeProcessorResult      result;
+    std::vector<BoundingBoxf> footprints;
+    const std::string         gcode = slice_pyramid(wait_config(target, "away"), result, &footprints);
+    const Parsed              on    = parse(gcode);
+    const std::vector<Wait>   found = waits(gcode);
+    const std::vector<float> &t     = layer_times(result);
+
+    REQUIRE(on.clt.size() == twin.clt.size());
+    REQUIRE(on.clt_layer == twin.clt_layer);
+    CHECK(gcode.find(";_MIN_LAYER_TIME_PAUSE") == std::string::npos);
+    CHECK(gcode.find(MinLayerTimePause::COMMENT_TAG + std::string(" ")) == std::string::npos);
+
+    // Per controlled layer: the wait the comment reports and the G4 found in that layer.
+    std::vector<double> g4_of_layer(on.layers, 0.);
+    std::vector<int>    g4_count(on.layers, 0);
+    for (const Wait &w : found) {
+        REQUIRE(w.layer >= 0);
+        REQUIRE(w.layer < on.layers);
+        g4_of_layer[w.layer] += w.seconds;
+        ++g4_count[w.layer];
+    }
+    size_t waited = 0, not_waited = 0;
+    for (size_t i = 0; i < on.clt.size(); ++i) {
+        const int    layer  = on.clt_layer[i];
+        const double t_twin = field(twin.clt[i], " t_out=");
+        const double wait   = field(on.clt[i], " wait=");
+        const double t_out  = field(on.clt[i], " t_out=");
+        CAPTURE(layer, twin.clt[i], on.clt[i]);
+        REQUIRE(wait >= 0.);
+        // The wait changes no speed: the solve is the twin's.
+        CHECK(field(on.clt[i], " speed=") == field(twin.clt[i], " speed="));
+        CHECK(g4_count[layer] <= 1);
+        if (layer + 1 >= on.layers) {
+            // The last layer has no block.
+            CHECK(wait == 0.);
+            continue;
+        }
+        if (std::abs(t_twin - (target - tolerance)) < 0.05)
+            continue; // on the edge of the band: either is right
+        if (t_twin < target - tolerance) {
+            // Short of the band: waits for the rest, after the park and return moves.
+            ++waited;
+            CHECK(wait > 0.);
+            CHECK(wait <= target - t_twin + 1e-3);
+            CHECK(wait >= target - t_twin - 3.);
+            CHECK_THAT(g4_of_layer[layer], WithinAbs(wait, 0.006));
+            CHECK_THAT(t_out, WithinAbs(target, 0.01));
+            CHECK(on.clt[i].find("status=ok") != std::string::npos);
+            // And the processor agrees.
+            CHECK_THAT(double(t[layer]), WithinAbs(target, tolerance));
+        } else {
+            // In the band (or long): no wait.
+            ++not_waited;
+            CHECK(wait == 0.);
+            CHECK(g4_count[layer] == 0);
+            CHECK_THAT(t_out, WithinAbs(t_twin, 1e-6));
+        }
+    }
+    CAPTURE(waited, not_waited, found.size());
+    CHECK(waited > 5);
+    CHECK(not_waited > 5);
+    CHECK(found.size() >= waited);
+
+    {
+        INFO("each wait parks clear of the part, retracted by the normal length plus the extra, and gives it all back");
+        for (const Wait &w : found) {
+            CAPTURE(w.layer, w.park.x(), w.park.y(), w.e_before, w.e_at_wait, w.e_after);
+            for (const BoundingBoxf &b : footprints)
+                CHECK_FALSE(b.inflated(MinLayerTimePause::OBJECT_MARGIN - 0.01).contains(w.park));
+            CHECK(w.e_at_wait <= w.e_before - 2. + 1e-4);
+            CHECK_THAT(w.e_after, WithinAbs(w.e_before, 1e-3));
+        }
+    }
+    {
+        INFO("outer-wall moves: same feed rate and extrusion as with the mode off and no cooling slowdown");
+        REQUIRE(on.outer.size() == reference.outer.size());
+        size_t mismatches = 0;
+        for (size_t i = 0; i < on.outer.size(); ++i)
+            mismatches += on.outer[i].layer != reference.outer[i].layer ||
+                          std::abs(on.outer[i].feedrate - reference.outer[i].feedrate) > 1e-6 ||
+                          std::abs(on.outer[i].extruded - reference.outer[i].extruded) > 1e-5;
+        CHECK(mismatches == 0);
+        REQUIRE(on.inner.size() == twin.inner.size());
+        size_t inner_mismatches = 0;
+        for (size_t i = 0; i < on.inner.size(); ++i)
+            inner_mismatches += std::abs(on.inner[i].feedrate - twin.inner[i].feedrate) > 1e-6;
+        CHECK(inner_mismatches == 0);
+    }
+    {
+        INFO("no temperature commands are added, one part fan value");
+        auto count = [](const std::string &text, const char *what) {
+            size_t n = 0;
+            for (size_t pos = text.find(what); pos != std::string::npos; pos = text.find(what, pos + 1))
+                ++n;
+            return n;
+        };
+        GCodeProcessorResult off_result;
+        const std::string    off = slice_pyramid(reference_config, off_result);
+        CHECK(count(gcode, "\nM104") == count(off, "\nM104"));
+        CHECK(count(gcode, "\nM109") == count(off, "\nM109"));
+        std::set<int> values;
+        for (const auto &[layer, value] : on.fans)
+            if (layer >= 1 && layer + 1 < on.layers)
+                values.insert(value);
+        CHECK(values.size() <= 1);
+    }
+    {
+        INFO("the spread: more layers together than without the wait, and the waits are in the time estimate");
+        const LayerTimeSpread before = compute_layer_time_spread(layer_times(twin_result));
+        const LayerTimeSpread after  = compute_layer_time_spread(t);
+        CAPTURE(before.in_band, after.in_band);
+        CHECK(after.in_band > before.in_band);
+        double total_wait = 0.;
+        for (const Wait &w : found)
+            total_wait += w.seconds;
+        const size_t normal = static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal);
+        CHECK(result.print_statistics.modes[normal].time - twin_result.print_statistics.modes[normal].time >= 0.95 * total_wait);
+    }
+    {
+        INFO("over the prime tower without a prime tower waits where away waits");
+        GCodeProcessorResult tower_result;
+        const std::string    tower = slice_pyramid(wait_config(target, "prime_tower"), tower_result);
+        INFO(first_difference(without_config(gcode), without_config(tower)));
+        CHECK(without_config(tower) == without_config(gcode));
+    }
+}
+
+TEST_CASE("Consistent layer time waits up to the cooling floor near the target", "[ConsistentLayerTime][GCode][slow]")
+{
+    // The target is the filament's minimum layer time with a wide tolerance: a layer inside the band but under the
+    // floor still waits (to the target), and the floor's own slowdown is not used while a wait is possible.
+    DynamicPrintConfig config = base_config();
+    config.set_deserialize_strict({ { "slow_down_layer_time", "6" },
+                                    { "consistent_layer_time", "1" },
+                                    { "consistent_layer_time_target", "6" },
+                                    { "consistent_layer_time_tolerance", "3" },
+                                    { "consistent_layer_time_wait", "away" } });
+    GCodeProcessorResult result;
+    const Parsed         on = parse(slice_pyramid(config, result));
+    REQUIRE(!on.clt.empty());
+    size_t in_band_waits = 0;
+    for (size_t i = 0; i < on.clt.size(); ++i) {
+        const int layer = on.clt_layer[i];
+        if (layer + 1 >= on.layers)
+            continue; // the last layer has no block
+        CAPTURE(layer, on.clt[i]);
+        CHECK(field(on.clt[i], " t_out=") >= 6. - MinLayerTimePause::MIN_PAUSE_S - 1e-6);
+        CHECK(on.clt[i].find("cooling_floor=1") == std::string::npos);
+        const double wait = field(on.clt[i], " wait=");
+        if (wait > 0. && field(on.clt[i], " t_out=") - wait >= 6. - 3.)
+            ++in_band_waits;
+    }
+    CHECK(in_band_waits > 0);
 }

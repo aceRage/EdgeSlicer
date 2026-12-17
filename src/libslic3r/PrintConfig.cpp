@@ -408,6 +408,13 @@ static t_config_enum_values s_keys_map_MinLayerTimePausePark {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(MinLayerTimePausePark)
 
+static t_config_enum_values s_keys_map_ConsistentLayerTimeWait {
+    { "off",           cltwOff },
+    { "prime_tower",   cltwPrimeTower },
+    { "away",          cltwAway }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ConsistentLayerTimeWait)
+
 static t_config_enum_values s_keys_map_GapFillTarget {
     { "everywhere",        gftEverywhere },
     { "topbottom",        gftTopBottom },
@@ -7800,14 +7807,50 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Max inner slowdown");
     def->category = L("Speed");
     def->tooltip = L("How much slower inner walls, infill and support may print on a layer shorter than the target. "
-                     "100% means down to half their speed, never below the filament's minimum print speed. A layer "
-                     "still shorter than the filament's minimum layer time is slowed further, down to the minimum "
-                     "print speed, to keep its cooling.");
+                     "100% means down to half their speed, never below the filament's minimum print speed. The wait "
+                     "below covers the rest. With the wait off, a layer still shorter than the filament's minimum "
+                     "layer time is slowed further, down to the minimum print speed, to keep its cooling.");
     def->sidetext = "%";
     def->min = 0;
     def->max = 500;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionPercent(100));
+
+    // Edge: consistent layer time PR 3. A layer still short of the target after the inner-feature slowdown waits
+    // for the rest: the minimum layer time pause's park-and-return block, filled in from the solved layer time.
+    def = this->add("consistent_layer_time_wait", coEnum);
+    def->label = L("Wait for the rest");
+    def->category = L("Speed");
+    def->tooltip = L("Where a layer still shorter than the target (by more than the tolerance, or under the "
+                     "filament's minimum layer time) waits for the time it lacks. The head retracts, lifts, moves "
+                     "there, waits with the fan running, then comes back and carries on; the outer wall is not "
+                     "changed. Over the prime tower: above the middle of the prime tower, so ooze falls on the "
+                     "tower, not the part; without a prime tower it waits away from the print. Away from the "
+                     "print: where the minimum layer time pause would park (its \"Pause position\" settings). "
+                     "Off: no wait; a short layer is slowed down to the filament's minimum layer time where its "
+                     "inner features allow it and otherwise stays short. Not after the last layer.");
+    def->enum_keys_map = &ConfigOptionEnum<ConsistentLayerTimeWait>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("prime_tower");
+    def->enum_values.push_back("away");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Over the prime tower"));
+    def->enum_labels.push_back(L("Away from the print"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ConsistentLayerTimeWait>(cltwPrimeTower));
+
+    def = this->add("consistent_layer_time_wait_retract", coFloat);
+    def->label = L("Extra retraction while waiting");
+    def->category = L("Speed");
+    def->tooltip = L("Filament pulled back on top of the normal retraction once the head has reached the wait "
+                     "position, and pushed back there after the wait, before the head returns. Less ooze while "
+                     "waiting; the extra is given back over the wait position, not over the part. 0 = the normal "
+                     "retraction only. Not with firmware retraction.");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
 
     // Edge: minimum layer time pause. The filament's cooling slowdown cannot stretch a very small layer
     // (a thin spike) past its minimum print speed; this parks the head and waits for the rest.

@@ -426,6 +426,13 @@ enum MinLayerTimePausePark {
     mltpCustom      = 2
 };
 
+// Edge (consistent layer time, PR 3): where a controlled layer waits for the time it still lacks.
+enum ConsistentLayerTimeWait {
+    cltwOff         = 0,
+    cltwPrimeTower  = 1,
+    cltwAway        = 2
+};
+
 enum LiftType {
     NormalLift,
     SpiralLift,
@@ -1384,6 +1391,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSpeedSmoothMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSlowdownScope)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(MinLayerTimePausePark)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ConsistentLayerTimeWait)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
@@ -3051,6 +3059,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,                 consistent_layer_time_start_layer))
     ((ConfigOptionPercent,             consistent_layer_time_max_speedup))
     ((ConfigOptionPercent,             consistent_layer_time_max_slowdown))
+    // Edge: consistent layer time PR 3, the wait for the rest of the target.
+    ((ConfigOptionEnum<ConsistentLayerTimeWait>, consistent_layer_time_wait))
+    ((ConfigOptionFloat,               consistent_layer_time_wait_retract))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.

@@ -43,6 +43,9 @@ enum class ConsistentLayerTimeStatus {
 
 const char *consistent_layer_time_status_name(ConsistentLayerTimeStatus status);
 
+// The status of a layer of `time` seconds for `target` and `tolerance` (target 0: always Ok).
+ConsistentLayerTimeStatus consistent_layer_time_status(double time, double target, double tolerance);
+
 struct ConsistentLayerTimeParams
 {
     // Seconds.
@@ -72,6 +75,9 @@ struct ConsistentLayerTimeResult
     bool                      cooling_floor = false;
     // Timer runs used, not counting the run at factor 1.
     int                       estimates = 0;
+    // PR 3: the wait at the end of the layer, in seconds, included in `time`; < 0 when the wait is off (the comment
+    // then has no wait field).
+    double                    wait = -1.;
 };
 
 // t_raw: the layer time at factor 1. time_at_factor(f): the layer time with the eligible lines at factor f.
@@ -80,7 +86,8 @@ ConsistentLayerTimeResult solve_consistent_layer_time(double t_raw, const std::f
 
 // The per-layer G-code comment, ending with '\n':
 // "; CONSISTENT_LAYER_TIME t_raw=12.30 t_out=20.10 target=20.00 speed=0.612 status=ok"
-// plus " cooling_floor=1" when the cooling floor applied.
+// plus " cooling_floor=1" when the cooling floor applied, and " wait=4.20" (seconds, included in t_out) when the
+// wait is on.
 std::string consistent_layer_time_comment(double t_raw, double target, const ConsistentLayerTimeResult &result);
 
 } // namespace Slic3r

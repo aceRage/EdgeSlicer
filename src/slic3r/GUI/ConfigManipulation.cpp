@@ -1495,8 +1495,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // replaces, is greyed while it is (design D13).
     const bool consistent_layer_time = config->has("consistent_layer_time") && config->opt_bool("consistent_layer_time");
     for (auto el : { "consistent_layer_time_target", "consistent_layer_time_tolerance", "consistent_layer_time_start_layer",
-                     "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown" })
+                     "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown", "consistent_layer_time_wait",
+                     "consistent_layer_time_wait_retract" })
         toggle_line(el, consistent_layer_time);
+    // Edge (consistent layer time PR 3): the extra retraction only with a wait.
+    if (config->has("consistent_layer_time_wait"))
+        toggle_field("consistent_layer_time_wait_retract",
+                     consistent_layer_time && config->opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") != cltwOff);
     if (config->has("layer_time_speed_smoothing")) {
         toggle_field("layer_time_speed_smoothing", !consistent_layer_time);
         for (auto el : { "layer_time_speed_max_variation", "layer_time_speed_max_speedup", "layer_time_speed_max_slowdown",

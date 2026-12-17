@@ -576,7 +576,10 @@ private:
         const bool                       prime_extruder = false);
     // Edge (min_layer_time_pause): the park-and-return block that ends a layer whose pause target is `target`
     // seconds (see GCode/MinLayerTimePause.hpp), or empty when there is nowhere to park.
-    std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target);
+    // Edge (consistent layer time PR 3): clt_wait != cltwOff makes it the mode's wait block (cltwPrimeTower parks
+    // over the prime tower when there is one), with extra_retract mm taken and given back at the park position.
+    std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
+                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0.);
     // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
     // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
     // and export G-code into file.
