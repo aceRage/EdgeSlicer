@@ -67,20 +67,16 @@ bool read_number(wxString text, double& value)
 
 void size_editor_button(Button& button, int horizontal_padding = 5)
 {
-    // Button retains its own minimum and padding in pixels, outside wx's DPI scaling.
+    // Edge Button has no GetType / SetIconSpacing (Orca Icon type). Compact + padding only.
     button.SetMinSize(wxDefaultSize);
     button.SetFont(Label::Body_12);
     button.SetCornerRadius(button.FromDIP(4));
-    int spacing = 0;
-    if (button.GetType() == ButtonType::Icon) {
-        spacing = button.GetLabel().empty() ? 0 : button.FromDIP(4);
-        button.SetIconSpacing(spacing);
-        button.SetPaddingSize(button.FromDIP(wxSize(horizontal_padding, 5)));
-    }
-    button.SetMinSize(wxSize(button.GetMinSize().x + spacing, button.FromDIP(26)));
+    button.SetPaddingSize(button.FromDIP(wxSize(horizontal_padding, 5)));
+    button.SetMinSize(wxSize(button.GetMinSize().x, button.FromDIP(26)));
 }
 
 // Native grid header bevels ignore the dialog's border colour on Windows.
+// Edge wx 3.1.5: no DrawHighlighted on header renderers (wx 3.3+).
 template<class Header>
 class FlatGridHeaderRenderer : public Header
 {
@@ -91,11 +87,6 @@ public:
         dc.DrawLine(rect.GetRight(), rect.GetTop(), rect.GetRight(), rect.GetBottom());
         dc.DrawLine(rect.GetLeft(), rect.GetBottom(), rect.GetRight(), rect.GetBottom());
         rect.Deflate(1);
-    }
-
-    void DrawHighlighted(const wxGrid& grid, wxDC& dc, wxRect& rect, int, int) const override
-    {
-        DrawBorder(grid, dc, rect);
     }
 };
 
@@ -113,11 +104,31 @@ private:
 };
 
 #ifdef __WXMSW__
+// Edge wx 3.1.5 has no wxDisplay::GetFromRect (wx 3.2+). Largest geometry intersection wins.
+int display_from_rect(const wxRect& rect)
+{
+    int best = wxNOT_FOUND;
+    int best_area = 0;
+    for (unsigned i = 0; i < wxDisplay::GetCount(); ++i) {
+        const wxRect overlap = wxDisplay(i).GetGeometry().Intersect(rect);
+        if (overlap.IsEmpty())
+            continue;
+        const int area = overlap.GetWidth() * overlap.GetHeight();
+        if (area > best_area) {
+            best_area = area;
+            best = int(i);
+        }
+    }
+    if (best != wxNOT_FOUND)
+        return best;
+    return wxDisplay::GetFromPoint(rect.GetTopLeft() + wxSize(rect.GetWidth() / 2, rect.GetHeight() / 2));
+}
+
 // Windows gives a window the DPI of the display that has the largest part of it, so a rescaled
 // rect left mostly on another display changes the DPI back. Move it only then, into the display.
 void keep_on_display(wxRect& rect, int display, const wxSize& min_size)
 {
-    if (display == wxNOT_FOUND || wxDisplay::GetFromRect(rect) == display)
+    if (display == wxNOT_FOUND || display_from_rect(rect) == display)
         return;
     const wxRect area = wxDisplay(unsigned(display)).GetClientArea();
     // A dialog larger than its display has no use, the content scrolls. A rect that fits the area
@@ -126,7 +137,7 @@ void keep_on_display(wxRect& rect, int display, const wxSize& min_size)
                         std::max(min_size.y, std::min(rect.height, area.height))));
     rect.x = std::max(area.x, std::min(rect.x, area.GetRight() + 1 - rect.width));
     rect.y = std::max(area.y, std::min(rect.y, area.GetBottom() + 1 - rect.height));
-    if (wxDisplay::GetFromRect(rect) == display)
+    if (display_from_rect(rect) == display)
         return;
     // Only a minimum size larger than the area overflows it, and the left/top aligned rect puts the
     // overflow on a neighbour that got the largest part. Try the overflow on the other side, which may
@@ -136,7 +147,7 @@ void keep_on_display(wxRect& rect, int display, const wxSize& min_size)
                            rect.height > area.height ? area.GetBottom() + 1 - rect.height : aligned.y);
     for (const wxPoint& position : {wxPoint(opposite.x, aligned.y), wxPoint(aligned.x, opposite.y), opposite}) {
         rect.SetPosition(position);
-        if (position != aligned && wxDisplay::GetFromRect(rect) == display &&
+        if (position != aligned && display_from_rect(rect) == display &&
             wxDisplay::GetFromPoint(wxPoint(std::max(rect.x, area.x), rect.y)) != wxNOT_FOUND)
             return;
     }
@@ -394,7 +405,7 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     });
     auto make_action_button = [rescale_on_change](wxWindow* parent, const wxString& label, const wxString& icon, int horizontal_padding = 5) {
         auto* button = new Button(parent, label, icon, 0, 16);
-        button->SetStyle(ButtonStyle::Regular, ButtonType::Icon);
+        button->SetStyle(ButtonStyle::Regular, ButtonType::Compact); // Edge has no ButtonType::Icon
         size_editor_button(*button, horizontal_padding);
         rescale_on_change(button, [button, horizontal_padding] {
             button->Rescale();
@@ -555,8 +566,9 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
         layout_actions();
     });
 
+    // Edge wx 3.1.5: no wxST_WRAP; Wrap() is applied when the status text is set.
     m_status = new wxStaticText(plot_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-                              wxST_WRAP | wxST_NO_AUTORESIZE);
+                              wxST_NO_AUTORESIZE);
     m_status->SetMinSize(wxSize(1, -1));
     m_status->SetFont(Label::Body_12);
     m_status->SetForegroundColour(wxColour("#E14747"));
@@ -573,7 +585,10 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
         // Wrap retains the original text. Resetting the label would leave it
         // unwrapped when wxWidgets skips wrapping again at the same width.
         // Native static text adds a pixel to its measured width on Windows.
-        help->Wrap(std::max(FromDIP(240), width - FromDIP(30) - 1));
+        const int wrap_width = std::max(FromDIP(240), width - FromDIP(30) - 1);
+        help->Wrap(wrap_width);
+        if (m_status->IsShown())
+            m_status->Wrap(wrap_width);
         editors->SetOrientation(wxHORIZONTAL);
         auto* plot_item = editors->GetItem(plot_panel);
         auto* table_item = editors->GetItem(m_table_panel);
@@ -659,7 +674,7 @@ void CurveEditorDialog::on_dpi_changed(const wxRect&)
     const bool suggested = !m_dpi_suggested.rect.IsEmpty() && GetSize() == m_dpi_suggested.size;
     wxRect rect = suggested ? wxRect(GetPosition() + m_dpi_suggested.rect.GetPosition(), m_dpi_suggested.rect.GetSize())
                             : wxRect(GetPosition(), GetSize() * (double(scale_factor()) / prev_scale_factor()));
-    const int display = wxDisplay::GetFromRect(suggested ? rect : GetRect());
+    const int display = display_from_rect(suggested ? rect : GetRect());
     m_dpi_suggested = {};
 #endif
     m_chart->finish_drag();
@@ -865,7 +880,8 @@ bool CurveEditorDialog::read_points(std::vector<double>& x, std::vector<double>&
     if (m_status_text != status) {
         m_status_text = status;
         m_status->SetLabel(status);
-        m_status->Wrap(-1);
+        if (!status.empty())
+            m_status->Wrap(std::max(FromDIP(240), m_content->GetClientSize().x - FromDIP(30) - 1));
         m_status->Show(!status.empty());
         layout_content();
     }
