@@ -29,75 +29,9 @@
 #include "TriangleMesh.hpp"
 #include "TriangleSelector.hpp"
 #include "BoundingBox.hpp"
-#include "AABBTreeIndirect.hpp"
-
-#include <tbb/parallel_for.h>
-#include <tbb/blocked_range.h>
+#include "TextureDisplacement.hpp"
 
 namespace Slic3r {
-
-// ---- Minimal port from upstream TextureDisplacement.cpp (upstream @ 069bd402) ----
-// The full TextureDisplacement feature is not ported yet; only the UV-channel
-// transfer used by apply_painted_mesh_to_volume() is needed by the texture-to-color
-// pipeline. When TextureDisplacement lands, delete these and include its header.
-
-// Barycentric weights of `p` in the triangle (a, b, c), expressed against the edges
-// (b - a) and (c - a): p ~= (1 - w1 - w2) * a + w1 * b + w2 * c. `p` is projected onto the triangle's
-// plane, so a point a hair off the surface still reports the weights of its foot point. A degenerate
-// triangle reports its centroid, the only coordinate that means anything there.
-static void barycentric_weights(const Vec3f &a, const Vec3f &b, const Vec3f &c, const Vec3f &p, float &w1, float &w2)
-{
-    const Vec3f e0 = b - a, e1 = c - a, ep = p - a;
-    const float d00 = e0.dot(e0), d01 = e0.dot(e1), d11 = e1.dot(e1), dp0 = ep.dot(e0), dp1 = ep.dot(e1);
-    const float den = d00 * d11 - d01 * d01;
-    if (std::abs(den) <= 1e-20f) {
-        w1 = w2 = 1.f / 3.f;
-        return;
-    }
-    w1 = (d11 * dp0 - d01 * dp1) / den;
-    w2 = (d00 * dp1 - d01 * dp0) / den;
-}
-
-// Resample a per-corner UV channel (src_uv, three entries per triangle of src_mesh) onto
-// dst_mesh by closest point: every destination corner samples the barycentric-interpolated
-// UV of its nearest point on the source surface. Corners farther than `max_distance`
-// from the source get (0, 0); pass a negative max_distance for no limit.
-static std::vector<Vec2f> transfer_uv_channel(const indexed_triangle_set &src_mesh,
-                                              const std::vector<Vec2f>   &src_uv,
-                                              const indexed_triangle_set &dst_mesh,
-                                              float                       max_distance = -1.f)
-{
-    if (src_mesh.indices.empty() || dst_mesh.indices.empty() || src_uv.size() != src_mesh.indices.size() * 3)
-        return {};
-
-    const AABBTreeIndirect::Tree3f tree =
-        AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(src_mesh.vertices, src_mesh.indices);
-    const float limit2 = max_distance >= 0.f ? max_distance * max_distance : std::numeric_limits<float>::max();
-
-    std::vector<Vec2f> out(dst_mesh.indices.size() * 3, Vec2f::Zero());
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, dst_mesh.indices.size()),
-                      [&](const tbb::blocked_range<size_t> &range) {
-        for (size_t j = range.begin(); j < range.end(); ++j) {
-            const stl_triangle_vertex_indices &tri = dst_mesh.indices[j];
-            for (int k = 0; k < 3; ++k) {
-                const Vec3f &p = dst_mesh.vertices[size_t(tri[k])];
-                size_t       hit = 0;
-                Vec3f        foot;
-                const float  d2 = AABBTreeIndirect::squared_distance_to_indexed_triangle_set(
-                    src_mesh.vertices, src_mesh.indices, tree, p, hit, foot);
-                if (d2 < 0.f || d2 > limit2 || hit >= src_mesh.indices.size())
-                    continue; // nowhere near the source surface: (0, 0), as documented
-                const stl_triangle_vertex_indices &st = src_mesh.indices[hit];
-                float w1 = 0.f, w2 = 0.f;
-                barycentric_weights(src_mesh.vertices[size_t(st[0])], src_mesh.vertices[size_t(st[1])],
-                                    src_mesh.vertices[size_t(st[2])], foot, w1, w2);
-                const Vec2f *uv        = &src_uv[hit * 3];
-                out[j * 3 + size_t(k)] = (1.f - w1 - w2) * uv[0] + w1 * uv[1] + w2 * uv[2];
-            }
-        }
-    });
-    return out;
-}
 
 static cv::Mat decode_texture_image(const TextureImage& img) {
     if (img.data.empty())

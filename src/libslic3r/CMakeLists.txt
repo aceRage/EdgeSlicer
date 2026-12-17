@@ -832,10 +832,10 @@ set(lisbslic3r_sources
     TextureDisplacementGuards.hpp
     TexturePainting.cpp
     TexturePainting.hpp
+    # TextureToColor/*.cpp live in libslic3r_cgal (CGAL + Eigen solvers need non-MPL2 Eigen;
+    # libslic3r gets EIGEN_MPL2_ONLY via QuadriFlow). Headers stay here for the public include path.
     TextureToColor/TextureToColor.hpp
-    TextureToColor/TextureToColor.cpp
     TextureToColor/ColorUtils.hpp
-    TextureToColor/ColorUtils.cpp
     TextureBake/TextureBakeIndex.cpp
     TextureBake/TextureBakeIndex.hpp
     TextureBake/TextureBakeSubdivide.cpp
@@ -938,8 +938,6 @@ slic3r_unity_build(libslic3r SKIP
     Format/GLTF.cpp                 # defines CGLTF_IMPLEMENTATION before its include
     Format/AssimpImport.cpp         # Assimp headers + heavy FBX/glTF path; keep out of unity batches
     TexturePainting.cpp             # OpenCV + TextureToColor bridge; large TU
-    TextureToColor/TextureToColor.cpp # CGAL inline repair/cluster; keep alone
-    TextureToColor/ColorUtils.cpp   # CIEDE2000 helpers; keep alone
     FilamentGroup.cpp               # namespace-scope using namespace FilamentGroupUtils - FilamentInfo ambiguity
     Format/ZipperArchiveImport.cpp  # read_ini()/CONFIG_FNAME also in Format/SL1.cpp
     Arrange.cpp                     # namespace-scope using namespace libnest2d
@@ -994,8 +992,15 @@ add_library(libslic3r_cgal STATIC
     # SM Texture-to-Multicolor mesh repair (CGAL). Named TextureImportMeshRepair to avoid
     # clashing with Edge's OpenVDB MeshRepair.hpp (voxel remesh / round).
     TextureImportMeshRepair.hpp TextureImportMeshRepair.cpp
+    # TextureToColor clustering / remesh / SDF pull CGAL Eigen_solver_traits (SimplicialCholesky).
+    # Must not compile under libslic3r's EIGEN_MPL2_ONLY (from QuadriFlow).
+    TextureToColor/TextureToColor.cpp
+    TextureToColor/ColorUtils.cpp
 )
-target_include_directories(libslic3r_cgal PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(libslic3r_cgal PRIVATE
+    ${CMAKE_CURRENT_BINARY_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor
+)
 
 # Reset compile options of libslic3r_cgal. Despite it being linked privately, CGAL options
 # (-frounding-math) still propagate to dependent libs which is not desired.
@@ -1013,13 +1018,14 @@ if (_opts)
     target_compile_options(libslic3r_cgal PRIVATE "${_opts_bad}")
 endif()
 
-# TextureImportMeshRepair uses TBB; TextureToColor compiles CGAL inline inside libslic3r and
-# must see the same CGAL_LINKED_WITH_TBB layout as libslic3r_cgal (SM alpha).
+# TextureImportMeshRepair + TextureToColor use TBB; keep CGAL_LINKED_WITH_TBB on both this
+# target and libslic3r so Kd_tree layouts cannot mix across the link.
 target_compile_definitions(libslic3r_cgal PRIVATE CGAL_LINKED_WITH_TBB)
 if (WIN32)
     target_compile_definitions(libslic3r_cgal PRIVATE NOMINMAX)
 endif ()
-target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} eigen admesh libigl mcut boost_libs TBB::tbb)
+# opencv_world: TextureToColor.cpp samples cv::Mat textures (same as libslic3r).
+target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} eigen admesh libigl mcut boost_libs TBB::tbb opencv_world)
 
 if (MSVC AND "${CMAKE_SIZEOF_VOID_P}" STREQUAL "4") # 32 bit MSVC workaround
     target_compile_definitions(libslic3r_cgal PRIVATE CGAL_DO_NOT_USE_MPZF)
@@ -1028,7 +1034,8 @@ endif ()
 encoding_check(libslic3r)
 
 target_compile_definitions(libslic3r PUBLIC -DUSE_TBB -DTBB_USE_CAPTURED_EXCEPTION=0)
-# Match libslic3r_cgal so TextureToColor/ CGAL inline code cannot mix Kd_tree layouts.
+# Match libslic3r_cgal so any remaining CGAL use in libslic3r (e.g. VoronoiUtilsCgal) cannot
+# mix Kd_tree layouts with TextureToColor / TextureImportMeshRepair.
 target_compile_definitions(libslic3r PUBLIC CGAL_LINKED_WITH_TBB)
 # Python plugins: the lifecycle-event fire sites in Print / GCode / Preset (LifecycleFire.hpp)
 # compile only with the flag. PRIVATE, so libslic3r's consumers are unchanged; libslic3r_gui
