@@ -11,6 +11,7 @@
 #include "GCode.hpp"
 #include "ToolSlots.hpp"
 #include "AdaptiveLayerMerge.hpp"
+#include "ConsistentLayerTime.hpp"
 #include "GCodeReader.hpp"
 #include "CostEstimate.hpp"
 #include "LocalZOrderOptimizer.hpp"
@@ -4715,6 +4716,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         }
     }
 
+    // Edge (consistent layer time): whether the mode acts in this export, from the filaments it prints with (stage 1:
+    // one filament only). The CoolingBuffer, the layer time speed smoothing switch and the speed markers read it.
+    {
+        std::vector<unsigned int> clt_filaments;
+        for (const Extruder &extruder : m_writer.extruders())
+            clt_filaments.push_back(extruder.id());
+        m_consistent_layer_time_target = consistent_layer_time_effective_target(m_config, clt_filaments);
+    }
     m_cooling_buffer = make_unique<CoolingBuffer>(*this);
     m_cooling_buffer->set_current_extruder(initial_extruder_id);
     m_min_layer_pause_sites.reset();
@@ -4723,8 +4732,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // keeps today's streaming path (no extra layer buffer). The TBB filter is still
     // present as a no-op identity when this pointer is null. spiral_mode is identity
     // inside the filter (no buffer / no F rewrite).
-    // Edge (consistent layer time, design D13): ignored while consistent layer time is on, which replaces it.
-    if (m_config.layer_time_speed_smoothing.value != ltssmOff && ! m_config.consistent_layer_time.value)
+    // Edge (consistent layer time, design D13): ignored while consistent layer time acts, which replaces it. When the
+    // mode does nothing (target 0, spiral vase, by object, more than one filament) the smoothing works as set.
+    if (m_config.layer_time_speed_smoothing.value != ltssmOff && m_consistent_layer_time_target <= 0.f)
         m_layer_time_speed_smoothing = make_unique<LayerTimeSpeedSmoothingFilter>(m_config);
 
     // Orca: Initialise AdaptivePA processor filter
@@ -13972,7 +13982,12 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             Polyline l(p);
             total_length = l.length() * SCALING_FACTOR;
         }
-        m_writer.set_speed(gcode, last_set_speed, "", comment);
+        // Edge (consistent layer time): a segment slowed below the path's own speed (overhang or curled-perimeter
+        // slowdown) carries CLT_FIXED_SPEED_MARKER, so the mode keeps its speed (design 6.1: overhangs are fixed time).
+        // Only while the mode acts; CoolingBuffer strips the marker.
+        const std::string fixed_speed_comment = m_consistent_layer_time_target > 0.f && !comment.empty() ?
+                                                    comment + CLT_FIXED_SPEED_MARKER : comment;
+        m_writer.set_speed(gcode, last_set_speed, "", last_set_speed < F - 60 ? fixed_speed_comment : comment);
         Vec2d prev            = this->point_to_gcode_quantized(new_points[0].p);
         bool  pre_fan_enabled = false;
         bool  cur_fan_enabled = false;
@@ -14060,7 +14075,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
                 last_set_speed = F;
                 zaa_speed_h_ref = 0.;
             } else if ((std::abs(last_set_speed - new_speed) > 60)) {
-                m_writer.set_speed(gcode, new_speed, "", comment);
+                m_writer.set_speed(gcode, new_speed, "", new_speed < F - 60 ? fixed_speed_comment : comment);
                 last_set_speed = new_speed;
                 // ZAA: the base feed rate just changed, so any scaled F in force is stale.
                 zaa_speed_h_ref = 0.;

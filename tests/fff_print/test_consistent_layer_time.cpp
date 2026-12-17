@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "libslic3r/ConsistentLayerTime.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/LayerTimeSpread.hpp"
@@ -360,4 +361,140 @@ TEST_CASE("Consistent layer time never changes the outer wall", "[ConsistentLaye
         CAPTURE(values.size(), all);
         CHECK(values.size() <= 1);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Owner decisions 2026-12-17: stage 1 is single-filament only; unreachable long layers are left untouched; the layer
+// time speed smoothing is replaced only while the mode acts.
+
+namespace {
+
+// base_config() on two filaments of one nozzle: the sparse infill prints with the second.
+DynamicPrintConfig two_filament_config(DynamicPrintConfig config)
+{
+    config.set_num_filaments(2);
+    config.set_deserialize_strict({
+        { "filament_diameter", "1.75,1.75" },
+        { "filament_colour", "#FF0000,#0000FF" },
+        { "single_extruder_multi_material", "1" },
+        { "enable_prime_tower", "0" },
+        { "sparse_infill_filament", "2" },
+        { "slow_down_for_layer_cooling", "1,1" },
+        { "slow_down_layer_time", "2,2" },
+        { "slow_down_min_speed", "10,10" },
+        { "fan_cooling_layer_time", "60,60" },
+        { "close_fan_the_first_x_layers", "1,1" },
+        { "full_fan_speed_layer", "0,0" },
+        { "filament_max_volumetric_speed", "20,20" },
+        { "enable_overhang_bridge_fan", "0,0" },
+    });
+    return config;
+}
+
+// Slices the pyramid and returns its G-code without the config blocks, and the validation warnings.
+std::string slice_pyramid_warnings(const DynamicPrintConfig &config, std::vector<StringObjectException> &warnings)
+{
+    Print        print;
+    Model        model;
+    TriangleMesh pyramid = Slic3r::Test::mesh(TestMesh::pyramid);
+    pyramid.scale(0.75f);
+    std::vector<TriangleMesh> meshes{ std::move(pyramid) };
+    init_print(std::move(meshes), print, model, config);
+    const StringObjectException err = print.validate(&warnings);
+    REQUIRE(err.string.empty());
+    return without_config(Slic3r::Test::gcode(print));
+}
+
+bool has_warning(const std::vector<StringObjectException> &warnings, const char *text)
+{
+    return std::any_of(warnings.begin(), warnings.end(),
+                       [text](const StringObjectException &w) { return w.string.find(text) != std::string::npos; });
+}
+
+} // namespace
+
+TEST_CASE("Consistent layer time does nothing on a multi-filament print", "[ConsistentLayerTime][GCode][slow]")
+{
+    const DynamicPrintConfig off = two_filament_config(base_config());
+    std::vector<StringObjectException> off_warnings;
+    const std::string reference = slice_pyramid_warnings(off, off_warnings);
+    REQUIRE(!reference.empty());
+    // Two filaments really print.
+    REQUIRE(reference.find("\nT1") != std::string::npos);
+    CHECK_FALSE(has_warning(off_warnings, "works with one filament"));
+
+    DynamicPrintConfig on = off;
+    on.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "6" } });
+    std::vector<StringObjectException> on_warnings;
+    const std::string gcode = slice_pyramid_warnings(on, on_warnings);
+    INFO(first_difference(reference, gcode));
+    CHECK(gcode == reference);
+    CHECK(gcode.find("CONSISTENT_LAYER_TIME") == std::string::npos);
+    CHECK(gcode.find(CLT_FIXED_SPEED_MARKER) == std::string::npos);
+    CHECK(has_warning(on_warnings, "works with one filament"));
+}
+
+TEST_CASE("Consistent layer time leaves a layer it cannot bring to the target untouched", "[ConsistentLayerTime][GCode][slow]")
+{
+    // Target 1 s (no cooling floor): the wide layers cannot get there even at the speed-up cap.
+    DynamicPrintConfig reference_config = base_config();
+    reference_config.set_deserialize_strict({ { "slow_down_layer_time", "0" } });
+    GCodeProcessorResult reference_result;
+    const Parsed         reference = parse(slice_pyramid(reference_config, reference_result));
+
+    DynamicPrintConfig config = reference_config;
+    config.set_deserialize_strict({ { "consistent_layer_time", "1" },
+                                    { "consistent_layer_time_target", "1" },
+                                    { "consistent_layer_time_tolerance", "0.2" },
+                                    { "consistent_layer_time_wait", "off" } });
+    GCodeProcessorResult result;
+    const Parsed         on = parse(slice_pyramid(config, result));
+    REQUIRE(on.clt_layer.size() == on.clt.size());
+    REQUIRE(on.inner.size() == reference.inner.size());
+
+    std::set<int> long_layers;
+    for (size_t i = 0; i < on.clt.size(); ++i)
+        if (on.clt[i].find("status=long") != std::string::npos) {
+            CAPTURE(on.clt[i]);
+            long_layers.insert(on.clt_layer[i]);
+            CHECK_THAT(field(on.clt[i], " speed="), WithinAbs(1., 1e-9));
+            CHECK_THAT(field(on.clt[i], " t_out="), WithinAbs(field(on.clt[i], " t_raw="), 1e-9));
+        }
+    CAPTURE(long_layers.size());
+    REQUIRE(long_layers.size() > 5);
+    size_t compared = 0;
+    for (size_t i = 0; i < on.inner.size(); ++i)
+        if (long_layers.count(on.inner[i].layer)) {
+            CAPTURE(i, on.inner[i].layer);
+            CHECK(on.inner[i].feedrate == reference.inner[i].feedrate);
+            ++compared;
+        }
+    CHECK(compared > 100);
+}
+
+TEST_CASE("Layer time speed smoothing still works while consistent layer time does nothing", "[ConsistentLayerTime][GCode][slow]")
+{
+    const auto smoothing = [](DynamicPrintConfig config) {
+        config.set_deserialize_strict({ { "layer_time_speed_smoothing", "slow_down" },
+                                        { "layer_time_speed_max_variation", "10%" },
+                                        { "layer_time_speed_max_time_increase", "100%" } });
+        return config;
+    };
+    std::vector<StringObjectException> warnings;
+    {
+        INFO("the smoothing changes this print");
+        const std::string plain  = slice_pyramid_warnings(base_config(), warnings);
+        const std::string smooth = slice_pyramid_warnings(smoothing(base_config()), warnings);
+        CHECK(plain != smooth);
+    }
+    const auto case_ = GENERATE(std::string("target 0"), std::string("two filaments"));
+    CAPTURE(case_);
+    DynamicPrintConfig off = smoothing(case_ == "two filaments" ? two_filament_config(base_config()) : base_config());
+    const std::string  reference = slice_pyramid_warnings(off, warnings);
+    DynamicPrintConfig on        = off;
+    on.set_deserialize_strict({ { "consistent_layer_time", "1" },
+                                { "consistent_layer_time_target", case_ == "target 0" ? "0" : "6" } });
+    const std::string gcode = slice_pyramid_warnings(on, warnings);
+    INFO(first_difference(reference, gcode));
+    CHECK(gcode == reference);
 }

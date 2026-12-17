@@ -67,7 +67,8 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_t
         m_num_extruders = std::max(ex.id() + 1, m_num_extruders);
         m_extruder_ids.emplace_back(ex.id());
     }
-    m_clt_target      = consistent_layer_time_effective_target(m_config, m_extruder_ids);
+    // The generator's value: the same filaments (the writer's), so the generator's per-layer decisions match.
+    m_clt_target      = gcodegen.consistent_layer_time_target();
     m_clt_start_layer = size_t(std::max(1, m_config.consistent_layer_time_start_layer.value));
 
     // EdgeSlicer, part fan per tool: on Klipper with at least two different fan names. The fans are written from the
@@ -793,8 +794,10 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 // so the slowdown must scale it rather than cap it. See CoolingLine::TYPE_ZAA_SCALED.
                 if (boost::contains(sline, ZAA_COOLING_MARKER))
                     line.type |= CoolingLine::TYPE_ZAA_SCALED;
-                // Edge (consistent layer time): never an outer wall or a ZAA block, whatever the role says.
+                // Edge (consistent layer time): never an outer wall or a ZAA block, whatever the role says, and never a
+                // segment the generator slowed below its path's speed (overhang, curled perimeter): it keeps its speed.
                 line.clt_eligible = ! external_perimeter && ! (line.type & CoolingLine::TYPE_ZAA_SCALED) &&
+                                    ! boost::contains(sline, CLT_FIXED_SPEED_MARKER) &&
                                     consistent_layer_time_role(ExtrusionRole(m_parse_role));
                 active_speed_modifier = adjustment->lines.size();
             }
@@ -1730,10 +1733,16 @@ std::string CoolingBuffer::apply_layer_cooldown(
                     boost::replace_all(comment, ";_EXTRUDE_SET_SPEED", "");
                     // ZAA (zaa_speed_scaling): the marker is internal to the cooling pass.
                     boost::replace_all(comment, ZAA_COOLING_MARKER, "");
+                    // Edge (consistent layer time): internal to the cooling pass too.
+                    boost::replace_all(comment, CLT_FIXED_SPEED_MARKER, "");
                     if (line->type & CoolingLine::TYPE_EXTERNAL_PERIMETER)
                         boost::replace_all(comment, ";_EXTERNAL_PERIMETER", "");
                     if (line->type & CoolingLine::TYPE_WIPE)
                         boost::replace_all(comment, ";_WIPE", "");
+                    new_gcode += comment;
+                } else if (std::string comment(end, line_end); boost::contains(comment, CLT_FIXED_SPEED_MARKER)) {
+                    // Edge (consistent layer time): never leaves the cooling pass.
+                    boost::replace_all(comment, CLT_FIXED_SPEED_MARKER, "");
                     new_gcode += comment;
                 } else {
                     // Just attach the rest of the source line.

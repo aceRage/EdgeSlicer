@@ -3630,6 +3630,12 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             warn(L("Consistent layer time is off in spiral vase mode."), "consistent_layer_time");
         else if (m_config.print_sequence.value == PrintSequence::ByObject)
             warn(L("Consistent layer time is off when printing by object."), "consistent_layer_time");
+        else if (this->extruders(true).size() > 1)
+            // Stage 1 (owner 2026-12-17): one filament only; the G-code is as with the mode off. With the custom tool
+            // changes, as the export counts them.
+            warn(L("Consistent layer time works with one filament for now. This print uses more than one filament, so "
+                   "consistent layer time does nothing (the G-code is as with it off)."),
+                 "consistent_layer_time");
         else {
             const float target = consistent_layer_time_effective_target(m_config, extruders);
             if (target > m_config.consistent_layer_time_target.value + 1e-3)
