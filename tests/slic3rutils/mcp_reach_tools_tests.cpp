@@ -150,14 +150,21 @@ TEST_CASE("project_set_settings checks flush and filament-map values before it a
     CHECK_FALSE(check_project_config_value("filament_map", V{1, 2}, 2, 1).empty());    // no extruder 2
     CHECK_FALSE(check_project_config_value("filament_map", V{0, 1}, 2, 2).empty());    // 1-based
     CHECK_FALSE(check_project_config_value("filament_map", V{99, 1}, 2, 2).empty());
-    CHECK_FALSE(check_project_config_value("filament_map", V{1}, 2, 2).empty());       // one per filament
-    CHECK_FALSE(check_project_config_value("filament_map", V{1, 1, 1}, 2, 2).empty());
+    // The app's own state: a new 2-filament project holds filament_map "1" (seen in the 2026-12-18 self-check);
+    // writing it back must pass. Empty or absurdly long maps do not.
+    CHECK(check_project_config_value("filament_map", V{1}, 2, 2).empty());
+    CHECK(check_project_config_value("filament_map", V{1}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V{}, 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V(65, 1.), 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V{1.5, 1}, 2, 2).empty());  // whole numbers
     for (const char* key : {"filament_map_2", "filament_volume_map", "filament_nozzle_map"}) {
         INFO(key);
         CHECK(check_project_config_value(key, V{0, 3}, 2, 1).empty());
+        CHECK(check_project_config_value(key, V{0}, 2, 1).empty());
+        CHECK(check_project_config_value(key, V{1}, 2, 1).empty());
         CHECK_FALSE(check_project_config_value(key, V{0, -1}, 2, 1).empty());
         CHECK_FALSE(check_project_config_value(key, V{0, 65}, 2, 1).empty());
-        CHECK_FALSE(check_project_config_value(key, V{0}, 2, 1).empty());
+        CHECK_FALSE(check_project_config_value(key, V{}, 2, 1).empty());
     }
     // An enum has nothing to check beyond its parse.
     CHECK(check_project_config_value("filament_map_mode", V{}, 2, 1).empty());
