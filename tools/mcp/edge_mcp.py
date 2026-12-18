@@ -1939,7 +1939,8 @@ def check_commands(copy, client, report, out, with_printer=False):
     benchy = resources_dir(copy.exe) / "handy_models" / "3DBenchy.3mf"
     names = [tool["name"] for tool in client.tools()]
     wanted = ["project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list", "plate_select",
-              "plate_slice", "job_cancel", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"]
+              "plate_slice", "job_cancel", "view_set", "vendor_list", "preset_add_system",
+              "preset_list", "preset_select", "settings_get", "settings_set"]
     need("tools_listed", all(name in names for name in wanted))
     need("no_export_or_send_tool", not [n for n in names if re.search(r"export|send|print|upload", n)])
     need("benchy_there", benchy.is_file())
