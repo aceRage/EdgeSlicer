@@ -312,17 +312,17 @@ void paint_by_normal(TriangleSelector&               selector,
     }
 }
 
-void paint_height_band(TriangleSelector&   selector,
-                       const Transform3d&  world,
-                       double              z_min,
-                       double              z_max,
-                       EnforcerBlockerType state,
-                       bool                split_facets)
+void paint_height_band(TriangleSelector&             selector,
+                       const indexed_triangle_set&   its,
+                       const Transform3d&            world,
+                       double                        z_min,
+                       double                        z_max,
+                       EnforcerBlockerType           state,
+                       bool                          split_facets)
 {
     const double band_bottom = z_min - k_band_tol;
     const double band_top    = z_max + k_band_tol;
     if (!split_facets) {
-        const indexed_triangle_set& its = selector.get_mesh()->its;
         for (int i = 0; i < int(its.indices.size()); ++i) {
             const auto& face = its.indices[size_t(i)];
             bool        hit  = false;
@@ -463,7 +463,8 @@ void register_painting_tools(CommandCatalog& catalog)
                         fail("band_misses", "The height band does not reach the object");
                     const bool split = arg_bool(args, "split_facets", true);
                     painter = [target, state, z_min, z_max, split](TriangleSelector& selector, ModelVolume& part, FacetsAnnotation&) {
-                        paint_height_band(selector, world_transform(*target.object, part, target.instance_index), z_min, z_max, state, split);
+                        paint_height_band(selector, part.mesh().its, world_transform(*target.object, part, target.instance_index), z_min, z_max,
+                                          state, split);
                     };
                 } else if (select == "normal_direction") {
                     if (!args.contains("max_angle"))
