@@ -573,6 +573,18 @@ public:
     std::pair<PresetsConfigSubstitutions, size_t> load_vendor_configs_from_json(
         const std::string &path, const std::string &vendor_name, LoadConfigBundleAttributes flags, ForwardCompatibilitySubstitutionRule compatibility_rule, const PresetBundle* base_bundle = nullptr);
 
+    // Edge, agent test mode (owner D2, 2026-12-18): the printer preset keys that hold an address, a URL, a credential,
+    // a file on this computer or what names one printer: print_host, print_host_webui, printhost_apikey,
+    // printhost_user, printhost_password, printhost_cafile, printhost_port, flashforge_serial_number. Kept: host_type,
+    // printhost_authorization_type, printhost_ssl_ignore_revoke, bbl_use_printhost (a kind, a switch: no destination).
+    static const std::vector<std::string>& printer_host_address_keys();
+    // Empties those keys in every loaded system printer preset (their configs are resolved, so a value a preset got
+    // from its parent goes too). load_system_presets_from_json calls it when agent test mode is on, before user
+    // presets load: a user preset inheriting a system printer then inherits the blanks, and keeps only a host it sets
+    // itself. The files under <datadir>/system and the app's resources are not touched; every load does it again.
+    // Returns how many values it emptied.
+    size_t blank_system_printer_hosts();
+
     // Export a config bundle file containing all the presets and the names of the active presets.
     //void                        export_configbundle(const std::string &path, bool export_system_settings = false, bool export_physical_printers = false);
     //BBS: add a function to export current configbundle as default

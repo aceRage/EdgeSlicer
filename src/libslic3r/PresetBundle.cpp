@@ -1,6 +1,7 @@
 #include <cassert>
 
 #include "PresetBundle.hpp"
+#include "AgentTestMode.hpp"
 #include "InstanceLock.hpp"
 #include "PresetFlowVariant.hpp"
 #include "StartupProfile.hpp"
@@ -1805,6 +1806,29 @@ void PresetBundle::remove_users_preset(AppConfig &config, std::map<std::string, 
 
 
 //BBS: add json related logic, load system presets from json
+const std::vector<std::string>& PresetBundle::printer_host_address_keys()
+{
+    static const std::vector<std::string> keys{"print_host",      "print_host_webui", "printhost_apikey", "printhost_user",
+                                               "printhost_password", "printhost_cafile", "printhost_port", "flashforge_serial_number"};
+    return keys;
+}
+
+size_t PresetBundle::blank_system_printer_hosts()
+{
+    size_t blanked = 0;
+    for (auto it = this->printers.lbegin(); it != this->printers.end(); ++it) {
+        Preset& preset = *it;
+        if (!preset.is_system)
+            continue;
+        for (const std::string& key : printer_host_address_keys())
+            if (ConfigOptionString* opt = preset.config.option<ConfigOptionString>(key); opt != nullptr && !opt->value.empty()) {
+                opt->value.clear();
+                ++blanked;
+            }
+    }
+    return blanked;
+}
+
 std::pair<PresetsConfigSubstitutions, std::string> PresetBundle::load_system_presets_from_json(ForwardCompatibilitySubstitutionRule compatibility_rule)
 {
     const bool startup_profile = startup_profile_enabled();
@@ -2005,6 +2029,12 @@ std::pair<PresetsConfigSubstitutions, std::string> PresetBundle::load_system_pre
 		// No config bundle loaded, reset.
 		this->reset(false);
 	}
+
+    // Edge, agent test mode (owner D2): no system printer preset of a test copy carries a printer address.
+    if (AgentTestMode::enabled()) {
+        const size_t blanked = this->blank_system_printer_hosts();
+        BOOST_LOG_TRIVIAL(info) << "agent test mode: emptied " << blanked << " printer host values in system printer presets";
+    }
 
     this->update_system_maps();
     //BBS: add config related logs
@@ -5656,6 +5686,11 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         //}
         //else
             print_different_keys_set.insert(ignore_settings_list.begin(), ignore_settings_list.end());
+        // Orca: a Bambu Studio project's pattern may imply global fill, which it cannot list.
+        if (print_different_keys_set.count("top_surface_pattern") > 0)
+            print_different_keys_set.insert("top_surface_global_fill");
+        if (print_different_keys_set.count("bottom_surface_pattern") > 0)
+            print_different_keys_set.insert("bottom_surface_global_fill");
         // Edge: the purge mode (prime_volume_mode) is a process setting here but a project setting in Bambu Studio and in
         // projects saved by an older EdgeSlicer, so their process list of changed settings never names it. Keep the
         // file's value instead of the system process's.

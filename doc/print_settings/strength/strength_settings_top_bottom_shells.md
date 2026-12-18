@@ -41,6 +41,7 @@ If [Shell Layers](#shell-layers) is greater than 1, the surface pattern will be 
  The surface patterns are:
 
 - **[Concentric](strength_settings_patterns#concentric)**
+- **Contour Concentric** — follows the outer contour only; lines stop at a hole and continue on its other side (unlike Concentric, which bends around every hole).
 - **[Rectilinear](strength_settings_patterns#rectilinear)**
 - **[Monotonic](strength_settings_patterns#monotonic)**
 - **[Monotonic Line](strength_settings_patterns#monotonic-line)** Usually Recommended for Top.
@@ -51,11 +52,17 @@ If [Shell Layers](#shell-layers) is greater than 1, the surface pattern will be 
 
 ## Fill order
 
-Direction in which top surfaces are filled when using a center-based pattern (Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).
+Direction in which top surfaces are filled when using a center-based pattern (Concentric, Contour Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).
 
 Outward starts at the center of the surface, so any excess material is pushed towards the edge where it is least visible. Inward starts at the edge and ends with the tight curves at the center.
 
 Default uses shortest-path ordering, which may run in either direction.
+
+## Global fill
+
+Fills each top or bottom surface in a single sweep across its holes, instead of filling the areas around the holes one after the other. This avoids a visible line where those areas meet, but the extra travel takes longer.
+
+Available for the Monotonic line, Rectilinear, Aligned Rectilinear, Contour Concentric, Archimedean Chords and Octagram Spiral patterns. The Outward and Inward [fill orders](#fill-order) already print this way, so the option only changes the Default order for those center-based patterns.
 
 ## Surface expansion
 
