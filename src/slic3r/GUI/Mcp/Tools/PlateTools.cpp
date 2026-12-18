@@ -8,8 +8,9 @@
 // Edge (mcp gaps PR-02): get_gcode_layers reads per-layer stats from the plate's GCodeProcessorResult (Prusa Y5);
 // plate_list / plate_slice also return slice warnings as text.
 //
-// Not ported: plate_add / delete / rename / arrange / orient and the rest, the layer view commands. job_cancel is
-// in AppTools.cpp.
+// Edge (mcp gaps PR-04): plate_arrange runs Plater::arrange on one Edge plate (PREPARE_STATE_MENU), waits until
+// idle. Not ported: plate_add / delete / rename / orient and the rest, the layer view commands. job_cancel is in
+// AppTools.cpp.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -17,6 +18,7 @@
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/Jobs/Job.hpp"
 #include "slic3r/GUI/Operations/RunStatus.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
@@ -547,6 +549,79 @@ void register_plate_tools(CommandCatalog& catalog)
         });
     layers.group = "Plates";
     catalog.add(layers);
+
+    NativeCommand arrange = change_tool(
+        "plate_arrange", L("Arrange plate"), "Plates",
+        "Arrange the objects on one Edge plate the way the plate's Arrange action does (current plate, or "
+        "`plate` by index). Starts the arrange job and waits until the UI worker is idle (or `timeout_s`). One "
+        "undo step when the arrange finishes. Refused while slicing, while another UI job runs, for an empty "
+        "or locked plate, or when arrange cannot start. Reply: plate, objects arranged names, undo_label, "
+        "waited_ms.",
+        object_schema({{"plate", {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index; default the current plate."}}},
+                       {"timeout_s", {{"type", "number"}, {"minimum", 1}, {"maximum", 300}, {"description", "Stop waiting after this long (default 60); the arrange may still finish."}}}}),
+        [](const json& args, ToolContext& ctx) {
+            const bool has_plate = args.is_object() && args.contains("plate");
+            const int  plate_arg = has_plate ? arg_int(args, "plate", -1) : -1;
+            const auto timeout   = std::chrono::milliseconds(int(arg_double(args, "timeout_s", 60) * 1000));
+            // Start on the UI thread; wait for idle off it (same pattern as plate_slice).
+            const json started = ctx.run_ui([has_plate, plate_arg] {
+                Plater&        plater = ui_plater();
+                PartPlateList& plates = plater.get_partplate_list();
+                const int      index  = has_plate ? plate_arg : plates.get_curr_plate_index();
+                if (index < 0 || index >= plates.get_plate_count())
+                    fail("no_such_plate", "No plate " + std::to_string(index) + ": the project has " +
+                                              std::to_string(plates.get_plate_count()));
+                if (plater.is_background_process_slicing())
+                    fail("slicing", "A slice is running: wait for it (app_wait) first");
+                if (!plater.can_arrange())
+                    fail("busy", "The app is busy with another task; try again");
+                PartPlate* plate = plates.get_plate(index);
+                if (plate->empty())
+                    fail("plate_empty", "Plate " + std::to_string(index) + " has nothing to arrange");
+                if (plate->is_locked())
+                    fail("plate_locked", "Plate " + std::to_string(index) + " is locked");
+                plater.select_view_3D("3D");
+                if (plates.get_curr_plate_index() != index && plater.select_plate(index) != 0)
+                    fail("select_failed", "Could not select plate " + std::to_string(index));
+                plater.set_prepare_state(Job::PREPARE_STATE_MENU);
+                plater.arrange();
+                if (plater.get_ui_job_worker().is_idle())
+                    fail("arrange_failed", "Arrange did not start; try again");
+                json names = json::array();
+                for (const ModelObject* object : plate->get_objects_on_this_plate())
+                    names.push_back(object->name);
+                return json{{"plate", index}, {"objects", std::move(names)}};
+            });
+            const auto start = std::chrono::steady_clock::now();
+            for (;;) {
+                const bool idle = ctx.run_ui([] {
+                    Plater& plater = ui_plater();
+                    return json(plater.get_ui_job_worker().is_idle() && !plater.is_background_process_slicing());
+                }).get<bool>();
+                const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+                if (idle) {
+                    return ToolResult::ok(ctx.run_ui([started, waited] {
+                        Plater& plater = ui_plater();
+                        std::string undo_label;
+                        plater.undo_redo_topmost_string_getter(true, undo_label);
+                        json out     = started;
+                        out["undo_label"] = undo_label;
+                        out["waited_ms"]  = waited.count();
+                        out["satisfied"]  = true;
+                        return out;
+                    }));
+                }
+                if (waited >= timeout || ctx.cancelled()) {
+                    json out        = started;
+                    out["waited_ms"] = waited.count();
+                    out["satisfied"] = false;
+                    out["note"]      = "Arrange still running; call app_wait {for:\"idle\"} then check object_list.";
+                    return ToolResult::ok(out);
+                }
+                pause(ctx, std::chrono::milliseconds(150));
+            }
+        });
+    catalog.add(arrange);
 }
 
 }}} // namespace Slic3r::GUI::Mcp

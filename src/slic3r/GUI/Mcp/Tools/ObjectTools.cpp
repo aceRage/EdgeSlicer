@@ -1,8 +1,9 @@
 // The objects of the project: what there is and what is selected.
 // Edge, the MCP port (OrcaSlicer #17819): object_list and object_select, under upstream's names. Upstream's
 // versions sit on its Operations layer (ObjectOps), which EdgeSlicer does not have: these read the model and select
-// through the object list, as a click in the list does, so the list, the 3D view and the gizmos agree. Not ported:
-// every command that changes an object (move, rotate, scale, delete, clone, split, cut, settings, ...).
+// through the object list, as a click in the list does, so the list, the 3D view and the gizmos agree.
+// Scene mutations (add_shape, transform_objects, ...) are in SceneTools.cpp (mcp gaps PR-04). Not ported: clone,
+// split, cut, and the rest of object ops.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"

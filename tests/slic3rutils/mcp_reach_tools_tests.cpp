@@ -205,3 +205,42 @@ TEST_CASE("skip_objects_sample is registered as a change and takes a printer typ
     CHECK_FALSE(check("skip_objects_sample", R"({"empty": true})").empty());
     CHECK_FALSE(check("skip_objects_sample", R"({"printer": "host"})").empty());
 }
+
+// Edge (mcp gaps PR-04 / Y2): scene edit + plate_arrange schemas.
+TEST_CASE("scene edit tools are registered as changes with Edge object indexes", "[Mcp][Scene]")
+{
+    for (const char* name : {"add_shape", "add_volume", "transform_objects", "set_instance_count", "delete_objects", "plate_arrange"}) {
+        INFO(name);
+        CHECK(tool(name).listed);
+        CHECK_FALSE(tool(name).read_only);
+        CHECK(tool(name).guard == GuardClass::Mutate);
+        CHECK(tool(name).description.size() > 80);
+    }
+
+    CHECK(check("add_shape", R"({"shape": "cube"})").empty());
+    CHECK(check("add_shape", R"({"shape": "sphere"})").empty());
+    CHECK_FALSE(check("add_shape", R"({"shape": "torus"})").empty());
+    CHECK_FALSE(check("add_shape", "{}").empty());
+
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "modifier", "shape": "cube", "size": [10, 10, 10]})").empty());
+    CHECK(check("add_volume",
+                R"({"object": 1, "volume_type": "part", "shape": "cylinder", "size": [5, 5, 20], "position": [0, 0, 5]})")
+              .empty());
+    CHECK_FALSE(check("add_volume", R"({"object": 0, "volume_type": "modifier", "shape": "cube"})").empty());
+
+    CHECK(check("transform_objects", R"({"objects": [0], "translate": [1, 0, 0]})").empty());
+    CHECK(check("transform_objects", R"({"objects": [0, 1], "rotate": [0, 0, 90], "scale": [1, 1, 2], "place_on_bed": false})").empty());
+    CHECK_FALSE(check("transform_objects", R"({"objects": []})").empty());
+    CHECK_FALSE(check("transform_objects", R"({"translate": [1, 0, 0]})").empty());
+
+    CHECK(check("set_instance_count", R"({"object": 0, "count": 3})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 0})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0})").empty());
+
+    CHECK(check("delete_objects", R"({"objects": [0, 2]})").empty());
+    CHECK_FALSE(check("delete_objects", R"({"objects": []})").empty());
+
+    CHECK(check("plate_arrange", "{}").empty());
+    CHECK(check("plate_arrange", R"({"plate": 0, "timeout_s": 30})").empty());
+    CHECK_FALSE(check("plate_arrange", R"({"plate": -1})").empty());
+}
