@@ -205,3 +205,71 @@ TEST_CASE("skip_objects_sample is registered as a change and takes a printer typ
     CHECK_FALSE(check("skip_objects_sample", R"({"empty": true})").empty());
     CHECK_FALSE(check("skip_objects_sample", R"({"printer": "host"})").empty());
 }
+
+// Edge (mcp gaps PR-04 / Y2): scene edit + plate_arrange schemas.
+TEST_CASE("scene edit tools are registered as changes with Edge object indexes", "[Mcp][Scene]")
+{
+    for (const char* name : {"add_shape", "add_volume", "transform_objects", "set_instance_count", "delete_objects", "plate_arrange"}) {
+        INFO(name);
+        CHECK(tool(name).listed);
+        CHECK_FALSE(tool(name).read_only);
+        CHECK(tool(name).guard == GuardClass::Mutate);
+        CHECK(tool(name).description.size() > 80);
+    }
+
+    CHECK(check("add_shape", R"({"shape": "cube"})").empty());
+    CHECK(check("add_shape", R"({"shape": "sphere"})").empty());
+    CHECK_FALSE(check("add_shape", R"({"shape": "torus"})").empty());
+    CHECK_FALSE(check("add_shape", "{}").empty());
+
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "modifier", "shape": "cube", "size": [10, 10, 10]})").empty());
+    CHECK(check("add_volume",
+                R"({"object": 1, "volume_type": "part", "shape": "cylinder", "size": [5, 5, 20], "position": [0, 0, 5]})")
+              .empty());
+    CHECK_FALSE(check("add_volume", R"({"object": 0, "volume_type": "modifier", "shape": "cube"})").empty());
+
+    CHECK(check("transform_objects", R"({"objects": [0], "translate": [1, 0, 0]})").empty());
+    CHECK(check("transform_objects", R"({"objects": [0, 1], "rotate": [0, 0, 90], "scale": [1, 1, 2], "place_on_bed": false})").empty());
+    CHECK_FALSE(check("transform_objects", R"({"objects": []})").empty());
+    CHECK_FALSE(check("transform_objects", R"({"translate": [1, 0, 0]})").empty());
+
+    CHECK(check("set_instance_count", R"({"object": 0, "count": 3})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 0})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0})").empty());
+
+    CHECK(check("delete_objects", R"({"objects": [0, 2]})").empty());
+    CHECK_FALSE(check("delete_objects", R"({"objects": []})").empty());
+
+    CHECK(check("plate_arrange", "{}").empty());
+    CHECK(check("plate_arrange", R"({"plate": 0, "timeout_s": 30})").empty());
+    CHECK_FALSE(check("plate_arrange", R"({"plate": -1})").empty());
+}
+
+// Review fix (#1538 a, c): sizes, moves, turns, scale factors and copies have upper bounds; huge and infinite
+// numbers are refused by the schema before a handler runs.
+TEST_CASE("scene edit tools refuse absurd sizes, moves and counts", "[Mcp][Scene]")
+{
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10000, 1, 1]})").empty());
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [-10000, 0, 10000]})").empty());
+    for (const char* bad : {R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10001, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1e300, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [0, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [0, 0, 10001]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [-1e300, 0, 0]})"}) {
+        INFO(bad);
+        CHECK_FALSE(check("add_volume", bad).empty());
+    }
+
+    CHECK(check("transform_objects", R"({"objects": [0], "translate": [10000, -10000, 0], "rotate": [3600, 0, -3600], "scale": [100, 0.001, 1]})").empty());
+    for (const char* bad : {R"({"objects": [0], "translate": [10001, 0, 0]})", R"({"objects": [0], "translate": [0, -1e300, 0]})",
+                            R"({"objects": [0], "rotate": [3601, 0, 0]})",
+                            R"({"objects": [0], "scale": [101, 1, 1]})", R"({"objects": [0], "scale": [1e300, 1e300, 1e300]})",
+                            R"({"objects": [0], "scale": [0, 1, 1]})", R"({"objects": [0], "scale": [-1, 1, 1]})"}) {
+        INFO(bad);
+        CHECK_FALSE(check("transform_objects", bad).empty());
+    }
+
+    CHECK(check("set_instance_count", R"({"object": 0, "count": 100})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 101})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 1000})").empty());
+}
