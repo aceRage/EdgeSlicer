@@ -1284,11 +1284,6 @@ void PrintObject::generate_support_material()
                                    name, fr.unreachable.size(), std::round(p.z() * 10.) / 10.),
                     PrintStateBase::SlicingFinsPaintUnreachable);
             }
-            if (fr.painted_without_paint)
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    Slic3r::format(_u8L("Object %1%: support fins are set to Painted but no fin spots are painted, so none were generated. "
-                                        "Paint them with the support painting tool, or set the fins to Auto."), name),
-                    PrintStateBase::SlicingFinsPaintedUnpainted);
             if (fr.fins_lost > 0 || fr.tines_lost > 0)
                 this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
                     Slic3r::format(_u8L("Object %1%: its side stabilizers print where its support fins would stand, so %2% fin(s) and %3% tine(s) "
