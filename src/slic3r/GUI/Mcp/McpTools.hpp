@@ -33,7 +33,7 @@ void register_view_tools(CommandCatalog& catalog); // The view: window_list, win
 void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save
 void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, object_select
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice
-void register_preset_tools(CommandCatalog& catalog);  // Presets: preset_list, preset_select, settings_get, settings_set
+void register_preset_tools(CommandCatalog& catalog);  // Presets: vendor_list, preset_add_system, preset_list, preset_select, settings_get, settings_set
 // Edge, settings reach (2026-12-12): settings_list_pages, settings_page_select, project_get_settings, project_set_settings.
 void register_reach_tools(CommandCatalog& catalog);
 // Edge: windows that only open next to a live printer, opened on sample data: skip_objects_sample.
