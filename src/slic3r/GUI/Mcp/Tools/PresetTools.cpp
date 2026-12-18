@@ -538,7 +538,9 @@ void register_preset_tools(CommandCatalog& catalog)
         "Default materials of newly enabled models are marked installed. Does not select a printer; call "
         "`preset_select` afterwards. Refused while a slice runs. `vendor` must be an id `vendor_list` gives, spelled "
         "exactly (no_such_vendor otherwise). Copying in a new vendor reloads every preset, so with unsaved preset "
-        "edits it is refused (unsaved_changes) unless `unsaved` is \"discard\". Not undoable.",
+        "edits it is refused (unsaved_changes) unless `unsaved` is \"discard\". Not undoable. In a test copy every "
+        "system printer's address, URL, credential, certificate, port name and serial number keys are emptied when "
+        "presets load (host_type stays), so an installed printer points nowhere.",
         object_schema({{"vendor", prop("string", "Vendor bundle id from vendor_list (BBL, Elegoo, …).")},
                        {"model", prop("string", "One printer model id or name; omit to enable every FFF model of the vendor.")},
                        {"nozzle", prop("string", "One nozzle diameter such as \"0.4\"; omit to enable every nozzle of the model(s).")},
