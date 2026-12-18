@@ -882,6 +882,9 @@ private:
     float                                          m_consistent_layer_time_target { 0.f };
     bool                                           m_consistent_layer_time_auto { false };
     float                                          m_consistent_layer_time_floor { 0.f };
+    // PR 7 (task B): the last layer ended with the mode's own G-code (CLT_ONLY tags), so the next layer change's retract
+    // and wipe happen where that G-code left the head (over the time tower or the park spot): the mode's own too.
+    bool                                           m_clt_only_tail { false };
 
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
     

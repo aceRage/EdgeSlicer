@@ -11667,6 +11667,7 @@ LayerResult GCode::process_layer(const Print& print,
         gcode += CLT_ONLY_END_TAG;
         gcode += '\n';
     }
+    m_clt_only_tail = clt_only_open;
 
     BOOST_LOG_TRIVIAL(trace) << "Exported layer " << layer.id() << " print_z " << print_z << log_memory_info();
 
@@ -12146,8 +12147,15 @@ std::string GCode::change_layer(coordf_t print_z)
     if (EXTRUDER_CONFIG(retract_when_changing_layer) && m_writer.will_move_z(z)) {
         LiftType lift_type = this->to_lift_type(ZHopType(EXTRUDER_CONFIG(z_hop_types)));
         // BBS: force to use SpiralLift when change layer if lift type is auto
-        gcode += this->retract(false, false, ZHopType(EXTRUDER_CONFIG(z_hop_types)) == ZHopType::zhtAuto ? LiftType::SpiralLift : lift_type);
+        std::string retract = this->retract(false, false, ZHopType(EXTRUDER_CONFIG(z_hop_types)) == ZHopType::zhtAuto ? LiftType::SpiralLift : lift_type);
+        // Edge (consistent layer time PR 7, task B): after the mode's own G-code at the end of the last layer this
+        // retract wipes over the time tower or the park spot; the mode-off estimate leaves it out with that G-code
+        // (the next travel is absolute, so it then starts from where the part ended).
+        if (m_clt_only_tail && !retract.empty() && (gcode.empty() || gcode.back() == '\n'))
+            retract = std::string(CLT_ONLY_START_TAG) + '\n' + retract + (retract.back() == '\n' ? "" : "\n") + CLT_ONLY_END_TAG + '\n';
+        gcode += retract;
     }
+    m_clt_only_tail = false;
 
     m_writer.add_object_change_labels(gcode);
 

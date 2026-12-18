@@ -373,10 +373,17 @@ TEST_CASE("Consistent layer time: when the time tower is asked for", "[Consisten
         config.set_deserialize_strict("consistent_layer_time", "0");
         CHECK_FALSE(consistent_layer_time_tower_requested(config));
     }
-    SECTION("no target")
+    SECTION("the automatic target (0, PR 7): asked for, except in Low RAM mode, which refuses it")
     {
         config.set_deserialize_strict("consistent_layer_time_target", "0");
-        CHECK_FALSE(consistent_layer_time_tower_requested(config));
+        const MemoryMode before = memory_mode_setting();
+        set_memory_mode(MemoryMode::Normal);
+        const bool normal = consistent_layer_time_tower_requested(config);
+        set_memory_mode(MemoryMode::Low);
+        const bool low = consistent_layer_time_tower_requested(config);
+        set_memory_mode(before);
+        CHECK(normal);
+        CHECK_FALSE(low);
     }
     SECTION("spiral vase")
     {
