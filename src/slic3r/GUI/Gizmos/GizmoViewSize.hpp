@@ -25,12 +25,16 @@ constexpr double GizmoMoveMaxLengthFraction = 0.35;
 // Ortho: the camera's inverse zoom everywhere. Perspective: the inverse zoom holds on the plane through the
 // camera target (`target_distance` mm away, see Camera::apply_projection()) and scales with depth.
 // 0 when it cannot be told (no zoom, the point at or behind the camera).
-inline double gizmo_mm_per_pixel(bool perspective, double inv_zoom, double target_distance, double depth)
+// `min_depth` (the camera's near plane, 0 = none): a point closer than it, or behind the camera, is measured
+// on that plane instead, so a centre the camera has passed gets the smallest sensible size, not "unknown".
+inline double gizmo_mm_per_pixel(bool perspective, double inv_zoom, double target_distance, double depth, double min_depth = 0.0)
 {
     if (!(inv_zoom > 0.0))
         return 0.0;
     if (!perspective)
         return inv_zoom;
+    if (min_depth > 0.0 && !(depth >= min_depth))
+        depth = min_depth;
     if (!(target_distance > 0.0) || !(depth > 0.0))
         return 0.0;
     return inv_zoom * depth / target_distance;
@@ -46,6 +50,53 @@ inline double gizmo_clamp_to_view(double natural, double mm_per_pixel, double vi
     const double max_len = max_fraction * std::min(viewport_width, viewport_height) * mm_per_pixel;
     const double min_len = std::min(std::max(min_px, 0.0) * mm_per_pixel, max_len);
     return std::clamp(natural, min_len, max_len);
+}
+
+// ---- Move arrows that follow the view (Edge, 2026-12-17) ----------------------------------------------------
+// A big part seen up close (a metre-long model, zoomed in on one end) has its bounding box centre near or past the
+// edge of the 3D view, and the Move arrows drawn from there run off screen or vanish. The arrows then start from a
+// "display anchor" instead: the box centre slid across the view plane (same depth, so the same mm per pixel and the
+// same arrow lengths) just far enough that the anchor and all arrow tips are on screen, but never out of the part's
+// bounding box. Moving is a pure translation along the arrow, so where the arrows start does not change the result.
+// All screen positions here are in pixels from the centre of the view, x to the right, y up.
+
+// Where along one screen axis the anchor goes: `c` (the true centre) clamped so that the anchor and every arrow tip
+// (offsets `off_min` <= 0 <= `off_max` from the anchor) stay `margin` pixels inside a view `half` pixels to each
+// side. A view too small for the arrows centres them.
+inline double gizmo_fit_anchor_axis(double c, double half, double off_min, double off_max, double margin)
+{
+    const double lo = -half + margin - std::min(0.0, off_min);
+    const double hi = half - margin - std::max(0.0, off_max);
+    if (lo > hi)
+        return 0.5 * (lo + hi);
+    return std::clamp(c, lo, hi);
+}
+
+// How strongly the anchor follows the view, 0 to 1, from how much the natural arrow (`natural`, mm: half the box
+// plus the usual gap) exceeds the arrow cap (`cap`, mm). 0 while the arrows are not capped, so a part that fits the
+// view keeps its arrows on its centre exactly as before; 1 from 1.5 x the cap. The ramp avoids a jump.
+inline double gizmo_follow_weight(double natural, double cap)
+{
+    if (!(cap > 0.0) || !(natural > cap))
+        return 0.0;
+    return std::clamp((natural / cap - 1.0) / 0.5, 0.0, 1.0);
+}
+
+// Fraction t (0 to 1) of the segment from `from` to `to` that stays inside the box [box_min, box_max] (3 coordinates
+// each, same frame), `from` being inside. 0 when `from` is outside. Used to keep the display anchor in the part's box.
+inline double gizmo_segment_in_box(const double from[3], const double to[3], const double box_min[3], const double box_max[3])
+{
+    double t = 1.0;
+    for (int i = 0; i < 3; ++i) {
+        if (from[i] < box_min[i] || from[i] > box_max[i])
+            return 0.0;
+        const double d = to[i] - from[i];
+        if (d > 0.0)
+            t = std::min(t, (box_max[i] - from[i]) / d);
+        else if (d < 0.0)
+            t = std::min(t, (box_min[i] - from[i]) / d);
+    }
+    return std::clamp(t, 0.0, 1.0);
 }
 
 }} // namespace Slic3r::GUI

@@ -68,3 +68,75 @@ TEST_CASE("Gizmo size clamp: perspective end to end", "[GizmoViewSize]")
     // 1700 x 900 view: cap 0.35 * 900 px * 0.125 = 39.375 mm on a 105 mm ring radius.
     CHECK(gizmo_clamp_to_view(105.0, mm_px, 1700.0, 900.0, 0.35, 48.0) == Approx(39.375));
 }
+
+// ---- 2026-12-17: big parts seen up close (centre near or off the view, near plane, huge parts) ----
+
+TEST_CASE("Gizmo mm per pixel: a centre nearer than the near plane or behind the camera is measured on the near plane", "[GizmoViewSize]")
+{
+    // Near plane 10 mm, target 800 mm away, inverse zoom 0.25.
+    CHECK(gizmo_mm_per_pixel(true, 0.25, 800.0, 5.0, 10.0) == Approx(0.25 * 10.0 / 800.0));
+    CHECK(gizmo_mm_per_pixel(true, 0.25, 800.0, 0.0, 10.0) == Approx(0.25 * 10.0 / 800.0));
+    CHECK(gizmo_mm_per_pixel(true, 0.25, 800.0, -300.0, 10.0) == Approx(0.25 * 10.0 / 800.0));
+    // Beyond the near plane: unchanged.
+    CHECK(gizmo_mm_per_pixel(true, 0.25, 800.0, 400.0, 10.0) == Approx(0.125));
+    // So a huge ring behind the camera is capped small instead of left at its natural size.
+    const double mm_px = gizmo_mm_per_pixel(true, 0.25, 800.0, -300.0, 10.0);
+    CHECK(gizmo_clamp_to_view(5000.0, mm_px, 1000.0, 600.0, 0.35, 48.0) == Approx(0.35 * 600.0 * mm_px));
+    // Ortho ignores depth and the near plane.
+    CHECK(gizmo_mm_per_pixel(false, 0.25, 800.0, -300.0, 10.0) == Approx(0.25));
+}
+
+TEST_CASE("Gizmo anchor: a centre on screen with room for the arrows stays put", "[GizmoViewSize]")
+{
+    // 1000 px wide view (half 500), arrows reaching 200 px to the right and 50 px to the left, 24 px margin.
+    CHECK(gizmo_fit_anchor_axis(0.0, 500.0, -50.0, 200.0, 24.0) == Approx(0.0));
+    CHECK(gizmo_fit_anchor_axis(-300.0, 500.0, -50.0, 200.0, 24.0) == Approx(-300.0));
+}
+
+TEST_CASE("Gizmo anchor: a centre off screen comes back just far enough for the arrows", "[GizmoViewSize]")
+{
+    // Centre 3000 px left of the middle: the anchor goes to the left edge plus the margin and the left arrow tips.
+    CHECK(gizmo_fit_anchor_axis(-3000.0, 500.0, -50.0, 200.0, 24.0) == Approx(-500.0 + 24.0 + 50.0));
+    // Centre far right: the right edge minus the margin and the 200 px arrow, so the tip stays on screen.
+    CHECK(gizmo_fit_anchor_axis(3000.0, 500.0, -50.0, 200.0, 24.0) == Approx(500.0 - 24.0 - 200.0));
+    // Near the edge but on screen, the arrow pointing out would leave the view: pulled in.
+    CHECK(gizmo_fit_anchor_axis(450.0, 500.0, 0.0, 200.0, 24.0) == Approx(276.0));
+}
+
+TEST_CASE("Gizmo anchor: a view too small for the arrows centres them", "[GizmoViewSize]")
+{
+    // 200 px view, arrows 300 px to the right: lo = -76, hi = -224 -> middle -150.
+    CHECK(gizmo_fit_anchor_axis(1000.0, 100.0, 0.0, 300.0, 24.0) == Approx(-150.0));
+}
+
+TEST_CASE("Gizmo anchor: only a part bigger than the view follows, ramped in", "[GizmoViewSize]")
+{
+    CHECK(gizmo_follow_weight(10.0, 21.0) == 0.0);   // arrows not capped: exactly as before
+    CHECK(gizmo_follow_weight(21.0, 21.0) == 0.0);
+    CHECK(gizmo_follow_weight(26.25, 21.0) == Approx(0.5));
+    CHECK(gizmo_follow_weight(31.5, 21.0) == Approx(1.0));
+    CHECK(gizmo_follow_weight(5000.0, 21.0) == Approx(1.0)); // a metre-long part up close
+    CHECK(gizmo_follow_weight(5000.0, 0.0) == 0.0);           // unknown scale
+}
+
+TEST_CASE("Gizmo anchor: never leaves the part's box", "[GizmoViewSize]")
+{
+    // A 2000 x 40 x 40 mm part (centred box), the wanted anchor 800 mm along X and 100 mm up in Z.
+    const double bmin[3] = {-1000.0, -20.0, -20.0};
+    const double bmax[3] = {1000.0, 20.0, 20.0};
+    const double from[3] = {0.0, 0.0, 0.0};
+    const double far_x[3] = {800.0, 0.0, 0.0};
+    CHECK(gizmo_segment_in_box(from, far_x, bmin, bmax) == Approx(1.0));
+    const double past_end[3] = {4000.0, 0.0, 0.0};
+    CHECK(gizmo_segment_in_box(from, past_end, bmin, bmax) == Approx(0.25));
+    const double up[3] = {800.0, 0.0, 100.0};
+    CHECK(gizmo_segment_in_box(from, up, bmin, bmax) == Approx(0.2));
+    // Start outside the box: no move.
+    const double outside[3] = {0.0, 50.0, 0.0};
+    CHECK(gizmo_segment_in_box(outside, far_x, bmin, bmax) == 0.0);
+    // A small part: the anchor cannot leave it, so it stays on the part.
+    const double smin[3] = {-10.0, -10.0, -10.0};
+    const double smax[3] = {10.0, 10.0, 10.0};
+    const double wanted[3] = {-300.0, 0.0, 0.0};
+    CHECK(gizmo_segment_in_box(from, wanted, smin, smax) == Approx(10.0 / 300.0));
+}

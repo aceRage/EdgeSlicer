@@ -50,6 +50,10 @@ public:
     // The Rotate ring and the Move arrows use it. EDGE_GIZMO_VIEW_CAP=0 in the environment turns it off (for
     // before / after pictures).
     static double view_clamped_length(double natural, const Vec3d& world_center, double max_fraction, double min_px = 0.0);
+    // Edge: mm per screen pixel at `world_point` with the current camera (GizmoViewSize.hpp), 0 if unknown.
+    static double view_mm_per_pixel(const Vec3d& world_point);
+    // Edge: false when EDGE_GIZMO_VIEW_CAP=0 turns the view-based sizing (and the Move arrows' view anchor) off.
+    static bool view_cap_enabled();
 
     //BBS colors
     static ColorRGBA DEFAULT_BASE_COLOR;

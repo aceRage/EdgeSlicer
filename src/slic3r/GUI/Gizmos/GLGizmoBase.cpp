@@ -25,22 +25,31 @@ namespace GUI {
 
 float GLGizmoBase::INV_ZOOM = 1.0f;
 
-double GLGizmoBase::view_clamped_length(double natural, const Vec3d& world_center, double max_fraction, double min_px)
+bool GLGizmoBase::view_cap_enabled()
 {
     static const bool disabled = [] {
         const char* v = std::getenv("EDGE_GIZMO_VIEW_CAP");
         return v != nullptr && std::string(v) == "0";
     }();
-    if (disabled)
+    return !disabled;
+}
+
+double GLGizmoBase::view_mm_per_pixel(const Vec3d& world_point)
+{
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    // Depth of the point along the view direction; the zoom holds at the target, get_distance() away. A point
+    // nearer than the near plane (or behind the camera) is measured on the near plane.
+    const double depth = (world_point - camera.get_position()).dot(camera.get_dir_forward());
+    return gizmo_mm_per_pixel(camera.get_type() == Camera::EType::Perspective, camera.get_inv_zoom(), camera.get_distance(), depth,
+                              camera.get_near_z());
+}
+
+double GLGizmoBase::view_clamped_length(double natural, const Vec3d& world_center, double max_fraction, double min_px)
+{
+    if (!view_cap_enabled())
         return natural;
-    Camera&                    camera   = wxGetApp().plater()->get_camera();
-    const std::array<int, 4>& viewport = camera.get_viewport();
-    // Depth of the centre along the view direction; the zoom holds at the target, get_distance() away.
-    const double               depth           = (world_center - camera.get_position()).dot(camera.get_dir_forward());
-    const double               target_distance = camera.get_distance();
-    const double mm_per_pixel = gizmo_mm_per_pixel(camera.get_type() == Camera::EType::Perspective, camera.get_inv_zoom(),
-                                                   target_distance, depth);
-    return gizmo_clamp_to_view(natural, mm_per_pixel, double(viewport[2]), double(viewport[3]), max_fraction, min_px);
+    const std::array<int, 4>& viewport = wxGetApp().plater()->get_camera().get_viewport();
+    return gizmo_clamp_to_view(natural, view_mm_per_pixel(world_center), double(viewport[2]), double(viewport[3]), max_fraction, min_px);
 }
 
 
