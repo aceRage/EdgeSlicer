@@ -664,6 +664,9 @@ TEST_CASE("Consistent layer time waits for the rest of the target", "[Consistent
         ++g4_count[w.layer];
     }
     size_t waited = 0, not_waited = 0, with_g4 = 0;
+    // The time the park and return moves took on the layers that kept their block (by layer), and the layers whose
+    // block was dropped (layer, time without it).
+    std::vector<std::pair<int, double>> park_costs, dropped;
     for (size_t i = 0; i < on.clt.size(); ++i) {
         const int    layer  = on.clt_layer[i];
         const double t_twin = field(twin.clt[i], " t_out=");
@@ -681,10 +684,19 @@ TEST_CASE("Consistent layer time waits for the rest of the target", "[Consistent
         if (t_twin < target - tolerance) {
             // Short of the band: waits for the rest, after the park and return moves.
             ++waited;
-            CHECK(std::abs(t_out - target) < std::abs(t_twin - target));
             CHECK(wait <= target - t_twin + 1e-3);
+            if (wait == 0. && g4_count[layer] == 0 && std::abs(t_out - t_twin) < 0.006) {
+                // The block was dropped: the park and return moves alone would take the layer out of the band and
+                // further from the target than it already is (CoolingBuffer: "a park further away than the time the
+                // layer lacks would overshoot"). Only a layer just under the band can land there (shortfall between
+                // the tolerance and half the moves' time); checked below against the moves' time of the nearest layer that kept its block.
+                dropped.emplace_back(layer, t_twin);
+                continue;
+            }
+            CHECK(std::abs(t_out - target) < std::abs(t_twin - target));
             if (wait > 0.) {
                 ++with_g4;
+                park_costs.emplace_back(layer, target - wait - t_twin);
                 CHECK(wait >= target - t_twin - 3.);
                 CHECK(g4_count[layer] == 1);
                 CHECK_THAT(g4_of_layer[layer], WithinAbs(wait, 0.006));
@@ -696,6 +708,7 @@ TEST_CASE("Consistent layer time waits for the rest of the target", "[Consistent
                 // The park and return moves alone take it to the target or past it: kept with no G4.
                 CHECK(g4_count[layer] == 0);
                 CHECK(t_out >= target - 1e-6);
+                park_costs.emplace_back(layer, t_out - t_twin);
             }
         } else {
             // In the band (or long): no wait.
@@ -705,7 +718,24 @@ TEST_CASE("Consistent layer time waits for the rest of the target", "[Consistent
             CHECK_THAT(t_out, WithinAbs(t_twin, 1e-6));
         }
     }
-    CAPTURE(waited, not_waited, with_g4, found.size());
+    CAPTURE(waited, not_waited, with_g4, found.size(), dropped.size());
+    {
+        INFO("a dropped block is one whose park would overshoot: a layer just under the band, rarely");
+        CHECK(dropped.size() <= 2);
+        for (const auto &[layer, t_twin] : dropped) {
+            REQUIRE(!park_costs.empty());
+            // The moves' time of the nearest layer that kept its block (the park spot and the way there barely change
+            // from one layer to the next).
+            const auto nearest = std::min_element(park_costs.begin(), park_costs.end(), [layer = layer](const auto &a, const auto &b) {
+                return std::abs(a.first - layer) < std::abs(b.first - layer);
+            });
+            const double t_park = t_twin + nearest->second;
+            CAPTURE(layer, t_twin, nearest->first, nearest->second, t_park);
+            const double slack = 0.25;
+            CHECK(t_park + slack > target + tolerance);
+            CHECK(t_park + slack - target >= target - t_twin);
+        }
+    }
     CHECK(waited > 5);
     CHECK(with_g4 > 5);
     CHECK(not_waited > 5);
