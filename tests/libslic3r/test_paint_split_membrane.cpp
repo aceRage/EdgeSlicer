@@ -719,7 +719,7 @@ void psm_build(PsmLoop& L, const PaintSplitLoop& loop, double tan_t, double s, d
     Polygon gpoly;
     for (const Vec2d& q : G)
         gpoly.points.emplace_back(coord_t(scale_(q.x())), coord_t(scale_(q.y())));
-    const Polygons outs = offset(gpoly, float(scale_(prm.skirt)), ClipperLib::jtRound, scale_(0.02));
+    const Polygons outs = offset(gpoly, float(scale_(prm.skirt)), Slic3r::jtRound, scale_(0.02));
     if (outs.empty()) {
         L.fail    = "skirt offset failed";
         L.simple  = false;

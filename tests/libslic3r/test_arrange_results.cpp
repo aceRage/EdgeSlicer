@@ -3,6 +3,7 @@
 // so every object after it took the place of the next one and the last kept its old place.
 
 #include <catch2/catch.hpp>
+#include <cmath>
 
 #include "libslic3r/Arrange.hpp"
 #include "libslic3r/BoundingBox.hpp"
@@ -60,4 +61,25 @@ TEST_CASE("An outline with fewer than three corners does not shift the results o
     CHECK(bed.contains(a));
     CHECK(bed.contains(b));
     CHECK_FALSE(a.overlap(b));
+}
+
+TEST_CASE("The bounding box rotation of arrange is the smaller of the two half-turn-apart turns", "[Arrange]")
+{
+    using Slic3r::arrangement::least_turn_of_box_rotation;
+    const double eps = 1e-12;
+    CHECK(least_turn_of_box_rotation(0.) == Approx(0.).margin(eps));
+    CHECK(least_turn_of_box_rotation(-PI) == Approx(0.).margin(eps));
+    CHECK(least_turn_of_box_rotation(-2. * PI) == Approx(0.).margin(eps));
+    CHECK(least_turn_of_box_rotation(-PI + 0.1) == Approx(0.1).margin(eps));
+    CHECK(least_turn_of_box_rotation(-PI - 0.1) == Approx(-0.1).margin(eps));
+    CHECK(least_turn_of_box_rotation(-0.1) == Approx(-0.1).margin(eps));
+    CHECK(least_turn_of_box_rotation(-PI / 2.) == Approx(PI / 2.).margin(eps));
+    for (double a = -2. * PI; a <= 0.; a += 0.05) {
+        const double r = least_turn_of_box_rotation(a);
+        CHECK(r > -PI / 2.);
+        CHECK(r <= PI / 2. + eps);
+        // The same box: the turns differ by whole half turns.
+        const double k = (a - r) / PI;
+        CHECK(std::abs(k - std::round(k)) < 1e-9);
+    }
 }

@@ -975,11 +975,23 @@ template<class Bin> void remove_items_outside_bin(std::vector<Item> &items, cons
     }
 }
 
+double least_turn_of_box_rotation(double angle)
+{
+    angle = std::fmod(angle, PI);
+    if (angle > PI / 2.)
+        angle -= PI;
+    else if (angle <= -PI / 2.)
+        angle += PI;
+    return angle;
+}
+
 template<class S> Radians min_area_boundingbox_rotation(const S &sh)
 {
     try {
-        return minAreaBoundingBox<S, TCompute<S>, boost::rational<LargeInt>>(sh)
-            .angleToX();
+        // The same box is found half a turn apart, and which of the two comes out depends on where the outline
+        // starts. Take the smaller turn.
+        return least_turn_of_box_rotation(minAreaBoundingBox<S, TCompute<S>, boost::rational<LargeInt>>(sh)
+            .angleToX());
     }
     catch (const std::exception& e) {
         // min_area_boundingbox_rotation may throw exception of dividing 0 if the object is already perfectly aligned to X
@@ -1053,7 +1065,12 @@ void _arrange(
 inline Box to_nestbin(const BoundingBox &bb) { return Box{{bb.min(X), bb.min(Y)}, {bb.max(X), bb.max(Y)}};}
 inline Circle to_nestbin(const CircleBed &c) { return Circle({c.center()(0), c.center()(1)}, c.radius()); }
 inline ExPolygon to_nestbin(const Polygon &p) { return ExPolygon{p}; }
-inline Box to_nestbin(const InfiniteBed &bed) { return Box::infinite({bed.center.x(), bed.center.y()}); }
+// OrcaSlicer #15969: libnest2d's infinite box reaches the int64 limit, where Clipper2's double math is no longer exact.
+inline Box to_nestbin(const InfiniteBed &bed)
+{
+    const coord_t r = coord_t(1) << 50;
+    return Box{{bed.center.x() - r, bed.center.y() - r}, {bed.center.x() + r, bed.center.y() + r}};
+}
 
 inline coord_t width(const BoundingBox& box) { return box.max.x() - box.min.x(); }
 inline coord_t height(const BoundingBox& box) { return box.max.y() - box.min.y(); }
