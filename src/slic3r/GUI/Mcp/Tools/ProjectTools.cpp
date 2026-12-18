@@ -20,6 +20,9 @@
 // Preset-scoped settings_set and preset_select do not take undo snapshots (same as Prusa set_config /
 // select_preset); object/part/height_range settings_set and project_import do.
 //
+// Edge (mcp gaps PR-10): project_list / project_select / project_close drive the project strip tiles
+// (switch and close without asking); project_new {slot:"new"} opens another Untitled tile.
+//
 // Not ported: project_export and every other export, project_info.
 
 #include "slic3r/GUI/Mcp/McpFileRules.hpp"
@@ -33,6 +36,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/ProjectStrip.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
 #include "libslic3r/AppConfig.hpp"
@@ -141,22 +145,76 @@ json project_json(Plater& plater)
             {"plates", plater.get_partplate_list().get_plate_count()}};
 }
 
+ProjectStrip& ui_project_strip()
+{
+    MainFrame* frame = wxGetApp().mainframe;
+    if (frame == nullptr)
+        fail("not_ready", "The main window is not up yet");
+    ProjectStrip* strip = frame->project_strip();
+    if (strip == nullptr)
+        fail("not_ready", "The project strip is not up yet");
+    return *strip;
+}
+
+json project_tile_json(const ProjectStrip::ProjectTile& tile)
+{
+    return {{"id", tile.id},
+            {"name", tile.name},
+            {"path", tile.path},
+            {"active", tile.active},
+            {"dirty", tile.dirty},
+            {"empty", tile.empty},
+            {"slicing", tile.slicing},
+            {"plates_with_objects", tile.plates_with_objects},
+            {"plates_sliced", tile.plates_sliced}};
+}
+
+json project_list_json(ProjectStrip& strip)
+{
+    json list = json::array();
+    int  active = -1;
+    for (const ProjectStrip::ProjectTile& tile : strip.project_tiles()) {
+        if (tile.active)
+            active = tile.id;
+        list.push_back(project_tile_json(tile));
+    }
+    const std::size_t count = list.size();
+    return {{"projects", std::move(list)}, {"active", active}, {"count", count}};
+}
+
 } // namespace
 
 void register_project_tools(CommandCatalog& catalog)
 {
     NativeCommand fresh = change_tool(
         "project_new", L("New project"), "Project",
-        "Start an empty project in place of the one on screen. Refused with code unsaved_changes while the project or "
-        "the presets have unsaved changes, unless `discard` is true: the command never asks, and never saves. The "
-        "printer, process and filament selection stays.",
-        object_schema({{"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")}}),
+        "Start an empty project. With `slot` \"replace\" (default) it empties the project on screen. With `slot` "
+        "\"new\" it always opens another Untitled tile in the project strip (even when the active tile is already "
+        "blank Untitled — unlike the strip's + button, which reuses that blank), keeping the previous project open. "
+        "Refused with code unsaved_changes while the active project or the presets have "
+        "unsaved changes, unless `discard` is true: the command never asks, and never saves. Refused with "
+        "project_switching while a strip switch is running. The printer, process and filament selection stays on "
+        "replace; a new strip slot starts as File > New does.",
+        object_schema({{"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")},
+                       {"slot", enum_prop({"replace", "new"}, "replace (default): empty the current project; new: another strip tile.")}}),
         [](const json& args, ToolContext& ctx) {
-            const bool discard = arg_bool(args, "discard", false);
-            return ToolResult::ok(ctx.run_ui([discard] {
+            const bool        discard = arg_bool(args, "discard", false);
+            const std::string slot    = arg_string(args, "slot", "replace");
+            return ToolResult::ok(ctx.run_ui([discard, slot] {
                 Plater& plater = ui_plater();
                 refuse_while_busy(plater);
                 refuse_unsaved(plater, discard, "a new project");
+                if (slot == "new") {
+                    ProjectStrip& strip = ui_project_strip();
+                    if (strip.switching())
+                        fail("project_switching", "A project switch is running; try again when it is done");
+                    const size_t before = strip.project_count();
+                    // force_new_slot: UI "+" reuses a blank Untitled; agents asked for another tile.
+                    strip.new_project(/*force_new_slot=*/true);
+                    if (strip.project_count() <= before)
+                        fail("refused", "Could not open another project tile (busy, or the open-project cap dialog was cancelled)");
+                    return project_list_json(ui_project_strip());
+                }
                 plater.new_project(true);
                 // The copies project_open made are of projects no longer on screen.
                 inbox_copies().remove(path_from_utf8(Slic3r::data_dir()));
@@ -339,6 +397,96 @@ void register_project_tools(CommandCatalog& catalog)
             }));
         });
     catalog.add(save);
+
+    NativeCommand list_strip = inspect_tool(
+        "project_list", L("List open projects"),
+        "The project strip's open projects in strip order: each `id` (stable while the tile is open), `name`, `path` "
+        "(empty for Untitled), `active`, `dirty`, `empty`, `slicing`, `plates_with_objects`, `plates_sliced`. Also "
+        "`active` (the active tile's id) and `count`. It only reads; switch with project_select, close with "
+        "project_close, open another tile with project_new {slot:\"new\"}.",
+        object_schema({}),
+        [](const json&, ToolContext& ctx) {
+            return ToolResult::ok(ctx.run_ui([] { return project_list_json(ui_project_strip()); }));
+        });
+    list_strip.group = "Project";
+    catalog.add(list_strip);
+
+    NativeCommand select_strip = change_tool(
+        "project_select", L("Switch project"), "Project",
+        "Make a project strip tile the active one, as a click on it does. `id` is from project_list. Refused with "
+        "no_such_project, project_switching (a switch is already running), or busy (a job or open tool holds the "
+        "current project: the reply's `reason` says why). No dialog.",
+        object_schema({{"id", {{"type", "integer"}, {"minimum", 0}, {"description", "Project id from project_list."}}}}, {"id"}),
+        [](const json& args, ToolContext& ctx) {
+            const int id = arg_int(args, "id", -1);
+            return ToolResult::ok(ctx.run_ui([id] {
+                ProjectStrip& strip = ui_project_strip();
+                if (strip.switching())
+                    fail("project_switching", "A project switch is running; try again when it is done");
+                bool found = false;
+                for (const ProjectStrip::ProjectTile& tile : strip.project_tiles())
+                    if (tile.id == id) {
+                        found = true;
+                        break;
+                    }
+                if (!found)
+                    fail("no_such_project", "No open project with id " + std::to_string(id));
+                if (strip.active_project_id() != id) {
+                    Plater& plater = ui_plater();
+                    const wxString why = plater.project_swap_blocker();
+                    if (!why.empty())
+                        throw ToolFailure("The active project cannot be left now: " + std::string(why.ToUTF8().data()),
+                                          {{"code", "busy"}, {"reason", std::string(why.ToUTF8().data())}});
+                    if (!strip.select_project(id))
+                        fail("busy", "Could not switch to that project");
+                }
+                return project_list_json(ui_project_strip());
+            }));
+        });
+    catalog.add(select_strip);
+
+    NativeCommand close_strip = change_tool(
+        "project_close", L("Close project"), "Project",
+        "Close a project strip tile. `id` is from project_list. Never asks: when the project is dirty or slicing, "
+        "pass `discard: true` to drop changes / stop the slice and close; otherwise refused with unsaved_changes or "
+        "slicing. Closing the last project leaves one empty Untitled tile (as the strip does). Refused with "
+        "no_such_project, project_switching, or busy.",
+        object_schema({{"id", {{"type", "integer"}, {"minimum", 0}, {"description", "Project id from project_list."}}},
+                       {"discard", prop("boolean", "Drop unsaved changes and stop a running slice; default false.")}},
+                      {"id"}),
+        [](const json& args, ToolContext& ctx) {
+            const int  id      = arg_int(args, "id", -1);
+            const bool discard = arg_bool(args, "discard", false);
+            return ToolResult::ok(ctx.run_ui([id, discard] {
+                ProjectStrip& strip = ui_project_strip();
+                if (strip.switching())
+                    fail("project_switching", "A project switch is running; try again when it is done");
+                ProjectStrip::ProjectTile target;
+                bool found = false;
+                for (const ProjectStrip::ProjectTile& tile : strip.project_tiles())
+                    if (tile.id == id) {
+                        target = tile;
+                        found  = true;
+                        break;
+                    }
+                if (!found)
+                    fail("no_such_project", "No open project with id " + std::to_string(id));
+                if (target.dirty && !discard)
+                    fail("unsaved_changes", "That project has unsaved changes: pass discard: true to close without saving");
+                if (target.slicing && !discard)
+                    fail("slicing", "That project is slicing: pass discard: true to stop it and close");
+                if (target.active) {
+                    const wxString why = ui_plater().project_swap_blocker();
+                    if (!why.empty())
+                        throw ToolFailure("The active project cannot be closed now: " + std::string(why.ToUTF8().data()),
+                                          {{"code", "busy"}, {"reason", std::string(why.ToUTF8().data())}});
+                }
+                if (!strip.close_project_no_ask(id, discard))
+                    fail("refused", "Could not close that project");
+                return project_list_json(ui_project_strip());
+            }));
+        });
+    catalog.add(close_strip);
 
     NativeCommand undo_cmd = change_tool(
         "undo", L("Undo"), "Project",

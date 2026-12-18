@@ -145,6 +145,19 @@ TEST_CASE("project_open takes whose presets the project opens on", "[Mcp][McpRea
     CHECK_FALSE(check("project_open", R"({"path": "C:/x/a.3mf", "presets": "keep"})").empty());
 }
 
+TEST_CASE("project strip list/select/close and project_new slot", "[Mcp][McpReach]")
+{
+    CHECK(check("project_list", "{}").empty());
+    CHECK(check("project_select", R"({"id": 0})").empty());
+    CHECK(check("project_close", R"({"id": 1, "discard": true})").empty());
+    CHECK(check("project_new", R"({"slot": "new", "discard": true})").empty());
+    CHECK(check("project_new", R"({"slot": "replace"})").empty());
+    CHECK_FALSE(check("project_select", "{}").empty());
+    CHECK_FALSE(check("project_close", "{}").empty());
+    CHECK_FALSE(check("project_select", R"({"id": -1})").empty());
+    CHECK_FALSE(check("project_new", R"({"slot": "other"})").empty());
+}
+
 TEST_CASE("an object takes the keys its settings tab shows", "[Mcp][McpReach]")
 {
     // TabPrintObject is built from the object and region settings, TabPrintPart from the region and part support

@@ -1949,7 +1949,8 @@ def check_commands(copy, client, report, out, with_printer=False):
     datadir = Path(copy.datadir).resolve()
     benchy = resources_dir(copy.exe) / "handy_models" / "3DBenchy.3mf"
     names = [tool["name"] for tool in client.tools()]
-    wanted = ["project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list", "plate_select",
+    wanted = ["project_new", "project_open", "project_import", "project_save", "project_list", "project_select", "project_close",
+              "object_list", "object_select", "plate_list", "plate_select",
               "plate_slice", "job_cancel", "view_set", "vendor_list", "preset_add_system",
               "preset_list", "preset_select", "settings_get", "settings_set"]
     need("tools_listed", all(name in names for name in wanted))
