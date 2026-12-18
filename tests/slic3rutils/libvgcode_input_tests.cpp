@@ -689,14 +689,14 @@ std::string start_gcode_and_three_layers()
     return o.str();
 }
 
-GCodeProcessorResult process_gcode(const std::string& name, const std::string& gcode)
+void process_gcode(const std::string& name, const std::string& gcode, GCodeProcessorResult& out)
 {
     BblTagsScope   tags;
     const auto     path = write_temp_gcode(name, gcode);
     GCodeProcessor processor;
     processor.process_file(path.string());
     boost::filesystem::remove_all(path.parent_path());
-    return std::move(processor.extract_result());
+    out = std::move(processor.extract_result());
 }
 
 // The layers libvgcode builds from the input (ViewerImpl::load without the GL part).
@@ -720,7 +720,8 @@ libvgcode::Layers viewer_layers(const libvgcode::GCodeInputData& in)
 // slider's time since the start) keep it.
 TEST_CASE("The Layer Time view leaves the start G-code out of the first layer", "[libvgcode][GCodeProcessor][Regression]")
 {
-    const GCodeProcessorResult result = process_gcode("libvgcode_start_gcode.gcode", start_gcode_and_three_layers());
+    GCodeProcessorResult result;
+    process_gcode("libvgcode_start_gcode.gcode", start_gcode_and_three_layers(), result);
     REQUIRE(result.moves.size() > 10);
     const size_t normal = size_t(libvgcode::ETimeMode::Normal);
 
@@ -778,7 +779,8 @@ TEST_CASE("Layer time probe of a G-code file", "[.][layer_time_probe]")
     BblTagsScope   tags;
     GCodeProcessor processor;
     processor.process_file(file);
-    const GCodeProcessorResult result = processor.extract_result();
+    GCodeProcessorResult result;
+    result = std::move(processor.extract_result());
     libvgcode::Viewer               viewer;
     const libvgcode::GCodeInputData in     = libvgcode::convert(result, { "#FF8000" }, {}, viewer);
     const libvgcode::Layers         layers = viewer_layers(in);
