@@ -43,17 +43,8 @@ void refuse_while_busy(Plater& plater)
 
 fs::path mcp_out_dir() { return path_from_utf8(Slic3r::data_dir()) / "mcp" / "out"; }
 
-bool is_own_mcp_out(const fs::path& dir)
-{
-    boost::system::error_code ec;
-    const fs::path            real = fs::canonical(dir, ec);
-    if (ec)
-        return false;
-    const fs::path base = fs::canonical(path_from_utf8(Slic3r::data_dir()), ec);
-    if (ec)
-        return false;
-    return path_compare_key(real) == path_compare_key(base / "mcp" / "out");
-}
+// McpPaths' is_own_mcp_folder, tested in automation_tests (junctions and links included).
+bool is_own_mcp_out(const fs::path& dir) { return is_own_mcp_folder(dir, path_from_utf8(Slic3r::data_dir()), "out"); }
 
 bool ends_with_ci(const std::string& s, const char* tail)
 {
@@ -78,11 +69,11 @@ PartPlate* plate_for_export(Plater& plater, const json& args)
     if (args.contains("plate")) {
         index = arg_int(args, "plate", index);
         if (index < 0 || index >= plates.get_plate_count())
-            fail("bad_plate", "Plate index " + std::to_string(index) + " is out of range");
+            fail("no_such_plate", "Plate index " + std::to_string(index) + " is out of range");
     }
     PartPlate* plate = plates.get_plate(index);
     if (plate == nullptr)
-        fail("bad_plate", "Plate " + std::to_string(index) + " is missing");
+        fail("no_such_plate", "Plate " + std::to_string(index) + " is missing");
     return plate;
 }
 
@@ -97,7 +88,9 @@ void register_export_tools(CommandCatalog& catalog)
         "stem becomes `<stem>.gcode`. Plain `.gcode` is a copy of the plate's working slice file (same bytes as "
         "`plate_list`'s `gcode_file`). `.gcode.3mf` is the plate-sliced archive File > Export plate sliced file "
         "writes. An existing file of that name is replaced only with `overwrite` true. Refused when the plate is "
-        "not sliced or not ready to export. Never sends, prints, or opens another program.",
+        "not sliced or not ready to export (not_sliced), for a plate that is not there (no_such_plate), and when "
+        "something other than a plain file has the name (export_failed). Only these two file types are written, "
+        "only into that folder. Never sends, prints, or opens another program.",
         object_schema({{"name", prop("string", "File name, with or without .gcode / .gcode.3mf.")},
                        {"overwrite", prop("boolean", "Replace an existing file of that name; default false.")},
                        {"plate", prop("integer", "Plate index; default is the current plate.")}},
@@ -124,8 +117,17 @@ void register_export_tools(CommandCatalog& catalog)
                     fail("not_sliced", "Plate " + std::to_string(index) +
                                            " is not ready to export: call plate_slice first and fix any slice errors");
                 boost::system::error_code ig;
-                if (fs::exists(target, ig) && !overwrite)
+                // Review fix: checked again here, right before the write, and the target must be a plain file or
+                // nothing. An existing file is removed before an overwrite, so a hard or symbolic link at the name
+                // never carries the bytes elsewhere.
+                if (!is_own_mcp_out(target.parent_path()))
+                    fail("export_failed", "The data folder's mcp/out is not a plain folder of the data folder");
+                const std::string prepared = prepare_output_file(target, overwrite);
+                if (prepared == "exists")
                     fail("exists", "A file of that name is there already: pass overwrite: true, or another name");
+                if (!prepared.empty())
+                    fail("export_failed", prepared == "not_a_file" ? "Something other than a plain file has that name in mcp/out"
+                                                                   : "The old file of that name could not be removed");
                 if (as_3mf) {
                     const int result = plater.export_3mf(target,
                                                          SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::WithGcode |
