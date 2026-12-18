@@ -269,3 +269,17 @@ TEST_CASE("height range CRUD tools are registered as changes", "[Mcp][HeightRang
     // object alone is schema-valid; the handler refuses without min_z/max_z or all.
     CHECK(check("delete_height_ranges", R"({"object": 0})").empty());
 }
+
+// Edge (mcp gaps PR-06 / Y6): export_gcode schema (name-only write under mcp/out).
+TEST_CASE("export_gcode is registered as a change", "[Mcp][Export]")
+{
+    CHECK(tool("export_gcode").listed);
+    CHECK_FALSE(tool("export_gcode").read_only);
+    CHECK(tool("export_gcode").guard == GuardClass::Mutate);
+    CHECK(tool("export_gcode").description.size() > 80);
+
+    CHECK(check("export_gcode", R"({"name": "cube"})").empty());
+    CHECK(check("export_gcode", R"({"name": "cube.gcode", "overwrite": true, "plate": 0})").empty());
+    CHECK_FALSE(check("export_gcode", "{}").empty());
+    CHECK_FALSE(check("export_gcode", R"({"overwrite": true})").empty());
+}

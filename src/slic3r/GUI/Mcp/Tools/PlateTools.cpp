@@ -3,7 +3,7 @@
 // names. plate_slice follows upstream's: it asks for the slice as the Slice button does (Plater::request_slice) and
 // decides how it ended with upstream's run-status rules (Operations/RunStatus.hpp), from the counters Plater keeps
 // of slice requests and background runs. Upstream's PlateOps layer is not ported: the few lines of it this needs are
-// here. plate_slice slices and stops: no command exports G-code, sends or prints.
+// here. plate_slice slices and stops; export_gcode (ExportTools.cpp) writes mcp/out only — still no send/print.
 //
 // Edge (mcp gaps PR-02): get_gcode_layers reads per-layer stats from the plate's GCodeProcessorResult (Prusa Y5);
 // plate_list / plate_slice also return slice warnings as text.

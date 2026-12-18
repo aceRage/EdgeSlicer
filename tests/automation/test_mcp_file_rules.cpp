@@ -146,3 +146,31 @@ TEST_CASE("a project is saved under a name, never a place", "[McpFileRules]")
     CHECK(check_save_name("../x", file));
     CHECK(file.empty());
 }
+
+TEST_CASE("G-code is exported under a name, never a place", "[McpFileRules]")
+{
+    std::string file;
+    CHECK_FALSE(check_export_gcode_name("cube", file));
+    CHECK(file == "cube.gcode");
+    CHECK_FALSE(check_export_gcode_name("cube.gcode", file));
+    CHECK(file == "cube.gcode");
+    CHECK_FALSE(check_export_gcode_name("Cube_PLA.GCODE", file));
+    CHECK(file == "Cube_PLA.gcode");
+    CHECK_FALSE(check_export_gcode_name("plate_1.gcode.3mf", file));
+    CHECK(file == "plate_1.gcode.3mf");
+    CHECK_FALSE(check_export_gcode_name("plate_1.GCODE.3MF", file));
+    CHECK(file == "plate_1.gcode.3mf");
+
+    auto code = [](const std::string& name) {
+        std::string out;
+        return check_export_gcode_name(name, out).code;
+    };
+    CHECK(code("") == "empty_name");
+    CHECK(code(".gcode") == "invalid_name");
+    CHECK(code("project.3mf") == "invalid_name");
+    for (const char* bad : {"../cube", "out/cube", "C:\\cube.gcode", "ben*chy", "..", ".", "nul", "cube.", " cube"})
+        CHECK(code(bad) == "invalid_name");
+    file = "kept";
+    CHECK(check_export_gcode_name("../x", file));
+    CHECK(file.empty());
+}

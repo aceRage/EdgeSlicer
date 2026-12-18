@@ -14,7 +14,8 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 // the text only; McpLocalFile.hpp walks the path and repeats them on what each link leads to and on the file the
 // path ends at (a link, a mapped drive or a mounted share can lead to another machine).
 //
-// Writing (project_save): the caller gives a name, never a place. The file goes to <datadir>/mcp/out/<name>.3mf.
+// Writing (project_save, export_gcode): the caller gives a name, never a place. project_save writes
+// <datadir>/mcp/out/<name>.3mf; export_gcode writes <datadir>/mcp/out/<name>.gcode or .gcode.3mf.
 
 struct FileRefusal
 {
@@ -50,6 +51,10 @@ FileRefusal check_read_path(const std::string& path, FileUse use, bool windows =
 // separator, no leading dot, no trailing dot or space, no device name, and not a sliced file's name (x.gcode.3mf).
 // `file_name` gets the name with ".3mf". Codes: empty_name, invalid_name.
 FileRefusal check_save_name(const std::string& name, std::string& file_name);
+
+// A name for export_gcode: same character rules as check_save_name. With or without ".gcode" or ".gcode.3mf";
+// a bare stem becomes "<stem>.gcode". Codes: empty_name, invalid_name.
+FileRefusal check_export_gcode_name(const std::string& name, std::string& file_name);
 
 // True when `name` (one path component, without its directory) is a Windows device name such as NUL, CON or COM1,
 // with or without an extension.
