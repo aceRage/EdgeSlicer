@@ -295,6 +295,13 @@ private:
     LayerTimeSpread    m_layer_time_spread;
     const LayerTimeSpread &layer_time_spread_cached();
 
+    // EDGE (consistent layer time PR 6): the "; CONSISTENT_LAYER_TIME" records of the loaded G-code (empty with the
+    // mode off), their summary for the Layer Time legend and their per-layer states for the layer slider strip.
+    ConsistentLayerTimeSummary      m_clt_summary;
+    std::vector<LayerTimeBandState> m_clt_states;
+    void                            set_consistent_layer_time(const GCodeProcessorResult &gcode_result);
+    void                            clear_consistent_layer_time();
+
     // EDGE (Showcase S5): the Preview's settings, kept aside while Showcase draws the toolpaths.
     struct ShowcaseSaved
     {
