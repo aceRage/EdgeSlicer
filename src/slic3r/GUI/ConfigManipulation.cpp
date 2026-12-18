@@ -1499,7 +1499,25 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
 
     // Edge: layer-time speed smoothing. A/B fields when mode is a speed-up; C fields when Slow down.
     // Max variation is shared by every non-Off mode.
+    // Edge: consistent layer time. Its fields show only when it is on, and layer time speed smoothing, which it
+    // replaces, is greyed while it is (design D13).
+    const bool consistent_layer_time = config->has("consistent_layer_time") && config->opt_bool("consistent_layer_time");
+    for (auto el : { "consistent_layer_time_target", "consistent_layer_time_tolerance", "consistent_layer_time_start_layer",
+                     "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown" })
+        toggle_line(el, consistent_layer_time);
     if (config->has("layer_time_speed_smoothing")) {
+        // Greyed only while the mode acts by these settings: with a target of 0, spiral vase or printing by object it
+        // does nothing and the smoothing works as set. (A multi-filament plate, where the mode does nothing too, is not
+        // known here; the slicing warning says so.)
+        const bool clt_acts = consistent_layer_time && config->has("consistent_layer_time_target") &&
+                              config->opt_float("consistent_layer_time_target") > 0. &&
+                              !(config->has("spiral_mode") && config->opt_bool("spiral_mode")) &&
+                              !(config->has("print_sequence") &&
+                                config->opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject);
+        toggle_field("layer_time_speed_smoothing", !clt_acts);
+        for (auto el : { "layer_time_speed_max_variation", "layer_time_speed_max_speedup", "layer_time_speed_max_slowdown",
+                         "layer_time_speed_max_time_increase", "layer_time_speed_slowdown_scope" })
+            toggle_field(el, !clt_acts);
         const auto ltssm = config->opt_enum<LayerTimeSpeedSmoothMode>("layer_time_speed_smoothing");
         const bool ltssm_speed_up  = is_layer_time_speed_up(ltssm);
         const bool ltssm_slow_down = is_layer_time_slowdown(ltssm);

@@ -384,6 +384,9 @@ public:
     Point           gcode_to_point(const Vec2d &point) const;
     Vec2d point_to_gcode_quantized(const Point& point) const;
     const FullPrintConfig &config() const { return m_config; }
+    // Edge (consistent layer time): the target of this export in seconds (consistent_layer_time_effective_target() of
+    // the export's filaments), 0 when the mode is off or does nothing here (more than one filament included).
+    float consistent_layer_time_target() const { return m_consistent_layer_time_target; }
     const Layer*    layer() const { return m_layer; }
     GCodeWriter&    writer() { return m_writer; }
     const GCodeWriter& writer() const { return m_writer; }
@@ -859,6 +862,8 @@ private:
     // After CoolingBuffer / before FanMover. Null when mode is Off (streaming, no extra buffer).
     std::unique_ptr<LayerTimeSpeedSmoothingFilter> m_layer_time_speed_smoothing;
     std::unique_ptr<SpiralVase>                    m_spiral_vase;
+    // Edge (consistent layer time): see consistent_layer_time_target(). Set in _do_export before the CoolingBuffer.
+    float                                          m_consistent_layer_time_target { 0.f };
 
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
     

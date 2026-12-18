@@ -3052,6 +3052,14 @@ PRINT_CONFIG_CLASS_DEFINE(
     // EdgeSlicer, part fan per tool: the Klipper fan name of each tool's own part cooling fan
     // (SET_FAN_SPEED FAN=<name>); "" = none (printer key, here for the same C1009 reason).
     ((ConfigOptionStrings,             tool_part_fan_name))
+    // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2; process keys, G-code export only),
+    // here for the same C1009 reason.
+    ((ConfigOptionBool,                consistent_layer_time))
+    ((ConfigOptionFloat,               consistent_layer_time_target))
+    ((ConfigOptionFloat,               consistent_layer_time_tolerance))
+    ((ConfigOptionInt,                 consistent_layer_time_start_layer))
+    ((ConfigOptionPercent,             consistent_layer_time_max_speedup))
+    ((ConfigOptionPercent,             consistent_layer_time_max_slowdown))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.

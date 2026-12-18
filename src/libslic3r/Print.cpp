@@ -26,6 +26,7 @@
 #include "Thread.hpp"
 #include "Time.hpp"
 #include "GCode.hpp"
+#include "ConsistentLayerTime.hpp"
 #include "GCode/PostProcessor.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
@@ -1036,6 +1037,13 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "layer_time_speed_max_slowdown",
         "layer_time_speed_max_time_increase",
         "layer_time_speed_slowdown_scope",
+        // Edge: consistent layer time (G-code export only; CoolingBuffer).
+        "consistent_layer_time",
+        "consistent_layer_time_target",
+        "consistent_layer_time_tolerance",
+        "consistent_layer_time_start_layer",
+        "consistent_layer_time_max_speedup",
+        "consistent_layer_time_max_slowdown",
         // Edge: minimum layer time pause position (G-code export only).
         "min_layer_time_pause_park",
         "min_layer_time_pause_park_x",
@@ -3611,6 +3619,33 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    // Edge (consistent layer time, PR 2): say when the mode does nothing, or does it with a longer target.
+    if (m_config.consistent_layer_time.value) {
+        if (m_config.consistent_layer_time_target.value <= 0.)
+            warn(L("Consistent layer time does nothing with a target layer time of 0 (automatic), which is not available yet. "
+                   "Set a target layer time."),
+                 "consistent_layer_time_target");
+        else if (m_config.spiral_mode.value)
+            warn(L("Consistent layer time is off in spiral vase mode."), "consistent_layer_time");
+        else if (m_config.print_sequence.value == PrintSequence::ByObject)
+            warn(L("Consistent layer time is off when printing by object."), "consistent_layer_time");
+        else if (this->extruders(true).size() > 1)
+            // Stage 1 (owner 2026-12-17): one filament only; the G-code is as with the mode off. With the custom tool
+            // changes, as the export counts them.
+            warn(L("Consistent layer time works with one filament for now. This print uses more than one filament, so "
+                   "consistent layer time does nothing (the G-code is as with it off)."),
+                 "consistent_layer_time");
+        else {
+            const float target = consistent_layer_time_effective_target(m_config, extruders);
+            if (target > m_config.consistent_layer_time_target.value + 1e-3)
+                warn((boost::format(L("Consistent layer time uses a target of %1% s, the longest minimum layer time of the filaments "
+                                      "in use, which is longer than the target layer time.")) %
+                      float_to_string_decimal_point(target, 1))
+                         .str(),
+                     "consistent_layer_time_target");
+        }
+    }
 
     // Ooze prevention does not act with single extruder multi-material or on a Bambu Lab printer (Bambu's own idle-nozzle
     // pre-cooling covers it); the G-code generator ignores it there. Refuse it here so an old project or preset that has
