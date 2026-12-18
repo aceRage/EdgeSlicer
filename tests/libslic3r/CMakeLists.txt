@@ -251,6 +251,7 @@ add_executable(${_TEST_NAME}_tests
 	test_minimum_spanning_tree.cpp
 	test_drc.cpp
 	test_gltf.cpp
+	test_assimp_texture_import.cpp
 	test_obj_color_match.cpp
 	test_obj_decimal_comma.cpp
 	test_scale_to_volume.cpp

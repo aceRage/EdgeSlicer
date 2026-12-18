@@ -536,6 +536,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/MixedSublayerUi.hpp
     GUI/ObjColorDialog.cpp
     GUI/ObjColorDialog.hpp
+    GUI/TextureImportDialog.cpp
+    GUI/TextureImportDialog.hpp
     GUI/FilamentColorDialog.cpp
     GUI/FilamentColorDialog.hpp
     GUI/FilamentColourPicker.cpp
@@ -1615,6 +1617,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/SupportGroupsDialog.cpp                   # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/TabButton.cpp                             # TAB_BUTTON_* colours clash
     GUI/WipeTowerDialog.cpp                       # #define style leaks into neighbours
+    GUI/TextureImportDialog.cpp                   # large Texture-to-Multicolor dialog; keep out of unity batches
     GUI/QuadRemeshDialog.cpp                      # CFG_* constants also in RemeshDialog.cpp / FillBedDialog.cpp
     GUI/ScaleToVolumeDialog.cpp                   # CFG_SECTION / mm_str() also in FillBedDialog.cpp
     GUI/filamentsync/PlaterPreview.cpp            # g_* style constants also in filamentsync/FilamentColorMapBox.cpp
