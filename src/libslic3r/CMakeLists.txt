@@ -937,7 +937,7 @@ slic3r_unity_build(libslic3r SKIP
     Arrange.cpp                     # namespace-scope using namespace libnest2d
     CutUtils.cpp                    # namespace-scope using namespace Geometry
     Fill/FillTpmsFK.cpp             # file-scope using namespace std
-    Format/svg.cpp                  # file-scope using namespace ClipperLib
+    Format/svg.cpp                  # had a file-scope using namespace ClipperLib; kept apart so the batches stay as they were
     QuadricEdgeCollapse.cpp         # namespace-scope using namespace QuadricEdgeCollapse
     Arachne/utils/SquareGrid.cpp    # namespace-scope using namespace Slic3r::Arachne
     SLA/ConcaveHull.cpp             # its to_vec2() differs only by return type from SupportTreeBuildsteps.hpp's

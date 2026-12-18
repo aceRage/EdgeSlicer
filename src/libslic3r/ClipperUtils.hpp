@@ -1,8 +1,7 @@
 #ifndef slic3r_ClipperUtils_hpp_
 #define slic3r_ClipperUtils_hpp_
 
-// Clipper2 upgrade stack PR2: ClipperUtils talks Clipper2 (deps_src/clipper2).
-// Clipper1 remains linked for a few direct ClipperLib call sites until a later PR.
+// ClipperUtils talks Clipper2 (deps_src/clipper2), the only polygon clipping library linked.
 
 #include "Point.hpp"
 #include "Polyline.hpp"
