@@ -19,6 +19,7 @@
 // (preferences_get / preferences_set), plate settings.
 
 #include "libslic3r/AsciiCtype.hpp"
+#include "slic3r/GUI/Mcp/McpFileRules.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
@@ -396,6 +397,32 @@ json target_settings_set(const TargetArgs& t, const std::vector<std::pair<std::s
     return out;
 }
 
+// Edge (mcp gaps PR-01 review fix): the vendor ids vendor_list enumerates, the only ones preset_add_system takes (it
+// uses the id as a file and folder name). The vendors loaded into the data folder, and the stems of the app's
+// resources/profiles/*.json except the filament library, "blacklist" and "Custom".
+std::vector<std::string> system_vendor_ids(PresetBundle& bundle)
+{
+    namespace fs = boost::filesystem;
+    std::vector<std::string> ids;
+    for (const auto& [vendor_id, profile] : bundle.vendors)
+        if (profile.valid() && vendor_id != PresetBundle::ORCA_FILAMENT_LIBRARY)
+            ids.push_back(vendor_id);
+    const fs::path            rsrc = fs::path(resources_dir()) / "profiles";
+    boost::system::error_code ec;
+    if (!fs::is_directory(rsrc, ec))
+        return ids;
+    for (fs::directory_iterator it(rsrc, ec), end; !ec && it != end; it.increment(ec)) {
+        boost::system::error_code ig;
+        if (!fs::is_regular_file(it->path(), ig) || it->path().extension() != ".json")
+            continue;
+        const std::string stem = it->path().stem().string();
+        if (stem == PresetBundle::ORCA_FILAMENT_LIBRARY || stem == "blacklist" || stem == "Custom")
+            continue;
+        ids.push_back(stem);
+    }
+    return ids;
+}
+
 } // namespace
 
 json preset_selection_json()
@@ -509,16 +536,20 @@ void register_preset_tools(CommandCatalog& catalog)
         "bundle id (\"BBL\", \"Elegoo\", \"Snapmaker\", …). With only `vendor`, every FFF model is enabled. With "
         "`model`, that model alone (id or display name). `nozzle` limits to one diameter (default: every nozzle). "
         "Default materials of newly enabled models are marked installed. Does not select a printer; call "
-        "`preset_select` afterwards. Refused while a slice runs.",
+        "`preset_select` afterwards. Refused while a slice runs. `vendor` must be an id `vendor_list` gives, spelled "
+        "exactly (no_such_vendor otherwise). Copying in a new vendor reloads every preset, so with unsaved preset "
+        "edits it is refused (unsaved_changes) unless `unsaved` is \"discard\". Not undoable.",
         object_schema({{"vendor", prop("string", "Vendor bundle id from vendor_list (BBL, Elegoo, …).")},
                        {"model", prop("string", "One printer model id or name; omit to enable every FFF model of the vendor.")},
-                       {"nozzle", prop("string", "One nozzle diameter such as \"0.4\"; omit to enable every nozzle of the model(s).")}},
+                       {"nozzle", prop("string", "One nozzle diameter such as \"0.4\"; omit to enable every nozzle of the model(s).")},
+                       {"unsaved", enum_prop({"refuse", "discard"}, "Unsaved preset edits when a new vendor is loaded: refuse (default) or discard them.")}},
                       {"vendor"}),
         [](const json& args, ToolContext& ctx) {
-            const std::string vendor = arg_string(args, "vendor");
-            const std::string model  = arg_string(args, "model");
-            const std::string nozzle = arg_string(args, "nozzle");
-            return ToolResult::ok(ctx.run_ui([vendor, model, nozzle] {
+            const std::string vendor  = arg_string(args, "vendor");
+            const std::string model   = arg_string(args, "model");
+            const std::string nozzle  = arg_string(args, "nozzle");
+            const std::string unsaved = arg_string(args, "unsaved", "refuse");
+            return ToolResult::ok(ctx.run_ui([vendor, model, nozzle, unsaved] {
                 namespace fs = boost::filesystem;
                 Plater&       plater = ui_plater();
                 PresetBundle& bundle = ui_bundle();
@@ -531,9 +562,21 @@ void register_preset_tools(CommandCatalog& catalog)
                     fail("invalid_argument", "vendor is required");
                 if (vendor == PresetBundle::ORCA_FILAMENT_LIBRARY)
                     fail("invalid_argument", "ORCA filament library is not a printer vendor");
+                // Review fix: the id becomes a file and folder name below (resources/profiles/<id>.json,
+                // <datadir>/system/<id>, removed and re-created by install_bundles_rsrc). Only an id vendor_list
+                // enumerates, spelled exactly, gets past this line; nothing before it asks the file system.
+                if (const FileRefusal refusal = check_vendor_id(vendor, system_vendor_ids(bundle)))
+                    fail(refusal.code, refusal.message);
 
                 bool installed_bundle = false;
                 if (bundle.vendors.find(vendor) == bundle.vendors.end() || !bundle.vendors.find(vendor)->second.valid()) {
+                    // Loading the new vendor rebuilds every preset collection, which drops unsaved preset edits:
+                    // refuse as preset_select does, unless the caller said to drop them.
+                    if (unsaved != "discard" &&
+                        (bundle.printers.current_is_dirty() || bundle.prints.current_is_dirty() || bundle.filaments.current_is_dirty()))
+                        throw ToolFailure("The presets have unsaved edits that loading a new vendor would drop. Pass unsaved: "
+                                          "\"discard\" to drop them.",
+                                          {{"code", "unsaved_changes"}, {"dirty", dirty_json(bundle)}});
                     const fs::path rsrc_json = fs::path(resources_dir()) / "profiles" / (vendor + ".json");
                     if (!fs::exists(rsrc_json))
                         fail("no_such_vendor", "No system vendor \"" + vendor + "\" in resources: see vendor_list");

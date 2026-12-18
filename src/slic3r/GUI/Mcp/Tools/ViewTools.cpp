@@ -184,7 +184,7 @@ void register_view_tools(CommandCatalog& catalog)
         "field shows the Preview.\n"
         "- Camera, on the tab shown: `camera` turns it to a view preset as the View menu does (iso, top, bottom, front, "
         "rear, left, right); `fit` then frames the selection (Prepare only), the current plate, the bed or all objects; "
-        "`zoom` then zooms by that factor (2 = twice as close), as the wheel does. On Prepare, `zoom` with neither "
+        "`zoom` then zooms by that factor (2 = twice as close), as the wheel does, toward `zoom_at` if given. On Prepare, `zoom` with neither "
         "camera nor fit frames the selection first (select with object_select).\n"
         "- Preview layers, as the layer slider shows them, 1-based: `layer` (up to this layer, keeping the bottom), "
         "`layer_range` [first, last] ([n, n] shows one layer), `layer_z` (up to the first layer whose top reaches this "
@@ -197,6 +197,9 @@ void register_view_tools(CommandCatalog& catalog)
                        {"camera", enum_prop({"iso", "top", "bottom", "front", "rear", "left", "right"}, "View preset.")},
                        {"fit", enum_prop({"selection", "plate", "bed", "objects"}, "Frame this, after camera.")},
                        {"zoom", prop("number", "Zoom by this factor (0.05 to 50), after camera and fit.")},
+                       {"zoom_at", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}, {"minItems", 2}, {"maxItems", 2},
+                                    {"description", "With zoom: zoom toward this point of the 3D view, [x, y] as fractions of its width and height "
+                                                    "from the top left ([0.5, 0.5] = the middle), as the wheel does with Zoom to mouse position."}}},
                        {"gizmo", enum_prop({"none", "move", "rotate", "scale"}, "Prepare only: the tool to open on the selection.")},
                        {"layer", {{"type", "integer"}, {"minimum", 1}, {"description", "Preview: show layers up to this one (1-based)."}}},
                        {"layer_range", {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 1}}}, {"minItems", 2}, {"maxItems", 2},
@@ -211,6 +214,18 @@ void register_view_tools(CommandCatalog& catalog)
             const std::string fit    = arg_string(args, "fit");
             const bool        zoomed = args.is_object() && args.contains("zoom");
             const double      zoom   = arg_double(args, "zoom", 0.0);
+            // Edge: zoom toward a point of the view, as the wheel with "Zoom to mouse position" (gizmos up close on a big part).
+            const bool zoom_at = args.is_object() && args.contains("zoom_at");
+            double     at_x = 0.5, at_y = 0.5;
+            if (zoom_at) {
+                const json& at = args["zoom_at"];
+                if (!zoomed || !at.is_array() || at.size() != 2 || !at[0].is_number() || !at[1].is_number())
+                    fail("invalid_argument", "zoom_at is [x, y] (0 to 1) and needs zoom");
+                at_x = at[0].get<double>();
+                at_y = at[1].get<double>();
+                if (!(at_x >= 0.0 && at_x <= 1.0 && at_y >= 0.0 && at_y <= 1.0))
+                    fail("invalid_argument", "zoom_at values must be between 0 and 1");
+            }
             const bool        layers = has_layer_request(args);
             if (zoomed && !(zoom >= 0.05 && zoom <= 50.0))
                 fail("invalid_argument", "zoom must be between 0.05 and 50");
@@ -228,7 +243,7 @@ void register_view_tools(CommandCatalog& catalog)
                 if (!shape.ok && shape.code == "invalid_argument")
                     fail(shape.code, shape.message);
             }
-            json reply = ctx.run_ui([tab, gizmo, camera, fit, zoomed, zoom, layers] {
+            json reply = ctx.run_ui([tab, gizmo, camera, fit, zoomed, zoom, zoom_at, at_x, at_y, layers] {
                 Plater&    plater = ui_plater();
                 MainFrame* frame  = wxGetApp().mainframe;
                 if (frame == nullptr || frame->m_tabpanel == nullptr)
@@ -287,7 +302,17 @@ void register_view_tools(CommandCatalog& catalog)
                             fail("invalid_argument", "zoom frames the selection, and nothing is selected; give fit or camera to zoom the view as it is");
                         canvas->zoom_to_selection();
                     }
-                    cam.set_zoom(cam.get_zoom() * zoom);
+                    const double old_zoom = cam.get_zoom();
+                    // The point under [at_x, at_y] on the target plane, from the middle of the view (frustum symmetric).
+                    const std::array<int, 4>& viewport = cam.get_viewport();
+                    const Vec3d offset = ((at_x - 0.5) * double(viewport[2]) * cam.get_dir_right() +
+                                          (0.5 - at_y) * double(viewport[3]) * cam.get_dir_up()) * cam.get_inv_zoom();
+                    cam.set_zoom(old_zoom * zoom);
+                    // Keep that point where it was on screen, as GLCanvas3D::on_mouse_wheel() does.
+                    if (zoom_at && cam.get_zoom() > 0.0) {
+                        cam.set_target(cam.get_target() + offset * (1.0 - old_zoom / cam.get_zoom()));
+                        out["zoom_at"] = json::array({at_x, at_y});
+                    }
                 }
                 // Edge: a picture of the Move / Rotate / Scale tool up close (gui-self-check); no mouse needed.
                 if (!gizmo.empty()) {

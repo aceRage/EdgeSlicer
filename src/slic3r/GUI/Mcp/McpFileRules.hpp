@@ -55,4 +55,12 @@ FileRefusal check_save_name(const std::string& name, std::string& file_name);
 // with or without an extension.
 bool is_device_name(const std::string& name);
 
+// A vendor id for preset_add_system, which uses it as a file and folder name under the app's resources and the data
+// folder's system folder. Taken only when it is, byte for byte, one of `known` (the ids vendor_list enumerates: the
+// vendors loaded into the data folder and the stems of resources/profiles/*.json) AND a plain name: letters, digits,
+// space, '-', '_', '.' and '+', no leading dot or space, no "..", no device name, at most 80 bytes. The second rule
+// keeps a hostile id out even if one ever got into the list. Nothing here asks the file system. Codes: empty_name,
+// no_such_vendor.
+FileRefusal check_vendor_id(const std::string& vendor, const std::vector<std::string>& known);
+
 }}} // namespace Slic3r::GUI::Mcp
