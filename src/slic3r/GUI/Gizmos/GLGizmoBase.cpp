@@ -76,7 +76,8 @@ Vec3d GLGizmoBase::view_follow_anchor(const Vec3d& center, const Transform3d& bo
     const double cx = eye.x() / mm_px, cy = eye.y() / mm_px;
     const double margin = std::max(24.0, 0.06 * std::min(w, h));
     const double tx = cx + weight * (gizmo_fit_anchor_axis(cx, 0.5 * w, off_min_x, off_max_x, margin) - cx);
-    const double ty = cy + weight * (gizmo_fit_anchor_axis(cy, 0.5 * h, off_min_y, off_max_y, margin) - cy);
+    // The top of the view holds the canvas toolbar (about 40 px): keep a grabber from going under it.
+    const double ty = cy + weight * (gizmo_fit_anchor_axis(cy, 0.5 * h, off_min_y, off_max_y + 48.0, margin) - cy);
     if (std::abs(tx - cx) < 0.5 && std::abs(ty - cy) < 0.5)
         return center;
 
