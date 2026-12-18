@@ -46,7 +46,7 @@ TEST_CASE("the settings reach commands are registered as reads and changes", "[M
         CHECK(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Inspect);
     }
-    for (const char* name : {"settings_page_select", "project_set_settings", "view_set", "settings_set", "project_open"}) {
+    for (const char* name : {"settings_page_select", "project_set_settings", "view_set", "window_set", "settings_set", "project_open"}) {
         INFO(name);
         CHECK_FALSE(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Mutate);
@@ -193,6 +193,27 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK_FALSE(check("view_set", R"({"layer_z": -1})").empty());
     CHECK_FALSE(check("view_set", R"({"view_type": "summary"})").empty());
     CHECK_FALSE(check("view_set", R"({"user_mode": "develop"})").empty());
+}
+
+TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")
+{
+    CHECK(check("window_set", R"({"state": "maximized"})").empty());
+    CHECK(check("window_set", R"({"state": "normal"})").empty());
+    CHECK(check("window_set", R"({"state": "minimized"})").empty());
+    CHECK(check("window_set", R"({"target": "main", "width": 1280, "height": 800})").empty());
+    CHECK(check("window_set", R"({"x": 10, "y": 20, "width": 1000, "height": 700})").empty());
+    CHECK_FALSE(check("window_set", R"({"state": "fullscreen"})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 0, "height": 800})").empty());
+    // Bounds (review fix 2026-12-18): 320..16384 for a size, -32768..32767 for a position.
+    CHECK(check("window_set", R"({"width": 320, "height": 16384})").empty());
+    CHECK(check("window_set", R"({"x": -32768, "y": 32767})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 100000, "height": 800})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 1200, "height": 16385})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 319, "height": 800})").empty());
+    CHECK_FALSE(check("window_set", R"({"x": 40000, "y": 0})").empty());
+    CHECK_FALSE(check("window_set", R"({"x": 0, "y": -32769})").empty());
+    CHECK(kWindowMinSize == 320);
+    CHECK(kWindowMaxSize == 16384);
 }
 
 TEST_CASE("project_open takes whose presets the project opens on", "[Mcp][McpReach]")
