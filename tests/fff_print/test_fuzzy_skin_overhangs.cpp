@@ -642,7 +642,10 @@ void check_blend_ramp(const Layer &layer)
     double edge_y_lo = 1e30, edge_y_hi = -1e30;
     for (size_t i = 0; i < n; ++i) {
         const Vec2d p = unscale(wall.samples[i]);
-        if (std::abs(p.x() - rect.x_max) <= kExact)
+        // The loop's start vertex (the seam) sits on the +x edge too, apart from the run of unsupported samples.
+        // Where the sample list starts is the chainer's choice, so the seam anchors the run only when no
+        // other sample does.
+        if (std::abs(p.x() - rect.x_max) <= kExact && (i != wall.seam || any == size_t(-1)))
             any = i;
         if (std::abs(p.x() - rect.x_max) <= kFold) {
             ++n_edge;
