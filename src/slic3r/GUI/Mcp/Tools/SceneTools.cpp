@@ -351,8 +351,9 @@ void register_scene_tools(CommandCatalog& catalog)
                     canvas.do_move("");
                 }
                 if (on_bed) {
-                    sel.ensure_on_bed();
-                    canvas.do_move(""); // sync GLVolume Z back onto the model instances
+                    // Selection::ensure_on_bed is private; ModelObject::ensure_on_bed is the public path.
+                    for (int index : objects)
+                        plater.model().objects[size_t(index)]->ensure_on_bed();
                 }
 
                 canvas.set_as_dirty();
