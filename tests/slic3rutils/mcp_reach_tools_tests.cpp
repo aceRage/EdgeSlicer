@@ -287,6 +287,30 @@ TEST_CASE("export_gcode is registered as a change", "[Mcp][Export]")
     CHECK_FALSE(check("export_gcode", R"({"overwrite": true})").empty());
 }
 
+// Edge (mcp gaps PR-07 / Y1): rule-based painting schemas.
+TEST_CASE("painting tools are registered", "[Mcp][Painting]")
+{
+    CHECK(tool("paint_facets").listed);
+    CHECK_FALSE(tool("paint_facets").read_only);
+    CHECK(tool("paint_facets").guard == GuardClass::Mutate);
+    CHECK(tool("clear_painting").listed);
+    CHECK_FALSE(tool("clear_painting").read_only);
+    CHECK(tool("get_painting").listed);
+    CHECK(tool("get_painting").read_only);
+
+    CHECK(check("paint_facets",
+                R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "all"})")
+              .empty());
+    CHECK(check("paint_facets",
+                R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "height_band", "z_min": 0, "z_max": 5})")
+              .empty());
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "supports"})").empty());
+    CHECK(check("clear_painting", R"({"object": 0, "kind": "seam"})").empty());
+    CHECK_FALSE(check("clear_painting", R"({"object": 0})").empty());
+    CHECK(check("get_painting", R"({"object": 0})").empty());
+    CHECK_FALSE(check("get_painting", "{}").empty());
+}
+
 // Review fix (#1538 a, c): sizes, moves, turns, scale factors and copies have upper bounds; huge and infinite
 // numbers are refused by the schema before a handler runs.
 TEST_CASE("scene edit tools refuse absurd sizes, moves and counts", "[Mcp][Scene]")
@@ -314,4 +338,32 @@ TEST_CASE("scene edit tools refuse absurd sizes, moves and counts", "[Mcp][Scene
     CHECK(check("set_instance_count", R"({"object": 0, "count": 100})").empty());
     CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 101})").empty());
     CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 1000})").empty());
+}
+
+// Owner D3 (2026-12-18): clear_painting is the way out of the paint-depth refusal; paint_facets keeps it.
+TEST_CASE("clearing paint is never refused for paint depth, painting is", "[Mcp][Painting]")
+{
+    // Unlimited depth: nothing is refused.
+    for (bool mm_painted : {false, true})
+        for (bool mm_kind : {false, true})
+            for (bool clearing : {false, true})
+                CHECK(paint_depth_refusal(false, mm_painted, mm_kind, clearing).empty());
+    // Bounded depth: clearing any kind of an MM-painted object goes on.
+    for (bool mm_kind : {false, true}) {
+        CHECK(paint_depth_refusal(true, true, mm_kind, true).empty());
+        CHECK(paint_depth_refusal(true, false, mm_kind, true).empty());
+    }
+    // Bounded depth: painting an MM-painted object, or starting MM paint, is refused; other paint is not.
+    CHECK_FALSE(paint_depth_refusal(true, true, false, false).empty());
+    CHECK_FALSE(paint_depth_refusal(true, true, true, false).empty());
+    CHECK_FALSE(paint_depth_refusal(true, false, true, false).empty());
+    CHECK(paint_depth_refusal(true, false, false, false).empty());
+    CHECK(paint_depth_refusal(true, true, false, false).find("clear_painting") != std::string::npos);
+
+    CHECK(tool("clear_painting").description.find("D3") != std::string::npos);
+    // A direction too large to normalise is refused by the schema.
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "seam", "state": "enforcer", "select": "normal_direction", "max_angle": 10,
+                                          "direction": [1e308, 1e308, 0]})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "seam", "state": "enforcer", "select": "normal_direction", "max_angle": 10,
+                                    "direction": [0, 0, -1]})").empty());
 }
