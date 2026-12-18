@@ -119,24 +119,34 @@ TEST_CASE("Gizmo anchor: only a part bigger than the view follows, ramped in", "
     CHECK(gizmo_follow_weight(5000.0, 0.0) == 0.0);           // unknown scale
 }
 
-TEST_CASE("Gizmo anchor: never leaves the part's box", "[GizmoViewSize]")
+TEST_CASE("Gizmo anchor: the ray through the anchor's screen point meets the part's box", "[GizmoViewSize]")
 {
-    // A 2000 x 40 x 40 mm part (centred box), the wanted anchor 800 mm along X and 100 mm up in Z.
+    // A 2000 x 40 x 40 mm part (centred box).
     const double bmin[3] = {-1000.0, -20.0, -20.0};
     const double bmax[3] = {1000.0, 20.0, 20.0};
-    const double from[3] = {0.0, 0.0, 0.0};
-    const double far_x[3] = {800.0, 0.0, 0.0};
-    CHECK(gizmo_segment_in_box(from, far_x, bmin, bmax) == Approx(1.0));
-    const double past_end[3] = {4000.0, 0.0, 0.0};
-    CHECK(gizmo_segment_in_box(from, past_end, bmin, bmax) == Approx(0.25));
-    const double up[3] = {800.0, 0.0, 100.0};
-    CHECK(gizmo_segment_in_box(from, up, bmin, bmax) == Approx(0.2));
-    // Start outside the box: no move.
-    const double outside[3] = {0.0, 50.0, 0.0};
-    CHECK(gizmo_segment_in_box(outside, far_x, bmin, bmax) == 0.0);
-    // A small part: the anchor cannot leave it, so it stays on the part.
-    const double smin[3] = {-10.0, -10.0, -10.0};
-    const double smax[3] = {10.0, 10.0, 10.0};
-    const double wanted[3] = {-300.0, 0.0, 0.0};
-    CHECK(gizmo_segment_in_box(from, wanted, smin, smax) == Approx(10.0 / 300.0));
+    double t0 = 0.0, t1 = 0.0;
+    // Straight down onto the part 800 mm along X: in the box from z 20 to z -20.
+    const double o1[3] = {800.0, 0.0, 500.0}, d1[3] = {0.0, 0.0, -1.0};
+    REQUIRE(gizmo_ray_in_box(o1, d1, bmin, bmax, 0.0, t0, t1));
+    CHECK(t0 == Approx(480.0));
+    CHECK(t1 == Approx(520.0));
+    // Past the end of the part: misses.
+    const double o2[3] = {1200.0, 0.0, 500.0};
+    CHECK_FALSE(gizmo_ray_in_box(o2, d1, bmin, bmax, 0.0, t0, t1));
+    // A slanted ray from a perspective eye, through the far end of a long flat part.
+    const double o3[3] = {0.0, -1000.0, 1000.0}, d3[3] = {900.0, 1000.0, -1000.0};
+    REQUIRE(gizmo_ray_in_box(o3, d3, bmin, bmax, 0.0, t0, t1));
+    CHECK(t0 == Approx(0.98));
+    CHECK(t1 == Approx(1.02));
+    // The box behind the eye: no hit with t >= 0 (perspective), a hit with any t (ortho).
+    const double d4[3] = {0.0, 0.0, 1.0};
+    CHECK_FALSE(gizmo_ray_in_box(o1, d4, bmin, bmax, 0.0, t0, t1));
+    CHECK(gizmo_ray_in_box(o1, d4, bmin, bmax, -1e300, t0, t1));
+    // Parallel to a face, outside it: misses; inside it: hits.
+    const double o5[3] = {0.0, 50.0, 500.0};
+    CHECK_FALSE(gizmo_ray_in_box(o5, d1, bmin, bmax, 0.0, t0, t1));
+    const double o6[3] = {-2000.0, 0.0, 0.0}, d6[3] = {1.0, 0.0, 0.0};
+    REQUIRE(gizmo_ray_in_box(o6, d6, bmin, bmax, 0.0, t0, t1));
+    CHECK(t0 == Approx(1000.0));
+    CHECK(t1 == Approx(3000.0));
 }

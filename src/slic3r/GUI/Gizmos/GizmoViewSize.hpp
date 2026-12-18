@@ -55,9 +55,8 @@ inline double gizmo_clamp_to_view(double natural, double mm_per_pixel, double vi
 // ---- Move arrows that follow the view (Edge, 2026-12-17) ----------------------------------------------------
 // A big part seen up close (a metre-long model, zoomed in on one end) has its bounding box centre near or past the
 // edge of the 3D view, and the Move arrows drawn from there run off screen or vanish. The arrows then start from a
-// "display anchor" instead: the box centre slid across the view plane (same depth, so the same mm per pixel and the
-// same arrow lengths) just far enough that the anchor and all arrow tips are on screen, but never out of the part's
-// bounding box. Moving is a pure translation along the arrow, so where the arrows start does not change the result.
+// "display anchor" instead: a point of the part's bounding box that shows on screen just far enough from the
+// centre's screen position that the anchor and all arrow tips are on screen. Moving is a pure translation along the arrow, so where the arrows start does not change the result.
 // All screen positions here are in pixels from the centre of the view, x to the right, y up.
 
 // Where along one screen axis the anchor goes: `c` (the true centre) clamped so that the anchor and every arrow tip
@@ -82,21 +81,30 @@ inline double gizmo_follow_weight(double natural, double cap)
     return std::clamp((natural / cap - 1.0) / 0.5, 0.0, 1.0);
 }
 
-// Fraction t (0 to 1) of the segment from `from` to `to` that stays inside the box [box_min, box_max] (3 coordinates
-// each, same frame), `from` being inside. 0 when `from` is outside. Used to keep the display anchor in the part's box.
-inline double gizmo_segment_in_box(const double from[3], const double to[3], const double box_min[3], const double box_max[3])
+// The part of the ray origin + t * dir (t >= t_min) inside the box [box_min, box_max] (3 coordinates each, same
+// frame): true and [t0, t1] when the ray meets the box. Used to put the display anchor inside the part's box, on
+// the ray through the screen point it should show at.
+inline bool gizmo_ray_in_box(const double origin[3], const double dir[3], const double box_min[3], const double box_max[3],
+                             double t_min, double& t0, double& t1)
 {
-    double t = 1.0;
+    t0 = t_min;
+    t1 = 1e300;
     for (int i = 0; i < 3; ++i) {
-        if (from[i] < box_min[i] || from[i] > box_max[i])
-            return 0.0;
-        const double d = to[i] - from[i];
-        if (d > 0.0)
-            t = std::min(t, (box_max[i] - from[i]) / d);
-        else if (d < 0.0)
-            t = std::min(t, (box_min[i] - from[i]) / d);
+        if (dir[i] == 0.0) {
+            if (origin[i] < box_min[i] || origin[i] > box_max[i])
+                return false;
+            continue;
+        }
+        double a = (box_min[i] - origin[i]) / dir[i];
+        double b = (box_max[i] - origin[i]) / dir[i];
+        if (a > b)
+            std::swap(a, b);
+        t0 = std::max(t0, a);
+        t1 = std::min(t1, b);
+        if (t0 > t1)
+            return false;
     }
-    return std::clamp(t, 0.0, 1.0);
+    return true;
 }
 
 }} // namespace Slic3r::GUI

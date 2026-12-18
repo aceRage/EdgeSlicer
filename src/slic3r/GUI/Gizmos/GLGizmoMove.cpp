@@ -175,9 +175,8 @@ void GLGizmoMove3D::on_render()
     float space_size = 20.f *INV_ZOOM;
 
     // Edge: an arrow reaches space_size beyond the box as before, but at most GizmoMoveMaxLengthFraction of the
-    // smaller side of the 3D view, so the arrows of a big part seen up close stay on screen. The cap is measured at
-    // the centre; the display anchor below lies in the same view plane, so it holds there too. Recomputed every
-    // frame, so a wheel zoom or any other camera change resizes the arrows at once.
+    // smaller side of the 3D view, so the arrows of a big part seen up close stay on screen. Recomputed every frame,
+    // so a wheel zoom or any other camera change resizes the arrows at once.
     const std::array<double, 3> natural = {m_bounding_box.max.x() + double(space_size), m_bounding_box.max.y() + double(space_size),
                                            m_bounding_box.max.z() + double(space_size)};
     std::array<double, 3> lengths;
@@ -191,6 +190,10 @@ void GLGizmoMove3D::on_render()
         m_anchor_offset = view_anchor(m_center, box_trafo, m_bounding_box, lengths,
                                       *std::max_element(natural.begin(), natural.end())) - m_center;
     const Vec3d anchor = m_center + m_anchor_offset;
+    // The anchor may lie at another depth than the centre: size the arrows there.
+    if (!m_anchor_offset.isZero())
+        for (int i = 0; i < 3; ++i)
+            lengths[i] = view_clamped_length(natural[i], anchor, GizmoMoveMaxLengthFraction);
     Transform3d base_matrix = box_trafo;
     base_matrix.translation() = anchor;
 
@@ -376,7 +379,7 @@ Vec3d GLGizmoMove3D::view_anchor(const Vec3d& center, const Transform3d& box_tra
     // Off with the view cap (EDGE_GIZMO_VIEW_CAP=0) or the preference.
     if (!view_cap_enabled() || !wxGetApp().app_config->get_bool("move_arrows_follow_view"))
         return center;
-    const Camera&             camera   = wxGetApp().plater()->get_camera();
+    Camera&                   camera   = wxGetApp().plater()->get_camera(); // get_target() is not const
     const std::array<int, 4>& viewport = camera.get_viewport();
     const double              w = double(viewport[2]), h = double(viewport[3]);
     const double              mm_px = view_mm_per_pixel(center);
@@ -411,14 +414,45 @@ Vec3d GLGizmoMove3D::view_anchor(const Vec3d& center, const Transform3d& box_tra
     const double margin = std::max(24.0, 0.04 * std::min(w, h));
     const double ax     = gizmo_fit_anchor_axis(cx, 0.5 * w, off_min_x, off_max_x, margin);
     const double ay     = gizmo_fit_anchor_axis(cy, 0.5 * h, off_min_y, off_max_y, margin);
-    // Slide across the view plane through the centre (same depth: same mm per pixel, same arrow lengths)...
-    const Vec3d wanted = center + (weight * mm_px) * ((ax - cx) * right + (ay - cy) * up);
-    // ...but stay inside the part's box.
+    const double tx = cx + weight * (ax - cx), ty = cy + weight * (ay - cy);
+
+    // The anchor is the middle of the stretch of the ray through that screen point that lies in the part's box, so
+    // it shows there and stays in the part's box. A ray that misses the box (a flat part seen at an angle) gives
+    // way to the farthest point toward it whose ray still meets the box: the rays through points of the box fill a
+    // convex area on screen and the centre's own ray meets it, so halving finds the edge.
     const Transform3d to_box   = box_trafo.inverse();
-    const Vec3d       from_loc = to_box * center;
-    const Vec3d       to_loc   = to_box * wanted;
-    const double      t        = gizmo_segment_in_box(from_loc.data(), to_loc.data(), box.min.data(), box.max.data());
-    return center + t * (wanted - center);
+    const Vec3d       position = camera.get_position();
+    const Vec3d       forward  = camera.get_dir_forward();
+    const double      inv_zoom = camera.get_inv_zoom();
+    const double      distance = (camera.get_target() - position).norm();
+    auto anchor_at = [&](double px, double py, Vec3d& out) {
+        const Vec3d lateral = (px * inv_zoom) * right + (py * inv_zoom) * up;
+        // Perspective: from the eye through the pixel's point on the target plane. Ortho: parallel to the view.
+        const Vec3d  origin = perspective ? position : Vec3d(position + lateral);
+        const Vec3d  dir    = perspective ? Vec3d(distance * forward + lateral) : forward;
+        const Vec3d  o_loc  = to_box * origin;
+        const Vec3d  d_loc  = to_box.linear() * dir;
+        double       t0, t1;
+        if (!gizmo_ray_in_box(o_loc.data(), d_loc.data(), box.min.data(), box.max.data(), perspective ? 0.0 : -1e300, t0, t1))
+            return false;
+        out = origin + (0.5 * (t0 + t1)) * dir;
+        return true;
+    };
+    Vec3d anchor = center;
+    if (anchor_at(tx, ty, anchor))
+        return anchor;
+    double lo = 0.0, hi = 1.0;
+    for (int i = 0; i < 30; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        Vec3d        p;
+        if (anchor_at(cx + mid * (tx - cx), cy + mid * (ty - cy), p))
+            lo = mid;
+        else
+            hi = mid;
+    }
+    if (lo > 0.0 && anchor_at(cx + lo * (tx - cx), cy + lo * (ty - cy), anchor))
+        return anchor;
+    return center;
 }
 
 double GLGizmoMove3D::calc_projection(const UpdateData& data) const
