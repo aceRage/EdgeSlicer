@@ -3824,6 +3824,17 @@ void GCodeViewer::render_cost_section(const CostBreakdown &cost, const PricedCos
     ImGui::PopID();
 }
 
+const LayerTimeSpread &GCodeViewer::layer_time_spread_cached()
+{
+    // Copying the per-layer times is cheap; sorting them every frame is what the cache saves.
+    std::vector<float> times = m_viewer.get_layers_estimated_times();
+    if (times != m_layer_time_spread_input) {
+        m_layer_time_spread       = compute_layer_time_spread(times);
+        m_layer_time_spread_input = std::move(times);
+    }
+    return m_layer_time_spread;
+}
+
 void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin)
 {
     if (!is_legend_shown())
@@ -4026,6 +4037,28 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 append_range_item(i, values[i], decimals);
             }
         }
+    };
+
+    // EDGE (consistent layer time PR 1): how inconsistent the layer times are, under the Layer Time legend. Same
+    // numbers as the "; layer time spread:" G-code line (first and last layer left out, see LayerTimeSpread.hpp).
+    auto append_layer_time_spread = [&imgui, window_padding, this]() {
+        const LayerTimeSpread &s = layer_time_spread_cached();
+        if (!s.valid())
+            return;
+        char buf[256];
+        ImGui::Spacing();
+        ImGui::Dummy({ window_padding, window_padding });
+        ImGui::SameLine();
+        ::snprintf(buf, sizeof(buf), "%.1f s - %.1f s, %s %.1f s", s.min, s.max, _u8L("median").c_str(), s.median);
+        imgui.text(_u8L("Spread") + ": " + buf);
+        ImGui::Dummy({ window_padding, window_padding });
+        ImGui::SameLine();
+        ::snprintf(buf, sizeof(buf), "%.0f%% (%zu/%zu)", s.in_band_percent(), s.in_band, s.layers);
+        imgui.text(_u8L("Within 2 s of median") + ": " + buf);
+        ImGui::Dummy({ window_padding, window_padding });
+        ImGui::SameLine();
+        ::snprintf(buf, sizeof(buf), "%zu-%zu", s.first_layer, s.last_layer);
+        imgui.text(_u8L("Layers counted") + ": " + buf);
     };
 
     auto append_headers = [&imgui, window_padding, this](const std::vector<std::pair<std::string, float>>& title_offsets) {
@@ -4775,8 +4808,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     case libvgcode::EViewType::Temperature:              { append_range(m_viewer.get_color_range(libvgcode::EViewType::Temperature), 0); break; }
 // ORCA: Add Pressure Advance visualization support
     case libvgcode::EViewType::PressureAdvance:          { append_range(m_viewer.get_color_range(libvgcode::EViewType::PressureAdvance), 3); break; }
-    case libvgcode::EViewType::LayerTimeLinear:          { append_range(m_viewer.get_color_range(libvgcode::EViewType::LayerTimeLinear), true); break; }
-    case libvgcode::EViewType::LayerTimeLogarithmic:     { append_range(m_viewer.get_color_range(libvgcode::EViewType::LayerTimeLogarithmic), true); break; }
+    case libvgcode::EViewType::LayerTimeLinear:          { append_range(m_viewer.get_color_range(libvgcode::EViewType::LayerTimeLinear), true); append_layer_time_spread(); break; }
+    case libvgcode::EViewType::LayerTimeLogarithmic:     { append_range(m_viewer.get_color_range(libvgcode::EViewType::LayerTimeLogarithmic), true); append_layer_time_spread(); break; }
     case libvgcode::EViewType::VolumetricFlowRate:       { append_range(m_viewer.get_color_range(libvgcode::EViewType::VolumetricFlowRate), 2); break; }
     case libvgcode::EViewType::ActualVolumetricFlowRate: { append_range(m_viewer.get_color_range(libvgcode::EViewType::ActualVolumetricFlowRate), 2); break; }
     case libvgcode::EViewType::Tool:

@@ -7,6 +7,7 @@
 
 #include "3DScene.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/LayerTimeSpread.hpp"
 #include "libslic3r/CostEstimate.hpp"
 #include "libslic3r/CostPricing.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
@@ -287,6 +288,12 @@ private:
 
     libvgcode::Viewer m_viewer;
     bool m_loaded_as_preview{ false };
+
+    // EDGE (consistent layer time PR 1): the layer time spread shown under the Layer Time legend, cached for the
+    // per-layer times it was computed from (the legend is drawn every frame).
+    std::vector<float> m_layer_time_spread_input;
+    LayerTimeSpread    m_layer_time_spread;
+    const LayerTimeSpread &layer_time_spread_cached();
 
     // EDGE (Showcase S5): the Preview's settings, kept aside while Showcase draws the toolpaths.
     struct ShowcaseSaved

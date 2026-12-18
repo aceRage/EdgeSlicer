@@ -166,6 +166,7 @@ add_executable(${_TEST_NAME}_tests
 	test_filament_map_roundtrip.cpp
 	test_filament_map_bounds.cpp
 	test_core_guards.cpp
+	test_layer_time_spread_gcode.cpp
 	)
 # libslic3r_cgal links CGAL privately, so the GMP/MPFR libraries are needed at link time.
 # They are not propagated to this test target; find them under the deps prefix or the

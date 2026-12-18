@@ -316,6 +316,7 @@ add_executable(${_TEST_NAME}_tests
     test_connected_bodies.cpp
     test_texture_displacement.cpp
     test_texture_displacement_edge.cpp
+    test_layer_time_spread.cpp
     ../libnest2d/printer_parts.cpp
 	)
 
