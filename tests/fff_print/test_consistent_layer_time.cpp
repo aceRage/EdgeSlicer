@@ -2036,7 +2036,9 @@ TEST_CASE("The automatic target is a manual target the slicer chose", "[Consiste
 TEST_CASE("Over the time budget the automatic target ramps", "[ConsistentLayerTime][GCode][slow]")
 {
     DynamicPrintConfig automatic = slowdown_config(0., "away", false);
-    automatic.set_deserialize_strict({ { "slow_down_layer_time", "0" }, { "consistent_layer_time_auto_percentile", "100%" } });
+    automatic.set_deserialize_strict({ { "slow_down_layer_time", "0" },
+                                       { "consistent_layer_time_auto_percentile", "100%" },
+                                       { "consistent_layer_time_max_time_increase", "1000%" } });
     GCodeProcessorResult a;
     slice_pyramid(automatic, a);
     REQUIRE(a.consistent_layer_time_summary.mode == "auto");
