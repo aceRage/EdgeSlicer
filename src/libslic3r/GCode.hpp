@@ -585,8 +585,10 @@ private:
     // tower's wait stands at (none without a reachable tower).
     void                 ensure_min_layer_pause_sites(const Print &print);
     std::optional<Vec2d> time_tower_wait_point(const Print &print);
+    // Edge (consistent layer time PR 5, D10): tower_shuttle lets a wait over the time tower travel slowly over it with no
+    // extrusion instead of standing (the DWELL tag line carries the span, CoolingBuffer writes the moves).
     std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0.);
+                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false);
     // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
     // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
     // and export G-code into file.

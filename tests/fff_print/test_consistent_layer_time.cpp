@@ -21,6 +21,8 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/LayerTimeSpread.hpp"
 #include "libslic3r/GCode/MinLayerTimePause.hpp"
+#include "libslic3r/GCode/WipeTower.hpp"
+#include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Model.hpp"
@@ -915,7 +917,7 @@ TEST_CASE("The time tower is there for one filament only with the mode and the t
                                                            { "tower off", false },
                                                            { "mode off", false },
                                                            { "prime tower off", false },
-                                                           { "type 2", false } }));
+                                                           { "type 2", true } }));
     const std::string &name = std::get<0>(case_);
     CAPTURE(name);
     DynamicPrintConfig config = tower_config(8., "prime_tower", name != "mode off");
@@ -1405,4 +1407,355 @@ TEST_CASE("A paced layer never ends under the filament's minimum layer time", "[
         }
     }
     CHECK(paced > 10);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// EDGE (consistent layer time PR 5, design 6.4 and D10): the same single-filament time tower on Type 2 (WipeTower2,
+// the U1's tower), and its wait as a slow travel over the tower.
+
+namespace {
+
+DynamicPrintConfig type2_tower_config(double target, const char *wait, const std::string &wall, bool mode = true)
+{
+    DynamicPrintConfig config = tower_config(target, wait, mode);
+    config.set_deserialize_strict({ { "wipe_tower_type", "type2" }, { "wipe_tower_wall_type", wall } });
+    return config;
+}
+
+struct Type2Print
+{
+    bool               time_tower = false;
+    bool               wipe_tower = false;
+    WipeTowerFootprint estimate;
+    double             width = 0., depth = 0., min_depth = 0.;
+    std::string        gcode;
+    std::vector<float> times; // the processor's layer times
+};
+
+Type2Print slice_type2(const DynamicPrintConfig &config)
+{
+    Type2Print   out;
+    Print        print;
+    Model        model;
+    TriangleMesh pyramid = Slic3r::Test::mesh(TestMesh::pyramid);
+    pyramid.scale(0.75f);
+    std::vector<TriangleMesh> meshes{ std::move(pyramid) };
+    init_print(std::move(meshes), print, model, config);
+    out.time_tower = print.consistent_layer_time_tower();
+    GCodeProcessorResult result;
+    out.gcode      = Slic3r::Test::gcode(print, result);
+    out.times      = layer_times(result);
+    out.wipe_tower = print.has_wipe_tower();
+    if (out.wipe_tower) {
+        const double height = unscale<double>(print.objects().front()->height());
+        out.estimate        = estimate_wipe_tower_footprint(print.full_print_config(), WipeTowerType::Type2, { 0 }, 0.2, height);
+        out.width           = print.wipe_tower_data().width;
+        out.depth           = print.wipe_tower_data().depth;
+        out.min_depth       = WipeTower::get_limit_depth_by_height(float(height), true);
+    }
+    return out;
+}
+
+// A wait: its comment, the park position (the XY before it), the shuttle's moves (XY-only moves between the park
+// position and one far end) and the first line after them (the G4 of a standing wait, or the return of the park block).
+struct WaitBlock
+{
+    int                      layer;
+    std::string              comment;
+    Vec2d                    park;
+    std::vector<std::string> moves;
+    std::string              after;
+};
+
+std::vector<WaitBlock> wait_blocks(const std::string &gcode)
+{
+    std::vector<WaitBlock> out;
+    std::istringstream     in(gcode);
+    int                    layer = -1;
+    bool                   open  = false;
+    Vec2d                  xy(0., 0.), far_end(0., 0.);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (starts_with(line, ";LAYER_CHANGE") || starts_with(line, "; CHANGE_LAYER"))
+            ++layer;
+        if (starts_with(line, MinLayerTimePause::WAIT_COMMENT_TAG)) {
+            out.push_back({ layer, line, xy, {}, {} });
+            open = true;
+            continue;
+        }
+        // The progress lines the export puts anywhere.
+        if (open && starts_with(line, "M73"))
+            continue;
+        double     x = 0., y = 0., v = 0.;
+        const bool g1     = starts_with(line, "G1 ");
+        const bool has_xy = g1 && word(line, 'X', x) && word(line, 'Y', y);
+        if (open) {
+            const Vec2d p(x, y);
+            // Out to the far end and back to the park position, in turn; the block's return travel (to where the head
+            // came from, usually the park position again) ends it.
+            const size_t n       = out.back().moves.size();
+            const bool   shuttle = has_xy && !word(line, 'E', v) && !word(line, 'Z', v) &&
+                                 (n == 0     ? (p - out.back().park).norm() > 1e-3 :
+                                  n % 2 == 1 ? (p - out.back().park).norm() < 1e-3 :
+                                               (p - far_end).norm() < 1e-3);
+            if (shuttle) {
+                if (out.back().moves.empty())
+                    far_end = p;
+                out.back().moves.push_back(line);
+            } else {
+                out.back().after = line;
+                open             = false;
+            }
+        }
+        if (g1) {
+            if (word(line, 'X', v))
+                xy.x() = v;
+            if (word(line, 'Y', v))
+                xy.y() = v;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("The Type 2 time tower is a tower of paced loops on every layer", "[ConsistentLayerTime][GCode][slow]")
+{
+    const std::string wall = GENERATE(std::string("rectangle"), std::string("rib"), std::string("cone"));
+    CAPTURE(wall);
+    const Type2Print p = slice_type2(type2_tower_config(8., "prime_tower", wall));
+    REQUIRE(p.time_tower);
+    REQUIRE(p.wipe_tower);
+    CHECK(p.gcode.find(";CLT_PACE_START") != std::string::npos);
+    CHECK(p.gcode.find(";CLT_CONDITIONING_LOOP") != std::string::npos);
+    // The rectangle tower is short enough for the pyramid's tip layers to be paced (a rib tower's longer loops may
+    // already bring every layer to the target).
+    if (wall == "rectangle")
+        CHECK(p.gcode.find(" pace=") != std::string::npos);
+
+    const TowerParse tower = parse_tower(p.gcode);
+    REQUIRE(!tower.moves.empty());
+    std::vector<BoundingBoxf> boxes(tower.layers);
+    std::vector<int>          count(tower.layers, 0), paced(tower.layers, 0);
+    for (const TowerMove &m : tower.moves) {
+        REQUIRE(m.layer >= 0);
+        boxes[m.layer].merge(Vec2d(m.x, m.y));
+        ++count[m.layer];
+        paced[m.layer] += m.paced ? 1 : 0;
+    }
+    {
+        INFO("a tower layer at every part layer, each with paced moves");
+        int layers = 0;
+        for (int l = 2; l + 1 < tower.layers; ++l) {
+            CAPTURE(l);
+            CHECK(count[l] > 0);
+            CHECK(paced[l] > 0);
+            ++layers;
+        }
+        CHECK(layers > 20);
+    }
+    if (wall == "rectangle") {
+        // A cone's skirt narrows with height, and so may a rib tower's ribs (wipe_tower_extra_rib_length).
+        INFO("the same tower on every layer above the first");
+        // From the middle up: the chamfered brim loops of the lower layers are gone there.
+        const int ref = tower.layers / 2;
+        for (int l = ref + 1; l + 1 < tower.layers; ++l) {
+            CAPTURE(l);
+            CHECK(count[l] == count[ref]);
+            CHECK_THAT(boxes[l].min.x(), WithinAbs(boxes[ref].min.x(), 0.01));
+            CHECK_THAT(boxes[l].max.x(), WithinAbs(boxes[ref].max.x(), 0.01));
+            CHECK_THAT(boxes[l].min.y(), WithinAbs(boxes[ref].min.y(), 0.01));
+            CHECK_THAT(boxes[l].max.y(), WithinAbs(boxes[ref].max.y(), 0.01));
+        }
+    }
+    {
+        INFO("the tower is at least the stability minimum and fits the area reserved before slicing");
+        CAPTURE(p.width, p.depth, p.estimate.width, p.estimate.depth, p.min_depth);
+        CHECK(std::min(p.width, p.depth) >= p.min_depth - 0.01);
+        CHECK(p.width <= p.estimate.width + 0.5);
+        CHECK(p.depth <= p.estimate.depth + 0.5);
+    }
+}
+
+TEST_CASE("The Type 2 time tower keeps the outer walls", "[ConsistentLayerTime][GCode][slow]")
+{
+    DynamicPrintConfig reference_config = base_config();
+    reference_config.set_deserialize_strict({ { "slow_down_layer_time", "0" }, { "travel_speed", "400" } });
+    GCodeProcessorResult reference_result;
+    const Parsed         reference = parse(slice_pyramid(reference_config, reference_result));
+    const Type2Print     p         = slice_type2(type2_tower_config(8., "prime_tower", "rib"));
+    REQUIRE(p.time_tower);
+    const Parsed on = parse(p.gcode);
+    REQUIRE(on.outer.size() == reference.outer.size());
+    for (size_t i = 0; i < on.outer.size(); ++i) {
+        CAPTURE(i, on.outer[i].layer);
+        CHECK(on.outer[i].layer == reference.outer[i].layer);
+        CHECK(on.outer[i].feedrate == reference.outer[i].feedrate);
+        CHECK_THAT(on.outer[i].extruded, WithinAbs(reference.outer[i].extruded, 1e-4));
+    }
+}
+
+TEST_CASE("The wait over a Type 2 time tower is a slow travel over it", "[ConsistentLayerTime][GCode][slow]")
+{
+    // No extra loop: nothing is paced, so the short layers wait.
+    DynamicPrintConfig config = type2_tower_config(8., "prime_tower", "rectangle");
+    config.set_deserialize_strict("consistent_layer_time_tower_loops", "0");
+    const Type2Print p = slice_type2(config);
+    REQUIRE(p.time_tower);
+    const std::vector<WaitBlock> blocks = wait_blocks(p.gcode);
+    const TowerParse             tower  = parse_tower(p.gcode);
+    BoundingBoxf                 tower_box;
+    for (const TowerMove &m : tower.moves)
+        if (m.layer >= 2)
+            tower_box.merge(Vec2d(m.x, m.y));
+    REQUIRE(tower_box.defined);
+
+    size_t shuttles = 0;
+    for (const WaitBlock &b : blocks) {
+        CAPTURE(b.layer, b.comment);
+        if (b.comment.find("travel over the prime tower") == std::string::npos)
+            continue;
+        ++shuttles;
+        REQUIRE(b.moves.size() >= 2);
+        CHECK(b.moves.size() % 2 == 0);
+        for (const std::string &move : b.moves) {
+            CAPTURE(move);
+            double v = 0.;
+            CHECK(starts_with(move, "G1 "));
+            CHECK_FALSE(word(move, 'E', v));
+            CHECK_FALSE(word(move, 'Z', v));
+            REQUIRE(word(move, 'F', v));
+            CHECK(v <= 10. * 60. + 1.);
+            double x = 0., y = 0.;
+            REQUIRE(word(move, 'X', x));
+            REQUIRE(word(move, 'Y', y));
+            CHECK(tower_box.contains(Vec2d(x, y)));
+        }
+        // It starts and ends at the park position over the tower's middle, then the block returns (no G4, no
+        // temperature command).
+        double x = 0., y = 0.;
+        REQUIRE(word(b.moves.back(), 'X', x));
+        REQUIRE(word(b.moves.back(), 'Y', y));
+        CHECK((Vec2d(x, y) - b.park).norm() < 1e-3);
+        CHECK(tower_box.contains(b.park));
+        CAPTURE(b.after);
+        CHECK_FALSE(starts_with(b.after, "G4"));
+        CHECK_FALSE(starts_with(b.after, "M104"));
+        CHECK_FALSE(starts_with(b.after, "M109"));
+        // The processor's own layer time (acceleration, the rounded feed rate) is the target's.
+        if (b.layer >= 0 && size_t(b.layer + 1) < p.times.size())
+            CHECK_THAT(double(p.times[b.layer]), WithinAbs(8., 1.));
+    }
+    CHECK(shuttles > 3);
+}
+
+TEST_CASE("The Type 1 time tower still waits with a G4", "[ConsistentLayerTime][GCode][slow]")
+{
+    DynamicPrintConfig config = tower_config(8., "prime_tower");
+    config.set_deserialize_strict("consistent_layer_time_tower_loops", "0");
+    GCodeProcessorResult result;
+    const std::string    gcode = slice_pyramid(config, result);
+    CHECK(gcode.find("travel over the prime tower") == std::string::npos);
+    CHECK(gcode.find(MinLayerTimePause::WAIT_COMMENT_TAG + std::string(" ")) != std::string::npos);
+}
+
+TEST_CASE("The time tower's shuttle", "[ConsistentLayerTime]")
+{
+    const MinLayerTimePause::ShuttleSpan span{ Vec2d(100., 50.), Vec2d(109., 50.), 10.f };
+    SECTION("the DWELL line carries the span")
+    {
+        const auto parsed = MinLayerTimePause::parse_shuttle_span(";_MIN_LAYER_TIME_PAUSE_DWELL SHUTTLE 100.000 50.000 109.000 50.000 10.000\n");
+        REQUIRE(parsed);
+        CHECK(parsed->from == span.from);
+        CHECK(parsed->to == span.to);
+        CHECK(parsed->max_speed == 10.f);
+        CHECK_FALSE(MinLayerTimePause::parse_shuttle_span(";_MIN_LAYER_TIME_PAUSE_DWELL\n"));
+        CHECK_FALSE(MinLayerTimePause::parse_shuttle_span(";_MIN_LAYER_TIME_PAUSE_DWELL SHUTTLE 1 2 3\n"));
+    }
+    SECTION("an even number of runs, no extrusion, the time of the wait")
+    {
+        const std::string text = MinLayerTimePause::shuttle_wait_gcode(span, 6.f);
+        CAPTURE(text);
+        REQUIRE(starts_with(text, MinLayerTimePause::WAIT_COMMENT_TAG));
+        std::istringstream in(text);
+        std::string        line;
+        std::getline(in, line);
+        double time = 0., x = span.from.x(), f = 0.;
+        int    runs = 0;
+        for (; std::getline(in, line); ++runs) {
+            double nx = 0., v = 0.;
+            REQUIRE(word(line, 'X', nx));
+            REQUIRE(word(line, 'F', f));
+            CHECK_FALSE(word(line, 'E', v));
+            CHECK(f <= 10. * 60. + 1.);
+            time += std::abs(nx - x) / f * 60.;
+            x = nx;
+        }
+        CHECK(runs % 2 == 0);
+        CHECK(runs >= 2);
+        CHECK_THAT(x, WithinAbs(span.from.x(), 1e-6));
+        CHECK_THAT(time, WithinAbs(6., 0.05));
+    }
+    SECTION("a short wait shuttles a shorter span at the top speed; too short for 1 mm: none")
+    {
+        const std::string text = MinLayerTimePause::shuttle_wait_gcode(span, 0.5f);
+        CAPTURE(text);
+        CHECK(text.find("X102.500") != std::string::npos);
+        CHECK(text.find("F600") != std::string::npos);
+        CHECK(MinLayerTimePause::shuttle_wait_gcode(span, 0.15f).empty());
+        CHECK(MinLayerTimePause::shuttle_wait_gcode({ span.from, span.from + Vec2d(0.5, 0.), 10.f }, 6.f).empty());
+    }
+    SECTION("the pre-cool travel's maths")
+    {
+        const MinLayerTimePause::Shuttle s = MinLayerTimePause::shuttle(3.f, 20.f, 100.f);
+        CHECK(s.passes == 14);
+        CHECK_THAT(s.feedrate, WithinAbs(14. * 20. / 3. * 60., 1e-2));
+        CHECK(MinLayerTimePause::shuttle(1.f, 50.f, 10.f).passes == 2);
+        CHECK(MinLayerTimePause::shuttle(100.f, 1.f, 100.f).passes == 20);
+    }
+}
+
+TEST_CASE("Consistent layer time off with a Type 2 prime tower leaves the G-code byte-identical", "[ConsistentLayerTime][GCode][slow]")
+{
+    // One filament: the Type 2 tower is only there for a smooth timelapse.
+    for (const char *timelapse : { "0", "1" }) {
+        CAPTURE(timelapse);
+        DynamicPrintConfig config = base_config();
+        config.set_deserialize_strict({ { "enable_prime_tower", "1" }, { "wipe_tower_type", "type2" }, { "timelapse_type", timelapse },
+                                        { "prime_tower_width", "20" }, { "wipe_tower_x", "15" }, { "wipe_tower_y", "15" } });
+        GCodeProcessorResult r0;
+        const std::string    reference = without_config(slice_pyramid(config, r0));
+        REQUIRE(!reference.empty());
+
+        DynamicPrintConfig off = config;
+        off.set_deserialize_strict({ { "consistent_layer_time", "0" },
+                                     { "consistent_layer_time_target", "12" },
+                                     { "consistent_layer_time_tower", "1" },
+                                     { "consistent_layer_time_tower_loops", "5" },
+                                     { "consistent_layer_time_tower_min_speed", "30" } });
+        GCodeProcessorResult r;
+        const std::string    gcode = without_config(slice_pyramid(off, r));
+        INFO(first_difference(reference, gcode));
+        CHECK(gcode == reference);
+        CHECK(gcode.find("CLT_PACE") == std::string::npos);
+        CHECK(gcode.find("travel over the prime tower") == std::string::npos);
+    }
+}
+
+TEST_CASE("The Type 2 time tower is never printed on a multi-filament print", "[ConsistentLayerTime][GCode][slow]")
+{
+    DynamicPrintConfig off_config = two_slot_tower_config(2, false), on_config = two_slot_tower_config(2, true);
+    off_config.set_deserialize_strict("wipe_tower_type", "type2");
+    on_config.set_deserialize_strict("wipe_tower_type", "type2");
+    const TowerPrint off = slice_tower_print(off_config);
+    const TowerPrint on  = slice_tower_print(on_config);
+    REQUIRE(off.gcode.find("\nT1") != std::string::npos);
+    CHECK_FALSE(on.time_tower);
+    CHECK(on.wipe_tower);
+    CHECK(on.gcode.find("CLT_PACE") == std::string::npos);
+    CHECK(on.gcode.find("CLT_CONDITIONING_LOOP") == std::string::npos);
+    const std::string a = without_config(off.gcode), b = without_config(on.gcode);
+    INFO(first_difference(a, b));
+    CHECK(a == b);
 }

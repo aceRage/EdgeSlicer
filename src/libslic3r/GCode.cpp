@@ -11569,8 +11569,10 @@ LayerResult GCode::process_layer(const Print& print,
                                              "move over the time tower");
                 }
             }
+            // Edge (consistent layer time PR 5, D10): over a Type 2 time tower the wait is a slow travel over it.
             gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, clt_target, clt_wait,
-                                                      std::max(0., m_config.consistent_layer_time_wait_retract.value));
+                                                      std::max(0., m_config.consistent_layer_time_wait_retract.value),
+                                                      deferred_time_tower >= 0 && print.wipe_tower_type() == WipeTowerType::Type2);
         } else {
             double pause_target = 0.;
             for (const LayerToPrint &l : layers)
@@ -11721,7 +11723,7 @@ std::optional<Vec2d> GCode::time_tower_wait_point(const Print &print)
 }
 
 std::string GCode::min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                              ConsistentLayerTimeWait clt_wait, double extra_retract)
+                                              ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle)
 {
     // World (model) coordinates minus the plate origin are the bed coordinates the G-code is written in.
     const Vec2f offset_f = m_writer.get_xy_offset();
@@ -11749,6 +11751,25 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
     std::optional<Vec2d> park;
     if (clt_wait == cltwPrimeTower && !current_object)
         park = MinLayerTimePause::tower_wait_point(*m_min_layer_pause_sites, reachable);
+    // Edge (consistent layer time PR 5, D10): over a Type 2 time tower the wait travels slowly from the tower's middle
+    // towards +X and back, no farther than 1 mm inside the tower body's inscribed circle (any tower rotation; a rib
+    // tower's ribs and a cone's skirt lie outside it), never off the extruder's reach. Too short a span: a G4.
+    std::string dwell_args;
+    if (tower_shuttle && park && print.has_wipe_tower()) {
+        const WipeTowerData &wtd  = print.wipe_tower_data();
+        double               body = double(wtd.width);
+        for (const auto &[z, depth] : wtd.z_and_depth_pairs)
+            if (depth > EPSILON)
+                body = std::min(body, double(depth));
+        const double reach = 0.5 * body - 1.;
+        const Vec2d  far_end   = *park + Vec2d(reach, 0.);
+        if (reach >= 1. && reachable(far_end)) {
+            char args[160];
+            std::snprintf(args, sizeof(args), " %s %.3f %.3f %.3f %.3f %.3f", MinLayerTimePause::SHUTTLE_ARG, park->x(), park->y(), far_end.x(),
+                          far_end.y(), std::max(1., m_config.consistent_layer_time_tower_min_speed.value));
+            dwell_args = args;
+        }
+    }
     if (!park)
         park = MinLayerTimePause::park_point(*m_min_layer_pause_sites, m_config.min_layer_time_pause_park.value,
                                              Vec2d(m_config.min_layer_time_pause_park_x.value, m_config.min_layer_time_pause_park_y.value),
@@ -11772,6 +11793,7 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
     out += buf;
     out += there;
     out += MinLayerTimePause::DWELL_TAG;
+    out += dwell_args;
     out += "\n";
     out += back;
     out += MinLayerTimePause::END_TAG;

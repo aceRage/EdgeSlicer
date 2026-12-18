@@ -423,32 +423,28 @@ TEST_CASE("Consistent layer time: when a plate prints the time tower", "[Consist
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "8" } });
-    CHECK(consistent_layer_time_tower_possible(config, true, 1));
+    CHECK(consistent_layer_time_tower_possible(config, 1));
     SECTION("more than one filament: never (stage 1)")
     {
-        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 2));
-        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 0));
-    }
-    SECTION("a Type 2 tower")
-    {
-        CHECK_FALSE(consistent_layer_time_tower_possible(config, false, 1));
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, 2));
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, 0));
     }
     SECTION("not asked for")
     {
         config.set_deserialize_strict("consistent_layer_time_tower", "0");
-        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 1));
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, 1));
     }
     SECTION("sparse tower layers skipped, unless smooth timelapse needs every layer")
     {
         config.set_deserialize_strict("wipe_tower_no_sparse_layers", "1");
-        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 1));
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, 1));
         config.set_deserialize_strict("timelapse_type", "1");
-        CHECK(consistent_layer_time_tower_possible(config, true, 1));
+        CHECK(consistent_layer_time_tower_possible(config, 1));
     }
     SECTION("sparse tower layers combined")
     {
         config.set_deserialize_strict("wipe_tower_sparse_layers_combination", "1");
-        CHECK_FALSE(consistent_layer_time_tower_possible(config, true, 1));
+        CHECK_FALSE(consistent_layer_time_tower_possible(config, 1));
     }
     SECTION("the same rule as the PrintConfig helpers")
     {
@@ -461,7 +457,7 @@ TEST_CASE("Consistent layer time: when a plate prints the time tower", "[Consist
                                                     { "timelapse_type", timelapse } });
                     PrintConfig pc;
                     pc.apply(config, true);
-                    CHECK(consistent_layer_time_tower_possible(config, true, 1) ==
+                    CHECK(consistent_layer_time_tower_possible(config, 1) ==
                           (!wipe_tower_sparse_layers_skipped(pc) && !wipe_tower_sparse_layers_combined(pc)));
                 }
     }

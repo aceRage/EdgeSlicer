@@ -1331,7 +1331,7 @@ static bool plate_prime_tower(Plater* plater, int plate, SliceV1::PrimeTower& ou
     auto has = [&](double depth) {
         // Edge (consistent layer time PR 4): a single-filament time tower is on every layer, as smooth timelapse's.
         const bool every_layer = (tl != nullptr && tl->value == TimelapseType::tlSmooth) ||
-                                 consistent_layer_time_tower_possible(full, resolve_wipe_tower_type(full) == WipeTowerType::Type1, 1);
+                                 consistent_layer_time_tower_possible(full, 1);
         return SliceV1::plate_has_prime_tower(enabled != nullptr && enabled->value, every_layer,
                                               colours != nullptr ? (int) colours->values.size() : 0, by_object,
                                               p->printable_instance_size(), !p->get_objects_on_this_plate().empty(), depth);

@@ -39,9 +39,9 @@ bool consistent_layer_time_tower_requested(const ConfigBase &config)
     return sequence == nullptr || sequence->getInt() != int(PrintSequence::ByObject);
 }
 
-bool consistent_layer_time_tower_possible(const ConfigBase &config, bool type1_tower, size_t used_filaments)
+bool consistent_layer_time_tower_possible(const ConfigBase &config, size_t used_filaments)
 {
-    if (!type1_tower || used_filaments != 1 || !consistent_layer_time_tower_requested(config))
+    if (used_filaments != 1 || !consistent_layer_time_tower_requested(config))
         return false;
     const auto on = [&config](const char *key) {
         const ConfigOption *opt = config.option(key);
