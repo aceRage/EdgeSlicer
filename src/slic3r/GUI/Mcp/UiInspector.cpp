@@ -12,6 +12,7 @@
 #include "ModalTracker.hpp"
 #include "UiRefs.hpp"
 #include "WindowNames.hpp"
+#include "McpSettingRules.hpp"
 
 #include "slic3r/GUI/BBLTopbar.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -1589,6 +1590,17 @@ bool bring_into_view(wxWindow* x)
 // Whether a queued action may still run on the window it was asked for.
 bool still_usable(wxWindow* w) { return w != nullptr && w->IsShownOnScreen() && w->IsEnabled() && shown_of(w) == Shown::Visible; }
 
+// Review fix 2026-12-18 (owner D3): a field bound to a setting settings_set refuses (where a printer is reached, a
+// program to run, a file to load) is refused for widget_set and for a toggle's widget_click too, with the same code
+// refused_key, whatever kind of field it is (text, combo, spin, slider, checkbox) and before anything is queued.
+void refuse_refused_field(const std::string& option)
+{
+    const std::string cls = refused_write_class_of_field(option);
+    if (!cls.empty())
+        throw ToolFailure("That field is the setting " + option + ", which is not changed from here: " + refused_class_reason(cls),
+                          {{"code", "refused_key"}, {"key", option}, {"class", cls}});
+}
+
 } // namespace
 
 const UiTarget& UiInspector::input_target(const std::string& ref)
@@ -1678,6 +1690,10 @@ json UiInspector::click(const std::string& ref)
         throw ToolFailure("widget_click does not click a " + (kind_of(w).empty() ? std::string("panel") : kind_of(w)) + " (" + short_class(w) +
                               ") yet; it clicks " + kSupported,
                           {{"code", "unsupported"}});
+    // A toggle bound to a refused setting (bbl_use_printhost, ...) is refused as widget_set refuses it.
+    if (checked_of(w) >= 0)
+        if (const std::string option = option_key_of(w); !option.empty())
+            refuse_refused_field(option);
     const bool scrolled = bring_into_view(w);
     json reply{{"queued", true}, {"clicked", label_of(w)}, {"kind", kind_of(w)}};
     if (const int checked = checked_of(w); checked >= 0)
@@ -1782,8 +1798,10 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
     };
     const wxWeakRef<wxWindow> weak(w);
     json                      reply{{"queued", true}, {"set", label_of(w)}, {"kind", kind}, {"class", short_class(w)}};
-    if (const std::string option = option_key_of(w); !option.empty())
+    if (const std::string option = option_key_of(w); !option.empty()) {
+        refuse_refused_field(option); // every path below: checkbox, radio, spin, slider, combo (rows or free text), text
         reply["option"] = option;
+    }
     std::function<void(wxWindow*)> action;
 
     if (const int checked = checked_of(w); checked >= 0) {

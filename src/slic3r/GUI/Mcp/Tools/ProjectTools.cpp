@@ -190,11 +190,13 @@ void register_project_tools(CommandCatalog& catalog)
         "project_new", L("New project"), "Project",
         "Start an empty project. With `slot` \"replace\" (default) it empties the project on screen. With `slot` "
         "\"new\" it always opens another Untitled tile in the project strip (even when the active tile is already "
-        "blank Untitled — unlike the strip's + button, which reuses that blank), keeping the previous project open. "
-        "Refused with code unsaved_changes while the active project or the presets have "
-        "unsaved changes, unless `discard` is true: the command never asks, and never saves. Refused with "
-        "project_switching while a strip switch is running. The printer, process and filament selection stays on "
-        "replace; a new strip slot starts as File > New does.",
+        "blank Untitled — unlike the strip's + button, which reuses that blank), keeping the previous project open "
+        "with its unsaved changes. Replace is refused with code unsaved_changes while the project or the presets have "
+        "unsaved changes, unless `discard` is true: the command never asks, and never saves. New is refused with "
+        "too_many_projects when as many projects are open as Preferences > Project allows (close one with "
+        "project_close; nothing is closed for you), and with busy (`reason`) when the active project cannot be left. "
+        "Both are refused with project_switching while a strip switch is running. The printer, process and filament "
+        "selection stays on replace; a new strip slot starts as File > New does.",
         object_schema({{"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")},
                        {"slot", enum_prop({"replace", "new"}, "replace (default): empty the current project; new: another strip tile.")}}),
         [](const json& args, ToolContext& ctx) {
@@ -203,18 +205,29 @@ void register_project_tools(CommandCatalog& catalog)
             return ToolResult::ok(ctx.run_ui([discard, slot] {
                 Plater& plater = ui_plater();
                 refuse_while_busy(plater);
-                refuse_unsaved(plater, discard, "a new project");
                 if (slot == "new") {
+                    // The active project stays open as it is (unsaved edits included), as with the strip's "+": no
+                    // unsaved-changes refusal here.
                     ProjectStrip& strip = ui_project_strip();
                     if (strip.switching())
                         fail("project_switching", "A project switch is running; try again when it is done");
+                    // Review fix 2026-12-18: at the cap the strip would ask which project to close (make_room, a
+                    // dialog that closes a project the agent did not choose). Refuse instead; nothing is closed.
+                    if (strip.at_open_cap())
+                        throw ToolFailure("As many projects are open as Preferences > Project allows: close one with "
+                                          "project_close first",
+                                          {{"code", "too_many_projects"}, {"count", strip.project_count()}});
+                    if (const wxString why = plater.project_swap_blocker(); !why.empty())
+                        throw ToolFailure("The active project cannot be left now: " + std::string(why.ToUTF8().data()),
+                                          {{"code", "busy"}, {"reason", std::string(why.ToUTF8().data())}});
                     const size_t before = strip.project_count();
                     // force_new_slot: UI "+" reuses a blank Untitled; agents asked for another tile.
                     strip.new_project(/*force_new_slot=*/true);
                     if (strip.project_count() <= before)
-                        fail("refused", "Could not open another project tile (busy, or the open-project cap dialog was cancelled)");
+                        fail("busy", "Could not open another project tile");
                     return project_list_json(ui_project_strip());
                 }
+                refuse_unsaved(plater, discard, "a new project");
                 plater.new_project(true);
                 // The copies project_open made are of projects no longer on screen.
                 inbox_copies().remove(path_from_utf8(Slic3r::data_dir()));
@@ -481,8 +494,9 @@ void register_project_tools(CommandCatalog& catalog)
                         throw ToolFailure("The active project cannot be closed now: " + std::string(why.ToUTF8().data()),
                                           {{"code", "busy"}, {"reason", std::string(why.ToUTF8().data())}});
                 }
+                // The checks above cover what close_project_no_ask refuses; a false here is a change in between.
                 if (!strip.close_project_no_ask(id, discard))
-                    fail("refused", "Could not close that project");
+                    fail("busy", "Could not close that project now (its state changed); call project_list and try again");
                 return project_list_json(ui_project_strip());
             }));
         });

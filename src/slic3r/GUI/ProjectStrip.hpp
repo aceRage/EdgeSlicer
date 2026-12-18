@@ -88,6 +88,9 @@ public:
     void   remove_all_slot_files();
     size_t project_count() const { return m_sessions.size(); }
     bool   switching() const { return m_switching; }
+    // True when as many projects are open as Preferences > Project allows (reads the setting again first), so a new
+    // tile would ask which project to close (make_room). MCP's project_new {slot:"new"} refuses instead of asking.
+    bool   at_open_cap();
 
     // The active project's name, file or unsaved state changed (Plater title updates call this).
     void on_active_project_changed();
