@@ -199,7 +199,7 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
 {
     const std::string text = GUI::Mcp::server_info().instructions;
     CHECK(text.size() < 4096);
-    for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list", "dialog_answer", "widget_click", "widget_set {", "window_screenshot",
+    for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list", "window_set", "dialog_answer", "widget_click", "widget_set {", "window_screenshot",
                                "project_new", "project_open", "project_import", "project_save", "project_list", "project_select",
                                "project_close", "undo", "redo", "object_list", "object_select",
                                "add_shape", "add_volume", "transform_objects", "set_instance_count", "delete_objects",

@@ -1,6 +1,6 @@
 // The commands of the view: the app's windows, pictures of them, and the tab shown.
-// Edge, the MCP port (OrcaSlicer #17819): window_list, from upstream's Tools/ViewTools.cpp. The window size and
-// position commands are not ported.
+// Edge, the MCP port (OrcaSlicer #17819): window_list, from upstream's Tools/ViewTools.cpp.
+// Edge (mcp gaps PR-12): window_set — move/size and maximize/restore/minimize (no aspect-lock edge-drag).
 // window_screenshot, from upstream's Tools/RecordingTools.cpp. Cut from it: save_path, overwrite and the
 // file it always wrote (the app writes no picture anywhere; the caller's side saves what the reply carries),
 // include_image, widget and locator targets, and the recording tools. The capture is WindowCapture.hpp's, not
@@ -39,6 +39,7 @@
 #include <nlohmann/json.hpp>
 
 #include <wx/dialog.h>
+#include <wx/popupwin.h>
 #include <wx/toplevel.h>
 
 #include <algorithm>
@@ -138,6 +139,95 @@ void register_view_tools(CommandCatalog& catalog)
         });
     list.group = "The view";
     catalog.add(list);
+
+    NativeCommand win_set = change_tool(
+        "window_set", L("Move or resize a window"), "The view",
+        "Moves or resizes a top-level window the app draws, or sets its `state`. `target`: main (default) or a "
+        "window's `ref` from window_list (not a popup, not a system-drawn dialog). `state`: normal (restore from "
+        "maximized/minimized), maximized, or minimized. `x` and `y` are the screen position in pixels; `width` and "
+        "`height` the size — give both of a pair. Geometry applies after a restore when the window was maximized or "
+        "minimized. Does not synthesize an edge/corner drag or aspect-lock sizing (that stays a later gap). Refused: "
+        "a stale ref, a popup, a native system dialog, a window hidden from automation, or no geometry and no state.",
+        object_schema({{"target", prop("string", "main (default) or a window's ref from window_list")},
+                       {"state", enum_prop({"normal", "maximized", "minimized"}, "Window state; omit to leave it")},
+                       {"x", prop("integer", "Screen x of the top-left corner")},
+                       {"y", prop("integer", "Screen y of the top-left corner")},
+                       {"width", {{"type", "integer"}, {"minimum", 1}, {"description", "Outer width in pixels"}}},
+                       {"height", {{"type", "integer"}, {"minimum", 1}, {"description", "Outer height in pixels"}}}}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string target = arg_string(args, "target", "main");
+            const std::string state  = arg_string(args, "state");
+            const bool has_x = args.is_object() && args.contains("x");
+            const bool has_y = args.is_object() && args.contains("y");
+            const bool has_w = args.is_object() && args.contains("width");
+            const bool has_h = args.is_object() && args.contains("height");
+            if ((has_x != has_y) || (has_w != has_h))
+                fail("invalid_argument", "Give x and y together, and width and height together");
+            if (state.empty() && !has_x && !has_w)
+                fail("invalid_argument", "Give state and/or a position (x,y) and/or a size (width,height)");
+            if (!state.empty() && state != "normal" && state != "maximized" && state != "minimized")
+                fail("invalid_argument", "state is normal, maximized or minimized");
+            AutomationRuntime& runtime = ctx.runtime();
+            return ToolResult::ok(ctx.run_ui([&runtime, target, state, has_x, has_y, has_w, has_h, args] {
+                wxTopLevelWindow* tlw = nullptr;
+                if (target == "main") {
+                    tlw = wxGetApp().mainframe;
+                    if (tlw == nullptr || !tlw->IsShown())
+                        fail("not_shown", "The main window is not shown");
+                } else {
+                    tlw = runtime.inspector().top_level(target);
+                    if (dynamic_cast<wxPopupWindow*>(tlw) != nullptr)
+                        fail("unsupported", "window_set does not move a popup; give main or a top-level window's ref");
+                    if (auto* dlg = dynamic_cast<wxDialog*>(tlw); dlg != nullptr && is_native_dialog(dlg))
+                        fail("unsupported", "window_set does not move a system-drawn dialog");
+                }
+                if (hidden_from_automation(tlw))
+                    fail("hidden", "That window is hidden from automation");
+
+                json before{{"x", tlw->GetScreenPosition().x},
+                            {"y", tlw->GetScreenPosition().y},
+                            {"width", tlw->GetSize().x},
+                            {"height", tlw->GetSize().y},
+                            {"state", tlw->IsIconized()     ? "minimized" :
+                                      tlw->IsFullScreen()   ? "fullscreen" :
+                                      tlw->IsMaximized()    ? "maximized" :
+                                                              "normal"}};
+
+                // Restore first when applying geometry or asking for normal, so SetSize sees a normal frame.
+                if ((!state.empty() && state == "normal") || ((has_x || has_w) && (tlw->IsMaximized() || tlw->IsIconized()))) {
+                    if (tlw->IsIconized())
+                        tlw->Iconize(false);
+                    if (tlw->IsMaximized())
+                        tlw->Maximize(false);
+                }
+                if (state == "maximized")
+                    tlw->Maximize(true);
+                else if (state == "minimized")
+                    tlw->Iconize(true);
+                else if (!state.empty() && state != "normal")
+                    fail("invalid_argument", "state is normal, maximized or minimized");
+
+                if (!tlw->IsMaximized() && !tlw->IsIconized()) {
+                    if (has_x && has_y)
+                        tlw->Move(arg_int(args, "x", 0), arg_int(args, "y", 0));
+                    if (has_w && has_h)
+                        tlw->SetSize(arg_int(args, "width", 1), arg_int(args, "height", 1));
+                }
+
+                json after{{"x", tlw->GetScreenPosition().x},
+                           {"y", tlw->GetScreenPosition().y},
+                           {"width", tlw->GetSize().x},
+                           {"height", tlw->GetSize().y},
+                           {"state", tlw->IsIconized()     ? "minimized" :
+                                     tlw->IsFullScreen()   ? "fullscreen" :
+                                     tlw->IsMaximized()    ? "maximized" :
+                                                             "normal"}};
+                return json{{"target", target == "main" ? json("main") : json(target)},
+                            {"before", std::move(before)},
+                            {"after", std::move(after)}};
+            }));
+        });
+    catalog.add(win_set);
 
     NativeCommand shot = inspect_tool(
         "window_screenshot", L("Take a screenshot"),
