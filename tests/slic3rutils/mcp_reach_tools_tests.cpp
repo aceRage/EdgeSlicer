@@ -112,6 +112,9 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK(check("view_set", R"({"layer_z": 2.4})").empty());
     CHECK(check("view_set", R"({"layer_z_range": [0.2, 1.0]})").empty());
     CHECK(check("view_set", R"({"tab": "prepare", "gizmo": "move", "zoom": 2})").empty());
+    CHECK(check("view_set", R"({"gizmo": "move", "zoom": 10, "zoom_at": [0.9, 0.5]})").empty());
+    CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [1.5, 0.5]})").empty());
+    CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [0.5]})").empty());
     CHECK_FALSE(check("view_set", R"({"camera": "topfront"})").empty());
     CHECK_FALSE(check("view_set", R"({"fit": "everything"})").empty());
     CHECK_FALSE(check("view_set", R"({"layer": 0})").empty());
