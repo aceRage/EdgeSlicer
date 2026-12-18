@@ -186,8 +186,6 @@ set(lisbslic3r_sources
     calib.hpp
     Circle.cpp
     Circle.hpp
-    clipper.cpp
-    clipper.hpp
     ClipperUtils.cpp
     ClipperUtils.hpp
     ClipperZUtils.cpp
@@ -1087,7 +1085,6 @@ target_link_libraries(libslic3r
         boost_libs
         cereal::cereal
         cgltf
-        clipper
         Clipper2
         eigen
         glu-libtess
