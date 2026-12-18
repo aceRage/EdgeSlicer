@@ -283,3 +283,27 @@ TEST_CASE("export_gcode is registered as a change", "[Mcp][Export]")
     CHECK_FALSE(check("export_gcode", "{}").empty());
     CHECK_FALSE(check("export_gcode", R"({"overwrite": true})").empty());
 }
+
+// Edge (mcp gaps PR-07 / Y1): rule-based painting schemas.
+TEST_CASE("painting tools are registered", "[Mcp][Painting]")
+{
+    CHECK(tool("paint_facets").listed);
+    CHECK_FALSE(tool("paint_facets").read_only);
+    CHECK(tool("paint_facets").guard == GuardClass::Mutate);
+    CHECK(tool("clear_painting").listed);
+    CHECK_FALSE(tool("clear_painting").read_only);
+    CHECK(tool("get_painting").listed);
+    CHECK(tool("get_painting").read_only);
+
+    CHECK(check("paint_facets",
+                R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "all"})")
+              .empty());
+    CHECK(check("paint_facets",
+                R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "height_band", "z_min": 0, "z_max": 5})")
+              .empty());
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "supports"})").empty());
+    CHECK(check("clear_painting", R"({"object": 0, "kind": "seam"})").empty());
+    CHECK_FALSE(check("clear_painting", R"({"object": 0})").empty());
+    CHECK(check("get_painting", R"({"object": 0})").empty());
+    CHECK_FALSE(check("get_painting", "{}").empty());
+}
