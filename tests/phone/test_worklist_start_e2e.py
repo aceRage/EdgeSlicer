@@ -84,6 +84,20 @@ def pick_cc1_host():
     raise SystemExit("no 127.0.0.x with ports 80, 3030 and 3031 free")
 
 
+def slice_bambu_3mf():
+    """A P1S plate sliced into a .gcode.3mf (what a Bambu job is), by the install's CLI."""
+    out = os.path.join(WORK, "wl_p1s_cube.gcode.3mf")
+    cube = os.path.join(REPO, "tests", "data", "20mm_cube.obj")
+    cmd = [EXE, "--slice", "0", "--allow-newer-file", "--export-3mf", out, "--datadir", os.path.join(WORK, "clidd"),
+           "--printer-preset", "Bambu Lab P1S 0.4 nozzle", "--process-preset", "0.20mm Standard @BBL X1C",
+           "--filament-presets", "Generic PLA", cube]
+    with open(os.path.join(WORK, "cli_p1s.log"), "w", encoding="utf-8") as log:
+        subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=300, cwd=WORK)
+    if not os.path.isfile(out):
+        raise SystemExit("the CLI made no .gcode.3mf for the P1S (see cli_p1s.log)")
+    return out
+
+
 def slice_gcode(name, preset, process, fil):
     """One 20 mm cube sliced by the install's CLI on a scratch data dir: the job's file."""
     out = os.path.join(WORK, "slice_" + name)
@@ -201,6 +215,7 @@ def main():
     print("work %s\nexe %s\nfake U1 127.0.0.1:%d, mock CC1 %s:80/3030" % (WORK, EXE, mport, cc1_host), flush=True)
     u1_gcode = slice_gcode("u1", U1_PRESET, U1_PROCESS, U1_FIL)
     cc_gcode = slice_gcode("cc1", CC_PRESET, CC_PROCESS, CC_FIL)
+    p1s_3mf = slice_bambu_3mf()
 
     lan = {"devices": [{"id": U1_SN, "name": "E2E U1", "model": "Snapmaker U1", "ip": "127.0.0.1", "port": mport, "added_by": "manual"}]}
     devices = {"version": 1, "models": {"Elegoo Centauri Carbon": {"current": CC1_DEV, "migrated": [], "devices": [{
@@ -226,7 +241,7 @@ def main():
         hub = Hub(inst.hub)
 
         L.row("S4", "Bambu P1S dry run (no plug-in, documentation address)")
-        jb = hub.add(u1_gcode, "Bambu Lab P1S", P1S)
+        jb = hub.add(p1s_3mf, "Bambu Lab P1S", P1S)
         if jb:
             st, r = hub.start(jb, inst.pid, dry_run=True)
             L.check(st in (200, 409, 503), "the dry run is taken or refused safely (%s %s %s)" % (st, r.get("code", ""), r.get("error", "")))
