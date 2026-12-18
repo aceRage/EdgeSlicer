@@ -202,6 +202,11 @@ void register_gui_tools(CommandCatalog& catalog)
         "An element a person could not see is not clicked: one scrolled out of its panel is first scrolled into view by "
         "the panel's own scrolling (the reply then has `scrolled: true`); one with no room in its window or past its "
         "edge is refused with `not_shown` (widget_list marks it `[off-screen]`). "
+        "A checkbox or switch bound to a setting settings_set refuses (bbl_use_printhost ...) is refused with "
+        "refused_key, as widget_set refuses it. A static text gets only a mouse press and release: one that listens "
+        "for none does nothing (the reply still says queued), and a link label cannot open a page, since every "
+        "browser launch goes through the app's one launcher, which refuses in this mode (link controls are not "
+        "clicked at all). "
         "What a click leads to is still under the test copy's cuts: sends to printers, printer control, cloud "
         "sign-in, downloads and browser launches are refused, and a file or folder picker is cancelled as it opens.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")}}, {"ref"}),
@@ -251,7 +256,10 @@ void register_gui_tools(CommandCatalog& catalog)
         "read-only field (`read_only`), and with `unsupported` and the control's `class`: a field that holds a "
         "secret (a password, an access code, a key), a checkbox with three states, free text in a read-only combo, "
         "and every other kind of element (menu items, tabs, list and table rows, toolbar buttons, colour "
-        "pickers, the 3D canvas, web pages).",
+        "pickers, the 3D canvas, web pages). A field bound to a setting settings_set refuses (where a printer is "
+        "reached, a program to run, a file to load: print_host, host_type, post_process, bed_custom_texture ...) is "
+        "refused before anything is queued, with code refused_key, its `key` and `class`, whatever kind of field it "
+        "is (text, combo, number, slider, checkbox).",
         object_schema({{"ref", prop("string", "The control's ref from widget_list, for example w12")},
                        {"value", json{{"type", json::array({"string", "number", "boolean"})},
                                       {"description", "The text, the number, true or false, or a row's label or index"}}},
