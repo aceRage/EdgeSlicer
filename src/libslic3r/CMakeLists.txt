@@ -188,8 +188,6 @@ set(lisbslic3r_sources
     Circle.hpp
     clipper.cpp
     clipper.hpp
-    Clipper2Probe.cpp
-    Clipper2Probe.hpp
     ClipperUtils.cpp
     ClipperUtils.hpp
     ClipperZUtils.cpp
