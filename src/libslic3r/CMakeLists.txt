@@ -188,8 +188,11 @@ set(lisbslic3r_sources
     Circle.hpp
     clipper.cpp
     clipper.hpp
+    Clipper2Probe.cpp
+    Clipper2Probe.hpp
     ClipperUtils.cpp
     ClipperUtils.hpp
+    ClipperZUtils.cpp
     ClipperZUtils.hpp
     Color.cpp
     Color.hpp
@@ -910,6 +913,8 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r SKIP
     AgentTestMode.cpp               # tests/automation links it alone; a batch would pull its neighbours' dependencies
+    ClipperUtils.cpp                # includes clipper2/clipper.h; must not share a TU with ClipperZUtils.cpp
+    ClipperZUtils.cpp               # clipper2_z.hpp must precede clipper.h (MSVC C1189 in unity batches)
     Config.cpp                      # CEREAL_REGISTER_TYPE binds to every archive included before it
     Model.cpp                       # CEREAL_REGISTER_TYPE binds to every archive included before it
     ObjectID.cpp                    # CEREAL_REGISTER_TYPE binds to every archive included before it
@@ -1085,6 +1090,7 @@ target_link_libraries(libslic3r
         cereal::cereal
         cgltf
         clipper
+        Clipper2
         eigen
         glu-libtess
         JPEG::JPEG
