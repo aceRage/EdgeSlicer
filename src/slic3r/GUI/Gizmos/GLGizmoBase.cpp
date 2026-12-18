@@ -36,7 +36,7 @@ bool GLGizmoBase::view_cap_enabled()
 
 double GLGizmoBase::view_mm_per_pixel(const Vec3d& world_point)
 {
-    const Camera& camera = wxGetApp().plater()->get_camera();
+    Camera& camera = wxGetApp().plater()->get_camera(); // get_distance() is not const
     // Depth of the point along the view direction; the zoom holds at the target, get_distance() away. A point
     // nearer than the near plane (or behind the camera) is measured on the near plane.
     const double depth = (world_point - camera.get_position()).dot(camera.get_dir_forward());
