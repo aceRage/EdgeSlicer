@@ -241,3 +241,28 @@ TEST_CASE("scene edit tools are registered as changes with Edge object indexes",
     CHECK(check("plate_arrange", R"({"plate": 0, "timeout_s": 30})").empty());
     CHECK_FALSE(check("plate_arrange", R"({"plate": -1})").empty());
 }
+
+// Edge (mcp gaps PR-05 / Y4): height-range CRUD schemas (options stay on settings_set).
+TEST_CASE("height range CRUD tools are registered as changes", "[Mcp][HeightRange]")
+{
+    for (const char* name : {"add_height_range", "move_height_range", "delete_height_ranges"}) {
+        INFO(name);
+        CHECK(tool(name).listed);
+        CHECK_FALSE(tool(name).read_only);
+        CHECK(tool(name).guard == GuardClass::Mutate);
+        CHECK(tool(name).description.size() > 80);
+    }
+
+    CHECK(check("add_height_range", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    CHECK(check("add_height_range", R"({"object": 0, "min_z": 1})").empty());
+    CHECK_FALSE(check("add_height_range", R"({"object": 0})").empty());
+    CHECK_FALSE(check("add_height_range", R"({"min_z": 0, "max_z": 5})").empty());
+
+    CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5, "new_max_z": 8})").empty());
+    CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5, "new_min_z": 1, "new_max_z": 4})").empty());
+    CHECK_FALSE(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+
+    CHECK(check("delete_height_ranges", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    CHECK(check("delete_height_ranges", R"({"object": 0, "all": true})").empty());
+    CHECK_FALSE(check("delete_height_ranges", R"({"object": 0})").empty());
+}
