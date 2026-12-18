@@ -30,7 +30,7 @@ void register_app_tools(CommandCatalog& catalog);  // The app: app_state, app_wa
 void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer, widget_click, widget_set
 void register_view_tools(CommandCatalog& catalog); // The view: window_list, window_screenshot, view_set
 // Edge: the project, its objects and its plates.
-void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save
+void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save, undo, redo
 void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, object_select
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice, get_gcode_layers
 void register_preset_tools(CommandCatalog& catalog);  // Presets: vendor_list, preset_add_system, preset_list, preset_select, settings_get, settings_set

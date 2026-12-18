@@ -861,20 +861,22 @@ void register_preset_tools(CommandCatalog& catalog)
         "settings_set", L("Change settings"), "Presets",
         "Change settings of the selected printer, process (default) or filament preset, as edits in its settings tab "
         "do: they stay unsaved edits of that preset (settings_get lists them as `modified`), and nothing is saved as a "
-        "preset. `values` maps setting names to values: text in the form a preset file has, or a number, a boolean, or a "
-        "list for a per-filament or per-extruder setting. All are checked before any is applied. Refused, with code "
-        "refused_key and the key's class: where a printer is reached (print_host, host_type, printhost_*, ...), what "
-        "runs a program (post_process*, plugin keys) and files the app opens by itself (bed_custom_model, "
-        "bed_custom_texture). The app's own preferences are not settings of a preset and cannot be reached. If a "
-        "value makes the app ask something (a setting that conflicts with another), the reply is blocked_by_dialog: "
-        "answer with dialog_answer, then app_wait the job. A slice made earlier is no longer current afterwards.\n"
+        "preset. An undo does not revert a preset-scoped change (same as the app: preset edits are outside the project "
+        "undo stack). `values` maps setting names to values: text in the form a preset file has, or a number, a "
+        "boolean, or a list for a per-filament or per-extruder setting. All are checked before any is applied. "
+        "Refused, with code refused_key and the key's class: where a printer is reached (print_host, host_type, "
+        "printhost_*, ...), what runs a program (post_process*, plugin keys) and files the app opens by itself "
+        "(bed_custom_model, bed_custom_texture). The app's own preferences are not settings of a preset and cannot be "
+        "reached. If a value makes the app ask something (a setting that conflicts with another), the reply is "
+        "blocked_by_dialog: answer with dialog_answer, then app_wait the job. A slice made earlier is no longer "
+        "current afterwards.\n"
         "With `target` object, part or height_range it sets what that object, part or height range carries itself, as "
         "its settings in Prepare's object list do: the keys it takes (process settings: an object's object and region "
         "settings, a part's region and part support settings, a height range's layer_height and region settings; and "
         "extruder, its filament from 1, 0 for the default). null removes an override (a height range keeps its "
-        "layer_height). One undo step; the object list shows the object's settings row. Refused with unknown_key: a key "
-        "the target does not take. The prime tower's place on a plate (wipe_tower_x / wipe_tower_y) is set with "
-        "project_set_settings, and refused here with code project_key.",
+        "layer_height). One undo step (undo reverts it); the object list shows the object's settings row. Refused "
+        "with unknown_key: a key the target does not take. The prime tower's place on a plate (wipe_tower_x / "
+        "wipe_tower_y) is set with project_set_settings, and refused here with code project_key.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"values", {{"type", "object"}, {"minProperties", 1}, {"maxProperties", 100}, {"description", "Setting name to value; null removes an object's override."}}},
                        {"target", target_prop},
