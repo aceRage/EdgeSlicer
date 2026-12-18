@@ -6110,6 +6110,16 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                                     float_to_string_decimal_point(plan->added / 60., 1));
                     print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, msg,
                                                   PrintStateBase::SlicingConsistentLayerTimeAuto);
+                } else if (plan != nullptr && plan->over_budget) {
+                    // Over the budget, and following the layers down saves nothing (most of the added time is the time
+                    // tower's loops and waits, which every layer needs): one target, never silently (design 6.3).
+                    print.active_step_add_warning(
+                        PrintStateBase::WarningLevel::NON_CRITICAL,
+                        Slic3r::format(_(L("Consistent layer time: the automatic target of %1% s adds %2% min, more than the maximum print "
+                                           "time increase allows, and a target that follows the layers down would not add less. Set a "
+                                           "target layer time, or raise \"Max print time increase\".")),
+                                       float_to_string_decimal_point(plan->target, 1), float_to_string_decimal_point(plan->added / 60., 1)),
+                        PrintStateBase::SlicingConsistentLayerTimeAuto);
                 }
             }
             // Orca #11582 / #11616: turn power loss recovery off again if this print turned it on.
