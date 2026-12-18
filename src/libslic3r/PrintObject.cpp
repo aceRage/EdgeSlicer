@@ -2,6 +2,7 @@
 #include "AutoDrop.hpp"
 #include "Exception.hpp"
 #include "Print.hpp"
+#include "ConsistentLayerTimeInfill.hpp"
 #include "DeterminismDump.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
@@ -800,6 +801,13 @@ void PrintObject::infill()
     if (this->set_started(posInfill)) {
         m_print->set_status(35, L("Generating infill toolpath"));
         BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - start";
+        // Edge (consistent layer time PR 10): every layer is filled with its region's own infill first; the plan below
+        // reads those fills.
+        for (Layer *layer : m_layers) {
+            layer->clt_infill_lines   = 0;
+            layer->clt_infill_density = 0.f;
+            layer->clt_infill_pred    = -1.f;
+        }
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, m_layers.size()),
             [this](const tbb::blocked_range<size_t>& range) {
@@ -810,6 +818,18 @@ void PrintObject::infill()
             }
         );
         m_print->throw_if_canceled();
+        // Edge (consistent layer time PR 10, path 1): short layers get more sparse infill (lines, then density), predicted
+        // from the fills just made; those layers are filled again with their choice.
+        if (const std::vector<size_t> refill = consistent_layer_time_infill_apply(*this); !refill.empty()) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, refill.size()), [this, &refill](const tbb::blocked_range<size_t> &range) {
+                for (size_t i = range.begin(); i < range.end(); ++i) {
+                    m_print->throw_if_canceled();
+                    m_layers[refill[i]]->make_fills(&m_adaptive_fill_octrees.first, &m_adaptive_fill_octrees.second,
+                                                    this->m_lightning_generator.get());
+                }
+            });
+            m_print->throw_if_canceled();
+        }
         BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - end";
         /*  we could free memory now, but this would make this step not idempotent
         ### $_->fill_surfaces->clear for map @{$_->regions}, @{$object->layers};
@@ -1895,6 +1915,14 @@ bool PrintObject::invalidate_state_by_config_options(
 
     std::vector<PrintObjectStep> steps;
     bool invalidated = false;
+    // Edge (consistent layer time PR 10): with the extra infill of short layers set, the speeds and accelerations it
+    // predicts the layer times from re-make the infill (consistent_layer_time_infill_apply()).
+    if (consistent_layer_time_infill_requested(m_print->config(), nullptr) &&
+        std::any_of(opt_keys.begin(), opt_keys.end(), [](const t_config_option_key &key) {
+            return key.find("speed") != std::string::npos || key.find("acceleration") != std::string::npos ||
+                   key == "small_perimeter_threshold";
+        }))
+        steps.emplace_back(posInfill);
     for (const t_config_option_key &opt_key : opt_keys) {
         if (   opt_key == "brim_width"
             || opt_key == "brim_object_gap"
