@@ -47,9 +47,9 @@ void register_gui_tools(CommandCatalog& catalog)
         "holds a secret shows no value. A 3D canvas and a web page are each one element here: what is inside them is not "
         "listed yet, and a dialog the system draws (a file or message box) cannot be read. `max_nodes` (default 400, max "
         "2000) bounds the reply; `omitted` says how much was left out. `widget_click` and `widget_set` take a ref. A "
-        "combo box or choice shows its picked row as its value and names its rows after `options:`, in order (a row's "
-        "place is its index from 0); a long list is cut after 12 rows and says how many more there are (a widget_set "
-        "with a value that is no row answers with up to 200 of them). An element a person "
+        "combo box or choice shows its picked row as its value, `selected=N` (0-based index, for duplicate labels), and "
+        "names its rows after `options:`, in order; a long list is cut after 12 rows and says how many more there are "
+        "(a widget_set with a value that is no row answers with up to 200 of them). An element a person "
         "could not see where it is carries a mark: `[scrolled out]` (out of its scrolling panel: widget_click scrolls it "
         "into view first) or `[off-screen]` (no room for it in the window, or past the window's edge: widget_click "
         "refuses it). The buttons of the title bar (File, Account, Calibration, save, undo...) are listed under "
@@ -189,8 +189,9 @@ void register_gui_tools(CommandCatalog& catalog)
         });
     NativeCommand click = inspect_tool(
         "widget_click", L("Click an element"),
-        "Clicks one element by its `ref` from widget_list: a menu item, a button, a checkbox, switch or toggle, or a "
-        "notebook tab. The click happens inside the app: the element's own click event is handed to its handler. No "
+        "Clicks one element by its `ref` from widget_list: a menu item, a button, a checkbox, switch or toggle, a "
+        "notebook tab, or a static text / Label that listens for a mouse click (e.g. the Nozzles row's \"Settings ›\"). "
+        "The click happens inside the app: the element's own click event is handed to its handler. No "
         "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "
         "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
         "stale ref (call widget_list again), an element that is not shown, disabled or hidden from automation, any "
@@ -233,8 +234,10 @@ void register_gui_tools(CommandCatalog& catalog)
         "kind: a text field takes a string (or a number, written as text); a number field (spin) and a slider a "
         "whole number; a checkbox, switch, toggle or radio button true or false; a combo box, choice, list box or "
         "radio group one of its rows, by its label as widget_list shows it or by its index from 0 (a label that "
-        "several rows carry needs the index; headings and the rows of a preset list that start the setup wizard "
-        "are no choice). `commit`, for a text or number field: focus (default: the field is left, which is when a "
+        "several rows carry needs the index — widget_list shows `selected=N` for the current row; headings and the "
+        "rows of a preset list that start the setup wizard are no choice). An editable combo also takes free text "
+        "that is not a row (`typed: true` in the reply); secret fields stay refused. `commit`, for a text or number "
+        "field: focus (default: the field is left, which is when a "
         "setting field stores what was typed), enter (Enter first, then left) or none (the text only, nothing "
         "stored). It is queued and runs right after the reply, because a change may open a dialog (a preset "
         "switch asks about unsaved changes, a field refuses a value): the reply says what was asked "
@@ -246,8 +249,8 @@ void register_gui_tools(CommandCatalog& catalog)
         "open modal dialog, or, with no dialog open, while a slice or another operation holds the project. Also "
         "refused: a value the control cannot take (`invalid_arguments`, with the rows of a list in `options`), a "
         "read-only field (`read_only`), and with `unsupported` and the control's `class`: a field that holds a "
-        "secret (a password, an access code, a key), a checkbox with three states, text of one's own in a combo "
-        "box, and every other kind of element (menu items, tabs, list and table rows, toolbar buttons, colour "
+        "secret (a password, an access code, a key), a checkbox with three states, free text in a read-only combo, "
+        "and every other kind of element (menu items, tabs, list and table rows, toolbar buttons, colour "
         "pickers, the 3D canvas, web pages).",
         object_schema({{"ref", prop("string", "The control's ref from widget_list, for example w12")},
                        {"value", json{{"type", json::array({"string", "number", "boolean"})},

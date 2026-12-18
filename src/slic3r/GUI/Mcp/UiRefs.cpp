@@ -130,6 +130,8 @@ std::string format_snapshot(const std::vector<UiNode>& nodes, std::size_t omitte
             out += " in \"" + n.window + "\"";
         if (n.checked >= 0)
             out += n.checked == 2 ? " [mixed]" : n.checked ? " [checked]" : " [unchecked]";
+        if (n.selection >= 0)
+            out += " selected=" + std::to_string(n.selection);
         if (!n.enabled)
             out += " [disabled]";
         if (n.focused)
