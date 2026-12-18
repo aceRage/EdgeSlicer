@@ -5299,7 +5299,7 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
     }
     // Work List PR 5: the hub hands this window a Start's single-use ticket. Loopback only, and
     // never proxied to the phone (RemoteHub's instance_api_allowed has no /api/worklist route).
-    if (path == "/api/worklist/dispatch" && method == "POST")
+    if (path == "/worklist/dispatch" && method == "POST")
         return api_worklist_dispatch(body.empty() ? query : body);
     r.status = 404;
     r.body   = json_error("no such route; see /api");

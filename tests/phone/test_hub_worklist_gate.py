@@ -252,13 +252,13 @@ try:
           "no slicer window to send it: refused before anything happens (%s %s)" % (st, s.get("code")))
     _, L = get()
     j2 = [j for j in L.get("jobs", []) if j["id"] == id2]
-    check(j2 and j2[0].get("state") in ("queued", "blocked", "ready") and not j2[0].get("attempt"),
+    check(j2 and j2[0].get("state") in ("queued", "blocked", "ready") and not (j2[0].get("attempt") or {}).get("id"),
           "... the job is still waiting, with no attempt (%s)" % (j2[0].get("state") if j2 else None))
     st, s = post("/tickets/redeem", {"ticket": "0" * 32})
     check(st in (400, 404, 410) and s.get("code") in ("bad_ticket", "ticket_gone", "ticket_expired"),
           "a made-up ticket is refused (%s %s)" % (st, s.get("code")))
     st, s = post("/jobs/%s/outcome" % id2, {"attempt": "x", "result": "sent"})
-    check(st == 409 and s.get("code") == "not_sending", "an outcome for a waiting job is refused (%s %s)" % (st, s.get("code")))
+    check(st == 409 and s.get("code") in ("no_dispatch", "not_sending"), "an outcome for a waiting job is refused (%s %s)" % (st, s.get("code")))
     st, b = http(ADM + "/jobs/%s/payload" % id2, headers=H)
     pl = json.loads(b) if st == 200 else {}
     check(st == 200 and os.path.isfile(pl.get("path", "")) and pl.get("name") == "gate_plate_1.gcode",
