@@ -25,22 +25,132 @@ namespace GUI {
 
 float GLGizmoBase::INV_ZOOM = 1.0f;
 
-double GLGizmoBase::view_clamped_length(double natural, const Vec3d& world_center, double max_fraction, double min_px)
+bool GLGizmoBase::view_cap_enabled()
 {
     static const bool disabled = [] {
         const char* v = std::getenv("EDGE_GIZMO_VIEW_CAP");
         return v != nullptr && std::string(v) == "0";
     }();
-    if (disabled)
-        return natural;
-    Camera&                    camera   = wxGetApp().plater()->get_camera();
+    return !disabled;
+}
+
+double GLGizmoBase::view_mm_per_pixel(const Vec3d& world_point)
+{
+    Camera& camera = wxGetApp().plater()->get_camera(); // get_distance() is not const
+    // Depth of the point along the view direction; the zoom holds at the target, get_distance() away. A point
+    // nearer than the near plane (or behind the camera) is measured on the near plane.
+    const double depth = (world_point - camera.get_position()).dot(camera.get_dir_forward());
+    return gizmo_mm_per_pixel(camera.get_type() == Camera::EType::Perspective, camera.get_inv_zoom(), camera.get_distance(), depth,
+                              camera.get_near_z());
+}
+
+bool GLGizmoBase::view_follow_enabled()
+{
+    return view_cap_enabled() && wxGetApp().app_config->get_bool("move_arrows_follow_view");
+}
+
+Vec3d GLGizmoBase::view_follow_anchor(const Vec3d& center, const Transform3d& box_trafo, const BoundingBoxf3& box, double weight,
+                                      double off_min_x, double off_max_x, double off_min_y, double off_max_y)
+{
+    if (!(weight > 0.0))
+        return center;
+    Camera&                   camera   = wxGetApp().plater()->get_camera(); // get_target() is not const
     const std::array<int, 4>& viewport = camera.get_viewport();
-    // Depth of the centre along the view direction; the zoom holds at the target, get_distance() away.
-    const double               depth           = (world_center - camera.get_position()).dot(camera.get_dir_forward());
-    const double               target_distance = camera.get_distance();
-    const double mm_per_pixel = gizmo_mm_per_pixel(camera.get_type() == Camera::EType::Perspective, camera.get_inv_zoom(),
-                                                   target_distance, depth);
-    return gizmo_clamp_to_view(natural, mm_per_pixel, double(viewport[2]), double(viewport[3]), max_fraction, min_px);
+    const double              w = double(viewport[2]), h = double(viewport[3]);
+    const double              mm_px = view_mm_per_pixel(center);
+    if (!(mm_px > 0.0) || !(w > 0.0) || !(h > 0.0))
+        return center;
+    // A centre at or behind the near plane has no sensible place on screen (the camera keeps the scene in front of
+    // it, so this should not happen): leave it.
+    const bool  perspective = camera.get_type() == Camera::EType::Perspective;
+    const Vec3d position    = camera.get_position();
+    const Vec3d forward     = camera.get_dir_forward();
+    if (perspective && (center - position).dot(forward) <= camera.get_near_z())
+        return center;
+
+    // The centre on screen, in pixels from the middle of the view (the frustum is symmetric, Camera::apply_projection()),
+    // and where the gizmo fits: just far enough in that it and everything it reaches stay a margin inside the view.
+    const Vec3d  right = camera.get_dir_right();
+    const Vec3d  up    = camera.get_dir_up();
+    const Vec3d  eye   = camera.get_view_matrix() * center;
+    const double cx = eye.x() / mm_px, cy = eye.y() / mm_px;
+    const double margin = std::max(24.0, 0.06 * std::min(w, h));
+    const double tx = cx + weight * (gizmo_fit_anchor_axis(cx, 0.5 * w, off_min_x, off_max_x, margin) - cx);
+    // The top of the view holds the canvas toolbar (about 40 px): keep a grabber from going under it.
+    const double ty = cy + weight * (gizmo_fit_anchor_axis(cy, 0.5 * h, off_min_y, off_max_y + 48.0, margin) - cy);
+    if (std::abs(tx - cx) < 0.5 && std::abs(ty - cy) < 0.5)
+        return center;
+
+    // The anchor is the middle of the stretch of the ray through that screen point that lies in the part's box, so
+    // it shows there and belongs to the part's box. When that ray misses the box (a flat part seen at an angle, the
+    // space beside a curved one), the anchor stays at the centre's depth, moved across the view plane: it still shows
+    // there and the gizmo still fits on screen.
+    const Transform3d to_box   = box_trafo.inverse();
+    const double      inv_zoom = camera.get_inv_zoom();
+    const double      distance = (camera.get_target() - position).norm();
+    const Vec3d       lateral  = (tx * inv_zoom) * right + (ty * inv_zoom) * up;
+    // Perspective: from the eye through the pixel's point on the target plane. Ortho: parallel to the view.
+    const Vec3d origin = perspective ? position : Vec3d(position + lateral);
+    const Vec3d dir    = perspective ? Vec3d(distance * forward + lateral) : forward;
+    const Vec3d o_loc  = to_box * origin;
+    const Vec3d d_loc  = to_box.linear() * dir;
+    double      t0, t1;
+    if (gizmo_ray_in_box(o_loc.data(), d_loc.data(), box.min.data(), box.max.data(), perspective ? 0.0 : -1e300, t0, t1))
+        return origin + (0.5 * (t0 + t1)) * dir;
+    return center + mm_px * ((tx - cx) * right + (ty - cy) * up);
+}
+
+void GLGizmoBase::render_view_follow_leader(GLModel& model, const Vec3d& from, const Vec3d& to)
+{
+#if SLIC3R_OPENGL_ES
+    GLShaderProgram* shader = wxGetApp().get_shader("dashed_lines");
+#else
+    GLShaderProgram* shader = OpenGLManager::get_gl_info().is_core_profile() ? wxGetApp().get_shader("dashed_thick_lines") : wxGetApp().get_shader("flat");
+#endif // SLIC3R_OPENGL_ES
+    if (shader == nullptr)
+        return;
+    model.reset();
+    GLModel::Geometry init_data;
+    init_data.format = {GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3};
+    init_data.color  = ColorRGBA(0.6f, 0.6f, 0.6f, 1.0f);
+    init_data.reserve_vertices(2);
+    init_data.reserve_indices(2);
+    init_data.add_vertex((Vec3f) from.cast<float>());
+    init_data.add_vertex((Vec3f) to.cast<float>());
+    init_data.add_line(0, 1);
+    model.init_from(std::move(init_data));
+
+    shader->start_using();
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    shader->set_uniform("view_model_matrix", camera.get_view_matrix());
+    shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+#if !SLIC3R_OPENGL_ES
+    if (OpenGLManager::get_gl_info().is_core_profile()) {
+#endif // !SLIC3R_OPENGL_ES
+        const std::array<int, 4>& viewport = camera.get_viewport();
+        shader->set_uniform("viewport_size", Vec2d(double(viewport[2]), double(viewport[3])));
+        shader->set_uniform("width", 0.25f);
+        shader->set_uniform("gap_size", 0.0f);
+#if !SLIC3R_OPENGL_ES
+    } else {
+        glLineStipple(1, 0x00FF);
+        glEnable(GL_LINE_STIPPLE);
+    }
+#endif // !SLIC3R_OPENGL_ES
+    model.render();
+#if !SLIC3R_OPENGL_ES
+    if (!OpenGLManager::get_gl_info().is_core_profile())
+        glDisable(GL_LINE_STIPPLE);
+#endif // !SLIC3R_OPENGL_ES
+    shader->stop_using();
+}
+
+double GLGizmoBase::view_clamped_length(double natural, const Vec3d& world_center, double max_fraction, double min_px)
+{
+    if (!view_cap_enabled())
+        return natural;
+    const std::array<int, 4>& viewport = wxGetApp().plater()->get_camera().get_viewport();
+    return gizmo_clamp_to_view(natural, view_mm_per_pixel(world_center), double(viewport[2]), double(viewport[3]), max_fraction, min_px);
 }
 
 

@@ -1373,9 +1373,14 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
             m_layers.add_time(l, skipped_travel[l]);
     }
 
+    // EDGE: the start G-code's time stays in the layer times but not in the Layer Time view.
+    for (size_t l = 0; l < gcode_data.prepare_layer_times.size(); ++l)
+        m_layers.add_prepare_time(l, gcode_data.prepare_layer_times[l]);
+
     // Populate layer_duration for each vertex from the accumulated layer times
+    // EDGE: without the start G-code, as the Layer Time view colours the layer (the "Layer Time:" tooltip).
     for (PathVertex& v : m_vertices) {
-        v.layer_duration = m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
+        v.layer_duration = m_layers.get_layer_print_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
     }
 
     // Index of the first vertex of each layer, walked back to front so that a layer with no
@@ -1770,7 +1775,7 @@ void ViewerImpl::set_time_mode(ETimeMode mode)
     m_settings.update_colors = true;
     // Update layer_duration for all vertices based on the new time mode
     for (PathVertex& v : m_vertices) {
-        v.layer_duration = m_layers.get_layer_time(mode, static_cast<size_t>(v.layer_id));
+        v.layer_duration = m_layers.get_layer_print_time(mode, static_cast<size_t>(v.layer_id));
     }
 }
 
@@ -1998,12 +2003,12 @@ Color ViewerImpl::get_vertex_color(const PathVertex& v) const
     case EViewType::LayerTimeLinear:
     {
         return v.is_travel() ? get_option_color(move_type_to_option(v.type)) :
-            m_layer_time_range[0].get_color_at(m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id)));
+            m_layer_time_range[0].get_color_at(m_layers.get_layer_print_time(m_settings.time_mode, static_cast<size_t>(v.layer_id)));
     }
     case EViewType::LayerTimeLogarithmic:
     {
         return v.is_travel() ? get_option_color(move_type_to_option(v.type)) :
-            m_layer_time_range[1].get_color_at(m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id)));
+            m_layer_time_range[1].get_color_at(m_layers.get_layer_print_time(m_settings.time_mode, static_cast<size_t>(v.layer_id)));
     }
     case EViewType::Tool:
     {
@@ -2355,7 +2360,8 @@ void ViewerImpl::update_color_ranges()
         }
     }
 
-    const std::vector<float> times = m_layers.get_times(m_settings.time_mode);
+    // EDGE: the Layer Time view's range, without the start G-code (see Layers::get_print_times()).
+    const std::vector<float> times = m_layers.get_print_times(m_settings.time_mode);
     for (size_t i = 0; i < m_layer_time_range.size(); ++i) {
         for (float t : times) {
             m_layer_time_range[i].update(t);

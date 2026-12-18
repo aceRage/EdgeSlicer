@@ -142,7 +142,7 @@ ExPolygons split_label_text_shapes(const std::string &text, double height, doubl
     const double total = x;
 
     // Round ends and joins, within 0.01 mm of a true arc.
-    Polygons shapes = offset(lines, float(scale_(0.5 * stroke)), ClipperLib::jtRound, scale_(0.01), ClipperLib::etOpenRound);
+    Polygons shapes = offset(lines, float(scale_(0.5 * stroke)), jtRound, scale_(0.01), etOpenRound);
     append(shapes, std::move(dots));
     ExPolygons out = union_ex(shapes);
     // Centred on the origin.
