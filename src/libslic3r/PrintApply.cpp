@@ -68,6 +68,14 @@ namespace Slic3r {
             delete mv_with_status.first;
 }
 
+// Edge (consistent layer time PR 4): whether the plate's prime tower is a Bambu-style (Type 1) one, as
+// Print::wipe_tower_type() decides it, for normalize_fdm_2: the single-filament time tower is Type 1 only.
+static bool keeps_type1_tower(const Print &print, const DynamicPrintConfig &config)
+{
+    // The CLI sets the vendor flag only after its first apply: the printer model tells a Bambu Lab printer there.
+    return print.is_BBL_printer() || resolve_wipe_tower_type(config) == WipeTowerType::Type1;
+}
+
 // Copy configs of ModelVolumes matching type_filter predicate from src to dst.
 // Mirrors the template pattern of model_volume_list_changed() in Model.cpp.
 template<typename TypeFilterFn>
@@ -1888,7 +1896,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
     //new_full_config.normalize_fdm(used_filaments);
     new_full_config.normalize_fdm_1();
-    t_config_option_keys changed_keys = new_full_config.normalize_fdm_2(int(this->printed_copies_count()), used_filaments);
+    t_config_option_keys changed_keys = new_full_config.normalize_fdm_2(int(this->printed_copies_count()), used_filaments,
+                                                                               keeps_type1_tower(*this, new_full_config));
     if (changed_keys.size() > 0) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", got changed_keys, size=%1%")%changed_keys.size();
         for (int i = 0; i < changed_keys.size(); i++)
@@ -2523,7 +2532,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
     //BBS: check the config again
     int new_used_filaments = this->extruders(true).size();
-    t_config_option_keys new_changed_keys = new_full_config.normalize_fdm_2(int(this->printed_copies_count()), new_used_filaments);
+    t_config_option_keys new_changed_keys = new_full_config.normalize_fdm_2(int(this->printed_copies_count()), new_used_filaments,
+                                                                                   keeps_type1_tower(*this, new_full_config));
     if (new_changed_keys.size() > 0) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", got new_changed_keys, size=%1%")%new_changed_keys.size();
         for (int i = 0; i < new_changed_keys.size(); i++)
@@ -2782,7 +2792,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         DynamicPrintConfig after              = m_full_print_config;
         if (auto *ept = after.option<ConfigOptionBool>("enable_prime_tower"))
             ept->value = requested_enable_prime_tower;
-        t_config_option_keys keys = after.normalize_fdm_2(int(this->printed_copies_count()), used_after_regions);
+        t_config_option_keys keys = after.normalize_fdm_2(int(this->printed_copies_count()), used_after_regions, keeps_type1_tower(*this, after));
         auto                 differs = [&](const t_config_option_key &key) {
             const ConfigOption *live = m_config.option(key);
             const ConfigOption *want = after.option(key);

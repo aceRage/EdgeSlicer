@@ -144,6 +144,8 @@ private:
     // The extrusion role the G-code is at while it is parsed (role tags are written only when the role changes, so
     // a layer can start without one).
     uint8_t                     m_parse_role { 0 };
+    // Edge (consistent layer time PR 4): the parse is between the time tower's CLT_PACE tags.
+    bool                        m_parse_pace { false };
 };
 
 }

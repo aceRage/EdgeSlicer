@@ -10,6 +10,7 @@
 #include "GCode/WipeTowerEstimate.hpp"
 #include "Format/BambuKeyAliases.hpp"
 #include "ToolSlots.hpp"
+#include "ConsistentLayerTime.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -7879,6 +7880,44 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
 
+    // Edge: consistent layer time PR 4. The single-filament time tower: with the mode on, a Bambu-style (Type 1)
+    // prime tower is printed on every layer even with one filament, last in each controlled layer; its loops are
+    // the time sink the solver paces before it waits.
+    def = this->add("consistent_layer_time_tower", coBool);
+    def->label = L("Use the prime tower");
+    def->category = L("Speed");
+    def->tooltip = L("Print a prime tower on every layer, also with a single filament, and spend the time a layer "
+                     "lacks there: first by printing the tower's loops more slowly, then by waiting over the tower. "
+                     "The tower is printed last in each layer, after any wait, so the head always primes on the "
+                     "tower before it returns to the part; the last loop runs at the outer wall's flow rate. Needs "
+                     "\"Enable prime tower\" on. For now only on printers with the Bambu Lab style prime tower; "
+                     "elsewhere the wait alone is used.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("consistent_layer_time_tower_loops", coInt);
+    def->label = L("Extra tower loops");
+    def->category = L("Speed");
+    def->tooltip = L("Loops printed inside the prime tower's wall on every layer of a single-filament print. More "
+                     "loops can take up more time without waiting, at the cost of filament. The wall and all loops "
+                     "but the last are slowed down as the layer needs; the last loop keeps the outer wall's flow "
+                     "rate. On a print with several filaments only the tower's wall is slowed down (the purge lines "
+                     "never are) and this setting is not used.");
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(2));
+
+    def = this->add("consistent_layer_time_tower_min_speed", coFloat);
+    def->label = L("Slowest tower speed");
+    def->category = L("Speed");
+    def->tooltip = L("The tower's loops are never slowed down below this speed; the wait covers the rest.");
+    def->sidetext = L("mm/s");
+    def->min = 2;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10));
+
     // Edge: minimum layer time pause. The filament's cooling slowdown cannot stretch a very small layer
     // (a thin spike) past its minimum print speed; this parks the head and waits for the rest.
     def = this->add("min_layer_time_pause", coFloat);
@@ -14875,7 +14914,7 @@ bool DynamicPrintConfig::keeps_object_prime_towers(const ConfigBase &config, int
     return spiral == nullptr || !spiral->getBool();
 }
 
-t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments)
+t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments, bool type1_tower)
 {
     t_config_option_keys changed_keys;
     ConfigOptionBool* ept_opt = this->option<ConfigOptionBool>("enable_prime_tower");
@@ -14886,7 +14925,11 @@ t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int us
         // as ConfigOptionEnumGeneric, where a typed downcast would be UB.
         const bool by_object = this->has("print_sequence") && this->opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject;
         const bool is_smooth_timelapse = this->has("timelapse_type") && this->opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlSmooth;
-        if (!is_smooth_timelapse && (used_filaments == 1 || (by_object && num_objects > 1 &&
+        // Edge (consistent layer time PR 4): the single-filament time tower keeps the prime tower on, as smooth
+        // timelapse does. Never switched on here (design D8): off stays off.
+        // The same rule as Print::consistent_layer_time_tower() (review #1528 (c)): one filament, Type 1, every tower layer.
+        const bool keeps_time_tower = consistent_layer_time_tower_possible(*this, type1_tower, size_t(std::max(0, used_filaments)));
+        if (!is_smooth_timelapse && !keeps_time_tower && (used_filaments == 1 || (by_object && num_objects > 1 &&
                                                               !keeps_object_prime_towers(*this, num_objects, used_filaments)))) {
             if (ept_opt->value) {
                 ept_opt->value = false;

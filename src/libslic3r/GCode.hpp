@@ -581,6 +581,10 @@ private:
     // seconds (see GCode/MinLayerTimePause.hpp), or empty when there is nowhere to park.
     // Edge (consistent layer time PR 3): clt_wait != cltwOff makes it the mode's wait block (cltwPrimeTower parks
     // over the prime tower when there is one), with extra_retract mm taken and given back at the park position.
+    // Edge (consistent layer time PR 4): builds m_min_layer_pause_sites once; the point over the tower's middle the time
+    // tower's wait stands at (none without a reachable tower).
+    void                 ensure_min_layer_pause_sites(const Print &print);
+    std::optional<Vec2d> time_tower_wait_point(const Print &print);
     std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
                                            ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0.);
     // Process all layers of all objects (non-sequential mode) with a parallel pipeline:

@@ -203,6 +203,9 @@ struct CoolingLine
     // support body) the mode may retime, and the filament the block extrudes (mm of E), for its volumetric cap.
     bool    clt_eligible { false };
     float   extruded { 0.f };
+    // Edge (consistent layer time PR 4): a time tower move between the CLT_PACE tags that sets its own feed rate and
+    // extrudes: the mode slows these down (and nothing else of the tower) to spend the time a layer lacks.
+    bool    clt_pace { false };
 };
 
 // Calculate the required per extruder time stretches.
@@ -680,6 +683,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
     bool        changed_filament  = false;
     std::string layer_start_setup = this->timer_setup(current_extruder, current_pos);
     m_timed_from = std::string::npos;
+    m_parse_pace = false;
     // Bambu Studio 2.9.1 (GCodeEditor.cpp:143, 216, 298-301): walls of circles under the auto circle
     // compensation ("; Slow Down Start" .. "; Slow Down End") keep their speed, which the compensation
     // coefficients were measured at; the layer-time slowdown leaves them alone.
@@ -713,6 +717,11 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             }
         }
         this->remember_motion_setting(sline);
+        // Edge (consistent layer time PR 4): the time tower's paced loops.
+        if (boost::starts_with(sline, CLT_PACE_START_TAG))
+            m_parse_pace = true;
+        else if (boost::starts_with(sline, CLT_PACE_END_TAG))
+            m_parse_pace = false;
         if (sline.size() > 1 && sline.front() == ';')
             if (const ExtrusionRole role = role_of_tag_line(sline); role != erNone)
                 m_parse_role = uint8_t(role);
@@ -833,6 +842,10 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 line.feedrate = new_pos[4];
                 // Edge (consistent layer time): the filament this move extrudes.
                 line.extruded = std::max(0.f, dif[3]);
+                // Never a move without XY (an unretract with its own F in the tower's wall gaps).
+                line.clt_pace = m_parse_pace && (line.type & CoolingLine::TYPE_HAS_F) && ! (line.type & CoolingLine::TYPE_ADJUSTABLE) &&
+                                line.extruded > 0.f && line.length > 0.f && line.feedrate > 0.f &&
+                                ((line.type & (CoolingLine::TYPE_G2 | CoolingLine::TYPE_G3)) || dif[0] != 0.f || dif[1] != 0.f);
                 assert((line.type & CoolingLine::TYPE_ADJUSTABLE) == 0 || line.feedrate > 0.f);
                 if (line.length > 0)
                     line.time = line.length / line.feedrate;
@@ -1217,6 +1230,33 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
     if (! blocks.empty())
         params.cooling_floor = 0.;
 
+    // Edge (consistent layer time PR 4): the time tower's paced loops (only their own F words; the moves after a paced
+    // F take it too). They spend what the inner features could not, from their speed down to the tower's slowest
+    // speed; then the wait covers the rest. Before them the cooling floor is left to the tower (and the wait).
+    struct Paced
+    {
+        CoolingLine *line;
+        float        speed;
+    };
+    std::vector<Paced> paced;
+    float              pace_normal = 0.f;
+    for (PerExtruderAdjustments &adj : per_extruder_adjustments)
+        for (CoolingLine &line : adj.lines)
+            if (line.clt_pace && line.line_start >= m_timed_from) {
+                paced.push_back({ &line, line.feedrate });
+                pace_normal = std::max(pace_normal, line.feedrate);
+            }
+    if (! paced.empty())
+        params.cooling_floor = 0.;
+    const auto set_pace = [&paced](double speed) {
+        for (Paced &p : paced) {
+            const float s = std::min(p.speed, float(speed));
+            p.line->slowdown = std::lround(60. * s) != std::lround(60. * p.speed);
+            p.line->feedrate = p.line->slowdown ? s : p.speed;
+            p.line->time     = p.line->length / p.line->feedrate;
+        }
+    };
+
     ConsistentLayerTimeResult result;
     result.time = t_raw;
     if (! eligible.empty() && t_raw > 0.)
@@ -1226,6 +1266,41 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
         result.status = consistent_layer_time_status(t_raw, m_clt_target, params.tolerance);
     }
     set_factor(result.factor);
+
+    // A paced layer still under its cooling floor with no wait to follow is slowed down to the floor by its inner
+    // features, as before the tower (never by the outer wall); the tower keeps its pace.
+    const auto floor_redo = [&]() {
+        ConsistentLayerTimeParams floor_params = params;
+        floor_params.cooling_floor             = floor_time;
+        const double                    t_one   = time_at(1.);
+        const ConsistentLayerTimeResult floored = solve_consistent_layer_time(t_one, time_at, floor_params);
+        set_factor(floored.factor);
+        const double pace_now = result.pace;
+        const double wait_now = result.wait;
+        result                = floored;
+        result.pace           = pace_now;
+        result.wait           = wait_now;
+    };
+
+    if (! paced.empty() && pace_normal > 0.f && result.time > 0.) {
+        const double min_speed = std::max(1., m_config.consistent_layer_time_tower_min_speed.value);
+        const auto   time_at_pace = [&](double f) {
+            set_pace(f * pace_normal);
+            return double(this->estimate_layer_time(gcode, per_extruder_adjustments));
+        };
+        // Review #1528 (e): the pace never ends under the filament's minimum layer time.
+        const ConsistentLayerTimePace pace = solve_consistent_layer_time_pace(result.time, min_speed / pace_normal, time_at_pace, m_clt_target,
+                                                                              params.tolerance, floor_time);
+        set_pace(pace.factor * pace_normal);
+        if (pace.factor < 1. - 1e-9) {
+            result.time   = pace.time;
+            result.pace   = pace.factor * pace_normal;
+            result.status = consistent_layer_time_status(result.time, m_clt_target, params.tolerance);
+        }
+        // Without a wait to follow, a layer still under its cooling floor is slowed down to it as before.
+        if (blocks.empty() && floor_time > 0. && result.time < floor_time - 1e-6 && ! eligible.empty())
+            floor_redo();
+    }
 
     if (wait_mode) {
         result.wait = 0.;
@@ -1248,6 +1323,10 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
                 result.time = t_kept;
             }
         }
+        // Review #1528 (e): a paced layer the wait leaves under the cooling floor (short of it by less than a park is
+        // worth, or the park dropped) is slowed down to the floor by its inner features.
+        if (! keep && ! paced.empty() && floor_time > 0. && result.time < floor_time - 1e-6 && ! eligible.empty())
+            floor_redo();
         for (size_t i = 0; i < blocks.size(); ++i) {
             blocks[i]->clt_wait_state = keep && i == 0 ? 1 : 2;
             blocks[i]->clt_wait       = float(result.wait);

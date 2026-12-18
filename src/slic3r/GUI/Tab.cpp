@@ -3945,6 +3945,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("consistent_layer_time_max_slowdown");
         optgroup->append_single_option_line("consistent_layer_time_wait");
         optgroup->append_single_option_line("consistent_layer_time_wait_retract");
+        // Edge (consistent layer time PR 4): the time tower.
+        optgroup->append_single_option_line("consistent_layer_time_tower");
+        optgroup->append_single_option_line("consistent_layer_time_tower_loops");
+        optgroup->append_single_option_line("consistent_layer_time_tower_min_speed");
         optgroup->append_single_option_line("min_layer_time_pause");
         optgroup->append_single_option_line("min_layer_time_pause_park");
         optgroup->append_single_option_line("min_layer_time_pause_park_x");

@@ -1504,8 +1504,15 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     const bool consistent_layer_time = config->has("consistent_layer_time") && config->opt_bool("consistent_layer_time");
     for (auto el : { "consistent_layer_time_target", "consistent_layer_time_tolerance", "consistent_layer_time_start_layer",
                      "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown", "consistent_layer_time_wait",
-                     "consistent_layer_time_wait_retract" })
+                     "consistent_layer_time_wait_retract", "consistent_layer_time_tower", "consistent_layer_time_tower_loops",
+                     "consistent_layer_time_tower_min_speed" })
         toggle_line(el, consistent_layer_time);
+    // Edge (consistent layer time PR 4): the time tower's loops and slowest speed only with the tower on.
+    if (config->has("consistent_layer_time_tower")) {
+        const bool time_tower = consistent_layer_time && config->opt_bool("consistent_layer_time_tower");
+        toggle_field("consistent_layer_time_tower_loops", time_tower);
+        toggle_field("consistent_layer_time_tower_min_speed", time_tower);
+    }
     // Edge (consistent layer time PR 3): the extra retraction only with a wait.
     if (config->has("consistent_layer_time_wait"))
         toggle_field("consistent_layer_time_wait_retract",
