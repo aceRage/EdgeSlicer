@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 
 #include "libslic3r/ConsistentLayerTime.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 
 using namespace Slic3r;
@@ -446,6 +448,22 @@ TEST_CASE("Consistent layer time: when a plate prints the time tower", "[Consist
         config.set_deserialize_strict("wipe_tower_sparse_layers_combination", "1");
         CHECK_FALSE(consistent_layer_time_tower_possible(config, 1));
     }
+    SECTION("PR 7: the automatic target (0) too, but not in Low RAM mode, which refuses it")
+    {
+        config.set_deserialize_strict("consistent_layer_time_target", "0");
+        const MemoryMode before = memory_mode_setting();
+        set_memory_mode(MemoryMode::Normal);
+        const bool normal_possible = consistent_layer_time_tower_possible(config, 1);
+        const bool normal_refused  = consistent_layer_time_auto_refused_low_ram(config);
+        set_memory_mode(MemoryMode::Low);
+        const bool low_possible = consistent_layer_time_tower_possible(config, 1);
+        const bool low_refused  = consistent_layer_time_auto_refused_low_ram(config);
+        set_memory_mode(before);
+        CHECK(normal_possible);
+        CHECK_FALSE(normal_refused);
+        CHECK_FALSE(low_possible);
+        CHECK(low_refused);
+    }
     SECTION("the same rule as the PrintConfig helpers")
     {
         for (const char *no_sparse : { "0", "1" })
@@ -460,5 +478,137 @@ TEST_CASE("Consistent layer time: when a plate prints the time tower", "[Consist
                     CHECK(consistent_layer_time_tower_possible(config, 1) ==
                           (!wipe_tower_sparse_layers_skipped(pc) && !wipe_tower_sparse_layers_combined(pc)));
                 }
+    }
+}
+
+// EDGE (consistent layer time PR 7, design 6.1 / 6.3): the automatic target and the ramp, on probes alone.
+namespace {
+
+ConsistentLayerTimeProbe controlled_probe(double t_raw, double t_min, double t_off, double t_max = std::numeric_limits<double>::infinity())
+{
+    ConsistentLayerTimeProbe p;
+    p.controlled = true;
+    p.t_raw      = t_raw;
+    p.t_min      = t_min;
+    p.t_max      = t_max;
+    p.t_off      = t_off;
+    return p;
+}
+
+} // namespace
+
+TEST_CASE("Consistent layer time: what a controlled layer ends with at a target", "[ConsistentLayerTime]")
+{
+    const double inf = std::numeric_limits<double>::infinity();
+    // Long, but reachable at the speed-up cap: brought to the target (or only to the cap when that is within the band).
+    CHECK(consistent_layer_time_predict(controlled_probe(20., 12., 0.), 15., 2.) == 15.);
+    CHECK(consistent_layer_time_predict(controlled_probe(20., 16., 0.), 15., 2.) == 16.);
+    // Unreachable even at the cap: left as it is.
+    CHECK(consistent_layer_time_predict(controlled_probe(30., 17.5, 0.), 15., 2.) == 30.);
+    // In the band: as it is.
+    CHECK(consistent_layer_time_predict(controlled_probe(14., 10., 0.), 15., 2.) == 14.);
+    // Short: the wait brings it to the target; without a wait only to its slowest.
+    CHECK(consistent_layer_time_predict(controlled_probe(5., 4., 0., inf), 15., 2.) == 15.);
+    CHECK(consistent_layer_time_predict(controlled_probe(5., 4., 0., 9.), 15., 2.) == 9.);
+    // A layer the mode does not control: as printed.
+    ConsistentLayerTimeProbe first;
+    first.t_on = 33.;
+    CHECK(consistent_layer_time_predict(first, 15., 2.) == 33.);
+}
+
+TEST_CASE("Consistent layer time: the automatic target", "[ConsistentLayerTime]")
+{
+    // Ten controlled layers, fastest times 1..10 s (a cone: the base is slowest), mode-off times as written.
+    std::vector<ConsistentLayerTimeProbe> probes;
+    ConsistentLayerTimeProbe              first;
+    first.t_on  = 30.;
+    first.t_off = 30.;
+    probes.push_back(first);
+    for (int i = 10; i >= 1; --i)
+        probes.push_back(controlled_probe(1.2 * i, double(i), 1.2 * i));
+    ConsistentLayerTimeAutoParams params;
+    params.tolerance    = 1.;
+    params.max_increase = 100.;
+
+    SECTION("90 %: the ninth fastest layer, less the tolerance")
+    {
+        const ConsistentLayerTimeAutoPlan plan = plan_consistent_layer_time_auto(probes, params);
+        // The 9th smallest t_min is 9 s: 9 - 1 = 8 s brings 9 of the 10 layers within 1 s.
+        CHECK_THAT(plan.target, WithinAbs(8., 1e-9));
+        CHECK_FALSE(plan.ramp);
+        CHECK(plan.targets.size() == probes.size());
+        CHECK(plan.targets[0] == 0.);
+        for (size_t i = 1; i < probes.size(); ++i)
+            CHECK(plan.targets[i] == plan.target);
+        size_t long_layers = 0;
+        for (size_t i = 1; i < probes.size(); ++i)
+            long_layers += probes[i].t_min > plan.target + params.tolerance;
+        CHECK(long_layers == 1);
+        // The base is the mode-off time of every layer (30 + 1.2 * 55); the first layer adds nothing.
+        CHECK_THAT(plan.base, WithinAbs(30. + 1.2 * 55., 1e-9));
+        double added = 0.;
+        for (size_t i = 1; i < probes.size(); ++i)
+            added += consistent_layer_time_predict(probes[i], plan.target, params.tolerance) - probes[i].t_off;
+        CHECK_THAT(plan.added, WithinAbs(added, 1e-9));
+    }
+    SECTION("100 %: every layer; 50 %: half of them")
+    {
+        params.share = 1.;
+        CHECK_THAT(plan_consistent_layer_time_auto(probes, params).target, WithinAbs(9., 1e-9));
+        params.share = 0.5;
+        CHECK_THAT(plan_consistent_layer_time_auto(probes, params).target, WithinAbs(4., 1e-9));
+    }
+    SECTION("rounded up to 0.1 s; never under the cooling floor or 1 s")
+    {
+        probes[2].t_min = 9.33;
+        probes[1].t_min = 10.;
+        // 9th smallest t_min is now 9.33: 8.33 is rounded up to 8.4.
+        CHECK_THAT(plan_consistent_layer_time_auto(probes, params).target, WithinAbs(8.4, 1e-9));
+        params.cooling_floor = 12.;
+        CHECK_THAT(plan_consistent_layer_time_auto(probes, params).target, WithinAbs(12., 1e-9));
+        params.cooling_floor = 0.;
+        params.tolerance     = 30.;
+        CHECK_THAT(plan_consistent_layer_time_auto(probes, params).target, WithinAbs(1., 1e-9));
+    }
+    SECTION("no controlled layer: the floor, nothing added")
+    {
+        const ConsistentLayerTimeAutoPlan plan = plan_consistent_layer_time_auto({ first }, params);
+        CHECK(plan.target == 1.);
+        CHECK(plan.added == 0.);
+        CHECK_FALSE(plan.ramp);
+    }
+    SECTION("over the time budget: a ramp, at most 2 % a layer, never above the constant target, cheaper")
+    {
+        params.max_increase = 0.05;
+        const ConsistentLayerTimeAutoPlan constant_plan = [&] {
+            ConsistentLayerTimeAutoParams p = params;
+            p.max_increase                  = 100.;
+            return plan_consistent_layer_time_auto(probes, p);
+        }();
+        const ConsistentLayerTimeAutoPlan plan = plan_consistent_layer_time_auto(probes, params);
+        REQUIRE(plan.ramp);
+        CHECK(plan.target == constant_plan.target);
+        CHECK_THAT(plan.added_constant, WithinAbs(constant_plan.added, 1e-9));
+        CHECK(plan.added < plan.added_constant);
+        CHECK(plan.targets[0] == 0.);
+        for (size_t i = 1; i < probes.size(); ++i) {
+            CAPTURE(i);
+            CHECK(plan.targets[i] <= plan.target + 1e-9);
+            CHECK(plan.targets[i] >= 1.);
+            if (i > 1) {
+                const double hi = std::max(plan.targets[i], plan.targets[i - 1]), lo = std::min(plan.targets[i], plan.targets[i - 1]);
+                // 2 %, plus the 0.01 s the targets are rounded to.
+                CHECK(lo >= hi * 0.98 - 0.011);
+            }
+        }
+        // Still more than 5 % added: flagged.
+        CHECK(plan.over_budget == (plan.added > 0.05 * plan.base + 1e-6));
+    }
+    SECTION("within the budget: no ramp")
+    {
+        params.max_increase = 10.;
+        const ConsistentLayerTimeAutoPlan plan = plan_consistent_layer_time_auto(probes, params);
+        CHECK_FALSE(plan.ramp);
+        CHECK_FALSE(plan.over_budget);
     }
 }

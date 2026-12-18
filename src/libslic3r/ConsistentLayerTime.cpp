@@ -1,9 +1,12 @@
 #include "ConsistentLayerTime.hpp"
 #include "PrintConfig.hpp"
+#include "LayerTimeSpeedSmoothing.hpp"
+#include "MemoryMode.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace Slic3r {
 
@@ -17,11 +20,29 @@ float consistent_layer_time_effective_target(const PrintConfig &config, const st
     // multi-filament layer brought to T by it would really take T plus its changes.
     if (filaments.size() > 1)
         return 0.f;
-    double target = config.consistent_layer_time_target.value;
+    return std::max(float(config.consistent_layer_time_target.value), consistent_layer_time_cooling_floor(config, filaments));
+}
+
+float consistent_layer_time_cooling_floor(const PrintConfig &config, const std::vector<unsigned int> &filaments)
+{
+    double floor = 0.;
     for (const unsigned int filament : filaments)
         if (config.slow_down_for_layer_cooling.get_at(filament))
-            target = std::max(target, config.slow_down_layer_time.get_at(filament));
-    return float(target);
+            floor = std::max(floor, config.slow_down_layer_time.get_at(filament));
+    return float(floor);
+}
+
+bool consistent_layer_time_auto(const PrintConfig &config, const std::vector<unsigned int> &filaments)
+{
+    return config.consistent_layer_time.value && config.consistent_layer_time_target.value <= 0. && !config.spiral_mode.value &&
+           config.print_sequence.value != PrintSequence::ByObject && filaments.size() <= 1 && !low_memory_mode();
+}
+
+bool consistent_layer_time_auto_refused_low_ram(const ConfigBase &config)
+{
+    const ConfigOption *mode   = config.option("consistent_layer_time");
+    const ConfigOption *target = config.option("consistent_layer_time_target");
+    return mode != nullptr && mode->getBool() && target != nullptr && target->getFloat() <= 0. && low_memory_mode();
 }
 
 bool consistent_layer_time_tower_requested(const ConfigBase &config)
@@ -32,8 +53,9 @@ bool consistent_layer_time_tower_requested(const ConfigBase &config)
     };
     if (!on("consistent_layer_time") || !on("consistent_layer_time_tower") || on("spiral_mode"))
         return false;
+    // PR 7: a target of 0 is the automatic target, which Low RAM mode refuses (the mode then does nothing).
     const ConfigOption *target = config.option("consistent_layer_time_target");
-    if (target == nullptr || target->getFloat() <= 0.)
+    if (target == nullptr || (target->getFloat() <= 0. && low_memory_mode()))
         return false;
     const ConfigOption *sequence = config.option("print_sequence");
     return sequence == nullptr || sequence->getInt() != int(PrintSequence::ByObject);
@@ -267,6 +289,94 @@ std::string consistent_layer_time_comment(double t_raw, double target, const Con
     }
     out += '\n';
     return out;
+}
+
+double consistent_layer_time_predict(const ConsistentLayerTimeProbe &probe, double target, double tolerance)
+{
+    if (!probe.controlled)
+        return probe.t_on;
+    const double tol = std::max(0., tolerance);
+    if (probe.t_raw > target + tol)
+        // Unreachable even at the speed-up cap: left as it is; else sped up to the target (or only to the cap).
+        return probe.t_min > target + tol ? probe.t_raw : std::max(target, probe.t_min);
+    if (probe.t_raw >= target - tol)
+        return probe.t_raw;
+    return std::min(target, std::max(probe.t_raw, probe.t_max));
+}
+
+ConsistentLayerTimeAutoPlan plan_consistent_layer_time_auto(const std::vector<ConsistentLayerTimeProbe> &probes,
+                                                            const ConsistentLayerTimeAutoParams &params)
+{
+    ConsistentLayerTimeAutoPlan plan;
+    const double tol   = std::max(0., params.tolerance);
+    const double floor = std::max({ 0., params.cooling_floor });
+    plan.targets.assign(probes.size(), 0.);
+
+    std::vector<double> t_min;
+    for (const ConsistentLayerTimeProbe &p : probes) {
+        plan.base += p.t_off;
+        if (p.controlled)
+            t_min.push_back(p.t_min);
+    }
+    double target = 0.;
+    if (!t_min.empty()) {
+        std::sort(t_min.begin(), t_min.end());
+        const double share = std::clamp(params.share, 0., 1.);
+        const size_t k     = size_t(std::clamp<double>(std::ceil(share * double(t_min.size()) - 1e-9), 1., double(t_min.size()))) - 1;
+        // A layer is in the band up to the tolerance above the target, so the target can sit that much under the
+        // k-th fastest layer time and still bring it (and every faster one) into the band.
+        target = std::ceil((t_min[k] - tol) * 10. - 1e-6) / 10.;
+    }
+    target      = std::max({ target, floor, 1. });
+    plan.target = target;
+
+    const auto added_at = [&](const std::vector<double> &targets) {
+        double added = 0.;
+        for (size_t i = 0; i < probes.size(); ++i)
+            added += consistent_layer_time_predict(probes[i], probes[i].controlled ? targets[i] : 0., tol) - probes[i].t_off;
+        return added;
+    };
+    for (size_t i = 0; i < probes.size(); ++i)
+        if (probes[i].controlled)
+            plan.targets[i] = target;
+    plan.added_constant = added_at(plan.targets);
+    plan.added          = plan.added_constant;
+
+    const double budget = std::max(0., params.max_increase) * plan.base;
+    if (plan.base > 0. && plan.added_constant > budget + 1e-6 && !t_min.empty()) {
+        // Design 6.3: the ramp. Each controlled layer's lowest target that still brings it into the band (its fastest
+        // time less the tolerance), never above the constant target or under the floor; then the least lengthening of
+        // that line that changes by at most ramp_variation from one controlled layer to the next.
+        std::vector<double> lowest;
+        for (const ConsistentLayerTimeProbe &p : probes)
+            if (p.controlled)
+                lowest.push_back(std::max({ std::min(p.t_min - tol, target), floor, 1. }));
+        LayerTimeSlowdownParams sp;
+        sp.max_variation     = std::clamp(params.ramp_variation, 0., 1.);
+        sp.max_slowdown      = 1e9;
+        sp.max_time_increase = 1e12;
+        const std::vector<double> ramp = lowest.size() < 2 ? lowest : solve_layer_time_slowdown(lowest, sp, 0).times;
+        std::vector<double>       targets(probes.size(), 0.);
+        for (size_t i = 0, j = 0; i < probes.size(); ++i)
+            if (probes[i].controlled)
+                targets[i] = std::min(target, std::round(ramp[j++] * 100.) / 100.);
+        const double added = added_at(targets);
+        if (added < plan.added_constant) {
+            plan.ramp    = true;
+            plan.targets = std::move(targets);
+            plan.added   = added;
+        }
+    }
+    plan.over_budget = plan.base > 0. && plan.added > budget + 1e-6;
+    return plan;
+}
+
+std::string consistent_layer_time_summary_comment(double time_added, double time_off, double target, const char *mode, bool over_budget)
+{
+    char buf[200];
+    std::snprintf(buf, sizeof(buf), "; CONSISTENT_LAYER_TIME_SUMMARY time_added=%.1f time_off=%.1f target=%.2f mode=%s%s\n", time_added, time_off,
+                  target, mode, over_budget ? " over_budget=1" : "");
+    return buf;
 }
 
 } // namespace Slic3r

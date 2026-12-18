@@ -25,6 +25,8 @@
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCodeWriter.hpp"
+#include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -51,6 +53,14 @@ std::string without_config(std::string gcode)
         gcode.erase(g, gcode.find('\n', g) - g);
     return gcode;
 }
+
+// PR 7: sets the process-wide memory mode for a scope and puts it back (also when a check throws).
+struct MemoryModeGuard
+{
+    MemoryMode before;
+    explicit MemoryModeGuard(MemoryMode mode) : before(memory_mode_setting()) { set_memory_mode(mode); }
+    ~MemoryModeGuard() { set_memory_mode(before); }
+};
 
 std::string first_difference(const std::string &a, const std::string &b)
 {
@@ -262,14 +272,19 @@ TEST_CASE("Consistent layer time off leaves the G-code byte-identical", "[Consis
         INFO(first_difference(reference, gcode));
         CHECK(gcode == reference);
     }
-    SECTION("mode on with a target of 0 (automatic, not available yet) does nothing")
+    SECTION("PR 7: the automatic target (0) in Low RAM mode does nothing")
     {
         DynamicPrintConfig automatic = config;
         automatic.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "0" } });
-        GCodeProcessorResult r;
-        const std::string    gcode = without_config(slice_pyramid(automatic, r));
-        INFO(first_difference(reference, gcode));
-        CHECK(gcode == reference);
+        const MemoryModeGuard low(MemoryMode::Low);
+        // The reference sliced in Low RAM mode too, so only consistent layer time could tell the two apart.
+        GCodeProcessorResult  r_low_off;
+        const std::string     low_reference = without_config(slice_pyramid(config, r_low_off));
+        GCodeProcessorResult  r;
+        const std::string     gcode = without_config(slice_pyramid(automatic, r));
+        CHECK_FALSE(r.consistent_layer_time_summary.valid);
+        INFO(first_difference(low_reference, gcode));
+        CHECK(gcode == low_reference);
     }
 }
 
@@ -1757,7 +1772,7 @@ TEST_CASE("The processor reads the consistent layer time records for the preview
     // The records index the same layers as the processor's (and the preview's) per-layer times.
     CHECK(records.size() <= t.size());
 
-    double wait_sum = 0., added = 0.;
+    double wait_sum = 0.;
     size_t ok = 0, waited_ok = 0;
     for (size_t i = 0; i < on.clt.size(); ++i) {
         const int layer = on.clt_layer[i];
@@ -1776,7 +1791,6 @@ TEST_CASE("The processor reads the consistent layer time records for the preview
         if (on.clt[i].find("status=short") != std::string::npos)
             CHECK(r.state == LayerTimeBandState::Short);
         wait_sum += std::max(0., field(on.clt[i], " wait="));
-        added += field(on.clt[i], " t_out=") - field(on.clt[i], " t_raw=");
         if (is_ok) {
             ++ok;
             // A waited, in-band layer is in band by the processor's clock too (what the Layer Time view colours by).
@@ -1788,7 +1802,14 @@ TEST_CASE("The processor reads the consistent layer time records for the preview
     }
     CHECK(waited_ok > 5);
 
-    const ConsistentLayerTimeSummary s = compute_consistent_layer_time_summary(records, result.consistent_layer_time_tolerance);
+    // PR 7: the summary line after the layers, read by the processor.
+    REQUIRE(result.consistent_layer_time_summary.valid);
+    const size_t summary_at = gcode.find("; CONSISTENT_LAYER_TIME_SUMMARY ");
+    REQUIRE(summary_at != std::string::npos);
+    const std::string summary_line = gcode.substr(summary_at, gcode.find('\n', summary_at) - summary_at);
+    CHECK(summary_line.find("mode=manual") != std::string::npos);
+    const ConsistentLayerTimeSummary s = compute_consistent_layer_time_summary(records, result.consistent_layer_time_tolerance,
+                                                                               result.consistent_layer_time_summary);
     CHECK(s.controlled == on.clt.size());
     CHECK(s.in_band == ok);
     CHECK(s.in_band + s.short_layers + s.long_layers + s.other == s.controlled);
@@ -1796,7 +1817,9 @@ TEST_CASE("The processor reads the consistent layer time records for the preview
     CHECK_THAT(s.target_max, WithinAbs(target, 1e-4));
     CHECK_THAT(s.tolerance, WithinAbs(1., 1e-6));
     CHECK_THAT(s.wait_total, WithinAbs(wait_sum, 0.05));
-    CHECK_THAT(s.time_added, WithinAbs(added, 0.05));
+    CHECK(s.time_added_known);
+    CHECK_THAT(s.time_added, WithinAbs(field(summary_line, " time_added="), 0.05));
+    CHECK(s.target_mode == "manual");
     CHECK(s.wait_layers > 5);
     // A wait-filled pyramid at 15-20 s: nearly every controlled layer in band.
     CHECK(s.in_band_percent() > 80.f);
@@ -1820,6 +1843,8 @@ TEST_CASE("The processor reads the consistent layer time records for the preview
     }
     if (gcode.find("consistent_layer_time_tolerance = ") != std::string::npos)
         CHECK_THAT(loaded.consistent_layer_time_tolerance, WithinAbs(1., 1e-6));
+    CHECK(loaded.consistent_layer_time_summary.valid);
+    CHECK(loaded.consistent_layer_time_summary.time_added == result.consistent_layer_time_summary.time_added);
 }
 
 TEST_CASE("With the mode off the processor has no consistent layer time records", "[ConsistentLayerTime][GCode][LayerTime][slow]")
@@ -1830,5 +1855,171 @@ TEST_CASE("With the mode off the processor has no consistent layer time records"
     const std::string    gcode = slice_pyramid(config, result);
     REQUIRE(gcode.find("CONSISTENT_LAYER_TIME t_raw=") == std::string::npos);
     CHECK(result.consistent_layer_time_records.empty());
+    CHECK(gcode.find("CONSISTENT_LAYER_TIME_SUMMARY") == std::string::npos);
+    CHECK(gcode.find("CLT_ONLY") == std::string::npos);
+    CHECK_FALSE(result.consistent_layer_time_summary.valid);
     CHECK_FALSE(compute_consistent_layer_time_summary(result.consistent_layer_time_records, result.consistent_layer_time_tolerance).valid());
+}
+
+// EDGE (consistent layer time PR 7): "Time added" against the same print with the mode off, and the automatic target.
+namespace {
+
+double total_time(const GCodeProcessorResult &result)
+{
+    return double(result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time);
+}
+
+// The G-code without the config blocks and without the summary line (which names how the target was chosen).
+std::string without_summary(std::string gcode)
+{
+    gcode = without_config(std::move(gcode));
+    if (const size_t at = gcode.find("; CONSISTENT_LAYER_TIME_SUMMARY "); at != std::string::npos)
+        gcode.erase(at, gcode.find('\n', at) + 1 - at);
+    return gcode;
+}
+
+// The records' counts by state.
+ConsistentLayerTimeSummary record_summary(const GCodeProcessorResult &result)
+{
+    return compute_consistent_layer_time_summary(result.consistent_layer_time_records, result.consistent_layer_time_tolerance,
+                                                 result.consistent_layer_time_summary);
+}
+
+// A config whose mode-off twin slows the short layers down (outer walls too): the case the old figure got wrong.
+DynamicPrintConfig slowdown_config(double target, const char *wait, bool tower)
+{
+    DynamicPrintConfig config = base_config();
+    config.set_deserialize_strict({ { "slow_down_layer_time", "6" },
+                                    { "dont_slow_down_outer_wall", "0" },
+                                    { "travel_speed", "400" },
+                                    { "consistent_layer_time", "1" },
+                                    { "consistent_layer_time_target", float_to_string_decimal_point(target, 1) },
+                                    { "consistent_layer_time_tolerance", "1" },
+                                    { "consistent_layer_time_wait", wait } });
+    if (tower)
+        config.set_deserialize_strict({ { "enable_prime_tower", "1" },
+                                        { "wipe_tower_type", "type1" },
+                                        { "prime_tower_width", "20" },
+                                        { "wipe_tower_x", "15" },
+                                        { "wipe_tower_y", "15" },
+                                        { "consistent_layer_time_tower", "1" },
+                                        { "consistent_layer_time_tower_min_speed", "10" } });
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("Time added is the print time against the same print with the mode off", "[ConsistentLayerTime][GCode][LayerTime][slow]")
+{
+    const auto [name, wait, tower] = GENERATE(table<const char *, const char *, bool>({ { "time tower, wait over it", "prime_tower", true },
+                                                                                        { "no tower, wait away", "away", false } }));
+    const double target = GENERATE(10., 15.);
+    CAPTURE(name, target);
+    const DynamicPrintConfig on_config = slowdown_config(target, wait, tower);
+    DynamicPrintConfig       off_config = on_config;
+    off_config.set_deserialize_strict("consistent_layer_time", "0");
+
+    GCodeProcessorResult on, off;
+    const std::string    on_gcode  = slice_pyramid(on_config, on);
+    const std::string    off_gcode = slice_pyramid(off_config, off);
+    REQUIRE(on.consistent_layer_time_summary.valid);
+    REQUIRE_FALSE(off.consistent_layer_time_summary.valid);
+    if (tower)
+        REQUIRE(on_gcode.find(CLT_ONLY_START_TAG) != std::string::npos);
+    // The mode-off print slows its short layers down to 6 s: the old figure, t_out - t_raw, missed that.
+    REQUIRE(off_gcode.find("CLT_ONLY") == std::string::npos);
+
+    const double real   = total_time(on) - total_time(off);
+    const double figure = on.consistent_layer_time_summary.time_added;
+    double       old    = 0.;
+    for (const ConsistentLayerTimeRecord &r : on.consistent_layer_time_records)
+        if (r.state != LayerTimeBandState::None)
+            old += r.t_out - r.t_raw;
+    UNSCOPED_INFO("mode on " << total_time(on) << " s, mode off " << total_time(off) << " s, real difference " << real
+                             << " s, summary " << figure << " s, old sum of t_out - t_raw " << old << " s, mode-off layers "
+                             << on.consistent_layer_time_summary.time_off << " s");
+    CHECK(real > 0.);
+    // Within 2 % of the mode-off print time (at least 2 s): the move over the tower and back is not quite the travel
+    // the mode-off print makes between its layers.
+    CHECK(std::abs(figure - real) <= std::max(2., 0.02 * total_time(off)));
+    // And much closer than the old figure.
+    CHECK(std::abs(figure - real) < std::abs(old - real));
+    // The mode-off time of the layers is the mode-off print without its start and end (no prepare time in it).
+    CHECK(on.consistent_layer_time_summary.time_off <= total_time(off) + 1e-3);
+    CHECK(on.consistent_layer_time_summary.time_off > 0.8 * total_time(off));
+}
+
+TEST_CASE("The automatic target is a manual target the slicer chose", "[ConsistentLayerTime][GCode][slow]")
+{
+    const bool tower = GENERATE(false, true);
+    CAPTURE(tower);
+    DynamicPrintConfig automatic = slowdown_config(0., tower ? "prime_tower" : "away", tower);
+    automatic.set_deserialize_strict("slow_down_layer_time", "0");
+    GCodeProcessorResult a;
+    const std::string    a_gcode = slice_pyramid(automatic, a);
+    REQUIRE(a.consistent_layer_time_summary.valid);
+    CHECK(a.consistent_layer_time_summary.mode == "auto");
+    const double T = a.consistent_layer_time_summary.target;
+    CAPTURE(T);
+    REQUIRE(T > 1.5);
+    const ConsistentLayerTimeSummary as = record_summary(a);
+    REQUIRE(as.controlled > 20);
+    CHECK_THAT(as.target_min, WithinAbs(T, 1e-3));
+    CHECK_THAT(as.target_max, WithinAbs(T, 1e-3));
+
+    // The same G-code as a manual slice at that target: the held-back layers are solved exactly as streamed ones.
+    DynamicPrintConfig manual = automatic;
+    manual.set_deserialize_strict("consistent_layer_time_target", float_to_string_decimal_point(T, 1));
+    GCodeProcessorResult m;
+    const std::string    m_gcode = slice_pyramid(manual, m);
+    CHECK(m.consistent_layer_time_summary.mode == "manual");
+    const std::string a_text = without_summary(a_gcode), m_text = without_summary(m_gcode);
+    INFO(first_difference(a_text, m_text));
+    CHECK(a_text == m_text);
+    CHECK_THAT(m.consistent_layer_time_summary.time_added, WithinAbs(a.consistent_layer_time_summary.time_added, 0.05));
+
+    // 90 % of the controlled layers reach the band at T; 0.2 s less and more than 10 % are left long.
+    CHECK(double(as.long_layers) <= 0.1 * double(as.controlled));
+    DynamicPrintConfig lower = automatic;
+    lower.set_deserialize_strict("consistent_layer_time_target", float_to_string_decimal_point(T - 0.2, 1));
+    GCodeProcessorResult l;
+    slice_pyramid(lower, l);
+    const ConsistentLayerTimeSummary ls = record_summary(l);
+    CHECK(double(ls.long_layers) > 0.1 * double(ls.controlled));
+}
+
+TEST_CASE("Over the time budget the automatic target ramps", "[ConsistentLayerTime][GCode][slow]")
+{
+    DynamicPrintConfig automatic = slowdown_config(0., "away", false);
+    automatic.set_deserialize_strict({ { "slow_down_layer_time", "0" }, { "consistent_layer_time_auto_percentile", "100%" } });
+    GCodeProcessorResult a;
+    slice_pyramid(automatic, a);
+    REQUIRE(a.consistent_layer_time_summary.mode == "auto");
+
+    DynamicPrintConfig ramp_config = automatic;
+    ramp_config.set_deserialize_strict("consistent_layer_time_max_time_increase", "0%");
+    GCodeProcessorResult r;
+    slice_pyramid(ramp_config, r);
+    REQUIRE(r.consistent_layer_time_summary.valid);
+    CHECK(r.consistent_layer_time_summary.mode == "ramp");
+    // Nothing fits a budget of 0: still over it, and said so.
+    CHECK(r.consistent_layer_time_summary.over_budget);
+    CHECK_THAT(r.consistent_layer_time_summary.target, WithinAbs(a.consistent_layer_time_summary.target, 1e-3));
+
+    const ConsistentLayerTimeSummary rs = record_summary(r);
+    CHECK(rs.target_max <= r.consistent_layer_time_summary.target + 1e-3);
+    CHECK(rs.target_min < rs.target_max);
+    float prev = -1.f;
+    for (const ConsistentLayerTimeRecord &rec : r.consistent_layer_time_records) {
+        if (rec.state == LayerTimeBandState::None)
+            continue;
+        if (prev > 0.f) {
+            CAPTURE(prev, rec.target);
+            CHECK(std::min(prev, rec.target) >= 0.98f * std::max(prev, rec.target) - 0.011f);
+        }
+        prev = rec.target;
+    }
+    // Cheaper than the constant target, by the processor's own clock too.
+    CHECK(total_time(r) < total_time(a));
+    CHECK(r.consistent_layer_time_summary.time_added < a.consistent_layer_time_summary.time_added);
 }
