@@ -27131,9 +27131,10 @@ static void show_bambu_connect_unavailable(wxWindow *parent, bool installed_but_
 
 void Plater::send_to_bambu_connect(bool all_plates)
 {
-    // Agent test mode: the hand-off opens bambu-connect:// in another program, past every other cut.
-    if (Slic3r::AgentTestMode::refuse("Bambu Connect hand-off"))
-        return;
+    // Agent test mode (--mcp): do not refuse the whole hand-off. Export, plate print history and the
+    // toast still run; the bambu-connect:// URL is accepted without launching another program
+    // (mcp gaps PR-13 stub). Outside agent mode the URL is opened as before.
+    const bool agent_stub = Slic3r::AgentTestMode::enabled();
     if (p->model.objects.empty())
         return;
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
@@ -27151,8 +27152,9 @@ void Plater::send_to_bambu_connect(bool all_plates)
         return;
     }
 
-    // Check first, so a missing Bambu Connect costs no export.
-    if (BambuConnect::detect_installed() == BambuConnect::Installed::No) {
+    // Check first, so a missing Bambu Connect costs no export. Agent stub skips install detection
+    // so history/toast can be exercised without Bambu Connect on the machine.
+    if (!agent_stub && BambuConnect::detect_installed() == BambuConnect::Installed::No) {
         show_bambu_connect_unavailable(this, false);
         return;
     }
@@ -27208,23 +27210,31 @@ void Plater::send_to_bambu_connect(bool all_plates)
     const std::string url = BambuConnect::build_import_url(output_u8, display_name);
     // The path holds the user's temp folder; log the leaf and the size only.
     BOOST_LOG_TRIVIAL(info) << "Send to Bambu Connect: " << (all_plates ? "all plates" : "plate") << ", file "
-                            << into_u8(from_path(output_path.filename())) << ", url length " << url.size();
-    if (!Slic3r::GUI::launch_default_browser(from_u8(url), wxBROWSER_NOBUSYCURSOR)) {
+                            << into_u8(from_path(output_path.filename())) << ", url length " << url.size()
+                            << (agent_stub ? " (agent stub: URL accepted, no launch)" : "");
+    bool url_opened = false;
+    if (agent_stub) {
+        // Stub: accept the URL so post-hand-off history and toast run; never open another program.
+        url_opened = true;
+    } else if (!Slic3r::GUI::launch_default_browser(from_u8(url), wxBROWSER_NOBUSYCURSOR)) {
         BOOST_LOG_TRIVIAL(warning) << "Send to Bambu Connect: the bambu-connect:// URL could not be opened";
         EDGE_LIFECYCLE_ONLY(bambu_connect_finished(false, "Bambu Connect could not be opened");)
         show_bambu_connect_unavailable(this, true);
         return;
+    } else {
+        url_opened = true;
     }
     EDGE_LIFECYCLE_ONLY(bambu_connect_finished(true, "");)
 
     // Plate print history, like a plain upload: the file reached Bambu Connect, which picks the
     // printer and may or may not start it, so the entry is "uploaded only" with no printer name.
+    // Agent stub sets url_opened the same way so history_record_for still records.
     {
         BambuConnect::Handoff handoff;
         handoff.all_plates     = all_plates;
         handoff.current_plate  = plates.get_curr_plate_index();
         handoff.file_written   = true;
-        handoff.url_opened     = true;
+        handoff.url_opened     = url_opened;
         handoff.file_path_utf8 = output_u8;
         if (all_plates)
             // The plates "Export all plate sliced file" puts in the file: sliced, with something printable.

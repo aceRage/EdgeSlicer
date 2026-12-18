@@ -8,6 +8,7 @@
 // Edge (mcp gaps PR-02): get_gcode_layers reads per-layer stats from the plate's GCodeProcessorResult (Prusa Y5);
 // plate_list / plate_slice also return slice warnings as text.
 // Edge (mcp gaps PR-09): sliced plate replies also carry flush_g / filament_changes / filament_map / nozzle summary.
+// Edge (mcp gaps PR-13): plate_list also returns print_history[] / was_sent (plate icon pop-up data).
 //
 // Edge (mcp gaps PR-04): plate_arrange runs Plater::arrange on one Edge plate (PREPARE_STATE_MENU), waits until
 // idle. Not ported: plate_add / delete / rename / orient and the rest, the layer view commands. job_cancel is in
@@ -26,6 +27,7 @@
 
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PlatePrintHistory.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -220,6 +222,27 @@ json plate_warning_strings(PartPlate& plate, Plater& plater)
     return warnings;
 }
 
+json print_history_json(const PartPlate& plate)
+{
+    json list = json::array();
+    for (const PlateHistory::Entry& e : plate.print_history().newest_first()) {
+        list.push_back({{"uid", e.uid},
+                        {"time_utc", e.time_utc},
+                        {"utc_offset_min", e.utc_offset_min},
+                        {"connection", e.connection},
+                        {"action", PlateHistory::action_key(e.action)},
+                        {"file_name", e.file_name},
+                        {"printer_name", e.printer_name},
+                        {"printer_model", e.printer_model},
+                        {"plate_number", e.plate_number},
+                        {"plate_name", e.plate_name},
+                        {"title", e.title},
+                        {"time_estimate_s", e.time_estimate_s},
+                        {"filament_g", e.filament_g}});
+    }
+    return list;
+}
+
 // One plate as plate_list gives it. `density` is filament_density of the full config, by filament slot.
 json plate_json(PartPlateList& plates, int index, const std::vector<double>& density, Plater& plater)
 {
@@ -229,7 +252,9 @@ json plate_json(PartPlateList& plates, int index, const std::vector<double>& den
                    {"current", index == plates.get_curr_plate_index()},
                    {"locked", plate->is_locked()},
                    {"printable", plate->has_printable_instances()},
-                   {"sliced", plate->is_slice_result_valid()}};
+                   {"sliced", plate->is_slice_result_valid()},
+                   {"was_sent", plate->print_history().was_sent()},
+                   {"print_history", print_history_json(*plate)}};
     json objects = json::array();
     for (const ModelObject* object : plate->get_objects_on_this_plate())
         objects.push_back(object->name);
@@ -310,11 +335,13 @@ void register_plate_tools(CommandCatalog& catalog)
     NativeCommand list = inspect_tool(
         "plate_list", L("List plates"),
         "The project's plates: index, name, current, locked, printable (it has something to print), sliced (it has a "
-        "current slice result), the names of its objects, and for a sliced plate time_s, filament_mm3, filament_g, "
-        "filament_changes, flush_g / flush_total_g (flushed grams per filament slot and total), filament_map, "
-        "filament_nozzle_map, nozzle_diameter, gcode_file (the app's own working copy of the G-code in its temporary "
-        "folder, to read, gone when the plate is sliced again or the app ends) and warnings (human-readable slice / "
-        "G-code processor messages as text). `slicing` says whether a slice is running.",
+        "current slice result), was_sent (a printer action was recorded), print_history (newest first: uid, time_utc, "
+        "connection, action, file_name, printer fields — same data as the plate icon pop-up), the names of its "
+        "objects, and for a sliced plate time_s, filament_mm3, filament_g, filament_changes, flush_g / flush_total_g "
+        "(flushed grams per filament slot and total), filament_map, filament_nozzle_map, nozzle_diameter, gcode_file "
+        "(the app's own working copy of the G-code in its temporary folder, to read, gone when the plate is sliced "
+        "again or the app ends) and warnings (human-readable slice / G-code processor messages as text). `slicing` "
+        "says whether a slice is running.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {
