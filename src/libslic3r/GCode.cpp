@@ -990,7 +990,7 @@ Polyline WipeTowerIntegration::generate_path_to_wipe_tower(const Point &start_po
     // If the grown box leaves the printer area, go straight to end_pos.
     Points avoid_points = avoid_polygon_inner.polygon().points;
     for (const Point &wipe_tower_bbx_p : avoid_points)
-        if (ClipperLib::PointInPolygon(wipe_tower_bbx_p, bed_polygon.points) != 1) {
+        if (!contains(bed_polygon, wipe_tower_bbx_p, false)) {
             res.points.push_back(end_pos);
             return res;
         }
