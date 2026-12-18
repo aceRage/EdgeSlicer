@@ -346,8 +346,9 @@ void register_project_tools(CommandCatalog& catalog)
         "uses; Edge SnapshotType Action / GizmoAction / ProjectSeparator). Selection-only steps are skipped, as "
         "in the app. Does not revert preset-scoped settings_set edits or preset_select: those stay as unsaved "
         "preset edits. Object, part and height_range settings_set and project_import each take one undo step and "
-        "are reverted. Refused with nothing_to_undo when the stack is empty, and with slicing while a slice or UI "
-        "job is running.",
+        "are reverted; preset_add_system is not. Refused with nothing_to_undo when nothing was undone (empty stack, "
+        "only selection steps left), and with slicing while a slice or UI job is running. Works from any tab and "
+        "does not switch to Prepare.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {
@@ -357,9 +358,16 @@ void register_project_tools(CommandCatalog& catalog)
                 // Stack check (not Plater::can_undo): that also requires the Prepare 3D tab.
                 if (!plater.undo_redo_stack_main().has_undo_snapshot())
                     fail("nothing_to_undo", "There is nothing to undo");
-                std::string snapshot;
-                plater.undo_redo_topmost_string_getter(true, snapshot);
+                // Review fix: Plater::undo returns without a word when no project-changing step is left (only
+                // selection steps), when a job blocks it, or when the view does not allow that step. The stack's
+                // active snapshot moves only when something was undone.
+                const size_t before = plater.undo_redo_stack_main().active_snapshot_time();
                 plater.undo();
+                if (plater.undo_redo_stack_main().active_snapshot_time() == before)
+                    fail("nothing_to_undo", "Nothing was undone: no project-changing step is left (selection steps do not count), "
+                                            "or the app did not allow it in the current view");
+                // The snapshot undo went back to carries the name of the step it reverted.
+                const std::string snapshot = plater.undo_redo_stack_main().active_snapshot().name;
                 return json{{"snapshot", snapshot},
                             {"can_undo", plater.undo_redo_stack_main().has_undo_snapshot()},
                             {"can_redo", plater.undo_redo_stack_main().has_redo_snapshot()},
@@ -372,8 +380,8 @@ void register_project_tools(CommandCatalog& catalog)
     NativeCommand redo_cmd = change_tool(
         "redo", L("Redo"), "Project",
         "Re-applies the project change that the last undo reverted (the same stack the Redo button uses). "
-        "Selection-only steps are skipped, as in the app. Refused with nothing_to_redo when there is nothing to "
-        "re-apply, and with slicing while a slice or UI job is running.",
+        "Selection-only steps are skipped, as in the app. Refused with nothing_to_redo when nothing was re-applied, "
+        "and with slicing while a slice or UI job is running.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {
@@ -386,7 +394,11 @@ void register_project_tools(CommandCatalog& catalog)
                 const char* redo_name = nullptr;
                 if (plater.undo_redo_string_getter(false, 0, &redo_name) && redo_name != nullptr)
                     snapshot = redo_name;
+                const size_t before = plater.undo_redo_stack_main().active_snapshot_time();
                 plater.redo();
+                if (plater.undo_redo_stack_main().active_snapshot_time() == before)
+                    fail("nothing_to_redo", "Nothing was redone: no project-changing step is left to re-apply, or the app did not "
+                                            "allow it in the current view");
                 return json{{"snapshot", snapshot},
                             {"can_undo", plater.undo_redo_stack_main().has_undo_snapshot()},
                             {"can_redo", plater.undo_redo_stack_main().has_redo_snapshot()},

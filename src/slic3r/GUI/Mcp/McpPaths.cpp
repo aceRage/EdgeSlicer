@@ -154,6 +154,35 @@ std::optional<fs::path> resolve_output_dir(const std::string& path, std::string&
     return p;
 }
 
+bool is_own_mcp_folder(const fs::path& dir, const fs::path& datadir, const std::string& name)
+{
+    boost::system::error_code ec;
+    const fs::path            real = fs::canonical(dir, ec);
+    if (ec)
+        return false;
+    const fs::path base = fs::canonical(datadir, ec);
+    if (ec)
+        return false;
+    return path_compare_key(real) == path_compare_key(base / "mcp" / path_from_utf8(name));
+}
+
+std::string prepare_output_file(const fs::path& target, bool overwrite)
+{
+    boost::system::error_code ec;
+    const fs::file_status     status = fs::symlink_status(target, ec);
+    if (status.type() == fs::file_not_found)
+        return {};
+    if (ec || status.type() != fs::regular_file)
+        return "not_a_file";
+    // symlink_status does not follow links: a symbolic link, a junction or another reparse point is not a
+    // regular_file and was refused above.
+    if (!overwrite)
+        return "exists";
+    if (!fs::remove(target, ec) || ec)
+        return "remove_failed";
+    return {};
+}
+
 namespace {
 
 // Set on the UI thread at startup, read by the threads that save files.

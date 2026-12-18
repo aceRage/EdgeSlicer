@@ -14,7 +14,7 @@
 namespace Slic3r {
 
 // Same as SupportMaterial.cpp / TreeSupport.cpp.
-#define SUPPORT_SURFACES_OFFSET_PARAMETERS ClipperLib::jtSquare, 0.
+#define SUPPORT_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 
 double normal_support_threshold_angle(int support_threshold_angle)
 {

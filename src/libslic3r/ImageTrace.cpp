@@ -1226,7 +1226,7 @@ ImageTraceResult trace_image(const TraceImage &image, const ImageTraceParams &pa
             result.error        = "The image is too detailed (noise or a photo?). Raise the smoothing, remove specks or use fewer colours.";
             return result;
         }
-        ExPolygons shape = union_ex(rings, ClipperLib::pftEvenOdd);
+        ExPolygons shape = union_ex(rings, pftEvenOdd);
         remove_specks(shape, min_area);
         shape = expolygons_simplify(shape, tolerance);
         remove_specks(shape, min_area);
