@@ -21,6 +21,7 @@ Marked with `Orca:` in the sources:
 ## Edge stack note
 
 PR1 vendored this library. PR2 migrates production `ClipperUtils` / `ClipperZUtils` onto Clipper2.
-Clipper1 remains linked only for type names a few call sites still use (SVG Path draw, ShortestPath PolyNodes, Arrange/libnest2d) until a later retire-C1 PR. No Clipper1 engine call is left: arrangement (libnest2d's offset, union and difference) also runs on Clipper2, with upstream's finite bin for an unbounded bed (`Arrange.cpp`).
+Arrangement (libnest2d's offset, union and difference) also runs on Clipper2, with upstream's finite bin for an unbounded bed (`Arrange.cpp`).
+PR4 removed Clipper1 (`deps_src/clipper`, `src/libslic3r/clipper.{hpp,cpp}`), as upstream OrcaSlicer #15969 did. `src/libslic3r/Int128.hpp` is still an excerpt of Clipper1's 128-bit helper, with its licence header.
 
 Edge differences from upstream's `CMakeLists.txt`: `NOMINMAX` on Windows, and no `-Werror` off Windows (Edge's global `-Wno-error=enum-constexpr-conversion` is unknown to Clang 21, which `-Werror` turns into a build stop).

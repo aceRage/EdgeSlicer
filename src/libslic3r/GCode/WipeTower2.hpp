@@ -159,6 +159,23 @@ public:
 	// ramming even then.
 	void set_suppress_ramming(bool v = true) { m_suppress_ramming = v; }
 
+	// Edge (consistent layer time PR 5, tests/design_consistent_layer_time.md 6.4 and 8.3): the single-filament time
+	// tower on WipeTower2, as WipeTower::set_time_tower() on the Type 1 tower. The plan has a layer at every object layer
+	// and no tool change; the tower keeps one depth on every layer, at least the height-based stability minimum (a rib
+	// tower is a square of it). Above the first layer a layer prints the wall and `loops` loops inside it (no sparse
+	// grid: nothing is ever purged on it), all but the last between the CLT_PACE tags (the G-code stage slows them down
+	// to spend the time a layer lacks), the last at the part's outer-wall flow rate from `conditioning` ((print_z,
+	// mm3/s), as WipeTower::set_time_tower()). The first layer and the chamfer brim loops are printed as without it.
+	// Call before generate().
+	void set_time_tower(int loops, std::vector<std::pair<float, float>> conditioning)
+	{
+		m_time_tower              = true;
+		m_time_tower_loops        = std::max(0, loops);
+		m_time_tower_conditioning = std::move(conditioning);
+		std::sort(m_time_tower_conditioning.begin(), m_time_tower_conditioning.end());
+	}
+	bool time_tower() const { return m_time_tower; }
+
 	// Edge: Type 2 material-category bands (wipe_tower_material_blocks, design
 	// tests/design_type2_tower_material_blocks.md). The constructor reads it from the config; every tower (the plate's
 	// and each copy's own) then decides from its own plan. Call before generate().
@@ -406,6 +423,16 @@ private:
     // Edge (U1 tower pre-cool, D5): the current tool change's unload travelled to the tower with no ram (ToolChangeResult::precool_visit).
     bool   m_precool_visit                = false;
     bool   m_wipe_tower_filament_forced   = false; // wipe_tower_filament > 0
+    // Edge (consistent layer time PR 5): see set_time_tower().
+    bool                                 m_time_tower       = false;
+    int                                  m_time_tower_loops = 0;
+    std::vector<std::pair<float, float>> m_time_tower_conditioning;
+    // The conditioning rate (mm3/s) for the tower layer at m_z_pos, 0 when unknown (WipeTower's rule).
+    float time_tower_conditioning_rate() const;
+    // Every plan layer at one depth, at least the stability minimum (after each plan_tower()); a rib tower is squared.
+    void  apply_time_tower_depth();
+    // The time tower's loops inside `wall` (tower-local, scaled), outermost first; fewer when the tower is too small.
+    Polygons time_tower_loops(const Polygon &wall) const;
 
     // Edge: Type 2 material-category bands (see set_material_blocks()). All of this stays at its default, and
     // no code path reads it, unless m_blocks_active.

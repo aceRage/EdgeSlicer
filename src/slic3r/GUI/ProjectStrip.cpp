@@ -187,6 +187,12 @@ void ProjectStrip::refresh_max_open()
         m_sessions.set_max_open(ProjectSessions::parse_max_open(cfg->get(CFG_MAX_OPEN)));
 }
 
+bool ProjectStrip::at_open_cap()
+{
+    refresh_max_open();
+    return !m_sessions.can_add();
+}
+
 std::string ProjectStrip::slot_dir(int id) const { return (fs::path(m_root) / ("slot-" + std::to_string(id))).string(); }
 
 void ProjectStrip::toast(const wxString &text) const
