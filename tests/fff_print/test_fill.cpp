@@ -3476,3 +3476,105 @@ TEST_CASE("Global fill leaves the other fills of a layer as they are", "[Fill][O
     }
     CHECK(fills > with.size());
 }
+
+// The Voron 2.4 "0.20mm Standard" settings that matter for a 20 mm cube's sparse infill.
+static DynamicPrintConfig straight_line_infill_cube_config(const char *pattern)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"printable_area", "0x0,300x0,300x300,0x300"},
+        {"nozzle_diameter", "0.4"},
+        {"layer_height", 0.2},
+        {"initial_layer_print_height", 0.2},
+        {"wall_loops", 3},
+        {"wall_generator", "arachne"},
+        {"wall_sequence", "inner wall/outer wall"},
+        {"precise_outer_wall", 1},
+        {"detect_thin_wall", 0},
+        {"line_width", 0.4},
+        {"outer_wall_line_width", 0.4},
+        {"inner_wall_line_width", 0.4},
+        {"internal_solid_infill_line_width", 0.4},
+        {"sparse_infill_line_width", 0.45},
+        {"top_shell_layers", 4},
+        {"top_shell_thickness", 0.8},
+        {"bottom_shell_layers", 3},
+        {"bottom_shell_thickness", 0},
+        {"sparse_infill_pattern", pattern},
+        {"sparse_infill_density", "15%"},
+        {"infill_direction", 45},
+        {"infill_wall_overlap", "25%"},
+        {"infill_anchor", "400%"},
+        {"infill_anchor_max", "20"},
+        {"minimum_sparse_infill_area", 15},
+    });
+    return config;
+}
+
+// Number of sparse infill paths (each printed without a travel inside it) per layer of the first object.
+static std::vector<size_t> sparse_infill_paths_per_layer(const Print &print)
+{
+    std::vector<size_t> out;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        size_t paths = 0;
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+                if (entity->role() == erInternalInfill)
+                    ++ paths;
+        out.push_back(paths);
+    }
+    return out;
+}
+
+TEST_CASE("Sparse crosshatch infill of a cube joins its lines like the Clipper1 build", "[Fill][CrossHatch][Regression]")
+{
+    // Diagonal lines across a square, joined along the boundary at 400% / 20 mm anchors, make one zigzag path.
+    // The joins along the boundary are all equally long; taking them greedily in an unlucky order paired two
+    // walls out of step, which split a layer into two or three paths with a travel between them. The order
+    // followed where the infill boundary starts; with Clipper2 every crosshatch repeat layer of the Voron cube broke
+    // into three paths: 234 sparse infill paths and 1 single-path layer, against 183 and 29 on the Clipper1
+    // build (main 15888540e1, gate case voron_cube).
+    Print print;
+    Slic3r::Test::init_and_process_print({Slic3r::make_cube(20, 20, 20)}, print, straight_line_infill_cube_config("crosshatch"));
+    const std::vector<size_t> paths = sparse_infill_paths_per_layer(print);
+    REQUIRE(paths.size() == 100);
+    const size_t total         = std::accumulate(paths.begin(), paths.end(), size_t(0));
+    const size_t single_layers = std::count(paths.begin(), paths.end(), size_t(1));
+    CAPTURE(total, single_layers);
+    CHECK(std::count(paths.begin(), paths.end(), size_t(0)) == 7);
+    CHECK(total <= 183);
+    CHECK(single_layers >= 29);
+}
+
+TEST_CASE("Connecting parallel infill lines does not depend on where the boundary starts", "[Fill][CrossHatch][Regression]")
+{
+    // The sparse infill of the cube above in crosshatch's rotated frame: a diamond and nine parallel lines
+    // 2.93 mm apart, in the order Clipper2 returns them. Every join along the boundary is 4.145 mm long.
+    const coord_t r    = 12404877;
+    const coord_t step = 2930973;
+    Polygon diamond({ { r, 0 }, { 0, r }, { -r, 0 }, { 0, -r } });
+    Polylines lines;
+    for (int i : { 0, -1, 1, -2, 2, -3, 3, -4, 4 }) {
+        const coord_t x = i * step;
+        const coord_t h = r - std::abs(x);
+        lines.emplace_back(Point(x, -h), Point(x, h));
+    }
+    FillParams params;
+    params.density           = 0.15f;
+    params.anchor_length     = 1.8f;
+    params.anchor_length_max = 20.f;
+    const double spacing = 0.45;
+
+    for (const bool reversed : { false, true })
+        for (size_t start = 0; start < diamond.size(); ++ start) {
+            Polygon boundary = diamond;
+            std::rotate(boundary.points.begin(), boundary.points.begin() + start, boundary.points.end());
+            Polylines in = lines;
+            if (reversed)
+                std::reverse(in.begin(), in.end());
+            Polylines out;
+            Fill::connect_infill(std::move(in), ExPolygon(boundary), out, spacing, params);
+            CAPTURE(reversed, start);
+            CHECK(out.size() == 1);
+        }
+}
