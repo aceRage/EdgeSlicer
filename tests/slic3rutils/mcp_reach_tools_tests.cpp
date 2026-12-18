@@ -260,9 +260,12 @@ TEST_CASE("height range CRUD tools are registered as changes", "[Mcp][HeightRang
 
     CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5, "new_max_z": 8})").empty());
     CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5, "new_min_z": 1, "new_max_z": 4})").empty());
-    CHECK_FALSE(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    // new_min_z / new_max_z are optional in the schema; the handler refuses when neither is given.
+    CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    CHECK_FALSE(check("move_height_range", R"({"object": 0, "min_z": 0})").empty());
 
     CHECK(check("delete_height_ranges", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
     CHECK(check("delete_height_ranges", R"({"object": 0, "all": true})").empty());
-    CHECK_FALSE(check("delete_height_ranges", R"({"object": 0})").empty());
+    // object alone is schema-valid; the handler refuses without min_z/max_z or all.
+    CHECK(check("delete_height_ranges", R"({"object": 0})").empty());
 }
