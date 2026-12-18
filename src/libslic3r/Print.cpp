@@ -8470,7 +8470,7 @@ void Print::_make_skirt()
             Polygon loop;
             {
                 // Orca: the hull already represents the occupied outline used for this skirt.
-                Polygons loops = offset(hull, distance, ClipperLib::jtRound, float(scale_(0.1)));
+                Polygons loops = offset(hull, distance, jtRound, float(scale_(0.1)));
                 Geometry::simplify_polygons(loops, scale_(0.05), &loops);
 			    if (loops.empty())
 				    break;
@@ -8507,7 +8507,7 @@ void Print::_make_skirt()
         }
 
         if (collect_skirt_hull)
-            for (Polygon &poly : offset(hull, distance + 0.5f * float(scale_(spacing)), ClipperLib::jtRound, float(scale_(0.1))))
+            for (Polygon &poly : offset(hull, distance + 0.5f * float(scale_(spacing)), jtRound, float(scale_(0.1))))
                 append(m_skirt_convex_hull, std::move(poly.points));
     };
 
@@ -8617,7 +8617,7 @@ void Print::_make_skirt()
                 if (group.emits_skirt) {
                     // Orca: If the expanded skirt outline touches another group
                     // or obstacle, merge them and run the pass again.
-                    Polygons envelopes = offset(envelope, grouping_offset, ClipperLib::jtRound, float(scale_(0.1)));
+                    Polygons envelopes = offset(envelope, grouping_offset, jtRound, float(scale_(0.1)));
                     if (envelopes.empty())
                         continue;
                     envelope = std::move(envelopes.front());
@@ -8951,8 +8951,24 @@ void Print::check_brim_fin_neighbours()
             what  = w;
         }
     };
-    // Every other object instance's first layer, the bed's edge and the plate tower's first layer.
-    const Polygon bed = Model::getBedPolygon();
+    // Every other object instance's first layer, the bed's edge and the plate tower's first layer. All in the frame of
+    // PrintInstance::shift and first_layer_wipe_tower_corners(), which include the plate's origin: so the bed is this
+    // Print's own printable area less its excluded area, moved to the plate. (Model::getBedPolygon() is plate-local and
+    // a global set at the last explicit slice, so every plate but the first, or a printer switched since, read as off it.)
+    Polygons      bed;
+    {
+        Polygon outline;
+        outline.points = get_bed_shape(m_config);
+        if (outline.size() >= 3) {
+            const Vec3d origin3 = this->get_plate_origin();
+            const Point origin(scale_(origin3.x()), scale_(origin3.y()));
+            outline.translate(origin);
+            Polygons excluded = get_bed_excluded_area(m_config);
+            for (Polygon &p : excluded)
+                p.translate(origin);
+            bed = diff(Polygons{ outline }, excluded);
+        }
+    }
     Polygons      tower;
     if (this->has_wipe_tower()) {
         const Points corners = this->first_layer_wipe_tower_corners();
@@ -8973,7 +8989,7 @@ void Print::check_brim_fin_neighbours()
                     hit(f.object, _u8L("another object"));
             }
         }
-        if (! bed.empty() && ! diff_ex(f.area, Polygons{ bed }).empty())
+        if (! bed.empty() && ! diff_ex(f.area, bed).empty())
             hit(f.object, _u8L("the edge of the build plate"));
         if (! tower.empty() && ! intersection_ex(f.area, tower).empty())
             hit(f.object, _u8L("the prime tower"));

@@ -15,7 +15,12 @@
 // A dialog the load itself opens (settings the file carries, units, a part too small) holds the call up: the reply
 // is `blocked_by_dialog` naming it, and the call goes on once dialog_answer ends it.
 //
-// Not ported: project_export and every other export, project_info, undo and redo.
+// Edge (mcp gaps PR-03): undo / redo call Plater::undo / redo (Edge UndoRedo::SnapshotType: Action /
+// GizmoAction / ProjectSeparator modify the project; Selection-only steps are skipped as the UI does).
+// Preset-scoped settings_set and preset_select do not take undo snapshots (same as Prusa set_config /
+// select_preset); object/part/height_range settings_set and project_import do.
+//
+// Not ported: project_export and every other export, project_info.
 
 #include "slic3r/GUI/Mcp/McpFileRules.hpp"
 #include "slic3r/GUI/Mcp/McpInbox.hpp"
@@ -28,6 +33,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/Utils/UndoRedo.hpp"
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
@@ -333,6 +339,74 @@ void register_project_tools(CommandCatalog& catalog)
             }));
         });
     catalog.add(save);
+
+    NativeCommand undo_cmd = change_tool(
+        "undo", L("Undo"), "Project",
+        "Reverts the last project-modifying undo step of the current project (the same stack the Undo button "
+        "uses; Edge SnapshotType Action / GizmoAction / ProjectSeparator). Selection-only steps are skipped, as "
+        "in the app. Does not revert preset-scoped settings_set edits or preset_select: those stay as unsaved "
+        "preset edits. Object, part and height_range settings_set and project_import each take one undo step and "
+        "are reverted; preset_add_system is not. Refused with nothing_to_undo when nothing was undone (empty stack, "
+        "only selection steps left), and with slicing while a slice or UI job is running. Works from any tab and "
+        "does not switch to Prepare.",
+        object_schema({}),
+        [](const json&, ToolContext& ctx) {
+            return ToolResult::ok(ctx.run_ui([] {
+                Plater& plater = ui_plater();
+                if (plater.is_background_process_slicing() || !plater.get_ui_job_worker().is_idle())
+                    fail("slicing", "A slice or job is running: wait for it (app_wait) first");
+                // Stack check (not Plater::can_undo): that also requires the Prepare 3D tab.
+                if (!plater.undo_redo_stack_main().has_undo_snapshot())
+                    fail("nothing_to_undo", "There is nothing to undo");
+                // Review fix: Plater::undo returns without a word when no project-changing step is left (only
+                // selection steps), when a job blocks it, or when the view does not allow that step. The stack's
+                // active snapshot moves only when something was undone.
+                const size_t before = plater.undo_redo_stack_main().active_snapshot_time();
+                plater.undo();
+                if (plater.undo_redo_stack_main().active_snapshot_time() == before)
+                    fail("nothing_to_undo", "Nothing was undone: no project-changing step is left (selection steps do not count), "
+                                            "or the app did not allow it in the current view");
+                // The snapshot undo went back to carries the name of the step it reverted.
+                const std::string snapshot = plater.undo_redo_stack_main().active_snapshot().name;
+                return json{{"snapshot", snapshot},
+                            {"can_undo", plater.undo_redo_stack_main().has_undo_snapshot()},
+                            {"can_redo", plater.undo_redo_stack_main().has_redo_snapshot()},
+                            {"objects", plater.model().objects.size()},
+                            {"dirty", plater.is_project_dirty()}};
+            }));
+        });
+    catalog.add(undo_cmd);
+
+    NativeCommand redo_cmd = change_tool(
+        "redo", L("Redo"), "Project",
+        "Re-applies the project change that the last undo reverted (the same stack the Redo button uses). "
+        "Selection-only steps are skipped, as in the app. Refused with nothing_to_redo when nothing was re-applied, "
+        "and with slicing while a slice or UI job is running.",
+        object_schema({}),
+        [](const json&, ToolContext& ctx) {
+            return ToolResult::ok(ctx.run_ui([] {
+                Plater& plater = ui_plater();
+                if (plater.is_background_process_slicing() || !plater.get_ui_job_worker().is_idle())
+                    fail("slicing", "A slice or job is running: wait for it (app_wait) first");
+                if (!plater.undo_redo_stack_main().has_redo_snapshot())
+                    fail("nothing_to_redo", "There is nothing to redo");
+                std::string snapshot;
+                const char* redo_name = nullptr;
+                if (plater.undo_redo_string_getter(false, 0, &redo_name) && redo_name != nullptr)
+                    snapshot = redo_name;
+                const size_t before = plater.undo_redo_stack_main().active_snapshot_time();
+                plater.redo();
+                if (plater.undo_redo_stack_main().active_snapshot_time() == before)
+                    fail("nothing_to_redo", "Nothing was redone: no project-changing step is left to re-apply, or the app did not "
+                                            "allow it in the current view");
+                return json{{"snapshot", snapshot},
+                            {"can_undo", plater.undo_redo_stack_main().has_undo_snapshot()},
+                            {"can_redo", plater.undo_redo_stack_main().has_redo_snapshot()},
+                            {"objects", plater.model().objects.size()},
+                            {"dirty", plater.is_project_dirty()}};
+            }));
+        });
+    catalog.add(redo_cmd);
 }
 
 }}} // namespace Slic3r::GUI::Mcp
