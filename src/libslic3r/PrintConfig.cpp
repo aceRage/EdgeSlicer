@@ -10,6 +10,7 @@
 #include "GCode/WipeTowerEstimate.hpp"
 #include "Format/BambuKeyAliases.hpp"
 #include "ToolSlots.hpp"
+#include "ConsistentLayerTime.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -408,6 +409,13 @@ static t_config_enum_values s_keys_map_MinLayerTimePausePark {
     { "custom",        mltpCustom }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(MinLayerTimePausePark)
+
+static t_config_enum_values s_keys_map_ConsistentLayerTimeWait {
+    { "off",           cltwOff },
+    { "prime_tower",   cltwPrimeTower },
+    { "away",          cltwAway }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ConsistentLayerTimeWait)
 
 static t_config_enum_values s_keys_map_GapFillTarget {
     { "everywhere",        gftEverywhere },
@@ -7764,6 +7772,154 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<LayerTimeSlowdownScope>(ltssExcludeOuterWalls));
 
+    // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2). The G-code stage brings every
+    // controlled layer to one target time by retiming inner features only; outer walls keep their speed.
+    def = this->add("consistent_layer_time", coBool);
+    def->label = L("Consistent layer time");
+    def->category = L("Speed");
+    def->tooltip = L("Bring every layer to the same print time, for glossy and silk filaments whose sheen changes "
+                     "with layer time. Only inner walls, sparse and internal solid infill and support are sped up "
+                     "or slowed down; outer walls are never retimed, and the part fan runs at the one speed the "
+                     "filament's fan settings give for the target time. Layers that cannot reach the target are "
+                     "left as close as the limits allow and reported in the G-code. Overhang, small perimeter and "
+                     "curled perimeter slowdowns still change outer-wall speed by geometry. While this is on, "
+                     "layer time speed smoothing is ignored. Not in spiral vase mode or when printing by object. "
+                     "Recommended with the inner/outer wall order.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("consistent_layer_time_target", coFloat);
+    def->label = L("Target layer time");
+    def->category = L("Speed");
+    def->tooltip = L("The print time every layer is brought to. It is raised to the longest minimum layer time "
+                     "(\"Slow printing down for better layer cooling\") of the filaments in use. 0 = automatic, "
+                     "which is not available yet: with 0 this mode does nothing.");
+    def->sidetext = "s";
+    def->min = 0;
+    def->max = 600;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("consistent_layer_time_tolerance", coFloat);
+    def->label = L("Tolerance");
+    def->category = L("Speed");
+    def->tooltip = L("A layer within this many seconds of the target is left as it is.");
+    def->sidetext = "s";
+    def->min = 0.5;
+    def->max = 30;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2));
+
+    def = this->add("consistent_layer_time_start_layer", coInt);
+    def->label = L("Start at layer");
+    def->category = L("Speed");
+    def->tooltip = L("The first layer brought to the target time (the first layer is 1). Set it above the solid "
+                     "bottom layers and any wide base, which usually cannot be made fast enough.");
+    def->min = 2;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(2));
+
+    def = this->add("consistent_layer_time_max_speedup", coPercent);
+    def->label = L("Max inner speed-up");
+    def->category = L("Speed");
+    def->tooltip = L("How much faster inner walls, infill and support may print on a layer longer than the target. "
+                     "50% means up to 1.5 times their speed, never above the filament's maximum volumetric speed.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(50));
+
+    def = this->add("consistent_layer_time_max_slowdown", coPercent);
+    def->label = L("Max inner slowdown");
+    def->category = L("Speed");
+    def->tooltip = L("How much slower inner walls, infill and support may print on a layer shorter than the target. "
+                     "100% means down to half their speed, never below the filament's minimum print speed. The wait "
+                     "below covers the rest. With the wait off, a layer still shorter than the filament's minimum "
+                     "layer time is slowed further, down to the minimum print speed, to keep its cooling.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 500;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    // Edge: consistent layer time PR 3. A layer still short of the target after the inner-feature slowdown waits
+    // for the rest: the minimum layer time pause's park-and-return block, filled in from the solved layer time.
+    def = this->add("consistent_layer_time_wait", coEnum);
+    def->label = L("Wait for the rest");
+    def->category = L("Speed");
+    def->tooltip = L("Where a layer still shorter than the target (by more than the tolerance, or under the "
+                     "filament's minimum layer time) waits for the time it lacks. The head retracts, lifts, moves "
+                     "there, waits with the fan running, then comes back and carries on; the outer wall is not "
+                     "changed. Over the prime tower: above the middle of the prime tower, so ooze falls on the "
+                     "tower, not the part; without a prime tower it waits away from the print. Away from the "
+                     "print: where the minimum layer time pause would park (its \"Pause position\" settings). "
+                     "Off: no wait; a short layer is slowed down to the filament's minimum layer time where its "
+                     "inner features allow it and otherwise stays short. Not after the last layer.");
+    def->enum_keys_map = &ConfigOptionEnum<ConsistentLayerTimeWait>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("prime_tower");
+    def->enum_values.push_back("away");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Over the prime tower"));
+    def->enum_labels.push_back(L("Away from the print"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ConsistentLayerTimeWait>(cltwPrimeTower));
+
+    def = this->add("consistent_layer_time_wait_retract", coFloat);
+    def->label = L("Extra retraction while waiting");
+    def->category = L("Speed");
+    def->tooltip = L("Filament pulled back on top of the normal retraction once the head has reached the wait "
+                     "position, and pushed back there after the wait, before the head returns. Less ooze while "
+                     "waiting; the extra is given back over the wait position, not over the part. 0 = the normal "
+                     "retraction only. Not with firmware retraction.");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    // Edge: consistent layer time PR 4. The single-filament time tower: with the mode on, a Bambu-style (Type 1)
+    // prime tower is printed on every layer even with one filament, last in each controlled layer; its loops are
+    // the time sink the solver paces before it waits.
+    def = this->add("consistent_layer_time_tower", coBool);
+    def->label = L("Use the prime tower");
+    def->category = L("Speed");
+    def->tooltip = L("Print a prime tower on every layer, also with a single filament, and spend the time a layer "
+                     "lacks there: first by printing the tower's loops more slowly, then by waiting over the tower. "
+                     "The tower is printed last in each layer, after any wait, so the head always primes on the "
+                     "tower before it returns to the part; the last loop runs at the outer wall's flow rate. Needs "
+                     "\"Enable prime tower\" on. On printers with the Orca-style prime tower (Snapmaker U1 and others) the "
+                     "wait over the tower is a slow travel above it instead of a standing stop.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("consistent_layer_time_tower_loops", coInt);
+    def->label = L("Extra tower loops");
+    def->category = L("Speed");
+    def->tooltip = L("Loops printed inside the prime tower's wall on every layer of a single-filament print. More "
+                     "loops can take up more time without waiting, at the cost of filament. The wall and all loops "
+                     "but the last are slowed down as the layer needs; the last loop keeps the outer wall's flow "
+                     "rate. On a print with several filaments only the tower's wall is slowed down (the purge lines "
+                     "never are) and this setting is not used.");
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(2));
+
+    def = this->add("consistent_layer_time_tower_min_speed", coFloat);
+    def->label = L("Slowest tower speed");
+    def->category = L("Speed");
+    def->tooltip = L("The tower's loops are never slowed down below this speed; the wait covers the rest. "
+                     "On printers with the Orca-style prime tower the travel of the wait over the tower is no "
+                     "faster either.");
+    def->sidetext = L("mm/s");
+    def->min = 2;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10));
+
     // Edge: minimum layer time pause. The filament's cooling slowdown cannot stretch a very small layer
     // (a thin spike) past its minimum print speed; this parks the head and waits for the rest.
     def = this->add("min_layer_time_pause", coFloat);
@@ -14771,7 +14927,11 @@ t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int us
         // as ConfigOptionEnumGeneric, where a typed downcast would be UB.
         const bool by_object = this->has("print_sequence") && this->opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject;
         const bool is_smooth_timelapse = this->has("timelapse_type") && this->opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlSmooth;
-        if (!is_smooth_timelapse && (used_filaments == 1 || (by_object && num_objects > 1 &&
+        // Edge (consistent layer time PR 4): the single-filament time tower keeps the prime tower on, as smooth
+        // timelapse does. Never switched on here (design D8): off stays off.
+        // The same rule as Print::consistent_layer_time_tower() (review #1528 (c)): one filament, every tower layer (either tower type).
+        const bool keeps_time_tower = consistent_layer_time_tower_possible(*this, size_t(std::max(0, used_filaments)));
+        if (!is_smooth_timelapse && !keeps_time_tower && (used_filaments == 1 || (by_object && num_objects > 1 &&
                                                               !keeps_object_prime_towers(*this, num_objects, used_filaments)))) {
             if (ept_opt->value) {
                 ept_opt->value = false;
