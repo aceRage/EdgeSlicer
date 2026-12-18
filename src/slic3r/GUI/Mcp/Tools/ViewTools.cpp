@@ -335,7 +335,7 @@ void register_view_tools(CommandCatalog& catalog)
         "it for the \"Last used\" preference. Needs a sliced Preview (same not_sliced / not_ready rules as the layer "
         "fields).\n"
         "- `user_mode` switches Simple / Advanced (the Process tab's pages), as Preferences does; develop is not offered. "
-        "It may be given alone.\n"
+        "It may be given alone. While Developer mode is on, user_mode reads back develop.\n"
         "- On Prepare, `gizmo` opens the Move, Rotate or Scale tool on the selection (`none` closes the open tool).\n"
         "The reply reads the view back as app_state's `view` gives it: tab, user_mode, camera (type, zoom) and on the "
         "Preview view_type plus layers [first, last, count] with z [bottom, top] in mm. The 3D view draws a moment later: "
@@ -511,9 +511,13 @@ void register_view_tools(CommandCatalog& catalog)
                     libvgcode::EViewType type;
                     if (!GCodeViewer::view_type_from_config_name(view_type, type))
                         fail("invalid_argument", "view_type is not a known Preview colour-by name");
+                    // As the Preview's colour-by combo does (GCodeViewer::render_legend): the type, the "Last used"
+                    // preference, then the moves slider, whose stops follow the view type. The combo also unfolds the
+                    // legend (m_fold, private); the tool leaves the legend folded or not as a person left it.
                     viewer.select_view_type(type);
                     if (AppConfig* config = wxGetApp().app_config; config != nullptr)
                         config->set("preview_last_view_type", view_type);
+                    viewer.update_moves_slider();
                     out["view_type"] = view_type;
                 }
                 canvas->set_as_dirty();

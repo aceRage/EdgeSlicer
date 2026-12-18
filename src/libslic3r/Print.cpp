@@ -26,6 +26,7 @@
 #include "Thread.hpp"
 #include "Time.hpp"
 #include "GCode.hpp"
+#include "ConsistentLayerTime.hpp"
 #include "GCode/PostProcessor.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
@@ -1036,6 +1037,15 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "layer_time_speed_max_slowdown",
         "layer_time_speed_max_time_increase",
         "layer_time_speed_slowdown_scope",
+        // Edge: consistent layer time (G-code export only; CoolingBuffer). The mode switch, the target, the tower
+        // and its loops also decide the time tower (PR 4): with the prime tower keys below.
+        "consistent_layer_time_tolerance",
+        "consistent_layer_time_start_layer",
+        "consistent_layer_time_max_speedup",
+        "consistent_layer_time_max_slowdown",
+        "consistent_layer_time_wait",
+        "consistent_layer_time_wait_retract",
+        "consistent_layer_time_tower_min_speed",
         // Edge: minimum layer time pause position (G-code export only).
         "min_layer_time_pause_park",
         "min_layer_time_pause_park_x",
@@ -1313,6 +1323,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             // extruders psWipeTower's ToolOrdering must know about for layer 0 - both
             // steps need to rerun together, same as the other options in this branch.
             || opt_key == "brim_filament_source"
+            // Edge (consistent layer time PR 4): the single-filament time tower, its loops and the layers it is on.
+            || opt_key == "consistent_layer_time"
+            || opt_key == "consistent_layer_time_target"
+            || opt_key == "consistent_layer_time_tower"
+            || opt_key == "consistent_layer_time_tower_loops"
             ) {
             steps.emplace_back(psWipeTower);
             steps.emplace_back(psSkirtBrim);
@@ -3347,6 +3362,10 @@ static StringObjectException mixed_layering_tower_exclusion(const Print &print)
         return {L("The prime tower cannot yet print objects with different layer heights with a smooth timelapse. Use the "
                   "traditional timelapse, or give all objects the same layer height."),
                 nullptr, "timelapse_type"};
+    if (print.consistent_layer_time_tower())
+        return {L("The prime tower cannot yet print objects with different layer heights with the consistent layer time "
+                  "tower. Turn \"Use the prime tower\" off, or give all objects the same layer height."),
+                nullptr, "consistent_layer_time_tower"};
     if (config.wipe_tower_sparse_layers_combination.value)
         return {L("The prime tower cannot yet print objects with different layer heights with \"Combine sparse layers\" on. "
                   "Turn it off, or give all objects the same layer height."),
@@ -3573,7 +3592,7 @@ bool Print::wipe_tower_certain_before_slicing() const
 {
     if (! this->has_wipe_tower())
         return false;
-    if (this->enable_timelapse_print())
+    if (this->enable_timelapse_print() || this->consistent_layer_time_tower())
         return true;
     // Edge does not declare wrapping detection as a PrintConfig member; projects may still carry it.
     if (const auto *wrapping = m_config.option<ConfigOptionBool>("enable_wrapping_detection"); wrapping && wrapping->value) {
@@ -3611,6 +3630,50 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    // Edge (consistent layer time, PR 2): say when the mode does nothing, or does it with a longer target.
+    if (m_config.consistent_layer_time.value) {
+        if (m_config.consistent_layer_time_target.value <= 0.)
+            warn(L("Consistent layer time does nothing with a target layer time of 0 (automatic), which is not available yet. "
+                   "Set a target layer time."),
+                 "consistent_layer_time_target");
+        else if (m_config.spiral_mode.value)
+            warn(L("Consistent layer time is off in spiral vase mode."), "consistent_layer_time");
+        else if (m_config.print_sequence.value == PrintSequence::ByObject)
+            warn(L("Consistent layer time is off when printing by object."), "consistent_layer_time");
+        else if (this->extruders(true).size() > 1)
+            // Stage 1 (owner 2026-12-17): one filament only; the G-code is as with the mode off. With the custom tool
+            // changes, as the export counts them.
+            warn(L("Consistent layer time works with one filament for now. This print uses more than one filament, so "
+                   "consistent layer time does nothing (the G-code is as with it off)."),
+                 "consistent_layer_time");
+        else {
+            const float target = consistent_layer_time_effective_target(m_config, extruders);
+            if (target > m_config.consistent_layer_time_target.value + 1e-3)
+                warn((boost::format(L("Consistent layer time uses a target of %1% s, the longest minimum layer time of the filaments "
+                                      "in use, which is longer than the target layer time.")) %
+                      float_to_string_decimal_point(target, 1))
+                         .str(),
+                     "consistent_layer_time_target");
+            // PR 4: the time tower needs the prime tower switched on (design D8: never switched on for the user); with
+            // sparse tower layers skipped or combined it is off too. PR 5: on either tower type.
+            if (consistent_layer_time_tower_requested(m_config) && !this->consistent_layer_time_tower()) {
+                if (!m_config.enable_prime_tower.value)
+                    warn(L("Consistent layer time prints no time tower: \"Enable prime tower\" is off. Turn it on to use the "
+                           "prime tower for the time a layer lacks."),
+                         "enable_prime_tower");
+                else if (wipe_tower_sparse_layers_skipped(m_config) || wipe_tower_sparse_layers_combined(m_config))
+                    warn(L("Consistent layer time prints no time tower while the prime tower skips or combines sparse "
+                           "layers. Turn \"No sparse layers\" and \"Combine sparse layers\" off to use it."),
+                         wipe_tower_sparse_layers_skipped(m_config) ? "wipe_tower_no_sparse_layers" :
+                                                                       "wipe_tower_sparse_layers_combination");
+            }
+            // PR 3: the wait over the prime tower needs one.
+            if (m_config.consistent_layer_time_wait.value == cltwPrimeTower && !this->has_wipe_tower())
+                warn(L("Consistent layer time waits away from the print: this print has no prime tower to wait over."),
+                     "consistent_layer_time_wait");
+        }
+    }
 
     // Ooze prevention does not act with single extruder multi-material or on a Bambu Lab printer (Bambu's own idle-nozzle
     // pre-cooling covers it); the G-code generator ignores it there. Refuse it here so an old project or preset that has
@@ -4162,7 +4225,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         const bool tower_ladder_off = this->wipe_tower_type() == WipeTowerType::Type2 ||
                                       (! hotend_as_extruder(m_config) && ! m_mixed_bed_first_layer.bed_slab &&
                                        ! m_mixed_bed_first_layer.raised()) ||
-                                      wipe_tower_sparse_layers_skipped(m_config) || m_config.timelapse_type.value == TimelapseType::tlSmooth;
+                                      wipe_tower_sparse_layers_skipped(m_config) || m_config.timelapse_type.value == TimelapseType::tlSmooth ||
+                                      this->consistent_layer_time_tower();
         if (tower_ladder_off && extruders.size() > 1 && has_multiple_used_nozzle_diameters(m_config, extruders)) {
             std::vector<double> tower_heights;
             for (const PrintObject *object : m_objects)
@@ -9442,7 +9506,9 @@ bool Print::has_wipe_tower() const
     if (this->object_towers_requested())
         return false;
     if (m_config.enable_prime_tower.value == true) {
-        if (enable_timelapse_print())
+        // Edge (consistent layer time PR 4): the single-filament time tower needs one on every layer, as smooth
+        // timelapse does.
+        if (enable_timelapse_print() || this->consistent_layer_time_tower())
             return true;
 
         return !m_config.spiral_mode.value && m_config.filament_diameter.values.size() > 1;
@@ -9604,6 +9670,55 @@ WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) 
                                                       mixed_layering_purge_factor(m_config, objects, true));
     }
     return footprint;
+}
+
+bool Print::consistent_layer_time_tower() const
+{
+    // Either tower type: the Bambu-style Type 1 (PR 4) and WipeTower2, Type 2 (PR 5). Not with per-object towers, and
+    // not with sparse tower layers skipped or combined (the time tower needs every layer). One filament only (owner
+    // 2026-12-17): on a multi-filament print the tower is the normal one. The rule is consistent_layer_time_tower_possible(),
+    // which normalize_fdm_2 uses too; the filament count is taken last, so a print without the mode pays nothing.
+    if (!consistent_layer_time_tower_requested(m_config) || !m_config.enable_prime_tower.value || this->object_towers_requested())
+        return false;
+    return consistent_layer_time_tower_possible(m_config, this->consistent_layer_time_filament_count());
+}
+
+std::vector<std::pair<float, float>> Print::consistent_layer_time_conditioning() const
+{
+    // Review #1528 (f): per layer height, the slowest outer wall printed there (every object and region with walls on
+    // that layer), its speed read at the printing filament's process variant, as the G-code reads it.
+    std::vector<std::pair<float, float>> conditioning;
+    const std::vector<unsigned int>      filaments = this->object_extruders();
+    const unsigned int                   filament  = filaments.empty() ? 0u : filaments.front();
+    for (const PrintObject *object : m_objects)
+        for (const Layer *layer : object->layers())
+            for (const LayerRegion *layerm : layer->regions()) {
+                if (layerm->perimeters.empty())
+                    continue;
+                const PrintRegion &region = layerm->region();
+                const Flow   flow  = region.flow(*object, frExternalPerimeter, layer->height, layer->id() == 0);
+                const double speed = get_value_at(m_config, region.config().outer_wall_speed, ConfigFlowDomain::Process, filament);
+                if (speed > 0. && flow.mm3_per_mm() > 0.)
+                    conditioning.emplace_back(float(layer->print_z), float(flow.mm3_per_mm() * speed));
+            }
+    return conditioning;
+}
+
+size_t Print::consistent_layer_time_filament_count() const
+{
+    // Print::extruders(true) without the wipe tower filament: extruders() reaches has_wipe_tower(), which asks
+    // consistent_layer_time_tower(). The tower filament is only added when two are already in use, so "one filament"
+    // reads the same as extruders(true).size() == 1 (normalize_fdm_2's count).
+    if (m_print_mode.forced())
+        return 1;
+    std::vector<unsigned int> filaments = this->object_extruders();
+    append(filaments, this->support_material_extruders());
+    this->append_brim_filament_extruders(filaments);
+    this->append_tool_change_extruders(filaments);
+    sort_remove_duplicates(filaments);
+    m_mixed_filament_mgr.expand_0based_extruder_ids(filaments, m_config.filament_diameter.size());
+    sort_remove_duplicates(filaments);
+    return filaments.size();
 }
 
 bool Print::enable_timelapse_print() const
@@ -9848,6 +9963,9 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // the way the export's GCodeProcessor reads it (";TYPE:" rather than "; FEATURE: "), or the
         // preview and the statistics lose the tower. Bambu Lab printers keep the Bambu tags.
         wipe_tower.set_bbl_gcode_tags(is_BBL_printer());
+        // Edge (consistent layer time PR 4): the time tower, its loops ending at the part's outer-wall flow rate.
+        if (this->consistent_layer_time_tower())
+            wipe_tower.set_time_tower(m_config.consistent_layer_time_tower_loops.value, this->consistent_layer_time_conditioning());
         // Orca #10780 / #14685: the plate's per-layer nozzle grouping, for an extruder's last tower layer and its
         // printable height (extruder_printable_height).
         wipe_tower.set_nozzle_group_result(get_layered_nozzle_group_result());
@@ -10161,7 +10279,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                     layer_tools.wiping_extrusions().ensure_perimeters_infills_order(*this);
 
                 // if enable timelapse, slice all layer
-                if (enable_timelapse_print()) {
+                // Edge (consistent layer time PR 4): so does the time tower.
+                if (enable_timelapse_print() || consistent_layer_time_tower()) {
                     if (layer_tools.wipe_tower_partitions == 0)
                         wipe_tower.set_last_layer_extruder_fill(false);
                     continue;
@@ -10255,6 +10374,11 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // Initialize the wipe tower.
         WipeTower2 wipe_tower(m_config, m_default_region_config, pos, m_origin, wipe_volumes,
                               plate_tower ? data.tool_ordering.first_extruder() : copy_start_extruder);
+        // Edge (consistent layer time PR 5): the single-filament time tower on WipeTower2. Every object layer has a tower
+        // layer (ToolOrdering sets has_wipe_tower on every layer, as for smooth timelapse), none with a tool change.
+        const bool time_tower = plate_tower && this->consistent_layer_time_tower();
+        if (time_tower)
+            wipe_tower.set_time_tower(m_config.consistent_layer_time_tower_loops.value, this->consistent_layer_time_conditioning());
         const std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> layers_to_print = tower_layers_to_print();
         size_t layers_to_print_idx = 0;
         // Edge (Type 2 material blocks, PR 2): a copy's tower bands itself from its own plan, as the plate tower does
@@ -10372,7 +10496,9 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                 }
 
                 layer_tools.wiping_extrusions().ensure_perimeters_infills_order(*this);
-                if (&layer_tools == &data.tool_ordering.back() || (&layer_tools + 1)->wipe_tower_partitions == 0)
+                // Edge (consistent layer time PR 5): the time tower plans every layer, as the Type 1 branch does for it
+                // and for smooth timelapse; with one filament no layer has a tool change (partitions 0).
+                if (&layer_tools == &data.tool_ordering.back() || (!time_tower && (&layer_tools + 1)->wipe_tower_partitions == 0))
                     break;
             }
         }
@@ -10438,9 +10564,11 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         const bool will_ram         = (m_config.single_extruder_multi_material && printer_rams) || filament_rams;
         data.final_purge_drop     = false;
         data.final_purge_will_ram = will_ram;
-        if (! plate_tower) {
+        if (! plate_tower || time_tower) {
             // A copy's tower ends with its block (per-object prime towers, design 2.4): no final purge, which would
             // also unload the filament at the end of every block and count in the tower's used filament.
+            // Edge (consistent layer time PR 5): nor on the single-filament time tower: one filament, never changed, so
+            // the print ends as it does without the mode (no unload or ram at the end on a SEMM printer).
             data.final_purge_will_ram  = false;
             data.final_purge           = Slic3r::make_unique<WipeTower::ToolChangeResult>(WipeTower::ToolChangeResult{});
             data.used_filament         = wipe_tower.get_used_filament();

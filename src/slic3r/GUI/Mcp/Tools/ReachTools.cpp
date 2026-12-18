@@ -34,6 +34,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -244,6 +245,19 @@ std::string project_setting_text(const std::string& key, const json& value)
     fail("invalid_value", key + ": give the value as text, a number, a boolean or a list of those");
 }
 
+// A parsed project option's numbers, for check_project_config_value: a float list, an int list or one float. An
+// enum (filament_map_mode) has none to check beyond its parse.
+std::vector<double> option_numbers(const ConfigOption* opt)
+{
+    if (const auto* floats = dynamic_cast<const ConfigOptionFloats*>(opt))
+        return floats->values;
+    if (const auto* ints = dynamic_cast<const ConfigOptionInts*>(opt))
+        return std::vector<double>(ints->values.begin(), ints->values.end());
+    if (const auto* one = dynamic_cast<const ConfigOptionFloat*>(opt))
+        return {one->value};
+    return {};
+}
+
 } // namespace
 
 void register_reach_tools(CommandCatalog& catalog)
@@ -407,9 +421,14 @@ void register_reach_tools(CommandCatalog& catalog)
         "and redraws; the 3D view keeps the tower on the plate, so a position past the edge is moved back (`moved`).\n"
         "- flush_volumes_matrix, flush_multiplier, filament_map, filament_map_2, filament_volume_map, "
         "filament_nozzle_map, filament_map_mode: text as a project file holds them, or a number / list. Written into "
-        "project_config (same place as Flushing volumes / filament map UI).\n"
-        "Refused: unknown_key (another key; presets' settings change with settings_set), locked (a locked plate when "
-        "moving the tower), slicing. A slice made earlier is no longer current.",
+        "project_config (same place as Flushing volumes / filament map UI). Checked first, refused with invalid_value: "
+        "the matrix is filaments x filaments values (or one such block per extruder), each 0..20000 mm3 with a 0 "
+        "diagonal; flush_multiplier 0..3; filament_map one extruder 1..n per filament; the other maps one whole number "
+        "0..64 per filament. A plate with its own (manual) filament map keeps it: after filament_map the reply lists "
+        "them in `plates_with_own_filament_map`.\n"
+        "All values are checked before any is applied: a refusal changes nothing and takes no undo step. Refused: "
+        "unknown_key (another key; presets' settings change with settings_set), invalid_value, locked (a locked plate "
+        "when moving the tower), slicing. A slice made earlier is no longer current.",
         object_schema({{"plate", plate_prop},
                        {"values",
                         {{"type", "object"},
@@ -456,6 +475,25 @@ void register_reach_tools(CommandCatalog& catalog)
                 if (plater.is_background_process_slicing())
                     fail("slicing", "A slice is running: wait for it (app_wait) first");
                 int plate = tower_plate >= 0 ? tower_plate : plate_or_current(args, plates);
+                // Review fix 2026-12-18: every value is parsed and checked before anything changes (no undo step,
+                // no plate or view switch on a refusal), then applied together.
+                PresetBundle&      bundle = project_bundle();
+                DynamicPrintConfig staged;
+                {
+                    const std::size_t filaments = bundle.filament_presets.size();
+                    const auto*       nozzles   = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+                    const std::size_t extruders = nozzles != nullptr && !nozzles->values.empty() ? nozzles->values.size() : 1;
+                    for (const auto& [key, text] : config_wanted) {
+                        try {
+                            staged.set_deserialize_strict(key, text);
+                        } catch (const std::exception& e) {
+                            throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
+                        }
+                        const std::string why = check_project_config_value(key, option_numbers(staged.option(key)), filaments, extruders);
+                        if (!why.empty())
+                            throw ToolFailure(why, {{"code", "invalid_value"}, {"key", key}});
+                    }
+                }
                 if (!tower_wanted.empty()) {
                     if (plate < 0 || plate >= plates.get_plate_count())
                         fail("no_such_plate", "No plate " + std::to_string(plate) + ": the project has " +
@@ -466,22 +504,14 @@ void register_reach_tools(CommandCatalog& catalog)
                     if (plates.get_curr_plate_index() != plate && plater.select_plate(plate) != 0)
                         fail("not_ready", "Could not select plate " + std::to_string(plate));
                 }
-                const char* snap = !tower_wanted.empty() && config_wanted.empty() ? "Move Prime Tower" :
-                                   tower_wanted.empty() && !config_wanted.empty() ? "Change Project Settings" :
-                                                                                    "Change Project Settings";
-                plater.take_snapshot(snap);
-                DynamicPrintConfig& project = project_bundle().project_config;
+                plater.take_snapshot(config_wanted.empty() ? "Move Prime Tower" : "Change Project Settings");
+                DynamicPrintConfig& project = bundle.project_config;
                 for (const auto& [key, value] : tower_wanted) {
                     const ConfigOptionFloat v(value);
                     project.option<ConfigOptionFloats>(key, true)->set_at(&v, size_t(plate), 0);
                 }
-                for (const auto& [key, text] : config_wanted) {
-                    try {
-                        project.set_deserialize_strict(key, text);
-                    } catch (const std::exception& e) {
-                        throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
-                    }
-                }
+                for (const auto& [key, text] : config_wanted)
+                    project.set_key_value(key, staged.option(key)->clone());
                 GLCanvas3D* canvas = plater.get_view3D_canvas3D();
                 if (!tower_wanted.empty() && canvas != nullptr)
                     canvas->reload_scene(true); // keeps the tower on the plate and stores where it lands
@@ -501,6 +531,14 @@ void register_reach_tools(CommandCatalog& catalog)
                     stored[key]    = now.option(key) != nullptr ? json(now.opt_serialize(key)) : json(nullptr);
                 }
                 json out{{"requested", std::move(requested)}, {"values", std::move(stored)}};
+                // A plate with its own (manual) filament map keeps it: the project-wide filament_map does not reach it.
+                if (std::any_of(config_wanted.begin(), config_wanted.end(), [](const auto& kv) { return kv.first == "filament_map"; })) {
+                    json own = json::array();
+                    for (int i = 0; i < plates.get_plate_count(); ++i)
+                        if (PartPlate* p = plates.get_plate(i); p != nullptr && !p->get_manual_filament_map().empty())
+                            own.push_back(i);
+                    out["plates_with_own_filament_map"] = std::move(own);
+                }
                 if (!tower_wanted.empty()) {
                     out["plate"] = plate;
                     out["moved"] = moved;
