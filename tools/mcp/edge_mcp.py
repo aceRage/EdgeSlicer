@@ -1979,6 +1979,8 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("set_preference", "settings_set", {"values": {"auto_generate_gradients": "true"}}, "unknown_key"),
             ("set_bad_value", "settings_set", {"values": {"wall_loops": "many"}}, "invalid_value"),
             ("select_missing", "preset_select", {"type": "printer", "name": "No such printer"}, "no_such_preset"),
+            ("vendor_up", "preset_add_system", {"vendor": "../../resources/profiles/BBL"}, "no_such_vendor"),
+            ("vendor_case", "preset_add_system", {"vendor": "bbl"}, "no_such_vendor"),
             ("object_missing", "object_select", {"objects": [99]}, "no_such_object"),
             ("plate_missing", "plate_select", {"plate": 99}, "no_such_plate")):
         passed, detail = refused(name, arguments, code)
