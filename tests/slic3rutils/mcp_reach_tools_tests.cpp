@@ -112,6 +112,9 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK(check("view_set", R"({"layer_z": 2.4})").empty());
     CHECK(check("view_set", R"({"layer_z_range": [0.2, 1.0]})").empty());
     CHECK(check("view_set", R"({"tab": "prepare", "gizmo": "move", "zoom": 2})").empty());
+    CHECK(check("view_set", R"({"gizmo": "move", "zoom": 10, "zoom_at": [0.9, 0.5]})").empty());
+    CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [1.5, 0.5]})").empty());
+    CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [0.5]})").empty());
     CHECK_FALSE(check("view_set", R"({"camera": "topfront"})").empty());
     CHECK_FALSE(check("view_set", R"({"fit": "everything"})").empty());
     CHECK_FALSE(check("view_set", R"({"layer": 0})").empty());
@@ -282,4 +285,33 @@ TEST_CASE("export_gcode is registered as a change", "[Mcp][Export]")
     CHECK(check("export_gcode", R"({"name": "cube.gcode", "overwrite": true, "plate": 0})").empty());
     CHECK_FALSE(check("export_gcode", "{}").empty());
     CHECK_FALSE(check("export_gcode", R"({"overwrite": true})").empty());
+}
+
+// Review fix (#1538 a, c): sizes, moves, turns, scale factors and copies have upper bounds; huge and infinite
+// numbers are refused by the schema before a handler runs.
+TEST_CASE("scene edit tools refuse absurd sizes, moves and counts", "[Mcp][Scene]")
+{
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10000, 1, 1]})").empty());
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [-10000, 0, 10000]})").empty());
+    for (const char* bad : {R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10001, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1e300, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [0, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [0, 0, 10001]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [-1e300, 0, 0]})"}) {
+        INFO(bad);
+        CHECK_FALSE(check("add_volume", bad).empty());
+    }
+
+    CHECK(check("transform_objects", R"({"objects": [0], "translate": [10000, -10000, 0], "rotate": [3600, 0, -3600], "scale": [100, 0.001, 1]})").empty());
+    for (const char* bad : {R"({"objects": [0], "translate": [10001, 0, 0]})", R"({"objects": [0], "translate": [0, -1e300, 0]})",
+                            R"({"objects": [0], "rotate": [3601, 0, 0]})",
+                            R"({"objects": [0], "scale": [101, 1, 1]})", R"({"objects": [0], "scale": [1e300, 1e300, 1e300]})",
+                            R"({"objects": [0], "scale": [0, 1, 1]})", R"({"objects": [0], "scale": [-1, 1, 1]})"}) {
+        INFO(bad);
+        CHECK_FALSE(check("transform_objects", bad).empty());
+    }
+
+    CHECK(check("set_instance_count", R"({"object": 0, "count": 100})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 101})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 1000})").empty());
 }

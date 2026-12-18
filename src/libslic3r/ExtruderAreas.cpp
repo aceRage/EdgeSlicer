@@ -185,7 +185,7 @@ bool footprint_within(const Polygons &footprint, const Polygons &area, double to
         return true;
     if (area.empty())
         return false;
-    const Polygons roomy = tolerance_mm > 0. ? offset(area, float(scale_(tolerance_mm)), ClipperLib::jtMiter, 3.) : area;
+    const Polygons roomy = tolerance_mm > 0. ? offset(area, float(scale_(tolerance_mm)), jtMiter, 3.) : area;
     return total_area(diff(footprint, roomy)) < residual_area();
 }
 

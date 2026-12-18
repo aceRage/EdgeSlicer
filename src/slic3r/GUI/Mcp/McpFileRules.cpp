@@ -122,6 +122,24 @@ FileRefusal check_read_path(const std::string& path, FileUse use, bool windows)
                                                                       "Model files read: " + list);
 }
 
+FileRefusal check_vendor_id(const std::string& vendor, const std::vector<std::string>& known)
+{
+    if (vendor.empty())
+        return refuse("empty_name", "vendor is required: see vendor_list");
+    const FileRefusal unknown = refuse("no_such_vendor", "No system vendor of that id: vendor_list gives the ids (exact spelling)");
+    if (vendor.size() > 80)
+        return unknown;
+    for (unsigned char c : vendor)
+        if (!Slic3r::is_ascii_alnum(c) && c != ' ' && c != '-' && c != '_' && c != '.' && c != '+')
+            return unknown;
+    if (vendor.front() == '.' || vendor.front() == ' ' || vendor.back() == '.' || vendor.back() == ' ' ||
+        vendor.find("..") != std::string::npos || is_device_name(vendor))
+        return unknown;
+    if (std::find(known.begin(), known.end(), vendor) == known.end())
+        return unknown;
+    return {};
+}
+
 FileRefusal check_save_name(const std::string& name, std::string& file_name)
 {
     file_name.clear();
