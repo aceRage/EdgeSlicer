@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <set>
 #include <sstream>
 #include <string>
@@ -29,6 +30,9 @@
 #include "libslic3r/Print.hpp"
 
 #include "test_data.hpp"
+
+#include <boost/filesystem.hpp>
+#include <boost/nowide/cstdio.hpp>
 
 using namespace Slic3r;
 using namespace Slic3r::Test;
@@ -1758,4 +1762,103 @@ TEST_CASE("The Type 2 time tower is never printed on a multi-filament print", "[
     const std::string a = without_config(off.gcode), b = without_config(on.gcode);
     INFO(first_difference(a, b));
     CHECK(a == b);
+}
+
+// EDGE (consistent layer time PR 6, design 9.2): the preview reads the per-layer comments back through the processor,
+// for a fresh slice and for the same G-code opened on its own. Owner's real use is a 15-20 s target.
+TEST_CASE("The processor reads the consistent layer time records for the preview", "[ConsistentLayerTime][GCode][LayerTime][slow]")
+{
+    const double target = GENERATE(15., 20.);
+    CAPTURE(target);
+    GCodeProcessorResult      result;
+    const std::string         gcode = slice_pyramid(wait_config(target, "away"), result);
+    const Parsed              on    = parse(gcode);
+    const std::vector<float> &t     = layer_times(result);
+    const std::vector<ConsistentLayerTimeRecord> &records = result.consistent_layer_time_records;
+
+    REQUIRE(on.clt.size() > 20);
+    REQUIRE(on.clt_layer.size() == on.clt.size());
+    // One record per comment, on the layer the comment belongs to, and none elsewhere.
+    size_t with_record = 0;
+    for (const ConsistentLayerTimeRecord &r : records)
+        if (r.state != LayerTimeBandState::None)
+            ++with_record;
+    CHECK(with_record == on.clt.size());
+    // The records index the same layers as the processor's (and the preview's) per-layer times.
+    CHECK(records.size() <= t.size());
+
+    double wait_sum = 0., added = 0.;
+    size_t ok = 0, waited_ok = 0;
+    for (size_t i = 0; i < on.clt.size(); ++i) {
+        const int layer = on.clt_layer[i];
+        CAPTURE(layer, on.clt[i]);
+        REQUIRE(layer >= 0);
+        REQUIRE(size_t(layer) < records.size());
+        const ConsistentLayerTimeRecord &r = records[layer];
+        CHECK_THAT(r.t_out, WithinAbs(field(on.clt[i], " t_out="), 0.006));
+        CHECK_THAT(r.t_raw, WithinAbs(field(on.clt[i], " t_raw="), 0.006));
+        CHECK_THAT(r.target, WithinAbs(target, 1e-4));
+        CHECK_THAT(r.wait, WithinAbs(field(on.clt[i], " wait="), 0.006));
+        const bool is_ok = on.clt[i].find("status=ok") != std::string::npos;
+        CHECK((r.state == LayerTimeBandState::InBand) == is_ok);
+        if (on.clt[i].find("status=long") != std::string::npos)
+            CHECK(r.state == LayerTimeBandState::Long);
+        if (on.clt[i].find("status=short") != std::string::npos)
+            CHECK(r.state == LayerTimeBandState::Short);
+        wait_sum += std::max(0., field(on.clt[i], " wait="));
+        added += field(on.clt[i], " t_out=") - field(on.clt[i], " t_raw=");
+        if (is_ok) {
+            ++ok;
+            // A waited, in-band layer is in band by the processor's clock too (what the Layer Time view colours by).
+            if (r.wait > 0.f && layer + 1 < int(t.size())) {
+                ++waited_ok;
+                CHECK_THAT(double(t[layer]), WithinAbs(target, 1.));
+            }
+        }
+    }
+    CHECK(waited_ok > 5);
+
+    const ConsistentLayerTimeSummary s = compute_consistent_layer_time_summary(records, result.consistent_layer_time_tolerance);
+    CHECK(s.controlled == on.clt.size());
+    CHECK(s.in_band == ok);
+    CHECK(s.in_band + s.short_layers + s.long_layers + s.other == s.controlled);
+    CHECK_THAT(s.target_min, WithinAbs(target, 1e-4));
+    CHECK_THAT(s.target_max, WithinAbs(target, 1e-4));
+    CHECK_THAT(s.tolerance, WithinAbs(1., 1e-6));
+    CHECK_THAT(s.wait_total, WithinAbs(wait_sum, 0.05));
+    CHECK_THAT(s.time_added, WithinAbs(added, 0.05));
+    CHECK(s.wait_layers > 5);
+    // A wait-filled pyramid at 15-20 s: nearly every controlled layer in band.
+    CHECK(s.in_band_percent() > 80.f);
+
+    // The same G-code opened on its own (the G-code viewer): the same records and tolerance.
+    const boost::filesystem::path path = scratch_path();
+    {
+        std::ofstream f(path.string(), std::ios::binary);
+        f << gcode;
+    }
+    GCodeProcessor processor;
+    processor.process_file(path.string());
+    const GCodeProcessorResult &loaded = processor.get_result();
+    boost::nowide::remove(path.string().c_str());
+    REQUIRE(loaded.consistent_layer_time_records.size() == records.size());
+    for (size_t i = 0; i < records.size(); ++i) {
+        CAPTURE(i);
+        CHECK(loaded.consistent_layer_time_records[i].state == records[i].state);
+        CHECK(loaded.consistent_layer_time_records[i].t_out == records[i].t_out);
+        CHECK(loaded.consistent_layer_time_records[i].wait == records[i].wait);
+    }
+    if (gcode.find("consistent_layer_time_tolerance = ") != std::string::npos)
+        CHECK_THAT(loaded.consistent_layer_time_tolerance, WithinAbs(1., 1e-6));
+}
+
+TEST_CASE("With the mode off the processor has no consistent layer time records", "[ConsistentLayerTime][GCode][LayerTime][slow]")
+{
+    DynamicPrintConfig config = wait_config(15., "away");
+    config.set_deserialize_strict("consistent_layer_time", "0");
+    GCodeProcessorResult result;
+    const std::string    gcode = slice_pyramid(config, result);
+    REQUIRE(gcode.find("CONSISTENT_LAYER_TIME t_raw=") == std::string::npos);
+    CHECK(result.consistent_layer_time_records.empty());
+    CHECK_FALSE(compute_consistent_layer_time_summary(result.consistent_layer_time_records, result.consistent_layer_time_tolerance).valid());
 }

@@ -1692,6 +1692,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     }
 
     m_print_statistics = gcode_result.print_statistics;
+    set_consistent_layer_time(gcode_result); // EDGE (consistent layer time PR 6)
     m_cost_breakdown   = compute_cost(gcode_result); // EDGE (#358)
     // Which filament slots and which machine rate slice with a value of yours (Costs), so the
     // breakdown can say so. Not for a G-code opened on its own: nothing of yours was applied to it.
@@ -1735,6 +1736,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
 void GCodeViewer::load_as_preview(libvgcode::GCodeInputData&& data)
 {
     m_loaded_as_preview = true;
+    clear_consistent_layer_time(); // EDGE (consistent layer time PR 6): no G-code, no records
     m_plate_mass = {};
     m_object_masses.clear();
     m_body_masses.clear();
@@ -1824,6 +1826,7 @@ void GCodeViewer::reset()
     m_cost_your_price.clear();
     m_cost_your_rate = -1.;
     m_print_statistics.reset();
+    clear_consistent_layer_time(); // EDGE (consistent layer time PR 6)
     m_custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     m_cost_breakdown = CostBreakdown(); // EDGE (#358)
     m_plater_extruder.clear();
@@ -3824,6 +3827,21 @@ void GCodeViewer::render_cost_section(const CostBreakdown &cost, const PricedCos
     ImGui::PopID();
 }
 
+void GCodeViewer::set_consistent_layer_time(const GCodeProcessorResult &gcode_result)
+{
+    m_clt_summary = compute_consistent_layer_time_summary(gcode_result.consistent_layer_time_records, gcode_result.consistent_layer_time_tolerance);
+    m_clt_states  = m_clt_summary.valid() ? consistent_layer_time_states(gcode_result.consistent_layer_time_records) :
+                                            std::vector<LayerTimeBandState>();
+}
+
+void GCodeViewer::clear_consistent_layer_time()
+{
+    m_clt_summary = ConsistentLayerTimeSummary();
+    m_clt_states.clear();
+    if (m_layers_slider)
+        m_layers_slider->set_layer_time_states({});
+}
+
 const LayerTimeSpread &GCodeViewer::layer_time_spread_cached()
 {
     // Copying the per-layer times is cheap; sorting them every frame is what the cache saves.
@@ -4041,7 +4059,75 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
 
     // EDGE (consistent layer time PR 1): how inconsistent the layer times are, under the Layer Time legend. Same
     // numbers as the "; layer time spread:" G-code line (first and last layer left out, see LayerTimeSpread.hpp).
-    auto append_layer_time_spread = [&imgui, window_padding, this]() {
+    auto append_layer_time_spread = [&imgui, window_padding, append_item, imperial_units, this]() {
+        // EDGE (consistent layer time PR 6, design 9.2): with the mode on, the target band, how many layers the slicer
+        // brought into it, the long layers it left as is and what it cost (waits, time added, the time tower's
+        // filament). From the G-code's per-layer comments, so a loaded G-code shows the same. Nothing with the mode off.
+        if (m_clt_summary.valid()) {
+            const ConsistentLayerTimeSummary &c = m_clt_summary;
+            const bool dark = wxGetApp().dark_mode();
+            auto state_color = [dark](LayerTimeBandState st) {
+                const ImVec4 v = ImGui::ColorConvertU32ToFloat4(IMSlider::layer_time_state_color(st, dark));
+                return ColorRGBA(v.x, v.y, v.z, v.w);
+            };
+            auto format_seconds = [](float t) {
+                char b[64];
+                if (std::abs(t) < 90.f)
+                    ::snprintf(b, sizeof(b), "%.1f s", t);
+                else
+                    ::snprintf(b, sizeof(b), "%.1f min", t / 60.f);
+                return std::string(b);
+            };
+            char buf[256];
+            ImGui::Spacing();
+            ImGui::Dummy({ window_padding, window_padding });
+            ImGui::SameLine();
+            imgui.bold_text(_u8L("Consistent layer time"));
+            std::string target = c.target_min == c.target_max ? format_seconds(c.target_min) :
+                                                                format_seconds(c.target_min) + " - " + format_seconds(c.target_max);
+            if (c.tolerance >= 0.f) {
+                ::snprintf(buf, sizeof(buf), " \xC2\xB1 %.1f s (%.1f - %.1f s)", c.tolerance, c.target_min - c.tolerance, c.target_max + c.tolerance);
+                target += buf;
+            }
+            ImGui::Dummy({ window_padding, window_padding });
+            ImGui::SameLine();
+            imgui.text(_u8L("Target") + ": " + target);
+            ::snprintf(buf, sizeof(buf), "%.0f%% (%zu/%zu)", c.in_band_percent(), c.in_band, c.controlled);
+            append_item(EItemType::Rect, state_color(LayerTimeBandState::InBand), { { _u8L("In band") + ": " + buf, 0.f } }, false);
+            if (c.short_layers > 0) {
+                ::snprintf(buf, sizeof(buf), "%zu", c.short_layers);
+                append_item(EItemType::Rect, state_color(LayerTimeBandState::Short), { { _u8L("Under the band") + ": " + buf, 0.f } }, false);
+            }
+            if (c.long_layers > 0) {
+                if (c.first_long == c.last_long)
+                    ::snprintf(buf, sizeof(buf), "%zu (%s %zu)", c.long_layers, _u8L("layer").c_str(), c.first_long);
+                else
+                    ::snprintf(buf, sizeof(buf), "%zu (%s %zu-%zu)", c.long_layers, _u8L("layers").c_str(), c.first_long, c.last_long);
+                append_item(EItemType::Rect, state_color(LayerTimeBandState::Long), { { _u8L("Long, left as is") + ": " + buf, 0.f } }, false);
+            }
+            if (c.other > 0) {
+                ::snprintf(buf, sizeof(buf), "%zu", c.other);
+                append_item(EItemType::Rect, state_color(LayerTimeBandState::Other), { { _u8L("Other status") + ": " + buf, 0.f } }, false);
+            }
+            if (c.wait_layers > 0) {
+                ::snprintf(buf, sizeof(buf), "%s (%zu %s)", format_seconds(c.wait_total).c_str(), c.wait_layers, _u8L("layers").c_str());
+                ImGui::Dummy({ window_padding, window_padding });
+                ImGui::SameLine();
+                imgui.text(_u8L("Waits") + ": " + buf);
+            }
+            ImGui::Dummy({ window_padding, window_padding });
+            ImGui::SameLine();
+            imgui.text(_u8L("Time added") + ": " + (c.time_added >= 0.f ? "+" : "") + format_seconds(c.time_added));
+            if (auto it = m_print_statistics.used_filaments_per_role.find(erWipeTower);
+                it != m_print_statistics.used_filaments_per_role.end() && it->second.second > 0.) {
+                const double grams = it->second.second / (imperial_units ? GizmoObjectManipulation::oz_to_g : 1.);
+                ::snprintf(buf, sizeof(buf), "%.2f %s", grams, imperial_units ? "oz" : "g");
+                ImGui::Dummy({ window_padding, window_padding });
+                ImGui::SameLine();
+                imgui.text(_u8L("Time tower") + ": " + buf);
+            }
+        }
+
         const LayerTimeSpread &s = layer_time_spread_cached();
         if (!s.valid())
             return;
@@ -5585,6 +5671,10 @@ void GCodeViewer::pop_combo_style()
 
 void GCodeViewer::render_slider(int canvas_width, int canvas_height) {
     m_moves_slider->render(canvas_width, canvas_height);
+    // EDGE (consistent layer time PR 6): the layer-time strip beside the layer slider, in the Layer Time views only.
+    const libvgcode::EViewType view_type = m_viewer.get_view_type();
+    const bool layer_time_view = view_type == libvgcode::EViewType::LayerTimeLinear || view_type == libvgcode::EViewType::LayerTimeLogarithmic;
+    m_layers_slider->set_layer_time_states(layer_time_view && !m_clt_states.empty() ? &m_clt_states : nullptr);
     m_layers_slider->render(canvas_width, canvas_height);
 }
 
