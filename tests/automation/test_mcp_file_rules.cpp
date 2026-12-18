@@ -173,3 +173,55 @@ TEST_CASE("a project is saved under a name, never a place", "[McpFileRules]")
     CHECK(check_save_name("../x", file));
     CHECK(file.empty());
 }
+
+TEST_CASE("G-code is exported under a name, never a place", "[McpFileRules]")
+{
+    std::string file;
+    CHECK_FALSE(check_export_gcode_name("cube", file));
+    CHECK(file == "cube.gcode");
+    CHECK_FALSE(check_export_gcode_name("cube.gcode", file));
+    CHECK(file == "cube.gcode");
+    CHECK_FALSE(check_export_gcode_name("Cube_PLA.GCODE", file));
+    CHECK(file == "Cube_PLA.gcode");
+    CHECK_FALSE(check_export_gcode_name("plate_1.gcode.3mf", file));
+    CHECK(file == "plate_1.gcode.3mf");
+    CHECK_FALSE(check_export_gcode_name("plate_1.GCODE.3MF", file));
+    CHECK(file == "plate_1.gcode.3mf");
+
+    auto code = [](const std::string& name) {
+        std::string out;
+        return check_export_gcode_name(name, out).code;
+    };
+    CHECK(code("") == "empty_name");
+    CHECK(code(".gcode") == "invalid_name");
+    CHECK(code("project.3mf") == "invalid_name");
+    for (const char* bad : {"../cube", "out/cube", "C:\\cube.gcode", "ben*chy", "..", ".", "nul", "cube.", " cube"})
+        CHECK(code(bad) == "invalid_name");
+    file = "kept";
+    CHECK(check_export_gcode_name("../x", file));
+    CHECK(file.empty());
+}
+
+// Review fix (#1540): the cases the review found untested. Only .gcode and .gcode.3mf ever come out.
+TEST_CASE("an exported G-code name always ends in .gcode or .gcode.3mf", "[McpFileRules]")
+{
+    auto code = [](const std::string& name) {
+        std::string out;
+        return check_export_gcode_name(name, out).code;
+    };
+    auto file_of = [](const std::string& name) {
+        std::string out;
+        check_export_gcode_name(name, out);
+        return out;
+    };
+    for (const char* bad : {"nul.gcode", "NUL.gcode.3mf", "con.gcode.3mf", "com1", "lpt9.gcode", "x:evil", "x.gcode:evil", "a..b",
+                            "a..gcode", "..\\x", "\\\\server\\share\\x", "//x", "\\\\?\\C:\\x", "/etc/x", "C:x", "PROGRA~1", "cube.gcode."})
+        CHECK(code(bad) == "invalid_name");
+    CHECK(code(std::string(80, 'a')) == "");
+    CHECK(code(std::string(81, 'a')) == "invalid_name");
+    // Any other ending becomes part of the stem: the file is still a .gcode.
+    CHECK(file_of("cube.stl") == "cube.stl.gcode");
+    CHECK(file_of("cube.exe") == "cube.exe.gcode");
+    CHECK(file_of("cube.gcode.zip") == "cube.gcode.zip.gcode");
+    CHECK(code("cube.3MF") == "invalid_name");
+}

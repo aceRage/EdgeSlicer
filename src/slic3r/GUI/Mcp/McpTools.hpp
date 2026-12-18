@@ -35,6 +35,7 @@ void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, o
 void register_scene_tools(CommandCatalog& catalog);   // Scene (Y2): add_shape, add_volume, transform_objects, set_instance_count, delete_objects
 void register_height_range_tools(CommandCatalog& catalog); // Height ranges (Y4): add_height_range, move_height_range, delete_height_ranges
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice, get_gcode_layers, plate_arrange
+void register_export_tools(CommandCatalog& catalog);  // Export (Y6): export_gcode → mcp/out only
 void register_preset_tools(CommandCatalog& catalog);  // Presets: vendor_list, preset_add_system, preset_list, preset_select, settings_get, settings_set
 // Edge, settings reach (2026-12-12): settings_list_pages, settings_page_select, project_get_settings, project_set_settings.
 void register_reach_tools(CommandCatalog& catalog);

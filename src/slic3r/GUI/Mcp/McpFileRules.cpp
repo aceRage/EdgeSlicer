@@ -165,4 +165,35 @@ FileRefusal check_save_name(const std::string& name, std::string& file_name)
     return {};
 }
 
+FileRefusal check_export_gcode_name(const std::string& name, std::string& file_name)
+{
+    file_name.clear();
+    if (name.empty())
+        return refuse("empty_name", "Give the export a name");
+    if (name.size() > 80)
+        return refuse("invalid_name", "The name is longer than 80 characters");
+    for (unsigned char c : name)
+        if (!Slic3r::is_ascii_alnum(c) && c != ' ' && c != '-' && c != '_' && c != '.')
+            return refuse("invalid_name", "A name holds letters, digits, spaces, '-', '_' and '.' only: it is a name, not a path");
+    const std::string lowered = lower(name);
+    std::string       stem    = name;
+    bool              as_3mf  = false;
+    if (ends_with(lowered, ".gcode.3mf")) {
+        stem.resize(stem.size() - 10);
+        as_3mf = true;
+    } else if (ends_with(lowered, ".gcode")) {
+        stem.resize(stem.size() - 6);
+    } else if (ends_with(lowered, ".3mf")) {
+        return refuse("invalid_name", "Use project_save for a .3mf project; export_gcode writes .gcode or .gcode.3mf");
+    }
+    if (stem.empty() || stem.front() == '.' || stem.front() == ' ' || stem.back() == '.' || stem.back() == ' ')
+        return refuse("invalid_name", "A name does not start with a dot or a space, nor end in one");
+    if (stem.find("..") != std::string::npos)
+        return refuse("invalid_name", "A name does not hold two dots in a row");
+    if (is_device_name(stem))
+        return refuse("invalid_name", "That is a device's name");
+    file_name = stem + (as_3mf ? ".gcode.3mf" : ".gcode");
+    return {};
+}
+
 }}} // namespace Slic3r::GUI::Mcp
