@@ -3829,7 +3829,8 @@ void GCodeViewer::render_cost_section(const CostBreakdown &cost, const PricedCos
 
 void GCodeViewer::set_consistent_layer_time(const GCodeProcessorResult &gcode_result)
 {
-    m_clt_summary = compute_consistent_layer_time_summary(gcode_result.consistent_layer_time_records, gcode_result.consistent_layer_time_tolerance);
+    m_clt_summary = compute_consistent_layer_time_summary(gcode_result.consistent_layer_time_records, gcode_result.consistent_layer_time_tolerance,
+                                                          gcode_result.consistent_layer_time_summary);
     m_clt_states  = m_clt_summary.valid() ? consistent_layer_time_states(gcode_result.consistent_layer_time_records) :
                                             std::vector<LayerTimeBandState>();
 }
@@ -4091,6 +4092,11 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             }
             ImGui::Dummy({ window_padding, window_padding });
             ImGui::SameLine();
+            // PR 7: an automatic target, or the ramp it turned into over the time budget.
+            if (c.target_mode == "auto")
+                target += " (" + _u8L("automatic") + ")";
+            else if (c.target_mode == "ramp")
+                target += " (" + _u8L("automatic, ramp") + ")";
             imgui.text(_u8L("Target") + ": " + target);
             ::snprintf(buf, sizeof(buf), "%.0f%% (%zu/%zu)", c.in_band_percent(), c.in_band, c.controlled);
             append_item(EItemType::Rect, state_color(LayerTimeBandState::InBand), { { _u8L("In band") + ": " + buf, 0.f } }, false);
@@ -4115,9 +4121,13 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 ImGui::SameLine();
                 imgui.text(_u8L("Waits") + ": " + buf);
             }
-            ImGui::Dummy({ window_padding, window_padding });
-            ImGui::SameLine();
-            imgui.text(_u8L("Time added") + ": " + (c.time_added >= 0.f ? "+" : "") + format_seconds(c.time_added));
+            // PR 7: the print time with the mode on minus the same print with it off. Not shown for a G-code made before
+            // PR 7, which does not carry it.
+            if (c.time_added_known) {
+                ImGui::Dummy({ window_padding, window_padding });
+                ImGui::SameLine();
+                imgui.text(_u8L("Time added") + ": " + (c.time_added >= 0.f ? "+" : "") + format_seconds(c.time_added));
+            }
             if (auto it = m_print_statistics.used_filaments_per_role.find(erWipeTower);
                 it != m_print_statistics.used_filaments_per_role.end() && it->second.second > 0.) {
                 const double grams = it->second.second / (imperial_units ? GizmoObjectManipulation::oz_to_g : 1.);
