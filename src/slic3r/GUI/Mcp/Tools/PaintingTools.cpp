@@ -4,13 +4,17 @@
 // Paint-depth policy (Lance): refuse objects that already carry MM paint while
 // paint_depth_mode is bounded, and refuse starting multi_material paint under bounded depth.
 // Options that would need depth-aware facet splits are out of this wave.
+// Owner D3 (2026-12-18): clear_painting may clear any painting of an MM-painted object under a bounded depth (the
+// way out of the refusal); paint_facets keeps the refusal.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
@@ -27,6 +31,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -40,8 +45,25 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 
 using nlohmann::json;
 
+std::string paint_depth_refusal(bool depth_bounded, bool object_mm_painted, bool multi_material_kind, bool clearing)
+{
+    if (!depth_bounded || clearing)
+        return {};
+    if (object_mm_painted)
+        return "This object carries multi-material paint while paint depth is bounded; MCP will not paint it this wave "
+               "(set paint_depth_mode to unlimited, or clear_painting kind multi_material first)";
+    if (multi_material_kind)
+        return "paint_depth_mode is bounded; MCP will not start multi_material painting this wave (set paint_depth_mode to "
+               "unlimited first)";
+    return {};
+}
+
 namespace {
 
+// Review fix (#1541 a): every part of a call builds one TriangleSelector (its neighbour tables) on the UI thread, then
+// serialises it twice (the no-change test and the store). The cap keeps that bounded. Not measured at the cap; the
+// self-check timed a paint of 3DBenchy (see the PR body). get_painting only reads and keeps the higher cap.
+constexpr size_t k_max_paint_facets = 300000;
 constexpr size_t k_max_facets   = 1000000;
 constexpr double k_band_margin  = 1.;
 constexpr double k_band_tol     = 1e-3;
@@ -120,21 +142,11 @@ bool object_is_mm_painted(const ModelObject& object)
     return false;
 }
 
-void refuse_paint_depth(const ModelObject& object, PaintKind kind, bool mutating)
+void refuse_paint_depth(const ModelObject& object, PaintKind kind, bool clearing)
 {
-    if (!mutating)
-        return;
-    const bool bounded = paint_depth_bounded();
-    if (!bounded)
-        return;
-    if (object_is_mm_painted(object))
-        fail("paint_depth",
-             "This object carries multi-material paint while paint depth is bounded; "
-             "MCP will not change its painting this wave (set paint_depth_mode to unlimited, or clear MM paint in the GUI)");
-    if (kind == PaintKind::MultiMaterial)
-        fail("paint_depth",
-             "paint_depth_mode is bounded; MCP will not start multi_material painting this wave "
-             "(set paint_depth_mode to unlimited first)");
+    const std::string why = paint_depth_refusal(paint_depth_bounded(), object_is_mm_painted(object), kind == PaintKind::MultiMaterial, clearing);
+    if (!why.empty())
+        fail("paint_depth", why);
 }
 
 Transform3d world_transform(const ModelObject& object, const ModelVolume& volume, int instance_index)
@@ -184,9 +196,10 @@ PaintTarget find_target(Plater& plater, const json& args, bool mutating)
     if (target.parts.empty())
         fail(has_part ? "no_such_part" : "no_part",
              has_part ? "No model part with that part index" : "The object has no model part to paint");
-    if (facet_count > k_max_facets)
-        fail("too_many_facets", "The parts have too many facets for this tool (" + std::to_string(facet_count) + ")");
-    (void) mutating;
+    const size_t cap = mutating ? k_max_paint_facets : k_max_facets;
+    if (facet_count > cap)
+        fail("too_many_facets", "The parts have " + std::to_string(facet_count) + " facets; this tool " +
+                                    (mutating ? "changes painting on" : "reads") + " at most " + std::to_string(cap));
     return target;
 }
 
@@ -351,41 +364,73 @@ void paint_height_band(TriangleSelector&             selector,
 
 using Painter = std::function<void(TriangleSelector&, ModelVolume&, FacetsAnnotation&)>;
 
-json apply_painting(Plater& plater, PaintTarget& target, PaintKind kind, const Painter& painter, const char* snapshot_name)
+// What the paint gizmos do after a stroke changes the model (GLGizmoMmuSegmentation::notify_paint_changed,
+// GLGizmoFdmSupports::update_model_object), plus a redraw of the 3D view: multi-material paint is drawn there outside
+// the gizmo, keyed on the facets' timestamp (GLVolume::render), so the next frame shows it.
+void refresh_after_paint(Plater& plater, int object_index, PaintKind kind)
 {
-    refuse_paint_depth(*target.object, kind, true);
-    bool any_changed = false;
-    json volumes     = json::array();
-    {
-        Plater::TakeSnapshot snapshot(&plater, snapshot_name, UndoRedo::SnapshotType::GizmoAction);
-        for (ModelVolume* part : target.parts) {
-            TriangleSelector  selector(part->mesh());
-            FacetsAnnotation& annotation = annotation_of(*part, kind);
-            selector.deserialize(annotation.get_data(), false);
-            painter(selector, *part, annotation);
-            const bool changed = annotation.set(selector);
-            any_changed        = any_changed || changed;
-            const Transform3d world = world_transform(*target.object, *part, target.instance_index);
-            TriangleSelector after(part->mesh());
-            after.deserialize(annotation.get_data(), false);
-            size_t part_index = 0;
-            for (; part_index < target.object->volumes.size(); ++part_index)
-                if (target.object->volumes[part_index] == part)
-                    break;
-            volumes.push_back({{"part", int(part_index)},
-                               {"facet_count", int(part->mesh().facets_count())},
-                               {"changed", changed},
-                               {"states", states_json(kind, after, world)}});
-        }
-    }
     if (ObjectList* list = wxGetApp().obj_list())
-        list->update_info_items(target.object_index);
+        list->update_info_items(object_index);
+    plater.get_partplate_list().notify_instance_update(object_index, 0);
+    if (kind == PaintKind::MultiMaterial)
+        plater.notify_filament_usage_changed();
+    if (GLCanvas3D* canvas = plater.get_view3D_canvas3D()) {
+        canvas->set_as_dirty();
+        canvas->request_extra_frame();
+    }
     plater.schedule_background_process();
+}
+
+json apply_painting(Plater& plater, PaintTarget& target, PaintKind kind, const Painter& painter, const char* snapshot_name, bool clearing)
+{
+    refuse_paint_depth(*target.object, kind, clearing);
+    // Review fix (#1541 a, b): paint every part on its own selector first and compare with what the model holds. Only
+    // when something changes is an undo step taken (before the model changes) and the result stored; the reply's
+    // states come from the same selector, so no second one is built.
+    struct Painted
+    {
+        ModelVolume*                      part;
+        std::unique_ptr<TriangleSelector> selector;
+        bool                              changed;
+    };
+    std::vector<Painted> painted;
+    bool                 any_changed = false;
+    for (ModelVolume* part : target.parts) {
+        auto              selector   = std::make_unique<TriangleSelector>(part->mesh());
+        FacetsAnnotation& annotation = annotation_of(*part, kind);
+        selector->deserialize(annotation.get_data(), false);
+        painter(*selector, *part, annotation);
+        const bool changed = selector->serialize() != annotation.get_data();
+        any_changed        = any_changed || changed;
+        painted.push_back({part, std::move(selector), changed});
+    }
+    std::string undo_label;
+    if (any_changed) {
+        {
+            Plater::TakeSnapshot snapshot(&plater, snapshot_name, UndoRedo::SnapshotType::GizmoAction);
+            for (Painted& p : painted)
+                if (p.changed)
+                    annotation_of(*p.part, kind).set(*p.selector);
+        }
+        refresh_after_paint(plater, target.object_index, kind);
+        undo_label = topmost_undo_label(plater);
+    }
+    json volumes = json::array();
+    for (Painted& p : painted) {
+        size_t part_index = 0;
+        for (; part_index < target.object->volumes.size(); ++part_index)
+            if (target.object->volumes[part_index] == p.part)
+                break;
+        volumes.push_back({{"part", int(part_index)},
+                           {"facet_count", int(p.part->mesh().facets_count())},
+                           {"changed", p.changed},
+                           {"states", states_json(kind, *p.selector, world_transform(*target.object, *p.part, target.instance_index))}});
+    }
     return {{"object", target.object_index},
             {"kind", paint_kind_name(kind)},
             {"changed", any_changed},
             {"volumes", std::move(volumes)},
-            {"undo_label", topmost_undo_label(plater)}};
+            {"undo_label", any_changed ? json(undo_label) : json(nullptr)}};
 }
 
 std::optional<std::string> unused_select_arg(const json& args, const std::string& select)
@@ -414,8 +459,10 @@ void register_painting_tools(CommandCatalog& catalog)
         "paint_facets", L("Paint facets"), "Objects",
         "Paints model-part facets by rule (not a brush): kind supports|seam|multi_material|fuzzy_skin; "
         "select all|height_band|normal_direction|painted_with. Edge `object` / optional `part` indexes. "
-        "state none|enforcer|blocker|fuzzy_skin|extruder (+ extruder slot). One undo step. "
-        "Refused for paint-depth (bounded paint_depth_mode with MM paint, or starting multi_material under bounded depth).",
+        "state none|enforcer|blocker|fuzzy_skin|extruder (+ extruder slot). One undo step, none when nothing "
+        "changes (reply changed false, undo_label null). At most 300000 facets per call (too_many_facets). "
+        "Refused for paint-depth (bounded paint_depth_mode with MM paint, or starting multi_material under bounded depth); "
+        "clear_painting is the way out.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index from object_list."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all model parts when omitted."}}},
                        {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin"}, "Painting kind.")},
@@ -425,7 +472,7 @@ void register_painting_tools(CommandCatalog& catalog)
                        {"z_min", prop("number", "height_band lower Z (mm); object bottom when omitted.")},
                        {"z_max", prop("number", "height_band upper Z (mm); object top when omitted.")},
                        {"split_facets", prop("boolean", "height_band: split triangles at band edges; default true.")},
-                       {"direction", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 3}, {"maxItems", 3},
+                       {"direction", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", -1e6}, {"maximum", 1e6}}}, {"minItems", 3}, {"maxItems", 3},
                                       {"description", "normal_direction world vector; default [0,0,-1]."}}},
                        {"max_angle", prop("number", "normal_direction max angle degrees.")},
                        {"painted_state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "extruder"}, "painted_with current state.")},
@@ -438,7 +485,7 @@ void register_painting_tools(CommandCatalog& catalog)
                 refuse_while_busy(plater);
                 PaintTarget      target = find_target(plater, args, true);
                 const PaintKind  kind   = paint_kind_of(arg_string(args, "kind"));
-                refuse_paint_depth(*target.object, kind, true);
+                refuse_paint_depth(*target.object, kind, false);
                 const EnforcerBlockerType state = read_state(kind, args, "state", "extruder", true);
                 const std::string         select = arg_string(args, "select");
                 if (auto err = unused_select_arg(args, select))
@@ -474,8 +521,10 @@ void register_painting_tools(CommandCatalog& catalog)
                         const json& d = args.at("direction");
                         direction     = Vec3d(d.at(0).get<double>(), d.at(1).get<double>(), d.at(2).get<double>());
                     }
-                    if (direction.isZero())
-                        fail("invalid_argument", "direction must not be zero");
+                    // Review cleanup: [1e308, 1e308, 0] overflowed in normalized(); the schema bounds each value to
+                    // +-1e6 and a vector this short has no direction.
+                    if (!direction.allFinite() || direction.cwiseAbs().maxCoeff() > 1e6 || direction.norm() < 1e-9)
+                        fail("invalid_argument", "direction is a non-zero [x, y, z] with each value from -1e6 to 1e6");
                     const double max_angle = arg_double(args, "max_angle", 0.);
                     if (max_angle < 0. || max_angle > 180.)
                         fail("invalid_argument", "max_angle is 0..180");
@@ -500,15 +549,17 @@ void register_painting_tools(CommandCatalog& catalog)
                     fail("invalid_argument", "select is all, height_band, normal_direction or painted_with");
                 }
 
-                return apply_painting(plater, target, kind, painter, "MCP paint facets");
+                return apply_painting(plater, target, kind, painter, "MCP paint facets", false);
             }));
         });
     catalog.add(paint);
 
     NativeCommand clear = change_tool(
         "clear_painting", L("Clear painting"), "Objects",
-        "Clears one painting kind from the object's model parts (or one `part`). One undo step. "
-        "Same paint-depth refusal as paint_facets.",
+        "Clears one painting kind from the object's model parts (or one `part`). One undo step, none when there "
+        "was nothing to clear (changed false). Works on an object with multi-material paint even while "
+        "paint_depth_mode is bounded (owner D3): clearing kind multi_material is the way out of paint_facets' "
+        "paint_depth refusal. At most 300000 facets per call.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all model parts when omitted."}}},
                        {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin"}, "Painting kind to clear.")}},
@@ -523,7 +574,7 @@ void register_painting_tools(CommandCatalog& catalog)
                                       [](TriangleSelector& selector, ModelVolume& part, FacetsAnnotation&) {
                                           paint_all(selector, int(part.mesh().facets_count()), EnforcerBlockerType::NONE);
                                       },
-                                      "MCP clear painting");
+                                      "MCP clear painting", true);
             }));
         });
     catalog.add(clear);

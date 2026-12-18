@@ -37,6 +37,10 @@ void register_height_range_tools(CommandCatalog& catalog); // Height ranges (Y4)
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice, get_gcode_layers, plate_arrange
 void register_export_tools(CommandCatalog& catalog);  // Export (Y6): export_gcode → mcp/out only
 void register_painting_tools(CommandCatalog& catalog); // Painting (Y1): paint_facets, clear_painting, get_painting
+// The paint-depth rule of paint_facets / clear_painting (PaintingTools.cpp): why the call is refused, or "" when it
+// may go on. Under a bounded paint_depth_mode, painting an object that carries multi-material paint, or starting
+// multi-material paint, is refused; clearing never is (owner D3, 2026-12-18). For tests.
+std::string paint_depth_refusal(bool depth_bounded, bool object_mm_painted, bool multi_material_kind, bool clearing);
 void register_preset_tools(CommandCatalog& catalog);  // Presets: vendor_list, preset_add_system, preset_list, preset_select, settings_get, settings_set
 // Edge, settings reach (2026-12-12): settings_list_pages, settings_page_select, project_get_settings, project_set_settings.
 void register_reach_tools(CommandCatalog& catalog);
