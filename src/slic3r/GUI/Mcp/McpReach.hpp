@@ -7,7 +7,8 @@
 //   (override_target_takes), as its row in Prepare's object list offers them;
 //   project_get_settings / project_set_settings: the per-plate prime tower position keys;
 //   settings_page_select: a page of the settings strip by its name;
-//   view_set: the Preview's shown layers from `layer`, `layer_range`, `layer_z` or `layer_z_range`.
+//   view_set: the Preview's shown layers from `layer`, `layer_range`, `layer_z` or `layer_z_range`
+//   (and, in ViewTools, the Preview colour-by view_type and Simple/Advanced user_mode).
 //
 // OrcaSlicer #17819 has these commands (settings_get target, project_set_settings, settings_list_pages, view_set
 // layer and camera); this is EdgeSlicer's own cut of them.

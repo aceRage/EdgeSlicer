@@ -113,6 +113,10 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK(check("view_set", R"({"layer_z_range": [0.2, 1.0]})").empty());
     CHECK(check("view_set", R"({"tab": "prepare", "gizmo": "move", "zoom": 2})").empty());
     CHECK(check("view_set", R"({"gizmo": "move", "zoom": 10, "zoom_at": [0.9, 0.5]})").empty());
+    CHECK(check("view_set", R"({"view_type": "layer_time_linear"})").empty());
+    CHECK(check("view_set", R"({"view_type": "speed", "tab": "preview"})").empty());
+    CHECK(check("view_set", R"({"user_mode": "advanced"})").empty());
+    CHECK(check("view_set", R"({"user_mode": "simple"})").empty());
     CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [1.5, 0.5]})").empty());
     CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [0.5]})").empty());
     CHECK_FALSE(check("view_set", R"({"camera": "topfront"})").empty());
@@ -120,6 +124,8 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK_FALSE(check("view_set", R"({"layer": 0})").empty());
     CHECK_FALSE(check("view_set", R"({"layer_range": [1]})").empty());
     CHECK_FALSE(check("view_set", R"({"layer_z": -1})").empty());
+    CHECK_FALSE(check("view_set", R"({"view_type": "summary"})").empty());
+    CHECK_FALSE(check("view_set", R"({"user_mode": "develop"})").empty());
 }
 
 TEST_CASE("project_open takes whose presets the project opens on", "[Mcp][McpReach]")
