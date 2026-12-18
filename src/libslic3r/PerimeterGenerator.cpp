@@ -325,7 +325,8 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
             // Reapply the nearest point search for starting point.
             // We allow polyline reversal because Clipper may have randomly reversed polylines during clipping.
             if(paths.empty()) continue;
-            chain_and_reorder_extrusion_paths(paths, &paths.front().first_point());
+            // Edge: a closed loop; one that the greedy chain leaves with a gap is put back together.
+            chain_and_reorder_closed_loop_paths(paths, &paths.front().first_point());
         } else {
             if (overhangs_reverse && perimeter_generator.layer_id > perimeter_generator.object_config->raft_layers) {
                 // Always reverse if detect overhang wall is not enabled
@@ -754,7 +755,12 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                         }
                 }
 
-                chain_and_reorder_extrusion_paths(paths, &start_point);
+                // Edge: a closed loop that the greedy chain leaves with a gap is put back together (a fuzzy
+                // skin start vertex spike crossing the overhang boundary twice at one point split it in two).
+                if (extrusion->is_closed)
+                    chain_and_reorder_closed_loop_paths(paths, &start_point);
+                else
+                    chain_and_reorder_extrusion_paths(paths, &start_point);
 
                 if (overhangs_reverse) {
                     for (const ExtrusionPath& path : paths) {
