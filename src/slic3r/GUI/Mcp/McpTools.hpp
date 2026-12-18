@@ -70,8 +70,8 @@ Plater& ui_plater();
 // (`selection`), with `external`: the types whose selected preset came from a project file rather than the data
 // folder's presets. UI thread.
 nlohmann::json preset_selection_json();
-// What the main window's 3D view shows, as app_state's `view` and view_set's reply give it: tab, camera (type, zoom,
-// forward) and on the Preview the shown layers [first, last, count] with z. UI thread.
+// What the main window's 3D view shows, as app_state's `view` and view_set's reply give it: tab, user_mode, camera
+// (type, zoom, forward) and on the Preview view_type plus the shown layers [first, last, count] with z. UI thread.
 nlohmann::json view_state();
 // ToolFailure with {"code": code} as its data.
 [[noreturn]] void fail(const std::string& code, const std::string& message);
