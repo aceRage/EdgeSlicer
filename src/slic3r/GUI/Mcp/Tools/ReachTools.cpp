@@ -6,8 +6,9 @@
 //    which page is picked, instead of upstream's pages-and-groups index of a settings type.
 //  - settings_page_select does what clicks do: the Global / Objects switch, a row of the object list (an object, a
 //    part, a height range) and a page tab of the strip. No settings change.
-//  - project_get_settings / project_set_settings reach wipe_tower_x / wipe_tower_y only, the per-plate project keys
-//    of the prime tower's position; a move is what a drag of the tower does (RemoteAccess::api_plate_prime_tower).
+//  - project_get_settings / project_set_settings reach wipe_tower_x / wipe_tower_y (per-plate prime tower
+//    position; a move is what a drag of the tower does) and the project-config flush / filament-map keys
+//    (mcp gaps PR-09: flush_volumes_matrix, flush_multiplier, filament_map*).
 //
 // The rules that need no window (page names, the plate keys) are in McpReach.hpp.
 
@@ -34,6 +35,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -212,6 +214,36 @@ PresetBundle& project_bundle()
     return *bundle;
 }
 
+// Default keys for project_get_settings when the caller omits `keys`.
+std::vector<std::string> default_project_keys()
+{
+    std::vector<std::string> keys = plate_position_keys();
+    for (const std::string& key : project_config_keys())
+        keys.push_back(key);
+    return keys;
+}
+
+// A JSON value as the text a project_settings.config file would hold for the setting.
+std::string project_setting_text(const std::string& key, const json& value)
+{
+    if (value.is_string())
+        return value.get<std::string>();
+    if (value.is_boolean())
+        return value.get<bool>() ? "1" : "0";
+    if (value.is_number())
+        return value.dump();
+    if (value.is_array()) {
+        std::string out;
+        for (const json& item : value) {
+            if (item.is_array() || item.is_object() || item.is_null())
+                fail("invalid_value", key + ": a list holds texts, numbers or booleans");
+            out += (out.empty() ? "" : ",") + project_setting_text(key, item);
+        }
+        return out;
+    }
+    fail("invalid_value", key + ": give the value as text, a number, a boolean or a list of those");
+}
+
 } // namespace
 
 void register_reach_tools(CommandCatalog& catalog)
@@ -318,33 +350,47 @@ void register_reach_tools(CommandCatalog& catalog)
 
     NativeCommand get = inspect_tool(
         "project_get_settings", L("Read the project's settings"),
-        "Read the project's own per-plate settings: the prime tower's position on a plate, wipe_tower_x and "
-        "wipe_tower_y (mm from the plate's front left corner, as the 3D view stores it after drawing the tower; the "
-        "tower's anchor is its front left corner). `values` holds the plate's, `per_plate` every plate's. `keys` "
-        "limits them; a key that is not one of these goes to `unknown`.",
+        "Read the project's own settings from its project_config (what a saved 3MF's project_settings.config holds):\n"
+        "- Per-plate prime tower: wipe_tower_x / wipe_tower_y (mm from the plate's front left corner). `values` holds "
+        "the current plate's, `per_plate` every plate's.\n"
+        "- Project-wide flush / filament map: flush_volumes_matrix, flush_multiplier, filament_map, filament_map_2, "
+        "filament_volume_map, filament_nozzle_map, filament_map_mode. Values are text in the form a project file has "
+        "them (a matrix or map is a comma-separated list).\n"
+        "`keys` limits them; without it every key above is returned. A key that is not one of these goes to `unknown`.",
         object_schema({{"plate", plate_prop},
-                       {"keys", {{"type", "array"}, {"items", {{"type", "string"}}}, {"maxItems", 20}, {"description", "wipe_tower_x, wipe_tower_y; default both."}}}}),
+                       {"keys",
+                        {{"type", "array"},
+                         {"items", {{"type", "string"}}},
+                         {"maxItems", 30},
+                         {"description", "Project keys to read; default the tower and flush/filament-map keys."}}}}),
         [](const json& args, ToolContext& ctx) {
             std::vector<std::string> keys;
             if (args.is_object() && args.contains("keys"))
                 for (const json& key : args["keys"])
                     keys.push_back(key.is_string() ? key.get<std::string>() : std::string());
             else
-                keys = plate_position_keys();
+                keys = default_project_keys();
             return ToolResult::ok(ctx.run_ui([args, keys] {
                 Plater&                   plater  = ui_plater();
                 const int                 plate   = plate_or_current(args, plater.get_partplate_list());
                 const DynamicPrintConfig& project = project_bundle().project_config;
                 json                      values = json::object(), per_plate = json::object(), unknown = json::array();
                 for (const std::string& key : keys) {
-                    if (!is_plate_position_key(key)) {
+                    if (is_plate_position_key(key)) {
+                        values[key]    = tower_at(project, key, plate);
+                        per_plate[key] = tower_values(project, key);
+                    } else if (is_project_config_key(key)) {
+                        if (project.option(key) == nullptr)
+                            values[key] = nullptr;
+                        else
+                            values[key] = project.opt_serialize(key);
+                    } else {
                         unknown.push_back(key);
-                        continue;
                     }
-                    values[key]    = tower_at(project, key, plate);
-                    per_plate[key] = tower_values(project, key);
                 }
-                json out{{"plate", plate}, {"values", std::move(values)}, {"per_plate", std::move(per_plate)}};
+                json out{{"plate", plate}, {"values", std::move(values)}};
+                if (!per_plate.empty())
+                    out["per_plate"] = std::move(per_plate);
                 if (!unknown.empty())
                     out["unknown"] = std::move(unknown);
                 return out;
@@ -355,76 +401,111 @@ void register_reach_tools(CommandCatalog& catalog)
 
     NativeCommand set = change_tool(
         "project_set_settings", L("Change the project's settings"), "Project",
-        "Move a plate's prime tower, as a drag of it does: `values` takes wipe_tower_x and/or wipe_tower_y, mm from the "
-        "plate's front left corner (a number for `plate`, default the current plate, or {index, value} for another "
-        "plate). It selects that plate and shows Prepare, takes one undo step, stores the position and redraws; the 3D "
-        "view keeps the tower on the plate, so a position past the edge is moved back: the reply's `values` are where it "
-        "is now and `moved` says the app changed what was asked. Refused: unknown_key (another key; presets' settings "
-        "change with settings_set), locked (a locked plate), slicing. A slice made earlier is no longer current.",
-        object_schema({{"plate", plate_prop}, {"values", {{"type", "object"}, {"minProperties", 1}, {"maxProperties", 2}, {"description", "wipe_tower_x / wipe_tower_y: mm, or {index, value}."}}}},
+        "Change the project's own settings (one undo step). `values` may mix:\n"
+        "- wipe_tower_x / wipe_tower_y: mm from the plate's front left corner (a number for `plate`, default the "
+        "current plate, or {index, value} for another plate). Selects that plate, shows Prepare, stores the position "
+        "and redraws; the 3D view keeps the tower on the plate, so a position past the edge is moved back (`moved`).\n"
+        "- flush_volumes_matrix, flush_multiplier, filament_map, filament_map_2, filament_volume_map, "
+        "filament_nozzle_map, filament_map_mode: text as a project file holds them, or a number / list. Written into "
+        "project_config (same place as Flushing volumes / filament map UI).\n"
+        "Refused: unknown_key (another key; presets' settings change with settings_set), locked (a locked plate when "
+        "moving the tower), slicing. A slice made earlier is no longer current.",
+        object_schema({{"plate", plate_prop},
+                       {"values",
+                        {{"type", "object"},
+                         {"minProperties", 1},
+                         {"maxProperties", 20},
+                         {"description", "wipe_tower_x/y (mm or {index,value}) and/or flush/filament-map project keys."}}}},
                       {"values"}),
         [](const json& args, ToolContext& ctx) {
             const json values = args.at("values");
             if (!values.is_object() || values.empty())
-                fail("invalid_argument", "values maps wipe_tower_x / wipe_tower_y to mm");
+                fail("invalid_argument", "values maps project setting names to values");
+            std::vector<std::pair<std::string, double>>              tower_wanted;
+            std::vector<std::pair<std::string, std::string>>         config_wanted;
+            int                                                      tower_plate = -1;
             for (auto it = values.begin(); it != values.end(); ++it) {
-                if (!is_plate_position_key(it.key()))
-                    throw ToolFailure(it.key() + " is not a project setting this command changes (wipe_tower_x, wipe_tower_y); presets' settings change "
-                                                 "with settings_set",
+                if (is_plate_position_key(it.key())) {
+                    const json& v       = it.value();
+                    const bool  indexed = v.is_object() && v.size() == 2 && v.contains("index") && v.contains("value") &&
+                                         v["index"].is_number_integer() && v["value"].is_number();
+                    if (!v.is_number() && !indexed)
+                        throw ToolFailure(it.key() + " takes a number of mm, or {index, value}",
+                                          {{"code", "invalid_value"}, {"key", it.key()}});
+                    if (indexed && args.contains("plate") && v["index"].get<int>() != arg_int(args, "plate", -1))
+                        fail("invalid_argument", "plate and the value's index name different plates");
+                    if (indexed) {
+                        tower_plate = v["index"].get<int>();
+                        tower_wanted.emplace_back(it.key(), v["value"].get<double>());
+                    } else
+                        tower_wanted.emplace_back(it.key(), v.get<double>());
+                } else if (is_project_config_key(it.key())) {
+                    if (it.value().is_null())
+                        fail("invalid_value", it.key() + ": a project setting takes a value");
+                    config_wanted.emplace_back(it.key(), project_setting_text(it.key(), it.value()));
+                } else {
+                    throw ToolFailure(it.key() + " is not a project setting this command changes (wipe_tower_x/y, "
+                                                 "flush_volumes_matrix, flush_multiplier, filament_map*); presets' "
+                                                 "settings change with settings_set",
                                       {{"code", "unknown_key"}, {"key", it.key()}});
-                const json& v = it.value();
-                const bool  indexed = v.is_object() && v.size() == 2 && v.contains("index") && v.contains("value") && v["index"].is_number_integer() &&
-                                     v["value"].is_number();
-                if (!v.is_number() && !indexed)
-                    throw ToolFailure(it.key() + " takes a number of mm, or {index, value}", {{"code", "invalid_value"}, {"key", it.key()}});
-                if (indexed && args.contains("plate") && v["index"].get<int>() != arg_int(args, "plate", -1))
-                    fail("invalid_argument", "plate and the value's index name different plates");
+                }
             }
-            return ToolResult::ok(ctx.run_ui([args, values] {
+            return ToolResult::ok(ctx.run_ui([args, tower_wanted, config_wanted, tower_plate] {
                 Plater&        plater = ui_plater();
                 PartPlateList& plates = plater.get_partplate_list();
                 if (plater.is_background_process_slicing())
                     fail("slicing", "A slice is running: wait for it (app_wait) first");
-                int plate = plate_or_current(args, plates);
-                std::vector<std::pair<std::string, double>> wanted;
-                for (auto it = values.begin(); it != values.end(); ++it) {
-                    if (it.value().is_object()) {
-                        plate = it.value()["index"].get<int>();
-                        wanted.emplace_back(it.key(), it.value()["value"].get<double>());
-                    } else
-                        wanted.emplace_back(it.key(), it.value().get<double>());
+                int plate = tower_plate >= 0 ? tower_plate : plate_or_current(args, plates);
+                if (!tower_wanted.empty()) {
+                    if (plate < 0 || plate >= plates.get_plate_count())
+                        fail("no_such_plate", "No plate " + std::to_string(plate) + ": the project has " +
+                                                  std::to_string(plates.get_plate_count()));
+                    if (plates.get_plate(plate)->is_locked())
+                        fail("locked", "Plate " + std::to_string(plate) + " is locked");
+                    plater.select_view_3D("3D");
+                    if (plates.get_curr_plate_index() != plate && plater.select_plate(plate) != 0)
+                        fail("not_ready", "Could not select plate " + std::to_string(plate));
                 }
-                if (plate < 0 || plate >= plates.get_plate_count())
-                    fail("no_such_plate", "No plate " + std::to_string(plate) + ": the project has " + std::to_string(plates.get_plate_count()));
-                if (plates.get_plate(plate)->is_locked())
-                    fail("locked", "Plate " + std::to_string(plate) + " is locked");
-                plater.select_view_3D("3D");
-                if (plates.get_curr_plate_index() != plate && plater.select_plate(plate) != 0)
-                    fail("not_ready", "Could not select plate " + std::to_string(plate));
-                plater.take_snapshot("Move Prime Tower");
+                const char* snap = !tower_wanted.empty() && config_wanted.empty() ? "Move Prime Tower" :
+                                   tower_wanted.empty() && !config_wanted.empty() ? "Change Project Settings" :
+                                                                                    "Change Project Settings";
+                plater.take_snapshot(snap);
                 DynamicPrintConfig& project = project_bundle().project_config;
-                for (const auto& [key, value] : wanted) {
+                for (const auto& [key, value] : tower_wanted) {
                     const ConfigOptionFloat v(value);
                     project.option<ConfigOptionFloats>(key, true)->set_at(&v, size_t(plate), 0);
                 }
+                for (const auto& [key, text] : config_wanted) {
+                    try {
+                        project.set_deserialize_strict(key, text);
+                    } catch (const std::exception& e) {
+                        throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
+                    }
+                }
                 GLCanvas3D* canvas = plater.get_view3D_canvas3D();
-                if (canvas != nullptr)
+                if (!tower_wanted.empty() && canvas != nullptr)
                     canvas->reload_scene(true); // keeps the tower on the plate and stores where it lands
                 plater.update();
                 if (canvas != nullptr)
                     canvas->set_as_dirty();
                 const DynamicPrintConfig& now = project_bundle().project_config;
-                json requested = json::object(), stored = json::object();
-                bool moved = false;
-                for (const auto& [key, value] : wanted) {
+                json                      requested = json::object(), stored = json::object();
+                bool                      moved = false;
+                for (const auto& [key, value] : tower_wanted) {
                     requested[key] = value;
                     stored[key]    = tower_at(now, key, plate);
                     moved          = moved || std::abs(tower_at(now, key, plate) - value) > 1e-3;
                 }
-                for (const std::string& key : plate_position_keys())
-                    if (!stored.contains(key))
-                        stored[key] = tower_at(now, key, plate);
-                return json{{"plate", plate}, {"requested", std::move(requested)}, {"values", std::move(stored)}, {"moved", moved}};
+                for (const auto& [key, text] : config_wanted) {
+                    requested[key] = text;
+                    stored[key]    = now.option(key) != nullptr ? json(now.opt_serialize(key)) : json(nullptr);
+                }
+                json out{{"requested", std::move(requested)}, {"values", std::move(stored)}};
+                if (!tower_wanted.empty()) {
+                    out["plate"] = plate;
+                    out["moved"] = moved;
+                }
+                return out;
             }));
         });
     catalog.add(set);

@@ -7,6 +7,7 @@
 //
 // Edge (mcp gaps PR-02): get_gcode_layers reads per-layer stats from the plate's GCodeProcessorResult (Prusa Y5);
 // plate_list / plate_slice also return slice warnings as text.
+// Edge (mcp gaps PR-09): sliced plate replies also carry flush_g / filament_changes / filament_map / nozzle summary.
 //
 // Edge (mcp gaps PR-04): plate_arrange runs Plater::arrange on one Edge plate (PREPARE_STATE_MENU), waits until
 // idle. Not ported: plate_add / delete / rename / orient and the rest, the layer view commands. job_cancel is in
@@ -27,6 +28,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -243,6 +245,28 @@ json plate_json(PartPlateList& plates, int index, const std::vector<double>& den
         }
         out["filament_mm3"] = mm3;
         out["filament_g"]   = grams;
+        out["filament_changes"] = stats.total_filamentchanges;
+        json flush_g = json::object();
+        double flush_total_g = 0;
+        for (const auto& [slot, volume] : stats.flush_per_filament) {
+            const double g = volume / 1000.0 * (slot < density.size() ? density[slot] : 1.24);
+            flush_g[std::to_string(slot)] = g;
+            flush_total_g += g;
+        }
+        if (!flush_g.empty()) {
+            out["flush_g"]       = std::move(flush_g);
+            out["flush_total_g"] = flush_total_g;
+        }
+        // Project / print filament-to-nozzle routing after the slice (mcp gaps PR-09).
+        if (PresetBundle* bundle = wxGetApp().preset_bundle; bundle != nullptr) {
+            const DynamicPrintConfig full = bundle->full_config();
+            if (const auto* fmap = full.option<ConfigOptionInts>("filament_map"))
+                out["filament_map"] = fmap->values;
+            if (const auto* nmap = full.option<ConfigOptionInts>("filament_nozzle_map"))
+                out["filament_nozzle_map"] = nmap->values;
+            if (const auto* nozzles = full.option<ConfigOptionFloats>("nozzle_diameter"))
+                out["nozzle_diameter"] = nozzles->values;
+        }
         // The app's own working file of the slice, in its temporary folder: nothing is exported for this.
         out["gcode_file"]   = plate->get_tmp_gcode_path();
         out["warnings"]     = plate_warning_strings(*plate, plater);
@@ -287,9 +311,10 @@ void register_plate_tools(CommandCatalog& catalog)
         "plate_list", L("List plates"),
         "The project's plates: index, name, current, locked, printable (it has something to print), sliced (it has a "
         "current slice result), the names of its objects, and for a sliced plate time_s, filament_mm3, filament_g, "
-        "gcode_file (the app's own working copy of the G-code in its temporary folder, to read, gone when the plate "
-        "is sliced again or the app ends) and warnings (human-readable slice / G-code processor messages as text). "
-        "`slicing` says whether a slice is running.",
+        "filament_changes, flush_g / flush_total_g (flushed grams per filament slot and total), filament_map, "
+        "filament_nozzle_map, nozzle_diameter, gcode_file (the app's own working copy of the G-code in its temporary "
+        "folder, to read, gone when the plate is sliced again or the app ends) and warnings (human-readable slice / "
+        "G-code processor messages as text). `slicing` says whether a slice is running.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {
@@ -331,7 +356,8 @@ void register_plate_tools(CommandCatalog& catalog)
         "result; a slice that outlasts the reply comes back as a job id for `app_wait {job}`. Each plate asked for "
         "reports ok, error (with the message), cancelled, empty or skipped; `status` is done, or superseded when "
         "someone sliced again or changed the project while it ran. An ok plate carries time_s, filament_mm3, "
-        "filament_g and warnings (slice messages as text). Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
+        "filament_g, filament_changes, flush_g / flush_total_g, filament_map / filament_nozzle_map / nozzle_diameter "
+        "and warnings (slice messages as text). Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
         "printed. If the app asks something before it slices (a filament arrangement to confirm, mixed "
         "temperatures), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. Refused "
         "with code `slicing` while another slice runs, and `plate_empty` for one plate with nothing to print.",
@@ -452,7 +478,9 @@ void register_plate_tools(CommandCatalog& catalog)
                         if (results[i].outcome == Ops::PlateOutcome::Ok && plate < plates.get_plate_count() &&
                             Ops::plate_result_is_own(plate, call->state, obs)) {
                             const json full = plate_json(plates, plate, density, plater);
-                            for (const char* key : {"time_s", "filament_mm3", "filament_g", "warnings"})
+                            for (const char* key : {"time_s", "filament_mm3", "filament_g", "filament_changes", "flush_g",
+                                                    "flush_total_g", "filament_map", "filament_nozzle_map", "nozzle_diameter",
+                                                    "warnings"})
                                 if (full.contains(key))
                                     one[key] = full[key];
                         }

@@ -847,8 +847,8 @@ void register_preset_tools(CommandCatalog& catalog)
         "`values` (its own value, null where it has none), `effective` (what it prints with: its own, else the object's, "
         "else the process preset's) and `overrides` (every key it sets). Without `keys`, `values` holds its overrides, and "
         "an object's reply lists its `parts` (index, name, kind, overrides) and `height_ranges` (min_z, max_z, "
-        "overrides). A key the target does not take goes to `unknown`. The prime tower's place on a plate "
-        "(wipe_tower_x / wipe_tower_y) is read with project_get_settings.",
+        "overrides). A key the target does not take goes to `unknown`. The project's own keys (wipe_tower_x / "
+        "wipe_tower_y, flush_volumes_matrix, flush_multiplier, filament_map*) are read with project_get_settings.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"keys", {{"type", "array"}, {"items", {{"type", "string"}}}, {"maxItems", 200}, {"description", "Setting names; default: the modified ones."}}},
                        {"target", target_prop},
@@ -920,8 +920,9 @@ void register_preset_tools(CommandCatalog& catalog)
         "settings, a part's region and part support settings, a height range's layer_height and region settings; and "
         "extruder, its filament from 1, 0 for the default). null removes an override (a height range keeps its "
         "layer_height). One undo step (undo reverts it); the object list shows the object's settings row. Refused "
-        "with unknown_key: a key the target does not take. The prime tower's place on a plate (wipe_tower_x / "
-        "wipe_tower_y) is set with project_set_settings, and refused here with code project_key.",
+        "with unknown_key: a key the target does not take. The project's own keys (wipe_tower_x / wipe_tower_y, "
+        "flush_volumes_matrix, flush_multiplier, filament_map*) are set with project_set_settings, and refused here "
+        "with code project_key.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"values", {{"type", "object"}, {"minProperties", 1}, {"maxProperties", 100}, {"description", "Setting name to value; null removes an object's override."}}},
                        {"target", target_prop},
@@ -942,8 +943,8 @@ void register_preset_tools(CommandCatalog& catalog)
                 if (!cls.empty())
                     throw ToolFailure("settings_set does not change " + it.key() + ": " + refused_class_reason(cls),
                                       {{"code", "refused_key"}, {"key", it.key()}, {"class", cls}});
-                if (is_plate_position_key(it.key()))
-                    throw ToolFailure(it.key() + " is a plate's prime tower position: use project_set_settings {plate, values}",
+                if (is_project_setting_key(it.key()))
+                    throw ToolFailure(it.key() + " is a project setting: use project_set_settings {values}",
                                       {{"code", "project_key"}, {"key", it.key()}});
                 if (it.value().is_null()) {
                     if (t.target == OverrideTarget::Global)

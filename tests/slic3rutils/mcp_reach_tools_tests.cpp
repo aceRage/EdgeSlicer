@@ -90,8 +90,11 @@ TEST_CASE("project_get_settings and project_set_settings take a plate and the to
 {
     CHECK(check("project_get_settings", "{}").empty());
     CHECK(check("project_get_settings", R"({"plate": 1, "keys": ["wipe_tower_y"]})").empty());
+    CHECK(check("project_get_settings", R"({"keys": ["flush_volumes_matrix", "flush_multiplier", "filament_map"]})").empty());
     CHECK(check("project_set_settings", R"({"plate": 0, "values": {"wipe_tower_y": 120}})").empty());
     CHECK(check("project_set_settings", R"({"values": {"wipe_tower_x": {"index": 2, "value": 30}}})").empty());
+    CHECK(check("project_set_settings", R"({"values": {"flush_multiplier": 1.25}})").empty());
+    CHECK(check("project_set_settings", R"({"values": {"filament_map": [1, 2], "filament_map_mode": "Manual"}})").empty());
     CHECK_FALSE(check("project_set_settings", R"({"plate": 0})").empty());
     CHECK_FALSE(check("project_set_settings", R"({"plate": -1, "values": {"wipe_tower_y": 1}})").empty());
     // Every key it moves is a real per-plate project setting.
@@ -99,6 +102,13 @@ TEST_CASE("project_get_settings and project_set_settings take a plate and the to
         INFO(key);
         REQUIRE(Slic3r::print_config_def.has(key));
         CHECK(Slic3r::print_config_def.get(key)->type == Slic3r::coFloats);
+        CHECK(refused_write_class(key).empty());
+    }
+    for (const std::string& key : project_config_keys()) {
+        INFO(key);
+        REQUIRE(Slic3r::print_config_def.has(key));
+        CHECK(is_project_config_key(key));
+        CHECK(is_project_setting_key(key));
         CHECK(refused_write_class(key).empty());
     }
 }

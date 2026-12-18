@@ -43,7 +43,7 @@ const char* kInstructions =
     "<datadir>/mcp/out/ only; `job_cancel` stops a running slice; `view_set` shows Prepare or Preview, turns and "
     "zooms the camera, picks the Preview's layers and colour-by view type, and switches Simple/Advanced user_mode; "
     "`project_get_settings` / `project_set_settings` read and "
-    "move a plate's prime tower. Nothing sends or prints.\n"
+    "change a plate's prime tower and project flush / filament-map keys. Nothing sends or prints.\n"
     "- Presets: `vendor_list` lists system vendors and which models are enabled; `preset_add_system {vendor, model?, "
     "nozzle?}` enables system printer models in this scratch datadir so they appear in `preset_list` / "
     "`preset_select` without a restart. `preset_list {type}` and `preset_select {type, name}`; `settings_get` / "

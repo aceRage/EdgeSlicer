@@ -94,6 +94,23 @@ bool is_plate_position_key(const std::string& key)
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
+const std::vector<std::string>& project_config_keys()
+{
+    // Keep aligned with PresetBundle::s_project_options for the flush / filament-map family.
+    static const std::vector<std::string> keys{"flush_volumes_matrix", "flush_multiplier", "filament_map",
+                                               "filament_map_2",       "filament_volume_map", "filament_nozzle_map",
+                                               "filament_map_mode"};
+    return keys;
+}
+
+bool is_project_config_key(const std::string& key)
+{
+    const auto& keys = project_config_keys();
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
+
+bool is_project_setting_key(const std::string& key) { return is_plate_position_key(key) || is_project_config_key(key); }
+
 int match_settings_page(const std::vector<PageName>& pages, const std::string& wanted)
 {
     const std::string want = page_key(wanted);
