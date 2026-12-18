@@ -578,7 +578,7 @@ static Polylines curved_rows(const OverhangRegion &r, const ExPolygons &area, co
             if (kept[q])
                 // Round ends: a row meeting another's end head on is kept off it too.
                 polygons_append(keep_out, offset(rows[q].pl, scaled<float>(rows[q].up.dot(rows[j].up) < -0.7 ? head_on : 0.5 * st.spacing),
-                                                 ClipperLib::jtRound, scaled<double>(0.01), ClipperLib::etOpenRound));
+                                                 jtRound, scaled<double>(0.01), etOpenRound));
         if (! keep_out.empty()) {
             const Point     rim  = pl.last_point();
             const Polylines left = diff_pl(Polylines{ pl }, union_(keep_out));
@@ -1452,8 +1452,8 @@ WallPlan plan_walls(const std::vector<FinLayer> &layers, const WallSettings &st,
                     if (plan.walls[k].region == ri)
                         own.push_back(plan.walls[k].centre);
                 if (! own.empty())
-                    area = diff_ex(area, offset(own, scaled<float>(st.fin.thickness + CURVED_HEAD_ON_GAP), ClipperLib::jtRound, scaled<double>(0.01),
-                                                ClipperLib::etOpenRound));
+                    area = diff_ex(area, offset(own, scaled<float>(st.fin.thickness + CURVED_HEAD_ON_GAP), jtRound, scaled<double>(0.01),
+                                                etOpenRound));
             }
             if (area.empty())
                 continue;

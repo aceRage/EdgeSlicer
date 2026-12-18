@@ -132,7 +132,7 @@ std::string create_simple_shape_svg(const SimpleShapeParams &params)
         float      r      = float(scale_(params.corner_radius));
         ExPolygons shrunk = offset_ex(shape, -r);
         if (!shrunk.empty())
-            shape = offset_ex(shrunk, r, ClipperLib::jtRound, scale_(0.01));
+            shape = offset_ex(shrunk, r, jtRound, scale_(0.01));
     }
 
     // rounded corners make the shape smaller, keep the wanted width
