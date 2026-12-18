@@ -43,7 +43,7 @@ const char* kInstructions =
     "<datadir>/mcp/out/ only; `job_cancel` stops a slice.\n"
     "- `view_set` shows Prepare or Preview, turns and zooms the camera, picks the Preview's layers and colour-by "
     "view_type, and sets Simple/Advanced user_mode. `project_get_settings` / `project_set_settings` read and move a "
-    "plate's prime tower. Nothing sends or prints.\n"
+    "plate's prime tower and set flush volumes and filament map. Nothing sends or prints.\n"
     "- Presets: `vendor_list` / `preset_add_system` list and enable system printer models in this scratch datadir "
     "(no restart); `preset_list`, `preset_select`; `settings_get` / `settings_set {values}` "
     "edit the selected printer, process or filament preset as unsaved edits (never saved), or with `target` an "

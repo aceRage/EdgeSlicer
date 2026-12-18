@@ -11,11 +11,14 @@
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 
+#include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <limits>
 #include <string>
+#include <vector>
 
 using nlohmann::json;
 using namespace Slic3r::GUI;
@@ -90,8 +93,11 @@ TEST_CASE("project_get_settings and project_set_settings take a plate and the to
 {
     CHECK(check("project_get_settings", "{}").empty());
     CHECK(check("project_get_settings", R"({"plate": 1, "keys": ["wipe_tower_y"]})").empty());
+    CHECK(check("project_get_settings", R"({"keys": ["flush_volumes_matrix", "flush_multiplier", "filament_map"]})").empty());
     CHECK(check("project_set_settings", R"({"plate": 0, "values": {"wipe_tower_y": 120}})").empty());
     CHECK(check("project_set_settings", R"({"values": {"wipe_tower_x": {"index": 2, "value": 30}}})").empty());
+    CHECK(check("project_set_settings", R"({"values": {"flush_multiplier": 1.25}})").empty());
+    CHECK(check("project_set_settings", R"({"values": {"filament_map": [1, 2], "filament_map_mode": "Manual"}})").empty());
     CHECK_FALSE(check("project_set_settings", R"({"plate": 0})").empty());
     CHECK_FALSE(check("project_set_settings", R"({"plate": -1, "values": {"wipe_tower_y": 1}})").empty());
     // Every key it moves is a real per-plate project setting.
@@ -101,6 +107,67 @@ TEST_CASE("project_get_settings and project_set_settings take a plate and the to
         CHECK(Slic3r::print_config_def.get(key)->type == Slic3r::coFloats);
         CHECK(refused_write_class(key).empty());
     }
+    for (const std::string& key : project_config_keys()) {
+        INFO(key);
+        REQUIRE(Slic3r::print_config_def.has(key));
+        CHECK(is_project_config_key(key));
+        CHECK(is_project_setting_key(key));
+        CHECK(refused_write_class(key).empty());
+    }
+}
+
+TEST_CASE("project_set_settings checks flush and filament-map values before it applies any", "[Mcp][McpReach]")
+{
+    // The limits mirror the app's own.
+    CHECK(kMaxFlushVolume == double(Slic3r::g_max_flush_volume));
+    CHECK(kFlushDiagonalEpsilon == Slic3r::FLUSH_MATRIX_DIAGONAL_EPSILON);
+
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    using V = std::vector<double>;
+    // A 2-filament project on a 1-extruder printer, then on a 2-extruder one.
+    CHECK(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0}, 2, 1).empty());
+    CHECK(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0, 0, 90, 80, 0}, 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0, 0, 90, 80, 0}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{1, 2}, 2, 1).empty());            // size
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0, 5}, 2, 1).empty()); // size
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, -1, 140, 0}, 2, 1).empty());   // negative
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, nan, 140, 0}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, inf, 140, 0}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, 20001, 140, 0}, 2, 1).empty()); // too large
+    CHECK(check_project_config_value("flush_volumes_matrix", V{0, 20000, 140, 0}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{50, 120, 140, 0}, 2, 1).empty()); // diagonal
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0, 0, 90, 80, 7}, 2, 2).empty());
+    CHECK(check_project_config_value("flush_volumes_matrix", V{0.25, 120, 140, 0}, 2, 1).empty()); // float noise
+
+    CHECK(check_project_config_value("flush_multiplier", V{0}, 2, 1).empty());
+    CHECK(check_project_config_value("flush_multiplier", V{3}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_multiplier", V{3.5}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_multiplier", V{-0.1}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_multiplier", V{nan}, 2, 1).empty());
+
+    CHECK(check_project_config_value("filament_map", V{1, 2}, 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V{1, 2}, 2, 1).empty());    // no extruder 2
+    CHECK_FALSE(check_project_config_value("filament_map", V{0, 1}, 2, 2).empty());    // 1-based
+    CHECK_FALSE(check_project_config_value("filament_map", V{99, 1}, 2, 2).empty());
+    // The app's own state: a new 2-filament project holds filament_map "1" (seen in the 2026-12-18 self-check);
+    // writing it back must pass. Empty or absurdly long maps do not.
+    CHECK(check_project_config_value("filament_map", V{1}, 2, 2).empty());
+    CHECK(check_project_config_value("filament_map", V{1}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V{}, 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V(65, 1.), 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V{1.5, 1}, 2, 2).empty());  // whole numbers
+    for (const char* key : {"filament_map_2", "filament_volume_map", "filament_nozzle_map"}) {
+        INFO(key);
+        CHECK(check_project_config_value(key, V{0, 3}, 2, 1).empty());
+        CHECK(check_project_config_value(key, V{0}, 2, 1).empty());
+        CHECK(check_project_config_value(key, V{1}, 2, 1).empty());
+        CHECK_FALSE(check_project_config_value(key, V{0, -1}, 2, 1).empty());
+        CHECK_FALSE(check_project_config_value(key, V{0, 65}, 2, 1).empty());
+        CHECK_FALSE(check_project_config_value(key, V{}, 2, 1).empty());
+    }
+    // An enum has nothing to check beyond its parse.
+    CHECK(check_project_config_value("filament_map_mode", V{}, 2, 1).empty());
 }
 
 TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer needs a tab", "[Mcp][McpReach]")
