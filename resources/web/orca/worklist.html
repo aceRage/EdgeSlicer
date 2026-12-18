@@ -358,7 +358,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     // shows); the person checks it, ticks "The plate is clear" and starts. Nothing is sent before.
     var starting = null, sheet = null, sheetChoice = {};
     function startPrinters(j) {
-        var model = j.sliced_for && j.sliced_for.printer_model;
+        var model = (j.target && j.target.model) || (j.sliced_for && j.sliced_for.printer_model);
         return printers.filter(function(p) {
             if (j.target && j.target.printer) return p.id === j.target.printer;
             return p.can_send && model && p.model && p.model.toLowerCase() === model.toLowerCase();
