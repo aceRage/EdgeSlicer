@@ -1391,7 +1391,7 @@ TEST_CASE("Paint split R7e: a leg on a foot (a square crease) at the owner's set
                     const double l0 = ((b.y() - cc.y()) * (x - cc.x()) + (cc.x() - b.x()) * (0.01 - cc.y())) / den;
                     const double l1 = ((cc.y() - a.y()) * (x - cc.x()) + (a.x() - cc.x()) * (0.01 - cc.y())) / den;
                     const double l2 = 1. - l0 - l1;
-                    if (l0 < 0. || l1 < 0. || l2 < 0.)
+                    if (l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9) // on an edge: either side, not neither
                         continue;
                     z = std::min(z, l0 * a.z() + l1 * b.z() + l2 * cc.z());
                 }
@@ -1507,7 +1507,7 @@ double r7_lowest(const indexed_triangle_set& its, double x, double y)
         const double l0 = ((b.y() - c.y()) * (x - c.x()) + (c.x() - b.x()) * (y - c.y())) / den;
         const double l1 = ((c.y() - a.y()) * (x - c.x()) + (a.x() - c.x()) * (y - c.y())) / den;
         const double l2 = 1. - l0 - l1;
-        if (l0 < 0. || l1 < 0. || l2 < 0.)
+        if (l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9) // on an edge: either side, not neither
             continue;
         z = std::min(z, l0 * a.z() + l1 * b.z() + l2 * c.z());
     }

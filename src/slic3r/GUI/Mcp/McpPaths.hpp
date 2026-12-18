@@ -30,6 +30,17 @@ std::optional<boost::filesystem::path> resolve_output_path(const std::string& pa
 // An existing directory (multi-file exports).
 std::optional<boost::filesystem::path> resolve_output_dir(const std::string& path, std::string& err);
 
+// Edge (export_gcode review fix): true when `dir` is, after the file system resolves every link, junction and
+// mount on the way, exactly <datadir>/mcp/<name> (datadir resolved the same way). A link or junction at "mcp" or
+// at "mcp/<name>" that leads elsewhere makes it false, as does a folder that is not there.
+bool is_own_mcp_folder(const boost::filesystem::path& dir, const boost::filesystem::path& datadir, const std::string& name);
+
+// Edge (export_gcode review fix): get `target`, a file name in a folder is_own_mcp_folder accepted, ready to be
+// written. Nothing there: "". A regular file there: "exists" unless `overwrite`, else it is removed first, so a
+// hard link breaks instead of carrying the new bytes to its other name. Anything else there (a symbolic link, a
+// junction, a folder, a device): "not_a_file", and it is left alone. "remove_failed" when the old file cannot go.
+std::string prepare_output_file(const boost::filesystem::path& target, bool overwrite);
+
 // The folder files are saved to when a call names none: the run's folder when the command line gave one
 // (set_run_output_dir), else <datadir>/automation/out. Created on first use.
 boost::filesystem::path output_dir();

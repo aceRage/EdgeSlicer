@@ -695,5 +695,18 @@ class SetCheck(unittest.TestCase):
         self.assertEqual(fake.sets[0][0], "w7")
 
 
+class OutboundTools(unittest.TestCase):
+    """The commands check's no_export_or_send_tool rule: export_gcode alone is allowed (owner D1, 2026-12-18)."""
+
+    def test_export_gcode_alone_is_allowed(self):
+        self.assertEqual(edge_mcp.outbound_tools(["project_save", "plate_slice", "export_gcode", "preset_list"]), [])
+
+    def test_every_other_export_send_print_or_upload_tool_is_caught(self):
+        for name in ("export_3mf", "export_stl", "export_gcode_to_printer", "gcode_export", "send_print", "plate_send",
+                     "print_plate", "upload_gcode", "printer_upload", "Export_Gcode", "export_gcode2", "project_export"):
+            with self.subTest(name=name):
+                self.assertEqual(edge_mcp.outbound_tools(["export_gcode", name]), [name])
+
+
 if __name__ == "__main__":
     unittest.main()

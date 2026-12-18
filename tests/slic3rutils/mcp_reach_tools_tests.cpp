@@ -112,6 +112,9 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK(check("view_set", R"({"layer_z": 2.4})").empty());
     CHECK(check("view_set", R"({"layer_z_range": [0.2, 1.0]})").empty());
     CHECK(check("view_set", R"({"tab": "prepare", "gizmo": "move", "zoom": 2})").empty());
+    CHECK(check("view_set", R"({"gizmo": "move", "zoom": 10, "zoom_at": [0.9, 0.5]})").empty());
+    CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [1.5, 0.5]})").empty());
+    CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [0.5]})").empty());
     CHECK_FALSE(check("view_set", R"({"camera": "topfront"})").empty());
     CHECK_FALSE(check("view_set", R"({"fit": "everything"})").empty());
     CHECK_FALSE(check("view_set", R"({"layer": 0})").empty());
@@ -201,4 +204,166 @@ TEST_CASE("skip_objects_sample is registered as a change and takes a printer typ
     CHECK_FALSE(check("skip_objects_sample", R"({"state": "paused"})").empty());
     CHECK_FALSE(check("skip_objects_sample", R"({"empty": true})").empty());
     CHECK_FALSE(check("skip_objects_sample", R"({"printer": "host"})").empty());
+}
+
+// Edge (mcp gaps PR-04 / Y2): scene edit + plate_arrange schemas.
+TEST_CASE("scene edit tools are registered as changes with Edge object indexes", "[Mcp][Scene]")
+{
+    for (const char* name : {"add_shape", "add_volume", "transform_objects", "set_instance_count", "delete_objects", "plate_arrange"}) {
+        INFO(name);
+        CHECK(tool(name).listed);
+        CHECK_FALSE(tool(name).read_only);
+        CHECK(tool(name).guard == GuardClass::Mutate);
+        CHECK(tool(name).description.size() > 80);
+    }
+
+    CHECK(check("add_shape", R"({"shape": "cube"})").empty());
+    CHECK(check("add_shape", R"({"shape": "sphere"})").empty());
+    CHECK_FALSE(check("add_shape", R"({"shape": "torus"})").empty());
+    CHECK_FALSE(check("add_shape", "{}").empty());
+
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "modifier", "shape": "cube", "size": [10, 10, 10]})").empty());
+    CHECK(check("add_volume",
+                R"({"object": 1, "volume_type": "part", "shape": "cylinder", "size": [5, 5, 20], "position": [0, 0, 5]})")
+              .empty());
+    CHECK_FALSE(check("add_volume", R"({"object": 0, "volume_type": "modifier", "shape": "cube"})").empty());
+
+    CHECK(check("transform_objects", R"({"objects": [0], "translate": [1, 0, 0]})").empty());
+    CHECK(check("transform_objects", R"({"objects": [0, 1], "rotate": [0, 0, 90], "scale": [1, 1, 2], "place_on_bed": false})").empty());
+    CHECK_FALSE(check("transform_objects", R"({"objects": []})").empty());
+    CHECK_FALSE(check("transform_objects", R"({"translate": [1, 0, 0]})").empty());
+
+    CHECK(check("set_instance_count", R"({"object": 0, "count": 3})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 0})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0})").empty());
+
+    CHECK(check("delete_objects", R"({"objects": [0, 2]})").empty());
+    CHECK_FALSE(check("delete_objects", R"({"objects": []})").empty());
+
+    CHECK(check("plate_arrange", "{}").empty());
+    CHECK(check("plate_arrange", R"({"plate": 0, "timeout_s": 30})").empty());
+    CHECK_FALSE(check("plate_arrange", R"({"plate": -1})").empty());
+}
+
+// Edge (mcp gaps PR-05 / Y4): height-range CRUD schemas (options stay on settings_set).
+TEST_CASE("height range CRUD tools are registered as changes", "[Mcp][HeightRange]")
+{
+    for (const char* name : {"add_height_range", "move_height_range", "delete_height_ranges"}) {
+        INFO(name);
+        CHECK(tool(name).listed);
+        CHECK_FALSE(tool(name).read_only);
+        CHECK(tool(name).guard == GuardClass::Mutate);
+        CHECK(tool(name).description.size() > 80);
+    }
+
+    CHECK(check("add_height_range", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    CHECK(check("add_height_range", R"({"object": 0, "min_z": 1})").empty());
+    CHECK_FALSE(check("add_height_range", R"({"object": 0})").empty());
+    CHECK_FALSE(check("add_height_range", R"({"min_z": 0, "max_z": 5})").empty());
+
+    CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5, "new_max_z": 8})").empty());
+    CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5, "new_min_z": 1, "new_max_z": 4})").empty());
+    // new_min_z / new_max_z are optional in the schema; the handler refuses when neither is given.
+    CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    CHECK_FALSE(check("move_height_range", R"({"object": 0, "min_z": 0})").empty());
+
+    CHECK(check("delete_height_ranges", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    CHECK(check("delete_height_ranges", R"({"object": 0, "all": true})").empty());
+    // object alone is schema-valid; the handler refuses without min_z/max_z or all.
+    CHECK(check("delete_height_ranges", R"({"object": 0})").empty());
+}
+
+// Edge (mcp gaps PR-06 / Y6): export_gcode schema (name-only write under mcp/out).
+TEST_CASE("export_gcode is registered as a change", "[Mcp][Export]")
+{
+    CHECK(tool("export_gcode").listed);
+    CHECK_FALSE(tool("export_gcode").read_only);
+    CHECK(tool("export_gcode").guard == GuardClass::Mutate);
+    CHECK(tool("export_gcode").description.size() > 80);
+
+    CHECK(check("export_gcode", R"({"name": "cube"})").empty());
+    CHECK(check("export_gcode", R"({"name": "cube.gcode", "overwrite": true, "plate": 0})").empty());
+    CHECK_FALSE(check("export_gcode", "{}").empty());
+    CHECK_FALSE(check("export_gcode", R"({"overwrite": true})").empty());
+}
+
+// Edge (mcp gaps PR-07 / Y1): rule-based painting schemas.
+TEST_CASE("painting tools are registered", "[Mcp][Painting]")
+{
+    CHECK(tool("paint_facets").listed);
+    CHECK_FALSE(tool("paint_facets").read_only);
+    CHECK(tool("paint_facets").guard == GuardClass::Mutate);
+    CHECK(tool("clear_painting").listed);
+    CHECK_FALSE(tool("clear_painting").read_only);
+    CHECK(tool("get_painting").listed);
+    CHECK(tool("get_painting").read_only);
+
+    CHECK(check("paint_facets",
+                R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "all"})")
+              .empty());
+    CHECK(check("paint_facets",
+                R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "height_band", "z_min": 0, "z_max": 5})")
+              .empty());
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "supports"})").empty());
+    CHECK(check("clear_painting", R"({"object": 0, "kind": "seam"})").empty());
+    CHECK_FALSE(check("clear_painting", R"({"object": 0})").empty());
+    CHECK(check("get_painting", R"({"object": 0})").empty());
+    CHECK_FALSE(check("get_painting", "{}").empty());
+}
+
+// Review fix (#1538 a, c): sizes, moves, turns, scale factors and copies have upper bounds; huge and infinite
+// numbers are refused by the schema before a handler runs.
+TEST_CASE("scene edit tools refuse absurd sizes, moves and counts", "[Mcp][Scene]")
+{
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10000, 1, 1]})").empty());
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [-10000, 0, 10000]})").empty());
+    for (const char* bad : {R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10001, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1e300, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [0, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [0, 0, 10001]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [-1e300, 0, 0]})"}) {
+        INFO(bad);
+        CHECK_FALSE(check("add_volume", bad).empty());
+    }
+
+    CHECK(check("transform_objects", R"({"objects": [0], "translate": [10000, -10000, 0], "rotate": [3600, 0, -3600], "scale": [100, 0.001, 1]})").empty());
+    for (const char* bad : {R"({"objects": [0], "translate": [10001, 0, 0]})", R"({"objects": [0], "translate": [0, -1e300, 0]})",
+                            R"({"objects": [0], "rotate": [3601, 0, 0]})",
+                            R"({"objects": [0], "scale": [101, 1, 1]})", R"({"objects": [0], "scale": [1e300, 1e300, 1e300]})",
+                            R"({"objects": [0], "scale": [0, 1, 1]})", R"({"objects": [0], "scale": [-1, 1, 1]})"}) {
+        INFO(bad);
+        CHECK_FALSE(check("transform_objects", bad).empty());
+    }
+
+    CHECK(check("set_instance_count", R"({"object": 0, "count": 100})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 101})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 1000})").empty());
+}
+
+// Owner D3 (2026-12-18): clear_painting is the way out of the paint-depth refusal; paint_facets keeps it.
+TEST_CASE("clearing paint is never refused for paint depth, painting is", "[Mcp][Painting]")
+{
+    // Unlimited depth: nothing is refused.
+    for (bool mm_painted : {false, true})
+        for (bool mm_kind : {false, true})
+            for (bool clearing : {false, true})
+                CHECK(paint_depth_refusal(false, mm_painted, mm_kind, clearing).empty());
+    // Bounded depth: clearing any kind of an MM-painted object goes on.
+    for (bool mm_kind : {false, true}) {
+        CHECK(paint_depth_refusal(true, true, mm_kind, true).empty());
+        CHECK(paint_depth_refusal(true, false, mm_kind, true).empty());
+    }
+    // Bounded depth: painting an MM-painted object, or starting MM paint, is refused; other paint is not.
+    CHECK_FALSE(paint_depth_refusal(true, true, false, false).empty());
+    CHECK_FALSE(paint_depth_refusal(true, true, true, false).empty());
+    CHECK_FALSE(paint_depth_refusal(true, false, true, false).empty());
+    CHECK(paint_depth_refusal(true, false, false, false).empty());
+    CHECK(paint_depth_refusal(true, true, false, false).find("clear_painting") != std::string::npos);
+
+    CHECK(tool("clear_painting").description.find("D3") != std::string::npos);
+    // A direction too large to normalise is refused by the schema.
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "seam", "state": "enforcer", "select": "normal_direction", "max_angle": 10,
+                                          "direction": [1e308, 1e308, 0]})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "seam", "state": "enforcer", "select": "normal_direction", "max_angle": 10,
+                                    "direction": [0, 0, -1]})").empty());
 }

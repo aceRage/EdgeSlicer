@@ -50,6 +50,21 @@ public:
     // The Rotate ring and the Move arrows use it. EDGE_GIZMO_VIEW_CAP=0 in the environment turns it off (for
     // before / after pictures).
     static double view_clamped_length(double natural, const Vec3d& world_center, double max_fraction, double min_px = 0.0);
+    // Edge: mm per screen pixel at `world_point` with the current camera (GizmoViewSize.hpp), 0 if unknown.
+    static double view_mm_per_pixel(const Vec3d& world_point);
+    // Edge: false when EDGE_GIZMO_VIEW_CAP=0 turns the view-based sizing (and the Move arrows' view anchor) off.
+    static bool view_cap_enabled();
+    // Edge: view_cap_enabled() and the "Move arrows follow the view" preference (default on).
+    static bool view_follow_enabled();
+    // Edge: where a gizmo drawn around `center` (inside `box`, given in the frame `box_trafo`) starts instead when the
+    // centre is near or off the edge of the view: a point of the box whose screen position is the centre's, moved
+    // `weight` (0 to 1) of the way to where the gizmo fits on screen. The gizmo reaches [off_min, off_max] pixels
+    // from it along the screen's x (right) and y (up). See GizmoViewSize.hpp. `center` when nothing moves.
+    static Vec3d view_follow_anchor(const Vec3d& center, const Transform3d& box_trafo, const BoundingBoxf3& box, double weight,
+                                    double off_min_x, double off_max_x, double off_min_y, double off_max_y);
+    // Edge: a grey line from `from` to `to` (world coordinates) with the current camera, the leader from a moved
+    // gizmo back to its true centre.
+    static void render_view_follow_leader(GLModel& model, const Vec3d& from, const Vec3d& to);
 
     //BBS colors
     static ColorRGBA DEFAULT_BASE_COLOR;
