@@ -11,8 +11,10 @@
 #include "GCode.hpp"
 #include "ToolSlots.hpp"
 #include "AdaptiveLayerMerge.hpp"
+#include "ConsistentLayerTime.hpp"
 #include "GCodeReader.hpp"
 #include "CostEstimate.hpp"
+#include "ConsistentLayerTime.hpp"
 #include "LocalZOrderOptimizer.hpp"
 #include "Exception.hpp"
 #include "ExtrusionEntity.hpp"
@@ -4715,6 +4717,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         }
     }
 
+    // Edge (consistent layer time): whether the mode acts in this export, from the filaments it prints with (stage 1:
+    // one filament only). The CoolingBuffer, the layer time speed smoothing switch and the speed markers read it.
+    {
+        std::vector<unsigned int> clt_filaments;
+        for (const Extruder &extruder : m_writer.extruders())
+            clt_filaments.push_back(extruder.id());
+        m_consistent_layer_time_target = consistent_layer_time_effective_target(m_config, clt_filaments);
+    }
     m_cooling_buffer = make_unique<CoolingBuffer>(*this);
     m_cooling_buffer->set_current_extruder(initial_extruder_id);
     m_min_layer_pause_sites.reset();
@@ -4723,7 +4733,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // keeps today's streaming path (no extra layer buffer). The TBB filter is still
     // present as a no-op identity when this pointer is null. spiral_mode is identity
     // inside the filter (no buffer / no F rewrite).
-    if (m_config.layer_time_speed_smoothing.value != ltssmOff)
+    // Edge (consistent layer time, design D13): ignored while consistent layer time acts, which replaces it. When the
+    // mode does nothing (target 0, spiral vase, by object, more than one filament) the smoothing works as set.
+    if (m_config.layer_time_speed_smoothing.value != ltssmOff && m_consistent_layer_time_target <= 0.f)
         m_layer_time_speed_smoothing = make_unique<LayerTimeSpeedSmoothingFilter>(m_config);
 
     // Orca: Initialise AdaptivePA processor filter
@@ -6188,6 +6200,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // adds tags for time estimators
     file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Last_Line_M73_Placeholder).c_str());
     file.write_format("; EXECUTABLE_BLOCK_END\n\n");
+    // EDGE (consistent layer time PR 1): the layer time spread summary, filled in by the processor's post-process
+    // once every layer's time is known. Outside the executable, header and config blocks, and ahead of the
+    // non-Bambu tail, so firmwares that read the estimate from the last lines still find it there.
+    file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Time_Spread_Placeholder).c_str());
 
     print.throw_if_canceled();
 
@@ -10898,6 +10914,20 @@ LayerResult GCode::process_layer(const Print& print,
         if (it != layer_extruders.end())
             std::rotate(layer_extruders.begin(), it, layer_extruders.end());
     }
+    // Edge (consistent layer time PR 4, design 6.4): on a controlled layer of one filament with no tool change, the time
+    // tower is printed last, after the part (and after the wait, which then stands over the tower), so the head goes
+    // from the wait to the tower's loops and never straight back to the part.
+    // Not with smooth timelapse (review #1528 (b)): its photo is taken at the layer change and the tower that follows
+    // catches the ooze of the photo's park; deferring the tower would put the part right after the photo. Those layers
+    // keep the tower at the layer start, as with the mode off (paced loops, then the part, then any wait).
+    int deferred_time_tower = -1;
+    if (has_wipe_tower && print.consistent_layer_time_tower() && !print.enable_timelapse_print() && object_layer != nullptr &&
+        !first_layer && !last_layer &&
+        !m_spiral_vase && single_object_instance_idx == size_t(-1) && layer_extruders.size() == 1 && layer_tools.wipe_tower_layer_ends &&
+        m_writer.extruder() != nullptr && !m_writer.need_toolchange(layer_extruders.front()) &&
+        m_consistent_layer_time_target > 0.f &&
+        layer.id() + 1 >= size_t(std::max(1, m_config.consistent_layer_time_start_layer.value)))
+        deferred_time_tower = int(layer_extruders.front());
     // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
     m_skirt_group_done.resize(print.skirt_brim_groups().size());
     for (unsigned int extruder_id : layer_extruders) {
@@ -10928,7 +10958,9 @@ LayerResult GCode::process_layer(const Print& print,
         has_insert_timelapse_gcode |= m_farthest_point_timelapse.inserted_this_layer;
         if (has_wipe_tower) {
             const bool finish_tower_layer = extruder_id == layer_extruders.back() && layer_tools.wipe_tower_layer_ends;
-            if (!m_wipe_tower->is_empty_wipe_tower_gcode(*this, extruder_id, finish_tower_layer)) {
+            if (deferred_time_tower >= 0) {
+                // Edge (consistent layer time PR 4): at the layer's end, below.
+            } else if (!m_wipe_tower->is_empty_wipe_tower_gcode(*this, extruder_id, finish_tower_layer)) {
                 // Shared tool pass (S2): to the tower (and any photo before it) from the group top.
                 gcode += this->shared_pass_lift();
                 if (need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode && !farthest_inline_photo() &&
@@ -11517,13 +11549,70 @@ LayerResult GCode::process_layer(const Print& print,
     // Shared tool pass (S2): the layer ends at the group top, before the pause park, the photo and the next layer.
     gcode += this->shared_pass_lift();
     if (object_layer != nullptr && !first_layer && !last_layer && !m_spiral_vase && m_writer.extruder() != nullptr) {
-        double pause_target = 0.;
-        for (const LayerToPrint &l : layers)
-            if (l.object_layer != nullptr)
-                for (const LayerRegion *layerm : l.object_layer->regions())
-                    pause_target = std::max(pause_target, layerm->region().config().min_layer_time_pause.value);
-        if (pause_target > 0.)
-            gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, pause_target);
+        // Edge (consistent layer time PR 3, design D13): a layer the mode controls, with its wait on, ends with the
+        // mode's block instead (one block a layer); the CoolingBuffer fills it from the solved layer time and the
+        // target. CoolingBuffer::consistent_layer_time_controls() decides the same layers from the same layer id.
+        const ConsistentLayerTimeWait clt_wait = m_config.consistent_layer_time_wait.value;
+        // The export's target (already raised to the filament's minimum layer time; 0 on a multi-filament print).
+        const float clt_target = clt_wait == cltwOff ? 0.f : m_consistent_layer_time_target;
+        if (clt_target > 0.f && layer.id() + 1 >= size_t(std::max(1, m_config.consistent_layer_time_start_layer.value))) {
+            // Edge (consistent layer time PR 4): with the time tower printed next, the head first goes over the tower
+            // (retracted), so the wait over the tower does not move and the wait away comes back to the tower.
+            if (deferred_time_tower >= 0) {
+                if (const std::optional<Vec2d> over = this->time_tower_wait_point(print); over) {
+                    // The normal travel (review #1528 (d)): avoid crossing walls, the retraction and z-hop rules of any
+                    // travel, then the object labels. The tower's own travel then plans from here, not from the part.
+                    m_writer.add_object_change_labels(gcode);
+                    const Vec2f offset = m_writer.get_xy_offset();
+                    const Vec2d to     = *over + Vec2d(offset.x(), offset.y());
+                    gcode += this->travel_to(this->gcode_to_point(to), erMixed,
+                                             "move over the time tower");
+                }
+            }
+            // Edge (consistent layer time PR 5, D10): over a Type 2 time tower the wait is a slow travel over it.
+            gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, clt_target, clt_wait,
+                                                      std::max(0., m_config.consistent_layer_time_wait_retract.value),
+                                                      deferred_time_tower >= 0 && print.wipe_tower_type() == WipeTowerType::Type2);
+        } else {
+            double pause_target = 0.;
+            for (const LayerToPrint &l : layers)
+                if (l.object_layer != nullptr)
+                    for (const LayerRegion *layerm : l.object_layer->regions())
+                        pause_target = std::max(pause_target, layerm->region().config().min_layer_time_pause.value);
+            if (pause_target > 0.)
+                gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, pause_target);
+        }
+    }
+
+    // Edge (consistent layer time PR 4): the time tower's visit put off above. Its tool change result unretracts over the
+    // tower start, prints the paced loops and ends with the conditioning loop; the next layer starts from the tower.
+    if (deferred_time_tower >= 0) {
+        const unsigned int extruder_id = unsigned(deferred_time_tower);
+        if (!m_wipe_tower->is_empty_wipe_tower_gcode(*this, extruder_id, true)) {
+            gcode += this->shared_pass_lift();
+            if (need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode && !farthest_inline_photo() &&
+                (!bbl_dual_nozzle_timelapse || timelapse_head_ok())) {
+                gcode += this->retract(false, false, LiftType::NormalLift);
+                m_writer.add_object_change_labels(gcode);
+                std::string timepals_gcode = insert_timelapse_gcode();
+                if (!timepals_gcode.empty()) {
+                    gcode += timepals_gcode;
+                    if (GCodeProcessor::gcode_moves_toolhead(timepals_gcode))
+                        m_writer.set_current_position_clear(false);
+                    double temp_z_after_timepals_gcode;
+                    if (GCodeProcessor::get_last_z_from_gcode(timepals_gcode, temp_z_after_timepals_gcode, m_writer.get_position()(2))) {
+                        Vec3d pos = m_writer.get_position();
+                        pos(2)    = temp_z_after_timepals_gcode;
+                        m_writer.set_position(pos);
+                    }
+                }
+                has_insert_timelapse_gcode = true;
+            }
+            m_writer.add_object_change_labels(gcode);
+            gcode += m_wipe_tower->tool_change(*this, extruder_id, true);
+            visited_wipe_tower = true;
+            m_last_processor_extrusion_role = erWipeTower;
+        }
     }
 
     BOOST_LOG_TRIVIAL(trace) << "Exported layer " << layer.id() << " print_z " << print_z << log_memory_info();
@@ -11587,7 +11676,54 @@ LayerResult GCode::process_layer(const Print& print,
 }
 
 // Edge (min_layer_time_pause): see GCode/MinLayerTimePause.hpp.
-std::string GCode::min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target)
+// Edge (min_layer_time_pause): the bed, the objects' footprints and the tower, built once for the export.
+void GCode::ensure_min_layer_pause_sites(const Print &print)
+{
+    if (m_min_layer_pause_sites)
+        return;
+    const Vec2f offset_f = m_writer.get_xy_offset();
+    const Vec2d offset(offset_f.x(), offset_f.y());
+    auto footprint = [&offset](const PrintInstance &instance) {
+        const BoundingBoxf3 bb = const_cast<PrintInstance &>(instance).get_bounding_box();
+        return BoundingBoxf(Vec2d(bb.min.x(), bb.min.y()) - offset, Vec2d(bb.max.x(), bb.max.y()) - offset);
+    };
+    const PrintConfig &config = print.config();
+    auto               sites  = std::make_unique<MinLayerTimePause::Sites>();
+    if (config.printable_area.values.size() >= 3) {
+        sites->bed = BoundingBoxf(config.printable_area.values);
+        for (const Vec2d &p : config.printable_area.values)
+            sites->bed_polygon.points.emplace_back(Point::new_scale(p.x(), p.y()));
+    }
+    if (config.bed_exclude_area.values.size() >= 3)
+        sites->exclusions.emplace_back(config.bed_exclude_area.values);
+    for (const PrintObject *object : print.objects())
+        for (const PrintInstance &instance : object->instances())
+            sites->objects.emplace_back(footprint(instance));
+    if (print.has_wipe_tower()) {
+        const WipeTowerData &wtd   = print.wipe_tower_data();
+        const double         depth = wtd.depth;
+        if (depth > EPSILON) {
+            const double width = wtd.width > EPSILON ? double(wtd.width) : config.prime_tower_width.value;
+            const double brim  = std::max(0., double(wtd.brim_width));
+            const Eigen::Rotation2Dd rot(Geometry::deg2rad(config.wipe_tower_rotation_angle.value));
+            const Vec2d translate(config.wipe_tower_x.get_at(print.get_plate_index()), config.wipe_tower_y.get_at(print.get_plate_index()));
+            BoundingBoxf tower;
+            for (const Vec2d &corner : { Vec2d(-brim, -brim), Vec2d(width + brim, -brim), Vec2d(width + brim, depth + brim), Vec2d(-brim, depth + brim) })
+                tower.merge(Vec2d(rot * corner + translate));
+            sites->tower = tower;
+        }
+    }
+    m_min_layer_pause_sites = std::move(sites);
+}
+
+std::optional<Vec2d> GCode::time_tower_wait_point(const Print &print)
+{
+    this->ensure_min_layer_pause_sites(print);
+    return MinLayerTimePause::tower_wait_point(*m_min_layer_pause_sites, [this](const Vec2d &p) { return m_writer.can_reach(p); });
+}
+
+std::string GCode::min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
+                                              ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle)
 {
     // World (model) coordinates minus the plate origin are the bed coordinates the G-code is written in.
     const Vec2f offset_f = m_writer.get_xy_offset();
@@ -11597,35 +11733,7 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
         return BoundingBoxf(Vec2d(bb.min.x(), bb.min.y()) - offset, Vec2d(bb.max.x(), bb.max.y()) - offset);
     };
 
-    if (!m_min_layer_pause_sites) {
-        const PrintConfig &config = print.config();
-        auto               sites  = std::make_unique<MinLayerTimePause::Sites>();
-        if (config.printable_area.values.size() >= 3) {
-            sites->bed = BoundingBoxf(config.printable_area.values);
-            for (const Vec2d &p : config.printable_area.values)
-                sites->bed_polygon.points.emplace_back(Point::new_scale(p.x(), p.y()));
-        }
-        if (config.bed_exclude_area.values.size() >= 3)
-            sites->exclusions.emplace_back(config.bed_exclude_area.values);
-        for (const PrintObject *object : print.objects())
-            for (const PrintInstance &instance : object->instances())
-                sites->objects.emplace_back(footprint(instance));
-        if (print.has_wipe_tower()) {
-            const WipeTowerData &wtd   = print.wipe_tower_data();
-            const double         depth = wtd.depth;
-            if (depth > EPSILON) {
-                const double width = wtd.width > EPSILON ? double(wtd.width) : config.prime_tower_width.value;
-                const double brim  = std::max(0., double(wtd.brim_width));
-                const Eigen::Rotation2Dd rot(Geometry::deg2rad(config.wipe_tower_rotation_angle.value));
-                const Vec2d translate(config.wipe_tower_x.get_at(print.get_plate_index()), config.wipe_tower_y.get_at(print.get_plate_index()));
-                BoundingBoxf tower;
-                for (const Vec2d &corner : { Vec2d(-brim, -brim), Vec2d(width + brim, -brim), Vec2d(width + brim, depth + brim), Vec2d(-brim, depth + brim) })
-                    tower.merge(Vec2d(rot * corner + translate));
-                sites->tower = tower;
-            }
-        }
-        m_min_layer_pause_sites = std::move(sites);
-    }
+    this->ensure_min_layer_pause_sites(print);
 
     // Printing by object: the footprint of the copy printed now.
     std::optional<BoundingBoxf> current_object;
@@ -11637,10 +11745,35 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
 
     const Vec3d &pos  = m_writer.get_position();
     const Vec2d  from = Vec2d(pos.x(), pos.y()) - offset;
-    const std::optional<Vec2d> park = MinLayerTimePause::park_point(
-        *m_min_layer_pause_sites, m_config.min_layer_time_pause_park.value,
-        Vec2d(m_config.min_layer_time_pause_park_x.value, m_config.min_layer_time_pause_park_y.value), from,
-        current_object ? &*current_object : nullptr, [this](const Vec2d &p) { return m_writer.can_reach(p); });
+    const auto reachable = [this](const Vec2d &p) { return m_writer.can_reach(p); };
+    // Consistent layer time "over the prime tower": above the middle of the tower; without one (or out of reach),
+    // where the pause would park.
+    std::optional<Vec2d> park;
+    if (clt_wait == cltwPrimeTower && !current_object)
+        park = MinLayerTimePause::tower_wait_point(*m_min_layer_pause_sites, reachable);
+    // Edge (consistent layer time PR 5, D10): over a Type 2 time tower the wait travels slowly from the tower's middle
+    // towards +X and back, no farther than 1 mm inside the tower body's inscribed circle (any tower rotation; a rib
+    // tower's ribs and a cone's skirt lie outside it), never off the extruder's reach. Too short a span: a G4.
+    std::string dwell_args;
+    if (tower_shuttle && park && print.has_wipe_tower()) {
+        const WipeTowerData &wtd  = print.wipe_tower_data();
+        double               body = double(wtd.width);
+        for (const auto &[z, depth] : wtd.z_and_depth_pairs)
+            if (depth > EPSILON)
+                body = std::min(body, double(depth));
+        const double reach = 0.5 * body - 1.;
+        const Vec2d  far_end   = *park + Vec2d(reach, 0.);
+        if (reach >= 1. && reachable(far_end)) {
+            char args[160];
+            std::snprintf(args, sizeof(args), " %s %.3f %.3f %.3f %.3f %.3f", MinLayerTimePause::SHUTTLE_ARG, park->x(), park->y(), far_end.x(),
+                          far_end.y(), std::max(1., m_config.consistent_layer_time_tower_min_speed.value));
+            dwell_args = args;
+        }
+    }
+    if (!park)
+        park = MinLayerTimePause::park_point(*m_min_layer_pause_sites, m_config.min_layer_time_pause_park.value,
+                                             Vec2d(m_config.min_layer_time_pause_park_x.value, m_config.min_layer_time_pause_park_y.value),
+                                             from, current_object ? &*current_object : nullptr, reachable);
     if (!park) {
         BOOST_LOG_TRIVIAL(warning) << "Minimum layer time pause: no free spot to park at Z " << pos.z();
         return {};
@@ -11648,7 +11781,7 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
 
     const unsigned int extruder_id = m_writer.extruder()->id();
     const double       clearance   = std::max(1., m_config.z_hop.get_at(extruder_id));
-    auto [there, back] = m_writer.park_and_return(*park, clearance, print.config().printable_height.value);
+    auto [there, back] = m_writer.park_and_return(*park, clearance, print.config().printable_height.value, extra_retract);
     if (there.empty())
         return {};
 
@@ -11660,6 +11793,7 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
     out += buf;
     out += there;
     out += MinLayerTimePause::DWELL_TAG;
+    out += dwell_args;
     out += "\n";
     out += back;
     out += MinLayerTimePause::END_TAG;
@@ -13967,7 +14101,12 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             Polyline l(p);
             total_length = l.length() * SCALING_FACTOR;
         }
-        m_writer.set_speed(gcode, last_set_speed, "", comment);
+        // Edge (consistent layer time): a segment slowed below the path's own speed (overhang or curled-perimeter
+        // slowdown) carries CLT_FIXED_SPEED_MARKER, so the mode keeps its speed (design 6.1: overhangs are fixed time).
+        // Only while the mode acts; CoolingBuffer strips the marker.
+        const std::string fixed_speed_comment = m_consistent_layer_time_target > 0.f && !comment.empty() ?
+                                                    comment + CLT_FIXED_SPEED_MARKER : comment;
+        m_writer.set_speed(gcode, last_set_speed, "", last_set_speed < F - 60 ? fixed_speed_comment : comment);
         Vec2d prev            = this->point_to_gcode_quantized(new_points[0].p);
         bool  pre_fan_enabled = false;
         bool  cur_fan_enabled = false;
@@ -14055,7 +14194,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
                 last_set_speed = F;
                 zaa_speed_h_ref = 0.;
             } else if ((std::abs(last_set_speed - new_speed) > 60)) {
-                m_writer.set_speed(gcode, new_speed, "", comment);
+                m_writer.set_speed(gcode, new_speed, "", new_speed < F - 60 ? fixed_speed_comment : comment);
                 last_set_speed = new_speed;
                 // ZAA: the base feed rate just changed, so any scaled F in force is stale.
                 zaa_speed_h_ref = 0.;

@@ -257,11 +257,18 @@ json plate_json(PartPlateList& plates, int index, const std::vector<double>& den
             out["flush_g"]       = std::move(flush_g);
             out["flush_total_g"] = flush_total_g;
         }
-        // Project / print filament-to-nozzle routing after the slice (mcp gaps PR-09).
+        // Project / print filament-to-nozzle routing (mcp gaps PR-09). Review fix 2026-12-18: a plate with its own
+        // (manual) filament map reports that map; otherwise the project's, from the current presets
+        // (filament_map_source says which). filament_nozzle_map and nozzle_diameter are the current presets'.
         if (PresetBundle* bundle = wxGetApp().preset_bundle; bundle != nullptr) {
             const DynamicPrintConfig full = bundle->full_config();
-            if (const auto* fmap = full.option<ConfigOptionInts>("filament_map"))
-                out["filament_map"] = fmap->values;
+            if (const std::vector<int> own = plate->get_manual_filament_map(); !own.empty()) {
+                out["filament_map"]        = own;
+                out["filament_map_source"] = "plate";
+            } else if (const auto* fmap = full.option<ConfigOptionInts>("filament_map")) {
+                out["filament_map"]        = fmap->values;
+                out["filament_map_source"] = "project";
+            }
             if (const auto* nmap = full.option<ConfigOptionInts>("filament_nozzle_map"))
                 out["filament_nozzle_map"] = nmap->values;
             if (const auto* nozzles = full.option<ConfigOptionFloats>("nozzle_diameter"))
@@ -311,8 +318,9 @@ void register_plate_tools(CommandCatalog& catalog)
         "plate_list", L("List plates"),
         "The project's plates: index, name, current, locked, printable (it has something to print), sliced (it has a "
         "current slice result), the names of its objects, and for a sliced plate time_s, filament_mm3, filament_g, "
-        "filament_changes, flush_g / flush_total_g (flushed grams per filament slot and total), filament_map, "
-        "filament_nozzle_map, nozzle_diameter, gcode_file (the app's own working copy of the G-code in its temporary "
+        "filament_changes, flush_g / flush_total_g (flushed grams per filament slot and total), filament_map (the "
+        "plate's own manual map when it has one, else the project's; filament_map_source says plate or project), "
+        "filament_nozzle_map and nozzle_diameter (the current presets'), gcode_file (the app's own working copy of the G-code in its temporary "
         "folder, to read, gone when the plate is sliced again or the app ends) and warnings (human-readable slice / "
         "G-code processor messages as text). `slicing` says whether a slice is running.",
         object_schema({}),
@@ -356,7 +364,7 @@ void register_plate_tools(CommandCatalog& catalog)
         "result; a slice that outlasts the reply comes back as a job id for `app_wait {job}`. Each plate asked for "
         "reports ok, error (with the message), cancelled, empty or skipped; `status` is done, or superseded when "
         "someone sliced again or changed the project while it ran. An ok plate carries time_s, filament_mm3, "
-        "filament_g, filament_changes, flush_g / flush_total_g, filament_map / filament_nozzle_map / nozzle_diameter "
+        "filament_g, filament_changes, flush_g / flush_total_g, filament_map / filament_map_source / filament_nozzle_map / nozzle_diameter "
         "and warnings (slice messages as text). Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
         "printed. If the app asks something before it slices (a filament arrangement to confirm, mixed "
         "temperatures), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. Refused "
@@ -479,7 +487,7 @@ void register_plate_tools(CommandCatalog& catalog)
                             Ops::plate_result_is_own(plate, call->state, obs)) {
                             const json full = plate_json(plates, plate, density, plater);
                             for (const char* key : {"time_s", "filament_mm3", "filament_g", "filament_changes", "flush_g",
-                                                    "flush_total_g", "filament_map", "filament_nozzle_map", "nozzle_diameter",
+                                                    "flush_total_g", "filament_map", "filament_map_source", "filament_nozzle_map", "nozzle_diameter",
                                                     "warnings"})
                                 if (full.contains(key))
                                     one[key] = full[key];

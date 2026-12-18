@@ -186,10 +186,6 @@ set(lisbslic3r_sources
     calib.hpp
     Circle.cpp
     Circle.hpp
-    clipper.cpp
-    clipper.hpp
-    Clipper2Probe.cpp
-    Clipper2Probe.hpp
     ClipperUtils.cpp
     ClipperUtils.hpp
     ClipperZUtils.cpp
@@ -423,6 +419,8 @@ set(lisbslic3r_sources
     GCode/FanMover.hpp
     GCode/LayerTimeSpeedSmoothingFilter.cpp
     GCode/LayerTimeSpeedSmoothingFilter.hpp
+    GCode/LayerTimeSpread.cpp
+    GCode/LayerTimeSpread.hpp
     GCode/MinLayerTimePause.cpp
     GCode/MinLayerTimePause.hpp
     GCode/MixedLayeringTower.cpp
@@ -700,6 +698,8 @@ set(lisbslic3r_sources
     NozzleStripModel.hpp
     ToolSlots.cpp
     ToolSlots.hpp
+    ConsistentLayerTime.cpp
+    ConsistentLayerTime.hpp
     LayerTimeSpeedSmoothing.cpp
     LayerTimeSpeedSmoothing.hpp
     Print.cpp
@@ -941,7 +941,7 @@ slic3r_unity_build(libslic3r SKIP
     Arrange.cpp                     # namespace-scope using namespace libnest2d
     CutUtils.cpp                    # namespace-scope using namespace Geometry
     Fill/FillTpmsFK.cpp             # file-scope using namespace std
-    Format/svg.cpp                  # file-scope using namespace ClipperLib
+    Format/svg.cpp                  # had a file-scope using namespace ClipperLib; kept apart so the batches stay as they were
     QuadricEdgeCollapse.cpp         # namespace-scope using namespace QuadricEdgeCollapse
     Arachne/utils/SquareGrid.cpp    # namespace-scope using namespace Slic3r::Arachne
     SLA/ConcaveHull.cpp             # its to_vec2() differs only by return type from SupportTreeBuildsteps.hpp's
@@ -1089,7 +1089,6 @@ target_link_libraries(libslic3r
         boost_libs
         cereal::cereal
         cgltf
-        clipper
         Clipper2
         eigen
         glu-libtess

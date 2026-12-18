@@ -1,8 +1,10 @@
 #include "MinLayerTimePause.hpp"
+#include "../LocalesUtils.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 
 namespace Slic3r {
@@ -112,6 +114,27 @@ std::optional<Vec2d> park_point(const Sites &sites, MinLayerTimePausePark mode, 
     return away_from_print(sites, from, reachable);
 }
 
+std::optional<Vec2d> tower_wait_point(const Sites &sites, const std::function<bool(const Vec2d &)> &reachable)
+{
+    if (!sites.tower || !sites.tower->defined)
+        return std::nullopt;
+    const Vec2d p = sites.tower->center();
+    if (!on_bed(sites, p) || (reachable && !reachable(p)))
+        return std::nullopt;
+    return p;
+}
+
+std::string wait_gcode(float seconds)
+{
+    const long ms = std::lround(double(std::max(0.f, seconds)) * 1000.);
+    char       buf[128];
+    if (ms <= 0)
+        std::snprintf(buf, sizeof(buf), "%s 0.00s\n", WAIT_COMMENT_TAG);
+    else
+        std::snprintf(buf, sizeof(buf), "%s %.2fs\nG4 P%ld\n", WAIT_COMMENT_TAG, double(ms) / 1000., ms);
+    return buf;
+}
+
 std::string dwell_gcode(float target, float layer_time)
 {
     const float missing = target - std::max(0.f, layer_time);
@@ -122,6 +145,56 @@ std::string dwell_gcode(float target, float layer_time)
     char       buf[128];
     std::snprintf(buf, sizeof(buf), "%s %.2fs\nG4 P%ld\n", COMMENT_TAG, double(ms) / 1000., ms);
     return buf;
+}
+
+std::optional<ShuttleSpan> parse_shuttle_span(std::string_view line)
+{
+    if (line.substr(0, std::strlen(DWELL_TAG)) != DWELL_TAG)
+        return std::nullopt;
+    line.remove_prefix(std::strlen(DWELL_TAG));
+    auto next_word = [&line]() -> std::string_view {
+        while (!line.empty() && (line.front() == ' ' || line.front() == '\t'))
+            line.remove_prefix(1);
+        size_t n = 0;
+        while (n < line.size() && line[n] != ' ' && line[n] != '\t' && line[n] != '\n' && line[n] != '\r')
+            ++n;
+        std::string_view word = line.substr(0, n);
+        line.remove_prefix(n);
+        return word;
+    };
+    if (next_word() != SHUTTLE_ARG)
+        return std::nullopt;
+    double v[5];
+    for (double &value : v) {
+        const std::string_view word = next_word();
+        if (word.empty())
+            return std::nullopt;
+        value = atof_decimal_point(word);
+    }
+    return ShuttleSpan{ Vec2d(v[0], v[1]), Vec2d(v[2], v[3]), float(v[4]) };
+}
+
+std::string shuttle_wait_gcode(const ShuttleSpan &span, float seconds)
+{
+    const Vec2d  dir    = span.to - span.from;
+    const double room   = dir.norm();
+    // At most the top speed for two runs: a short wait shuttles a shorter span, never faster.
+    const double length = std::min(room, double(std::max(0.f, seconds)) * double(std::max(1.f, span.max_speed)) / 2.);
+    if (!(seconds > 0.f) || !(length >= 1.))
+        return {};
+    const Vec2d   far_end     = span.from + dir * (length / room);
+    const Shuttle run     = MinLayerTimePause::shuttle(seconds, float(length), span.max_speed);
+    std::string   out;
+    char          buf[128];
+    std::snprintf(buf, sizeof(buf), "%s %.2fs (travel over the prime tower)\n", WAIT_COMMENT_TAG, double(seconds));
+    out += buf;
+    const long f = std::max(1l, std::lround(double(run.feedrate)));
+    for (int pass = 0; pass < run.passes; ++pass) {
+        const Vec2d &p = pass % 2 == 0 ? far_end : span.from;
+        std::snprintf(buf, sizeof(buf), "G1 X%.3f Y%.3f F%ld\n", p.x(), p.y(), f);
+        out += buf;
+    }
+    return out;
 }
 
 } // namespace MinLayerTimePause

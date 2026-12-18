@@ -2,6 +2,7 @@
 #define slic3r_GUI_IMSlider_hpp_
 
 #include "TickCode.hpp"
+#include "libslic3r/GCode/LayerTimeSpread.hpp"
 #include <imgui/imgui.h>
 #include <wx/slider.h>
 
@@ -60,6 +61,13 @@ public:
     bool init_texture();
 
     ~IMSlider() {}
+
+    // EDGE (consistent layer time PR 6): the per-layer states of the mode (index = slider value), drawn as a strip
+    // beside the groove; nullptr (or empty) draws nothing. The viewer owns the vector and passes it only while a Layer
+    // Time view is shown.
+    void set_layer_time_states(const std::vector<LayerTimeBandState> *states) { m_layer_time_states = states; }
+    // The strip's (and the legend's) colour of a state.
+    static ImU32 layer_time_state_color(LayerTimeBandState state, bool dark);
 
     int    GetMinValue() const { return m_min_value; }
     int    GetMaxValue() const { return m_max_value; }
@@ -154,6 +162,7 @@ protected:
     void draw_colored_band(const ImRect& groove, const ImRect& slideable_region);
     void draw_custom_label_block(const ImVec2 anchor, Type type);
     void draw_ticks(const ImRect& slideable_region);
+    void draw_layer_time_strip(const ImRect& groove, const ImRect& slideable_region);
     void draw_tick_on_mouse_position(const ImRect& slideable_region);
     void show_tooltip(const TickCode& tick); //menu
     void show_tooltip(const std::string tooltip); //menu
@@ -179,6 +188,7 @@ private:
 
     // Use those values to disable selection of active extruders
     bool m_is_dark = false;
+    const std::vector<LayerTimeBandState> *m_layer_time_states{ nullptr };
 
     bool is_osx{false};
     int  m_min_value;
