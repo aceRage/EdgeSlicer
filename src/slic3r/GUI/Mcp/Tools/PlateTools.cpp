@@ -82,7 +82,7 @@ const char* extrusion_role_key(ExtrusionRole role)
 struct GCodeLayer
 {
     float                          z{0.f};
-    float                          time{0.f};
+    double                         time{0.};
     std::size_t                    tool_change_count{0};
     std::set<std::uint8_t>         extruders;
     std::map<ExtrusionRole, float> role_times;
@@ -528,7 +528,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 }
 
                 const std::vector<GCodeLayer> layers = collect_gcode_layers(result.moves);
-                float                         total_time = 0.f;
+                double                        total_time = 0.;
                 for (const GCodeLayer& layer : layers)
                     total_time += layer.time;
 
