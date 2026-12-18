@@ -59,10 +59,11 @@ bool                            is_project_setting_key(const std::string& key);
 //   flush_volumes_matrix  filaments x filaments values, or one such block per extruder (Bambu's layout); each finite,
 //                         0..kMaxFlushVolume mm3; the diagonal (a filament to itself) at most kFlushDiagonalEpsilon.
 //   flush_multiplier      one finite value in 0..kMaxFlushMultiplier.
-//   filament_map          one entry per filament, each an extruder 1..extruders.
+//   filament_map          1..kMaxFilamentMapEntry entries (one per filament; the app itself keeps shorter maps and
+//                         fills the rest), each an extruder 1..extruders.
 //   filament_map_2, filament_volume_map, filament_nozzle_map
-//                         one entry per filament, each a whole number 0..kMaxFilamentMapEntry (length, sign and a
-//                         sanity bound only: their exact ranges depend on the printer's nozzle groups).
+//                         as many entries, each a whole number 0..kMaxFilamentMapEntry (length, sign and a sanity
+//                         bound only: their exact ranges depend on the printer's nozzle groups).
 constexpr double kMaxFlushVolume       = 20000.; // FlushVolCalc.hpp g_max_flush_volume (a test keeps them equal)
 constexpr double kMaxFlushMultiplier   = 3.;     // the Flushing volumes dialog's range is 0..3
 constexpr double kFlushDiagonalEpsilon = 0.5;    // PrintConfig.hpp FLUSH_MATRIX_DIAGONAL_EPSILON (a test keeps them equal)
