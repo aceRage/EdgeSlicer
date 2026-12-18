@@ -62,6 +62,11 @@ struct Request
     // A Bambu preview: select and connect the printer to read its AMS live (live=1). Without it the
     // preview uses only what the PC already holds for that printer (SliceV1::CachedPrinter).
     bool        live { false };
+    // Work List PR 5: a queued job's send (prepare_from_payload). Its id, and the plate input
+    // fingerprint it was made from (plate print history is recorded only when the open project has
+    // exactly one plate with that fingerprint).
+    std::string worklist_job;
+    std::string worklist_input_hash;
 };
 
 // Everything prepare() worked out on the GUI thread; run() only performs the transfer.
@@ -133,6 +138,11 @@ struct Prepared
     // Plate print history: the id of the entry archive_sent() recorded, so a print start that
     // follows an upload (a two-step host send, a Snapmaker LAN start) can upgrade it.
     std::string history_uid;
+    // Work List PR 5: this send is a queued job's (its id). Like a reprint (from_record) its bytes
+    // are a file kept on this PC, never the plater's; unlike one there is no archive record yet:
+    // archive_sent() archives it with source "worklist", and records plate history only for the
+    // matching open plate (`plate`, -1 when none).
+    std::string worklist_job;
 };
 
 struct Sink
@@ -181,6 +191,18 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
 // it talks to the printer, and only steps onto the GUI thread for the printer preset. Errors as
 // prepare(), plus 409 when the record's file is gone or the target printer is of another kind.
 std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_ptr<Prepared>& out);
+
+// Work List PR 5: the same as prepare_from_record(), for a payload that is not (yet) an archive
+// record - a queued job's frozen file. `payload` carries the file (path, file, size) and its
+// sidecar (WorkListDispatch::payload_sidecar: the target printer, filaments, mapping, nozzles); its
+// id stays empty. req.worklist_job must be set. Never reuses a file already on the printer, never
+// writes a reprint note. Any thread but the GUI one.
+std::pair<int, std::string> prepare_from_payload(const Request& req, const GcodeArchive::Record& payload, std::shared_ptr<Prepared>& out);
+// The Work List's confirm sheet for that payload: for a Bambu printer the reprint preview
+// (preview_record's sheet: the printer is selected, which connects it, as the send dialog does);
+// for the rest the plate send preview's sheet (toolheads, CANVAS, QIDI Box, or "none"). Nothing is
+// sent. Any thread but the GUI one.
+std::pair<int, std::string> preview_payload(const Request& req, const GcodeArchive::Record& payload, nlohmann::json& out);
 
 // A Bambu reprint's mapping sheet, before anything is sent: the record's job read back from its
 // .gcode.3mf, the target printer selected (and so connected, as picking it in the send dialog

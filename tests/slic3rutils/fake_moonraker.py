@@ -22,7 +22,12 @@ and has a control port of its own, so a test can change how the "printer" behave
   GET /fake/mode?m=slow&delay=6     answer every printer request after `delay` seconds
   GET /fake/mode?m=down             stop listening on the printer port (connection refused)
   GET /fake/mode?m=up               listen again and answer at once (same as normal)
-  GET /fake/state?state=printing    what print_stats.state says (standby, printing, paused, ...)
+  GET /fake/state?state=printing    what print_stats.state says (standby, printing, paused, complete,
+                                    cancelled, error); &file=a.gcode also names the job print_stats shows
+                                    (Work List PR 5: a print can be walked to its end). The job's name
+                                    stays shown in complete / cancelled / error, as Klipper keeps it.
+  GET /fake/strict?on=1             refuse /printer/print/start while printing or paused (400), as a
+                                    real printer does (off by default: older tests start at will)
   GET /fake/stats                   {"mode":..., "requests": {path: count}}
   GET /fake/files                   {"files": {name: size}, "started": [names], "uploads": n, "deleted": [names]}
   GET /fake/add?name=a.gcode&size=n put a file there without an upload
@@ -43,7 +48,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 LOCK = threading.Lock()
 STATE = {"mode": "normal", "delay": 0.0, "state": "printing", "requests": {},
-         "files": {}, "started": [], "uploads": 0, "current": "", "deleted": []}
+         "files": {}, "started": [], "uploads": 0, "current": "", "deleted": [], "strict": False}
 ARGS = None
 # server.files.metadata for the job a fresh fake prints (fake_job.gcode): body 100000..900000 of a
 # 1 MB file and a 3600 s slicer estimate, so at file_position 300000 the hub should say 25 % and
@@ -85,7 +90,8 @@ def query_status(state):
     status = {
         "print_stats": {
             "state": state,
-            "filename": (STATE["current"] or "fake_job.gcode") if state in ("printing", "paused") else "",
+            "filename": (STATE["current"] or "fake_job.gcode") if state in ("printing", "paused")
+                        else (STATE["current"] if state in ("complete", "cancelled", "error") else ""),
             "message": "",
             "print_duration": 600.0,
             "total_duration": 640.0,
@@ -194,6 +200,8 @@ class Printer(BaseHTTPRequestHandler):
             with LOCK:
                 if name not in STATE["files"]:
                     return reply(self, 404, {"error": {"code": 404, "message": "File not found: " + name}})
+                if STATE["strict"] and STATE["state"] in ("printing", "paused"):
+                    return reply(self, 400, {"error": {"code": 400, "message": "Printer is busy"}})
                 STATE["started"].append(name)
                 STATE["current"] = name
                 STATE["state"] = "printing"
@@ -281,11 +289,18 @@ class Control(BaseHTTPRequestHandler):
         if u.path == "/fake/state":
             with LOCK:
                 STATE["state"] = q.get("state", "standby")
-            return reply(self, 200, {"state": STATE["state"]})
+                if "file" in q:
+                    STATE["current"] = q["file"]
+            return reply(self, 200, {"state": STATE["state"], "file": STATE["current"]})
+        if u.path == "/fake/strict":
+            with LOCK:
+                STATE["strict"] = q.get("on", "1") == "1"
+            return reply(self, 200, {"strict": STATE["strict"]})
         if u.path == "/fake/files":
             with LOCK:
                 return reply(self, 200, {"files": dict(STATE["files"]), "started": list(STATE["started"]),
-                                         "uploads": STATE["uploads"], "deleted": list(STATE["deleted"])})
+                                         "uploads": STATE["uploads"], "deleted": list(STATE["deleted"]),
+                                         "state": STATE["state"], "current": STATE["current"]})
         if u.path == "/fake/add":
             with LOCK:
                 STATE["files"][q.get("name", "added.gcode")] = int(q.get("size", "1000"))
