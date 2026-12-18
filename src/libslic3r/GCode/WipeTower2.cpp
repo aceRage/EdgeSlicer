@@ -2500,7 +2500,7 @@ Polygons WipeTower2::time_tower_loops(const Polygon &wall) const
     if (!m_time_tower || wall.points.size() < 3)
         return loops;
     for (int k = 1; k <= m_time_tower_loops; ++k) {
-        Polygons inner = offset(wall, -float(scale_(double(k) * m_perimeter_width)), ClipperLib::jtMiter, 3.);
+        Polygons inner = offset(wall, -float(scale_(double(k) * m_perimeter_width)), jtMiter, 3.);
         if (inner.empty())
             break;
         auto biggest = std::max_element(inner.begin(), inner.end(), [](const Polygon &a, const Polygon &b) { return a.area() < b.area(); });
