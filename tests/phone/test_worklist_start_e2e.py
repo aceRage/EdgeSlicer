@@ -137,7 +137,10 @@ class Hub:
         while True:  # the printer row appears after the hub's first poll of it
             st, a = self.post("/jobs", {"rev": self.rev(), "file": path, "job": {
                 "title": "E2E " + printer, "sliced_for": {"printer_model": model, "nozzles": [0.4]},
-                "target": {"printer": printer}, "start": "manual"}})
+                "target": {"printer": printer}, "start": "manual",
+                # What the panel's add carries from the slice: the plate's filament, so the send
+                # can map it (the mock CC1's tray 0 holds green PLA).
+                "filaments": [{"index": 0, "type": "PLA", "colour": "#1E7A3C", "grams": 3.0}]}})
             if a.get("code") not in ("unknown_printer", "stale") or time.time() - t0 > 60:
                 break
             time.sleep(5)
@@ -169,8 +172,8 @@ def wait_history(hub, jid, timeout):
     t0 = time.time()
     while time.time() - t0 < timeout:
         _, h = hub.get("/history")
-        rows = h.get("history") or h.get("entries") or h.get("items") or []
-        if any(r.get("id") == jid or r.get("job_id") == jid for r in rows if isinstance(r, dict)):
+        rows = h.get("rows") or []
+        if any(r.get("job_id") == jid and r.get("result") == "done" for r in rows if isinstance(r, dict)):
             return True
         hub.get()  # keeps the rows watched
         time.sleep(3)
