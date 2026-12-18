@@ -7863,8 +7863,8 @@ void PrintConfigDef::init_fff_params()
                      "lacks there: first by printing the tower's loops more slowly, then by waiting over the tower. "
                      "The tower is printed last in each layer, after any wait, so the head always primes on the "
                      "tower before it returns to the part; the last loop runs at the outer wall's flow rate. Needs "
-                     "\"Enable prime tower\" on. For now only on printers with the Bambu Lab style prime tower; "
-                     "elsewhere the wait alone is used.");
+                     "\"Enable prime tower\" on. On printers with the Orca-style prime tower (Snapmaker U1 and others) the "
+                     "wait over the tower is a slow travel above it instead of a standing stop.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
@@ -7884,7 +7884,9 @@ void PrintConfigDef::init_fff_params()
     def = this->add("consistent_layer_time_tower_min_speed", coFloat);
     def->label = L("Slowest tower speed");
     def->category = L("Speed");
-    def->tooltip = L("The tower's loops are never slowed down below this speed; the wait covers the rest.");
+    def->tooltip = L("The tower's loops are never slowed down below this speed; the wait covers the rest. "
+                     "On printers with the Orca-style prime tower the travel of the wait over the tower is no "
+                     "faster either.");
     def->sidetext = L("mm/s");
     def->min = 2;
     def->max = 100;
@@ -14884,7 +14886,7 @@ bool DynamicPrintConfig::keeps_object_prime_towers(const ConfigBase &config, int
     return spiral == nullptr || !spiral->getBool();
 }
 
-t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments, bool type1_tower)
+t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments)
 {
     t_config_option_keys changed_keys;
     ConfigOptionBool* ept_opt = this->option<ConfigOptionBool>("enable_prime_tower");
@@ -14897,8 +14899,8 @@ t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int us
         const bool is_smooth_timelapse = this->has("timelapse_type") && this->opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlSmooth;
         // Edge (consistent layer time PR 4): the single-filament time tower keeps the prime tower on, as smooth
         // timelapse does. Never switched on here (design D8): off stays off.
-        // The same rule as Print::consistent_layer_time_tower() (review #1528 (c)): one filament, Type 1, every tower layer.
-        const bool keeps_time_tower = consistent_layer_time_tower_possible(*this, type1_tower, size_t(std::max(0, used_filaments)));
+        // The same rule as Print::consistent_layer_time_tower() (review #1528 (c)): one filament, every tower layer (either tower type).
+        const bool keeps_time_tower = consistent_layer_time_tower_possible(*this, size_t(std::max(0, used_filaments)));
         if (!is_smooth_timelapse && !keeps_time_tower && (used_filaments == 1 || (by_object && num_objects > 1 &&
                                                               !keeps_object_prime_towers(*this, num_objects, used_filaments)))) {
             if (ept_opt->value) {

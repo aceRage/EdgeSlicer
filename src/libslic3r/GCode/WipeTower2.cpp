@@ -24,6 +24,8 @@
 #include "WipeTowerInterface.hpp"
 #include "WipeTowerBands.hpp"
 #include "PreCoolingInjector.hpp" // Edge (tower cool phase 3): PreCooling::extruder_variant_value()
+#include "MinLayerTimePause.hpp"  // Edge (consistent layer time PR 5): MinLayerTimePause::shuttle()
+#include "../ConsistentLayerTime.hpp"
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
@@ -879,6 +881,15 @@ public:
         return *this;
     }
 
+    // Edge (consistent layer time PR 5, as WipeTowerWriter::force_feedrate_once() on the Type 1 tower): the next move
+    // given a feed rate writes it even when it is the current one, so a paced stretch of the time tower starts, and the
+    // move after it restarts, from an explicit F.
+    WipeTowerWriter2& force_feedrate_once()
+    {
+        m_force_f = true;
+        return *this;
+    }
+
     const std::string&                       gcode() const { return m_gcode; }
     const std::vector<WipeTower::Extrusion>& extrusions() const { return m_extrusions; }
     float                                    x() const { return m_current_pos.x(); }
@@ -933,7 +944,8 @@ public:
         if (e != 0.f)
             m_gcode += set_format_E(e);
 
-        if (f != 0.f && f != m_current_feedrate) {
+        if (f != 0.f && (f != m_current_feedrate || m_force_f)) {
+            m_force_f = false;
             if (limit_volumetric_flow) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
                 f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed);
@@ -1280,7 +1292,8 @@ public:
         if (e != 0.f)
             m_gcode += set_format_E(e);
 
-        if (f != 0.f && f != m_current_feedrate) {
+        if (f != 0.f && (f != m_current_feedrate || m_force_f)) {
+            m_force_f = false;
             if (limit_flow != LimitFlow::None) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
                 float tmp     = m_filpar[m_current_tool].max_e_speed;
@@ -1405,6 +1418,7 @@ private:
     std::vector<Vec2f>                                 m_wipe_path;
     float                                              m_current_z;
     float                                              m_current_feedrate;
+    bool                                               m_force_f = false;
     size_t                                             m_current_tool;
     float                                              m_layer_height;
     float                                              m_extrusion_flow;
@@ -1722,6 +1736,9 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_wipe_tower_filament_forced         = o.m_wipe_tower_filament_forced;
     m_enable_arc_fitting                 = o.m_enable_arc_fitting;
     m_outer_wall                         = o.m_outer_wall;
+    m_time_tower                         = o.m_time_tower;
+    m_time_tower_loops                   = o.m_time_tower_loops;
+    m_time_tower_conditioning            = o.m_time_tower_conditioning;
     m_cooling_tube_retraction            = o.m_cooling_tube_retraction;
     m_cooling_tube_length                = o.m_cooling_tube_length;
     m_parking_pos_retraction             = o.m_parking_pos_retraction;
@@ -2440,14 +2457,58 @@ void WipeTower2::precool_travel_moves(WipeTowerWriter2& writer, float xl, float 
     const float length = std::abs(x_far - x0);
     if (seconds <= 0.f || length < 1.f)
         return;
-    const float max_speed = std::max(1.f, max_speed_mm_s);                       // mm/s
-    const int   max_passes = 20;
-    int         passes     = 2 * int(std::floor(seconds * max_speed / (2.f * length)));
-    passes                 = std::clamp(passes, 2, max_passes);
-    const float feedrate   = float(passes) * length / seconds * 60.f;           // mm/min, total time = seconds
+    // Edge (consistent layer time PR 5): the pass count and feed rate are the shuttle's (MinLayerTimePause::shuttle()),
+    // which the time tower's wait uses too.
+    const MinLayerTimePause::Shuttle run = MinLayerTimePause::shuttle(seconds, length, max_speed_mm_s);
     writer.append("; tower pre-cool travel\n");
-    for (int pass = 0; pass < passes; ++pass)
-        writer.travel(pass % 2 == 0 ? x_far : x0, y, feedrate);
+    for (int pass = 0; pass < run.passes; ++pass)
+        writer.travel(pass % 2 == 0 ? x_far : x0, y, run.feedrate);
+}
+
+// Edge (consistent layer time PR 5): WipeTower::time_tower_conditioning_rate().
+float WipeTower2::time_tower_conditioning_rate() const
+{
+    // The part layers this tower layer covers: print_z in (m_z_pos - layer height, m_z_pos].
+    float covered = 0.f, slowest = 0.f;
+    for (const auto &[z, rate] : m_time_tower_conditioning) {
+        if (rate <= 0.f)
+            continue;
+        slowest = slowest > 0.f ? std::min(slowest, rate) : rate;
+        if (z > m_z_pos - m_layer_height + WT_EPSILON && z <= m_z_pos + WT_EPSILON)
+            covered = covered > 0.f ? std::min(covered, rate) : rate;
+    }
+    return covered > 0.f ? covered : slowest;
+}
+
+void WipeTower2::apply_time_tower_depth()
+{
+    if (!m_time_tower || m_plan.empty())
+        return;
+    // One depth on every layer (no tool change narrows or widens it), at least the height-based stability minimum
+    // the pre-slice estimate reserves (estimate_wipe_tower_footprint(): the idle depth, min_depth_per_height_type2).
+    const float depth = std::max(m_wipe_tower_depth, WipeTower::get_limit_depth_by_height(m_wipe_tower_height, true));
+    for (WipeTowerInfo &layer : m_plan)
+        layer.depth = std::max(layer.depth, depth - m_perimeter_width);
+    m_wipe_tower_depth = depth;
+}
+
+Polygons WipeTower2::time_tower_loops(const Polygon &wall) const
+{
+    // WipeTower::time_tower_loops(): a loop every line width inward; a loop that would be shorter than a few lines (the
+    // tower is too small for it) ends the list.
+    Polygons loops;
+    if (!m_time_tower || wall.points.size() < 3)
+        return loops;
+    for (int k = 1; k <= m_time_tower_loops; ++k) {
+        Polygons inner = offset(wall, -float(scale_(double(k) * m_perimeter_width)), ClipperLib::jtMiter, 3.);
+        if (inner.empty())
+            break;
+        auto biggest = std::max_element(inner.begin(), inner.end(), [](const Polygon &a, const Polygon &b) { return a.area() < b.area(); });
+        if (biggest->area() <= 0. || biggest->length() < scale_(4. * m_perimeter_width))
+            break;
+        loops.emplace_back(std::move(*biggest));
+    }
+    return loops;
 }
 
 // Ram the hot material out of the melt zone, retract the filament into the cooling tubes and let it cool.
@@ -3224,6 +3285,10 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
     bool  first_layer   = is_first_layer() || (m_num_tool_changes <= 1 && m_sparse_layers_skipped);
     float feedrate      = first_layer ? m_first_layer_speed * 60.f : std::min(m_wipe_tower_max_purge_speed * 60.f, m_infill_speed * 60.f);
     bool  toolchanges_on_layer = m_layer_info->toolchanges_depth() > WT_EPSILON;
+    // Edge (consistent layer time PR 5): a time tower layer above the first prints its wall and loops, no sparse grid.
+    const bool time_tower_layer = m_time_tower && band_fills == nullptr && with_shell && !first_layer && !toolchanges_on_layer &&
+                                  m_layer_info->tool_changes.empty() && m_layer_info->local_z_tool_changes.empty() &&
+                                  m_layer_info->local_z_reserve_slot_count == 0 && !m_layer_info->combined_away;
     if (band_fills == nullptr) {
         float reserve_depth = m_layer_info->local_z_reserve_depth();
         float current_depth = std::max(0.f, m_layer_info->depth - m_layer_info->toolchanges_depth() - reserve_depth);
@@ -3239,7 +3304,8 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
         bool solid_infill = m_layer_info + 1 == m_plan.end() ? false : layer_has_soluble_toolchange(*(m_layer_info + 1));
         solid_infill |= first_layer && m_adhesion;
 
-        fill_region(writer, fill_box, feedrate, first_layer, solid_infill);
+        if (! time_tower_layer)
+            fill_region(writer, fill_box, feedrate, first_layer, solid_infill);
     } else {
         // Edge (material blocks): each band's leftover the caller picked for this filament, in turn.
         const WipeTower::box_coordinates *first_box = band_fills->empty() ? nullptr : &band_fills->front().box;
@@ -3271,6 +3337,28 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
     const float spacing = m_perimeter_width - m_layer_height * float(1. - M_PI_4);
     feedrate = first_layer ? m_first_layer_speed * 60.f : std::min(m_wipe_tower_max_purge_speed * 60.f, m_perimeter_speed * 60.f);
 
+    // Edge (consistent layer time PR 5): the time tower's loops, inside the wall (a cone tower: inside its rectangle,
+    // which keeps one shape on every layer while the cone shrinks). The last loop of the visit conditions the nozzle at
+    // the part's outer-wall flow rate; every loop before it, and the wall, are paced. With no loop that fits, the wall is
+    // that last loop. The writer caps every speed at the filament's maximum volumetric speed.
+    Polygons time_loops;
+    float    wall_feedrate = feedrate;
+    float    conditioning  = feedrate;
+    bool     wall_paced    = false;
+    if (time_tower_layer) {
+        const WipeTower::box_coordinates loop_box(Vec2f(0.f, 0.f), m_wipe_tower_width, m_layer_info->depth + m_perimeter_width);
+        time_loops = time_tower_loops(m_wall_type == (int) wtwCone ? generate_rectange_polygon(loop_box.ld, loop_box.ru) :
+                                                                     support_rib_wall_polygon(loop_box, m_wall_type == (int) wtwRib));
+        const float mm3_per_mm = m_extrusion_flow * filament_area();
+        const float rate       = time_tower_conditioning_rate();
+        conditioning           = rate > 0.f && mm3_per_mm > 0.f ? std::max(60.f, 60.f * rate / mm3_per_mm) : feedrate;
+        wall_paced             = ! time_loops.empty();
+        if (wall_paced)
+            writer.append(std::string(CLT_PACE_START_TAG) + "\n").force_feedrate_once();
+        else
+            wall_feedrate = conditioning;
+    }
+
     Polygon poly;
     if (m_wall_type == (int) wtwCone) {
         WipeTower::box_coordinates wt_box(Vec2f(0.f, (m_current_shape == SHAPE_REVERSED ? m_layer_info->toolchanges_depth() : 0.f)),
@@ -3278,13 +3366,15 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
         // outer contour (always)
         bool infill_cone = first_layer && m_wipe_tower_width > 2 * spacing && m_wipe_tower_depth > 2 * spacing;
         std::vector<Vec2f> skip_points = get_wall_skip_points(m_layer_info - m_plan.begin());
-        poly = generate_support_cone_wall(writer, wt_box, feedrate, infill_cone, spacing, skip_points, interface_gaps_of_layer());
+        poly = generate_support_cone_wall(writer, wt_box, wall_feedrate, infill_cone, spacing, skip_points, interface_gaps_of_layer());
     } else {
         WipeTower::box_coordinates wt_box(Vec2f(0.f, 0.f), m_wipe_tower_width, m_layer_info->depth + m_perimeter_width);
         std::vector<Vec2f> skip_points = get_wall_skip_points(m_layer_info - m_plan.begin());
-        poly = generate_support_rib_wall(writer, wt_box, feedrate, first_layer, m_wall_type == (int) wtwRib, true, skip_points,
+        poly = generate_support_rib_wall(writer, wt_box, wall_feedrate, first_layer, m_wall_type == (int) wtwRib, true, skip_points,
                                          interface_gaps_of_layer());
     }
+    if (wall_paced)
+        writer.append(std::string(CLT_PACE_END_TAG) + "\n").force_feedrate_once();
 
     // brim with chamfer (gradual layer-by-layer reduction)
     int loops_num = (m_wipe_tower_brim_width + spacing / 2.f) / spacing;
@@ -3368,6 +3458,25 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
         if (first_layer) {
             m_wipe_tower_brim_width_real = loops_num * spacing;
         }
+    }
+
+    // Edge (consistent layer time PR 5): the time tower's loops, after the wall (and any chamfer brim loop): the paced
+    // ones, then the conditioning loop, last in the visit. The wipe then follows the conditioning loop.
+    if (! time_loops.empty()) {
+        const float retract_length = m_filpar[m_current_tool].retract_length;
+        const float retract_speed  = m_filpar[m_current_tool].retract_speed * 60;
+        if (time_loops.size() > 1) {
+            writer.append(std::string(CLT_PACE_START_TAG) + "\n").force_feedrate_once();
+            for (size_t i = 0; i + 1 < time_loops.size(); ++i) {
+                Polylines loop{ to_polyline(time_loops[i]) };
+                writer.generate_path(loop, feedrate, retract_length, retract_speed, m_used_fillet);
+            }
+            writer.append(std::string(CLT_PACE_END_TAG) + "\n").force_feedrate_once();
+        }
+        writer.append(";CLT_CONDITIONING_LOOP\n");
+        Polylines last{ to_polyline(time_loops.back()) };
+        writer.generate_path(last, conditioning, retract_length, retract_speed, m_used_fillet);
+        poly = time_loops.back();
     }
 
     // Now prepare future wipe.
@@ -4068,6 +4177,8 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
     }
 
     plan_tower();
+    // Edge (consistent layer time PR 5): the time tower keeps one depth, at least the stability minimum.
+    apply_time_tower_depth();
 
     // Edge (material blocks): the bands replace plan_tower()'s depths; a rib tower is squared from their depth
     // and re-planned at the square width below, then banded again (the two passes of Type 1's plan_tower_new).
@@ -4085,6 +4196,9 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
     }
 
     if (m_wall_type == int(WipeTowerWallType::wtwRib)) {
+        // Edge (consistent layer time PR 5): the time tower is a square of its depth (the estimate's idle depth).
+        if (m_time_tower)
+            m_wipe_tower_width = m_wipe_tower_depth;
         float square_width = align_ceil(std::sqrt(std::fabs(m_wipe_tower_depth * m_wipe_tower_width)), m_perimeter_width);
         m_wipe_tower_width = square_width;
 
@@ -4100,6 +4214,7 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
             }
         }
         plan_tower(); // need Re-calculate depth
+        apply_time_tower_depth();
         if (m_blocks_active)
             plan_material_blocks();
 

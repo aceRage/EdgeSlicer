@@ -1615,10 +1615,10 @@ public:
     void                normalize_fdm(int used_filaments = 0);
     void                normalize_fdm_1();
     //return the changed param set
-    // Edge (consistent layer time PR 4): type1_tower = the printer builds a Bambu-style (Type 1) prime tower; when
-    // consistent_layer_time_tower_possible() (the rule of Print::consistent_layer_time_tower()) it then keeps
-    // enable_prime_tower on a single-filament plate, as smooth timelapse does.
-    t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0, bool type1_tower = false);
+    // Edge (consistent layer time PR 4/5): when consistent_layer_time_tower_possible() (the rule of
+    // Print::consistent_layer_time_tower()), enable_prime_tower is kept on a single-filament plate, as smooth timelapse
+    // keeps it, on either tower type.
+    t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0);
     // Per-object prime towers: normalize_fdm_2 keeps enable_prime_tower on a plate printed by object with more than one
     // copy (num_copies) and more than one filament when prime_tower_per_object is on, the printer builds a Type 1
     // (Bambu-style) tower and the print is not a spiral vase. Print::object_towers_requested() reads the same rule.

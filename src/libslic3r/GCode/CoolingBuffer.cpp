@@ -196,7 +196,8 @@ struct CoolingLine
     // TYPE_MIN_LAYER_PAUSE: the minimum layer time in seconds.
     float   pause_target { 0.f };
     // Edge (consistent layer time PR 3), TYPE_MIN_LAYER_PAUSE: 0 = the minimum layer time pause decides the block
-    // from pause_target; 1 = the mode keeps it with a wait of clt_wait seconds; 2 = the mode drops it.
+    // from pause_target; 1 = the mode keeps it with a wait of clt_wait seconds; 2 = the mode drops it. PR 5: 3 = it keeps
+    // it with its DWELL line's shuttle (MinLayerTimePause::shuttle_wait_gcode()) of clt_wait seconds.
     uint8_t clt_wait_state { 0 };
     float   clt_wait { 0.f };
     // Edge (consistent layer time): a speed block of an inner feature (inner wall, sparse or internal solid infill,
@@ -1091,7 +1092,7 @@ float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments
 }
 
 float CoolingBuffer::estimate_layer_time(const std::string &gcode, const std::vector<PerExtruderAdjustments> &per_extruder_adjustments,
-                                         bool with_pause_moves)
+                                         bool with_pause_moves, const std::string *dwell_text)
 {
     if (m_timed_from == std::string::npos)
         return 0.f;
@@ -1112,7 +1113,18 @@ float CoolingBuffer::estimate_layer_time(const std::string &gcode, const std::ve
         if ((line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE) && with_pause_moves) {
             // Edge (consistent layer time PR 3): the block's moves, as written; its tags are comments and its
             // dwell is not there yet.
-            timed.append(gcode, line->line_start, line->line_end - line->line_start);
+            const std::string_view block(gcode.data() + line->line_start, line->line_end - line->line_start);
+            const size_t           dwell = dwell_text != nullptr ? block.find(MinLayerTimePause::DWELL_TAG) : std::string_view::npos;
+            if (dwell == std::string_view::npos)
+                timed.append(block);
+            else {
+                // Edge (consistent layer time PR 5): the DWELL tag line as the text that will stand for it.
+                const size_t dwell_end = block.find('\n', dwell);
+                timed.append(block.substr(0, dwell));
+                timed += *dwell_text;
+                if (dwell_end != std::string_view::npos)
+                    timed.append(block.substr(dwell_end + 1));
+            }
         } else if (! (line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE)) {
             // A slowed line gets its new feed rate, as apply_layer_cooldown() writes it: the F word is the
             // last one before the comment. Edge: the line keeps its other words.
@@ -1327,9 +1339,28 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
         // worth, or the park dropped) is slowed down to the floor by its inner features.
         if (! keep && ! paced.empty() && floor_time > 0. && result.time < floor_time - 1e-6 && ! eligible.empty())
             floor_redo();
+        // Edge (consistent layer time PR 5, D10): a wait over the time tower whose DWELL line carries a span travels
+        // over the tower instead of standing. Its moves are timed once with the layer (acceleration, the rounded feed
+        // rate) and the shuttle's own time corrected by what that adds, so the layer still lands on the wait's time.
+        float shuttle_seconds = -1.f;
+        if (keep && result.wait > 0.) {
+            const std::string_view block(gcode.data() + blocks.front()->line_start, blocks.front()->line_end - blocks.front()->line_start);
+            const size_t           dwell = block.find(MinLayerTimePause::DWELL_TAG);
+            const std::optional<MinLayerTimePause::ShuttleSpan> span =
+                dwell == std::string_view::npos ? std::nullopt : MinLayerTimePause::parse_shuttle_span(block.substr(dwell, block.find('\n', dwell) - dwell));
+            if (span) {
+                const std::string first = MinLayerTimePause::shuttle_wait_gcode(*span, float(result.wait));
+                if (! first.empty()) {
+                    const double t_with  = double(this->estimate_layer_time(gcode, per_extruder_adjustments, true, &first));
+                    const float  seconds = float(std::max(0., result.wait - (t_with - result.time)));
+                    if (! MinLayerTimePause::shuttle_wait_gcode(*span, seconds).empty())
+                        shuttle_seconds = seconds;
+                }
+            }
+        }
         for (size_t i = 0; i < blocks.size(); ++i) {
-            blocks[i]->clt_wait_state = keep && i == 0 ? 1 : 2;
-            blocks[i]->clt_wait       = float(result.wait);
+            blocks[i]->clt_wait_state = keep && i == 0 ? (shuttle_seconds >= 0.f ? 3 : 1) : 2;
+            blocks[i]->clt_wait       = i == 0 && shuttle_seconds >= 0.f ? shuttle_seconds : float(result.wait);
         }
         result.status = consistent_layer_time_status(result.time, target, params.tolerance);
     }
@@ -1773,22 +1804,34 @@ std::string CoolingBuffer::apply_layer_cooldown(
         } else if (line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE) {
             // Edge (min_layer_time_pause): keep the block, with the dwell for the time the layer still lacks,
             // or drop it when the layer is long enough. Edge (consistent layer time PR 3): or as the mode decided.
-            const std::string dwell = line->clt_wait_state == 1 ? MinLayerTimePause::wait_gcode(line->clt_wait) :
-                                      line->clt_wait_state == 2 ? std::string() :
-                                                                  MinLayerTimePause::dwell_gcode(line->pause_target, layer_time);
+            std::string_view block(line_start, line_end - line_start);
+            // Without the START and END tag lines.
+            block.remove_prefix(std::min(block.size(), block.find('\n') + 1));
+            const size_t end_tag = block.rfind(MinLayerTimePause::END_TAG);
+            if (end_tag != std::string_view::npos)
+                block = block.substr(0, end_tag);
+            // The DWELL tag line, with any arguments (a time tower's shuttle span, consistent layer time PR 5).
+            const size_t dwell_pos = block.find(MinLayerTimePause::DWELL_TAG);
+            const size_t dwell_nl  = dwell_pos == std::string_view::npos ? std::string_view::npos : block.find('\n', dwell_pos);
+            const size_t dwell_len = dwell_pos == std::string_view::npos ? 0 :
+                                     (dwell_nl == std::string_view::npos ? block.size() : dwell_nl + 1) - dwell_pos;
+            std::string dwell;
+            if (line->clt_wait_state == 3) {
+                // Edge (consistent layer time PR 5, D10): the wait as a travel over the time tower, no extrusion.
+                if (dwell_pos != std::string_view::npos)
+                    if (const auto span = MinLayerTimePause::parse_shuttle_span(block.substr(dwell_pos, dwell_len)); span)
+                        dwell = MinLayerTimePause::shuttle_wait_gcode(*span, line->clt_wait);
+                if (dwell.empty())
+                    dwell = MinLayerTimePause::wait_gcode(line->clt_wait);
+            } else
+                dwell = line->clt_wait_state == 1 ? MinLayerTimePause::wait_gcode(line->clt_wait) :
+                        line->clt_wait_state == 2 ? std::string() :
+                                                    MinLayerTimePause::dwell_gcode(line->pause_target, layer_time);
             if (! dwell.empty()) {
-                std::string_view block(line_start, line_end - line_start);
-                // Without the START and END tag lines.
-                block.remove_prefix(std::min(block.size(), block.find('\n') + 1));
-                const size_t end_tag = block.rfind(MinLayerTimePause::END_TAG);
-                if (end_tag != std::string_view::npos)
-                    block = block.substr(0, end_tag);
-                const std::string dwell_line = std::string(MinLayerTimePause::DWELL_TAG) + "\n";
-                const size_t      dwell_pos  = block.find(dwell_line);
                 if (dwell_pos != std::string_view::npos) {
                     new_gcode.append(block.data(), dwell_pos);
                     new_gcode += dwell;
-                    new_gcode.append(block.data() + dwell_pos + dwell_line.size(), block.size() - dwell_pos - dwell_line.size());
+                    new_gcode.append(block.data() + dwell_pos + dwell_len, block.size() - dwell_pos - dwell_len);
                     // The block's own moves set their feedrates; give the following moves theirs back.
                     if (current_feedrate > 0)
                         new_gcode += "G1 F" + std::to_string(current_feedrate) + "\n";

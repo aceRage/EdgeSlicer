@@ -57,8 +57,9 @@ private:
     // The time of the layer's timed part, with acceleration, as the preview estimates it.
     // Edge (consistent layer time PR 3): with_pause_moves times the moves of the layer's park-and-return blocks too
     // (without their dwell); by default a block takes no time.
+    // Edge (consistent layer time PR 5): with dwell_text, a block's DWELL tag line is timed as that text (the time tower's shuttle).
     float       estimate_layer_time(const std::string &gcode, const std::vector<PerExtruderAdjustments> &per_extruder_adjustments,
-                                    bool with_pause_moves = false);
+                                    bool with_pause_moves = false, const std::string *dwell_text = nullptr);
     void        remember_motion_setting(const std::string &line);
     // The G-code that puts the layer timer in the machine state with this filament at this position.
     std::string timer_setup(unsigned int extruder, const std::vector<float> &position) const;

@@ -31,15 +31,15 @@ class PrintConfig;
 
 // PR 4: the mode asks for the single-filament time tower: consistent_layer_time and consistent_layer_time_tower on,
 // a target above 0, no spiral vase, not printing by object. Reads any config (a DynamicPrintConfig before
-// normalize_fdm_2 too). Whether the plate then gets one also needs enable_prime_tower and a Type 1 tower
+// normalize_fdm_2 too). Whether the plate then gets one also needs enable_prime_tower
 // (Print::consistent_layer_time_tower()).
 bool consistent_layer_time_tower_requested(const ConfigBase &config);
 
-// The one rule that decides whether a plate prints the time tower (review #1528 (c)): requested, a Type 1 tower
-// (type1_tower, as the caller resolves it), exactly one filament in use (stage 1, owner 2026-12-17: never on a
-// multi-filament print), and every tower layer printed (sparse layers neither skipped nor combined). Print::
+// The one rule that decides whether a plate prints the time tower (review #1528 (c)): requested, exactly one filament
+// in use (stage 1, owner 2026-12-17: never on a multi-filament print), and every tower layer printed (sparse layers
+// neither skipped nor combined). Either tower type: Type 1 (Bambu-style, PR 4) or Type 2 (WipeTower2, PR 5). Print::
 // consistent_layer_time_tower() and normalize_fdm_2's keep-the-tower rule both call it.
-bool consistent_layer_time_tower_possible(const ConfigBase &config, bool type1_tower, size_t used_filaments);
+bool consistent_layer_time_tower_possible(const ConfigBase &config, size_t used_filaments);
 
 // PR 4: the comment lines around the time tower's paced loops. Between them, every extrusion move that names a feed
 // rate may be slowed down to the pace (F = min(own, pace)); moves without one follow it. The tower writes the first
