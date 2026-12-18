@@ -197,6 +197,16 @@ TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")
     CHECK(check("window_set", R"({"x": 10, "y": 20, "width": 1000, "height": 700})").empty());
     CHECK_FALSE(check("window_set", R"({"state": "fullscreen"})").empty());
     CHECK_FALSE(check("window_set", R"({"width": 0, "height": 800})").empty());
+    // Bounds (review fix 2026-12-18): 320..16384 for a size, -32768..32767 for a position.
+    CHECK(check("window_set", R"({"width": 320, "height": 16384})").empty());
+    CHECK(check("window_set", R"({"x": -32768, "y": 32767})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 100000, "height": 800})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 1200, "height": 16385})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 319, "height": 800})").empty());
+    CHECK_FALSE(check("window_set", R"({"x": 40000, "y": 0})").empty());
+    CHECK_FALSE(check("window_set", R"({"x": 0, "y": -32769})").empty());
+    CHECK(kWindowMinSize == 320);
+    CHECK(kWindowMaxSize == 16384);
 }
 
 TEST_CASE("project_open takes whose presets the project opens on", "[Mcp][McpReach]")

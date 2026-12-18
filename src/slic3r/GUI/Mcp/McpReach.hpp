@@ -67,6 +67,14 @@ constexpr double kMaxFlushVolume       = 20000.; // FlushVolCalc.hpp g_max_flush
 constexpr double kMaxFlushMultiplier   = 3.;     // the Flushing volumes dialog's range is 0..3
 constexpr double kFlushDiagonalEpsilon = 0.5;    // PrintConfig.hpp FLUSH_MATRIX_DIAGONAL_EPSILON (a test keeps them equal)
 constexpr int    kMaxFilamentMapEntry  = 64;
+
+// window_set's bounds (review fix 2026-12-18): outside them a value is refused with invalid_argument, by the schema
+// and again in the handler. The size cap matches the largest picture window_screenshot takes; within the bounds a
+// window larger than the display is fitted to it by the system, as before.
+constexpr int kWindowMinSize = 320;
+constexpr int kWindowMaxSize = 16384;
+constexpr int kWindowMinPos  = -32768;
+constexpr int kWindowMaxPos  = 32767;
 std::string check_project_config_value(const std::string& key, const std::vector<double>& values, std::size_t filaments,
                                        std::size_t extruders);
 
