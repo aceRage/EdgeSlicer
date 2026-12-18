@@ -3943,6 +3943,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("consistent_layer_time_start_layer");
         optgroup->append_single_option_line("consistent_layer_time_max_speedup");
         optgroup->append_single_option_line("consistent_layer_time_max_slowdown");
+        optgroup->append_single_option_line("consistent_layer_time_wait");
+        optgroup->append_single_option_line("consistent_layer_time_wait_retract");
         optgroup->append_single_option_line("min_layer_time_pause");
         optgroup->append_single_option_line("min_layer_time_pause_park");
         optgroup->append_single_option_line("min_layer_time_pause_park_x");

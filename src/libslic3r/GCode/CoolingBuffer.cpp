@@ -195,6 +195,10 @@ struct CoolingLine
     bool    slowdown;
     // TYPE_MIN_LAYER_PAUSE: the minimum layer time in seconds.
     float   pause_target { 0.f };
+    // Edge (consistent layer time PR 3), TYPE_MIN_LAYER_PAUSE: 0 = the minimum layer time pause decides the block
+    // from pause_target; 1 = the mode keeps it with a wait of clt_wait seconds; 2 = the mode drops it.
+    uint8_t clt_wait_state { 0 };
+    float   clt_wait { 0.f };
     // Edge (consistent layer time): a speed block of an inner feature (inner wall, sparse or internal solid infill,
     // support body) the mode may retime, and the filament the block extrudes (mm of E), for its volumetric cap.
     bool    clt_eligible { false };
@@ -1073,7 +1077,8 @@ float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments
     return elapsed_time_total0;
 }
 
-float CoolingBuffer::estimate_layer_time(const std::string &gcode, const std::vector<PerExtruderAdjustments> &per_extruder_adjustments)
+float CoolingBuffer::estimate_layer_time(const std::string &gcode, const std::vector<PerExtruderAdjustments> &per_extruder_adjustments,
+                                         bool with_pause_moves)
 {
     if (m_timed_from == std::string::npos)
         return 0.f;
@@ -1091,7 +1096,11 @@ float CoolingBuffer::estimate_layer_time(const std::string &gcode, const std::ve
     size_t      from  = m_timed_from;
     for (const CoolingLine *line : edited) {
         timed.append(gcode, from, line->line_start - from);
-        if (! (line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE)) {
+        if ((line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE) && with_pause_moves) {
+            // Edge (consistent layer time PR 3): the block's moves, as written; its tags are comments and its
+            // dwell is not there yet.
+            timed.append(gcode, line->line_start, line->line_end - line->line_start);
+        } else if (! (line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE)) {
             // A slowed line gets its new feed rate, as apply_layer_cooldown() writes it: the F word is the
             // last one before the comment. Edge: the line keeps its other words.
             const std::string_view text(gcode.data() + line->line_start, line->line_end - line->line_start);
@@ -1153,6 +1162,17 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
         }
     }
 
+    // Edge: below this factor every eligible line sits at its minimum print speed, so the layer time no longer grows.
+    // The cooling floor's search starts there rather than at a factor of 0.02: from 0.02 it spent most of its
+    // timer runs on that flat stretch and, out of runs, kept the slowest point it had, well past the floor (PR 2:
+    // layers at 9.4-9.6 s for an 8 s floor).
+    double all_clamped = 0.;
+    if (! eligible.empty()) {
+        all_clamped = 1.;
+        for (const Eligible &e : eligible)
+            all_clamped = std::min(all_clamped, double(e.floor > 0.f ? e.floor : 0.1f) / double(e.speed));
+    }
+
     const auto set_factor = [&eligible](double factor) {
         for (Eligible &e : eligible) {
             float speed = e.speed;
@@ -1179,17 +1199,61 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
     params.max_speedup   = m_config.consistent_layer_time_max_speedup.value / 100.;
     params.max_slowdown  = m_config.consistent_layer_time_max_slowdown.value / 100.;
     params.cooling_floor = longest_minimum_layer_time(per_extruder_adjustments);
+    params.floor_factor  = std::max(params.floor_factor, all_clamped);
+
+    // Edge (consistent layer time PR 3): the layer's park-and-return block, which the generator writes on a controlled
+    // layer while the wait is on (none on the last layer, or when there is nowhere to park). With it, a short layer
+    // waits for the rest instead of being slowed down to its cooling floor: the wait reaches the target, which is
+    // never under the floor.
+    const bool               wait_mode = m_config.consistent_layer_time_wait.value != cltwOff;
+    std::vector<CoolingLine *> blocks;
+    if (wait_mode)
+        for (PerExtruderAdjustments &adj : per_extruder_adjustments)
+            for (CoolingLine &line : adj.lines)
+                if ((line.type & CoolingLine::TYPE_MIN_LAYER_PAUSE) && line.line_start >= m_timed_from)
+                    blocks.push_back(&line);
+    std::sort(blocks.begin(), blocks.end(), [](const CoolingLine *l1, const CoolingLine *l2) { return l1->line_start < l2->line_start; });
+    const double floor_time = params.cooling_floor;
+    if (! blocks.empty())
+        params.cooling_floor = 0.;
+
     ConsistentLayerTimeResult result;
     result.time = t_raw;
     if (! eligible.empty() && t_raw > 0.)
         result = solve_consistent_layer_time(t_raw, time_at, params);
     else if (t_raw > 0.) {
         // Nothing to retime: the layer is reported as it is.
-        result.status = t_raw > m_clt_target + params.tolerance ? ConsistentLayerTimeStatus::Long :
-                        t_raw < m_clt_target - params.tolerance ? ConsistentLayerTimeStatus::Short :
-                                                                  ConsistentLayerTimeStatus::Ok;
+        result.status = consistent_layer_time_status(t_raw, m_clt_target, params.tolerance);
     }
     set_factor(result.factor);
+
+    if (wait_mode) {
+        result.wait = 0.;
+        // Wait when the layer is still short of the target by more than the tolerance, or under the cooling floor
+        // (a target within the tolerance of the floor), and the shortfall is worth a park (as the pause's 0.5 s).
+        const double target    = m_clt_target;
+        const bool   short_of  = result.time < target - params.tolerance - 1e-6 || result.time < floor_time - MinLayerTimePause::MIN_PAUSE_S;
+        bool         keep      = false;
+        if (! blocks.empty() && short_of && target - result.time >= MinLayerTimePause::MIN_PAUSE_S - 1e-6) {
+            // The park and return moves take time of their own: the wait is what is left after them.
+            const double t_moves = double(this->estimate_layer_time(gcode, per_extruder_adjustments, true));
+            const double wait    = std::max(0., target - t_moves);
+            const double t_kept  = t_moves + wait;
+            // Kept when it lands in the band (a layer in the band but under the cooling floor still waits, even if
+            // the park takes it past the target), or at least closer to the target than without it. A park further
+            // away than the time the layer lacks would overshoot: then the block is dropped.
+            if (std::abs(t_kept - target) <= params.tolerance || std::abs(t_kept - target) < std::abs(result.time - target)) {
+                keep        = true;
+                result.wait = wait;
+                result.time = t_kept;
+            }
+        }
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            blocks[i]->clt_wait_state = keep && i == 0 ? 1 : 2;
+            blocks[i]->clt_wait       = float(result.wait);
+        }
+        result.status = consistent_layer_time_status(result.time, target, params.tolerance);
+    }
     comment = consistent_layer_time_comment(t_raw, m_clt_target, result);
     return float(result.time);
 }
@@ -1629,8 +1693,10 @@ std::string CoolingBuffer::apply_layer_cooldown(
             // Just remove this comment.
         } else if (line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE) {
             // Edge (min_layer_time_pause): keep the block, with the dwell for the time the layer still lacks,
-            // or drop it when the layer is long enough.
-            const std::string dwell = MinLayerTimePause::dwell_gcode(line->pause_target, layer_time);
+            // or drop it when the layer is long enough. Edge (consistent layer time PR 3): or as the mode decided.
+            const std::string dwell = line->clt_wait_state == 1 ? MinLayerTimePause::wait_gcode(line->clt_wait) :
+                                      line->clt_wait_state == 2 ? std::string() :
+                                                                  MinLayerTimePause::dwell_gcode(line->pause_target, layer_time);
             if (! dwell.empty()) {
                 std::string_view block(line_start, line_end - line_start);
                 // Without the START and END tag lines.

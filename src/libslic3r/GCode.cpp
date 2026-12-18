@@ -14,6 +14,7 @@
 #include "ConsistentLayerTime.hpp"
 #include "GCodeReader.hpp"
 #include "CostEstimate.hpp"
+#include "ConsistentLayerTime.hpp"
 #include "LocalZOrderOptimizer.hpp"
 #include "Exception.hpp"
 #include "ExtrusionEntity.hpp"
@@ -11532,13 +11533,24 @@ LayerResult GCode::process_layer(const Print& print,
     // Shared tool pass (S2): the layer ends at the group top, before the pause park, the photo and the next layer.
     gcode += this->shared_pass_lift();
     if (object_layer != nullptr && !first_layer && !last_layer && !m_spiral_vase && m_writer.extruder() != nullptr) {
-        double pause_target = 0.;
-        for (const LayerToPrint &l : layers)
-            if (l.object_layer != nullptr)
-                for (const LayerRegion *layerm : l.object_layer->regions())
-                    pause_target = std::max(pause_target, layerm->region().config().min_layer_time_pause.value);
-        if (pause_target > 0.)
-            gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, pause_target);
+        // Edge (consistent layer time PR 3, design D13): a layer the mode controls, with its wait on, ends with the
+        // mode's block instead (one block a layer); the CoolingBuffer fills it from the solved layer time and the
+        // target. CoolingBuffer::consistent_layer_time_controls() decides the same layers from the same layer id.
+        const ConsistentLayerTimeWait clt_wait = m_config.consistent_layer_time_wait.value;
+        // The export's target (already raised to the filament's minimum layer time; 0 on a multi-filament print).
+        const float clt_target = clt_wait == cltwOff ? 0.f : m_consistent_layer_time_target;
+        if (clt_target > 0.f && layer.id() + 1 >= size_t(std::max(1, m_config.consistent_layer_time_start_layer.value))) {
+            gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, clt_target, clt_wait,
+                                                      std::max(0., m_config.consistent_layer_time_wait_retract.value));
+        } else {
+            double pause_target = 0.;
+            for (const LayerToPrint &l : layers)
+                if (l.object_layer != nullptr)
+                    for (const LayerRegion *layerm : l.object_layer->regions())
+                        pause_target = std::max(pause_target, layerm->region().config().min_layer_time_pause.value);
+            if (pause_target > 0.)
+                gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, pause_target);
+        }
     }
 
     BOOST_LOG_TRIVIAL(trace) << "Exported layer " << layer.id() << " print_z " << print_z << log_memory_info();
@@ -11602,7 +11614,8 @@ LayerResult GCode::process_layer(const Print& print,
 }
 
 // Edge (min_layer_time_pause): see GCode/MinLayerTimePause.hpp.
-std::string GCode::min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target)
+std::string GCode::min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
+                                              ConsistentLayerTimeWait clt_wait, double extra_retract)
 {
     // World (model) coordinates minus the plate origin are the bed coordinates the G-code is written in.
     const Vec2f offset_f = m_writer.get_xy_offset();
@@ -11652,10 +11665,16 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
 
     const Vec3d &pos  = m_writer.get_position();
     const Vec2d  from = Vec2d(pos.x(), pos.y()) - offset;
-    const std::optional<Vec2d> park = MinLayerTimePause::park_point(
-        *m_min_layer_pause_sites, m_config.min_layer_time_pause_park.value,
-        Vec2d(m_config.min_layer_time_pause_park_x.value, m_config.min_layer_time_pause_park_y.value), from,
-        current_object ? &*current_object : nullptr, [this](const Vec2d &p) { return m_writer.can_reach(p); });
+    const auto reachable = [this](const Vec2d &p) { return m_writer.can_reach(p); };
+    // Consistent layer time "over the prime tower": above the middle of the tower; without one (or out of reach),
+    // where the pause would park.
+    std::optional<Vec2d> park;
+    if (clt_wait == cltwPrimeTower && !current_object)
+        park = MinLayerTimePause::tower_wait_point(*m_min_layer_pause_sites, reachable);
+    if (!park)
+        park = MinLayerTimePause::park_point(*m_min_layer_pause_sites, m_config.min_layer_time_pause_park.value,
+                                             Vec2d(m_config.min_layer_time_pause_park_x.value, m_config.min_layer_time_pause_park_y.value),
+                                             from, current_object ? &*current_object : nullptr, reachable);
     if (!park) {
         BOOST_LOG_TRIVIAL(warning) << "Minimum layer time pause: no free spot to park at Z " << pos.z();
         return {};
@@ -11663,7 +11682,7 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
 
     const unsigned int extruder_id = m_writer.extruder()->id();
     const double       clearance   = std::max(1., m_config.z_hop.get_at(extruder_id));
-    auto [there, back] = m_writer.park_and_return(*park, clearance, print.config().printable_height.value);
+    auto [there, back] = m_writer.park_and_return(*park, clearance, print.config().printable_height.value, extra_retract);
     if (there.empty())
         return {};
 

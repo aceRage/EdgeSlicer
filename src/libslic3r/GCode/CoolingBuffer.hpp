@@ -55,7 +55,10 @@ private:
     // Orca #17540: slows the layer down to the minimum layer time as the time estimate gives it, and returns that time.
     float       slow_down_layer(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
     // The time of the layer's timed part, with acceleration, as the preview estimates it.
-    float       estimate_layer_time(const std::string &gcode, const std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
+    // Edge (consistent layer time PR 3): with_pause_moves times the moves of the layer's park-and-return blocks too
+    // (without their dwell); by default a block takes no time.
+    float       estimate_layer_time(const std::string &gcode, const std::vector<PerExtruderAdjustments> &per_extruder_adjustments,
+                                    bool with_pause_moves = false);
     void        remember_motion_setting(const std::string &line);
     // The G-code that puts the layer timer in the machine state with this filament at this position.
     std::string timer_setup(unsigned int extruder, const std::vector<float> &position) const;
