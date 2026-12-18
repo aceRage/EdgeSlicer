@@ -16743,7 +16743,7 @@ bool is_valid_bed_exclude_area(const Pointfs &points)
     if (signed_area <= 0.)
         return false;
     double filled_area = 0.;
-    for (const ExPolygon &ex : union_ex(Polygons{ poly }, ClipperLib::pftNonZero))
+    for (const ExPolygon &ex : union_ex(Polygons{ poly }, pftNonZero))
         filled_area += ex.area();
     return std::abs(signed_area - filled_area) <= 1e-7 * filled_area;
 }
@@ -16784,7 +16784,7 @@ Polygons bed_exclude_area_polygons(const Pointfs &points)
         poly.points.emplace_back(scale_(pt.x()), scale_(pt.y()));
     // Non-zero fill: the orientation of the whole outline does not matter, a reversed inner
     // outline is a hole, and zero-width connectors vanish.
-    for (ExPolygon &ex : union_ex(Polygons{ poly }, ClipperLib::pftNonZero)) {
+    for (ExPolygon &ex : union_ex(Polygons{ poly }, pftNonZero)) {
         if (ex.holes.empty()) {
             out.emplace_back(std::move(ex.contour));
             continue;
