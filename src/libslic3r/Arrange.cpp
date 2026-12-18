@@ -975,11 +975,23 @@ template<class Bin> void remove_items_outside_bin(std::vector<Item> &items, cons
     }
 }
 
+double least_turn_of_box_rotation(double angle)
+{
+    angle = std::fmod(angle, PI);
+    if (angle > PI / 2.)
+        angle -= PI;
+    else if (angle <= -PI / 2.)
+        angle += PI;
+    return angle;
+}
+
 template<class S> Radians min_area_boundingbox_rotation(const S &sh)
 {
     try {
-        return minAreaBoundingBox<S, TCompute<S>, boost::rational<LargeInt>>(sh)
-            .angleToX();
+        // The same box is found half a turn apart, and which of the two comes out depends on where the outline
+        // starts. Take the smaller turn.
+        return least_turn_of_box_rotation(minAreaBoundingBox<S, TCompute<S>, boost::rational<LargeInt>>(sh)
+            .angleToX());
     }
     catch (const std::exception& e) {
         // min_area_boundingbox_rotation may throw exception of dividing 0 if the object is already perfectly aligned to X
