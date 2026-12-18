@@ -1040,6 +1040,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         // Edge: consistent layer time (G-code export only; CoolingBuffer). The mode switch, the target, the tower
         // and its loops also decide the time tower (PR 4): with the prime tower keys below.
         "consistent_layer_time_tolerance",
+        "consistent_layer_time_auto_percentile",
+        "consistent_layer_time_max_time_increase",
         "consistent_layer_time_start_layer",
         "consistent_layer_time_max_speedup",
         "consistent_layer_time_max_slowdown",
@@ -3633,9 +3635,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     // Edge (consistent layer time, PR 2): say when the mode does nothing, or does it with a longer target.
     if (m_config.consistent_layer_time.value) {
-        if (m_config.consistent_layer_time_target.value <= 0.)
-            warn(L("Consistent layer time does nothing with a target layer time of 0 (automatic), which is not available yet. "
-                   "Set a target layer time."),
+        if (consistent_layer_time_auto_refused_low_ram(m_config))
+            // PR 7 (design 5.2): the automatic target buffers the whole print.
+            warn(L("Consistent layer time: the automatic target layer time (0) is not available in Low RAM mode, so consistent "
+                   "layer time does nothing. Set a target layer time."),
                  "consistent_layer_time_target");
         else if (m_config.spiral_mode.value)
             warn(L("Consistent layer time is off in spiral vase mode."), "consistent_layer_time");
@@ -3649,7 +3652,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                  "consistent_layer_time");
         else {
             const float target = consistent_layer_time_effective_target(m_config, extruders);
-            if (target > m_config.consistent_layer_time_target.value + 1e-3)
+            if (m_config.consistent_layer_time_target.value > 0. && target > m_config.consistent_layer_time_target.value + 1e-3)
                 warn((boost::format(L("Consistent layer time uses a target of %1% s, the longest minimum layer time of the filaments "
                                       "in use, which is longer than the target layer time.")) %
                       float_to_string_decimal_point(target, 1))

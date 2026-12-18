@@ -236,8 +236,10 @@ TEST_CASE("Consistent layer time summary for the preview legend", "[LayerTime][C
         CHECK_THAT(s.wait_total, WithinAbs(15., 1e-4));
         CHECK(s.wait_layers == 6);
         CHECK(s.paced_layers == 6);
-        // (15.4 - 17.5) + 6 * (15 - 6) + (9 - 5) = 55.9 s added.
-        CHECK_THAT(s.time_added, WithinAbs(55.9, 1e-3));
+        // PR 7: the time added comes from the summary line only (against a mode-off print), never from t_out - t_raw.
+        CHECK_FALSE(s.time_added_known);
+        CHECK(s.time_added == 0.f);
+        CHECK(s.target_mode.empty());
         const std::vector<LayerTimeBandState> states = consistent_layer_time_states(recs);
         REQUIRE(states.size() == 12);
         CHECK(states[0] == LayerTimeBandState::None);
@@ -256,7 +258,50 @@ TEST_CASE("Consistent layer time summary for the preview legend", "[LayerTime][C
         CHECK(s.tolerance < 0.f);
         CHECK(s.first_long == 0);
         CHECK_THAT(s.wait_total, WithinAbs(32., 1e-4));
-        CHECK_THAT(s.time_added, WithinAbs(32., 1e-4));
+        CHECK_FALSE(s.time_added_known);
         CHECK(s.paced_layers == 0);
+    }
+    SECTION("PR 7: the summary line gives the time added and how the target was chosen")
+    {
+        std::vector<ConsistentLayerTimeRecord> recs(5, record(LayerTimeBandState::InBand, 12.f, 20.f, 20.f, 8.f));
+        ConsistentLayerTimeExportSummary       line;
+        REQUIRE(parse_consistent_layer_time_summary(consistent_layer_time_summary_comment(140.25, 1612., 13.4, "ramp", true), line));
+        const ConsistentLayerTimeSummary s = compute_consistent_layer_time_summary(recs, 2.f, line);
+        CHECK(s.time_added_known);
+        CHECK_THAT(s.time_added, WithinAbs(140.2, 0.06));
+        CHECK(s.target_mode == "ramp");
+        CHECK(s.over_budget);
+    }
+}
+
+TEST_CASE("Consistent layer time summary line", "[LayerTime][ConsistentLayerTime]")
+{
+    ConsistentLayerTimeExportSummary s;
+    SECTION("round trip")
+    {
+        const std::string line = consistent_layer_time_summary_comment(-12.34, 900., 8., "auto", false);
+        CHECK(line == "; CONSISTENT_LAYER_TIME_SUMMARY time_added=-12.3 time_off=900.0 target=8.00 mode=auto\n");
+        REQUIRE(parse_consistent_layer_time_summary(line, s));
+        CHECK(s.valid);
+        CHECK_THAT(s.time_added, WithinAbs(-12.3, 1e-4));
+        CHECK_THAT(s.time_off, WithinAbs(900., 1e-4));
+        CHECK_THAT(s.target, WithinAbs(8., 1e-4));
+        CHECK(s.mode == "auto");
+        CHECK_FALSE(s.over_budget);
+        // As the processor hands it over: without the ';'.
+        ConsistentLayerTimeExportSummary t;
+        REQUIRE(parse_consistent_layer_time_summary(" CONSISTENT_LAYER_TIME_SUMMARY time_added=5.0 mode=manual over_budget=1", t));
+        CHECK(t.mode == "manual");
+        CHECK(t.over_budget);
+    }
+    SECTION("not the summary: a layer record, a wait tag, no time")
+    {
+        CHECK_FALSE(parse_consistent_layer_time_summary("; CONSISTENT_LAYER_TIME t_raw=1 t_out=2 target=3 status=ok", s));
+        CHECK_FALSE(parse_consistent_layer_time_summary(";CONSISTENT_LAYER_TIME_WAIT 3.2s", s));
+        CHECK_FALSE(parse_consistent_layer_time_summary("; CONSISTENT_LAYER_TIME_SUMMARY mode=auto", s));
+        CHECK_FALSE(s.valid);
+        // A record line is not a summary, and the record parser never takes the summary.
+        ConsistentLayerTimeRecord r;
+        CHECK_FALSE(parse_consistent_layer_time_comment("; CONSISTENT_LAYER_TIME_SUMMARY time_added=1.0 mode=auto", r));
     }
 }

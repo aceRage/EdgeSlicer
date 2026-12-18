@@ -88,6 +88,23 @@ struct ConsistentLayerTimeRecord
 // locale. Returns false (and leaves out alone) when the line is not a record or t_out / target are missing.
 bool parse_consistent_layer_time_comment(std::string_view comment, ConsistentLayerTimeRecord &out);
 
+// EDGE (consistent layer time PR 7): the "; CONSISTENT_LAYER_TIME_SUMMARY time_added=.. time_off=.. target=.. mode=..[
+// over_budget=1]" line the G-code stage writes after the layers (consistent_layer_time_summary_comment()).
+struct ConsistentLayerTimeExportSummary
+{
+    bool        valid{ false };
+    // Seconds: the print time with the mode on minus the same print with it off, and the mode-off time of the layers.
+    float       time_added{ 0.f };
+    float       time_off{ 0.f };
+    float       target{ 0.f };
+    // "manual", "auto" or "ramp".
+    std::string mode;
+    bool        over_budget{ false };
+};
+
+// Parses the summary line (with or without the leading ';' and spaces). False (out untouched) for any other line.
+bool parse_consistent_layer_time_summary(std::string_view comment, ConsistentLayerTimeExportSummary &out);
+
 struct ConsistentLayerTimeSummary
 {
     // Layers with a record (index = layer, as the preview's layer slider counts them, 0-based).
@@ -104,11 +121,17 @@ struct ConsistentLayerTimeSummary
     float  target_max{ 0.f };
     // From the config (consistent_layer_time_tolerance); < 0 when the file does not carry it.
     float  tolerance{ -1.f };
-    // Seconds: the waits written, and t_out - t_raw over the controlled layers (the time the mode added; negative
-    // when the speed-up took out more than the waits and slowdowns put in).
+    // Seconds: the waits written, and the time the mode added: the print time with the mode on minus the same print
+    // with it off (PR 7, from the summary line; negative when the speed-up took out more than the mode put in).
+    // time_added_known is false for a G-code without the summary line (made before PR 7): the preview then shows no
+    // figure rather than the old sum of t_out - t_raw, which left out the cooling slowdown a mode-off print has.
     float  wait_total{ 0.f };
     size_t wait_layers{ 0 };
     float  time_added{ 0.f };
+    bool   time_added_known{ false };
+    // PR 7: how the target was chosen ("manual", "auto", "ramp"; empty without the summary line).
+    std::string target_mode;
+    bool   over_budget{ false };
     // Layers whose time tower loops were paced (pace= field).
     size_t paced_layers{ 0 };
 
@@ -117,7 +140,9 @@ struct ConsistentLayerTimeSummary
 };
 
 // records: one entry per layer (state None for a layer without a comment). tolerance: < 0 when unknown.
-ConsistentLayerTimeSummary compute_consistent_layer_time_summary(const std::vector<ConsistentLayerTimeRecord> &records, float tolerance);
+// export_summary: the summary line, if the G-code has one (time added, target mode).
+ConsistentLayerTimeSummary compute_consistent_layer_time_summary(const std::vector<ConsistentLayerTimeRecord> &records, float tolerance,
+                                                                 const ConsistentLayerTimeExportSummary &export_summary = {});
 
 // The per-layer states of the records, for the layer slider strip.
 std::vector<LayerTimeBandState> consistent_layer_time_states(const std::vector<ConsistentLayerTimeRecord> &records);

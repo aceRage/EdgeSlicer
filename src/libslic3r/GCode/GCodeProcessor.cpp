@@ -807,6 +807,7 @@ void GCodeProcessorResult::reset() {
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     consistent_layer_time_records.clear();
     consistent_layer_time_tolerance = -1.f;
+    consistent_layer_time_summary = ConsistentLayerTimeExportSummary();
     time = 0;
 
     //BBS: add mutex for protection of gcode result
@@ -852,6 +853,7 @@ void GCodeProcessorResult::reset() {
     // EDGE (consistent layer time PR 6)
     clear_and_shrink(consistent_layer_time_records);
     consistent_layer_time_tolerance = -1.f;
+    consistent_layer_time_summary = ConsistentLayerTimeExportSummary();
     bed_match_result = BedMatchResult(true);
     warnings.clear();
     output_tool_filaments.clear();
@@ -2485,6 +2487,12 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
                 bind_consistent_layer_time_record(std::max<unsigned int>(1, m_layer_id) - 1);
             m_clt_pending = record;
         }
+        return;
+    }
+
+    // EDGE (consistent layer time PR 7): the summary after the layers.
+    if (boost::starts_with(comment, " CONSISTENT_LAYER_TIME_SUMMARY ")) {
+        parse_consistent_layer_time_summary(comment, m_result.consistent_layer_time_summary);
         return;
     }
 
