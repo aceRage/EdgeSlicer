@@ -61,6 +61,7 @@ add_executable(${_TEST_NAME}_tests
 	test_arachne.cpp
 	test_arachne_walls.cpp
 	test_skirt_distance.cpp
+	test_small_area_infill_flow_compensation.cpp
 	test_ams_lookup.cpp
 	test_assembly_face_pick.cpp
 	test_assembly_exact_footprint.cpp
@@ -238,6 +239,7 @@ add_executable(${_TEST_NAME}_tests
 	test_process_preset_export.cpp
 	test_preset_import_order.cpp
 	test_generic_filament_dupes.cpp
+	test_agent_test_mode_hosts.cpp
 	test_filament_switch_variant.cpp
 	test_preset_manager_model.cpp
 	test_preset_rename.cpp
