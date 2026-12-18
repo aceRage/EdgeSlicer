@@ -2613,6 +2613,8 @@ wxWindow* PreferencesDialog::create_page_view()
         _L("Background opacity of the tool panels on the 3D view. Lower values let you see the model behind a docked panel. Applies immediately.")));
     add_row(sec, create_item_checkbox(_L("Bottom-referenced Z position"), row(sec),
         _L("Show and edit the Move panel's Z as the height of the object's bottom above the bed (world coordinates), instead of the object center."), 50, "bottom_referenced_z"));
+    add_row(sec, create_item_checkbox(_L("Move arrows follow the view"), row(sec),
+        _L("When a part bigger than the view is seen up close and its center is near or off the edge of the 3D view, the Move arrows start from a point of the part that is on screen, with a grey line back to the center. Moving works the same; the position shown is still the center's."), 50, "move_arrows_follow_view"));
     add_row(sec, create_item_checkbox(_L("Hide other plates while moving"), row(sec),
         _L("While the Move tool is open, show only the plate you are working on. The other plates and their objects come back when the Move tool closes, and a plate you drag onto reappears when you release."), 50, "hide_other_plates_on_move"));
 
