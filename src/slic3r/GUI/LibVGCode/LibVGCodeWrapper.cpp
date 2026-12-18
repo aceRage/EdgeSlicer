@@ -250,6 +250,18 @@ static bool starts_path_after(const Slic3r::GCodeProcessorResult::MoveVertex& pr
     return option_type == EOptionType::COUNT || option_type == EOptionType::Travels || option_type == EOptionType::Wipes;
 }
 
+// EDGE: a start G-code move's time (heating, homing, leveling, purge line) goes in the first layer's time, as before,
+// and in GCodeInputData::prepare_layer_times too, so the Layer Time view can leave it out.
+static void add_prepare_time(GCodeInputData& ret, const Slic3r::GCodeProcessorResult::MoveVertex& move)
+{
+    if (!move.prepare_stage)
+        return;
+    if (ret.prepare_layer_times.size() <= move.layer_id)
+        ret.prepare_layer_times.resize(size_t(move.layer_id) + 1, std::array<float, TIME_MODES_COUNT>{});
+    for (size_t j = 0; j < TIME_MODES_COUNT && j < move.time.size(); ++j)
+        ret.prepare_layer_times[move.layer_id][j] += move.time[j];
+}
+
 GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,
     const std::vector<std::string>& str_color_print_colors, const Viewer& viewer, bool skip_travels)
 {
@@ -294,6 +306,7 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
     for (size_t i = 1; i < moves.size(); ++i) {
         const Slic3r::GCodeProcessorResult::MoveVertex& curr = moves[i];
         const Slic3r::GCodeProcessorResult::MoveVertex& prev = moves[i - 1];
+        add_prepare_time(ret, curr);
         if (filter.skip(curr)) {
             if (ret.skipped_travel_layer_times.size() <= curr.layer_id)
                 ret.skipped_travel_layer_times.resize(size_t(curr.layer_id) + 1, std::array<float, TIME_MODES_COUNT>{});
@@ -388,6 +401,7 @@ GCodeInputData convert_summary(const Slic3r::GCodeProcessorResult& result, const
         const EMoveType type = convert(m.type);
         if (type == EMoveType::COUNT)
             continue;
+        add_prepare_time(ret, m);
         const EGCodeExtrusionRole role = convert(m.extrusion_role);
         const bool same = has_run && run.layer_id == m.layer_id && run.type == type && run.role == role &&
                           run.extruder_id == m.extruder_id && run.color_id == m.cp_color_id;

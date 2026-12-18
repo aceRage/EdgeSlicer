@@ -11,6 +11,7 @@ add_executable(${_TEST_NAME}_tests
 	test_fill.cpp
 	test_narrow_solid_infill.cpp
 	test_flow.cpp
+	test_small_area_infill_flow_compensation.cpp
 	test_gcode.cpp
 	test_cooling.cpp
 	test_bambu_cooling.cpp

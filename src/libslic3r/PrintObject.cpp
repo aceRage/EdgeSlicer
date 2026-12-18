@@ -1284,11 +1284,6 @@ void PrintObject::generate_support_material()
                                    name, fr.unreachable.size(), std::round(p.z() * 10.) / 10.),
                     PrintStateBase::SlicingFinsPaintUnreachable);
             }
-            if (fr.painted_without_paint)
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    Slic3r::format(_u8L("Object %1%: support fins are set to Painted but no fin spots are painted, so none were generated. "
-                                        "Paint them with the support painting tool, or set the fins to Auto."), name),
-                    PrintStateBase::SlicingFinsPaintedUnpainted);
             if (fr.fins_lost > 0 || fr.tines_lost > 0)
                 this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
                     Slic3r::format(_u8L("Object %1%: its side stabilizers print where its support fins would stand, so %2% fin(s) and %3% tine(s) "
@@ -2277,6 +2272,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_surface_pattern"
             || opt_key == "top_surface_fill_order"
             || opt_key == "bottom_surface_fill_order"
+            || opt_key == "top_surface_global_fill"
+            || opt_key == "bottom_surface_global_fill"
             || opt_key == "internal_solid_infill_pattern"
             || opt_key == "external_fill_link_max_length"
             || opt_key == "infill_anchor"
@@ -2592,10 +2589,8 @@ static ExPolygons expand_surfaces_by_island(const ExPolygons &surfaces, const Ex
 
         // Grow, then keep only what the configured direction allows, using the surface's own filled outline (same
         // outer edge, holes closed) to tell the two apart.
-        // EdgeSlicer: upstream grows with Clipper2 (offset_ex_2, miter joins); we have no
-        // Clipper2Utils, so this is the Clipper1 offset with miter joins and Clipper2's default
-        // miter limit of 2.
-        ExPolygons expanded = offset_ex(island_surface, float(distance), ClipperLib::jtMiter, 2.);
+        // EdgeSlicer: miter joins with Clipper2's default miter limit of 2.
+        ExPolygons expanded = offset_ex(island_surface, float(distance), jtMiter, 2.);
         if (direction != TopSurfaceExpansionDirection::InwardAndOutward) {
             ExPolygons outline;
             outline.reserve(island_surface.size());
@@ -3883,9 +3878,9 @@ void PrintObject::discover_vertical_shells()
                             // Open to remove (filter out) regions narrower than an infill extrusion line width.
                             -narrow_ensure_vertical_wall_thickness_region_radius,
                             // Then close gaps narrower than 1.2 * line width, such gaps are difficult to fill in with sparse infill.
-                            narrow_ensure_vertical_wall_thickness_region_radius + narrow_sparse_infill_region_radius, ClipperLib::jtSquare),
+                            narrow_ensure_vertical_wall_thickness_region_radius + narrow_sparse_infill_region_radius, jtSquare),
                             // Finally expand the infill a bit to remove tiny gaps between solid infill and the other regions.
-                            narrow_sparse_infill_region_radius - tiny_overlap_radius, ClipperLib::jtSquare);
+                            narrow_sparse_infill_region_radius - tiny_overlap_radius, jtSquare);
 
                         Polygons object_volume;
                         Polygons internal_volume;
@@ -6842,7 +6837,7 @@ void PrintObject::clip_fill_surfaces()
         upper_internal = intersection(
             // Regularize the overhang regions, so that the infill areas will not become excessively jagged.
             smooth_outward(
-                closing(upper_internal, closing_radius, ClipperLib::jtSquare, 0.),
+                closing(upper_internal, closing_radius, jtSquare, 0.),
                 scaled<coord_t>(0.1)),
             lower_layer_internal_surfaces);
         // Apply new internal infill to regions.
@@ -7018,7 +7013,7 @@ void PrintObject::discover_horizontal_shells()
                         // have the same angle, so the next shell would be grown even more and so on.
                         Polygons too_narrow = diff(
                             new_internal_solid,
-                            opening(new_internal_solid, margin, margin + ClipperSafetyOffset, ClipperLib::jtMiter, 5));
+                            opening(new_internal_solid, margin, margin + ClipperSafetyOffset, jtMiter, 5));
                         if (! too_narrow.empty()) {
                             // grow the collapsing parts and add the extra area to  the neighbor layer
                             // as well as to our original surfaces so that we support this
@@ -8318,7 +8313,7 @@ void PrintObject::_generate_support_material()
 }
 
 // BBS
-#define SUPPORT_SURFACES_OFFSET_PARAMETERS ClipperLib::jtSquare, 0.
+#define SUPPORT_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 #define SUPPORT_MATERIAL_MARGIN 1.2
 template<typename PolysType>
 void PrintObject::remove_bridges_from_contacts(
