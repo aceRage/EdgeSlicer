@@ -144,8 +144,10 @@ std::string check_project_config_value(const std::string& key, const std::vector
     const bool map_any = map || key == "filament_map_2" || key == "filament_volume_map" || key == "filament_nozzle_map";
     if (!map_any)
         return {};
-    if (values.size() != filaments)
-        return key + ": " + std::to_string(values.size()) + " entries; the project has " + count + " filaments, one entry each";
+    // Not one entry per filament exactly: the app itself keeps a shorter map (a new project holds filament_map "1"
+    // with two filaments; the slicer fills the rest), so writing the project's own value back must pass.
+    if (values.empty() || values.size() > std::size_t(kMaxFilamentMapEntry))
+        return key + ": 1.." + std::to_string(kMaxFilamentMapEntry) + " entries (one per filament; the project has " + count + ")";
     for (const double v : values) {
         if (v != std::floor(v))
             return key + ": every entry is a whole number";
