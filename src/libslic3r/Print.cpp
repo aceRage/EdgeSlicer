@@ -8909,8 +8909,24 @@ void Print::check_brim_fin_neighbours()
             what  = w;
         }
     };
-    // Every other object instance's first layer, the bed's edge and the plate tower's first layer.
-    const Polygon bed = Model::getBedPolygon();
+    // Every other object instance's first layer, the bed's edge and the plate tower's first layer. All in the frame of
+    // PrintInstance::shift and first_layer_wipe_tower_corners(), which include the plate's origin: so the bed is this
+    // Print's own printable area less its excluded area, moved to the plate. (Model::getBedPolygon() is plate-local and
+    // a global set at the last explicit slice, so every plate but the first, or a printer switched since, read as off it.)
+    Polygons      bed;
+    {
+        Polygon outline;
+        outline.points = get_bed_shape(m_config);
+        if (outline.size() >= 3) {
+            const Vec3d origin3 = this->get_plate_origin();
+            const Point origin(scale_(origin3.x()), scale_(origin3.y()));
+            outline.translate(origin);
+            Polygons excluded = get_bed_excluded_area(m_config);
+            for (Polygon &p : excluded)
+                p.translate(origin);
+            bed = diff(Polygons{ outline }, excluded);
+        }
+    }
     Polygons      tower;
     if (this->has_wipe_tower()) {
         const Points corners = this->first_layer_wipe_tower_corners();
@@ -8931,7 +8947,7 @@ void Print::check_brim_fin_neighbours()
                     hit(f.object, _u8L("another object"));
             }
         }
-        if (! bed.empty() && ! diff_ex(f.area, Polygons{ bed }).empty())
+        if (! bed.empty() && ! diff_ex(f.area, bed).empty())
             hit(f.object, _u8L("the edge of the build plate"));
         if (! tower.empty() && ! intersection_ex(f.area, tower).empty())
             hit(f.object, _u8L("the prime tower"));
