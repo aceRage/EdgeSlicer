@@ -3,6 +3,9 @@
 // Options on an existing range stay on settings_set {target: "height_range", min_z, max_z}.
 // Edge object indexes and min_z/max_z (same words as settings_get target object / height_range).
 // Each mutation is one undo step. Not ported: Prusa set_height_range (covered by settings_set).
+//
+// Edge (mcp gaps PR-14): get_layer_height_profile / set_layer_height_profile — variable layer height
+// profile pairs, plus Adaptive / Smooth / Reset (same math as the Prepare layers-editing overlay).
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -15,7 +18,9 @@
 #include "libslic3r/HeightPatternInput.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Slicing.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -136,6 +141,59 @@ void validate_range_span(const t_layer_height_range& range, double object_height
 void refresh_ranges_ui(ObjectList& list, int object_index)
 {
     list.refresh_height_pattern_rows(object_index);
+}
+
+json profile_pairs_json(const std::vector<coordf_t>& profile)
+{
+    json list = json::array();
+    for (size_t i = 0; i + 1 < profile.size(); i += 2)
+        list.push_back(json::array({profile[i], profile[i + 1]}));
+    return list;
+}
+
+std::vector<coordf_t> parse_profile_pairs(const json& pairs)
+{
+    if (!pairs.is_array())
+        fail("invalid_argument", "profile must be an array of [z, height] pairs");
+    std::vector<coordf_t> out;
+    out.reserve(pairs.size() * 2);
+    for (const json& pair : pairs) {
+        if (!pair.is_array() || pair.size() != 2 || !pair[0].is_number() || !pair[1].is_number())
+            fail("invalid_argument", "Each profile entry must be [z, height] numbers");
+        out.push_back(pair[0].get<double>());
+        out.push_back(pair[1].get<double>());
+    }
+    if (!out.empty() && out.size() < 4)
+        fail("invalid_argument", "A non-empty profile needs at least two [z, height] pairs");
+    return out;
+}
+
+SlicingParameters slicing_params_for(const ModelObject& object)
+{
+    PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr)
+        fail("not_ready", "No preset bundle yet");
+    const DynamicPrintConfig full = bundle->full_config();
+    return PrintObject::slicing_parameters(full, object, float(object.max_z()), Vec3d::Ones());
+}
+
+json layer_height_profile_reply(int object_index, const ModelObject& object, Plater& plater)
+{
+    const std::vector<coordf_t> profile = object.layer_height_profile.get();
+    return {{"object", object_index},
+            {"name", object.name},
+            {"object_height", object_height_mm(object)},
+            {"has_custom_layering", object.has_custom_layering()},
+            {"profile", profile_pairs_json(profile)},
+            {"pair_count", int(profile.size() / 2)},
+            {"undo_label", topmost_undo_label(plater)}};
+}
+
+void refresh_vlh_ui(Plater& plater, int object_index)
+{
+    if (ObjectList* list = wxGetApp().obj_list(); list != nullptr)
+        list->update_info_items(object_index);
+    plater.changed_object(object_index);
 }
 
 } // namespace
@@ -305,6 +363,94 @@ void register_height_range_tools(CommandCatalog& catalog)
             }));
         });
     catalog.add(del);
+
+    NativeCommand get_vlh = inspect_tool(
+        "get_layer_height_profile", L("Get variable layer height profile"),
+        "Reads an object's variable layer height profile: `profile` is [[z, height], ...] (mm above the object's "
+        "bottom; empty when the object uses the process layer height), `pair_count`, `has_custom_layering` (profile "
+        "or height ranges), and `object_height`. Same data the Prepare variable-layer-height editor shows. Read-only.",
+        object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index from object_list."}}}},
+                      {"object"}),
+        [](const json& args, ToolContext& ctx) {
+            const int object_index = arg_int(args, "object", -1);
+            return ToolResult::ok(ctx.run_ui([=] {
+                Plater&      plater = ui_plater();
+                ModelObject& object = require_fff_object(plater, object_index);
+                return layer_height_profile_reply(object_index, object, plater);
+            }));
+        });
+    get_vlh.group = "Objects";
+    catalog.add(get_vlh);
+
+    NativeCommand set_vlh = change_tool(
+        "set_layer_height_profile", L("Set variable layer height profile"), "Objects",
+        "Sets an object's variable layer height profile, or runs the Prepare editor's Adaptive / Smooth / Reset. "
+        "Give either `profile` ([[z, height], ...] mm; empty array clears to the process layer height) or `action`: "
+        "`reset` (clear), `adaptive` (`quality` 0..1, default 0.5 — Quality/Speed), or `smooth` (`radius` 1..10 "
+        "default 5, `keep_min` bool). Adaptive and Smooth use the same libslic3r math as the overlay. One undo "
+        "step. Reply matches get_layer_height_profile plus undo_label.",
+        object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index from object_list."}}},
+                       {"profile",
+                        {{"type", "array"},
+                         {"items", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}}},
+                         {"description", "[[z, height], ...] pairs; empty clears. Omit when using action."}}},
+                       {"action", enum_prop({"reset", "adaptive", "smooth"}, "Editor action; omit when giving profile.")},
+                       {"quality", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"description", "Adaptive Quality/Speed; default 0.5."}}},
+                       {"radius", {{"type", "integer"}, {"minimum", 1}, {"maximum", 10}, {"description", "Smooth radius; default 5."}}},
+                       {"keep_min", prop("boolean", "Smooth keep-min; default false.")}},
+                      {"object"}),
+        [](const json& args, ToolContext& ctx) {
+            const int         object_index = arg_int(args, "object", -1);
+            const bool        has_profile  = args.is_object() && args.contains("profile");
+            const std::string action       = arg_string(args, "action");
+            const double      quality      = arg_double(args, "quality", 0.5);
+            const int         radius       = arg_int(args, "radius", 5);
+            const bool        keep_min     = arg_bool(args, "keep_min", false);
+            if (has_profile == !action.empty()) // both given, or neither
+                fail("invalid_argument", "Give either profile or action, not both and not neither");
+            if (!action.empty() && action != "reset" && action != "adaptive" && action != "smooth")
+                fail("invalid_argument", "action is reset, adaptive or smooth");
+            if (action == "adaptive" && (quality < 0.0 || quality > 1.0))
+                fail("invalid_argument", "quality must be between 0 and 1");
+            if (action == "smooth" && (radius < 1 || radius > 10))
+                fail("invalid_argument", "radius must be between 1 and 10");
+            json profile_arg = has_profile ? args.at("profile") : json();
+            return ToolResult::ok(ctx.run_ui([=] {
+                Plater&      plater = ui_plater();
+                refuse_while_busy(plater);
+                ModelObject& object = require_fff_object(plater, object_index);
+
+                if (has_profile) {
+                    const std::vector<coordf_t> profile = parse_profile_pairs(profile_arg);
+                    Plater::TakeSnapshot snapshot(&plater, "Variable layer height - Set");
+                    if (profile.empty())
+                        object.layer_height_profile.clear();
+                    else
+                        object.layer_height_profile.set(profile);
+                } else if (action == "reset") {
+                    Plater::TakeSnapshot snapshot(&plater, "Variable layer height - Reset");
+                    object.layer_height_profile.clear();
+                } else if (action == "adaptive") {
+                    Plater::TakeSnapshot snapshot(&plater, "Variable layer height - Adaptive");
+                    const SlicingParameters params = slicing_params_for(object);
+                    const std::vector<double> adaptive =
+                        layer_height_profile_adaptive(params, object, float(quality));
+                    object.layer_height_profile.set(std::vector<coordf_t>(adaptive.begin(), adaptive.end()));
+                } else { // smooth
+                    Plater::TakeSnapshot snapshot(&plater, "Variable layer height - Smooth all");
+                    const SlicingParameters params = slicing_params_for(object);
+                    std::vector<coordf_t>   profile = object.layer_height_profile.get();
+                    PrintObject::update_layer_height_profile(object, params, profile);
+                    const HeightProfileSmoothingParams smooth{unsigned(radius), keep_min};
+                    const std::vector<double> smoothed = smooth_height_profile(
+                        std::vector<double>(profile.begin(), profile.end()), params, smooth);
+                    object.layer_height_profile.set(std::vector<coordf_t>(smoothed.begin(), smoothed.end()));
+                }
+                refresh_vlh_ui(plater, object_index);
+                return layer_height_profile_reply(object_index, object, plater);
+            }));
+        });
+    catalog.add(set_vlh);
 }
 
 }}} // namespace Slic3r::GUI::Mcp

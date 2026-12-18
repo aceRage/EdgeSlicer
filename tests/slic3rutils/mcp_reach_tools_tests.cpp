@@ -216,6 +216,24 @@ TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")
     CHECK(kWindowMaxSize == 16384);
 }
 
+TEST_CASE("layer height profile get/set takes object, profile or action", "[Mcp][McpReach]")
+{
+    CHECK(tool("get_layer_height_profile").read_only);
+    CHECK_FALSE(tool("set_layer_height_profile").read_only);
+    CHECK(check("get_layer_height_profile", R"({"object": 0})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "reset"})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "quality": 0.5})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "smooth", "radius": 5, "keep_min": true})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "profile": [[0, 0.2], [10, 0.2]]})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "profile": []})").empty());
+    // Neither / both are refused at run time (handler XOR), not by the JSON schema.
+    CHECK(check("set_layer_height_profile", R"({"object": 0})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "profile": []})").empty());
+    CHECK_FALSE(check("get_layer_height_profile", "{}").empty());
+    CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "action": "bounce"})").empty());
+    CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "quality": 2})").empty());
+}
+
 TEST_CASE("project_open takes whose presets the project opens on", "[Mcp][McpReach]")
 {
     CHECK(check("project_open", R"({"path": "C:/x/a.3mf", "presets": "project"})").empty());
