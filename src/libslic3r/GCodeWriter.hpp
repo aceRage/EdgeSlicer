@@ -197,7 +197,10 @@ public:
     // positive) and travels to `park`; `back` travels back, lowers and unretracts. It leaves this writer's
     // state (position, lift, retraction, E) untouched: the G-code after it is the same with or without it,
     // apart from the feedrate, which the caller restores. Empty when the head position is not known.
-    std::pair<std::string, std::string> park_and_return(const Vec2d &park, double clearance, double max_z) const;
+    // Edge (consistent layer time PR 3): extra_retract > 0 pulls that much more filament back once at `park`
+    // (the end of `there`) and pushes it back there (the start of `back`), so it is given back over the park
+    // position, never over the part. Not with firmware retraction (ignored).
+    std::pair<std::string, std::string> park_and_return(const Vec2d &park, double clearance, double max_z, double extra_retract = 0.) const;
     // Edge: whether the active extruder can reach `bed_point` (bed coordinates). True when no area is known.
     bool        can_reach(const Vec2d &bed_point) const;
 

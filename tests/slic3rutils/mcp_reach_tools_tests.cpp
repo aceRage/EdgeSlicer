@@ -11,11 +11,14 @@
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 
+#include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <limits>
 #include <string>
+#include <vector>
 
 using nlohmann::json;
 using namespace Slic3r::GUI;
@@ -43,7 +46,7 @@ TEST_CASE("the settings reach commands are registered as reads and changes", "[M
         CHECK(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Inspect);
     }
-    for (const char* name : {"settings_page_select", "project_set_settings", "view_set", "settings_set", "project_open"}) {
+    for (const char* name : {"settings_page_select", "project_set_settings", "view_set", "window_set", "settings_set", "project_open"}) {
         INFO(name);
         CHECK_FALSE(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Mutate);
@@ -90,8 +93,11 @@ TEST_CASE("project_get_settings and project_set_settings take a plate and the to
 {
     CHECK(check("project_get_settings", "{}").empty());
     CHECK(check("project_get_settings", R"({"plate": 1, "keys": ["wipe_tower_y"]})").empty());
+    CHECK(check("project_get_settings", R"({"keys": ["flush_volumes_matrix", "flush_multiplier", "filament_map"]})").empty());
     CHECK(check("project_set_settings", R"({"plate": 0, "values": {"wipe_tower_y": 120}})").empty());
     CHECK(check("project_set_settings", R"({"values": {"wipe_tower_x": {"index": 2, "value": 30}}})").empty());
+    CHECK(check("project_set_settings", R"({"values": {"flush_multiplier": 1.25}})").empty());
+    CHECK(check("project_set_settings", R"({"values": {"filament_map": [1, 2], "filament_map_mode": "Manual"}})").empty());
     CHECK_FALSE(check("project_set_settings", R"({"plate": 0})").empty());
     CHECK_FALSE(check("project_set_settings", R"({"plate": -1, "values": {"wipe_tower_y": 1}})").empty());
     // Every key it moves is a real per-plate project setting.
@@ -101,6 +107,67 @@ TEST_CASE("project_get_settings and project_set_settings take a plate and the to
         CHECK(Slic3r::print_config_def.get(key)->type == Slic3r::coFloats);
         CHECK(refused_write_class(key).empty());
     }
+    for (const std::string& key : project_config_keys()) {
+        INFO(key);
+        REQUIRE(Slic3r::print_config_def.has(key));
+        CHECK(is_project_config_key(key));
+        CHECK(is_project_setting_key(key));
+        CHECK(refused_write_class(key).empty());
+    }
+}
+
+TEST_CASE("project_set_settings checks flush and filament-map values before it applies any", "[Mcp][McpReach]")
+{
+    // The limits mirror the app's own.
+    CHECK(kMaxFlushVolume == double(Slic3r::g_max_flush_volume));
+    CHECK(kFlushDiagonalEpsilon == Slic3r::FLUSH_MATRIX_DIAGONAL_EPSILON);
+
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    using V = std::vector<double>;
+    // A 2-filament project on a 1-extruder printer, then on a 2-extruder one.
+    CHECK(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0}, 2, 1).empty());
+    CHECK(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0, 0, 90, 80, 0}, 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0, 0, 90, 80, 0}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{1, 2}, 2, 1).empty());            // size
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0, 5}, 2, 1).empty()); // size
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, -1, 140, 0}, 2, 1).empty());   // negative
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, nan, 140, 0}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, inf, 140, 0}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, 20001, 140, 0}, 2, 1).empty()); // too large
+    CHECK(check_project_config_value("flush_volumes_matrix", V{0, 20000, 140, 0}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{50, 120, 140, 0}, 2, 1).empty()); // diagonal
+    CHECK_FALSE(check_project_config_value("flush_volumes_matrix", V{0, 120, 140, 0, 0, 90, 80, 7}, 2, 2).empty());
+    CHECK(check_project_config_value("flush_volumes_matrix", V{0.25, 120, 140, 0}, 2, 1).empty()); // float noise
+
+    CHECK(check_project_config_value("flush_multiplier", V{0}, 2, 1).empty());
+    CHECK(check_project_config_value("flush_multiplier", V{3}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_multiplier", V{3.5}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_multiplier", V{-0.1}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("flush_multiplier", V{nan}, 2, 1).empty());
+
+    CHECK(check_project_config_value("filament_map", V{1, 2}, 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V{1, 2}, 2, 1).empty());    // no extruder 2
+    CHECK_FALSE(check_project_config_value("filament_map", V{0, 1}, 2, 2).empty());    // 1-based
+    CHECK_FALSE(check_project_config_value("filament_map", V{99, 1}, 2, 2).empty());
+    // The app's own state: a new 2-filament project holds filament_map "1" (seen in the 2026-12-18 self-check);
+    // writing it back must pass. Empty or absurdly long maps do not.
+    CHECK(check_project_config_value("filament_map", V{1}, 2, 2).empty());
+    CHECK(check_project_config_value("filament_map", V{1}, 2, 1).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V{}, 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V(65, 1.), 2, 2).empty());
+    CHECK_FALSE(check_project_config_value("filament_map", V{1.5, 1}, 2, 2).empty());  // whole numbers
+    for (const char* key : {"filament_map_2", "filament_volume_map", "filament_nozzle_map"}) {
+        INFO(key);
+        CHECK(check_project_config_value(key, V{0, 3}, 2, 1).empty());
+        CHECK(check_project_config_value(key, V{0}, 2, 1).empty());
+        CHECK(check_project_config_value(key, V{1}, 2, 1).empty());
+        CHECK_FALSE(check_project_config_value(key, V{0, -1}, 2, 1).empty());
+        CHECK_FALSE(check_project_config_value(key, V{0, 65}, 2, 1).empty());
+        CHECK_FALSE(check_project_config_value(key, V{}, 2, 1).empty());
+    }
+    // An enum has nothing to check beyond its parse.
+    CHECK(check_project_config_value("filament_map_mode", V{}, 2, 1).empty());
 }
 
 TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer needs a tab", "[Mcp][McpReach]")
@@ -112,11 +179,41 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK(check("view_set", R"({"layer_z": 2.4})").empty());
     CHECK(check("view_set", R"({"layer_z_range": [0.2, 1.0]})").empty());
     CHECK(check("view_set", R"({"tab": "prepare", "gizmo": "move", "zoom": 2})").empty());
+    CHECK(check("view_set", R"({"gizmo": "move", "zoom": 10, "zoom_at": [0.9, 0.5]})").empty());
+    CHECK(check("view_set", R"({"view_type": "layer_time_linear"})").empty());
+    CHECK(check("view_set", R"({"view_type": "speed", "tab": "preview"})").empty());
+    CHECK(check("view_set", R"({"user_mode": "advanced"})").empty());
+    CHECK(check("view_set", R"({"user_mode": "simple"})").empty());
+    CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [1.5, 0.5]})").empty());
+    CHECK_FALSE(check("view_set", R"({"zoom": 2, "zoom_at": [0.5]})").empty());
     CHECK_FALSE(check("view_set", R"({"camera": "topfront"})").empty());
     CHECK_FALSE(check("view_set", R"({"fit": "everything"})").empty());
     CHECK_FALSE(check("view_set", R"({"layer": 0})").empty());
     CHECK_FALSE(check("view_set", R"({"layer_range": [1]})").empty());
     CHECK_FALSE(check("view_set", R"({"layer_z": -1})").empty());
+    CHECK_FALSE(check("view_set", R"({"view_type": "summary"})").empty());
+    CHECK_FALSE(check("view_set", R"({"user_mode": "develop"})").empty());
+}
+
+TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")
+{
+    CHECK(check("window_set", R"({"state": "maximized"})").empty());
+    CHECK(check("window_set", R"({"state": "normal"})").empty());
+    CHECK(check("window_set", R"({"state": "minimized"})").empty());
+    CHECK(check("window_set", R"({"target": "main", "width": 1280, "height": 800})").empty());
+    CHECK(check("window_set", R"({"x": 10, "y": 20, "width": 1000, "height": 700})").empty());
+    CHECK_FALSE(check("window_set", R"({"state": "fullscreen"})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 0, "height": 800})").empty());
+    // Bounds (review fix 2026-12-18): 320..16384 for a size, -32768..32767 for a position.
+    CHECK(check("window_set", R"({"width": 320, "height": 16384})").empty());
+    CHECK(check("window_set", R"({"x": -32768, "y": 32767})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 100000, "height": 800})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 1200, "height": 16385})").empty());
+    CHECK_FALSE(check("window_set", R"({"width": 319, "height": 800})").empty());
+    CHECK_FALSE(check("window_set", R"({"x": 40000, "y": 0})").empty());
+    CHECK_FALSE(check("window_set", R"({"x": 0, "y": -32769})").empty());
+    CHECK(kWindowMinSize == 320);
+    CHECK(kWindowMaxSize == 16384);
 }
 
 TEST_CASE("project_open takes whose presets the project opens on", "[Mcp][McpReach]")
@@ -124,6 +221,19 @@ TEST_CASE("project_open takes whose presets the project opens on", "[Mcp][McpRea
     CHECK(check("project_open", R"({"path": "C:/x/a.3mf", "presets": "project"})").empty());
     CHECK(check("project_open", R"({"path": "C:/x/a.3mf", "presets": "preferences", "discard": true})").empty());
     CHECK_FALSE(check("project_open", R"({"path": "C:/x/a.3mf", "presets": "keep"})").empty());
+}
+
+TEST_CASE("project strip list/select/close and project_new slot", "[Mcp][McpReach]")
+{
+    CHECK(check("project_list", "{}").empty());
+    CHECK(check("project_select", R"({"id": 0})").empty());
+    CHECK(check("project_close", R"({"id": 1, "discard": true})").empty());
+    CHECK(check("project_new", R"({"slot": "new", "discard": true})").empty());
+    CHECK(check("project_new", R"({"slot": "replace"})").empty());
+    CHECK_FALSE(check("project_select", "{}").empty());
+    CHECK_FALSE(check("project_close", "{}").empty());
+    CHECK_FALSE(check("project_select", R"({"id": -1})").empty());
+    CHECK_FALSE(check("project_new", R"({"slot": "other"})").empty());
 }
 
 TEST_CASE("an object takes the keys its settings tab shows", "[Mcp][McpReach]")
@@ -201,4 +311,166 @@ TEST_CASE("skip_objects_sample is registered as a change and takes a printer typ
     CHECK_FALSE(check("skip_objects_sample", R"({"state": "paused"})").empty());
     CHECK_FALSE(check("skip_objects_sample", R"({"empty": true})").empty());
     CHECK_FALSE(check("skip_objects_sample", R"({"printer": "host"})").empty());
+}
+
+// Edge (mcp gaps PR-04 / Y2): scene edit + plate_arrange schemas.
+TEST_CASE("scene edit tools are registered as changes with Edge object indexes", "[Mcp][Scene]")
+{
+    for (const char* name : {"add_shape", "add_volume", "transform_objects", "set_instance_count", "delete_objects", "plate_arrange"}) {
+        INFO(name);
+        CHECK(tool(name).listed);
+        CHECK_FALSE(tool(name).read_only);
+        CHECK(tool(name).guard == GuardClass::Mutate);
+        CHECK(tool(name).description.size() > 80);
+    }
+
+    CHECK(check("add_shape", R"({"shape": "cube"})").empty());
+    CHECK(check("add_shape", R"({"shape": "sphere"})").empty());
+    CHECK_FALSE(check("add_shape", R"({"shape": "torus"})").empty());
+    CHECK_FALSE(check("add_shape", "{}").empty());
+
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "modifier", "shape": "cube", "size": [10, 10, 10]})").empty());
+    CHECK(check("add_volume",
+                R"({"object": 1, "volume_type": "part", "shape": "cylinder", "size": [5, 5, 20], "position": [0, 0, 5]})")
+              .empty());
+    CHECK_FALSE(check("add_volume", R"({"object": 0, "volume_type": "modifier", "shape": "cube"})").empty());
+
+    CHECK(check("transform_objects", R"({"objects": [0], "translate": [1, 0, 0]})").empty());
+    CHECK(check("transform_objects", R"({"objects": [0, 1], "rotate": [0, 0, 90], "scale": [1, 1, 2], "place_on_bed": false})").empty());
+    CHECK_FALSE(check("transform_objects", R"({"objects": []})").empty());
+    CHECK_FALSE(check("transform_objects", R"({"translate": [1, 0, 0]})").empty());
+
+    CHECK(check("set_instance_count", R"({"object": 0, "count": 3})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 0})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0})").empty());
+
+    CHECK(check("delete_objects", R"({"objects": [0, 2]})").empty());
+    CHECK_FALSE(check("delete_objects", R"({"objects": []})").empty());
+
+    CHECK(check("plate_arrange", "{}").empty());
+    CHECK(check("plate_arrange", R"({"plate": 0, "timeout_s": 30})").empty());
+    CHECK_FALSE(check("plate_arrange", R"({"plate": -1})").empty());
+}
+
+// Edge (mcp gaps PR-05 / Y4): height-range CRUD schemas (options stay on settings_set).
+TEST_CASE("height range CRUD tools are registered as changes", "[Mcp][HeightRange]")
+{
+    for (const char* name : {"add_height_range", "move_height_range", "delete_height_ranges"}) {
+        INFO(name);
+        CHECK(tool(name).listed);
+        CHECK_FALSE(tool(name).read_only);
+        CHECK(tool(name).guard == GuardClass::Mutate);
+        CHECK(tool(name).description.size() > 80);
+    }
+
+    CHECK(check("add_height_range", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    CHECK(check("add_height_range", R"({"object": 0, "min_z": 1})").empty());
+    CHECK_FALSE(check("add_height_range", R"({"object": 0})").empty());
+    CHECK_FALSE(check("add_height_range", R"({"min_z": 0, "max_z": 5})").empty());
+
+    CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5, "new_max_z": 8})").empty());
+    CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5, "new_min_z": 1, "new_max_z": 4})").empty());
+    // new_min_z / new_max_z are optional in the schema; the handler refuses when neither is given.
+    CHECK(check("move_height_range", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    CHECK_FALSE(check("move_height_range", R"({"object": 0, "min_z": 0})").empty());
+
+    CHECK(check("delete_height_ranges", R"({"object": 0, "min_z": 0, "max_z": 5})").empty());
+    CHECK(check("delete_height_ranges", R"({"object": 0, "all": true})").empty());
+    // object alone is schema-valid; the handler refuses without min_z/max_z or all.
+    CHECK(check("delete_height_ranges", R"({"object": 0})").empty());
+}
+
+// Edge (mcp gaps PR-06 / Y6): export_gcode schema (name-only write under mcp/out).
+TEST_CASE("export_gcode is registered as a change", "[Mcp][Export]")
+{
+    CHECK(tool("export_gcode").listed);
+    CHECK_FALSE(tool("export_gcode").read_only);
+    CHECK(tool("export_gcode").guard == GuardClass::Mutate);
+    CHECK(tool("export_gcode").description.size() > 80);
+
+    CHECK(check("export_gcode", R"({"name": "cube"})").empty());
+    CHECK(check("export_gcode", R"({"name": "cube.gcode", "overwrite": true, "plate": 0})").empty());
+    CHECK_FALSE(check("export_gcode", "{}").empty());
+    CHECK_FALSE(check("export_gcode", R"({"overwrite": true})").empty());
+}
+
+// Edge (mcp gaps PR-07 / Y1): rule-based painting schemas.
+TEST_CASE("painting tools are registered", "[Mcp][Painting]")
+{
+    CHECK(tool("paint_facets").listed);
+    CHECK_FALSE(tool("paint_facets").read_only);
+    CHECK(tool("paint_facets").guard == GuardClass::Mutate);
+    CHECK(tool("clear_painting").listed);
+    CHECK_FALSE(tool("clear_painting").read_only);
+    CHECK(tool("get_painting").listed);
+    CHECK(tool("get_painting").read_only);
+
+    CHECK(check("paint_facets",
+                R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "all"})")
+              .empty());
+    CHECK(check("paint_facets",
+                R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "height_band", "z_min": 0, "z_max": 5})")
+              .empty());
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "supports"})").empty());
+    CHECK(check("clear_painting", R"({"object": 0, "kind": "seam"})").empty());
+    CHECK_FALSE(check("clear_painting", R"({"object": 0})").empty());
+    CHECK(check("get_painting", R"({"object": 0})").empty());
+    CHECK_FALSE(check("get_painting", "{}").empty());
+}
+
+// Review fix (#1538 a, c): sizes, moves, turns, scale factors and copies have upper bounds; huge and infinite
+// numbers are refused by the schema before a handler runs.
+TEST_CASE("scene edit tools refuse absurd sizes, moves and counts", "[Mcp][Scene]")
+{
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10000, 1, 1]})").empty());
+    CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [-10000, 0, 10000]})").empty());
+    for (const char* bad : {R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10001, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1e300, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [0, 1, 1]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [0, 0, 10001]})",
+                            R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [1, 1, 1], "position": [-1e300, 0, 0]})"}) {
+        INFO(bad);
+        CHECK_FALSE(check("add_volume", bad).empty());
+    }
+
+    CHECK(check("transform_objects", R"({"objects": [0], "translate": [10000, -10000, 0], "rotate": [3600, 0, -3600], "scale": [100, 0.001, 1]})").empty());
+    for (const char* bad : {R"({"objects": [0], "translate": [10001, 0, 0]})", R"({"objects": [0], "translate": [0, -1e300, 0]})",
+                            R"({"objects": [0], "rotate": [3601, 0, 0]})",
+                            R"({"objects": [0], "scale": [101, 1, 1]})", R"({"objects": [0], "scale": [1e300, 1e300, 1e300]})",
+                            R"({"objects": [0], "scale": [0, 1, 1]})", R"({"objects": [0], "scale": [-1, 1, 1]})"}) {
+        INFO(bad);
+        CHECK_FALSE(check("transform_objects", bad).empty());
+    }
+
+    CHECK(check("set_instance_count", R"({"object": 0, "count": 100})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 101})").empty());
+    CHECK_FALSE(check("set_instance_count", R"({"object": 0, "count": 1000})").empty());
+}
+
+// Owner D3 (2026-12-18): clear_painting is the way out of the paint-depth refusal; paint_facets keeps it.
+TEST_CASE("clearing paint is never refused for paint depth, painting is", "[Mcp][Painting]")
+{
+    // Unlimited depth: nothing is refused.
+    for (bool mm_painted : {false, true})
+        for (bool mm_kind : {false, true})
+            for (bool clearing : {false, true})
+                CHECK(paint_depth_refusal(false, mm_painted, mm_kind, clearing).empty());
+    // Bounded depth: clearing any kind of an MM-painted object goes on.
+    for (bool mm_kind : {false, true}) {
+        CHECK(paint_depth_refusal(true, true, mm_kind, true).empty());
+        CHECK(paint_depth_refusal(true, false, mm_kind, true).empty());
+    }
+    // Bounded depth: painting an MM-painted object, or starting MM paint, is refused; other paint is not.
+    CHECK_FALSE(paint_depth_refusal(true, true, false, false).empty());
+    CHECK_FALSE(paint_depth_refusal(true, true, true, false).empty());
+    CHECK_FALSE(paint_depth_refusal(true, false, true, false).empty());
+    CHECK(paint_depth_refusal(true, false, false, false).empty());
+    CHECK(paint_depth_refusal(true, true, false, false).find("clear_painting") != std::string::npos);
+
+    CHECK(tool("clear_painting").description.find("D3") != std::string::npos);
+    // A direction too large to normalise is refused by the schema.
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "seam", "state": "enforcer", "select": "normal_direction", "max_angle": 10,
+                                          "direction": [1e308, 1e308, 0]})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "seam", "state": "enforcer", "select": "normal_direction", "max_angle": 10,
+                                    "direction": [0, 0, -1]})").empty());
 }

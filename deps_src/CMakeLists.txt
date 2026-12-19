@@ -15,7 +15,8 @@ add_subdirectory(stb_dxt)     # Header-only STB DXT compression library
 # Static libraries
 add_subdirectory(Shiny)
 add_subdirectory(admesh)
-add_subdirectory(clipper)
+# Clipper2 3.0.0 (PolyClipping), the only polygon clipping library. See deps_src/clipper2/NOTICE.md.
+add_subdirectory(clipper2)
 add_subdirectory(draco)        # Draco mesh compression, .drc files (Apache-2.0, see draco/README.md)
 add_subdirectory(colorsolver)  # nearest reachable filament mix (AGPL-3.0, see colorsolver/NOTICE)
 

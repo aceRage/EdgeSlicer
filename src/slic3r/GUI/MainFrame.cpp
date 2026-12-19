@@ -883,9 +883,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         if (evt.CmdDown() && evt.GetKeyCode() == 'P')
 #endif
         {
-            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit
+            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit.
+            // Do not touch plater() afterward: a language change may have recreated the GUI.
             wxGetApp().open_preferences();
-            plater()->get_current_canvas3D()->force_set_focus();
             return;
         }
 
@@ -4468,15 +4468,9 @@ void MainFrame::init_menubar_as_editor()
     append_menu_item(
         parent_menu, wxID_ANY, _L("Preferences") + "\t" + ctrl + ",", "",
         [this](wxCommandEvent &) {
-            PreferencesDialog dlg(this);
-            dlg.ShowModal();
-            plater()->get_current_canvas3D()->force_set_focus();
-#if ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-            if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
-#else
-            if (dlg.seq_top_layer_only_changed())
-#endif
-                plater()->refresh_print();
+            // Use GUI_App::open_preferences so language changes are applied only
+            // after the stack PreferencesDialog has been destroyed.
+            wxGetApp().open_preferences();
         },
         "", nullptr, []() { return true; }, this, 1);
     append_menu_item(
@@ -4503,9 +4497,9 @@ void MainFrame::init_menubar_as_editor()
     append_menu_item(
         m_topbar->GetTopMenu(), wxID_ANY, _L("Preferences") + "\t" + ctrl + "P", "",
         [this](wxCommandEvent &) {
-            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit
+            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit.
+            // Do not touch plater() afterward: a language change may have recreated the GUI.
             wxGetApp().open_preferences();
-            plater()->get_current_canvas3D()->force_set_focus();
         },
         "", nullptr, []() { return true; }, this);
     // Themes live in a window of their own so Preferences stays quick to open. No shortcut: the

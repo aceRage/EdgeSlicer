@@ -7,6 +7,7 @@
 #include "../BoundingBox.hpp"
 #include "../ClipperUtils.hpp"
 #include "../Config.hpp"
+#include "../ConsistentLayerTime.hpp"
 #include "../ExPolygon.hpp"
 #include "../Geometry/ConvexHull.hpp"
 #include "../Line.hpp"
@@ -143,7 +144,9 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     const bool   wrapping         = opt_bool("enable_wrapping_detection");
     // Reasons a tower is printed with no tool change to purge for: the ones that stop
     // normalize_fdm_2 clearing enable_prime_tower. Its mixed-filament case is not modelled.
-    const bool   need_wipe_tower  = smooth_timelapse || wrapping;
+    // Edge (consistent layer time PR 4): the single-filament time tower, a tower on every layer (Type 1 or Type 2).
+    const bool   time_tower       = consistent_layer_time_tower_possible(config, filaments_cnt);
+    const bool   need_wipe_tower  = smooth_timelapse || wrapping || time_tower;
 
     // Fewer than two filaments cannot make a tool change, so only wrapping detection or smooth
     // timelapse print a tower then. The flush volume is no proof of one: it is read from the

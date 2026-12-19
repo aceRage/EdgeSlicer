@@ -384,6 +384,16 @@ public:
     Point           gcode_to_point(const Vec2d &point) const;
     Vec2d point_to_gcode_quantized(const Point& point) const;
     const FullPrintConfig &config() const { return m_config; }
+    // Edge (consistent layer time): the target of this export in seconds (consistent_layer_time_effective_target() of
+    // the export's filaments), 0 when the mode is off or does nothing here (more than one filament included).
+    float consistent_layer_time_target() const { return m_consistent_layer_time_target; }
+    // PR 7: the automatic target (consistent_layer_time_auto()): the target is decided by the CoolingBuffer at the last
+    // layer, so consistent_layer_time_target() is 0 while the mode still acts.
+    bool  consistent_layer_time_auto() const { return m_consistent_layer_time_auto; }
+    // The mode acts in this export: a target above 0, or the automatic target.
+    bool  consistent_layer_time_acts() const { return m_consistent_layer_time_target > 0.f || m_consistent_layer_time_auto; }
+    // The filaments' cooling floor (consistent_layer_time_cooling_floor()).
+    float consistent_layer_time_floor() const { return m_consistent_layer_time_floor; }
     const Layer*    layer() const { return m_layer; }
     GCodeWriter&    writer() { return m_writer; }
     const GCodeWriter& writer() const { return m_writer; }
@@ -576,7 +586,16 @@ private:
         const bool                       prime_extruder = false);
     // Edge (min_layer_time_pause): the park-and-return block that ends a layer whose pause target is `target`
     // seconds (see GCode/MinLayerTimePause.hpp), or empty when there is nowhere to park.
-    std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target);
+    // Edge (consistent layer time PR 3): clt_wait != cltwOff makes it the mode's wait block (cltwPrimeTower parks
+    // over the prime tower when there is one), with extra_retract mm taken and given back at the park position.
+    // Edge (consistent layer time PR 4): builds m_min_layer_pause_sites once; the point over the tower's middle the time
+    // tower's wait stands at (none without a reachable tower).
+    void                 ensure_min_layer_pause_sites(const Print &print);
+    std::optional<Vec2d> time_tower_wait_point(const Print &print);
+    // Edge (consistent layer time PR 5, D10): tower_shuttle lets a wait over the time tower travel slowly over it with no
+    // extrusion instead of standing (the DWELL tag line carries the span, CoolingBuffer writes the moves).
+    std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
+                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false);
     // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
     // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
     // and export G-code into file.
@@ -859,6 +878,13 @@ private:
     // After CoolingBuffer / before FanMover. Null when mode is Off (streaming, no extra buffer).
     std::unique_ptr<LayerTimeSpeedSmoothingFilter> m_layer_time_speed_smoothing;
     std::unique_ptr<SpiralVase>                    m_spiral_vase;
+    // Edge (consistent layer time): see consistent_layer_time_target(). Set in _do_export before the CoolingBuffer.
+    float                                          m_consistent_layer_time_target { 0.f };
+    bool                                           m_consistent_layer_time_auto { false };
+    float                                          m_consistent_layer_time_floor { 0.f };
+    // PR 7 (task B): the last layer ended with the mode's own G-code (CLT_ONLY tags), so the next layer change's retract
+    // and wipe happen where that G-code left the head (over the time tower or the park spot): the mode's own too.
+    bool                                           m_clt_only_tail { false };
 
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
     

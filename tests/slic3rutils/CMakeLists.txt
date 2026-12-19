@@ -87,6 +87,7 @@ add_executable(${_TEST_NAME}_tests
     library_index_tests.cpp
     vendor_connector_tests.cpp
     ascii_ctype_tests.cpp
+    test_small_area_infill_flow_compensation.cpp
     vault_provider_tests.cpp
     vendor_csv_split_tests.cpp
     step_mesh_tests.cpp
@@ -385,6 +386,9 @@ if (WIN32)
 endif()
 
 catch_discover_tests(${_TEST_NAME}_tests TEST_PREFIX "${_TEST_NAME}: ")
+
+# Native curve interaction tests (Orca #15603).
+add_subdirectory(curve_editor_gui)
 # add_test(${_TEST_NAME}_tests ${_TEST_NAME}_tests "${CATCH_EXTRA_ARGS} exclude:[NotWorking]")
 
 # ASan helpers are multi-gigabyte; skip the install copy on those builds.

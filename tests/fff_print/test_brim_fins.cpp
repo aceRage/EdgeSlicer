@@ -1341,3 +1341,76 @@ TEST_CASE("Brim fins BF-4: a Brim Ears point on a corner follows the layout, one
         CHECK(slices.front().tines.size() == want + 1);
     }
 }
+
+// --- the neighbour check (Print::check_brim_fin_neighbours) ------------------------------------------------------------
+
+namespace {
+
+// The 40 x 40 x 5 mm block at `pos` on the plate whose origin is `plate_origin` (instance offsets include the plate's
+// origin, as the GUI and CLI lay plates out), on a 200 x 200 mm bed. True when the brim step warns that a fin's foot
+// reaches the edge of the build plate.
+bool fin_foot_off_bed_warning(const Vec3d &plate_origin, const Vec2d &pos, const Settings &extra = {})
+{
+    BfPrint      p;
+    ModelObject *object = p.model.add_object();
+    object->name        = "block";
+    object->add_volume(make_cube(40., 40., 5.));
+    object->add_instance()->set_offset(plate_origin + Vec3d(pos.x(), pos.y(), 0.));
+    object->ensure_on_bed();
+    p.config = bf_config(extra, 1);
+    p.print.auto_assign_extruders(object);
+    p.print.set_plate_origin(plate_origin);
+    p.print.apply(p.model, p.config);
+    p.print.set_status_silent();
+    p.print.process();
+    REQUIRE(! p.po().brim_fin_foot().empty());
+    bool off_bed = false;
+    for (const PrintStateBase::Warning &w : p.print.step_state_with_warnings(psSkirtBrim).warnings)
+        if (w.message_id == PrintStateBase::SlicingBrimFinsNeighbour && w.message.find("edge of the build plate") != std::string::npos)
+            off_bed = true;
+    return off_bed;
+}
+
+} // namespace
+
+TEST_CASE("Brim fins: the off-the-bed warning reads the plate the print is on", "[SupportMaterial][BrimFins][Regression]")
+{
+    // The global bed the brim code reads, as the GUI leaves it at the last explicit slice: the plate-local 200 x 200 bed.
+    // The check read it too and compared it with feet on their plate, so every plate but the first warned.
+    struct RestoreBed
+    {
+        Polygon saved = Model::printSpeedMap.bed_poly;
+        ~RestoreBed() { Model::printSpeedMap.bed_poly = saved; }
+    } restore_bed;
+    Model::printSpeedMap.bed_poly = Polygon::new_scale({ Vec2d(0., 0.), Vec2d(200., 0.), Vec2d(200., 200.), Vec2d(0., 200.) });
+    const Vec3d plate1(0., 0., 0.), plate2(250., 0., 0.), plate4(0., -250., 0.);
+
+    SECTION("a centred block warns on no plate")
+    {
+        CHECK_FALSE(fin_foot_off_bed_warning(plate1, Vec2d(80., 80.)));
+        CHECK_FALSE(fin_foot_off_bed_warning(plate2, Vec2d(80., 80.)));
+        CHECK_FALSE(fin_foot_off_bed_warning(plate4, Vec2d(80., 80.)));
+    }
+    SECTION("a block against the edge warns on every plate")
+    {
+        // 1 mm from the left edge: the corner fins reach past it.
+        CHECK(fin_foot_off_bed_warning(plate1, Vec2d(1., 80.)));
+        CHECK(fin_foot_off_bed_warning(plate2, Vec2d(1., 80.)));
+        CHECK(fin_foot_off_bed_warning(plate4, Vec2d(80., 159.)));
+    }
+    SECTION("this print's bed, not the global one")
+    {
+        // A stale global from another printer (a 100 mm bed) neither adds a warning nor takes one away.
+        Model::printSpeedMap.bed_poly = Polygon::new_scale({ Vec2d(0., 0.), Vec2d(100., 0.), Vec2d(100., 100.), Vec2d(0., 100.) });
+        CHECK_FALSE(fin_foot_off_bed_warning(plate1, Vec2d(140., 140.)));
+        Model::printSpeedMap.bed_poly = Polygon::new_scale({ Vec2d(-500., -500.), Vec2d(500., -500.), Vec2d(500., 500.), Vec2d(-500., 500.) });
+        CHECK(fin_foot_off_bed_warning(plate2, Vec2d(159., 80.)));
+    }
+    SECTION("the excluded area counts as off the bed")
+    {
+        // A 60 x 60 mm excluded corner: a block centred on the plate is clear of it, one just beside it is not.
+        const Settings excl{ { "bed_exclude_area", "0x0,60x0,60x60,0x60" } };
+        CHECK_FALSE(fin_foot_off_bed_warning(plate2, Vec2d(80., 80.), excl));
+        CHECK(fin_foot_off_bed_warning(plate2, Vec2d(61., 10.), excl));
+    }
+}

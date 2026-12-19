@@ -4,7 +4,6 @@
 	#undef assert
 #endif
 
-#include "clipper.hpp"
 #include "ShortestPath.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "KDTreeIndirect.hpp"
@@ -15,6 +14,7 @@
 #include <cmath>
 #include <cassert>
 #include <memory>
+#include <unordered_map>
 
 namespace Slic3r {
 
@@ -1118,6 +1118,87 @@ void chain_and_reorder_extrusion_paths(std::vector<ExtrusionPath> &extrusion_pat
 	reorder_extrusion_paths(extrusion_paths, chain_extrusion_paths(extrusion_paths, start_near));
 }
 
+// Edge: the pieces of a CLOSED wall loop, split by role, put back into one loop.
+//
+// chain_extrusion_paths() is a greedy matcher of path ends. It is right whenever every junction of the
+// loop is a distinct point, but a loop that passes through one point twice (a spike that leaves the
+// overhang boundary and comes back through the same crossing point, as the fuzzy skin start vertex
+// makes) has four path ends there, all at distance 0, and the greedy match can pair the wrong two: the
+// spike is closed off on its own and the result is two loops joined by a long gap - in G-code a
+// travel in the middle of the wall. Which pair it takes depends only on the order the clipper returns
+// the pieces in, so it changed with Clipper2.
+//
+// So: chain greedily exactly as before, and only if that leaves a gap (a path whose last point is not
+// the next path's first point, the last path included) rebuild the order as one Euler circuit over the
+// path ends (Hierholzer), starting at start_near's end if it is one, paths reversed where the circuit
+// walks them backwards. If the ends admit no single circuit (an end of odd degree, or two separate
+// pieces), the greedy result is kept as it is. A loop without a gap comes out exactly as from
+// chain_and_reorder_extrusion_paths().
+void chain_and_reorder_closed_loop_paths(std::vector<ExtrusionPath> &extrusion_paths, const Point *start_near)
+{
+	// A copy: callers pass a point of one of the paths, which the reorder below moves.
+	const bool  has_start = start_near != nullptr;
+	const Point start_pt  = has_start ? *start_near : Point();
+	chain_and_reorder_extrusion_paths(extrusion_paths, start_near);
+	const size_t n_edges = extrusion_paths.size();
+	if (n_edges < 2)
+		return;
+	bool gap = false;
+	for (size_t i = 0; i < n_edges && ! gap; ++ i)
+		gap = extrusion_paths[i].last_point() != extrusion_paths[(i + 1) % n_edges].first_point();
+	if (! gap)
+		return;
+
+	// Nodes are the distinct path ends; edge i joins the nodes of path i's first and last point.
+	std::unordered_map<Point, size_t, PointHash> node_of;
+	auto node = [&node_of](const Point &pt) { return node_of.emplace(pt, node_of.size()).first->second; };
+	struct Arc { size_t edge; size_t to; bool reversed; };
+	std::vector<std::vector<Arc>> adjacent;
+	for (size_t i = 0; i < n_edges; ++ i) {
+		const size_t u = node(extrusion_paths[i].first_point());
+		const size_t v = node(extrusion_paths[i].last_point());
+		if (adjacent.size() < node_of.size())
+			adjacent.resize(node_of.size());
+		adjacent[u].push_back({ i, v, false });
+		adjacent[v].push_back({ i, u, true });
+	}
+	for (const std::vector<Arc> &arcs : adjacent)
+		if (arcs.size() % 2 != 0)
+			return;
+
+	size_t start = node_of.at(extrusion_paths.front().first_point());
+	if (has_start)
+		if (auto it = node_of.find(start_pt); it != node_of.end())
+			start = it->second;
+
+	// Hierholzer, iterative: walk unused edges until stuck, then back off, emitting edges as it does.
+	std::vector<size_t> next_arc(adjacent.size(), 0);
+	std::vector<char>   used(n_edges, 0);
+	std::vector<std::pair<size_t, const Arc*>> stack{ { start, nullptr } };
+	std::vector<std::pair<size_t, bool>> circuit;
+	circuit.reserve(n_edges);
+	while (! stack.empty()) {
+		const size_t at = stack.back().first;
+		std::vector<Arc> &arcs = adjacent[at];
+		while (next_arc[at] < arcs.size() && used[arcs[next_arc[at]].edge])
+			++ next_arc[at];
+		if (next_arc[at] == arcs.size()) {
+			if (const Arc *arrived_by = stack.back().second; arrived_by != nullptr)
+				circuit.emplace_back(arrived_by->edge, arrived_by->reversed);
+			stack.pop_back();
+		} else {
+			const Arc &arc = arcs[next_arc[at]];
+			used[arc.edge] = 1;
+			stack.emplace_back(arc.to, &arc);
+		}
+	}
+	if (circuit.size() != n_edges)
+		return; // the ends fall into separate pieces: no single loop to make
+	std::reverse(circuit.begin(), circuit.end());
+	// The const overload: the header's non-const declaration has no definition.
+	reorder_extrusion_paths(extrusion_paths, static_cast<const std::vector<std::pair<size_t, bool>>&>(circuit));
+}
+
 std::vector<size_t> chain_expolygons(const ExPolygons &input_exploy) {
 	Points points;
 	for (const ExPolygon &exploy : input_exploy) {
@@ -2018,22 +2099,6 @@ Polylines chain_polylines(Polylines &&polylines, const Point *start_near)
 	svg_draw_polyline_chain("chain_polylines-final", iRun, out);
 #endif /* DEBUG_SVG_OUTPUT */
 	return out;
-}
-
-template<class T> static inline T chain_path_items(const Points &points, const T &items)
-{
-	auto segment_end_point = [&points](size_t idx, bool /* first_point */) -> const Point& { return points[idx]; };
-	std::vector<std::pair<size_t, bool>> ordered = chain_segments_greedy<Point, decltype(segment_end_point)>(segment_end_point, points.size(), nullptr);
-	T out;
-	out.reserve(items.size());
-	for (auto &segment_and_reversal : ordered)
-		out.emplace_back(items[segment_and_reversal.first]);
-	return out;
-}
-
-ClipperLib::PolyNodes chain_clipper_polynodes(const Points &points, const ClipperLib::PolyNodes &items)
-{
-	return chain_path_items(points, items);
 }
 
 // BBS
