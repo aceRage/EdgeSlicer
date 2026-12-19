@@ -317,11 +317,11 @@ TEST_CASE("an accepted profile at the edges of the rules slices to a bounded lay
         const LayerProfileCheck check = check_layer_height_profile(profile, limits);
         INFO(check.message);
         REQUIRE(check.ok());
-        const std::vector<Slic3r::coordf_t> series = Slic3r::generate_object_layers(cube.params, profile, false);
+        const std::vector<double> series = Slic3r::generate_object_layers(cube.params, profile, false);
         REQUIRE(series.size() % 2 == 0);
         CHECK(series.size() / 2 <= std::size_t(top / (lo - tol)) + 2);
         CHECK(series.size() / 2 + 2 >= std::size_t(top / (hi + tol)));
-        for (Slic3r::coordf_t z : series)
+        for (double z : series)
             CHECK(std::isfinite(z));
         REQUIRE_FALSE(series.empty());
         CHECK(series.back() <= top + hi + tol);
