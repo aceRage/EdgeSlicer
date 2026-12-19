@@ -131,7 +131,7 @@ std::string check_project_config_value(const std::string& key, const std::vector
                 return key + ": each volume is 0.." + std::to_string(int(kMaxFlushVolume)) + " mm3";
             const std::size_t in_block = i % block;
             if (in_block / filaments == in_block % filaments && values[i] > kFlushDiagonalEpsilon)
-                return key + ": a filament flushes nothing into itself (the diagonal is 0)";
+                return key + ": a filament flushes nothing into itself (the diagonal is 0, at most 0.5)";
         }
         return {};
     }
