@@ -433,7 +433,7 @@ TEST_CASE("work list compat: the store's list and Start", "[WorkList]")
     const json rows = json::array({ u1_row("sm:U1-0001"), u1_row("sm:U1-0002") });
 
     // A job needing ABS on a U1 that has none.
-    Reply a = s.add(add_body(0, file, json{ { "printer", "sm:U1-0001" } }, "ABS"), json(), "desktop", NOW);
+    Reply a = s.add(add_body(0, file, json{ { "printer", "sm:U1-0001" } }, "ABS"), u1_row("sm:U1-0001"), "desktop", NOW);
     REQUIRE(a.status == 200);
     const std::string blocked = a.body["id"];
     const long long   rev0    = s.snapshot().rev;
