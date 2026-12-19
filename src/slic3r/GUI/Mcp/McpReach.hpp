@@ -16,8 +16,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <string>
 #include <vector>
+
+namespace Slic3r { struct SlicingParameters; }
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
@@ -119,5 +122,45 @@ bool has_layer_request(const nlohmann::json& args);
 //   layer_z_range [zl, zh] from the first layer whose top reaches zl to the first whose top reaches zh.
 // Only one of them per call.
 LayerPick resolve_layer_request(const nlohmann::json& args, const std::vector<double>& zs, LayerSpan current);
+
+// ---- variable layer height profile (set_layer_height_profile, review fix 2026-12-18) -----------
+
+// A profile is the flat list ModelObject::layer_height_profile keeps: z0, h0, z1, h1, ... (mm above the object's
+// bottom, not counting a raft). What the slicer takes (PrintObject::update_layer_height_profile, generate_object_layers):
+//   - an even length, at least two pairs; at most kMaxLayerProfilePairs pairs (the editor's densest profile, one pair
+//     per 0.1 mm, stays far below it);
+//   - every number finite;
+//   - the first z at 0 and the last z at the object's top, both within kLayerProfileZTolerance (the slicer silently
+//     drops a profile whose last z is off by more and slices the process layer height instead);
+//   - z never going down. Equal neighbours are allowed: Adaptive writes the first layer's top twice (once ending the
+//     first layer, once starting the next), and a profile made from height ranges steps at a range's edge the same way;
+//   - every height within [min_height, max_height] (kLayerProfileHeightTolerance either side): the slicer does not
+//     clamp, and a height of 0 never reaches the top.
+constexpr std::size_t kMaxLayerProfilePairs        = 20000;
+constexpr double      kLayerProfileZTolerance      = 1e-3; // PrintObject::update_layer_height_profile's own tolerance
+constexpr double      kLayerProfileHeightTolerance = 1e-4;
+
+struct LayerProfileLimits
+{
+    double object_height = 0.; // SlicingParameters::object_print_z_uncompensated_height()
+    double min_height    = 0.;
+    double max_height    = 0.;
+};
+
+// The limits a profile for an object sliced with `params` must keep: the top from the parameters, and the heights the
+// parameters' min/max layer height allow, widened to the first layer height and to each of `extra_heights` (the
+// layer_height of the object's height ranges): Adaptive and a profile made from height ranges copy those in as they
+// are, so a profile the app made itself always passes.
+LayerProfileLimits layer_profile_limits(const Slic3r::SlicingParameters& params, const std::vector<double>& extra_heights);
+
+struct LayerProfileCheck
+{
+    std::string rule;    // "" when the profile may be set; else pair_count, finite, first_z, ascending, last_z, height
+    std::string message; // names the rule and the limits
+    bool        ok() const { return rule.empty(); }
+};
+
+// Checks a non-empty profile against `limits` (an empty one clears the profile and needs no check).
+LayerProfileCheck check_layer_height_profile(const std::vector<double>& profile, const LayerProfileLimits& limits);
 
 }}} // namespace Slic3r::GUI::Mcp
