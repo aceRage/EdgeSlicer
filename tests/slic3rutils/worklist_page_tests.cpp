@@ -334,7 +334,7 @@ TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkLis
     const json out = page_rows(rows, now);
     REQUIRE(out.size() == 6);
     CHECK(out[0] == json({ { "id", "sm:U1-1" }, { "name", "U1 left" }, { "model", "Snapmaker U1" }, { "kind", "" }, { "online", true },
-                           { "state", "idle" }, { "plate_offered", true }, { "can_send", false } }));
+                           { "state", "idle" }, { "plate_offered", true }, { "can_send", false }, { "can_auto", false } })); // PR 7: can_auto
     CHECK(out[1]["state"] == "printing");
     CHECK(out[1]["plate_offered"] == false);
     CHECK(out[2]["state"] == "unknown");
