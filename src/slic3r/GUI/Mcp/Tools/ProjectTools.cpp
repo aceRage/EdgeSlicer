@@ -315,12 +315,14 @@ void register_project_tools(CommandCatalog& catalog)
 
     NativeCommand import = change_tool(
         "project_import", L("Import model"), "Project",
-        "Add a model file's objects to the project on screen: .stl, .step / .stp, .amf, or a .3mf read for its geometry "
-        "only (its settings, plates and presets are not taken). `path` is a full path to a local file, which is only "
-        "read. Refused: a path on another machine, an address, a sliced file, .obj (it can name a second file to "
-        "read), archives. The reply lists the objects added, by their index in object_list. If the file makes the app "
-        "ask something (units, a part too small, several parts), the reply is blocked_by_dialog: answer with "
-        "dialog_answer, then app_wait the job.",
+        "Add a model file's objects to the project on screen: .stl, .step / .stp, .amf, .obj, .gltf / .glb, .fbx (when "
+        "the build has the texture import), or a .3mf read for its geometry only (its settings, plates and presets are "
+        "not taken). `path` is a full path to a local file, which is only read, in place. The files an .obj, .gltf or "
+        ".fbx names (.mtl, images, .bin buffers, textures) are read only from that file's own folder. Refused: a path "
+        "on another machine, an address, a sliced file, archives. The reply lists the objects added, by their index in "
+        "object_list. If the file makes the app ask something (units, a part too small, several parts, the colour "
+        "dialog of an .obj / .gltf, the Texture-to-Multicolor dialog of an .fbx), the reply is blocked_by_dialog: "
+        "answer it (widget_list {target:\"dialog\"}, widget_click, dialog_answer), then app_wait the job.",
         object_schema({{"path", prop("string", "Full path of a local model file.")}}, {"path"}),
         [](const json& args, ToolContext& ctx) {
             const std::string given  = arg_string(args, "path");

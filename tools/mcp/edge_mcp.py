@@ -1912,7 +1912,7 @@ def check_commands(copy, client, report, out, with_printer=False):
     * settings_set a process value and read it back with settings_get;
     * plate_slice, wait for done, view_set preview, a canvas picture of the Preview;
     * project_save into <datadir>/mcp/out, project_new, project_open of the saved file;
-    * the file rules: a path on another machine, an address, a sliced file, a relative path and .obj are refused
+    * the file rules: a path on another machine, an address, a sliced file, a relative path, an .svg and a .zip are refused
       before anything is opened; a save takes a name only; a file opened from outside the data folder is not written
       by the app's own File > Save;
     * settings_set refuses the keys of a printer's address, a program and a file; a dialog met inside a command
@@ -1972,7 +1972,7 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("open_stl_as_project", "project_open", {"path": str(out / "cube.stl")}, "unsupported_type"),
             ("open_missing", "project_open", {"path": str(out / "no_such_file.3mf")}, "no_such_file"),
             ("import_unc", "project_import", {"path": unc.replace(".3mf", ".stl")}, "network_path"),
-            ("import_obj", "project_import", {"path": str(out / "cube.obj")}, "unsupported_type"),
+            ("import_svg", "project_import", {"path": str(out / "cube.svg")}, "unsupported_type"),
             ("import_zip", "project_import", {"path": str(out / "cube.zip")}, "unsupported_type"),
             ("save_path", "project_save", {"name": str(out / "never.3mf")}, "invalid_name"),
             ("save_up", "project_save", {"name": "..\\never"}, "invalid_name"),
