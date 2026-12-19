@@ -217,15 +217,30 @@ def main():
         inst.start()
         hub = Hub(inst.hub)
 
-        L.row("A0", "the switch needs the acknowledgement; the list runs")
+        L.row("A0", "the switch is the PC's, needs the acknowledgement; the list runs")
+        # The phone / LAN side never reaches it: not through the token routes, not on the public port.
+        body = json.dumps({"rev": hub.rev(), "auto_start": True, "acknowledged": True}).encode()
+        pub = inst.hub["port"]
+        for url, hdrs in (("http://127.0.0.1:%d/r/%s/hub/worklist/printers/%s/rule" % (pub, g.TOKEN, U1_ENC), {"Content-Type": "application/json"}),
+                          ("http://127.0.0.1:%d/hub/worklist/printers/%s/rule" % (pub, U1_ENC), hub.h),
+                          ("http://127.0.0.1:%d/r/%s/i/%d/api/hub/worklist/printers/%s/rule" % (pub, g.TOKEN, inst.pid, U1_ENC), {"Content-Type": "application/json"})):
+            req = urllib.request.Request(url, method="POST", data=body, headers=hdrs)
+            try:
+                code = urllib.request.urlopen(req, timeout=20).status
+            except urllib.error.HTTPError as e:
+                code = e.code
+            except OSError:
+                code = 0
+            L.check(code != 200, "the switch is refused from %s (%s)" % (url.split("/", 3)[3].split("/printers")[0], code))
+        L.check(not hub.rule().get("auto_start"), "... and is still off")
+        st, r = hub.post("/printers/%s/rule" % U1_ENC, {"rev": hub.rev(), "auto_start": True})
+        L.check(st == 400 and r.get("code") == "acknowledge_required", "on without the acknowledgement is refused (%s %s)" % (st, r.get("code")))
         t0 = time.time()
         while True:  # the U1 row appears after the hub's first poll of it
-            st, r = hub.post("/printers/%s/rule" % U1_ENC, {"rev": hub.rev(), "auto_start": True})
-            if r.get("code") != "unknown_printer" or time.time() - t0 > 60:
+            st, r = hub.post("/printers/%s/rule" % U1_ENC, {"rev": hub.rev(), "auto_start": True, "acknowledged": True})
+            if r.get("code") != "unknown_printer" or time.time() - t0 > 90:
                 break
             time.sleep(5)
-        L.check(st == 400 and r.get("code") == "acknowledge_required", "on without the acknowledgement is refused (%s %s)" % (st, r.get("code")))
-        st, r = hub.post("/printers/%s/rule" % U1_ENC, {"rev": hub.rev(), "auto_start": True, "acknowledged": True})
         L.check(st == 200 and hub.rule().get("auto_start") is True, "on with it is taken (%s %s)" % (st, r.get("code", "")))
         st, r = hub.post("/pause", {"paused": False})
         L.check(st == 200 and hub.list().get("paused") is False, "the list runs (%s)" % st)
@@ -253,7 +268,7 @@ def main():
         finish_print(hub, ctl, j1)
         seen = hub.hold_still(j2, 35)
         L.check(not (seen & {"sending", "printing"}) and start_requests(ctl) == 1, "the second job did not start (%s)" % sorted(s for s in seen if s))
-        w = hub.wait_reason(j2, "plate_not_cleared", 30)
+        w = hub.wait_reason(j2, "plate_not_cleared", 120)  # after the 60 s cooldown
         L.check(w.get("reason") == "plate_not_cleared", "... it waits for a new plate confirmation (%s)" % w)
 
         L.row("A3", "not before")

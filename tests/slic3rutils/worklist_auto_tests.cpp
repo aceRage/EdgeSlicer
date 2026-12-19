@@ -7,6 +7,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <functional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -533,12 +534,14 @@ TEST_CASE("work list auto store: a finished print waits for a new token and the 
     done["task"]     = "Bracket.gcode";
     CHECK(h.tick(NOW + 100, done).ticket.empty()); // finished: the job is Done; the token was spent
     REQUIRE(h.snap().jobs.size() == 1);
-    CHECK(h.s.list(NOW + 100).body["jobs"][0]["auto_wait"]["reason"] == "plate_not_cleared");
-    REQUIRE(h.s.plate_clear("sm:U1-0001", done, "phone", NOW + 110).status == 200);
-    json done2      = done;
-    done2["status_at"] = NOW + 119;
-    CHECK(h.tick(NOW + 120, done2).ticket.empty());
-    CHECK(h.s.list(NOW + 120).body["jobs"][0]["auto_wait"]["reason"] == "cooldown");
+    CHECK(h.snap().tokens.at("sm:U1-0001").used);
+    // Just finished: the cooldown comes first (the plate may still be hot or held by the part).
+    CHECK(h.s.list(NOW + 100).body["jobs"][0]["auto_wait"]["reason"] == "cooldown");
+    json done2         = done;
+    done2["status_at"] = NOW + 164;
+    CHECK(h.tick(NOW + 165, done2).ticket.empty());
+    CHECK(h.s.list(NOW + 165).body["jobs"][0]["auto_wait"]["reason"] == "plate_not_cleared");
+    REQUIRE(h.s.plate_clear("sm:U1-0001", done2, "phone", NOW + 166).status == 200);
     json done3         = done;
     done3["status_at"] = NOW + 169;
     const Store::AutoTick t2 = h.tick(NOW + 170, done3);
@@ -703,7 +706,11 @@ TEST_CASE("work list auto store: a print seen from elsewhere voids the token (tw
     json idle     = u1_row("sm:U1-0001", "complete", NOW + 200);
     idle["task"]  = "from_another_pc.gcode";
     CHECK(h.tick(NOW + 200, idle).ticket.empty());
-    CHECK(h.s.list(NOW + 200).body["jobs"][0]["auto_wait"]["reason"] == "plate_not_cleared");
+    CHECK(h.s.list(NOW + 200).body["jobs"][0]["auto_wait"]["reason"] == "cooldown");
+    idle["status_at"] = NOW + 299;
+    CHECK(h.tick(NOW + 300, idle).ticket.empty());
+    CHECK(h.s.list(NOW + 300).body["jobs"][0]["auto_wait"]["reason"] == "plate_not_cleared");
+    CHECK(h.snap().tokens.at("sm:U1-0001").voided);
 }
 
 TEST_CASE("work list auto store: the hub watches the printers only while something is armed", "[WorkList]")
