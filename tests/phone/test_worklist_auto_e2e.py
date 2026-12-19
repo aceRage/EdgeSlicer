@@ -13,7 +13,8 @@ Rows:
       spent) -> plate_not_cleared again
   A3  not before: with a new plate confirmation, a job whose not-before is an hour away waits
   A4  quiet hours: the same job, not-before cleared, waits through quiet hours that cover now
-  A5  a failed automatic send (the fake answers the print start with 500): the job is Failed, the
+  A5  a failed automatic send (the fake answers the print start with 500 after the upload): the job
+      is Unknown (the file is on the printer), the
       lane paused, nothing is sent again; queued again with a new confirmation it still waits
       (lane_paused) until the lane is resumed, then starts exactly once
   A6  an interrupted send: the hub stops with a job in Sending (trigger auto); after the restart it
@@ -296,14 +297,16 @@ def main():
         st, r = hub.post("/settings", {"rev": hub.rev(), "quiet_hours": None})
         L.check(st == 200, "quiet hours off (%s)" % st)
         j = hub.wait_job(j2, lambda j: j.get("state") in ("failed", "unknown", "printing"), 150)
-        L.check((j or {}).get("state") == "failed", "the start was tried and the job is Failed (%s %s)"
+        # The file reached the printer and its start was refused: the send cannot rule out that it
+        # printed, so it is Unknown (a send in doubt), never Failed-and-retried.
+        L.check((j or {}).get("state") == "unknown", "the start was tried and the job is Unknown (%s %s)"
                 % ((j or {}).get("state"), ((j or {}).get("attempt") or {}).get("error", "")))
         L.check(hub.rule().get("lane_paused") is True, "the lane is paused (%s)" % hub.rule())
         tries = start_requests(ctl)
         L.check(tries >= 2 and len(fake_files(ctl).get("started") or []) == 1, "the print start was asked and refused (%d requests in all)" % tries)
         g.http(ctl + "/fake/fail_start?on=0")
         hub.hold_still(j2, 30)
-        L.check(start_requests(ctl) == tries and (hub.job(j2) or {}).get("state") == "failed", "it is not sent again by itself")
+        L.check(start_requests(ctl) == tries and (hub.job(j2) or {}).get("state") == "unknown", "it is not sent again by itself")
         st, r = hub.post("/jobs/%s/requeue" % j2, {"rev": hub.rev()})
         L.check(st == 200, "queued again by a person (%s %s)" % (st, r.get("code", "")))
         hub.plate_clear()
