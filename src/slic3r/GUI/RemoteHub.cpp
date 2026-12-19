@@ -37,6 +37,7 @@
 #include "slic3r/Utils/HubPairing.hpp"    // LAN discovery: the TXT record, pairing requests, known-phone reconnect
 #include "slic3r/Utils/HubAnnounce.hpp"   // LAN discovery: the OS mDNS registration
 #include "slic3r/Utils/WorkListStore.hpp"   // the Work List's store and its /hub/worklist routes
+#include "slic3r/Utils/WorkListPhone.hpp"   // PR 9: the app's /r/<token>/worklist routes (D13)
 #include "slic3r/Utils/HubMoonrakerThumb.hpp" // a printer's own job picture when the archive has none
 #include "slic3r/Utils/HubMosaic.hpp"     // the TV wall's camera mosaic (one H.264 stream per page)       // SIGTERM/SIGINT/SIGHUP -> the tray's Quit, and the shutdown safety net
 
@@ -2766,7 +2767,10 @@ std::vector<std::string> Testing::pair_features()
                                    "printer_camera_bambu",
                                    // skip objects v1 (SkipObjects.hpp): skip_objects on the printer rows, GET
                                    // /api/printers/<id>/objects and action=skip_objects on /control
-                                   SkipObjects::PAIR_FEATURE };
+                                   SkipObjects::PAIR_FEATURE,
+                                   // GET/POST /r/<token>/worklist...: the Work List for the app (WorkListPhone.hpp,
+                                   // tests/design_work_list_queue.md section 8; D13: no auto-start switch, no lane resume)
+                                   WorkList::Phone::FEATURE };
     for (const std::string& s : SliceV1::pair_features())
         f.push_back(s);
     for (const std::string& s : PaintV1::pair_features())
@@ -4927,6 +4931,11 @@ private:
     void  handle_hub(tcp::socket& client, Request& r);
     // /hub/worklist*: the Work List's store (WorkListStore.hpp). No dispatch yet (design PR 5+).
     void  handle_worklist(tcp::socket& client, Request& r);
+    // PR 9: the same store through the token plane (/r/<token>/worklist...), limited to what the
+    // app may do (WorkList::Phone); `rest` is the path after "/worklist".
+    void  handle_worklist_phone(tcp::socket& client, Request& r, const std::string& rest);
+    // A person's Start (the PC's tab or the app): decide, write Sending, hand the ticket to a window.
+    WorkList::Reply worklist_start(const std::string& job_id, const json& b, long prefer_pid);
     json  printer_row(const std::string& id); // one row of printers_json(), or null
     void  handle_phone(tcp::socket& client, Request& r, const std::string& rest);
     void  start_go2rtc();
@@ -8746,35 +8755,9 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
             break;
         }
         case WorkList::Route::Kind::Start: {
-            // Work List PR 5: a person's Start from the confirm sheet. The hub decides and writes
-            // Sending before anything leaves the PC, then hands a single-use ticket to a slicer window.
-            if (worklist_dispatch_off()) {
-                out = WorkList::Reply{ 409, json{ { "error", "Starting from the Work List is switched off on this PC (EDGE_WORKLIST_NO_DISPATCH)." },
-                                                  { "code", "dispatch_off" } } };
-                break;
-            }
             long pid = 0;
             if (b.contains("instance_pid") && b["instance_pid"].is_number_integer()) pid = (long) b["instance_pid"].get<long long>();
-            // Which printer: the job's own target, or the one named for a pool job.
-            std::string printer = b.value("printer", std::string());
-            if (printer.empty())
-                for (const WorkList::Job& j : m_worklist->snapshot().jobs)
-                    if (j.id == route.id) printer = j.target_printer;
-            // The row is at most one poll (10 s) old: the open tab keeps the rows watched.
-            json rows = printers_json();
-            for (json& row : rows) worklist_canonical_row(row);
-            out = m_worklist->start(route.id, b, printer.empty() ? json() : printer_row(printer), worklist_executor_available(pid), now, rows);
-            if (out.status == 200) {
-                const std::string ticket = out.body.value("ticket", std::string());
-                std::string       why;
-                if (!worklist_dispatch(pid, ticket, why)) {
-                    m_worklist->dispatch_undelivered(ticket, why, (WorkList::Time) std::time(nullptr));
-                    out = WorkList::Reply{ 503, json{ { "error", why }, { "code", "not_delivered" } } };
-                } else {
-                    out.body.erase("ticket"); // only the executor ever holds it
-                    out.body["delivered"] = true;
-                }
-            }
+            out = worklist_start(route.id, b, pid);
             break;
         }
         // PR 7: the auto-start switch, a paused lane and the schedule. This loopback control plane
@@ -8798,6 +8781,118 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
         if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << r.path << " -> rev " << out.body.value("rev", 0LL);
         else BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << r.path << " refused: " << out.status << " " << out.body.value("code", std::string());
     }
+    respond_json(client, out.status, out.body.dump());
+}
+
+// Work List PR 5: a person's Start from the confirm sheet (the PC's tab, or since PR 9 the app). The
+// hub decides and writes Sending before anything leaves the PC, then hands a single-use ticket to a
+// slicer window (`prefer_pid` first, else any live one). The ticket never leaves this function in an
+// answer: only the executor ever holds it.
+WorkList::Reply HubServer::worklist_start(const std::string& job_id, const json& b, long prefer_pid)
+{
+    if (worklist_dispatch_off())
+        return WorkList::Reply{ 409, json{ { "error", "Starting from the Work List is switched off on this PC (EDGE_WORKLIST_NO_DISPATCH)." },
+                                           { "code", "dispatch_off" } } };
+    const WorkList::Time now = (WorkList::Time) std::time(nullptr);
+    // Which printer: the job's own target, or the one named for a pool job.
+    std::string printer = b.value("printer", std::string());
+    if (printer.empty())
+        for (const WorkList::Job& j : m_worklist->snapshot().jobs)
+            if (j.id == job_id) printer = j.target_printer;
+    // The row is at most one poll (10 s) old: the open tab (or the app's list) keeps the rows watched.
+    json rows = printers_json();
+    for (json& row : rows) worklist_canonical_row(row);
+    WorkList::Reply out = m_worklist->start(job_id, b, printer.empty() ? json() : printer_row(printer), worklist_executor_available(prefer_pid), now, rows);
+    if (out.status == 200) {
+        const std::string ticket = out.body.value("ticket", std::string());
+        std::string       why;
+        if (!worklist_dispatch(prefer_pid, ticket, why)) {
+            m_worklist->dispatch_undelivered(ticket, why, (WorkList::Time) std::time(nullptr));
+            out = WorkList::Reply{ 503, json{ { "error", why }, { "code", "not_delivered" } } };
+        } else {
+            out.body["delivered"] = true;
+        }
+    }
+    out.body.erase("ticket"); // only the executor ever holds it
+    return out;
+}
+
+// Work List PR 9 (design section 8, D13): the app's routes, under the token plane. Only what
+// WorkList::Phone allows reaches the store, with a body rebuilt from the keys the phone may set;
+// the auto-start switch, Resume lane, quiet hours, adding files, Hand off and "It printed" answer
+// 403 pc_only, and the executor's routes (ticket, outcome, payload) do not exist here (404).
+void HubServer::handle_worklist_phone(tcp::socket& client, Request& r, const std::string& rest)
+{
+    const WorkList::Phone::Gate gate = WorkList::Phone::route(r.method, rest);
+    if (gate.status != 200) {
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.method << " /worklist" << rest << " refused: " << gate.status << " " << gate.code;
+        respond_json(client, gate.status, json{ { "error", gate.text }, { "code", gate.code } }.dump());
+        return;
+    }
+    if (!m_worklist) { respond_json(client, 404, json{ { "error", "The Work List is not available on this PC." }, { "code", "not_found" } }.dump()); return; }
+    const WorkList::Route& route = gate.route;
+    const WorkList::Time   now   = (WorkList::Time) std::time(nullptr);
+    auto rows_now = [this]() {
+        json rows = printers_json();
+        for (json& row : rows) worklist_canonical_row(row);
+        return rows;
+    };
+    WorkList::Reply out;
+    if (route.kind == WorkList::Route::Kind::List) {
+        // The app's list is open: the rows are asked for watched status, as for the PC's tab, so
+        // "Plate is clear" and Start can be offered from the phone.
+        m_watch_ms = now_millis();
+        const json rows = rows_now();
+        out = m_worklist->list(now, rows);
+        if (out.status == 200) out.body = WorkList::Phone::list(out.body, rows, now);
+    } else if (route.kind == WorkList::Route::Kind::History) {
+        out = m_worklist->history();
+    } else {
+        if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
+        std::string body;
+        if (!read_small_body(client, r, body, 16 * 1024)) { respond_json(client, 413, json_error("that is too large")); return; }
+        const json in = json::parse(body.empty() ? std::string("{}") : body, nullptr, false);
+        if (in.is_discarded() || !in.is_object()) { respond_json(client, 400, json{ { "error", "bad JSON" }, { "code", "bad_request" } }.dump()); return; }
+        json                  b;
+        const WorkList::Reply shaped = WorkList::Phone::body(route.kind, in, b);
+        if (shaped.status != 200) { respond_json(client, shaped.status, shaped.body.dump()); return; }
+        if (!route.id.empty() && route.kind != WorkList::Route::Kind::PlateClear) {
+            const WorkList::Document doc = m_worklist->snapshot();
+            const WorkList::Job*     job = nullptr;
+            for (const WorkList::Job& j : doc.jobs)
+                if (j.id == route.id) job = &j;
+            const WorkList::Reply g = WorkList::Phone::job_gate(route.kind, job);
+            if (g.status != 200) { respond_json(client, g.status, g.body.dump()); return; }
+        }
+        switch (route.kind) {
+        case WorkList::Route::Kind::Edit: out = m_worklist->edit(route.id, b, json(), now); break; // hold only: no target
+        case WorkList::Route::Kind::Move: out = m_worklist->move(route.id, b); break;
+        case WorkList::Route::Kind::Remove: out = m_worklist->remove(route.id, b, now); break;
+        case WorkList::Route::Kind::Requeue: out = m_worklist->requeue(route.id, b); break;
+        case WorkList::Route::Kind::Pause: out = m_worklist->set_paused(b); break;
+        case WorkList::Route::Kind::PlateClear: {
+            const std::string id = percent_decode(route.id);
+            if (id.empty() || id.size() > 200 || id.find('/') != std::string::npos) {
+                respond_json(client, 404, json{ { "error", "The PC does not know this printer." }, { "code", "unknown_printer" } }.dump());
+                return;
+            }
+            m_watch_ms = now_millis();
+            out = m_worklist->plate_clear(id, printer_row(id), "phone", now);
+            break;
+        }
+        case WorkList::Route::Kind::Start:
+            m_watch_ms = now_millis();
+            out = worklist_start(route.id, b, 0); // any live window; the phone never picks one
+            break;
+        default: respond_json(client, 404, json{ { "error", "No such Work List route." }, { "code", "not_found" } }.dump()); return;
+        }
+        if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.path.substr(r.path.find("/worklist")) << " -> rev " << out.body.value("rev", 0LL);
+        else BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.path.substr(r.path.find("/worklist")) << " refused: " << out.status << " " << out.body.value("code", std::string());
+    }
+    // A stale rev answers the current list: the phone's view of it.
+    if (out.body.is_object() && out.body.contains("list") && out.body["list"].is_object())
+        out.body["list"] = WorkList::Phone::list(out.body["list"], rows_now(), now);
+    out.body.erase("ticket");
     respond_json(client, out.status, out.body.dump());
 }
 
@@ -9350,6 +9445,11 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
         respond_json(client, 200, summary_json().dump());
         return;
     }
+    // GET/POST /worklist... (PR 9, feature work_list): the Work List for the app (handle_worklist_phone).
+    if (rest == "/worklist" || rest.compare(0, 10, "/worklist/") == 0) {
+        handle_worklist_phone(client, r, rest.substr(9));
+        return;
+    }
     if (r.method == "GET" && (rest == "/pair" || rest == "/pair/")) {
         // r.ts_login / r.fwd_proto are only ever set here by a loopback peer (Tailscale Serve);
         // the caller clears them for anybody else.
@@ -9633,6 +9733,15 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
             { {"method", "GET"},  {"path", "/printers/{id}/thumbnail.png"}, {"description", "the running job's picture for that printer, from the G-code archive; 404 when there is none"} },
             { {"method", "POST"}, {"path", "/printers/{id}/forget"}, {"description", "Content-Type application/json, body ignored ({}): remove a printer - the Printers tab's Remove printer. A leftover (/summary configured: false) loses its hub row; any other printer is deleted at its source first (a saved print-host device, a LAN Snapmaker with a tombstone so discovery does not re-add it, a Bambu LAN printer's login), by a live slicer window or, with none open, by the hub itself. /summary rows carry remove {mode remove|logout|explain, kind, reason?}. {ok, id, forgotten, removed, done[], reason_kind} on 200; 404 no such row; 409 {error, reason_kind} for what cannot be removed here: bambu_cloud (remove it from the Bambu account), preset_host, device_connection, needs_slicer (a Bambu LAN log out with no slicer open). Rows the slicer stops listing also go by themselves after 5 minutes, and at once when the hub starts. (The loopback control plane's POST /hub/printers/{id}/forget?removed=1 is the Printers tab's Remove printer: the printer was just deleted at its source, so it is taken off the configured list and its row goes.)"} },
             { {"method", "POST"}, {"path", "/printers/{id}/camera"}, {"description", "Content-Type application/json, body ignored ({}): add this printer's camera on the hub when no Stream-tab camera watches it (feature printer_camera). Only the id is taken from the request; the hub derives the camera from its own row - a LAN Snapmaker U1 (relayed into go2rtc as u1_<id>), an Elegoo Centauri Carbon (the hub's MJPEG relay) or a Bambu printer on the PC's LAN, LAN mode or cloud-bound (feature printer_camera_bambu: the LAN liveview the printer reported, RTSPS/RTSP as the go2rtc stream d_<id>, port 6000 as rkind p1 through /bambu?id=, with the access code the slicer saved on this PC - never in any answer) - keeps it in memory (12 h without a viewer) and lists it in /state hosts with id = the printer id and derived: true. Opens no printer connection; the relay connects while somebody watches. {ok, camera, derived, ready, host {id, alias, rkind, rcam, rname, rurl, relay?, qnames?, derived?}} on 200 (derived false: a Stream-tab camera already covers the printer; ready false: the go2rtc stream is not listed yet, play it a moment later); {error, code} otherwise: 404 no_printer, 409 not_configured | no_camera | no_lan_address (a Bambu camera must be on a private or link-local address of one of this PC's own networks) | needs_slicer (open EdgeSlicer on the PC and select the printer once) | lan_liveview_off | no_access_code, 503 relay_down | settings_unreadable (try again), 429 rate_limited with retry_after (6 new cameras a minute; one ask per printer at a time). A refusal is repeated from memory for 30 s."} },
+            { {"method", "GET"},  {"path", "/worklist"},            {"description", "feature work_list: the Work List as the app sees it: {rev, paused, jobs [display rows with state, block_reason, compat, auto_wait], rules, plate_tokens, settings (read-only), dispatch_running, caps, printers [{id, name, model, kind, online, watched, state, plate_offered, can_start, auto_start, lane_paused, lane_pause_reason, plate_token {active, age_s, by} | null}], phone {api, actions, pc_only}}. Asking keeps the printers watched while the app shows the list"} },
+            { {"method", "GET"},  {"path", "/worklist/history"},    {"description", "finished rows: {rows [{job_id, title, printer, result, created, started_at, finished_at, archive_id}]}"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}"},  {"description", "Content-Type application/json {rev, hold}: Hold / Release; any other key is 403 pc_only. Every edit names the rev it was made against: 409 stale with the current list otherwise"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}/move"}, {"description", "{rev, before: job id | \"\" (last)}"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}/remove"}, {"description", "{rev}: not while sending or printing (409 busy); a job whose send is in doubt (unknown) is settled at the PC (403 pc_only)"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}/requeue"}, {"description", "{rev}: a failed or cancelled job waits again; unknown: 403 pc_only"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}/start"}, {"description", "{rev, confirm: true, plate_clear: true, printer? (a pool job), mapping?, ams_mapping?}: a person's Start; the hub checks the printer and the file, writes Sending and hands the job to a slicer window on the PC ({ok, rev, delivered}); refusals {error, code} in words (printer_busy, plate_not_confirmed, needs_slicer, lane_paused, filament_mismatch, printer_required + suggested, ...)"} },
+            { {"method", "POST"}, {"path", "/worklist/printers/{id}/plate_clear"}, {"description", "{}: the person checked the plate; one print per confirmation, offered only while the printer is idle or finished (409 plate_not_offered / status_unknown otherwise)"} },
+            { {"method", "POST"}, {"path", "/worklist/pause"},      {"description", "{paused: bool}: the global Paused / Running switch for automatic starts"} },
             { {"method", "GET"},  {"path", "/ping.gif"},            {"description", "a 43-byte never-cached GIF; the phone page's beacon for \"is the home network reachable from here\""} },
             { {"method", "GET"},  {"path", "/events?since={id}"},   {"description", "printer events the slicer instances reported (started / finished / failed / cancelled / paused / resumed / runout / error), newest last: {events, last_id, hub_instance}. hub_instance changes only when a data dir's hub settings are created, so a client can tell an id reset from an id it has already seen"} },
             { {"method", "GET"},  {"path", "/push/key"},            {"description", "the hub's VAPID public key, for PushManager.subscribe()"} },
