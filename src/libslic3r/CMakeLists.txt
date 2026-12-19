@@ -1028,13 +1028,11 @@ if (SLIC3R_TEXTURE_IMPORT)
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor
     )
-    # CGAL_LINKED_WITH_TBB only for the texture sources (Parallel_if_available_tag in the mesh
-    # repair). Their headers seen by libslic3r (TexturePainting / TextureToColor / ColorUtils)
-    # include no CGAL, so nothing CGAL crosses into libslic3r with this define, and MeshBoolean,
-    # CutSurface, Triangulation and libslic3r's own CGAL users (VoronoiUtilsCgal) keep the
-    # flags they had before the port.
-    set_source_files_properties(TextureImportMeshRepair.cpp TextureToColor/TextureToColor.cpp TextureToColor/ColorUtils.cpp
-        PROPERTIES COMPILE_DEFINITIONS CGAL_LINKED_WITH_TBB)
+    # No CGAL_LINKED_WITH_TBB, not even on these sources: they call tbb:: directly and use no
+    # CGAL concurrency tag. The define also switches CGAL::Kd_tree (the AABB_tree distance
+    # accelerator) to TBB containers, so setting it on some translation units and not on
+    # others gives two layouts of the same template (an ODR violation that crashed
+    # AABB_tree::closest_point in the colour-boundary smoothing). Same CGAL flags as main.
 endif ()
 
 # Reset compile options of libslic3r_cgal. Despite it being linked privately, CGAL options
