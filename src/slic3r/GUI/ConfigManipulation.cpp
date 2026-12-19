@@ -1509,6 +1509,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                      "consistent_layer_time_wait_retract", "consistent_layer_time_tower", "consistent_layer_time_tower_loops",
                      "consistent_layer_time_tower_min_speed" })
         toggle_line(el, consistent_layer_time);
+    // Edge (consistent layer time PR 10): the infill range acts only with a target set (it is chosen at slice time).
+    for (auto el : { "consistent_layer_time_infill_lines_max", "consistent_layer_time_infill_density_max" })
+        if (config->has(el)) {
+            toggle_line(el, consistent_layer_time);
+            toggle_field(el, consistent_layer_time && config->has("consistent_layer_time_target") &&
+                                 config->opt_float("consistent_layer_time_target") > 0.);
+        }
     // Edge (consistent layer time PR 4): the time tower's loops and slowest speed only with the tower on.
     if (config->has("consistent_layer_time_tower")) {
         const bool time_tower = consistent_layer_time && config->opt_bool("consistent_layer_time_tower");

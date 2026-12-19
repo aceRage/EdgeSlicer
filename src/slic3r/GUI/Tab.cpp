@@ -3951,6 +3951,9 @@ void TabPrint::build()
         optgroup->append_single_option_line("consistent_layer_time_tower");
         optgroup->append_single_option_line("consistent_layer_time_tower_loops");
         optgroup->append_single_option_line("consistent_layer_time_tower_min_speed");
+        // Edge (consistent layer time PR 10): more sparse infill on short layers.
+        optgroup->append_single_option_line("consistent_layer_time_infill_lines_max");
+        optgroup->append_single_option_line("consistent_layer_time_infill_density_max");
         optgroup->append_single_option_line("min_layer_time_pause");
         optgroup->append_single_option_line("min_layer_time_pause_park");
         optgroup->append_single_option_line("min_layer_time_pause_park_x");
