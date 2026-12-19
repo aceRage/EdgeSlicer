@@ -30,12 +30,15 @@ namespace WorkListPage {
 //   worklist_edit:<json>                 {id, rev, hold?, note?, target?, not_before?}
 //   worklist_add_files[:<printer id>]    pick sliced files to add (to that printer, or to the
 //                                        model pool each file was sliced for)
+//   worklist_drag                        files from outside are being dragged over the page (PR 4):
+//                                        the panel lays a native drop target over it, because a web
+//                                        view never hands over a dropped file's path
 //
 // Ids carry colons (sm:U1-1): for plate and add_files everything after the first separator is the
 // id; for move and remove the job ids carry none.
 struct Message
 {
-    enum class Kind { Invalid, Get, History, Pause, Plate, Move, Remove, Edit, AddFiles };
+    enum class Kind { Invalid, Get, History, Pause, Plate, Move, Remove, Edit, AddFiles, Drag };
     Kind           kind { Kind::Invalid };
     long long      rev { -1 };
     bool           paused { false };

@@ -25,6 +25,7 @@
 #include "PrinterRowsBridge.hpp"            // the removal executors
 #include "RemotePaintV1.hpp"
 #include "RemoteSend.hpp"
+#include "WorkListAddPlate.hpp"
 #include "RemoteSliceV1.hpp"
 #include "LibVGCode/LibVGCodeWrapper.hpp"
 #include <boost/format.hpp>
@@ -1939,6 +1940,31 @@ RemoteAccess::ApiResponse RemoteAccess::api_plate_delete(int plate, const std::s
 
 // Plate Settings' name (PartPlate::set_plate_name). The PC takes no undo step for it; the project
 // becomes dirty so a save keeps it.
+// Work List (design tests/design_work_list_queue.md, PR 4): "plate -> store". The plate's file is
+// exported the way its send would upload it and handed to the hub's Work List as a manual job;
+// nothing is sent to a printer and nothing starts. Form: [printer={id}] (a Bambu dev_id, sm:<id>,
+// ph:<id>; empty, "host" or "connect" = the pool of the plate's model), [name=] (the file's name),
+// [notify=0] (no notification on the PC). PC only: the hub's phone allow-list does not carry it.
+RemoteAccess::ApiResponse RemoteAccess::api_plate_worklist(int plate, const std::string& form)
+{
+    WorkListPlate::Options o;
+    o.choice.printer_id = query_param(form, "printer");
+    o.file_name         = query_param(form, "name");
+    o.notify            = query_param(form, "notify") != "0";
+    ApiResponse r;
+    if (plate < 0) { r.status = 404; r.body = json_error("no such plate"); return r; }
+    const WorkListPlate::Result res = WorkListPlate::add_plate_blocking(plate, o);
+    nlohmann::json j;
+    j["ok"]      = res.status == 200;
+    j["message"] = res.message;
+    j["target"]  = res.where;
+    if (!res.job_id.empty()) j["id"] = res.job_id;
+    if (res.status != 200) j["error"] = res.message;
+    r.status = res.status == 200 ? 200 : (res.status > 0 ? res.status : 502);
+    r.body   = j.dump();
+    return r;
+}
+
 RemoteAccess::ApiResponse RemoteAccess::api_plate_rename(int plate, const std::string& name)
 {
     const std::string clean  = SliceV1::clean_plate_name(name);
@@ -4811,6 +4837,7 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "POST"}, {"path", "/api/plates/add"},             {"description", "the toolbar's Add plate: a new plate at the end, selected (undoable); answers {index, plates, undo_label}; 409 at the PC's plate limit, while slicing or while another task runs on the PC"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/delete[?objects=keep|delete][&confirm=1]"}, {"description", "the plate's Delete (undoable): keep (default, the PC's way) leaves its objects off every plate (loose_count; arrange?loose=1 puts them back), delete deletes them first (a second undo step); a plate with objects needs confirm=1, the last plate cannot go, objects=delete refuses a part of a cut object; answers {plates, loose_count, undo_label, undo_labels (newest first)}"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/rename"},  {"description", "form name= (control characters dropped, trimmed, at most 250 characters; empty clears it): Plate Settings' name; no undo step; answers {index, name}"} },
+            { {"method", "POST"}, {"path", "/api/plates/{index}/worklist"}, {"description", "form [printer={id}][&name=][&notify=0] (Developer mode; PC only, not on the phone): the sliced plate to the Work List as a manual job, exported as its send would upload it (a .gcode.3mf for a Bambu printer or preset, else the G-code); printer = a Bambu dev_id, sm:<id> or ph:<id>, empty / host / connect = the pool of the plate's model; nothing is sent or started; answers {ok, id, target, message}; 409 when the plate is not sliced, the slicer is slicing or this copy does not own the hub, 403 outside Developer mode"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/bed_type"}, {"description", "form bed_type={an id of bed_types on /api/plates}|default (follow the project's): Plate Settings' bed type; a change of the bed type in use invalidates that plate's slice; 409 when the printer has a single bed type; answers {index, bed_type {id, label, own}}"} },
             { {"method", "POST"}, {"path", "/api/objects/delete"},          {"description", "form obj=[&inst=]: Delete in the 3D view - the whole object, or with inst that one instance (undoable); a part of a cut object is refused (409: the PC asks first); answers {objects (count left), plate, undo_label}"} },
             { {"method", "POST"}, {"path", "/api/objects/duplicate"},       {"description", "form obj=&inst=[&count=1..50]: Clone (Ctrl+K) - count copies of that instance as new objects in the nearest free space on its plate (undoable; it uses the PC's object clipboard as Clone does); arrange afterwards with /api/plates/{index}/arrange; answers {added [object indices], plate, undo_label}"} },
@@ -4975,6 +5002,8 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             return api_plate_delete(num(rest.substr(0, slash), -1), form("objects"), form("confirm") == "1");
         if (slash != std::string::npos && rest.substr(slash) == "/rename")
             return api_plate_rename(num(rest.substr(0, slash), -1), form("name"));
+        if (slash != std::string::npos && rest.substr(slash) == "/worklist") // Work List PR 4
+            return api_plate_worklist(num(rest.substr(0, slash), -1), body.empty() ? query : body);
         if (slash != std::string::npos && rest.substr(slash) == "/bed_type")
             return api_plate_bed_type(num(rest.substr(0, slash), -1), form("bed_type"));
         if (slash != std::string::npos && rest.substr(slash) == "/send")

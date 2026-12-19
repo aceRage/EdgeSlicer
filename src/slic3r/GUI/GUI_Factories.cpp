@@ -40,6 +40,7 @@
 #include "ParamsPanel.hpp"
 #include "MixedFilamentBadge.hpp"
 #include "MsgDialog.hpp"
+#include "WorkListAddPlate.hpp"
 #include "wx/utils.h"
 
 namespace Slic3r
@@ -3291,6 +3292,7 @@ wxMenu* MenuFactory::plate_menu()
         m_custom_models_plate->refresh();
     append_menu_item_locked(&m_plate_menu);
     append_menu_item_plate_name(&m_plate_menu);
+    append_menu_items_worklist(&m_plate_menu);
     return &m_plate_menu;
 }
 
@@ -3577,6 +3579,37 @@ void MenuFactory::append_menu_item_locked(wxMenu* menu)
         //evt.Check(check);
         plater()->set_current_canvas_as_dirty();
     }, item->GetId());
+}
+
+void MenuFactory::append_menu_items_worklist(wxMenu* menu)
+{
+    const std::vector<wxString> names = { _L("Add to Work List"), _L("Add all sliced plates to Work List") };
+    for (const wxString& name : names) {
+        const int item_id = menu->FindItem(name);
+        if (item_id != wxNOT_FOUND)
+            menu->Destroy(item_id);
+    }
+    if (!WorkListPlate::offered())
+        return;
+    auto sliced = [](PartPlate* p) {
+        return p != nullptr && p->is_slice_result_valid() && p->get_slice_result() != nullptr && p->is_slice_result_ready_for_print();
+    };
+    // To the pool of the model the plate was sliced for ("Any <model>"), mapping automatic.
+    append_menu_item(menu, wxID_ANY, names[0], _L("Queue this sliced plate in the Work List. Nothing is sent or started."),
+        [](wxCommandEvent&) {
+            PartPlate* plate = plater()->get_partplate_list().get_selected_plate();
+            if (plate != nullptr)
+                WorkListPlate::add_plate(plate->get_index(), WorkListPlate::Options());
+        }, "", nullptr,
+        [sliced]() { return sliced(plater()->get_partplate_list().get_selected_plate()); }, m_parent);
+    append_menu_item(menu, wxID_ANY, names[1], _L("Queue every sliced plate of the project in the Work List. Nothing is sent or started."),
+        [](wxCommandEvent&) { WorkListPlate::add_sliced_plates(); }, "", nullptr,
+        [sliced]() {
+            PartPlateList& plates = plater()->get_partplate_list();
+            for (int i = 0; i < plates.get_plate_count(); ++i)
+                if (sliced(plates.get_plate(i))) return true;
+            return false;
+        }, m_parent);
 }
 
 void MenuFactory::append_menu_item_plate_name(wxMenu *menu)

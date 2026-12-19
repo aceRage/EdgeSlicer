@@ -2368,6 +2368,13 @@ void MainFrame::update_layerling_tab()
     }
 }
 
+void MainFrame::show_worklist_tab()
+{
+    if (m_tabpanel == nullptr || m_worklist == nullptr || m_tabpanel->FindPage(m_worklist) == wxNOT_FOUND)
+        return;
+    select_tab(m_worklist);
+}
+
 void MainFrame::update_worklist_tab()
 {
     if (m_tabpanel == nullptr)

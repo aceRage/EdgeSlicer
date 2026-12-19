@@ -9,13 +9,18 @@
 #include "slic3r/GUI/Widgets/WebView.hpp"
 #include "slic3r/Utils/HubHomeLogic.hpp"
 #include "slic3r/Utils/PrintersMonitor.hpp"
+#include "slic3r/Utils/WorkListAdd.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <wx/dnd.h>
 #include <wx/filedlg.h>
 #include <wx/sizer.h>
+#include <wx/stattext.h>
+#include <wx/utils.h>
 #include <wx/webview.h>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <ctime>
@@ -56,6 +61,38 @@ static std::string error_of(const std::pair<int, std::string>& res)
     return res.first == 0 || res.first == 502 ? "The phone hub did not answer." : "The hub refused (" + std::to_string(res.first) + ").";
 }
 
+namespace {
+// The overlay's drop target: sliced files dropped on the Work List tab.
+class WorkListDropTarget : public wxFileDropTarget
+{
+public:
+    explicit WorkListDropTarget(WorkListPanel* panel) : m_panel(panel) {}
+    bool OnDropFiles(wxCoord, wxCoord, const wxArrayString& names) override
+    {
+        std::vector<std::string> paths;
+        for (const wxString& n : names) paths.push_back(into_u8(n));
+        WorkListPanel* panel = m_panel;
+        // Not inside the OLE drop callback: the adds and the page update run after it returns.
+        panel->CallAfter([panel, paths]() { panel->on_files_dropped(paths); });
+        return true;
+    }
+    wxDragResult OnDragOver(wxCoord, wxCoord, wxDragResult) override { return wxDragCopy; }
+    void OnLeave() override
+    {
+        WorkListPanel* panel = m_panel;
+        panel->CallAfter([panel]() { panel->on_drop_left(); });
+    }
+
+private:
+    WorkListPanel* m_panel;
+};
+
+long long worklist_drop_now_ms()
+{
+    return (long long) std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+} // namespace
+
 WorkListPanel::WorkListPanel(wxWindow* parent)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
     , m_alive(std::make_shared<bool>(true))
@@ -72,9 +109,72 @@ WorkListPanel::WorkListPanel(wxWindow* parent)
     auto* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(m_browser, wxSizerFlags().Expand().Proportion(1));
     SetSizer(sizer);
+
+    // The drop target that lies over the page while files are dragged in (not in the sizer).
+    m_drop = new wxPanel(this, wxID_ANY);
+    m_drop->Hide();
+    auto* text = new wxStaticText(m_drop, wxID_ANY, _L("Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"),
+                                  wxDefaultPosition, wxDefaultSize, wxALIGN_CENTRE_HORIZONTAL);
+    auto* dsizer = new wxBoxSizer(wxVERTICAL);
+    dsizer->AddStretchSpacer();
+    dsizer->Add(text, wxSizerFlags().Center().Border(wxALL, FromDIP(20)));
+    dsizer->AddStretchSpacer();
+    m_drop->SetSizer(dsizer);
+    m_drop->SetDropTarget(new WorkListDropTarget(this));
+    m_drop_timer.SetOwner(this);
+    Bind(wxEVT_TIMER, &WorkListPanel::on_drop_timer, this, m_drop_timer.GetId());
+    Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
+        e.Skip();
+        if (m_drop != nullptr && m_drop->IsShown()) m_drop->SetSize(GetClientSize());
+    });
 }
 
-WorkListPanel::~WorkListPanel() { *m_alive = false; }
+WorkListPanel::~WorkListPanel()
+{
+    *m_alive = false;
+    m_drop_timer.Stop();
+}
+
+void WorkListPanel::show_drop_overlay()
+{
+    if (m_drop == nullptr || RemoteHub::no_hub())
+        return;
+    m_drop_since_ms = worklist_drop_now_ms();
+    if (m_drop->IsShown())
+        return;
+    const bool dark = wxGetApp().dark_mode();
+    m_drop->SetBackgroundColour(dark ? wxColour("#2f3a44") : wxColour("#e8f1fa"));
+    for (wxWindow* c : m_drop->GetChildren()) c->SetForegroundColour(dark ? wxColour("#ffffff") : wxColour("#262e30"));
+    m_drop->SetSize(GetClientSize());
+    m_drop->Move(0, 0);
+    m_drop->Show();
+    m_drop->Raise();
+    m_drop->Layout();
+    m_drop_timer.Start(250);
+    BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: files dragged over the page, drop target shown";
+}
+
+void WorkListPanel::hide_drop_overlay()
+{
+    m_drop_timer.Stop();
+    if (m_drop != nullptr && m_drop->IsShown()) m_drop->Hide();
+}
+
+void WorkListPanel::on_drop_timer(wxTimerEvent&)
+{
+    // The drag is over once the mouse button is up (a drop elsewhere, Esc); never longer than a minute.
+    const long long age = worklist_drop_now_ms() - m_drop_since_ms;
+    if ((age > 400 && !wxGetMouseState().LeftIsDown()) || age > 60000)
+        hide_drop_overlay();
+}
+
+void WorkListPanel::on_files_dropped(const std::vector<std::string>& paths)
+{
+    hide_drop_overlay();
+    BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (drop): " << paths.size() << " file(s)";
+    if (paths.empty()) return;
+    add_paths(paths, std::string(), "drop");
+}
 
 bool WorkListPanel::Show(bool show)
 {
@@ -134,6 +234,7 @@ void WorkListPanel::OnScriptMessage(wxWebViewEvent& evt)
         CallAfter([this, id]() { add_files(id); });
         break;
     }
+    case WLP::Message::Kind::Drag: show_drop_overlay(); break;
     case WLP::Message::Kind::Invalid:
         if (raw.compare(0, 9, "worklist_") == 0)
             BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: refused message \"" << raw.substr(0, 80) << "\"";
@@ -223,10 +324,7 @@ void WorkListPanel::add_files(const std::string& printer_id)
     // be told apart afterwards (picker cancelled or closed at once, files refused).
     const char* from = printer_id.empty() ? "header" : "lane";
     if (RemoteHub::no_hub()) {
-        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): refused, this copy does not own the hub";
-        json a = WLP::add_outcome(0, 1, 0, "The Work List belongs to the main EdgeSlicer install; this copy can only show it.", false);
-        a["code"] = "read_only";
-        RunPageScript("__worklistDone", a);
+        add_paths({}, printer_id, from); // the read-only sentence
         return;
     }
     BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): opening the file picker";
@@ -246,17 +344,26 @@ void WorkListPanel::add_files(const std::string& printer_id)
         RunPageScript("__worklistDone", WLP::add_outcome(0, 0, 0, std::string(), true));
         return;
     }
+    add_paths(paths, printer_id, from);
+}
+
+void WorkListPanel::add_paths(const std::vector<std::string>& paths, const std::string& printer_id, const char* from)
+{
+    if (RemoteHub::no_hub()) {
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): refused, this copy does not own the hub";
+        json a = WLP::add_outcome(0, std::max<size_t>(paths.size(), 1), 0, "The Work List belongs to the main EdgeSlicer install; this copy can only show it.", false);
+        a["code"] = "read_only";
+        RunPageScript("__worklistDone", a);
+        return;
+    }
     std::weak_ptr<bool> alive = m_alive;
     std::thread([this, alive, paths, printer_id, from]() {
         int         added = 0, skipped = 0;
         std::string first_error;
-        auto        read_rev = []() -> long long {
-            std::pair<int, std::string> res { 503, "" };
-            try { res = RemoteHub::worklist_call("GET", ""); } catch (...) {}
-            const json j = res.first == 200 ? parse_body(res.second) : json();
-            return j.is_object() && j.contains("rev") && j["rev"].is_number_integer() ? j["rev"].get<long long>() : -1;
+        const WorkListAdd::Call hub = [](const std::string& method, const std::string& sub, const std::string& body) {
+            return RemoteHub::worklist_call(method, sub, body);
         };
-        long long rev = read_rev();
+        long long rev = WorkListAdd::read_rev(hub);
         for (const std::string& path : paths) {
             if (rev < 0) {
                 first_error = "The phone hub did not answer.";
@@ -270,17 +377,7 @@ void WorkListPanel::add_files(const std::string& printer_id)
                     first_error = "The printer model of a file could not be read; add it from a printer's lane instead.";
                 continue;
             }
-            std::pair<int, std::string> res { 503, "" };
-            for (int attempt = 0; attempt < 2; ++attempt) {
-                try { res = RemoteHub::worklist_call("POST", "/jobs", WLP::add_body(path, meta, printer_id, rev).dump()); } catch (...) {}
-                const json b = parse_body(res.second);
-                if (res.first == 409 && b.is_object() && b.contains("code") && b["code"].is_string() && b["code"].get<std::string>() == "stale") {
-                    rev = read_rev(); // somebody else changed the list: once more on the new rev
-                    continue;
-                }
-                if (res.first == 200 && b.is_object() && b.contains("rev") && b["rev"].is_number_integer()) rev = b["rev"].get<long long>();
-                break;
-            }
+            const auto res = WorkListAdd::post_job(hub, [&](long long r) { return WLP::add_body(path, meta, printer_id, r); }, rev);
             if (res.first == 200) ++added;
             else if (first_error.empty()) first_error = error_of(res);
         }
