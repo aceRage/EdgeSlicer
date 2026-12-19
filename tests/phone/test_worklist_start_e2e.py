@@ -303,7 +303,8 @@ def main():
 
         L.row("S3", "CC1 Start -> Printing -> Done")
         j3 = hub.add(cc_gcode, "Elegoo Centauri Carbon", CC1)
-        st, r = hub.start(j3, inst.pid)
+        # The confirm sheet's mapping (CANVAS position 0, the green PLA tray), as the page sends it.
+        st, r = hub.start(j3, inst.pid, mapping="0:0")
         L.check(st == 200 and r.get("delivered") is True, "Start is delivered (%s %s %s)" % (st, r.get("code", ""), r.get("error", "")))
         j = hub.wait_state(j3, ("printing", "failed", "unknown"), 240)
         L.check((j or {}).get("state") == "printing", "the job is Printing (%s %s)" % ((j or {}).get("state"), ((j or {}).get("attempt") or {}).get("error", "")))
@@ -345,7 +346,7 @@ def main():
         st, r = hub.start(j6, inst.pid)
         L.check(r.get("code") == "printer_required" and r.get("suggested") == U1,
                 "Start without a printer: printer_required, the U1 suggested (%s %s %s)" % (st, r.get("code"), r.get("suggested")))
-        st, r = hub.start(j6, inst.pid, printer=U1)
+        st, r = hub.start(j6, inst.pid, printer=U1, mapping="0:0")  # the sheet's mapping, as the page sends it
         L.check(st == 200 and r.get("delivered") is True, "Start on the U1 is delivered (%s %s %s)" % (st, r.get("code", ""), r.get("error", "")))
         j = hub.wait_state(j6, ("printing", "failed", "unknown"), 180)
         L.check((j or {}).get("state") == "printing", "the pool job is Printing on the U1 (%s %s)" % ((j or {}).get("state"), ((j or {}).get("attempt") or {}).get("error", "")))

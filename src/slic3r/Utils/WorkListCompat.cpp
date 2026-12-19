@@ -63,6 +63,9 @@ std::string type_key(const std::string& type)
         if (std::isspace(c) || c == '-' || c == '_') continue;
         out += (char) std::toupper(c);
     }
+    // A Bambu tray shows support filament as "Sup.PLA" / "Sup.PA" (AmsTray::get_display_filament_type);
+    // the slice says "PLA-S" / "PA-S".
+    if (out.compare(0, 4, "SUP.") == 0) out = out.substr(4) + "S";
     return out;
 }
 
@@ -120,11 +123,11 @@ std::vector<Filament> used_filaments(const Job& j, bool* known)
 void override_mapping(Job& j, const json& body)
 {
     if (!body.is_object()) return;
-    for (const char* key : { "ams_mapping", "mapping" }) {
-        if (!body.contains(key) || !body[key].is_string()) continue;
-        const std::string wire = body[key].get<std::string>();
-        j.mapping = wire.empty() ? json("auto") : json{ { "kind", std::string(key) == "ams_mapping" ? "ams" : "slots" }, { "wire", wire } };
-    }
+    // The sheet's own checks judge the slot the person picked (a type that differs is its warning, an
+    // empty toolhead its refusal, and the send checks again); the job's stored fixed mapping no longer
+    // applies, so the check goes back to "some loaded slot has the type".
+    for (const char* key : { "ams_mapping", "mapping" })
+        if (body.contains(key) && body[key].is_string()) j.mapping = json("auto");
 }
 
 // ---- loaded slots ---------------------------------------------------------------------------------------
@@ -233,6 +236,8 @@ static std::string wlc_fixed_target(const Job& j, const Loaded& l, int index)
     const std::string kind = wlc_str(j.mapping, "kind"), wire = wlc_str(j.mapping, "wire");
     // A mapping made for another kind of printer says nothing about this one.
     if ((kind == "ams") != (l.kind == "ams")) return std::string();
+    // A CANVAS position counts the printer's own slot list, which the row may order differently.
+    if (l.kind == "canvas") return std::string();
     if (kind != "ams" && kind != "slots") return std::string();
     size_t pos = 0;
     while (pos < wire.size()) {

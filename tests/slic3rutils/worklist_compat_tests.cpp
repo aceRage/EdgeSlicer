@@ -221,6 +221,7 @@ TEST_CASE("work list compat: keys and used filaments", "[WorkList]")
     CHECK(colour_key("ff0000") == "#FF0000");
     CHECK(colour_key("#ff0000aa") == "#FF0000");
     CHECK(colour_key("red").empty());
+    CHECK(type_key("Sup.PLA") == type_key("PLA-S"));
     bool known = false;
     Job  j     = u1_job({ Filament{ 0, "PLA", "#FF0000", 5 }, Filament{ 1, "PETG", "#00FF00", 0 } });
     CHECK(used_filaments(j, &known).size() == 1);
@@ -331,10 +332,14 @@ TEST_CASE("work list compat: one job on one printer", "[WorkList]")
         CHECK(r.text.find("T2") != std::string::npos);
         j.mapping = json{ { "kind", "slots" }, { "wire", "0:2" } }; // T3 is empty
         CHECK(check_job_row(j, row, NOW).needs.at(0).verdict == "slot_empty");
-        override_mapping(j, json{ { "mapping", "0:0" } });
-        CHECK(check_job_row(j, row, NOW).state == "ok");
-        override_mapping(j, json{ { "mapping", "" } }); // automatic again
+        // The sheet's choice: its own checks judge the slot, ours go back to "some slot has PLA".
+        override_mapping(j, json{ { "mapping", "0:1" } });
         CHECK(j.mapping == json("auto"));
+        CHECK(check_job_row(j, row, NOW).state == "ok");
+        Job k     = u1_job();
+        k.mapping = json{ { "kind", "slots" }, { "wire", "0:1" } };
+        override_mapping(k, json{ { "dry_run", true } }); // no mapping in the body: the stored one stays
+        CHECK(check_job_row(k, row, NOW).block == Block::FilamentMismatch);
     }
     SECTION("Bambu: AMS trays and the external spool")
     {

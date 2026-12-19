@@ -62,8 +62,8 @@ std::string colour_key(const std::string& colour);
 // every filament of the project, used or not.
 std::vector<Filament> used_filaments(const Job& j, bool* known);
 
-// The person's choice on the confirm sheet replaces the job's stored mapping for the check: `mapping`
-// (positions) and `ams_mapping` (Bambu) as the Start body carries them; "" = automatic.
+// A Start body that carries the confirm sheet's mapping (`mapping` / `ams_mapping`) replaces the job's
+// stored fixed mapping: the check goes back to automatic (the sheet judged the picked slots itself).
 void override_mapping(Job& j, const nlohmann::json& start_body);
 
 // ---- one job on one printer ----------------------------------------------------------------------------
