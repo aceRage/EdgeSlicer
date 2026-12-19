@@ -413,12 +413,15 @@ private:
     size_t max_filament_count() const;
     /// Entries that represent physical filaments (existing or pending).
     size_t physical_filament_entry_count() const;
-    /// A pending physical slot needs BOTH a free physical slot (64) and room
-    /// in the project total (320) - the same pair the sidebar's
+    /// Project total (physical + enabled mixed, Edge's MAXIMUM_FILAMENT_NUMBER
+    /// limit) once the pending entries are created.
+    size_t project_total_with_pending() const;
+    /// A pending physical slot needs BOTH a free physical slot and room in
+    /// the project total (64 on Edge) - the same pair the sidebar's
     /// add_custom_filament enforces on confirmation.
     bool can_add_virtual_filament() const;
-    /// A pending mixed recipe needs room in the mixed quota (256) and the
-    /// project total - mirrors the mixed manager's registered-count limit.
+    /// A pending mixed recipe needs room in the project total (64 on Edge,
+    /// shared with the physical filaments; no separate mixed quota).
     bool can_add_virtual_mixed_filament() const;
     // Recomputes m_drop_warning_label visibility from m_filaments_dropped and
     // m_state. Safe to call whether or not the label has been created yet.

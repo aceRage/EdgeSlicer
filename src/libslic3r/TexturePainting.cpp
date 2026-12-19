@@ -648,12 +648,21 @@ bool apply_painted_mesh_to_volume(
     // again, and a translation is exactly what a closest-point transfer cannot see through - it would
     // read every uv off a point that far away. A uv is a coordinate in the texture, so it does not care
     // about either shift; it just has to be read before the second one happens.
+    std::vector<Vec2f> transferred_uv;
     if (!old_its.indices.empty())
-        volume.texture_uv = transfer_uv_channel(old_its, old_uv, volume.mesh().its);
-    else
-        // No channel to carry, so make sure none is left behind either: a leftover of the right length
-        // would read as a valid channel against a mesh it was never measured on.
-        volume.reset_texture_uv();
+        transferred_uv = transfer_uv_channel(old_its, old_uv, volume.mesh().its);
+
+    // Mesh geometry has been replaced; every per-face annotation indexed against the previous
+    // triangle set is now stale. reset_extra_facets() drops all of them in one place (support,
+    // seam, MMU, fuzzy skin, the airbrush field, the texture-displacement layers and the UV
+    // channel); mmu_segmentation_facets is rewritten below from the new selector. exterior_facets
+    // is per-face too and not covered by it. Then the transferred UV channel goes back on: with no
+    // channel to carry, none is left behind either (a leftover of the right length would read as a
+    // valid channel against a mesh it was never measured on).
+    volume.reset_extra_facets();
+    volume.exterior_facets.reset();
+    if (!transferred_uv.empty())
+        volume.texture_uv = std::move(transferred_uv);
 
     // Re-center the replaced mesh so its bbox center sits at the origin,
     // matching what center_geometry_after_creation did for the original mesh.
@@ -663,15 +672,6 @@ bool apply_painted_mesh_to_volume(
     // Pass false to keep source.mesh_offset unchanged.
     volume.center_geometry_after_creation(false);
     volume.invalidate_convex_hull_2d();
-
-    // Mesh geometry has been replaced; any per-face annotation indexed
-    // against the previous triangle set is now stale. mmu_segmentation_facets
-    // is rewritten below from the new selector; reset the others so future
-    // import paths that carry support / seam / fuzzy_skin painting cannot
-    // leak indices from the old mesh into the new one.
-    volume.supported_facets.reset();
-    volume.fuzzy_skin_facets.reset();
-    volume.seam_facets.reset();
 
     if (ModelObject* obj = volume.get_object())
         obj->invalidate_bounding_box();

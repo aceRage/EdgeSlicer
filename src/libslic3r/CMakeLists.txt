@@ -375,8 +375,6 @@ set(lisbslic3r_sources
     Format/DRC.hpp
     Format/GLTF.cpp
     Format/GLTF.hpp
-    Format/AssimpImport.cpp
-    Format/AssimpImport.hpp
     Format/ResourcePathUtils.hpp
     format.hpp
     Format/DXF.cpp
@@ -837,12 +835,9 @@ set(lisbslic3r_sources
     TextureDisplacement.hpp
     TextureDisplacementGuards.cpp
     TextureDisplacementGuards.hpp
-    TexturePainting.cpp
+    # Texture-to-Multicolor: the types only (Model::texture_mesh). The sources are added below
+    # when SLIC3R_TEXTURE_IMPORT is on.
     TexturePainting.hpp
-    # TextureToColor/*.cpp live in libslic3r_cgal (CGAL + Eigen solvers need non-MPL2 Eigen;
-    # libslic3r gets EIGEN_MPL2_ONLY via QuadriFlow). Headers stay here for the public include path.
-    TextureToColor/TextureToColor.hpp
-    TextureToColor/ColorUtils.hpp
     TextureBake/TextureBakeIndex.cpp
     TextureBake/TextureBakeIndex.hpp
     TextureBake/TextureBakeSubdivide.cpp
@@ -912,6 +907,19 @@ if (APPLE)
             MacUtils.mm
             Format/ModelIO.hpp
             Format/ModelIO.mm
+        )
+endif ()
+
+# Texture-to-Multicolor (SLIC3R_TEXTURE_IMPORT, set at the top level from find_package(assimp)).
+if (SLIC3R_TEXTURE_IMPORT)
+    list(APPEND lisbslic3r_sources
+            Format/AssimpImport.cpp
+            Format/AssimpImport.hpp
+            TexturePainting.cpp
+            # TextureToColor/*.cpp live in libslic3r_cgal (CGAL + Eigen solvers need non-MPL2 Eigen;
+            # libslic3r gets EIGEN_MPL2_ONLY via QuadriFlow). Headers stay here for the include path.
+            TextureToColor/TextureToColor.hpp
+            TextureToColor/ColorUtils.hpp
         )
 endif ()
 
@@ -989,31 +997,45 @@ cmake_policy(PUSH)
 cmake_policy(SET CMP0011 NEW)
 find_package(CGAL REQUIRED)
 find_package(OpenCV REQUIRED core)
-find_package(assimp CONFIG REQUIRED)
 cmake_policy(POP)
 
-add_library(libslic3r_cgal STATIC
+set(_libslic3r_cgal_sources
     CutSurface.hpp CutSurface.cpp
     IntersectionPoints.hpp IntersectionPoints.cpp
     MeshBoolean.hpp MeshBoolean.cpp
     TryCatchSignal.hpp TryCatchSignal.cpp
     Triangulation.hpp Triangulation.cpp
-    # SM Texture-to-Multicolor mesh repair (CGAL). Named TextureImportMeshRepair to avoid
-    # clashing with Edge's OpenVDB MeshRepair.hpp (voxel remesh / round).
+)
+# SM Texture-to-Multicolor CGAL sources. TextureImportMeshRepair is named so to avoid clashing
+# with Edge's OpenVDB MeshRepair.hpp (voxel remesh / round). TextureToColor clustering / remesh /
+# SDF pull CGAL Eigen_solver_traits (SimplicialCholesky), so they must not compile under
+# libslic3r's EIGEN_MPL2_ONLY (from QuadriFlow).
+set(_texture_cgal_sources
     TextureImportMeshRepair.hpp TextureImportMeshRepair.cpp
-    # TextureToColor clustering / remesh / SDF pull CGAL Eigen_solver_traits (SimplicialCholesky).
-    # Must not compile under libslic3r's EIGEN_MPL2_ONLY (from QuadriFlow).
     TextureToColor/TextureToColor.cpp
     TextureToColor/ColorUtils.cpp
 )
-# TextureToColor/*.cpp need both TextureToColor/ (Callbacks.hpp, TriMesh.hpp) and the
-# libslic3r root (Point.hpp via TriMesh.hpp's #include "Point.hpp"). Global -Isrc covers
-# "libslic3r/Point.hpp", not the bare "Point.hpp" used inside TextureToColor headers.
-target_include_directories(libslic3r_cgal PRIVATE
-    ${CMAKE_CURRENT_BINARY_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor
-)
+if (SLIC3R_TEXTURE_IMPORT)
+    list(APPEND _libslic3r_cgal_sources ${_texture_cgal_sources})
+endif ()
+add_library(libslic3r_cgal STATIC ${_libslic3r_cgal_sources})
+target_include_directories(libslic3r_cgal PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+if (SLIC3R_TEXTURE_IMPORT)
+    # TextureToColor/*.cpp need both TextureToColor/ (Callbacks.hpp, TriMesh.hpp) and the
+    # libslic3r root (Point.hpp via TriMesh.hpp's #include "Point.hpp"). Global -Isrc covers
+    # "libslic3r/Point.hpp", not the bare "Point.hpp" used inside TextureToColor headers.
+    target_include_directories(libslic3r_cgal PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor
+    )
+    # CGAL_LINKED_WITH_TBB only for the texture sources (Parallel_if_available_tag in the mesh
+    # repair). Their headers seen by libslic3r (TexturePainting / TextureToColor / ColorUtils)
+    # include no CGAL, so nothing CGAL crosses into libslic3r with this define, and MeshBoolean,
+    # CutSurface, Triangulation and libslic3r's own CGAL users (VoronoiUtilsCgal) keep the
+    # flags they had before the port.
+    set_source_files_properties(TextureImportMeshRepair.cpp TextureToColor/TextureToColor.cpp TextureToColor/ColorUtils.cpp
+        PROPERTIES COMPILE_DEFINITIONS CGAL_LINKED_WITH_TBB)
+endif ()
 
 # Reset compile options of libslic3r_cgal. Despite it being linked privately, CGAL options
 # (-frounding-math) still propagate to dependent libs which is not desired.
@@ -1031,14 +1053,15 @@ if (_opts)
     target_compile_options(libslic3r_cgal PRIVATE "${_opts_bad}")
 endif()
 
-# TextureImportMeshRepair + TextureToColor use TBB; keep CGAL_LINKED_WITH_TBB on both this
-# target and libslic3r so Kd_tree layouts cannot mix across the link.
-target_compile_definitions(libslic3r_cgal PRIVATE CGAL_LINKED_WITH_TBB)
-if (WIN32)
-    target_compile_definitions(libslic3r_cgal PRIVATE NOMINMAX)
+target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} eigen admesh libigl mcut boost_libs)
+if (SLIC3R_TEXTURE_IMPORT)
+    if (WIN32)
+        target_compile_definitions(libslic3r_cgal PRIVATE NOMINMAX)
+    endif ()
+    # TBB: the texture sources' parallel loops. opencv_world: TextureToColor.cpp samples cv::Mat
+    # textures (same as libslic3r).
+    target_link_libraries(libslic3r_cgal PRIVATE TBB::tbb opencv_world)
 endif ()
-# opencv_world: TextureToColor.cpp samples cv::Mat textures (same as libslic3r).
-target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} eigen admesh libigl mcut boost_libs TBB::tbb opencv_world)
 
 if (MSVC AND "${CMAKE_SIZEOF_VOID_P}" STREQUAL "4") # 32 bit MSVC workaround
     target_compile_definitions(libslic3r_cgal PRIVATE CGAL_DO_NOT_USE_MPZF)
@@ -1047,9 +1070,6 @@ endif ()
 encoding_check(libslic3r)
 
 target_compile_definitions(libslic3r PUBLIC -DUSE_TBB -DTBB_USE_CAPTURED_EXCEPTION=0)
-# Match libslic3r_cgal so any remaining CGAL use in libslic3r (e.g. VoronoiUtilsCgal) cannot
-# mix Kd_tree layouts with TextureToColor / TextureImportMeshRepair.
-target_compile_definitions(libslic3r PUBLIC CGAL_LINKED_WITH_TBB)
 # Python plugins: the lifecycle-event fire sites in Print / GCode / Preset (LifecycleFire.hpp)
 # compile only with the flag. PRIVATE, so libslic3r's consumers are unchanged; libslic3r_gui
 # sets it PUBLIC for the GUI fire sites. OFF builds never see the definition.
@@ -1057,8 +1077,11 @@ if (EDGE_PYTHON_PLUGINS)
     target_compile_definitions(libslic3r PRIVATE EDGE_PYTHON_PLUGINS)
 endif ()
 # Make source directory PUBLIC so other modules (like libslic3r_gui) can include headers like SentryWrapper.hpp
-# TextureToColor/ is PUBLIC so GUI can include TextureToColor.hpp via the short include path SM uses.
-target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+if (SLIC3R_TEXTURE_IMPORT)
+    # TextureToColor/ is PUBLIC so GUI can include TextureToColor.hpp via the short include path SM uses.
+    target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor)
+endif ()
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
 if (WIN32)
     # Orca #17290: expat is linked statically; upstream headers declare the API __declspec(dllimport)
@@ -1123,7 +1146,6 @@ target_link_libraries(libslic3r
         ${CMAKE_DL_LIBS}
         ${EXPAT_LIBRARIES}
         ${OCCT_LIBS}
-        assimp::assimp
         boost_libs
         cereal::cereal
         cgltf
@@ -1174,6 +1196,13 @@ endif()
 if (SLIC3R_QUAD_REMESH AND TARGET QuadriFlow::quadriflow)
     target_link_libraries(libslic3r PRIVATE QuadriFlow::quadriflow)
     target_compile_definitions(libslic3r PUBLIC SLIC3R_QUAD_REMESH)
+endif ()
+
+# Texture-to-Multicolor: PUBLIC so the GUI (TextureImportDialog, Plater, the .fbx file type) and
+# the tests compile the feature in or out together with libslic3r.
+if (SLIC3R_TEXTURE_IMPORT)
+    target_link_libraries(libslic3r PRIVATE assimp::assimp)
+    target_compile_definitions(libslic3r PUBLIC SLIC3R_TEXTURE_IMPORT)
 endif ()
 
 if(WIN32)

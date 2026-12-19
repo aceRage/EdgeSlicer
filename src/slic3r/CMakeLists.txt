@@ -536,8 +536,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/MixedSublayerUi.hpp
     GUI/ObjColorDialog.cpp
     GUI/ObjColorDialog.hpp
-    GUI/TextureImportDialog.cpp
-    GUI/TextureImportDialog.hpp
     GUI/FilamentColorDialog.cpp
     GUI/FilamentColorDialog.hpp
     GUI/FilamentColourPicker.cpp
@@ -1325,6 +1323,14 @@ set(SLIC3R_GUI_SOURCES
 )
 
 add_subdirectory(GUI/DeviceTab)
+
+# Texture-to-Multicolor dialog: only with the Assimp FBX import (see the top-level CMakeLists).
+if (SLIC3R_TEXTURE_IMPORT)
+    list(APPEND SLIC3R_GUI_SOURCES
+            GUI/TextureImportDialog.cpp
+            GUI/TextureImportDialog.hpp
+        )
+endif ()
 
 if (WIN32)
     list(APPEND SLIC3R_GUI_SOURCES

@@ -7,6 +7,7 @@
 #include <boost/filesystem/directory.hpp>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -192,8 +193,66 @@ inline boost::filesystem::path resolve_existing_relative_path_case_insensitive(
     return resolve_existing_path_case_insensitive(requested, context);
 }
 
+// The largest external texture file a model may make us read. A model only names the file;
+// anything larger than a real texture is refused before it is read into memory.
+constexpr std::uintmax_t max_external_texture_bytes = std::uintmax_t(256) * 1024 * 1024;
+
+// A UNC or device path once backslashes are slashes: //host/share/..., //?/..., //./...
+// Probing one makes Windows contact an SMB server (and offer the user's NTLM hash).
+inline bool is_network_or_device_path(const std::string& portable)
+{
+    return portable.size() >= 2 && portable[0] == '/' && portable[1] == '/';
+}
+
+// One path element against another. The root directory element can be "/" or "\" depending on
+// how the path was built, so both are compared in portable form; Windows names compare without
+// case, as the file system does.
+inline bool path_element_equal(const boost::filesystem::path& a, const boost::filesystem::path& b)
+{
+#ifdef _WIN32
+    return ascii_lower_copy(portable_path_copy(a).string()) == ascii_lower_copy(portable_path_copy(b).string());
+#else
+    return portable_path_copy(a).string() == portable_path_copy(b).string();
+#endif
+}
+
+// Lexical containment of two absolute, lexically normal paths: is `candidate` `dir` or inside
+// it? Purely lexical, so it never touches the file system (or the network). "." and empty
+// elements (a trailing separator) are ignored; a ".." left after normalisation never counts
+// as inside.
+inline bool path_is_within(const boost::filesystem::path& dir, const boost::filesystem::path& candidate)
+{
+    auto elements = [](const boost::filesystem::path& p) {
+        std::vector<boost::filesystem::path> out;
+        for (const boost::filesystem::path& e : p)
+            if (!e.empty() && e != ".")
+                out.push_back(e);
+        return out;
+    };
+    const std::vector<boost::filesystem::path> d = elements(dir);
+    const std::vector<boost::filesystem::path> c = elements(candidate);
+    if (d.empty() || c.size() < d.size())
+        return false;
+    for (const boost::filesystem::path& e : c)
+        if (e == "..")
+            return false;
+    for (std::size_t i = 0; i < d.size(); ++i)
+        if (!path_element_equal(d[i], c[i]))
+            return false;
+    return true;
+}
+
 // Resolve a resource path that originated outside our own code (e.g. a glTF/FBX
 // material texture reference or a file:// URI inside a 3MF descriptor).
+//
+// Only files inside `base_dir` (the model file's folder) are ever opened or probed:
+// - a file:// URI with a remote host and a UNC / device path (\\host\..., //host/...)
+//   are refused before any file system call, so a crafted model cannot make Windows
+//   contact an SMB server;
+// - an absolute path, or a relative one whose ".." leads out of `base_dir`, is refused
+//   the same way (checked lexically, before any file system call).
+// A refused path (except a remote file URI) still gets the basename fallback: a texture
+// saved next to the model is found under its file name, inside `base_dir` only.
 //
 // `raw_path` is expected to be UTF-8 regardless of host platform: file URIs are
 // UTF-8 by spec, and Assimp aiString uses UTF-8 internally. Cross-platform
@@ -212,24 +271,40 @@ inline boost::filesystem::path resolve_external_resource_path(
     if (raw_path.empty())
         return {};
 
-    const bool remote_file_uri = file_uri_has_remote_authority(raw_path);
+    if (file_uri_has_remote_authority(raw_path)) {
+        BOOST_LOG_TRIVIAL(warning) << context << ": refused a resource on a remote host (file URI with a host name)";
+        return {};
+    }
+
     const std::string decoded_path = percent_decode_copy(strip_file_uri_prefix_copy(raw_path));
     const boost::filesystem::path requested = portable_path_copy(boost::filesystem::path(decoded_path));
 
-    boost::filesystem::path resolved = (requested.is_absolute() || looks_like_windows_absolute_path(requested)) ?
-        resolve_existing_path_case_insensitive(requested, context) :
-        resolve_existing_relative_path_case_insensitive(base_dir, requested, context);
+    // Lexical only: absolute() reads the current directory at most, lexically_normal() nothing.
+    const boost::filesystem::path base = boost::filesystem::absolute(base_dir).lexically_normal();
+
+    boost::filesystem::path resolved;
+    if (is_network_or_device_path(requested.string())) {
+        BOOST_LOG_TRIVIAL(warning) << context << ": refused a network or device path for a resource";
+    } else {
+        const bool absolute = requested.is_absolute() || looks_like_windows_absolute_path(requested) ||
+                              requested.has_root_name() || requested.has_root_directory();
+        const boost::filesystem::path candidate = (absolute ? requested : base / requested).lexically_normal();
+        if (path_is_within(base, candidate))
+            resolved = resolve_existing_path_case_insensitive(candidate, context);
+        else
+            BOOST_LOG_TRIVIAL(warning) << context << ": refused a resource path outside the model's folder";
+    }
     if (!resolved.empty())
         return resolved;
 
-    if (!allow_basename_fallback || remote_file_uri)
+    if (!allow_basename_fallback)
         return {};
 
     const boost::filesystem::path basename = filename_from_portable_path(requested);
-    if (basename.empty())
+    if (basename.empty() || basename == "." || basename == ".." || basename == "/")
         return {};
 
-    resolved = resolve_existing_relative_path_case_insensitive(base_dir, basename, context);
+    resolved = resolve_existing_relative_path_case_insensitive(base, basename, context);
     if (!resolved.empty()) {
         BOOST_LOG_TRIVIAL(info) << context << ": resolved resource by basename from "
                                 << requested << " to " << resolved;

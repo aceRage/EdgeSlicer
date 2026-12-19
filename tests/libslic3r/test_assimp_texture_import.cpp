@@ -2,10 +2,15 @@
 
 #include "libslic3r/Format/AssimpImport.hpp"
 #include "libslic3r/TexturePainting.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 
 #include <array>
+#include <map>
 #include <set>
 #include <string>
+#include <utility>
 
 using namespace Slic3r;
 
@@ -56,6 +61,156 @@ TEST_CASE("Solid materials become per-face colours", "[assimp]")
         else
             FAIL("unexpected cluster colour");
     }
+}
+
+// Assimp splits vertices wherever any attribute differs (here: the two glTF
+// primitives each carry their own copy of the cube's 8 corners). The importer
+// welds identical positions so the cube is closed - no open edge to "repair" -
+// and keeps the UVs per face corner (review 2026-12-17, finding m).
+TEST_CASE("Assimp import welds identical positions and keeps per-corner UVs", "[assimp]")
+{
+    TexturedMesh mesh;
+    REQUIRE(load_assimp_textured_model(assimp_path("two_material_solid.gltf"), mesh, nullptr));
+
+    REQUIRE(mesh.indices.size() == 12);
+    CHECK(mesh.vertices.size() == 8);
+    REQUIRE(mesh.has_face_uvs());
+    CHECK(mesh.uv_indices.size() == mesh.indices.size());
+    CHECK(mesh.material_ids.size() == mesh.indices.size());
+    for (const auto &uv : mesh.uv_indices)
+        for (int i : uv)
+            CHECK((i >= 0 && size_t(i) < mesh.uv_coords.size()));
+
+    // Closed: every undirected edge is shared by exactly two triangles.
+    std::map<std::pair<int, int>, int> edge_use;
+    for (const auto &f : mesh.indices)
+        for (int i = 0; i < 3; ++i) {
+            const int a = f[i], b = f[(i + 1) % 3];
+            ++edge_use[{std::min(a, b), std::max(a, b)}];
+        }
+    for (const auto &[edge, count] : edge_use)
+        CHECK(count == 2);
+}
+
+namespace {
+
+// The cube both tests below start from: 20 mm-in-metres (0.02) and away from the origin, as a
+// file in metres would place it.
+indexed_triangle_set raw_cube_in_meters()
+{
+    indexed_triangle_set its = its_make_cube(0.02, 0.02, 0.02);
+    for (Vec3f &v : its.vertices)
+        v += Vec3f(0.1f, 0.2f, 0.05f);
+    return its;
+}
+
+// Half the faces one colour, half the other, matched to filaments 1 and 2.
+PaintedMesh painted_from(const indexed_triangle_set &its, float scale)
+{
+    PaintedMesh painted;
+    for (const Vec3f &v : its.vertices)
+        painted.vertices.push_back({v.x() * scale, v.y() * scale, v.z() * scale});
+    for (const Vec3i32 &f : its.indices)
+        painted.indices.push_back({f[0], f[1], f[2]});
+    for (size_t i = 0; i < its.indices.size(); ++i)
+        painted.face_colors.push_back(i < its.indices.size() / 2 ? std::array<std::size_t, 3>{255, 0, 0}
+                                                                  : std::array<std::size_t, 3>{0, 255, 0});
+    painted.cluster_colors = {{255, 0, 0}, {0, 255, 0}};
+    return painted;
+}
+
+std::vector<FilamentMatch> two_matches()
+{
+    std::vector<FilamentMatch> matches(2);
+    matches[0].cluster_index = 0; matches[0].filament_index = 0;
+    matches[1].cluster_index = 1; matches[1].filament_index = 1;
+    return matches;
+}
+
+// What Plater::load_files does to a freshly read FBX object before the texture dialog.
+ModelObject *add_loaded_object(Model &model)
+{
+    ModelObject *obj = model.add_object("cube", "cube.fbx", TriangleMesh(raw_cube_in_meters()));
+    obj->center_around_origin(false);
+    return obj;
+}
+
+void check_same_geometry(const ModelObject &painted_obj, const ModelObject &reference)
+{
+    const ModelVolume &vol = *painted_obj.volumes.front();
+    const ModelVolume &ref = *reference.volumes.front();
+    const BoundingBoxf3 bb     = vol.mesh().transformed_bounding_box(vol.get_matrix());
+    const BoundingBoxf3 ref_bb = ref.mesh().transformed_bounding_box(ref.get_matrix());
+    CHECK(bb.size().isApprox(ref_bb.size(), 1e-3));
+    CHECK((bb.center() - ref_bb.center()).norm() < 1e-3);
+    CHECK((painted_obj.origin_translation - reference.origin_translation).norm() < 1e-3);
+}
+
+void check_painted_halves(const ModelVolume &vol)
+{
+    CHECK(vol.mmu_segmentation_facets.get_facets(vol, EnforcerBlockerType::Extruder1).indices.size() == 6);
+    CHECK(vol.mmu_segmentation_facets.get_facets(vol, EnforcerBlockerType::Extruder2).indices.size() == 6);
+}
+
+} // namespace
+
+// Review 2026-12-17 (f): Plater now runs the "maybe in meters?" prompt after the texture dialog for a
+// single textured file (Snapmaker's defer_load_prompts), so the painted mesh - built from the raw
+// texture mesh in the file's units - replaces an unconverted volume and the conversion scales the
+// painted result. The object must end up exactly where and as large as the plain geometry would.
+TEST_CASE("Painted mesh applied before the meter conversion keeps size and offset", "[assimp]")
+{
+    Model reference_model;
+    ModelObject *reference = add_loaded_object(reference_model);
+    reference_model.convert_from_meters(true);
+    REQUIRE(reference->volumes.front()->source.is_converted_from_meters);
+
+    Model model;
+    ModelObject *obj = add_loaded_object(model);
+    ModelVolume *vol = obj->volumes.front();
+
+    // Stale per-face data from an earlier mesh must not survive the replacement (review finding l).
+    {
+        TriangleSelector selector(vol->mesh());
+        selector.set_facet(0, EnforcerBlockerType::ENFORCER);
+        vol->supported_facets.set(selector);
+        vol->seam_facets.set(selector);
+        vol->exterior_facets.set(selector);
+    }
+
+    REQUIRE(apply_painted_mesh_to_volume(painted_from(raw_cube_in_meters(), 1.f), two_matches(), *vol));
+    CHECK(vol->supported_facets.empty());
+    CHECK(vol->seam_facets.empty());
+    CHECK(vol->exterior_facets.empty());
+    CHECK_FALSE(vol->has_texture_uv());
+
+    model.convert_from_meters(true);
+    REQUIRE(vol->source.is_converted_from_meters);
+
+    check_same_geometry(*obj, *reference);
+    CHECK(vol->mesh().bounding_box().size().isApprox(Vec3d(20., 20., 20.), 1e-3));
+    check_painted_halves(*vol);
+}
+
+// The other order, the one apply_painted_mesh_to_volume compensates for itself: a volume already
+// converted from meters receives a painted mesh in millimetres (source.mesh_offset still in metres).
+TEST_CASE("Painted mesh applied to a converted-scale volume keeps size and offset", "[assimp]")
+{
+    Model reference_model;
+    ModelObject *reference = add_loaded_object(reference_model);
+    reference_model.convert_from_meters(true);
+
+    Model model;
+    ModelObject *obj = add_loaded_object(model);
+    model.convert_from_meters(true);
+    ModelVolume *vol = obj->volumes.front();
+    REQUIRE(vol->source.is_converted_from_meters);
+
+    REQUIRE(apply_painted_mesh_to_volume(painted_from(raw_cube_in_meters(), 1000.f), two_matches(), *vol));
+
+    check_same_geometry(*obj, *reference);
+    CHECK(vol->mesh().bounding_box().size().isApprox(Vec3d(20., 20., 20.), 1e-3));
+    check_painted_halves(*vol);
 }
 
 // A single flat colour has nothing to simplify or map: keep the plain geometry

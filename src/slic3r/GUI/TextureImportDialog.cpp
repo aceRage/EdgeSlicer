@@ -1,7 +1,10 @@
+// glad first: wx/glcanvas.h (through TextureImportDialog.hpp) pulls in GL/gl.h, and glad refuses
+// to follow it. Edge loads the GL entry points once, centrally (OpenGLManager).
+#include <glad/gl.h>
+
 #include <array>
 #include <cstdlib>
 #include <functional>
-#include <GL/glew.h>
 
 #include "TextureImportDialog.hpp"
 #include "I18N.hpp"
@@ -168,7 +171,16 @@ static int texture_font_pt(int msw_pt)
 #endif
 }
 
-// Filament numbers reach three digits (up to 320 entries) while the numbered
+// Edge's filament limit: MAXIMUM_FILAMENT_NUMBER (64) for the project in total, physical and
+// mixed together (MixedFilamentManager::total_filaments, Sidebar::add_custom_filament). Snapmaker
+// splits it into 64 physical plus 256 mixed; Edge has no separate mixed quota.
+static wxString texture_filament_limit_message()
+{
+    return wxString::Format(_L("A single project can contain up to %d filaments, physical and mixed-color together."),
+                            static_cast<int>(MAXIMUM_FILAMENT_NUMBER));
+}
+
+// Filament numbers reach two digits (up to 64 entries on Edge; three on Snapmaker) while the numbered
 // swatches stay 20px squares. Shrink the digits' point size until the text
 // fits the swatch instead of overflowing its background plate — the same
 // small-font fallback MixedFilamentBadge applies to sub-20px plates. The fit
@@ -843,9 +855,7 @@ public:
         add_label->SetBackgroundStyle(wxBG_STYLE_PAINT);
         add_label->SetCursor(wxCursor(add_enabled ? wxCURSOR_HAND : wxCURSOR_ARROW));
         if (!add_enabled)
-            add_label->SetToolTip(wxString::Format(
-                _L("A single project can contain up to %d spools of filament or %d mixed-color filaments."),
-                static_cast<int>(MAXIMUM_PHYSICAL_FILAMENT_NUMBER), static_cast<int>(MAXIMUM_MIXED_FILAMENT_NUMBER)));
+            add_label->SetToolTip(texture_filament_limit_message());
         add_label->Bind(wxEVT_PAINT, [add_enabled, btn_bg_on, btn_bg_off, btn_fg_on, btn_fg_off](wxPaintEvent& e) {
             auto* p = static_cast<wxPanel*>(e.GetEventObject());
             wxAutoBufferedPaintDC dc(p);
@@ -4731,10 +4741,7 @@ void TextureImportDialog::build_bottom_buttons(wxSizer* sizer)
 
     auto* bar_sizer = new wxBoxSizer(wxVERTICAL);
 
-    m_drop_warning_label = new wxStaticText(bar, wxID_ANY,
-        wxString::Format(
-            _L("A single project can contain up to %d spools of filament or %d mixed-color filaments."),
-            static_cast<int>(MAXIMUM_PHYSICAL_FILAMENT_NUMBER), static_cast<int>(MAXIMUM_MIXED_FILAMENT_NUMBER)));
+    m_drop_warning_label = new wxStaticText(bar, wxID_ANY, texture_filament_limit_message());
     m_drop_warning_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#FF6F00")));
     m_drop_warning_label->SetFont(texture_import_section_title_font(bar));
     m_drop_warning_label->Hide();
@@ -5049,6 +5056,16 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
     wxEvtHandler* handler = this;
 
     m_worker = std::make_unique<std::thread>([this, settings, mesh_copy, handler]() {
+        // Nothing may escape this thread: an exception leaving a std::thread body is
+        // std::terminate. bad_alloc on a big mesh, cv::Exception from a texture OpenCV cannot
+        // decode, CGAL or TBB errors all end here and reach the GUI thread as a compute error
+        // with the reason in the event string (on_computation_error shows it).
+        auto post_error = [handler](const std::string& reason) {
+            auto* evt = new wxCommandEvent(EVT_TEXTURE_COMPUTE_ERROR);
+            evt->SetString(wxString::FromUTF8(reason.c_str()));
+            wxQueueEvent(handler, evt);
+        };
+        try {
         Slic3r::PaintedMesh result;
 
         auto progress_cb = [handler](int percent, const char*) {
@@ -5119,6 +5136,16 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
             wxQueueEvent(handler, new wxCommandEvent(EVT_TEXTURE_COMPUTE_DONE));
         } else {
             wxQueueEvent(handler, new wxCommandEvent(EVT_TEXTURE_COMPUTE_ERROR));
+        }
+        } catch (const std::bad_alloc&) {
+            BOOST_LOG_TRIVIAL(error) << "TextureImport: compute thread ran out of memory";
+            post_error("out of memory");
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "TextureImport: compute thread failed: " << e.what();
+            post_error(e.what());
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(error) << "TextureImport: compute thread failed with an unknown exception";
+            post_error("unknown error");
         }
     });
 }
@@ -5281,9 +5308,11 @@ void TextureImportDialog::on_computation_complete(wxCommandEvent&)
     }
 }
 
-void TextureImportDialog::on_computation_error(wxCommandEvent&)
+void TextureImportDialog::on_computation_error(wxCommandEvent& evt)
 {
     bool initial = m_current_computation_initial;
+    // Set only when the compute thread caught an exception (see start_computation).
+    const wxString reason = evt.GetString();
 
     if (m_progress_dlg) {
         m_progress_dlg->Destroy();
@@ -5337,8 +5366,11 @@ void TextureImportDialog::on_computation_error(wxCommandEvent&)
     }
 
     set_state(TextureImportState::Error);
+    wxString message = _L("Computation failed. Please adjust parameters and retry.");
+    if (!reason.empty())
+        message += "\n\n" + reason;
     Slic3r::GUI::MessageDialog dlg(initial ? GetParent() : this,
-        _L("Computation failed. Please adjust parameters and retry."),
+        message,
         _L("Error"), wxOK | wxICON_ERROR);
     dlg.ShowModal();
 }
@@ -5465,47 +5497,49 @@ size_t TextureImportDialog::physical_filament_entry_count() const
     return count;
 }
 
-/// A pending physical slot needs BOTH a free physical slot (64) and room in
-/// the project total (320) - the same pair the sidebar's add_custom_filament
-/// enforces on confirmation. Counting every dialog entry against the 64
-/// physical cap let 60 mixed recipes starve the physical quota: a project
-/// with 4 physical slots left refused a new target color (2026-12 review).
-bool TextureImportDialog::can_add_virtual_filament() const
+/// Edge's project total (MAXIMUM_FILAMENT_NUMBER, 64) once the dialog's pending
+/// entries are created: the project's physical filaments plus its enabled mixed
+/// filaments (MixedFilamentManager::total_filaments - the count the sidebar's
+/// add_custom_filament and add_batch_custom_filaments refuse at), plus every
+/// pending NewPhysical / NewMixed entry. Read from the preset bundle rather than
+/// from the dialog's rows so the preview mirrors the confirm side exactly.
+size_t TextureImportDialog::project_total_with_pending() const
 {
-    return physical_filament_entry_count() < MAXIMUM_PHYSICAL_FILAMENT_NUMBER &&
-           m_filament_entries.size() < MAXIMUM_FILAMENT_NUMBER;
+    size_t pending = 0;
+    for (const auto& entry : m_filament_entries)
+        if (entry.kind == TextureFilamentKind::NewPhysical || entry.kind == TextureFilamentKind::NewMixed)
+            ++pending;
+    size_t existing = m_filament_entries.size() - pending;
+    if (const PresetBundle* pb = wxGetApp().preset_bundle)
+        existing = pb->mixed_filaments.total_filaments(pb->filament_presets.size());
+    return existing + pending;
 }
 
-/// A pending mixed recipe needs room in the mixed quota (256) and the
-/// project total. The quota mirrors the confirm side exactly: the manager
-/// counts every not-deleted recipe (this fork lists only enabled rows in
-/// the dialog, so a project with disabled recipes would fill the quota
-/// invisibly), plus the dialog's pending NewMixed entries. Counting only
-/// the visible enabled rows let the preview accept a recipe the
-/// confirm-time creation refused, so the preview no longer matched the
-/// imported result (2026-12 review).
+/// A pending physical slot needs BOTH a free physical slot (MAXIMUM_EXTRUDER_NUMBER)
+/// and room in the project total (MAXIMUM_FILAMENT_NUMBER) - the same pair the
+/// sidebar's add_custom_filament enforces on confirmation. On Edge both are 64,
+/// so in practice the total is the limit: mixed filaments share it.
+bool TextureImportDialog::can_add_virtual_filament() const
+{
+    return physical_filament_entry_count() < MAXIMUM_EXTRUDER_NUMBER &&
+           project_total_with_pending() < MAXIMUM_FILAMENT_NUMBER;
+}
+
+/// A pending mixed recipe needs room in the project total, which on Edge is
+/// shared with the physical filaments (no separate mixed quota): the manager's
+/// add_batch_custom_filaments refuses at total_filaments() >= MAXIMUM_FILAMENT_NUMBER.
 bool TextureImportDialog::can_add_virtual_mixed_filament() const
 {
-    size_t pending_mixed = 0;
-    for (const auto& entry : m_filament_entries)
-        if (entry.kind == TextureFilamentKind::NewMixed)
-            ++pending_mixed;
-    size_t registered = 0;
-    PresetBundle* pb = wxGetApp().preset_bundle;
-    if (pb != nullptr)
-        registered = pb->mixed_filaments.registered_count();
-    return registered + pending_mixed < MAXIMUM_MIXED_FILAMENT_NUMBER &&
-           m_filament_entries.size() < MAXIMUM_FILAMENT_NUMBER;
+    return project_total_with_pending() < MAXIMUM_FILAMENT_NUMBER;
 }
 
 int TextureImportDialog::find_closest_filament_index(const std::array<std::size_t, 3>& color, bool physical_only) const
 {
     int best_idx = -1;
     double best_delta = std::numeric_limits<double>::max();
-    // Entry-universe bound: the project may hold up to MAXIMUM_FILAMENT_NUMBER
-    // entries (64 physical + 256 mixed). A virtual physical appended after
-    // mixed entries sits past index 64, so the old 64 cap skipped it.
-    const size_t filament_count = std::min(m_filament_colors_rgba.size(), MAXIMUM_FILAMENT_NUMBER);
+    // Entry universe: every dialog entry (physical and mixed, existing and
+    // pending). The add caps keep it within Edge's 64-filament project total.
+    const size_t filament_count = m_filament_colors_rgba.size();
     for (size_t i = 0; i < filament_count; ++i) {
         // physical_only: skip mixed recipes. Used by the direct-mapping
         // fallback when the pending filament could not be created - a mixed
@@ -5787,9 +5821,10 @@ void TextureImportDialog::compact_used_virtual_filaments()
     auto find_closest_physical_filament_index = [this](const std::array<std::size_t, 3>& color) {
         int best_idx = -1;
         double best_delta = std::numeric_limits<double>::max();
-        // Entry-universe bound (64 physical + 256 mixed): a virtual physical
-        // appended after mixed entries sits past index 64.
-        const size_t filament_count = std::min(m_filament_colors_rgba.size(), MAXIMUM_FILAMENT_NUMBER);
+        // Entry universe: every dialog entry. A virtual physical is appended
+        // after the existing mixed entries; the add caps keep the whole list
+        // within Edge's 64-filament project total.
+        const size_t filament_count = m_filament_colors_rgba.size();
         for (size_t i = 0; i < filament_count && i < m_filament_entries.size(); ++i) {
             if (!texture_entry_is_physical(m_filament_entries[i].kind))
                 continue;
@@ -8365,10 +8400,11 @@ bool TextureImportDialog::has_valid_result() const
     if (m_mapping_rows.size() != m_current_matches.size())
         return false;
 
-    // Entry-universe bound (64 physical + 256 mixed): rows may target mixed
-    // entries past index 64 in CMYW mode, so the old 64 cap made Confirm
-    // unavailable in mixed-heavy projects.
-    const int filament_count = (int)std::min(m_filament_colors_rgba.size(), MAXIMUM_FILAMENT_NUMBER);
+    // Entry universe: every dialog entry (physical and mixed). On Edge the
+    // add caps (project_total_with_pending) keep it within the project's
+    // 64-filament total, so no separate bound here: a bound would only turn
+    // rows that target a valid entry into "invalid".
+    const int filament_count = (int)m_filament_colors_rgba.size();
     for (const auto& row : m_mapping_rows) {
         if (row.target_filament_idx < 0 || row.target_filament_idx >= filament_count)
             return false;

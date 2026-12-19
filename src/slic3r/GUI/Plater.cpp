@@ -259,7 +259,9 @@
 #include "ZipCleanup.hpp"
 #include "WipeTowerDialog.hpp"
 #include "ObjColorDialog.hpp"
+#ifdef SLIC3R_TEXTURE_IMPORT
 #include "TextureImportDialog.hpp"
+#endif
 
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Platform.hpp"
@@ -814,7 +816,7 @@ static void collect_used_filament_slots_on_plate(
     }
 }
 
-
+#ifdef SLIC3R_TEXTURE_IMPORT
 static bool has_importable_texture(const Slic3r::TexturedMesh& textured_mesh)
 {
     if (textured_mesh.vertices.empty() || textured_mesh.indices.empty())
@@ -826,6 +828,14 @@ static bool has_importable_texture(const Slic3r::TexturedMesh& textured_mesh)
     return std::any_of(textured_mesh.textures.begin(), textured_mesh.textures.end(),
         [](const Slic3r::TextureImage& texture) { return !texture.data.empty(); });
 }
+
+// A Texture-to-Multicolor dialog nobody can answer (phone-started import, MCP / hidden instance):
+// skip it and keep the geometry unpainted, like the colour import's headless rule below.
+static bool texture_import_dialog_allowed()
+{
+    return RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+}
+#endif // SLIC3R_TEXTURE_IMPORT
 
 wxDEFINE_EVENT(EVT_SCHEDULE_BACKGROUND_PROCESS,     SimpleEvent);
 wxDEFINE_EVENT(EVT_SLICING_UPDATE,                  SlicingStatusEvent);
@@ -13642,6 +13652,7 @@ struct Plater::priv
                                    bool* config_loaded_out = nullptr);
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false);
 
+#ifdef SLIC3R_TEXTURE_IMPORT
     using LoadProgressCallback = std::function<bool(int, const wxString&)>;
 
     // Texture-to-Multicolor (SM v2.5.0-alpha): FBX arrives with Model::texture_mesh set.
@@ -13664,6 +13675,7 @@ struct Plater::priv
     void apply_textured_mesh_import_result(Slic3r::Model& loaded_model, const std::vector<size_t>& obj_idxs,
                                            const TextureImportResult& result,
                                            LoadProgressCallback progress_callback = {}, bool update_scene = true);
+#endif // SLIC3R_TEXTURE_IMPORT
 
     fs::path get_export_file_path(GUI::FileType file_type);
     wxString get_export_file(GUI::FileType file_type, bool as_copy = false);
@@ -15080,7 +15092,10 @@ static void notify_bambu_mixed_import(NotificationManager *notifications, const 
                                      });
 }
 
-
+#ifdef SLIC3R_TEXTURE_IMPORT
+// Both callers (load_files and reload_from_disk) open the dialog only through here.
+// Returns false only when the user cancelled the import; result.skipped / fallback_to_geometry_only
+// mean "keep the geometry, unpainted".
 bool Plater::priv::run_textured_mesh_import_dialog(Slic3r::Model& loaded_model, TextureImportResult& result,
                                                    std::function<bool()> cancel_callback,
                                                    std::function<bool(int)> progress_callback)
@@ -15089,6 +15104,16 @@ bool Plater::priv::run_textured_mesh_import_dialog(Slic3r::Model& loaded_model, 
 
     if (loaded_model.objects.empty()) {
         BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: skipping dialog because the loaded model has no geometry objects";
+        loaded_model.texture_mesh.reset();
+        result.skipped = true;
+        return true;
+    }
+
+    // Nobody is at the PC (phone-started import, MCP or hidden instance): the modal dialog would
+    // block on a window no one can answer. Import the geometry unpainted instead.
+    if (!texture_import_dialog_allowed()) {
+        BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: no interactive user, texture dialog skipped, geometry imported unpainted";
+        RemoteAccess::get().note_attention("texture import skipped (no interactive user): geometry imported unpainted", "auto");
         loaded_model.texture_mesh.reset();
         result.skipped = true;
         return true;
@@ -15389,7 +15414,8 @@ void Plater::priv::apply_textured_mesh_import_result(Slic3r::Model& loaded_model
 
     if (mixed_creation_failed) {
         MessageDialog dlg(q,
-            _L("Some mixed filaments could not be created (physical filament or mix quota reached). The affected rows keep their original mapping."),
+            wxString::Format(_L("Some mixed filaments could not be created (a project can hold up to %d filaments, physical and mixed together). The affected rows keep their original mapping."),
+                             int(MAXIMUM_FILAMENT_NUMBER)),
             _L("Texture Import Warning"), wxOK | wxICON_WARNING);
         dlg.ShowModal();
     }
@@ -15469,6 +15495,7 @@ void Plater::priv::apply_textured_mesh_import_result(Slic3r::Model& loaded_model
     }
     update_apply_progress(100, _L("Texture colors applied."));
 }
+#endif // SLIC3R_TEXTURE_IMPORT
 
 // BBS: backup & restore
 std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
@@ -16469,7 +16496,17 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             return empty_result;
         }
 
-        if (load_model) {
+        // Model-load prompts (orientation, unit conversion, multipart detection). For a single-file
+        // textured import (Texture-to-Multicolor, Snapmaker defer_load_prompts) they run after the
+        // texture dialog instead (see the one_by_one branch): the painted mesh replaces the volume
+        // in the file's original units there, and converting afterwards keeps both in one frame.
+        // Every other path runs them here, unchanged.
+#ifdef SLIC3R_TEXTURE_IMPORT
+        const bool defer_load_prompts = load_model && one_by_one && model.texture_mesh && has_importable_texture(*model.texture_mesh);
+#else
+        const bool defer_load_prompts = false;
+#endif
+        auto run_model_load_prompts = [&]() {
             // The model should now be initialized
             auto convert_from_imperial_units = [](Model &model, bool only_small_volumes) { model.convert_from_imperial_units(only_small_volumes); };
 
@@ -16549,7 +16586,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     model.convert_multipart_object(filaments_cnt);
                 }
             }
-        }
+        };
+        if (load_model && !defer_load_prompts)
+            run_model_load_prompts();
         // else if ((wxGetApp().get_mode() == comSimple) && (type_3mf || type_any_amf) && model_has_advanced_features(model)) {
         //    MessageDialog msg_dlg(q, _L("This file cannot be loaded in a simple mode. Do you want to switch to an advanced mode?")+"\n",
         //        _L("Detected advanced data"), wxICON_WARNING | wxYES | wxNO);
@@ -16628,6 +16667,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 q->model().load_from(model);
                 load_auxiliary_files();
             }
+#ifdef SLIC3R_TEXTURE_IMPORT
             // Texture-to-Multicolor: FBX (Assimp) sets model.texture_mesh. Run the import dialog
             // before objects are handed to the plater. glTF/OBJ keep ObjColorDialog above.
             if (model.texture_mesh && has_importable_texture(*model.texture_mesh)) {
@@ -16657,6 +16697,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                                       apply_progress_cb, false);
                 }
             }
+#endif // SLIC3R_TEXTURE_IMPORT
+            if (defer_load_prompts)
+                // Same prompts as the non-textured path, but after the texture dialog so the
+                // painted mesh and the unit conversion never meet in different unit frames.
+                run_model_load_prompts();
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", before load_model_objects, count %1%")%model.objects.size();
             auto loaded_idxs = load_model_objects(model.objects, is_project_file);
             obj_idxs.insert(obj_idxs.end(), loaded_idxs.begin(), loaded_idxs.end());
@@ -19284,6 +19329,9 @@ void Plater::priv::reload_from_disk()
             }
 
 
+#ifdef SLIC3R_TEXTURE_IMPORT
+            // Texture-to-Multicolor on reload: the same dialog (and the same headless rule, inside
+            // run_textured_mesh_import_dialog) as on import.
             if (new_model.texture_mesh && has_importable_texture(*new_model.texture_mesh)) {
                 TextureImportResult texture_import_result;
                 if (!run_textured_mesh_import_dialog(new_model, texture_import_result, [] { return false; }, {})) {
@@ -19301,6 +19349,7 @@ void Plater::priv::reload_from_disk()
                                                       nullptr, false);
                 }
             }
+#endif // SLIC3R_TEXTURE_IMPORT
 
             for (ModelObject* model_object : new_model.objects)
             {
@@ -26418,7 +26467,11 @@ static bool ask_import_project_mode(const std::string &label, custom_models::Pro
 
 bool Plater::load_files(const wxArrayString& filenames, bool from_url)
 {
+#ifdef SLIC3R_TEXTURE_IMPORT
     const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|glb|gltf|drc|fbx)", std::regex::icase);
+#else
+    const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|glb|gltf|drc)", std::regex::icase);
+#endif
     const std::regex pattern_gcode_drop(".*[.](gcode|g)", std::regex::icase);
 
     std::vector<fs::path> normal_paths;

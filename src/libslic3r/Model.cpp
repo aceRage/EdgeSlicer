@@ -14,7 +14,9 @@
 #include "Airbrush/AirbrushBake.hpp"
 
 #include "Format/AMF.hpp"
+#ifdef SLIC3R_TEXTURE_IMPORT
 #include "Format/AssimpImport.hpp"
+#endif
 #include "Format/DRC.hpp"
 #include "Format/GLTF.hpp"
 #include "Format/svg.hpp"
@@ -262,6 +264,7 @@ Model Model::read_from_step(const std::string&                                  
     return model;
 }
 
+#ifdef SLIC3R_TEXTURE_IMPORT
 // Build a plain geometry ModelObject from a textured mesh. The texture itself is carried
 // separately on Model::texture_mesh and consumed by the texture import dialog (FBX path).
 static void add_textured_mesh_to_model(Model& model, const TexturedMesh& tex_mesh, const std::string& input_file)
@@ -282,6 +285,7 @@ static void add_textured_mesh_to_model(Model& model, const TexturedMesh& tex_mes
 
     model.add_object(object_name.c_str(), input_file.c_str(), TriangleMesh(std::move(its)));
 }
+#endif // SLIC3R_TEXTURE_IMPORT
 
 // BBS: add part plate related logic
 // BBS: backup & restore
@@ -487,6 +491,7 @@ Model Model::read_from_file(const std::string&                                  
                 message = _L("The colours in this glTF file could not be applied to the model.");
         }
     }
+#ifdef SLIC3R_TEXTURE_IMPORT
     else if (boost::algorithm::iends_with(input_file, ".fbx")) {
         // FBX goes through Assimp into TextureImportDialog. glTF/GLB stay on the cgltf +
         // ObjColorDialog / ImageFill path above — do not route them through Assimp in v1.
@@ -502,6 +507,10 @@ Model Model::read_from_file(const std::string&                                  
     }
     else
         throw Slic3r::RuntimeError(_L("Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb, .gltf or .fbx extension."));
+#else
+    else
+        throw Slic3r::RuntimeError(_L("Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or .gltf extension."));
+#endif
 
     if (is_cb_cancel) {
         Model empty_model;

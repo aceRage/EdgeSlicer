@@ -252,7 +252,7 @@ add_executable(${_TEST_NAME}_tests
 	test_minimum_spanning_tree.cpp
 	test_drc.cpp
 	test_gltf.cpp
-	test_assimp_texture_import.cpp
+	test_resource_path_utils.cpp
 	test_obj_color_match.cpp
 	test_obj_decimal_comma.cpp
 	test_scale_to_volume.cpp
@@ -324,6 +324,10 @@ add_executable(${_TEST_NAME}_tests
 
 if (TARGET OpenVDB::openvdb)
     target_sources(${_TEST_NAME}_tests PRIVATE test_hollowing.cpp test_voxel_remesh.cpp)
+endif()
+# Texture-to-Multicolor ([assimp]): only when the Assimp FBX import is built in.
+if (SLIC3R_TEXTURE_IMPORT)
+    target_sources(${_TEST_NAME}_tests PRIVATE test_assimp_texture_import.cpp)
 endif()
     
 target_link_libraries(${_TEST_NAME}_tests test_common libslic3r OpenSSL::Crypto)

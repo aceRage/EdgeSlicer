@@ -22,10 +22,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <ios>
 #include <limits>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -121,6 +123,13 @@ bool read_external_texture_file(const boost::filesystem::path& path, TextureImag
         return false;
     if (static_cast<uintmax_t>(size) > static_cast<uintmax_t>(std::numeric_limits<size_t>::max()))
         return false;
+    // A texture file the model only names: refuse one larger than any real texture before
+    // reading it into memory (the decoded image is larger still).
+    if (static_cast<uintmax_t>(size) > resource_path::max_external_texture_bytes) {
+        BOOST_LOG_TRIVIAL(warning) << "AssimpImport: texture file is too large (" << size << " bytes, limit "
+                                   << resource_path::max_external_texture_bytes << "), skipped";
+        return false;
+    }
 
     file.seekg(0);
     out.width = -1;
@@ -210,28 +219,55 @@ std::array<float, 4> get_material_color(const aiMaterial& material)
     return {1.f, 1.f, 1.f, 1.f};
 }
 
-bool collect_mesh(const aiMesh& mesh, size_t& vertex_offset, TexturedMesh& out, std::string& error,
+// Position -> welded vertex index, shared by every aiMesh of the scene (after
+// aiProcess_PreTransformVertices they are all in one frame).
+using WeldMap = std::map<std::array<float, 3>, int>;
+
+// FBX (and glTF) split a vertex wherever any attribute differs, so every UV seam
+// is an open edge in the raw vertex list: repair_cluster_smooth then always sees
+// a non-manifold mesh and asks to repair every FBX, and "import without repair"
+// keeps a soup that is open at each seam. aiProcess_JoinIdenticalVertices does
+// not help - it joins only vertices identical in ALL attributes, so the seams
+// stay split. Instead weld identical positions here and keep the UVs per face
+// corner in uv_coords / uv_indices (one pool entry per Assimp vertex), which
+// every consumer reads first through TexturedMesh::has_face_uvs().
+bool collect_mesh(const aiMesh& mesh, WeldMap& weld, TexturedMesh& out, std::string& error,
                   bool convert_y_up_to_z_up)
 {
-    if (mesh.mNumVertices > static_cast<size_t>(std::numeric_limits<int>::max()) - vertex_offset) {
+    const size_t max_index = static_cast<size_t>(std::numeric_limits<int>::max());
+    if (mesh.mNumVertices > max_index - out.uv_coords.size() ||
+        mesh.mNumVertices > max_index - out.vertices.size()) {
         error = "Assimp mesh has too many vertices for TexturedMesh indices";
         return false;
     }
 
+    const size_t uv_base = out.uv_coords.size();
+    std::vector<int> welded(mesh.mNumVertices, -1);
     for (unsigned int i = 0; i < mesh.mNumVertices; ++i) {
         const aiVector3D& v = mesh.mVertices[i];
-        if (convert_y_up_to_z_up) {
-            // (x, y, z) -> (x, -z, y): +Y up goes to +Z up, and +Z forward goes to
-            // scene front (-Y). (x, z, -y) would face the model backward.
-            out.vertices.push_back({v.x, -v.z, v.y});
-        } else
-            out.vertices.push_back({v.x, v.y, v.z});
+        // (x, y, z) -> (x, -z, y): +Y up goes to +Z up, and +Z forward goes to
+        // scene front (-Y). (x, z, -y) would face the model backward.
+        // "+ 0.f" folds -0 into +0 so both weld to the same key.
+        const std::array<float, 3> p = convert_y_up_to_z_up ?
+            std::array<float, 3>{v.x + 0.f, -v.z + 0.f, v.y + 0.f} :
+            std::array<float, 3>{v.x + 0.f, v.y + 0.f, v.z + 0.f};
+
+        if (std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2])) {
+            const auto [it, inserted] = weld.emplace(p, static_cast<int>(out.vertices.size()));
+            if (inserted)
+                out.vertices.push_back(p);
+            welded[i] = it->second;
+        } else {
+            // NaN would break the map's ordering: never weld it.
+            welded[i] = static_cast<int>(out.vertices.size());
+            out.vertices.push_back(p);
+        }
 
         if (mesh.HasTextureCoords(0)) {
             const aiVector3D& uv = mesh.mTextureCoords[0][i];
-            out.uvs.push_back({uv.x, uv.y});
+            out.uv_coords.push_back({uv.x, uv.y});
         } else {
-            out.uvs.push_back({0.f, 0.f});
+            out.uv_coords.push_back({0.f, 0.f});
         }
     }
 
@@ -246,14 +282,20 @@ bool collect_mesh(const aiMesh& mesh, size_t& vertex_offset, TexturedMesh& out, 
             error = "Assimp mesh face index is out of bounds";
             return false;
         }
-        out.indices.push_back({
-            static_cast<int>(static_cast<size_t>(face.mIndices[0]) + vertex_offset),
-            static_cast<int>(static_cast<size_t>(face.mIndices[1]) + vertex_offset),
-            static_cast<int>(static_cast<size_t>(face.mIndices[2]) + vertex_offset)});
+        const int a = welded[face.mIndices[0]];
+        const int b = welded[face.mIndices[1]];
+        const int c = welded[face.mIndices[2]];
+        // Two corners at one position: a zero-area face. It stays out, as it would have
+        // after its_remove_degenerate_faces() on the model's own geometry.
+        if (a == b || b == c || a == c)
+            continue;
+        out.indices.push_back({a, b, c});
+        out.uv_indices.push_back({
+            static_cast<int>(uv_base + face.mIndices[0]),
+            static_cast<int>(uv_base + face.mIndices[1]),
+            static_cast<int>(uv_base + face.mIndices[2])});
         out.material_ids.push_back(material_index);
     }
-
-    vertex_offset += mesh.mNumVertices;
     return true;
 }
 
@@ -383,14 +425,14 @@ bool load_assimp_textured_model(const std::string& path, TexturedMesh& out, std:
         return false;
     }
 
-    size_t vertex_offset = 0;
+    WeldMap weld;
     const bool convert_y_up_to_z_up = needs_y_up_to_z_up(path);
     for (unsigned int mesh_index = 0; mesh_index < scene->mNumMeshes; ++mesh_index) {
         const aiMesh* mesh = scene->mMeshes[mesh_index];
         if (!mesh || !mesh->HasPositions())
             continue;
         std::string mesh_error;
-        if (!collect_mesh(*mesh, vertex_offset, out, mesh_error, convert_y_up_to_z_up)) {
+        if (!collect_mesh(*mesh, weld, out, mesh_error, convert_y_up_to_z_up)) {
             const std::string message = mesh_error + ": " + path;
             BOOST_LOG_TRIVIAL(error) << "AssimpImport: " << message;
             set_error_message(error_message, message);
