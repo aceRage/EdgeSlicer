@@ -168,6 +168,29 @@ public:
     // on) - otherwise the rows would never be fresh enough to start one.
     bool wants_watching(Time now) const;
 
+    // ---- PR 10: the hidden dispatcher (WorkListDispatcher.hpp) --------------------------------------
+
+    // The opt-in setting (Settings::hidden_dispatcher).
+    bool hidden_dispatcher_on() const;
+    struct DispatcherNeed
+    {
+        std::vector<std::string> jobs;      // WorkListDispatcher::jobs_needing_window on the remembered rows
+        std::string              signature; // WorkListDispatcher::signature of those
+        // The last scheduler tick saw an automatic job wait only on a transient reason, or a job of
+        // ours is being sent: a running dispatcher has work (LifeInput::has_work).
+        bool                     transient { false };
+    };
+    // Plans the automatic starts as if no window were open (ctx.executor_available = false) on the
+    // hub's rows, and reports which jobs wait only for a window. Changes nothing (no notices, no
+    // waits overlay, no rev).
+    DispatcherNeed dispatcher_need(const nlohmann::json& rows, Time now, int minute_of_day) const;
+    // Whether a ticket is still open (handed out, not answered, not expired): the window holding it
+    // may be sending.
+    bool ticket_open(const std::string& ticket, Time now) const;
+    // Whether the hub should stay up for the Work List with no window and no phone access: the
+    // setting is on and wants_watching() holds (an armed automatic job, a send or print to follow).
+    bool keeps_hub(Time now) const;
+
     // For tests and the hub's own log.
     Document           snapshot() const;
     std::string        notice() const;

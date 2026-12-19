@@ -104,7 +104,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
 .lpause { color: var(--err-fg); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
 .await { color: var(--warn-fg); font-size: 12px; }
 dialog input[type="datetime-local"], dialog input[type="time"] { background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px; font: inherit; }
-#autoon ul { margin: 8px 0 0 18px; line-height: 1.5; color: var(--fg2); }
+#autoon ul, #hdispdlg ul { margin: 8px 0 0 18px; line-height: 1.5; color: var(--fg2); }
+#hdisp[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .tick { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--fg); font-size: 14px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>
@@ -115,6 +116,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
     <span class="tag" title="Behind Developer mode while the Work List is being built">Developer preview</span>
     <button id="run" aria-pressed="false" title="Paused: nothing starts by itself. Running: jobs set to start automatically start on printers whose automatic start is on, after the plate was confirmed clear.">Paused</button>
     <button id="quiet" title="Times of day when nothing starts by itself">Quiet hours…</button>
+    <button id="hdisp" aria-pressed="false" title="Automatic jobs can also start while no EdgeSlicer window is open: the tray hub then starts a hidden EdgeSlicer for them">Start while closed: Off</button>
     <span id="spacer"></span>
     <span class="seg" role="group" aria-label="View">
         <button id="v-lanes" aria-pressed="true">Lanes</button><button id="v-list" aria-pressed="false">List</button><button id="v-history" aria-pressed="false">History</button>
@@ -163,6 +165,19 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
     </ul>
     <label class="tick" for="autoon-ok"><input type="checkbox" id="autoon-ok"> I understand</label>
     <div class="dacts"><button id="autoon-cancel">Cancel</button><button id="autoon-go" class="primary" disabled>Turn on</button></div>
+</dialog>
+<dialog id="hdispdlg" aria-labelledby="hdisp-title">
+    <h2 id="hdisp-title">Start automatic jobs while EdgeSlicer is closed?</h2>
+    <ul>
+        <li>The tray hub keeps running while automatic jobs are waiting, and starts one hidden EdgeSlicer of its own when no window is open, only to send them.</li>
+        <li>Every rule still holds: the printer’s automatic start, a plate confirmation for each print, its status, nozzle and filament checks, quiet hours.</li>
+        <li>The hidden EdgeSlicer never answers a question with Yes. A question that comes up stops the send and pauses that printer’s lane.</li>
+        <li>It closes itself when there is nothing to send, after 30 minutes at most. Opening a window closes it.</li>
+        <li>A Bambu Lab printer is sent to only when it is the printer EdgeSlicer last had selected; others wait for a window.</li>
+        <li>It uses memory while it runs (a full EdgeSlicer).</li>
+    </ul>
+    <label class="tick" for="hdisp-ok"><input type="checkbox" id="hdisp-ok"> I understand</label>
+    <div class="dacts"><button id="hdisp-cancel">Cancel</button><button id="hdisp-go" class="primary" disabled>Turn on</button></div>
 </dialog>
 <dialog id="quietdlg" aria-labelledby="quiet-title">
     <h2 id="quiet-title">Quiet hours</h2>
@@ -357,6 +372,22 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
         var p = autoFor; $('autoon').close(); autoFor = null;
         if (!p || !$('autoon-ok').checked) return;
         post('worklist_rule:' + JSON.stringify({ printer: p.id, rev: rev(), auto_start: true, acknowledged: true }));
+    };
+    // ---- starts while the slicer is closed (PR 10) ----
+    // One switch for the hub, at the PC only: on shows the warning first and sends the acknowledgement.
+    $('hdisp').onclick = function() {
+        if (!list || READONLY) return;
+        var on = !!(list.settings && list.settings.hidden_dispatcher);
+        if (on) { post('worklist_settings:' + JSON.stringify({ rev: rev(), hidden_dispatcher: false })); return; }
+        $('hdisp-ok').checked = false; $('hdisp-go').disabled = true;
+        $('hdispdlg').showModal();
+    };
+    $('hdisp-ok').onchange = function() { $('hdisp-go').disabled = !$('hdisp-ok').checked; };
+    $('hdisp-cancel').onclick = function() { $('hdispdlg').close(); };
+    $('hdisp-go').onclick = function() {
+        $('hdispdlg').close();
+        if (!$('hdisp-ok').checked) return;
+        post('worklist_settings:' + JSON.stringify({ rev: rev(), hidden_dispatcher: true, acknowledged: true }));
     };
     $('quiet').onclick = function() {
         var q = list && list.settings ? list.settings.quiet_hours : null;
@@ -785,6 +816,10 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
         run.disabled = READONLY || !list;
         $('add').disabled = READONLY || !list;
         $('quiet').disabled = READONLY || !list;
+        var hd = !!(list && list.settings && list.settings.hidden_dispatcher);
+        $('hdisp').setAttribute('aria-pressed', String(hd));
+        $('hdisp').textContent = 'Start while closed: ' + (hd ? 'On' : 'Off');
+        $('hdisp').disabled = READONLY || !list;
         var qh = list && list.settings ? list.settings.quiet_hours : null;
         $('quiet').textContent = qh ? 'Quiet ' + hm(qh.start_min) + '–' + hm(qh.end_min) : 'Quiet hours…';
         var n = $('notice'), text = list && list.notice ? list.notice : (READONLY ? 'This copy shows the Work List of the main EdgeSlicer install and cannot change it.' : '');
@@ -806,7 +841,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
     }
 
     // ---- the slicer's answers ----
-    function busy() { return !!dragId || $('edit').open || $('confirm').open || $('start').open || $('autoon').open || $('quietdlg').open; }
+    function busy() { return !!dragId || $('edit').open || $('confirm').open || $('start').open || $('autoon').open || $('quietdlg').open || $('hdispdlg').open; }
     window.__worklist = function(payload) {
         if (!payload) return;
         if (payload.ok) banner(''); else banner(payload.error || 'The Work List could not be read.');
