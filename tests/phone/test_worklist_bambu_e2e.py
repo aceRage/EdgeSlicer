@@ -9,10 +9,10 @@ AMS 1 white PLA + black PLA, 0.4 stainless nozzle, SD card). The network plug-in
 UltraNet ship stage into the scratch data dir only.
 
 Rows:
-  B0  before the window has the printer selected (no report on this session): the switch is refused
-      in words (the printer has not reported its nozzles)
-  B1  the printer selected through a reprint preview (as a person's Start would); the switch is
-      taken with the acknowledgement; the list runs
+  B0  before the printer's first report on this session: the switch is refused in words (nozzles /
+      nozzle type not reported)
+  B1  the window has selected the only saved LAN printer and its report arrived: the switch is taken
+      with the acknowledgement; the list runs
   B2  an automatic job, no plate confirmation: it waits (plate_not_cleared), nothing is published
   B3  Plate is clear -> exactly one automatic start over the LAN: trigger auto, one FTPS upload, one
       MQTT project_file with the AMS mapping the hub verified ([0, 1]); the token is spent; nothing
@@ -25,7 +25,6 @@ usage: python tests/phone/test_worklist_bambu_e2e.py --exe=<install>/EdgeSlicer.
            [--template=<a data dir with the first-run wizard done>] [--fakeprinter=<ultranet>/tools/fakeprinter.py]
            [--plugin=<dir with bambu_networking.dll, BambuSource.dll, ultranet.txt>]
 """
-import hashlib
 import json
 import os
 import random
@@ -133,7 +132,8 @@ class Fake:
         return [json.loads(p["payload"]) for p in self.rec().get("publishes", []) if '"project_file"' in p.get("payload", "")]
 
     def uploads(self):
-        return self.rec().get("uploads", [])
+        # verify_job.3mf is the plug-in's own storage probe before every LAN upload, not a job.
+        return [u for u in self.rec().get("uploads", []) if u.get("name") != "verify_job.3mf"]
 
     def stop(self):
         self.proc.terminate()
@@ -155,33 +155,9 @@ def make_dd():
     j["local_machines"] = {SN: {"dev_name": "Fake X1C", "dev_ip": "127.0.0.1", "printer_type": "BL-P001"}}
     j["access_code"] = {SN: CODE}
     j["user_access_code"] = {SN: CODE}
-    j.setdefault("app", {})["ultra_gcode_archive"] = "true"
     with open(p, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(j, indent=4) + "\n")
-    # The archive record the preview reads (as the reprint gate writes it): this selects the printer.
-    archive = os.path.join(DD, "gcode_archive")
-    os.makedirs(archive, exist_ok=True)
-    rid = "20261219-100000_FakeX1C_wl8b"
-    shutil.copyfile(FIXTURE, os.path.join(archive, rid + ".gcode.3mf"))
-    data = open(FIXTURE, "rb").read()
-    side = {"id": rid, "time": int(time.time()) - 3600, "file": rid + ".gcode.3mf", "sent_name": "two_colour.gcode.3mf",
-            "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-            "printer": {"id": SN, "kind": "bambu", "name": "Fake X1C", "model": MODEL}, "plate": 0, "plate_name": "",
-            "project_title": "wl8b", "source": "desktop", "mode": "print", "filaments": [], "spoolman_deduct": False}
-    json.dump(side, open(os.path.join(archive, rid + ".json"), "w"), indent=2)
-    return fixture, rid
-
-
-def preview(inst, rid, budget=90):
-    """The reprint preview selects the printer on the PC; repeat until its report has arrived."""
-    t0 = time.time()
-    st, j = 0, {}
-    while time.time() - t0 < budget:
-        st, j = inst.call("/archive/%s/preview" % rid, "POST", urllib.parse.urlencode({"printer": SN}), timeout=90)
-        if st == 200:
-            return st, j
-        time.sleep(3)
-    return st, j
+    return fixture
 
 
 def main():
@@ -190,7 +166,7 @@ def main():
         if not os.path.isfile(path):
             raise SystemExit("missing: %s" % path)
     print("work %s\nexe %s\nfake X1C 127.0.0.1:8883/990" % (WORK, EXE), flush=True)
-    fixture, rid = make_dd()
+    fixture = make_dd()
     payload = os.path.join(WORK, "wl8b_x1c.gcode.3mf")
     shutil.copyfile(FIXTURE, payload)
     fake = Fake()
@@ -200,7 +176,7 @@ def main():
         hub = Hub(inst.hub)
         rule_body = lambda: {"rev": hub.rev(), "auto_start": True, "acknowledged": True}  # noqa: E731
 
-        L.row("B0", "not selected yet: the switch is refused in words")
+        L.row("B0", "before the printer's first report: the switch is refused in words")
         st, r = 0, {}
         t0 = time.time()
         while time.time() - t0 < 60:  # the row appears after the hub's first poll
@@ -212,10 +188,9 @@ def main():
                 % (st, r.get("code"), r.get("error", "")))
         L.check(not hub.rule().get("auto_start"), "... and is still off")
 
-        L.row("B1", "selected through a preview; the switch is taken; the list runs")
-        st, pv = preview(inst, rid)
-        L.check(st == 200 and pv.get("mapping") == "0:0-0,1:0-1", "the preview answers with the AMS mapping (%s %s)"
-                % (st, pv.get("mapping") or pv.get("error")))
+        L.row("B1", "selected and reported; the switch is taken; the list runs")
+        # The window selects the only saved LAN printer on start and connects to it; the hub's row
+        # turns can_auto once that session's full report (nozzles, nozzle type, AMS) has arrived.
         t0 = time.time()
         while time.time() - t0 < 90:  # the hub's row catches up with the window's (selected, full report)
             st, r = hub.post("/printers/%s/rule" % SN, rule_body())
