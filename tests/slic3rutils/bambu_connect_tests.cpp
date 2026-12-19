@@ -1,9 +1,14 @@
 #include <catch2/catch.hpp>
 
+#include <ctime>
 #include <set>
 #include <string>
 #include <vector>
 
+#include <boost/filesystem.hpp>
+#include <boost/filesystem/fstream.hpp>
+
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/PlatePrintHistory.hpp"
 #include "slic3r/Utils/BambuConnect.hpp"
 #include "slic3r/GUI/PrintSelectKeys.hpp"
@@ -427,4 +432,74 @@ TEST_CASE("A Bambu Connect entry counts as sent, never as started, and survives 
     CHECK(back.entries().front().action == Action::UploadedOnly);
     CHECK(back.entries().front().printer_name.empty());
     CHECK(back.entries().front().file_name == "Cube.gcode.3mf");
+}
+
+// Owner decision 2026-12-18: in agent test mode Send to Bambu Connect is a stub under the test copy's rules.
+TEST_CASE("Agent test mode: the Bambu Connect stub is recorded as a stub, never as a hand-off", "[BambuConnect][PlateHistory][AgentTestMode]")
+{
+    Handoff h;
+    h.current_plate  = 0;
+    h.file_written   = true;
+    h.url_opened     = false; // nothing was opened
+    h.stub           = true;
+    h.file_path_utf8 = "C:/scratch/datadir/mcp/out/bambu-connect/Cube.gcode.3mf";
+    const HistoryRecord r = history_record_for(h);
+    REQUIRE(r.record);
+    CHECK(r.connection == HISTORY_CONNECTION_STUB);
+    CHECK(r.connection == std::string("bambu_connect_stub"));
+    CHECK(r.connection != HISTORY_CONNECTION);
+    CHECK(r.file_name == "Cube.gcode.3mf");
+    // No file, no entry, stub or not.
+    h.file_written = false;
+    CHECK_FALSE(history_record_for(h).record);
+    // A real hand-off keeps its key.
+    h.file_written = true;
+    h.url_opened   = true;
+    h.stub         = false;
+    CHECK(history_record_for(h).connection == HISTORY_CONNECTION);
+}
+
+TEST_CASE("Agent test mode: Bambu Connect is never opened, and the refusal is counted", "[BambuConnect][AgentTestMode]")
+{
+    {
+        Slic3r::AgentTestMode::ScopedForTests on;
+        const unsigned long before = Slic3r::AgentTestMode::refused_count();
+        CHECK_FALSE(may_open_bambu_connect());
+        CHECK(Slic3r::AgentTestMode::refused_count() == before + 1);
+    }
+    {
+        Slic3r::AgentTestMode::ScopedForTests off(false);
+        const unsigned long before = Slic3r::AgentTestMode::refused_count();
+        CHECK(may_open_bambu_connect());
+        CHECK(Slic3r::AgentTestMode::refused_count() == before);
+    }
+}
+
+TEST_CASE("Agent test mode: the stub's folder is under the data folder and pruned only there", "[BambuConnect][AgentTestMode]")
+{
+    namespace fs = boost::filesystem;
+    CHECK(prepare_agent_stub_dir("").empty());
+
+    // A scratch data folder of this test's own, removed at the end.
+    const fs::path datadir = fs::temp_directory_path() / fs::unique_path("edge-bc-stub-%%%%-%%%%");
+    const std::string dir  = prepare_agent_stub_dir(datadir.string());
+    REQUIRE_FALSE(dir.empty());
+    const fs::path out(dir);
+    CHECK(out == datadir / "mcp" / "out" / "bambu-connect");
+    CHECK(fs::is_directory(out));
+
+    // A stale hand-off file goes on the next call; another file and a fresh hand-off stay.
+    const auto touch = [](const fs::path& p) { fs::ofstream(p) << "x"; };
+    touch(out / "old.gcode.3mf");
+    touch(out / "new.gcode.3mf");
+    touch(out / "notes.txt");
+    fs::last_write_time(out / "old.gcode.3mf", std::time(nullptr) - TEMP_MAX_AGE_S - 3600);
+    fs::last_write_time(out / "notes.txt", std::time(nullptr) - TEMP_MAX_AGE_S - 3600);
+    CHECK(prepare_agent_stub_dir(datadir.string()) == dir);
+    CHECK_FALSE(fs::exists(out / "old.gcode.3mf"));
+    CHECK(fs::exists(out / "new.gcode.3mf"));
+    CHECK(fs::exists(out / "notes.txt"));
+
+    boost::system::error_code ec;
+    fs::remove_all(datadir, ec);
 }

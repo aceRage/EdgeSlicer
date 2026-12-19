@@ -8,6 +8,7 @@
 #include "libslic3r/format.hpp"
 #include "GCodeProcessor.hpp"
 #include "PreCoolingInjector.hpp"
+#include "LayerTimeSpread.hpp"
 #include "libslic3r/CostEstimate.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -91,7 +92,8 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags = {
     "@TOTAL_WEIGHT@",
     "@TOTAL_COST@",
     "@TOTAL_WIPE_TOWER_COST@",
-    "@TOTAL_WIPE_TOWER_FILAMENT@"
+    "@TOTAL_WIPE_TOWER_FILAMENT@",
+    "_GP_LAYER_TIME_SPREAD_PLACEHOLDER"
 };
 
 const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
@@ -124,7 +126,8 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
     "@TOTAL_WEIGHT@",
     "@TOTAL_COST@",
     "@TOTAL_WIPE_TOWER_COST@",
-    "@TOTAL_WIPE_TOWER_FILAMENT@"
+    "@TOTAL_WIPE_TOWER_FILAMENT@",
+    "_GP_LAYER_TIME_SPREAD_PLACEHOLDER"
 };
 
 
@@ -802,6 +805,9 @@ void GCodeProcessorResult::reset() {
     filament_diameters = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_DIAMETER);
     filament_densities = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_DENSITY);
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
+    consistent_layer_time_records.clear();
+    consistent_layer_time_tolerance = -1.f;
+    consistent_layer_time_summary = ConsistentLayerTimeExportSummary();
     time = 0;
 
     //BBS: add mutex for protection of gcode result
@@ -844,6 +850,10 @@ void GCodeProcessorResult::reset() {
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     spiral_vase_mode = false;
     z_offset = 0.0f;
+    // EDGE (consistent layer time PR 6)
+    clear_and_shrink(consistent_layer_time_records);
+    consistent_layer_time_tolerance = -1.f;
+    consistent_layer_time_summary = ConsistentLayerTimeExportSummary();
     bed_match_result = BedMatchResult(true);
     warnings.clear();
     output_tool_filaments.clear();
@@ -1081,6 +1091,9 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_first_layer_height = std::abs(initial_layer_print_height->value);
 
     m_result.printable_height = config.printable_height;
+
+    // EDGE (consistent layer time PR 6): the band's half width for the preview legend (not in the per-layer comment).
+    m_result.consistent_layer_time_tolerance = float(config.consistent_layer_time_tolerance.value);
 
     const ConfigOptionBool* spiral_vase = config.option<ConfigOptionBool>("spiral_mode");
     if (spiral_vase != nullptr) {
@@ -1441,6 +1454,11 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (printable_height != nullptr)
         m_result.printable_height = printable_height->value;
 
+    // EDGE (consistent layer time PR 6): the band's half width for the preview legend; a G-code without the key
+    // (another slicer, an older EdgeSlicer) leaves it unknown and the legend shows the target alone.
+    if (const ConfigOptionFloat *clt_tolerance = config.option<ConfigOptionFloat>("consistent_layer_time_tolerance"); clt_tolerance != nullptr)
+        m_result.consistent_layer_time_tolerance = float(clt_tolerance->value);
+
     const ConfigOptionBool* spiral_vase = config.option<ConfigOptionBool>("spiral_mode");
     if (spiral_vase != nullptr) {
         m_detect_layer_based_on_tag = spiral_vase->value;
@@ -1541,6 +1559,7 @@ void GCodeProcessor::reset()
     m_processing_start_custom_gcode = false;
     m_g1_line_id = 0;
     m_layer_id = 0;
+    m_clt_pending.reset();
     m_cp_color.reset();
 
     m_producer = EProducer::Unknown;
@@ -2458,6 +2477,25 @@ bool GCodeProcessor::gcode_moves_toolhead(const std::string &gcode_str)
 
 void GCodeProcessor::process_tags(const std::string_view comment, bool producers_enabled)
 {
+    // EDGE (consistent layer time PR 6): " CONSISTENT_LAYER_TIME t_raw=..." records, bound to a layer later (see
+    // m_clt_pending). Read ahead of the producer tags so a file of any producer keeps them.
+    if (boost::starts_with(comment, " CONSISTENT_LAYER_TIME t_raw=")) {
+        ConsistentLayerTimeRecord record;
+        if (parse_consistent_layer_time_comment(comment, record)) {
+            // Two records with no layer change or extrusion between them: the first one keeps the current layer.
+            if (m_clt_pending)
+                bind_consistent_layer_time_record(std::max<unsigned int>(1, m_layer_id) - 1);
+            m_clt_pending = record;
+        }
+        return;
+    }
+
+    // EDGE (consistent layer time PR 7): the summary after the layers.
+    if (boost::starts_with(comment, " CONSISTENT_LAYER_TIME_SUMMARY ")) {
+        parse_consistent_layer_time_summary(comment, m_result.consistent_layer_time_summary);
+        return;
+    }
+
     // producers tags
     if (producers_enabled && process_producers_tags(comment))
         return;
@@ -2682,6 +2720,9 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     // layer change tag
     if (comment == reserved_tag(ETags::Layer_Change)) {
         ++m_layer_id;
+        // EDGE (consistent layer time PR 6): a record written just ahead of the change belongs to the new layer.
+        if (m_clt_pending)
+            bind_consistent_layer_time_record(m_layer_id - 1);
         return;
     }
 
@@ -5236,6 +5277,14 @@ void GCodeProcessor::run_post_process()
                     }
                 }
             }
+            // EDGE (consistent layer time PR 1): the layer time spread of the print, from the Normal mode's
+            // per-layer estimate (the table the preview's Layer Time view colours by).
+            else if (line == reserved_tag(ETags::Layer_Time_Spread_Placeholder)) {
+                const std::vector<float> &layer_times =
+                    m_result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].layers_times;
+                export_lines.append_line(format_layer_time_spread_comment(compute_layer_time_spread(layer_times)));
+                processed = true;
+            }
             // Orca: write total layer number, this is used by Bambu printers only as of now
             else if (line == reserved_tag(ETags::Total_Layer_Number_Placeholder)) {
                 char buf[128];
@@ -5862,6 +5911,17 @@ std::map<unsigned int, std::vector<std::string>> GCodeProcessor::plan_pre_coolin
     return out;
 }
 
+void GCodeProcessor::bind_consistent_layer_time_record(size_t layer)
+{
+    if (!m_clt_pending)
+        return;
+    std::vector<ConsistentLayerTimeRecord> &records = m_result.consistent_layer_time_records;
+    if (records.size() <= layer)
+        records.resize(layer + 1);
+    records[layer] = *m_clt_pending;
+    m_clt_pending.reset();
+}
+
 void GCodeProcessor::store_move_vertex(EMoveType type, bool internal_only)
 {
     m_last_line_id = (type == EMoveType::Color_change || type == EMoveType::Pause_Print || type == EMoveType::Custom_GCode) ?
@@ -5917,6 +5977,10 @@ void GCodeProcessor::store_move_vertex(EMoveType type, bool internal_only)
                                                                         std::min(jerk_x, jerk_y);
     }
     move.layer_id       = std::max<unsigned int>(1, m_layer_id) - 1;
+    // EDGE (consistent layer time PR 6): a record written after its layer change belongs to the layer of the first
+    // extruding move after it.
+    if (m_clt_pending && type == EMoveType::Extrude)
+        bind_consistent_layer_time_record(move.layer_id);
     move.internal_only  = internal_only;
     move.prepare_stage  = m_processing_start_custom_gcode;
     m_result.moves.push_back(move);

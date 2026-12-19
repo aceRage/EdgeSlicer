@@ -64,6 +64,7 @@ class ParamsDialog;
 class SliceModePopup;
 class HomePanel;
 class LayerlingPanel;
+class WorkListPanel;
 class TabVisibilityPopup;
 #ifdef EDGE_PYTHON_PLUGINS
 class PluginPageTabs;
@@ -501,6 +502,12 @@ public:
     // tab". It is the last built-in page (plugin page tabs follow it) and has no TabPosition: it is found
     // by pointer, never by index.
     void update_layerling_tab();
+    // The Work List tab (WorkListPanel, tests/design_work_list_queue.md PR 3): shown while Developer
+    // mode is on (D22, until PR 5). Like Layerling it has no TabPosition and is found by pointer: it
+    // goes after Calibration, before Layerling.
+    void update_worklist_tab();
+    // "Open Work List" (an add's notification): selects the Work List tab when it is in.
+    void show_worklist_tab();
     // The Layerling tab's panel, null before the tab was first shown.
     LayerlingPanel *layerling_panel() const { return m_layerling; }
     // Where Calibration goes back in (show_device): the end of the built-in tabs, or just before the
@@ -561,6 +568,7 @@ public:
     LazyPanelHolder*      m_monitor_holder{ nullptr };
     StreamPanel*          m_stream{ nullptr };
     LayerlingPanel*       m_layerling{ nullptr };
+    WorkListPanel*        m_worklist{ nullptr };
     // The gear at the end of the tab row and the keys of the hidden tabs (saved as "hidden_tabs").
     ::Button*             m_tab_gear{ nullptr };
     // The gear's popup while it is open, and when it last closed (a gear click that closed it must

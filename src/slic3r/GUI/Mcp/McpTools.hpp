@@ -30,10 +30,18 @@ void register_app_tools(CommandCatalog& catalog);  // The app: app_state, app_wa
 void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer, widget_click, widget_set
 void register_view_tools(CommandCatalog& catalog); // The view: window_list, window_screenshot, view_set
 // Edge: the project, its objects and its plates.
-void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save
+void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save, undo, redo
 void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, object_select
-void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice
-void register_preset_tools(CommandCatalog& catalog);  // Presets: preset_list, preset_select, settings_get, settings_set
+void register_scene_tools(CommandCatalog& catalog);   // Scene (Y2): add_shape, add_volume, transform_objects, set_instance_count, delete_objects
+void register_height_range_tools(CommandCatalog& catalog); // Height ranges (Y4) + VLH profile (PR-14)
+void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice, get_gcode_layers, plate_arrange
+void register_export_tools(CommandCatalog& catalog);  // Export (Y6): export_gcode → mcp/out only
+void register_painting_tools(CommandCatalog& catalog); // Painting (Y1): paint_facets, clear_painting, get_painting
+// The paint-depth rule of paint_facets / clear_painting (PaintingTools.cpp): why the call is refused, or "" when it
+// may go on. Under a bounded paint_depth_mode, painting an object that carries multi-material paint, or starting
+// multi-material paint, is refused; clearing never is (owner D3, 2026-12-18). For tests.
+std::string paint_depth_refusal(bool depth_bounded, bool object_mm_painted, bool multi_material_kind, bool clearing);
+void register_preset_tools(CommandCatalog& catalog);  // Presets: vendor_list, preset_add_system, preset_list, preset_select, settings_get, settings_set
 // Edge, settings reach (2026-12-12): settings_list_pages, settings_page_select, project_get_settings, project_set_settings.
 void register_reach_tools(CommandCatalog& catalog);
 // Edge: windows that only open next to a live printer, opened on sample data: skip_objects_sample.
@@ -62,8 +70,8 @@ Plater& ui_plater();
 // (`selection`), with `external`: the types whose selected preset came from a project file rather than the data
 // folder's presets. UI thread.
 nlohmann::json preset_selection_json();
-// What the main window's 3D view shows, as app_state's `view` and view_set's reply give it: tab, camera (type, zoom,
-// forward) and on the Preview the shown layers [first, last, count] with z. UI thread.
+// What the main window's 3D view shows, as app_state's `view` and view_set's reply give it: tab, user_mode, camera
+// (type, zoom, forward) and on the Preview view_type plus the shown layers [first, last, count] with z. UI thread.
 nlohmann::json view_state();
 // ToolFailure with {"code": code} as its data.
 [[noreturn]] void fail(const std::string& code, const std::string& message);

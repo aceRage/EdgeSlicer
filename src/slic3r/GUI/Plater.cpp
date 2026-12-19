@@ -275,6 +275,7 @@
 #include "MultiAceSendDialog.hpp"
 #include "MultiAceSyncDialog.hpp"
 #include "SnapmakerLan.hpp"
+#include "WorkListAddPlate.hpp"
 #include "../Utils/MultiAceSend.hpp"
 #include "../Utils/MultiAceLoadout.hpp"
 #include "../Utils/MultiAceDevice.hpp"
@@ -27605,9 +27606,12 @@ static void show_bambu_connect_unavailable(wxWindow *parent, bool installed_but_
 
 void Plater::send_to_bambu_connect(bool all_plates)
 {
-    // Agent test mode: the hand-off opens bambu-connect:// in another program, past every other cut.
-    if (Slic3r::AgentTestMode::refuse("Bambu Connect hand-off"))
-        return;
+    // Agent test mode (--mcp), owner decision 2026-12-18: a stub, under the test copy's rules. The file is
+    // exported to <datadir>/mcp/out/bambu-connect (never the system temp folder, which is neither written
+    // nor pruned), Bambu Connect is never opened (the refusal is counted), no lifecycle event fires, and
+    // the plate history entry says stub (BambuConnect::HISTORY_CONNECTION_STUB). Outside agent mode
+    // everything runs as before.
+    const bool agent_stub = Slic3r::AgentTestMode::enabled();
     if (p->model.objects.empty())
         return;
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
@@ -27625,8 +27629,9 @@ void Plater::send_to_bambu_connect(bool all_plates)
         return;
     }
 
-    // Check first, so a missing Bambu Connect costs no export.
-    if (BambuConnect::detect_installed() == BambuConnect::Installed::No) {
+    // Check first, so a missing Bambu Connect costs no export. Agent stub skips install detection
+    // so history/toast can be exercised without Bambu Connect on the machine.
+    if (!agent_stub && BambuConnect::detect_installed() == BambuConnect::Installed::No) {
         show_bambu_connect_unavailable(this, false);
         return;
     }
@@ -27644,7 +27649,7 @@ void Plater::send_to_bambu_connect(bool all_plates)
         return;
     }
 
-    const std::string dir = BambuConnect::prepare_temp_dir();
+    const std::string dir = agent_stub ? BambuConnect::prepare_agent_stub_dir(data_dir()) : BambuConnect::prepare_temp_dir();
     if (dir.empty()) {
         show_error(this, _L("Could not create a temporary folder for the file to send to Bambu Connect."));
         return;
@@ -27657,12 +27662,13 @@ void Plater::send_to_bambu_connect(bool all_plates)
     // Plugin lifecycle events (flag ON only): the hand-off to Bambu Connect is a send whose printer
     // is chosen in Bambu Connect, so there is no device id. The name is the display name, never
     // the temporary path.
-    EDGE_LIFECYCLE_FIRE(LifecycleEvent::SendJobStarted,
+    // The agent stub is no send: no event.
+    EDGE_LIFECYCLE_FIRE_IF(!agent_stub, LifecycleEvent::SendJobStarted,
         ctx.name   = display_name;
         ctx.source = "bambu_connect";
         ctx.index  = plate_idx;);
-    EDGE_LIFECYCLE_ONLY(const auto bambu_connect_finished = [&display_name, plate_idx](bool ok, const char* why) {
-        EDGE_LIFECYCLE_FIRE(LifecycleEvent::SendJobFinished,
+    EDGE_LIFECYCLE_ONLY(const auto bambu_connect_finished = [&display_name, plate_idx, agent_stub](bool ok, const char* why) {
+        EDGE_LIFECYCLE_FIRE_IF(!agent_stub, LifecycleEvent::SendJobFinished,
             ctx.name   = display_name;
             ctx.source = "bambu_connect";
             ctx.index  = plate_idx;
@@ -27682,23 +27688,33 @@ void Plater::send_to_bambu_connect(bool all_plates)
     const std::string url = BambuConnect::build_import_url(output_u8, display_name);
     // The path holds the user's temp folder; log the leaf and the size only.
     BOOST_LOG_TRIVIAL(info) << "Send to Bambu Connect: " << (all_plates ? "all plates" : "plate") << ", file "
-                            << into_u8(from_path(output_path.filename())) << ", url length " << url.size();
-    if (!Slic3r::GUI::launch_default_browser(from_u8(url), wxBROWSER_NOBUSYCURSOR)) {
+                            << into_u8(from_path(output_path.filename())) << ", url length " << url.size()
+                            << (agent_stub ? " (agent test mode stub: file in the data folder, nothing launched)" : "");
+    bool url_opened = false;
+    if (agent_stub) {
+        // Stub: never open Bambu Connect or another program. In agent mode this answers false and counts
+        // and logs the refusal (AgentTestMode::refuse). History (as a stub) and the toast still run.
+        (void) BambuConnect::may_open_bambu_connect();
+    } else if (!Slic3r::GUI::launch_default_browser(from_u8(url), wxBROWSER_NOBUSYCURSOR)) {
         BOOST_LOG_TRIVIAL(warning) << "Send to Bambu Connect: the bambu-connect:// URL could not be opened";
         EDGE_LIFECYCLE_ONLY(bambu_connect_finished(false, "Bambu Connect could not be opened");)
         show_bambu_connect_unavailable(this, true);
         return;
+    } else {
+        url_opened = true;
     }
     EDGE_LIFECYCLE_ONLY(bambu_connect_finished(true, "");)
 
     // Plate print history, like a plain upload: the file reached Bambu Connect, which picks the
     // printer and may or may not start it, so the entry is "uploaded only" with no printer name.
+    // The agent stub opened nothing: it records a stub entry (connection bambu_connect_stub).
     {
         BambuConnect::Handoff handoff;
         handoff.all_plates     = all_plates;
         handoff.current_plate  = plates.get_curr_plate_index();
         handoff.file_written   = true;
-        handoff.url_opened     = true;
+        handoff.url_opened     = url_opened;
+        handoff.stub           = agent_stub;
         handoff.file_path_utf8 = output_u8;
         if (all_plates)
             // The plates "Export all plate sliced file" puts in the file: sliced, with something printable.
@@ -27719,7 +27735,8 @@ void Plater::send_to_bambu_connect(bool all_plates)
 
     p->notification_manager->push_notification(
         NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
-        format(_u8L("Sent \"%1%\" to Bambu Connect. Choose the printer and start the print there."), display_name));
+        agent_stub ? format(_u8L("Test copy: \"%1%\" was written to the data folder; Bambu Connect was not opened."), display_name) :
+                     format(_u8L("Sent \"%1%\" to Bambu Connect. Choose the printer and start the print there."), display_name));
 }
 
 void Plater::export_and_open_in_bambu_studio()
@@ -29804,8 +29821,35 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
             pDlg->offer_unload_at_end(unload_at_end_default);
     }
     PrintHostSendDialog& dlg = *pDlg;
+    // Work List (PR 4): "Add to Work List" next to Upload, for one plate (not a "send all" 3mf).
+    dlg.offer_work_list(plate_idx != PLATE_ALL_IDX && WorkListPlate::offered());
     dlg.init();
-    if (dlg.ShowModal() == wxID_OK) {
+    const int send_answer = dlg.ShowModal();
+    if (send_answer == PrintHostSendDialog::ID_ADD_TO_WORK_LIST) {
+        // Queue the plate with what the dialog shows; nothing is uploaded and nothing starts.
+        WorkListPlate::Options wl;
+        const std::string chosen = dlg.device_id();
+        // A device of this model is a Work List target (ph:<id>); the preset's own address is not
+        // (D21): that job goes to the model's pool.
+        wl.choice.printer_id = chosen.empty() ? std::string("host") : "ph:" + chosen;
+        for (const PrintHostDevices::Device& d : ph_devices)
+            if (!chosen.empty() && d.id == chosen)
+                wl.printer_name = d.display_name();
+        wl.choice.mapping_kind = "slots";
+        wl.choice.mapping_wire = dlg.filament_mapping();
+        nlohmann::json opts    = nlohmann::json::object();
+        if (!dlg.group().empty())   opts["group"] = dlg.group();
+        if (!dlg.storage().empty()) opts["storage"] = dlg.storage();
+        if (offer_unload_at_end)    opts["unload_at_end"] = dlg.unload_at_end();
+        if (dlg.qidi_timelapse() >= 0) opts["qidi_timelapse"] = dlg.qidi_timelapse();
+        for (const auto& kv : dlg.extendedInfo()) opts["extended"][kv.first] = kv.second;
+        wl.choice.options = opts;
+        wl.format         = use_3mf ? WorkListPlate::Format::Gcode3mf : WorkListPlate::Format::Gcode;
+        wl.file_name      = into_u8(dlg.filename().filename().wstring());
+        WorkListPlate::add_plate(plate_idx == PLATE_CURRENT_IDX ? get_partplate_list().get_curr_plate_index() : plate_idx, wl);
+        return;
+    }
+    if (send_answer == wxID_OK) {
         config->set_bool("open_device_tab_post_upload", dlg.switch_to_device_tab());
         // The device the dialog settled on: the job is rebuilt against it, so the upload goes to
         // that address whatever the preset holds.

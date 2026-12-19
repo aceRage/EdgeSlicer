@@ -1986,6 +1986,14 @@ public:
     std::vector<unsigned int>   get_slice_used_filaments(bool first_layer) const { return first_layer ? m_slice_used_filaments_first_layer : m_slice_used_filaments; }
 
     bool                        enable_timelapse_print() const;
+    // Edge (consistent layer time PR 4): the single-filament time tower is on: the mode asks for it
+    // (consistent_layer_time_tower_requested()), the prime tower is enabled, one filament (either tower type, PR 5).
+    bool                        consistent_layer_time_tower() const;
+    // The filaments the print uses (Print::extruders(true) without the tower filament), for the rule above.
+    size_t                      consistent_layer_time_filament_count() const;
+    // (print_z, mm3/s) of the part's outer walls: the time tower's conditioning loop rate (WipeTower and WipeTower2
+    // set_time_tower()).
+    std::vector<std::pair<float, float>> consistent_layer_time_conditioning() const;
 
 	std::string                 output_filename(const std::string &filename_base = std::string()) const override;
 

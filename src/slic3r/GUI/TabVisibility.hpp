@@ -31,6 +31,7 @@ inline const char *config_key() { return "hidden_tabs"; }
 // Keys of the built-in tabs that are not at a fixed position.
 inline const char *layerling_key() { return "layerling"; }
 inline const char *calibration_key() { return "calibration"; }
+inline const char *worklist_key() { return "worklist"; }
 
 // The key of the built-in tab at a fixed TabPosition, "" for none (Calibration moves with the
 // printer kind and Layerling is optional: those are found by window, see the keys above).

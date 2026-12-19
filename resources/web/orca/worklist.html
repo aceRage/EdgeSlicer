@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>
+// Theme before anything is drawn, the same contract as monitor.html: ?theme=, window.__edgeTheme
+// (a live switch, no reload), prefers-color-scheme, dark.
+(function() {
+    var root = document.documentElement, explicit = '', mq = null, q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (q && (q.get('theme') === 'dark' || q.get('theme') === 'light')) explicit = q.get('theme');
+    try { mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null; } catch (e) {}
+    function device() { return mq && mq.matches ? 'light' : 'dark'; }
+    function apply(t) { root.setAttribute('data-theme', t); }
+    apply(explicit || device());
+    if (mq) {
+        var follow = function() { if (!explicit) apply(device()); };
+        if (mq.addEventListener) mq.addEventListener('change', follow); else if (mq.addListener) mq.addListener(follow);
+    }
+    window.__edgeTheme = function(t) {
+        if (t !== 'dark' && t !== 'light') return;
+        explicit = t; apply(t);
+        try { var u = new URL(location.href); u.searchParams.set('theme', t); history.replaceState(history.state, '', u.toString()); } catch (e) {}
+    };
+})();
+</script>
+<title>Work List</title>
+<style>
+:root { --bg: #2b2b2b; --bar: #1f1f1f; --card: #333; --chip: #3d3d3d; --ctl: #3a3a3a; --ctl-hover: #474747; --border: #4a4a4a; --fg: #fff; --fg2: #ddd; --mute: #b0b0b0; --ok-fg: #5fd08a; --warn-fg: #f0a030; --err-fg: #ff9a9a; --err-bg: #3a2222; --note-bg: #2f3a44; --accent: #0a7a3e; --accent-fg: #fff; --stop: #a8321f; --focus: #5aa9ef; --drop: #5aa9ef; }
+:root[data-theme="light"] { --bg: #f4f4f4; --bar: #ffffff; --card: #ffffff; --chip: #ececec; --ctl: #eeeeee; --ctl-hover: #e0e0e0; --border: #d6d6d6; --fg: #262e30; --fg2: #323a3d; --mute: #5f6566; --ok-fg: #0a6a36; --warn-fg: #7d4a00; --err-fg: #b0281b; --err-bg: #fdecea; --note-bg: #e8f1fa; --accent: #0a7a3e; --accent-fg: #fff; --stop: #b0281b; --focus: #1f6fb2; --drop: #1f6fb2; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--fg); font-family: 'Segoe UI', Roboto, -apple-system, sans-serif; font-size: 14px; }
+body { display: flex; flex-direction: column; overflow: hidden; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; background: var(--bar); border-bottom: 1px solid var(--border); }
+header h1 { font-size: 16px; font-weight: 600; }
+.tag { padding: 2px 8px; border-radius: 10px; background: var(--chip); color: var(--mute); font-size: 11px; }
+#spacer { flex: 1; }
+button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--ctl); color: var(--fg); cursor: pointer; }
+button:hover { background: var(--ctl-hover); }
+button[disabled] { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+button.danger { background: var(--stop); color: #fff; border-color: var(--stop); }
+#run { min-width: 150px; font-weight: 600; }
+#run[aria-pressed="false"] { background: var(--err-bg); color: var(--err-fg); border-color: var(--stop); }
+#run[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; }
+.seg button:first-child { border-radius: 6px 0 0 6px; }
+.seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+.seg button[aria-pressed="true"] { background: var(--chip); font-weight: 600; }
+#banner { display: none; margin: 10px 16px 0; padding: 8px 12px; border-radius: 6px; background: var(--err-bg); color: var(--err-fg); }
+#notice { display: none; margin: 10px 16px 0; padding: 8px 12px; border-radius: 6px; background: var(--note-bg); color: var(--fg2); }
+#result { display: none; margin: 10px 16px 0; padding: 8px 12px; border-radius: 6px; background: var(--note-bg); color: var(--fg2); align-items: center; gap: 12px; }
+#result.err { background: var(--err-bg); color: var(--err-fg); }
+#result span { flex: 1; }
+main { flex: 1; overflow: auto; padding: 12px 16px 24px; }
+.empty { color: var(--mute); padding: 24px 4px; line-height: 1.5; max-width: 680px; }
+#lanes { display: flex; gap: 12px; align-items: flex-start; min-height: 100%; }
+.lane { flex: 0 0 300px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; display: flex; flex-direction: column; max-height: 100%; }
+.lhead { padding: 10px 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.lname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lmeta { color: var(--mute); font-size: 12px; }
+.lacts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ljobs { list-style: none; padding: 8px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; min-height: 40px; }
+.job { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.job:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
+.job.drop, tr.drop td { box-shadow: inset 0 3px 0 var(--drop); }
+.jtitle { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jline { color: var(--mute); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.chip { display: inline-block; padding: 1px 7px; border-radius: 9px; background: var(--chip); color: var(--fg2); font-size: 12px; white-space: nowrap; }
+.chip.st-blocked, .chip.st-failed, .chip.st-unknown { color: var(--err-fg); }
+.chip.st-ready { color: var(--ok-fg); }
+.chip.st-hold { color: var(--warn-fg); }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid rgba(127,127,127,0.6); vertical-align: -1px; margin-right: 3px; }
+.reason { color: var(--err-fg); font-size: 12px; }
+.jacts { display: flex; flex-wrap: wrap; gap: 4px; }
+.jacts button { font-size: 12px; padding: 3px 8px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--mute); font-weight: 600; font-size: 12px; }
+tr[draggable="true"] { cursor: grab; }
+tr:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
+.handle { color: var(--mute); cursor: grab; user-select: none; }
+dialog { margin: auto; background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 16px; min-width: 360px; max-width: 520px; }
+dialog::backdrop { background: rgba(0,0,0,0.45); }
+dialog h2 { font-size: 15px; margin-bottom: 10px; }
+dialog label { display: block; margin: 8px 0 4px; color: var(--mute); font-size: 12px; }
+dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 6px; font: inherit; }
+.dacts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+    <h1>Work List</h1>
+    <span class="tag" title="Behind Developer mode until starting jobs is ready">Developer preview</span>
+    <button id="run" aria-pressed="false" title="Paused: nothing starts by itself. Automatic starts come in a later version.">Paused</button>
+    <span id="spacer"></span>
+    <span class="seg" role="group" aria-label="View">
+        <button id="v-lanes" aria-pressed="true">Lanes</button><button id="v-list" aria-pressed="false">List</button><button id="v-history" aria-pressed="false">History</button>
+    </span>
+    <button id="add" class="primary">Add files...</button>
+</header>
+<div id="banner" role="alert"></div>
+<div id="notice" role="status"></div>
+<div id="result" role="status"><span id="result-text"></span><button id="result-close" aria-label="Dismiss this message">Dismiss</button></div>
+<div id="announce" class="sr" aria-live="polite"></div>
+<main id="main"></main>
+
+<dialog id="edit" aria-labelledby="edit-title">
+    <h2 id="edit-title">Edit job</h2>
+    <label for="edit-target">Printer</label>
+    <select id="edit-target"></select>
+    <label for="edit-note">Note</label>
+    <textarea id="edit-note" rows="3" maxlength="1000"></textarea>
+    <div class="dacts"><button id="edit-cancel">Cancel</button><button id="edit-save" class="primary">Save</button></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirm-text">
+    <p id="confirm-text"></p>
+    <div class="dacts"><button id="confirm-no">Cancel</button><button id="confirm-yes" class="danger">Remove</button></div>
+</dialog>
+
+<script>
+(function() {
+    'use strict';
+    var q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    var READONLY = !!(q && q.get('readonly') === '1');
+    var VIEW_KEY = 'edgeslicer_worklist_view';
+    var view = 'lanes', list = null, printers = [], history = null, active = false, timer = 0, editing = null, dragId = '';
+    var focusId = '', lastShown = '';
+    try { view = localStorage.getItem(VIEW_KEY) || (window.innerWidth < 900 ? 'list' : 'lanes'); } catch (e) {}
+    if (view !== 'lanes' && view !== 'list') view = 'lanes';
+
+    function post(msg) { try { window.wx.postMessage(msg); return true; } catch (e) { return false; } }
+    function $(id) { return document.getElementById(id); }
+    function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
+    function announce(t) { var n = $('announce'); n.textContent = ''; setTimeout(function() { n.textContent = t; }, 30); }
+    function banner(t) { var b = $('banner'); b.textContent = t || ''; b.style.display = t ? 'block' : 'none'; }
+    // The outcome of the person's last action. Unlike the banner (the list could not be read), the
+    // list refresh that follows every action never clears it: only the next action or Dismiss does.
+    function result(t, isErr) {
+        var r = $('result');
+        $('result-text').textContent = t || '';
+        r.className = isErr ? 'err' : '';
+        r.setAttribute('role', isErr ? 'alert' : 'status');
+        r.style.display = t ? 'flex' : 'none';
+    }
+    function addFiles(target) {
+        result('Opening the file picker…', false);
+        if (!post(target ? 'worklist_add_files:' + target : 'worklist_add_files'))
+            result('The file picker could not be asked for: this page is not connected to EdgeSlicer.', true);
+    }
+
+    // Every block reason as a sentence the owner can act on (design 7.1).
+    var REASONS = {
+        printer_busy: 'Waiting: the printer is busy.',
+        printer_offline: 'Waiting: the printer is offline.',
+        status_unknown: 'Waiting: the printer\u2019s status is not known right now.',
+        plate_not_cleared: 'Waiting: confirm the plate is clear.',
+        filament_mismatch: 'The loaded filament does not match this file.',
+        filament_not_checked: 'Filament not checked: this printer reports no slots.',
+        nozzle_mismatch: 'The printer\u2019s nozzle does not match this file.',
+        model_mismatch: 'This file was sliced for another printer model.',
+        not_before: 'Waiting for its start time.',
+        no_printer_of_model: 'No printer of this model is set up.',
+        needs_slicer: 'Waiting for an open EdgeSlicer window to send it.',
+        manual_only: 'This printer can only be started by hand.',
+        lane_paused: 'This printer\u2019s lane is paused after a failed print.',
+        needs_attention: 'Needs attention.',
+        worklist_paused: 'The Work List is paused.',
+        on_hold: 'On hold.',
+        quiet_hours: 'Quiet hours.',
+        auto_start_off: 'Automatic start is off for this printer.',
+        manual_start: 'Waiting for Start.',
+        dispatch_busy: 'Another job is being sent.',
+        stagger: 'Waiting a moment after the last start.',
+        cooldown: 'Waiting a minute after the last print finished.'
+    };
+    var STATES = { queued: 'Queued', blocked: 'Blocked', ready: 'Ready', sending: 'Sending', printing: 'Printing', done: 'Done',
+                   failed: 'Failed', cancelled: 'Cancelled', handed_off: 'Handed off', unknown: 'Unknown: check the printer' };
+
+    function printerById(id) { for (var i = 0; i < printers.length; i++) if (printers[i].id === id) return printers[i]; return null; }
+    function printerName(id) { var p = printerById(id); return p ? (p.name || id) : id; }
+    function jobs() { return list && list.jobs ? list.jobs : []; }
+    function targetLabel(j) {
+        if (j.target && j.target.printer) return printerName(j.target.printer);
+        return 'Any ' + ((j.target && j.target.model) || 'printer');
+    }
+    function fmtTime(s) {
+        if (!s) return '';
+        var h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+        return h ? h + ' h ' + m + ' min' : m + ' min';
+    }
+    // The slicer sends each row's state in the Work List's own words and whether the hub would take
+    // "Plate is clear" now (WorkListPage::page_rows): the page never reads vendor status words.
+    var ROW_STATES = { idle: 'idle', preparing: 'preparing', printing: 'printing', paused: 'paused', finished: 'finished',
+                       failed: 'failed', cancelled: 'cancelled', offline: 'offline', unknown: 'status not known' };
+    function rowState(p) { return ROW_STATES[p.state] || 'status not known'; }
+    function plateOffered(p) { return !!(p && p.plate_offered); }
+    function safeColour(c) { return typeof c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c) ? c : ''; }
+
+    // ---- actions ----
+    function rev() { return list ? list.rev : 0; }
+    function move(id, beforeId) { if (READONLY) return; post('worklist_move:' + rev() + ':' + id + ':' + (beforeId || '')); }
+    function laneKey(j) { return j.target && j.target.printer ? 'p:' + j.target.printer : 'm:' + (j.target && j.target.model); }
+    // Alt+Up / Alt+Down: past the neighbour the person sees - in Lanes the next job of the same lane,
+    // in List the next row. The hub keeps one order; "before X" places it there.
+    function moveBy(id, delta) {
+        var all = jobs(), me = null;
+        for (var k = 0; k < all.length; k++) if (all[k].id === id) me = all[k];
+        if (!me) return;
+        var seq = view === 'lanes' ? all.filter(function(j) { return laneKey(j) === laneKey(me); }) : all;
+        var i = seq.indexOf(me);
+        if (delta < 0 && i > 0) move(id, seq[i - 1].id);
+        else if (delta > 0 && i < seq.length - 1) {
+            // Before whatever follows the next one in the whole order ("" = the end).
+            var next = seq[i + 1], at = all.indexOf(next);
+            move(id, at + 1 < all.length ? all[at + 1].id : '');
+        } else { announce(delta < 0 ? 'Already first' : 'Already last'); return; }
+        focusId = id;
+        announce(delta < 0 ? 'Moved up' : 'Moved down');
+    }
+    function edit(j, fields) { fields.id = j.id; fields.rev = rev(); post('worklist_edit:' + JSON.stringify(fields)); }
+    function askRemove(j) {
+        $('confirm-text').textContent = 'Remove \u201c' + (j.title || j.id) + '\u201d from the Work List? Its queued file is deleted.';
+        var d = $('confirm');
+        $('confirm-yes').onclick = function() { d.close(); post('worklist_remove:' + rev() + ':' + j.id); };
+        $('confirm-no').onclick = function() { d.close(); };
+        d.showModal();
+    }
+    function openEdit(j) {
+        editing = j;
+        var sel = $('edit-target'); sel.textContent = '';
+        var model = j.sliced_for && j.sliced_for.printer_model;
+        if (model) { var o = el('option', '', 'Any ' + model); o.value = 'model:' + model; sel.appendChild(o); }
+        printers.forEach(function(p) {
+            if (!p.id || p.id === 'host' || p.id === 'connect') return;
+            // Only printers of the model the file was sliced for (the hub refuses others anyway).
+            if (model && p.model && p.model.toLowerCase() !== model.toLowerCase() && !(j.target && j.target.printer === p.id)) return;
+            var o = el('option', '', (p.name || p.id) + (p.model ? ' (' + p.model + ')' : ''));
+            o.value = 'printer:' + p.id; sel.appendChild(o);
+        });
+        sel.value = j.target && j.target.printer ? 'printer:' + j.target.printer : 'model:' + (j.target && j.target.model);
+        $('edit-note').value = j.note || '';
+        $('edit').showModal();
+    }
+    $('edit-cancel').onclick = function() { $('edit').close(); editing = null; };
+    $('edit-save').onclick = function() {
+        var j = editing; $('edit').close(); editing = null;
+        if (!j) return;
+        var v = $('edit-target').value, f = { note: $('edit-note').value };
+        var was = j.target && j.target.printer ? 'printer:' + j.target.printer : 'model:' + (j.target && j.target.model);
+        if (v && v !== was) f.target = v.indexOf('printer:') === 0 ? { printer: v.slice(8) } : { model: v.slice(6) };
+        edit(j, f);
+    };
+
+    // ---- rendering ----
+    function stateChip(j) {
+        var s = j.hold && (j.state === 'queued' || j.state === 'blocked' || j.state === 'ready') ? 'hold' : j.state;
+        var c = el('span', 'chip st-' + s, s === 'hold' ? 'On hold' : (STATES[j.state] || j.state));
+        return c;
+    }
+    function filamentChips(j, into) {
+        (j.filaments || []).forEach(function(f) {
+            var c = el('span', 'chip');
+            var col = safeColour(f.colour);
+            if (col) { var s = el('span', 'sw'); s.style.background = col; c.appendChild(s); }
+            c.appendChild(document.createTextNode(f.type || 'Filament'));
+            into.appendChild(c);
+        });
+    }
+    function jobActions(j) {
+        var box = el('div', 'jacts');
+        if (READONLY) return box;
+        var waiting = j.state === 'queued' || j.state === 'blocked' || j.state === 'ready';
+        if (waiting) {
+            var h = el('button', '', j.hold ? 'Release' : 'Hold');
+            h.onclick = function() { edit(j, { hold: !j.hold }); };
+            box.appendChild(h);
+            var e = el('button', '', 'Edit'); e.onclick = function() { openEdit(j); }; box.appendChild(e);
+        }
+        if (j.state !== 'sending' && j.state !== 'printing') {
+            var r = el('button', '', 'Remove'); r.onclick = function() { askRemove(j); }; box.appendChild(r);
+        }
+        return box;
+    }
+    function keyMove(node, j) {
+        node.tabIndex = 0;
+        node.setAttribute('data-job', j.id);
+        node.addEventListener('focus', function() { focusId = j.id; });
+        node.addEventListener('keydown', function(e) {
+            if (!e.altKey || READONLY) return;
+            if (e.key === 'ArrowUp') { e.preventDefault(); moveBy(j.id, -1); }
+            else if (e.key === 'ArrowDown') { e.preventDefault(); moveBy(j.id, 1); }
+        });
+    }
+    function dragMove(node, j) {
+        if (READONLY) return;
+        node.draggable = true;
+        node.addEventListener('dragstart', function(e) { dragId = j.id; try { e.dataTransfer.setData('text/plain', j.id); } catch (x) {} });
+        node.addEventListener('dragover', function(e) { if (dragId && dragId !== j.id) { e.preventDefault(); node.classList.add('drop'); } });
+        node.addEventListener('dragleave', function() { node.classList.remove('drop'); });
+        node.addEventListener('drop', function(e) { e.preventDefault(); node.classList.remove('drop'); if (dragId && dragId !== j.id) move(dragId, j.id); dragId = ''; });
+        node.addEventListener('dragend', function() { dragId = ''; });
+    }
+    function jobCard(j) {
+        var li = el('li', 'job');
+        li.setAttribute('aria-label', (j.title || j.id) + ', ' + (STATES[j.state] || j.state) + '. Alt+Up or Alt+Down moves it.');
+        li.appendChild(el('div', 'jtitle', j.title || j.id));
+        var line = el('div', 'jline');
+        line.appendChild(stateChip(j));
+        if (j.estimated_time_s) line.appendChild(el('span', '', fmtTime(j.estimated_time_s)));
+        filamentChips(j, line);
+        li.appendChild(line);
+        if (j.state === 'blocked' && j.block_reason) li.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+        if (j.note) li.appendChild(el('div', 'jline', j.note));
+        li.appendChild(jobActions(j));
+        keyMove(li, j); dragMove(li, j);
+        return li;
+    }
+    function laneHead(title, meta, p, addTarget) {
+        var h = el('div', 'lhead');
+        h.appendChild(el('div', 'lname', title));
+        if (meta) h.appendChild(el('div', 'lmeta', meta));
+        var acts = el('div', 'lacts');
+        if (p && !READONLY) {
+            var tok = list && list.plate_tokens ? list.plate_tokens[p.id] : null;
+            var b = el('button', '', 'Plate is clear');
+            b.disabled = !plateOffered(p);
+            b.title = b.disabled ? 'Offered while the printer is idle or finished and its status is current.' : 'Say the build plate of this printer is empty.';
+            b.onclick = function() { post('worklist_plate:' + p.id); };
+            acts.appendChild(b);
+            if (tok && tok.active) acts.appendChild(el('span', 'lmeta', 'Plate confirmed ' + Math.max(1, Math.round(tok.age_s / 60)) + ' min ago'));
+        }
+        if (addTarget !== undefined && !READONLY) {
+            var a = el('button', '', 'Add files...');
+            a.onclick = function() { addFiles(addTarget); };
+            acts.appendChild(a);
+        }
+        if (acts.childNodes.length) h.appendChild(acts);
+        return h;
+    }
+    function renderLanes(main) {
+        var wrap = el('div'); wrap.id = 'lanes';
+        var lanes = {}, order = [];
+        function lane(key) { if (!lanes[key]) { lanes[key] = []; order.push(key); } return lanes[key]; }
+        jobs().forEach(function(j) { lane(j.target && j.target.printer ? 'p:' + j.target.printer : 'm:' + (j.target && j.target.model)).push(j); });
+        order.forEach(function(key) {
+            var col = el('section', 'lane');
+            if (key.indexOf('p:') === 0) {
+                var id = key.slice(2), p = printerById(id);
+                col.setAttribute('aria-label', 'Printer ' + printerName(id));
+                col.appendChild(laneHead(printerName(id), p ? (p.model || '') + ' \u00b7 ' + rowState(p) : 'not known to the hub', p, id));
+            } else {
+                col.setAttribute('aria-label', 'Any ' + key.slice(2));
+                col.appendChild(laneHead('Any ' + key.slice(2), 'The first free printer of this model takes it', null));
+            }
+            var ul = el('ul', 'ljobs');
+            lanes[key].forEach(function(j) { ul.appendChild(jobCard(j)); });
+            col.appendChild(ul);
+            wrap.appendChild(col);
+        });
+        main.appendChild(wrap);
+    }
+    function renderList(main) {
+        var t = el('table'); t.setAttribute('aria-label', 'Work List');
+        var hr = el('tr');
+        ['', '#', 'Job', 'Printer', 'Filament', 'Time', 'State', ''].forEach(function(h) { hr.appendChild(el('th', '', h)); });
+        var thead = el('thead'); thead.appendChild(hr); t.appendChild(thead);
+        var tb = el('tbody');
+        jobs().forEach(function(j, i) {
+            var tr = el('tr');
+            tr.setAttribute('aria-label', (j.title || j.id) + '. Alt+Up or Alt+Down moves it.');
+            tr.appendChild(el('td', 'handle', '\u2261'));
+            tr.appendChild(el('td', '', String(i + 1)));
+            var tdt = el('td'); tdt.appendChild(el('div', 'jtitle', j.title || j.id)); if (j.note) tdt.appendChild(el('div', 'jline', j.note));
+            tr.appendChild(tdt);
+            tr.appendChild(el('td', '', targetLabel(j)));
+            var tf = el('td'); filamentChips(j, tf); tr.appendChild(tf);
+            tr.appendChild(el('td', '', fmtTime(j.estimated_time_s)));
+            var ts = el('td'); ts.appendChild(stateChip(j));
+            if (j.state === 'blocked' && j.block_reason) ts.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+            tr.appendChild(ts);
+            var ta = el('td'); ta.appendChild(jobActions(j)); tr.appendChild(ta);
+            keyMove(tr, j); dragMove(tr, j);
+            tb.appendChild(tr);
+        });
+        t.appendChild(tb);
+        main.appendChild(t);
+    }
+    function renderHistory(main) {
+        var rows = history && history.rows ? history.rows : [];
+        if (!rows.length) { main.appendChild(el('p', 'empty', 'Nothing finished yet. Finished jobs stay here for 30 days; their files are in Home \u203a Print History.')); return; }
+        var t = el('table'); var hr = el('tr');
+        ['Job', 'Printer', 'Result', 'Finished'].forEach(function(h) { hr.appendChild(el('th', '', h)); });
+        t.appendChild(hr);
+        rows.forEach(function(r) {
+            var tr = el('tr');
+            tr.appendChild(el('td', '', r.title || r.job_id));
+            tr.appendChild(el('td', '', printerName(r.printer)));
+            tr.appendChild(el('td', '', STATES[r.result] || r.result));
+            tr.appendChild(el('td', '', r.finished_at ? new Date(r.finished_at * 1000).toLocaleString() : ''));
+            t.appendChild(tr);
+        });
+        main.appendChild(t);
+    }
+    function render() {
+        ['lanes', 'list', 'history'].forEach(function(v) { $('v-' + v).setAttribute('aria-pressed', String(view === v)); });
+        var run = $('run'), paused = !list || list.paused !== false;
+        run.setAttribute('aria-pressed', String(!paused));
+        run.textContent = paused ? 'Paused' : 'Running';
+        run.disabled = READONLY || !list;
+        $('add').disabled = READONLY || !list;
+        var n = $('notice'), text = list && list.notice ? list.notice : (READONLY ? 'This copy shows the Work List of the main EdgeSlicer install and cannot change it.' : '');
+        n.textContent = text; n.style.display = text ? 'block' : 'none';
+        var main = $('main'); main.textContent = '';
+        if (view === 'history') { renderHistory(main); return; }
+        if (!list) return;
+        if (!jobs().length) {
+            main.appendChild(el('p', 'empty', 'The Work List is empty. Add sliced files (.gcode, .gcode.3mf) with \u201cAdd files...\u201d. Nothing starts by itself: starting jobs comes in a later version.'));
+            return;
+        }
+        if (view === 'list') renderList(main); else renderLanes(main);
+        // Keep the keyboard where it was: on the job just moved or the one that had focus.
+        if (focusId) {
+            var n = main.querySelector('[data-job="' + focusId + '"]');
+            if (n) n.focus();
+        }
+    }
+
+    // ---- the slicer's answers ----
+    function busy() { return !!dragId || $('edit').open || $('confirm').open; }
+    window.__worklist = function(payload) {
+        if (!payload) return;
+        if (payload.ok) banner(''); else banner(payload.error || 'The Work List could not be read.');
+        // Nothing redrawn mid-drag or under a dialog, nor when nothing changed (focus stays put).
+        var shown = JSON.stringify([payload.ok ? payload.list : list, payload.printers || []]);
+        if (busy() || shown === lastShown) return;
+        lastShown = shown;
+        printers = payload.printers || [];
+        if (payload.ok) list = payload.list || null;
+        render();
+    };
+    window.__worklistHistory = function(payload) {
+        if (payload && payload.ok) history = payload.history || { rows: [] };
+        else banner((payload && payload.error) || 'The history could not be read.');
+        if (view === 'history') render();
+    };
+    window.__worklistDone = function(a) {
+        if (!a) return;
+        // In #result, not the banner: the list read that follows every action clears the banner at
+        // once, which turned every action error into a flash nobody could read.
+        if (a.action === 'add') { result(a.message || a.error || (a.ok ? '' : 'That did not work.'), !a.ok); announce(a.message || ''); return; }
+        if (a.ok) { result(''); announce('Done'); }
+        else result(a.error || 'That did not work.', true);
+    };
+    window.__worklistActive = function(on) {
+        active = !!on;
+        clearInterval(timer);
+        if (active) { post('worklist_get'); timer = setInterval(function() { post('worklist_get'); }, 5000); }
+    };
+
+    // ---- controls ----
+    $('run').onclick = function() { if (!list) return; post('worklist_pause:' + (list.paused === false ? '1' : '0')); };
+    $('add').onclick = function() { addFiles(''); };
+    $('result-close').onclick = function() { result(''); };
+    function setView(v) { view = v; lastShown = ''; try { if (v !== 'history') localStorage.setItem(VIEW_KEY, v); } catch (e) {} if (v === 'history') post('worklist_history'); render(); }
+    $('v-lanes').onclick = function() { setView('lanes'); };
+    $('v-list').onclick = function() { setView('list'); };
+    $('v-history').onclick = function() { setView('history'); };
+    // Files dragged in from outside: a web view does not hand over a dropped file's path, so the
+    // panel lays a native drop target over the page as soon as such a drag comes in (PR 4).
+    var dragAsked = 0;
+    function outsideFiles(e) {
+        var t = e.dataTransfer && e.dataTransfer.types;
+        if (!t) return false;
+        for (var i = 0; i < t.length; i++) if (t[i] === 'Files') return true;
+        return false;
+    }
+    document.addEventListener('dragenter', function(e) {
+        if (dragId || READONLY || !outsideFiles(e)) return;
+        var now = Date.now();
+        if (now - dragAsked > 300) { dragAsked = now; post('worklist_drag'); }
+    });
+    // A drop that still reaches the page (no native target came up): the picker opens instead.
+    document.addEventListener('dragover', function(e) { if (!dragId) e.preventDefault(); });
+    document.addEventListener('drop', function(e) {
+        if (dragId) return;
+        e.preventDefault();
+        if (!READONLY && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+            announce('Pick the files to add');
+            addFiles('');
+        }
+    });
+    render();
+    post('worklist_get');
+})();
+</script>
+</body>
+</html>

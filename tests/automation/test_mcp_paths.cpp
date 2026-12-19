@@ -8,7 +8,11 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 
+#include <boost/nowide/fstream.hpp>
+
+#include <cstdlib>
 #include <ctime>
+#include <iterator>
 #include <string>
 
 using namespace Slic3r::GUI::Mcp;
@@ -83,4 +87,120 @@ TEST_CASE("a replay with no out_dir writes into a new folder of the temp folder,
     const fs::path run_dir = temp.path() / "run";
     set_run_output_dir(run_dir);
     CHECK(replay_output_dir(when) == run_dir / "replay-20261121-090507");
+}
+
+// Edge (export_gcode review fix): the confinement of <datadir>/mcp/out.
+namespace {
+
+void write_text(const fs::path& file, const std::string& text)
+{
+    boost::nowide::ofstream out(file.string(), std::ios::binary);
+    out << text;
+}
+
+std::string read_text(const fs::path& file)
+{
+    boost::nowide::ifstream in(file.string(), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// A link to a folder as a user without admin rights can make one: a junction on Windows, a symbolic link elsewhere.
+bool make_folder_link(const fs::path& link, const fs::path& target)
+{
+#ifdef _WIN32
+    const std::string command = "cmd /c mklink /J \"" + link.string() + "\" \"" + target.string() + "\" >nul 2>nul";
+    return std::system(command.c_str()) == 0 && fs::exists(link);
+#else
+    boost::system::error_code ec;
+    fs::create_directory_symlink(target, link, ec);
+    return !ec;
+#endif
+}
+
+} // namespace
+
+TEST_CASE("mcp/out is accepted only as the data folder's own folder", "[Mcp]")
+{
+    ScopedTemporaryDir temp("orca-mcp-out");
+    const fs::path     datadir = temp.path() / "dd";
+    const fs::path     out     = datadir / "mcp" / "out";
+    fs::create_directories(out);
+    CHECK(is_own_mcp_folder(out, datadir, "out"));
+    CHECK(is_own_mcp_folder(datadir / "mcp" / "." / "out", datadir, "out"));
+    CHECK_FALSE(is_own_mcp_folder(datadir / "mcp", datadir, "out"));
+    CHECK_FALSE(is_own_mcp_folder(datadir / "mcp" / "missing", datadir, "out"));
+    CHECK_FALSE(is_own_mcp_folder(temp.path(), datadir, "out"));
+
+    // A second data folder whose mcp/out, then whose mcp, is a link to a folder elsewhere (inside this temp folder).
+    const fs::path elsewhere = temp.path() / "elsewhere";
+    fs::create_directories(elsewhere / "out");
+    const fs::path dd2 = temp.path() / "dd2";
+    fs::create_directories(dd2 / "mcp");
+    const fs::path dd3 = temp.path() / "dd3";
+    fs::create_directories(dd3);
+    if (make_folder_link(dd2 / "mcp" / "out", elsewhere / "out") && make_folder_link(dd3 / "mcp", elsewhere)) {
+        CHECK(fs::exists(dd2 / "mcp" / "out"));
+        CHECK_FALSE(is_own_mcp_folder(dd2 / "mcp" / "out", dd2, "out"));
+        CHECK_FALSE(is_own_mcp_folder(dd3 / "mcp" / "out", dd3, "out"));
+        // A link at the name of the file is not a plain file: refused even with overwrite, and left as it is.
+        fs::create_directories(out);
+        if (make_folder_link(out / "linked.gcode", elsewhere / "out")) {
+            CHECK(prepare_output_file(out / "linked.gcode", true) == "not_a_file");
+            CHECK(fs::exists(elsewhere / "out"));
+            fs::remove(out / "linked.gcode");
+        }
+        // Take the links away first, so the temp folder's clean-up never walks through one.
+        boost::system::error_code ec;
+        fs::remove(dd2 / "mcp" / "out", ec);
+        fs::remove(dd3 / "mcp", ec);
+    } else {
+        WARN("could not make a folder link here: the link cases of is_own_mcp_folder were not run");
+    }
+}
+
+TEST_CASE("an export never writes through a file that is already at its name", "[Mcp]")
+{
+    ScopedTemporaryDir temp("orca-mcp-out");
+    const fs::path     out = temp.path() / "dd" / "mcp" / "out";
+    fs::create_directories(out);
+    const fs::path elsewhere = temp.path() / "elsewhere";
+    fs::create_directories(elsewhere);
+
+    CHECK(prepare_output_file(out / "new.gcode", false) == "");
+    CHECK(prepare_output_file(out / "new.gcode", true) == "");
+
+    write_text(out / "old.gcode", "old");
+    CHECK(prepare_output_file(out / "old.gcode", false) == "exists");
+    CHECK(fs::exists(out / "old.gcode"));
+    CHECK(prepare_output_file(out / "old.gcode", true) == "");
+    CHECK_FALSE(fs::exists(out / "old.gcode"));
+
+    fs::create_directories(out / "folder.gcode");
+    CHECK(prepare_output_file(out / "folder.gcode", true) == "not_a_file");
+    CHECK(fs::is_directory(out / "folder.gcode"));
+
+    // A hard link (no admin rights needed on NTFS): overwriting breaks the link; the other name keeps its bytes.
+    const fs::path victim = elsewhere / "victim.txt";
+    write_text(victim, "keep me");
+    boost::system::error_code ec;
+    fs::create_hard_link(victim, out / "hard.gcode", ec);
+    if (!ec) {
+        CHECK(prepare_output_file(out / "hard.gcode", false) == "exists");
+        CHECK(prepare_output_file(out / "hard.gcode", true) == "");
+        CHECK_FALSE(fs::exists(out / "hard.gcode"));
+        write_text(out / "hard.gcode", "new bytes");
+        CHECK(read_text(victim) == "keep me");
+    } else {
+        WARN("could not make a hard link here: the hard link case was not run");
+    }
+
+    // A symbolic link to a file (needs a privilege or developer mode on Windows): refused and left alone.
+    fs::create_symlink(victim, out / "soft.gcode", ec);
+    if (!ec) {
+        CHECK(prepare_output_file(out / "soft.gcode", true) == "not_a_file");
+        CHECK(read_text(victim) == "keep me");
+        fs::remove(out / "soft.gcode", ec);
+    } else {
+        WARN("could not make a symbolic link here: the symbolic link case was not run");
+    }
 }

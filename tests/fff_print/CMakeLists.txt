@@ -11,6 +11,7 @@ add_executable(${_TEST_NAME}_tests
 	test_fill.cpp
 	test_narrow_solid_infill.cpp
 	test_flow.cpp
+	test_small_area_infill_flow_compensation.cpp
 	test_gcode.cpp
 	test_cooling.cpp
 	test_bambu_cooling.cpp
@@ -165,6 +166,8 @@ add_executable(${_TEST_NAME}_tests
 	test_filament_map_roundtrip.cpp
 	test_filament_map_bounds.cpp
 	test_core_guards.cpp
+	test_layer_time_spread_gcode.cpp
+	test_consistent_layer_time.cpp
 	)
 # libslic3r_cgal links CGAL privately, so the GMP/MPFR libraries are needed at link time.
 # They are not propagated to this test target; find them under the deps prefix or the

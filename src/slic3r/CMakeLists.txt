@@ -601,6 +601,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrinterRowsBridge.cpp
     GUI/PrinterRowsBridge.hpp
     GUI/PrintersPanel.hpp
+    GUI/WorkListPanel.cpp
+    GUI/WorkListPanel.hpp
     GUI/HomePanel.cpp
     GUI/ModelBrowserPanel.cpp
     GUI/Theme.cpp
@@ -638,6 +640,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/ProjectTools.cpp
     GUI/Mcp/Tools/ReachTools.cpp
     GUI/Mcp/Tools/SampleTools.cpp
+    GUI/Mcp/Tools/SceneTools.cpp
+    GUI/Mcp/Tools/HeightRangeTools.cpp
+    GUI/Mcp/Tools/ExportTools.cpp
+    GUI/Mcp/Tools/PaintingTools.cpp
     GUI/Mcp/McpReachKeys.cpp
     GUI/Mcp/Tools/ViewTools.cpp
     GUI/Mcp/UiInspector.cpp
@@ -1022,6 +1028,14 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp
+    GUI/SmallAreaInfillFlowCompensationDialog.cpp
+    GUI/CurveEditorPanel.cpp
+    GUI/CurveEditorPanelPaint.cpp
+    GUI/CurveEditorPanel.hpp
+    GUI/CurveEditorDialog.cpp
+    GUI/CurveEditorDialog.hpp
+    GUI/CurveEditorUtils.hpp
+    GUI/SmallAreaInfillFlowCompensationDialog.hpp
     GUI/wxExtensions.cpp
     GUI/wxExtensions.hpp
     GUI/SMPhysicalPrinterDialog.hpp
@@ -1152,6 +1166,12 @@ set(SLIC3R_GUI_SOURCES
     Utils/HubAnnounce.hpp
     Utils/PrintersMonitor.cpp
     Utils/PrintersMonitor.hpp
+    Utils/WorkList.cpp
+    Utils/WorkList.hpp
+    Utils/WorkListStore.cpp
+    Utils/WorkListStore.hpp
+    Utils/WorkListPage.cpp
+    Utils/WorkListPage.hpp
     Utils/HubHandover.hpp
     Utils/HubQuit.hpp
     Utils/WebLoadRetry.hpp
@@ -1273,6 +1293,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/ThirdPartyFilamentMapPanel.hpp
     GUI/LayerlingPanel.cpp
     GUI/LayerlingPanel.hpp
+    GUI/WorkListAddPlate.cpp
+    GUI/WorkListAddPlate.hpp
+    Utils/WorkListAdd.cpp
+    Utils/WorkListAdd.hpp
     GUI/LayerlingBrowser.hpp
     GUI/LayerlingBrowserWin.cpp
     GUI/LayerlingBrowserGtk.cpp
@@ -1319,6 +1343,7 @@ if (APPLE)
             Utils/BambuConnectMac.mm
             GUI/RemovableDriveManagerMM.mm
             GUI/RemovableDriveManagerMM.h
+            GUI/CurveEditorPanelMac.mm
             GUI/Mouse3DHandlerMac.mm
             GUI/InstanceCheckMac.mm
             GUI/InstanceCheckMac.h
@@ -1513,6 +1538,10 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/Mcp/Tools/PresetTools.cpp                 # short file-local names (preset_type, selection_json, unsaved_edits)
     GUI/Mcp/Tools/ProjectTools.cpp                # includes windows.h for GetDriveTypeW; short file-local names
     GUI/Mcp/Tools/ReachTools.cpp                  # short file-local names (tab_name, page_json, plate_index)
+    GUI/Mcp/Tools/SceneTools.cpp                  # short file-local names (objects_arg, make_shape_mesh, ...)
+    GUI/Mcp/Tools/HeightRangeTools.cpp            # short file-local names (ranges_json, find_range, ...)
+    GUI/Mcp/Tools/ExportTools.cpp                 # short file-local names (mcp_out_dir, plate_for_export, ...)
+    GUI/Mcp/Tools/PaintingTools.cpp               # short file-local names (paint_all, paint_height_band, ...)
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours
     GUI/AuxiliaryDataViewModel.cpp                # s_default_folders / count clash
     GUI/BindDialog.cpp                            # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox

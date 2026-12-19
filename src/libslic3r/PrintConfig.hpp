@@ -317,9 +317,9 @@ enum class PrintOrder
 
 enum class SlicingMode
 {
-    // Regular, applying ClipperLib::pftNonZero rule when creating ExPolygons.
+    // Regular, applying pftNonZero rule when creating ExPolygons.
     Regular,
-    // Compatible with 3DLabPrint models, applying ClipperLib::pftEvenOdd rule when creating ExPolygons.
+    // Compatible with 3DLabPrint models, applying pftEvenOdd rule when creating ExPolygons.
     EvenOdd,
     // Orienting all contours CCW, thus closing all holes.
     CloseHoles,
@@ -431,6 +431,13 @@ enum MinLayerTimePausePark {
     mltpAway        = 0,
     mltpPrimeTower  = 1,
     mltpCustom      = 2
+};
+
+// Edge (consistent layer time, PR 3): where a controlled layer waits for the time it still lacks.
+enum ConsistentLayerTimeWait {
+    cltwOff         = 0,
+    cltwPrimeTower  = 1,
+    cltwAway        = 2
 };
 
 enum LiftType {
@@ -1391,6 +1398,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSpeedSmoothMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSlowdownScope)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(MinLayerTimePausePark)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ConsistentLayerTimeWait)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
@@ -1614,6 +1622,9 @@ public:
     void                normalize_fdm(int used_filaments = 0);
     void                normalize_fdm_1();
     //return the changed param set
+    // Edge (consistent layer time PR 4/5): when consistent_layer_time_tower_possible() (the rule of
+    // Print::consistent_layer_time_tower()), enable_prime_tower is kept on a single-filament plate, as smooth timelapse
+    // keeps it, on either tower type.
     t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0);
     // Per-object prime towers: normalize_fdm_2 keeps enable_prime_tower on a plate printed by object with more than one
     // copy (num_copies) and more than one filament when prime_tower_per_object is on, the printer builds a Type 1
@@ -3052,6 +3063,23 @@ PRINT_CONFIG_CLASS_DEFINE(
     // EdgeSlicer, part fan per tool: the Klipper fan name of each tool's own part cooling fan
     // (SET_FAN_SPEED FAN=<name>); "" = none (printer key, here for the same C1009 reason).
     ((ConfigOptionStrings,             tool_part_fan_name))
+    // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2; process keys, G-code export only),
+    // here for the same C1009 reason.
+    ((ConfigOptionBool,                consistent_layer_time))
+    ((ConfigOptionFloat,               consistent_layer_time_target))
+    ((ConfigOptionFloat,               consistent_layer_time_tolerance))
+    ((ConfigOptionPercent,             consistent_layer_time_auto_percentile))
+    ((ConfigOptionPercent,             consistent_layer_time_max_time_increase))
+    ((ConfigOptionInt,                 consistent_layer_time_start_layer))
+    ((ConfigOptionPercent,             consistent_layer_time_max_speedup))
+    ((ConfigOptionPercent,             consistent_layer_time_max_slowdown))
+    // Edge: consistent layer time PR 3, the wait for the rest of the target.
+    ((ConfigOptionEnum<ConsistentLayerTimeWait>, consistent_layer_time_wait))
+    ((ConfigOptionFloat,               consistent_layer_time_wait_retract))
+    // Edge: consistent layer time PR 4, the single-filament time tower (Type 1 prime tower).
+    ((ConfigOptionBool,                consistent_layer_time_tower))
+    ((ConfigOptionInt,                 consistent_layer_time_tower_loops))
+    ((ConfigOptionFloat,               consistent_layer_time_tower_min_speed))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.

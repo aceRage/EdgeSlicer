@@ -1,0 +1,378 @@
+#ifndef slic3r_WorkList_hpp_
+#define slic3r_WorkList_hpp_
+
+// The Work List (a print queue, tests/design_work_list_queue.md): the job model, its states and
+// transitions, the order and lane rules, the start decision, the plate-clear token rules, the
+// stored document (tolerant JSON), revision conflicts and the storage caps.
+//
+// Pure rules only: no wx, no network, no files, no clock. Every function that depends on time
+// takes `now` (seconds since the epoch). The hub's store (PR 2) and the tab (PR 3) build on this;
+// nothing here sends a print. Tests: tests/slic3rutils/worklist_tests.cpp, tag [WorkList].
+//
+// The rule everywhere: fail closed. A missing, unknown or unreadable fact never turns into
+// "idle", "valid" or "Start".
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace Slic3r {
+namespace WorkList {
+
+using Time = std::int64_t; // seconds since the epoch; 0 = never / unknown
+
+// ---- limits (design 4.2, 4.5, 6.2, 6.3, 9; D7, D16) ----------------------------------------------
+constexpr int           DOC_VERSION         = 1;
+constexpr Time          STATUS_FRESH_S      = 30;            // a printer row older than this is not a fact
+constexpr Time          FINISHED_COOLDOWN_S = 60;            // after "finished" before the next auto start
+constexpr Time          DEFAULT_STAGGER_S   = 30;            // between automatic starts on one hub
+constexpr Time          TOKEN_MAX_AGE_S     = 24 * 3600;     // D7
+constexpr Time          TOKEN_WATCH_GAP_S   = 10 * 60;       // D7: unwatched longer than this
+constexpr Time          CLOCK_SKEW_S        = 60;            // a token dated further ahead is void
+constexpr std::size_t   MAX_OPEN_JOBS       = 200;           // D16
+constexpr std::uint64_t MAX_PAYLOAD_BYTES   = 10ull << 30;   // D16: 10 GB
+constexpr Time          HISTORY_MAX_AGE_S   = 30 * 24 * 3600; // D15
+constexpr std::size_t   HISTORY_MAX_ROWS    = 500;           // D15
+
+// ---- states (design 3.2) --------------------------------------------------------------------------
+enum class State { Queued, Blocked, Ready, Sending, Printing, Done, Failed, Cancelled, HandedOff, Unknown };
+
+const char*          state_name(State s);
+// An unknown name (a newer file, garbage) reads as Unknown: a person has to look at it.
+State                state_from_name(const std::string& name);
+bool                 is_terminal(State s);       // Done, Failed, Cancelled, HandedOff (History)
+bool                 is_open(State s);           // counts against MAX_OPEN_JOBS: not Done / HandedOff
+bool                 is_waiting(State s);        // Queued, Blocked, Ready: may still become the candidate
+// Failed, Cancelled and Unknown keep their payload (the archive is written only after a send).
+bool                 keeps_payload(State s);
+bool                 can_transition(State from, State to);
+
+// ---- block reasons (design 3.2, 4.2, 5) -----------------------------------------------------------
+enum class Block {
+    None,
+    PrinterBusy,        // preparing / printing / paused, or a job of ours is on it
+    PrinterOffline,
+    StatusUnknown,      // unwatched, stale, or a state we do not know
+    PlateNotCleared,
+    FilamentMismatch,
+    FilamentNotChecked, // the printer reports no slots and the rule does not allow that for auto
+    NozzleMismatch,
+    ModelMismatch,
+    NotBefore,
+    NoPrinterOfModel,
+    NeedsSlicer,
+    ManualOnly,         // this printer type / route can never start automatically
+    LanePaused,         // D14: a failed or cancelled print waits for a person
+    NeedsAttention,
+    WorkListPaused,     // the global switch (automatic starts only)
+    OnHold,
+    QuietHours,
+    AutoStartOff,       // the printer's own auto-start switch is off
+    ManualStart,        // the job's start rule is manual: it waits for a person's Start
+    DispatchBusy,       // another dispatch is running on this hub
+    Stagger,            // too soon after the last start
+    Cooldown,           // the printer turned finished less than FINISHED_COOLDOWN_S ago
+};
+
+const char* block_name(Block b);
+Block       block_from_name(const std::string& name); // unknown -> NeedsAttention
+// D10: a later job may pass a job blocked for one of these; any other block stops the lane.
+bool        block_passable(Block b);
+
+// ---- printers --------------------------------------------------------------------------------------
+
+// What the Work List knows about one printer row (RemoteAccess::api_printers / the hub's
+// printers.json). Filled by the store from the row JSON with printer_from_row().
+struct Printer
+{
+    std::string id;           // Bambu dev_id, sm:<id>, ph:<id>
+    std::string kind;         // bambu | snapmaker | printhost | connect | host | ...
+    std::string host_type;    // print-host flavour for kind printhost (moonraker, octoprint, ...)
+    std::string model;        // printer model key (the archive's model_key)
+    bool        watched { false };
+    bool        online { false };
+    std::string state;        // idle | preparing | printing | paused | finished | failed | cancelled | ""
+    Time        state_since { 0 };  // when `state` was first seen; 0 = unknown
+    Time        status_at { 0 };    // when the status was read from the printer; 0 = unknown
+    bool        has_error { false };
+    std::string job;          // the printer's last / current job name
+    std::string job_id;       // the printer's own job id, "" / "0" = none
+    std::vector<double> nozzles; // diameter per extruder, empty = the printer does not say
+    bool        bambu_lan_route { false }; // a Bambu row with a usable LAN route (design 4.1)
+};
+
+// Reads `watched` and `status_at` when the row carries them (PR 2 adds them to every row); a Bambu
+// row without `status_at` dates its status from `report_age_s`, and only a status_source "report"
+// counts as watched. The state word is normalised from print_status / status; a word it does not
+// know reads as "" (unknown), never as idle.
+Printer     printer_from_row(const nlohmann::json& row, Time now);
+std::string normalise_state(const std::string& word);
+bool        state_busy(const std::string& s); // preparing, printing, paused
+
+// Ids a job may target (design 4.3): a Bambu dev_id, sm:<id> or ph:<id>. Never the preset's own
+// "host" or the Device tab's "connect" (D21).
+bool valid_target_id(const std::string& id);
+bool valid_job_id(const std::string& id);
+
+// Who can do what (design 4.1). `can_auto` is the type's ceiling; D12's rollout decides which of
+// them is switched on in which PR (none before PR 7).
+struct Capability
+{
+    bool can_target { false }; // may be a Work List target at all
+    bool can_send { false };   // a person's Start can send it
+    bool can_auto { false };   // the scheduler may start it under an owner rule
+};
+Capability capability(const Printer& p);
+
+// ---- plate-clear token (design 4.5; D6, D7) ----------------------------------------------------------
+struct Snapshot
+{
+    std::string job, job_id, state;
+    bool operator==(const Snapshot& o) const { return job == o.job && job_id == o.job_id && state == o.state; }
+};
+
+struct PlateToken
+{
+    std::string printer_id;
+    Time        created { 0 };
+    std::string by;          // desktop | phone
+    Snapshot    snapshot;    // the printer's last job identity and state when the person confirmed
+    Time        last_watched { 0 }; // last time a watched row re-confirmed the snapshot
+    bool        used { false };
+    bool        voided { false };
+    std::string void_reason;
+};
+
+enum class TokenVerdict { Valid, Missing, Used, Voided, Expired, FutureDated, SnapshotChanged, WatchGap, PrinterBusy };
+const char* token_verdict_name(TokenVerdict v);
+
+// The person says "the plate is clear": offered only while the printer is idle or finished (and
+// after a failed / cancelled print, which also needs the lane acknowledged), never while it
+// prints, and only on a watched printer.
+bool        can_confirm_plate(const Printer& p);
+Snapshot    snapshot_of(const Printer& p);
+PlateToken  make_token(const Printer& p, const std::string& by, Time now);
+// A printer row was seen: a watched row that shows a print (started here or anywhere) or a
+// different last job voids the token; a watched row that still matches refreshes last_watched.
+void        observe(PlateToken& t, const Printer& p, Time now);
+TokenVerdict check_token(const PlateToken* t, const Printer& p, Time now);
+
+// ---- jobs (design 3.1) -------------------------------------------------------------------------------
+struct Filament
+{
+    int         index { 0 };
+    std::string type, colour;
+    double      grams { 0 };
+};
+
+struct Attempt
+{
+    std::string id, printer;
+    Time        started_at { 0 };
+    std::string archive_id, history_uid;
+};
+
+struct Job
+{
+    std::string id;
+    Time        created { 0 };
+    std::string title, plate_name, project_title;
+    int         plate_number { 0 };
+    // payload (the store keeps the file; only display fields leave the hub)
+    std::string payload_name;     // file name inside files/<id>/
+    std::uint64_t payload_size { 0 };
+    std::string payload_sha256;
+    bool        has_thumbnail { false };
+    // sliced for
+    std::string model;            // printer model key
+    std::vector<double> nozzles;  // per extruder
+    std::string bed_type;
+    std::vector<Filament> filaments;
+    Time        estimated_time_s { 0 };
+    // target: exactly one of printer / pool_model
+    std::string target_printer;
+    std::string target_model;
+    nlohmann::json options = nlohmann::json::object();
+    nlohmann::json mapping = "auto";  // "auto" or a fixed mapping object / array
+    bool        auto_start { false }; // start rule: false = manual (D5)
+    Time        not_before { 0 };
+    bool        hold { false };
+    State       state { State::Queued };
+    Block       block_reason { Block::None };
+    Attempt     attempt;
+    std::string source { "desktop" }; // desktop | phone
+    std::string input_hash;
+    std::string note;
+    Time        finished_at { 0 };
+};
+
+bool is_pool(const Job& j);
+// D8: same printer model and nozzle diameter(s). A printer that reports no nozzles matches on the
+// model alone (D9, "Nozzle not checked").
+bool model_matches(const std::string& job_model, const std::string& printer_model);
+bool nozzles_match(const std::vector<double>& job, const std::vector<double>& printer);
+bool lane_includes(const Job& j, const Printer& p); // printer lane, or the matching model pool
+
+// ---- the start decision (design 4.2) -----------------------------------------------------------------
+enum class Trigger { Auto, Manual };
+
+// Section 5's checks for one job on one printer, computed by the caller (the filament matching is
+// PR 6). NotChecked = the printer reports nothing to compare with.
+enum class Check { Ok, Mismatch, NotChecked };
+struct Compat
+{
+    Check nozzle { Check::NotChecked };
+    Check filament { Check::NotChecked };
+};
+
+struct Rule // per printer, set at the PC (D13)
+{
+    bool auto_start { false };
+    bool start_without_slot_data { false }; // "this printer has no filament sensor data, start anyway"
+    bool lane_paused { false };             // D14
+    std::string lane_pause_reason;
+};
+
+struct QuietHours { int start_min { -1 }, end_min { -1 }; }; // minutes of the day; -1 = none
+bool in_quiet_hours(const QuietHours& q, int minute_of_day);
+
+struct Context
+{
+    Time       now { 0 };
+    int        minute_of_day { 0 }; // local time, for quiet hours
+    bool       paused { true };     // D22: the Work List starts paused
+    QuietHours quiet;
+    bool       dispatch_running { false };
+    Time       last_start_at { 0 };
+    Time       stagger_s { DEFAULT_STAGGER_S };
+    bool       executor_available { true };
+};
+
+struct Decision
+{
+    bool  start { false };
+    Block reason { Block::None };
+    static Decision go() { return { true, Block::None }; }
+    static Decision no(Block b) { return { false, b }; }
+};
+
+// Start only when every rule holds. For Trigger::Manual the person's click supplies the rule and
+// the token (the confirm sheet's "The plate is clear" tick): the global pause, the per-printer
+// auto-start switch, the job's start rule, not-before, quiet hours, the cooldown and the stagger
+// do not apply, everything else does.
+Decision decide(const Job& job, const Printer& printer, const Rule& rule, const PlateToken* token, const Compat& compat,
+                const Context& ctx, Trigger trigger);
+
+// ---- order and lanes (design 3.3) --------------------------------------------------------------------
+
+// "Move job X before job Y" (empty before_id = to the end). False when either id is unknown or
+// they are the same job; the order is unchanged then.
+bool move_before(std::vector<Job>& jobs, const std::string& id, const std::string& before_id);
+
+// The job printer `p` would take next, walking the global order over its lane (its own jobs and
+// the pools it matches). `eval` decides each waiting job on that printer. Held jobs are skipped; a
+// job of ours sending or printing on `p` stops the walk; a pool job that does not match `p` is
+// skipped (that printer is just not a candidate); a block that D10 lets later jobs pass is skipped,
+// any other block stops the walk. Returns the index of the first job `eval` starts, or -1, and
+// the block that stopped the walk (or the first passable block met) in `*stopped_by`.
+int pick_candidate(const std::vector<Job>& jobs, const Printer& p, const std::function<Decision(const Job&)>& eval,
+                   Block* stopped_by = nullptr);
+
+// ---- state machine ------------------------------------------------------------------------------------
+enum class Event {
+    Evaluate,         // set Queued / Blocked / Ready from a decision (`reason`)
+    Dispatch,         // -> Sending, with a new attempt (persisted before anything is sent)
+    SendOk,           // -> Printing
+    SendFailed,       // nothing left the PC -> Failed
+    SendLost,         // something may have -> Unknown
+    PrinterFinished,  // -> Done
+    PrinterFailed,    // -> Failed
+    PrinterCancelled, // -> Cancelled
+    UserCancel,       // a waiting job -> Cancelled
+    HandOff,          // -> HandedOff
+    Requeue,          // Failed / Cancelled / Unknown -> Queued (attempt cleared)
+    ResolvedPrinted,  // Unknown -> Done ("It printed")
+};
+
+struct EventArgs
+{
+    Decision    decision;      // Evaluate
+    Attempt     attempt;       // Dispatch
+    Time        now { 0 };
+};
+
+// Applies the event when the transition is allowed; false (and the job unchanged) otherwise.
+bool apply(Job& j, Event e, const EventArgs& a = {});
+
+// ---- the stored document (design 6.2) ----------------------------------------------------------------
+struct HistoryRow
+{
+    std::string job_id, title, printer;
+    State       result { State::Done };
+    Time        created { 0 }, started_at { 0 }, finished_at { 0 };
+    std::string archive_id;
+};
+
+struct Settings
+{
+    Time       stagger_s { DEFAULT_STAGGER_S };
+    QuietHours quiet;
+};
+
+struct Document
+{
+    int                               version { DOC_VERSION };
+    long long                         rev { 0 };
+    bool                              paused { true }; // D22
+    std::vector<Job>                  jobs;
+    std::map<std::string, Rule>       rules;
+    std::map<std::string, PlateToken> tokens;
+    Settings                          settings;
+};
+
+nlohmann::json job_to_json(const Job& j);
+// Tolerant: wrong types fall back to defaults; false when the job has no valid id or no valid
+// target (it cannot be kept).
+bool           job_from_json(const nlohmann::json& in, Job& out);
+// The display row for the tab and (later) the app: no payload path, no sha, no mapping internals.
+nlohmann::json job_display_json(const Job& j);
+
+nlohmann::json document_to_json(const Document& d);
+struct ParseResult
+{
+    bool        ok { false };   // false: the text was not a Work List (the store renames it aside)
+    std::string error;
+    Document    doc;
+    int         dropped_jobs { 0 };
+};
+// Never throws. Jobs without a valid id or target are dropped (counted), later duplicates too.
+ParseResult    parse_document(const std::string& text);
+// What a hub restart does to the loaded document: Sending -> Unknown. Returns how many changed.
+int            recover_after_restart(Document& d);
+
+nlohmann::json history_to_json(const std::vector<HistoryRow>& rows);
+std::vector<HistoryRow> parse_history(const std::string& text);
+// D15: drop rows older than 30 days, keep the newest 500.
+void           prune_history(std::vector<HistoryRow>& rows, Time now);
+HistoryRow     history_row(const Job& j);
+
+// ---- revisions (design 6.2) ---------------------------------------------------------------------------
+enum class RevCheck { Ok, Missing, Stale };
+// Every edit names the rev it was made against; a missing or different one is refused.
+RevCheck check_rev(long long current, const nlohmann::json& body);
+
+// ---- caps (D16) ---------------------------------------------------------------------------------------
+enum class CapCheck { Ok, TooManyJobs, TooManyBytes };
+CapCheck       can_add(const Document& d, std::uint64_t new_payload_bytes);
+std::uint64_t  payload_bytes(const Document& d); // bytes still held by jobs that keep their payload
+std::size_t    open_jobs(const Document& d);
+
+} // namespace WorkList
+} // namespace Slic3r
+
+#endif
