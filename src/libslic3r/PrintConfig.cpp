@@ -7792,13 +7792,42 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Target layer time");
     def->category = L("Speed");
     def->tooltip = L("The print time every layer is brought to. It is raised to the longest minimum layer time "
-                     "(\"Slow printing down for better layer cooling\") of the filaments in use. 0 = automatic, "
-                     "which is not available yet: with 0 this mode does nothing.");
+                     "(\"Slow printing down for better layer cooling\") of the filaments in use. 0 = automatic: the "
+                     "shortest time that the share of layers set in \"Automatic target covers\" can reach, within "
+                     "\"Max print time increase\". Not in Low RAM mode, which refuses the automatic target (the mode "
+                     "then does nothing).");
     def->sidetext = "s";
     def->min = 0;
     def->max = 600;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
+
+    // Edge: consistent layer time PR 7 (design 6.1, 6.3, D4, D6): the automatic target and its time budget.
+    def = this->add("consistent_layer_time_auto_percentile", coPercent);
+    def->label = L("Automatic target covers");
+    def->category = L("Speed");
+    def->tooltip = L("With an automatic target (target layer time 0): the share of the layers the target is chosen for. "
+                     "The target is the shortest time this share of the layers can reach with their inner features at the "
+                     "fastest the speed-up allows; the remaining, longer layers (usually a wide base) are left as they are. "
+                     "100% brings every layer into the band, which can make the target as long as the longest layer.");
+    def->sidetext = "%";
+    def->min = 50;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(90));
+
+    def = this->add("consistent_layer_time_max_time_increase", coPercent);
+    def->label = L("Max print time increase");
+    def->category = L("Speed");
+    def->tooltip = L("With an automatic target: when one target for every layer would add more than this share of the "
+                     "print time (against the same print with consistent layer time off), the target follows the layers "
+                     "instead, changing by at most 2% from one layer to the next, so the sheen changes as a slow gradient "
+                     "rather than a band. A notice says so. Raise it to keep one target. A manual target has no limit.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
 
     def = this->add("consistent_layer_time_tolerance", coFloat);
     def->label = L("Tolerance");

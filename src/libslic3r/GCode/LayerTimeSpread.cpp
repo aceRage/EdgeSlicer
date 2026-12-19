@@ -150,10 +150,40 @@ bool parse_consistent_layer_time_comment(std::string_view comment, ConsistentLay
     return true;
 }
 
-ConsistentLayerTimeSummary compute_consistent_layer_time_summary(const std::vector<ConsistentLayerTimeRecord> &records, float tolerance)
+bool parse_consistent_layer_time_summary(std::string_view comment, ConsistentLayerTimeExportSummary &out)
+{
+    size_t i = 0;
+    while (i < comment.size() && (comment[i] == ';' || comment[i] == ' ' || comment[i] == '\t'))
+        ++i;
+    comment.remove_prefix(i);
+    static constexpr std::string_view tag = "CONSISTENT_LAYER_TIME_SUMMARY ";
+    if (comment.substr(0, tag.size()) != tag)
+        return false;
+    const std::string_view fields = comment.substr(tag.size());
+    ConsistentLayerTimeExportSummary s;
+    if (!clt_field(fields, "time_added", s.time_added))
+        return false;
+    clt_field(fields, "time_off", s.time_off);
+    clt_field(fields, "target", s.target);
+    s.mode = std::string(clt_word(fields, "mode"));
+    float over = 0.f;
+    s.over_budget = clt_field(fields, "over_budget", over) && over != 0.f;
+    s.valid       = true;
+    out           = std::move(s);
+    return true;
+}
+
+ConsistentLayerTimeSummary compute_consistent_layer_time_summary(const std::vector<ConsistentLayerTimeRecord> &records, float tolerance,
+                                                                 const ConsistentLayerTimeExportSummary &export_summary)
 {
     ConsistentLayerTimeSummary s;
     s.tolerance = tolerance;
+    if (export_summary.valid) {
+        s.time_added       = export_summary.time_added;
+        s.time_added_known = true;
+        s.target_mode      = export_summary.mode;
+        s.over_budget      = export_summary.over_budget;
+    }
     for (size_t i = 0; i < records.size(); ++i) {
         const ConsistentLayerTimeRecord &r = records[i];
         if (r.state == LayerTimeBandState::None)
@@ -182,7 +212,6 @@ ConsistentLayerTimeSummary compute_consistent_layer_time_summary(const std::vect
         }
         if (r.pace >= 0.f)
             ++s.paced_layers;
-        s.time_added += r.t_out - r.t_raw;
     }
     return s;
 }

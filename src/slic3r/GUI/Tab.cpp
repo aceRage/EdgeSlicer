@@ -3939,6 +3939,8 @@ void TabPrint::build()
         // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2).
         optgroup->append_single_option_line("consistent_layer_time");
         optgroup->append_single_option_line("consistent_layer_time_target");
+        optgroup->append_single_option_line("consistent_layer_time_auto_percentile");
+        optgroup->append_single_option_line("consistent_layer_time_max_time_increase");
         optgroup->append_single_option_line("consistent_layer_time_tolerance");
         optgroup->append_single_option_line("consistent_layer_time_start_layer");
         optgroup->append_single_option_line("consistent_layer_time_max_speedup");

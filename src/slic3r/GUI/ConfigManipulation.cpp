@@ -8,6 +8,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ConsistentLayerTime.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/AdaptiveLayerMerge.hpp"
 #include "Plater.hpp"
@@ -1502,7 +1503,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // Edge: consistent layer time. Its fields show only when it is on, and layer time speed smoothing, which it
     // replaces, is greyed while it is (design D13).
     const bool consistent_layer_time = config->has("consistent_layer_time") && config->opt_bool("consistent_layer_time");
-    for (auto el : { "consistent_layer_time_target", "consistent_layer_time_tolerance", "consistent_layer_time_start_layer",
+    for (auto el : { "consistent_layer_time_target", "consistent_layer_time_auto_percentile", "consistent_layer_time_max_time_increase",
+                     "consistent_layer_time_tolerance", "consistent_layer_time_start_layer",
                      "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown", "consistent_layer_time_wait",
                      "consistent_layer_time_wait_retract", "consistent_layer_time_tower", "consistent_layer_time_tower_loops",
                      "consistent_layer_time_tower_min_speed" })
@@ -1513,16 +1515,22 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         toggle_field("consistent_layer_time_tower_loops", time_tower);
         toggle_field("consistent_layer_time_tower_min_speed", time_tower);
     }
+    // Edge (consistent layer time PR 7): the automatic target's share and time budget only with the automatic target.
+    if (config->has("consistent_layer_time_target")) {
+        const bool automatic = consistent_layer_time && config->opt_float("consistent_layer_time_target") <= 0.;
+        toggle_field("consistent_layer_time_auto_percentile", automatic);
+        toggle_field("consistent_layer_time_max_time_increase", automatic);
+    }
     // Edge (consistent layer time PR 3): the extra retraction only with a wait.
     if (config->has("consistent_layer_time_wait"))
         toggle_field("consistent_layer_time_wait_retract",
                      consistent_layer_time && config->opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") != cltwOff);
     if (config->has("layer_time_speed_smoothing")) {
-        // Greyed only while the mode acts by these settings: with a target of 0, spiral vase or printing by object it
-        // does nothing and the smoothing works as set. (A multi-filament plate, where the mode does nothing too, is not
-        // known here; the slicing warning says so.)
+        // Greyed only while the mode acts by these settings: in spiral vase, printing by object or with the automatic
+        // target (0) in Low RAM mode it does nothing and the smoothing works as set. (A multi-filament plate, where the
+        // mode does nothing too, is not known here; the slicing warning says so.)
         const bool clt_acts = consistent_layer_time && config->has("consistent_layer_time_target") &&
-                              config->opt_float("consistent_layer_time_target") > 0. &&
+                              !consistent_layer_time_auto_refused_low_ram(*config) &&
                               !(config->has("spiral_mode") && config->opt_bool("spiral_mode")) &&
                               !(config->has("print_sequence") &&
                                 config->opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject);

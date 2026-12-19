@@ -327,6 +327,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // tolerance comes from the config (consistent_layer_time_tolerance), -1 when the G-code does not carry it.
         std::vector<ConsistentLayerTimeRecord> consistent_layer_time_records;
         float consistent_layer_time_tolerance{ -1.f };
+        // EDGE (consistent layer time PR 7): the summary line after the layers (time added against the mode off).
+        ConsistentLayerTimeExportSummary consistent_layer_time_summary;
         //BBS
         std::vector<SliceWarning> warnings;
         int nozzle_hrc;
@@ -387,6 +389,7 @@ inline bool is_bbl_special_tool_command(int tool_number)
             z_offset = other.z_offset;
             consistent_layer_time_records = std::forward<Other>(other).consistent_layer_time_records;
             consistent_layer_time_tolerance = other.consistent_layer_time_tolerance;
+            consistent_layer_time_summary = std::forward<Other>(other).consistent_layer_time_summary;
             warnings = std::forward<Other>(other).warnings;
             nozzle_hrc = std::forward<Other>(other).nozzle_hrc;
             nozzle_type = std::forward<Other>(other).nozzle_type;

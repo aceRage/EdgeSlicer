@@ -3068,6 +3068,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                consistent_layer_time))
     ((ConfigOptionFloat,               consistent_layer_time_target))
     ((ConfigOptionFloat,               consistent_layer_time_tolerance))
+    ((ConfigOptionPercent,             consistent_layer_time_auto_percentile))
+    ((ConfigOptionPercent,             consistent_layer_time_max_time_increase))
     ((ConfigOptionInt,                 consistent_layer_time_start_layer))
     ((ConfigOptionPercent,             consistent_layer_time_max_speedup))
     ((ConfigOptionPercent,             consistent_layer_time_max_slowdown))

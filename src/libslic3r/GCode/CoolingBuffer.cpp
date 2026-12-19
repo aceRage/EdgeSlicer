@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <cstring>
 #include <float.h>
@@ -70,6 +71,10 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_t
     // The generator's value: the same filaments (the writer's), so the generator's per-layer decisions match.
     m_clt_target      = gcodegen.consistent_layer_time_target();
     m_clt_start_layer = size_t(std::max(1, m_config.consistent_layer_time_start_layer.value));
+    // PR 7: the automatic target holds every layer back until the last one (m_clt_target stays 0 until then).
+    m_clt_auto        = m_clt_target <= 0.f && gcodegen.consistent_layer_time_auto();
+    m_clt_acts        = m_clt_target > 0.f || m_clt_auto;
+    m_clt_floor       = gcodegen.consistent_layer_time_floor();
 
     // EdgeSlicer, part fan per tool: on Klipper with at least two different fan names. The fans are written from the
     // highest tool down, each name once (Sovol M1D: fan1 of T1-T6, then fan0 of T0, as SovolSlicer writes them).
@@ -511,7 +516,7 @@ static float longest_minimum_layer_time(const std::vector<PerExtruderAdjustments
     return longest;
 }
 
-std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, bool flush)
+std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, bool flush, bool last_layer)
 {
     // Cache the input G-code.
     if (m_gcode.empty())
@@ -521,66 +526,220 @@ std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, b
 
     std::string out;
     if (flush) {
+        // Edge (consistent layer time PR 7, task B): the mode-off print's parse chain starts where this one does.
+        if (m_clt_acts && ! m_off_init) {
+            m_off_init                  = true;
+            m_off_pos                   = m_current_pos;
+            m_off_motion_settings       = m_motion_settings;
+            m_off_motion_settings_count = m_motion_settings_count;
+        }
+        // Edge (consistent layer time PR 7, design 5.2): the automatic target needs every layer's times before any
+        // layer is solved. Each layer is parsed and probed as it comes and held back, with the parse state it started
+        // from; the last layer plans the target and cools them all, in order.
+        if (m_clt_auto && ! m_clt_auto_done) {
+            HeldLayer held{ std::string(), layer_id, m_current_pos, m_motion_settings, m_motion_settings_count, m_parse_role };
+            std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(m_gcode, m_current_pos);
+            ConsistentLayerTimeProbe probe;
+            probe.controlled = this->consistent_layer_time_from_start(layer_id) && m_timed_from != std::string::npos;
+            if (probe.controlled) {
+                std::string comment;
+                this->consistent_layer_time(m_gcode, per_extruder_adjustments, comment, &probe);
+            } else {
+                this->slow_down_layer_as_off(m_gcode, per_extruder_adjustments);
+                probe.t_on = this->estimate_layer_time(m_gcode, per_extruder_adjustments);
+            }
+            probe.t_off = this->layer_time_off(m_gcode);
+            held.gcode  = std::move(m_gcode);
+            m_gcode.clear();
+            m_clt_held.emplace_back(std::move(held));
+            m_clt_probes.emplace_back(probe);
+            m_last_layer_slowed_down = false;
+            m_last_layer_paused      = false;
+            return last_layer ? this->finish_consistent_layer_time_auto() : std::string();
+        }
         // This is either an object layer or the very last print layer. Calculate cool down over the collected support layers
         // and one object layer.
         std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(m_gcode, m_current_pos);
-        // Edge (consistent layer time): a controlled layer is brought to the target by its inner features instead of
-        // being slowed down to the minimum layer time (which also slows the outer walls), and its fan follows the
-        // target, so every controlled layer gets the same fan.
-        if (this->consistent_layer_time_controls(layer_id) && m_timed_from != std::string::npos) {
-            std::string comment;
-            const float layer_time   = this->consistent_layer_time(m_gcode, per_extruder_adjustments, comment);
-            m_last_layer_slowed_down = std::any_of(per_extruder_adjustments.begin(), per_extruder_adjustments.end(),
-                                                   [](const PerExtruderAdjustments &adj) {
-                                                       return std::any_of(adj.lines.begin(), adj.lines.end(),
-                                                                          [](const CoolingLine &line) { return line.slowdown; });
-                                                   });
-            m_last_layer_paused = false;
-            out = comment + this->apply_layer_cooldown(m_gcode, layer_id, layer_time, per_extruder_adjustments, m_clt_target);
-            m_last_layer_slowed_down = m_last_layer_slowed_down || m_last_layer_paused;
-            m_gcode.clear();
+        out = this->cool_layer(layer_id, per_extruder_adjustments);
+    }
+    return out;
+}
+
+std::string CoolingBuffer::finish_consistent_layer_time_auto()
+{
+    ConsistentLayerTimeAutoParams params;
+    params.share         = std::clamp(m_config.consistent_layer_time_auto_percentile.value, 1., 100.) / 100.;
+    params.tolerance     = m_config.consistent_layer_time_tolerance.value;
+    params.cooling_floor = m_clt_floor;
+    params.max_increase  = std::max(0., m_config.consistent_layer_time_max_time_increase.value) / 100.;
+    m_clt_plan           = plan_consistent_layer_time_auto(m_clt_probes, params);
+    m_clt_auto_done      = true;
+
+    std::string out;
+    for (size_t i = 0; i < m_clt_held.size(); ++ i) {
+        HeldLayer &held = m_clt_held[i];
+        // The parse state the layer started from: the same parse, the same timer setup, so the same times.
+        m_current_pos           = held.pos;
+        m_motion_settings       = std::move(held.motion_settings);
+        m_motion_settings_count = held.motion_settings_count;
+        m_parse_role            = held.parse_role;
+        m_gcode                 = std::move(held.gcode);
+        // A layer the mode does not control keeps the constant target: consistent_layer_time_controls() then
+        // leaves it to the start layer as with a manual target.
+        m_clt_target = float(m_clt_probes[i].controlled ? m_clt_plan.targets[i] : m_clt_plan.target);
+        std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(m_gcode, m_current_pos);
+        out += this->cool_layer(held.layer_id, per_extruder_adjustments, m_clt_probes[i].t_off);
+    }
+    m_clt_target = float(m_clt_plan.target);
+    m_clt_held.clear();
+    m_clt_held.shrink_to_fit();
+    m_last_layer_slowed_down = false;
+    m_last_layer_paused      = false;
+    return out;
+}
+
+float CoolingBuffer::slow_down_layer_as_off(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments)
+{
+    // Orca #17534: resonance avoidance moved the outer walls out of its range when the G-code was written;
+    // the slowdown below does not know the range and may bring them back into it.
+    const float ra_min          = float(m_config.min_resonance_avoidance_speed.value);
+    const float ra_max          = float(m_config.max_resonance_avoidance_speed.value);
+    const bool  avoid_resonance = m_config.resonance_avoidance.value && ra_min > 0.f && ra_max > ra_min;
+    std::vector<PerExtruderAdjustments> unslowed;
+    if (avoid_resonance)
+        unslowed = per_extruder_adjustments;
+    float layer_time_stretched = this->slow_down_layer(gcode, per_extruder_adjustments);
+    if (avoid_resonance && std::any_of(per_extruder_adjustments.begin(), per_extruder_adjustments.end(),
+                                       [ra_min, ra_max](const PerExtruderAdjustments &adj) {
+                                           return outer_wall_slowed_into_range(adj, ra_min, ra_max);
+                                       })) {
+        // Hold those outer walls at the top of the range and slow the rest of the layer more, or at the
+        // bottom of the range when that cannot reach the layer time.
+        std::vector<PerExtruderAdjustments> held = unslowed;
+        hold_outer_walls(held, per_extruder_adjustments, ra_min, ra_max, ra_max);
+        float held_time = this->slow_down_layer(gcode, held);
+        // A layer up to 0.2% short of its target is accepted.
+        if (held_time < 0.998f * std::min(layer_time_stretched, longest_minimum_layer_time(unslowed))) {
+            held = std::move(unslowed);
+            hold_outer_walls(held, per_extruder_adjustments, ra_min, ra_max, ra_min);
+            held_time = this->slow_down_layer(gcode, held);
+        }
+        per_extruder_adjustments = std::move(held);
+        layer_time_stretched     = held_time;
+    }
+    return layer_time_stretched;
+}
+
+// Edge (consistent layer time PR 7): the layer without the G-code only the mode prints (CLT_ONLY_START .. CLT_ONLY_END
+// lines, tags included).
+static std::string without_clt_only(const std::string &gcode)
+{
+    std::string out;
+    size_t      from = 0;
+    for (size_t start; (start = gcode.find(CLT_ONLY_START_TAG, from)) != std::string::npos;) {
+        // Only at a line start.
+        if (start > 0 && gcode[start - 1] != '\n') {
+            out.append(gcode, from, start + 1 - from);
+            from = start + 1;
+            continue;
+        }
+        out.append(gcode, from, start - from);
+        const size_t end = gcode.find(CLT_ONLY_END_TAG, start);
+        if (end == std::string::npos)
             return out;
-        }
-        // Orca #17534: resonance avoidance moved the outer walls out of its range when the G-code was written;
-        // the slowdown below does not know the range and may bring them back into it.
-        const float ra_min          = float(m_config.min_resonance_avoidance_speed.value);
-        const float ra_max          = float(m_config.max_resonance_avoidance_speed.value);
-        const bool  avoid_resonance = m_config.resonance_avoidance.value && ra_min > 0.f && ra_max > ra_min;
-        std::vector<PerExtruderAdjustments> unslowed;
-        if (avoid_resonance)
-            unslowed = per_extruder_adjustments;
-        float layer_time_stretched = this->slow_down_layer(m_gcode, per_extruder_adjustments);
-        if (avoid_resonance && std::any_of(per_extruder_adjustments.begin(), per_extruder_adjustments.end(),
-                                           [ra_min, ra_max](const PerExtruderAdjustments &adj) {
-                                               return outer_wall_slowed_into_range(adj, ra_min, ra_max);
-                                           })) {
-            // Hold those outer walls at the top of the range and slow the rest of the layer more, or at the
-            // bottom of the range when that cannot reach the layer time.
-            std::vector<PerExtruderAdjustments> held = unslowed;
-            hold_outer_walls(held, per_extruder_adjustments, ra_min, ra_max, ra_max);
-            float held_time = this->slow_down_layer(m_gcode, held);
-            // A layer up to 0.2% short of its target is accepted.
-            if (held_time < 0.998f * std::min(layer_time_stretched, longest_minimum_layer_time(unslowed))) {
-                held = std::move(unslowed);
-                hold_outer_walls(held, per_extruder_adjustments, ra_min, ra_max, ra_min);
-                held_time = this->slow_down_layer(m_gcode, held);
-            }
-            per_extruder_adjustments = std::move(held);
-            layer_time_stretched     = held_time;
-        }
-        // Record whether any line's F is about to be rewritten with a cooling speed
-        // (CoolingLine::slowdown is the flag apply_layer_cooldown() keys the rewrite on).
+        from = gcode.find('\n', end);
+        from = from == std::string::npos ? gcode.size() : from + 1;
+    }
+    out.append(gcode, from, std::string::npos);
+    return out;
+}
+
+double CoolingBuffer::layer_time_off(const std::string &gcode)
+{
+    const size_t                                          timed_from = m_timed_from;
+    std::string                                           setup      = m_timer_setup;
+    const uint8_t                                         role       = m_parse_role;
+    const bool                                            pace       = m_parse_pace;
+    std::map<std::string, std::pair<size_t, std::string>> motion     = std::move(m_motion_settings);
+    const size_t                                          count      = m_motion_settings_count;
+
+    const std::string stripped = without_clt_only(gcode);
+    m_motion_settings          = m_off_motion_settings;
+    m_motion_settings_count    = m_off_motion_settings_count;
+    std::vector<float>                  pos = m_off_pos.empty() ? m_current_pos : m_off_pos;
+    std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(stripped, pos);
+    double                              time = 0.;
+    if (m_timed_from != std::string::npos) {
+        this->slow_down_layer_as_off(stripped, per_extruder_adjustments);
+        time = this->estimate_layer_time(stripped, per_extruder_adjustments);
+    }
+    m_off_pos                   = std::move(pos);
+    m_off_motion_settings       = std::move(m_motion_settings);
+    m_off_motion_settings_count = m_motion_settings_count;
+
+    m_timed_from            = timed_from;
+    m_timer_setup           = std::move(setup);
+    m_parse_role            = role;
+    m_parse_pace            = pace;
+    m_motion_settings       = std::move(motion);
+    m_motion_settings_count = count;
+    return time;
+}
+
+std::string CoolingBuffer::consistent_layer_time_summary() const
+{
+    if (! m_clt_acts)
+        return {};
+    const char *mode = ! m_clt_auto ? "manual" : m_clt_plan.ramp ? "ramp" : "auto";
+    return consistent_layer_time_summary_comment(m_clt_time_added, m_clt_time_off, m_clt_auto ? m_clt_plan.target : m_clt_target, mode,
+                                                 m_clt_auto && m_clt_plan.over_budget);
+}
+
+std::string CoolingBuffer::cool_layer(size_t layer_id, std::vector<PerExtruderAdjustments> &per_extruder_adjustments, double t_off)
+{
+    std::string out;
+    // Edge (consistent layer time PR 7, task B): the layer's mode-off time, before this layer is changed.
+    if (m_clt_acts && t_off < 0.)
+        t_off = this->layer_time_off(m_gcode);
+    // Edge (consistent layer time): a controlled layer is brought to the target by its inner features instead of
+    // being slowed down to the minimum layer time (which also slows the outer walls), and its fan follows the
+    // target, so every controlled layer gets the same fan.
+    if (this->consistent_layer_time_controls(layer_id) && m_timed_from != std::string::npos) {
+        std::string comment;
+        const float layer_time   = this->consistent_layer_time(m_gcode, per_extruder_adjustments, comment);
         m_last_layer_slowed_down = std::any_of(per_extruder_adjustments.begin(), per_extruder_adjustments.end(),
                                                [](const PerExtruderAdjustments &adj) {
                                                    return std::any_of(adj.lines.begin(), adj.lines.end(),
                                                                       [](const CoolingLine &line) { return line.slowdown; });
                                                });
         m_last_layer_paused = false;
-        out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
-        // Edge (min_layer_time_pause): a paused layer is as long as it should be; speed smoothing leaves it alone.
+        out = comment + this->apply_layer_cooldown(m_gcode, layer_id, layer_time, per_extruder_adjustments, m_clt_target);
         m_last_layer_slowed_down = m_last_layer_slowed_down || m_last_layer_paused;
+        if (m_clt_acts) {
+            m_clt_time_added += double(layer_time) - t_off;
+            m_clt_time_off += t_off;
+        }
         m_gcode.clear();
+        return out;
     }
+    float layer_time_stretched = this->slow_down_layer_as_off(m_gcode, per_extruder_adjustments);
+    if (m_clt_acts) {
+        // A layer the mode does not control (the first, those under the start layer) may still print the time tower.
+        m_clt_time_added += double(this->estimate_layer_time(m_gcode, per_extruder_adjustments)) - t_off;
+        m_clt_time_off += t_off;
+    }
+    // Record whether any line's F is about to be rewritten with a cooling speed
+    // (CoolingLine::slowdown is the flag apply_layer_cooldown() keys the rewrite on).
+    m_last_layer_slowed_down = std::any_of(per_extruder_adjustments.begin(), per_extruder_adjustments.end(),
+                                           [](const PerExtruderAdjustments &adj) {
+                                               return std::any_of(adj.lines.begin(), adj.lines.end(),
+                                                                  [](const CoolingLine &line) { return line.slowdown; });
+                                           });
+    m_last_layer_paused = false;
+    out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
+    // Edge (min_layer_time_pause): a paused layer is as long as it should be; speed smoothing leaves it alone.
+    m_last_layer_slowed_down = m_last_layer_slowed_down || m_last_layer_paused;
+    m_gcode.clear();
     return out;
 }
 
@@ -1152,7 +1311,8 @@ float CoolingBuffer::estimate_layer_time(const std::string &gcode, const std::ve
     return std::max(0.f, m_layer_timer.get_planning_time(PrintEstimatedStatistics::ETimeMode::Normal) - 0.001f);
 }
 
-float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments, std::string &comment)
+float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments, std::string &comment,
+                                          ConsistentLayerTimeProbe *probe)
 {
     // The speed blocks the mode may retime, with their own speed (mm/s), the filament's maximum volumetric speed as a
     // speed cap for a speed-up, and its minimum print speed as a floor for a slowdown. A block already at or below that
@@ -1268,6 +1428,27 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
             p.line->time     = p.line->length / p.line->feedrate;
         }
     };
+
+    // Edge (consistent layer time PR 7): the automatic target's probe. The times the solve below would see: at factor 1,
+    // at the speed-up cap (the solver's first run on a long layer, with the same G-code and timer), and the slowest
+    // without a wait. Nothing is kept: the layer is solved later, from a fresh parse.
+    if (probe != nullptr) {
+        probe->t_raw = t_raw;
+        probe->t_min = t_raw;
+        if (! eligible.empty() && t_raw > 0. && params.max_speedup > 1e-9)
+            probe->t_min = time_at(1. + params.max_speedup);
+        if (! blocks.empty())
+            probe->t_max = std::numeric_limits<double>::infinity();
+        else {
+            set_factor(1. / (1. + std::max(0., params.max_slowdown)));
+            if (! paced.empty() && pace_normal > 0.f)
+                set_pace(std::max(1., m_config.consistent_layer_time_tower_min_speed.value));
+            probe->t_max = std::max(t_raw, double(this->estimate_layer_time(gcode, per_extruder_adjustments)));
+        }
+        set_factor(1.);
+        set_pace(pace_normal);
+        return float(t_raw);
+    }
 
     ConsistentLayerTimeResult result;
     result.time = t_raw;

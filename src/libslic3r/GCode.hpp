@@ -387,6 +387,13 @@ public:
     // Edge (consistent layer time): the target of this export in seconds (consistent_layer_time_effective_target() of
     // the export's filaments), 0 when the mode is off or does nothing here (more than one filament included).
     float consistent_layer_time_target() const { return m_consistent_layer_time_target; }
+    // PR 7: the automatic target (consistent_layer_time_auto()): the target is decided by the CoolingBuffer at the last
+    // layer, so consistent_layer_time_target() is 0 while the mode still acts.
+    bool  consistent_layer_time_auto() const { return m_consistent_layer_time_auto; }
+    // The mode acts in this export: a target above 0, or the automatic target.
+    bool  consistent_layer_time_acts() const { return m_consistent_layer_time_target > 0.f || m_consistent_layer_time_auto; }
+    // The filaments' cooling floor (consistent_layer_time_cooling_floor()).
+    float consistent_layer_time_floor() const { return m_consistent_layer_time_floor; }
     const Layer*    layer() const { return m_layer; }
     GCodeWriter&    writer() { return m_writer; }
     const GCodeWriter& writer() const { return m_writer; }
@@ -873,6 +880,11 @@ private:
     std::unique_ptr<SpiralVase>                    m_spiral_vase;
     // Edge (consistent layer time): see consistent_layer_time_target(). Set in _do_export before the CoolingBuffer.
     float                                          m_consistent_layer_time_target { 0.f };
+    bool                                           m_consistent_layer_time_auto { false };
+    float                                          m_consistent_layer_time_floor { 0.f };
+    // PR 7 (task B): the last layer ended with the mode's own G-code (CLT_ONLY tags), so the next layer change's retract
+    // and wipe happen where that G-code left the head (over the time tower or the park spot): the mode's own too.
+    bool                                           m_clt_only_tail { false };
 
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
     

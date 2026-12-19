@@ -30,8 +30,8 @@ class ConfigBase;
 class PrintConfig;
 
 // PR 4: the mode asks for the single-filament time tower: consistent_layer_time and consistent_layer_time_tower on,
-// a target above 0, no spiral vase, not printing by object. Reads any config (a DynamicPrintConfig before
-// normalize_fdm_2 too). Whether the plate then gets one also needs enable_prime_tower
+// a target above 0 or the automatic target (0, PR 7; not in Low RAM mode, which refuses it), no spiral vase, not
+// printing by object. Reads any config (a DynamicPrintConfig before normalize_fdm_2 too). Whether the plate then gets one also needs enable_prime_tower
 // (Print::consistent_layer_time_tower()).
 bool consistent_layer_time_tower_requested(const ConfigBase &config);
 
@@ -52,11 +52,96 @@ inline constexpr const char *CLT_PACE_END_TAG   = ";CLT_PACE_END";
 // CoolingBuffer strips it.
 inline constexpr const char *CLT_FIXED_SPEED_MARKER = ";_CLT_FIXED";
 
+// PR 7 (task B): around G-code that only the mode prints - the single-filament time tower's visits, the move over it
+// and the mode's wait block. CoolingBuffer times each layer without them (and with the filament's own cooling
+// slowdown) for the "Time added" baseline: the same print with the mode off. Written only while the mode acts.
+inline constexpr const char *CLT_ONLY_START_TAG = ";CLT_ONLY_START";
+inline constexpr const char *CLT_ONLY_END_TAG   = ";CLT_ONLY_END";
+
 // The target a print uses, in seconds: consistent_layer_time_target raised to the longest slow_down_layer_time of the
 // given filaments (0-based) whose cooling slowdown is on (design 6.1: the mode never undercuts a filament's cooling
-// floor). 0 when the mode is off or does nothing in this print: target 0 (automatic, not available before PR 7),
-// spiral vase, printing by object, or more than one filament in use (stage 1 is single-filament only).
+// floor). 0 when the mode is off or does nothing in this print: spiral vase, printing by object, more than one
+// filament in use (stage 1 is single-filament only), or a target of 0 (automatic: see consistent_layer_time_auto()).
 float consistent_layer_time_effective_target(const PrintConfig &config, const std::vector<unsigned int> &filaments);
+
+// PR 7: the longest slow_down_layer_time of the given filaments whose cooling slowdown is on (0 if none): the lowest
+// target the mode ever uses.
+float consistent_layer_time_cooling_floor(const PrintConfig &config, const std::vector<unsigned int> &filaments);
+
+// PR 7 (design 5.2, 6.1): the mode acts with an automatic target: on, target 0, not spiral vase, not by object, one
+// filament, and not in Low RAM mode (the automatic target buffers the whole print; Low RAM refuses it, and the mode
+// then does nothing, with a notice asking for a target).
+bool consistent_layer_time_auto(const PrintConfig &config, const std::vector<unsigned int> &filaments);
+// The automatic target is asked for (mode on, target 0) and refused because Low RAM mode is on. Reads
+// low_memory_mode().
+bool consistent_layer_time_auto_refused_low_ram(const ConfigBase &config);
+
+// PR 7: what the probe pass measured for one layer, in seconds, by CoolingBuffer's layer timer.
+struct ConsistentLayerTimeProbe
+{
+    // The layer is one the mode controls (start layer and above).
+    bool   controlled = false;
+    // Controlled layers: as written (inner features at factor 1, tower loops at their speed, no wait), and at the
+    // fastest the solver may make it (inner features at the speed-up cap). t_max: the slowest without a wait (inner
+    // features at the slowdown cap, tower loops at their slowest); infinity when the layer has a wait block.
+    double t_raw  = 0.;
+    double t_min  = 0.;
+    double t_max  = 0.;
+    // A layer the mode does not control: its time as it is printed (its tower included).
+    double t_on   = 0.;
+    // The layer as a print with the mode off would print it: no time tower, no wait, the filament's own cooling
+    // slowdown (the "Time added" baseline, PR 7 task B).
+    double t_off  = 0.;
+};
+
+struct ConsistentLayerTimeAutoParams
+{
+    // consistent_layer_time_auto_percentile / 100: the share of the controlled layers the target must reach.
+    double share          = 0.9;
+    double tolerance      = 2.;
+    // The filaments' cooling floor (consistent_layer_time_cooling_floor()).
+    double cooling_floor  = 0.;
+    // consistent_layer_time_max_time_increase / 100, against the mode-off time of the layers.
+    double max_increase   = 1.;
+    // The ramp's largest change between neighbouring controlled layers (design 6.3: 2 %).
+    double ramp_variation = 0.02;
+};
+
+struct ConsistentLayerTimeAutoPlan
+{
+    // The constant target the share asks for, rounded up to 0.1 s, at or above the cooling floor.
+    double              target = 0.;
+    // One target per probe (0 for a layer the mode does not control): the constant target, or the ramp's.
+    std::vector<double> targets;
+    bool                ramp = false;
+    // The time the constant target would add, and the time the plan adds (the ramp's when ramp), against the
+    // mode-off time of the layers (base), all predicted from the probes.
+    double              added_constant = 0.;
+    double              added          = 0.;
+    double              base           = 0.;
+    // The plan still adds more than the budget (a ramp over the budget: no further fallback).
+    bool                over_budget = false;
+};
+
+// The time a controlled layer ends with at target T (the solver's outcome, predicted from the probe): a layer that
+// cannot get within the tolerance even at the speed-up cap is left as it is (long); a layer longer than the band is
+// brought to T; one in the band stays; a shorter one is brought to T, or only up to its t_max without a wait.
+double consistent_layer_time_predict(const ConsistentLayerTimeProbe &probe, double target, double tolerance);
+
+// Design 6.1 / 6.3 (D4, D6): the automatic target. T = the share-th smallest t_min of the controlled layers minus the
+// tolerance (so that share of the layers reach the band), rounded up to 0.1 s and raised to the cooling floor (and
+// to 1 s). If holding T adds more than max_increase of the mode-off time, a ramp: per layer, the target follows the
+// layers down, never above T and never changing more than ramp_variation between neighbouring controlled layers (the
+// layer time speed smoothing's slowdown solver over the layers' lowest reachable targets).
+ConsistentLayerTimeAutoPlan plan_consistent_layer_time_auto(const std::vector<ConsistentLayerTimeProbe> &probes,
+                                                            const ConsistentLayerTimeAutoParams &params);
+
+// The comment after the layers while the mode acts, ending with '\n':
+// "; CONSISTENT_LAYER_TIME_SUMMARY time_added=140.2 time_off=1612.0 target=13.40 mode=auto"
+// mode: manual / auto / ramp; " over_budget=1" when a ramp still adds more than the budget. time_added is the print
+// time with the mode on minus the same print with it off (both by the layer timer: start G-code and prepare time are
+// never in it); time_off is the mode-off time of the layers.
+std::string consistent_layer_time_summary_comment(double time_added, double time_off, double target, const char *mode, bool over_budget);
 
 enum class ConsistentLayerTimeStatus {
     // Within the tolerance of the target.
