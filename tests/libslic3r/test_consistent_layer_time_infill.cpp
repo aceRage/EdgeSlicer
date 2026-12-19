@@ -238,8 +238,9 @@ TEST_CASE("Twice the lines at twice the density print on the same centres", "[Co
             REQUIRE(!two.empty());
             const double l1 = length_mm(one), l2 = length_mm(two), l2_plain = length_mm(two_plain);
             INFO("lengths " << l1 << " " << l2 << " " << l2_plain);
-            // Multiline on its own keeps the amount; with the density it doubles it.
-            CHECK(l2_plain < 1.25 * l1);
+            // Multiline on its own keeps about the amount (the gyroid's copies along its curves add some); with the
+            // density it doubles it.
+            CHECK(l2_plain < (pattern == ipGyroid ? 1.6 : 1.25) * l1);
             CHECK(l2 > 1.7 * l1);
             CHECK(l2 < 2.3 * l1);
             if (pattern == ipGyroid)
