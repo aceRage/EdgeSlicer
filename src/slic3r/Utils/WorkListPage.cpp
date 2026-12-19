@@ -265,6 +265,16 @@ FileMeta read_gcode_meta(const std::string& text)
             m.filament_types = split(val, ";,");
         } else if (key == "filament_colour" && m.filament_colours.empty()) {
             m.filament_colours = split(val, ";,");
+        } else if (key == "filament used [g]" && m.filament_grams.empty()) {
+            for (const std::string& p : split(val, ",;")) {
+                char*        end = nullptr;
+                const double g   = std::strtod(p.c_str(), &end);
+                if (p.empty() || end == p.c_str() || !std::isfinite(g) || g < 0 || g > 1e6) {
+                    m.filament_grams.clear();
+                    break;
+                }
+                m.filament_grams.push_back(g);
+            }
         } else if (key.compare(0, 23, "estimated printing time") == 0 && m.estimated_time_s == 0) {
             m.estimated_time_s = parse_duration(val);
         }
@@ -314,6 +324,38 @@ FileMeta read_3mf_meta(const std::string& project_settings, const std::string& s
             if (e != std::string::npos && parse_rev(slice_info.substr(b, e - b), secs)) m.estimated_time_s = secs;
         }
     }
+    // <filament id="1" type="PLA" color="#FFFFFF" used_m="..." used_g="3.2"/> of the first plate: the
+    // filaments the print uses (id = project filament, from 1). Not listed = not used.
+    const size_t plate_end = slice_info.find("</plate>");
+    const std::string first = slice_info.substr(0, plate_end);
+    auto attr = [](const std::string& tag, const char* name) {
+        const std::string key = std::string(" ") + name + "=\"";
+        const size_t      a   = tag.find(key);
+        if (a == std::string::npos) return std::string();
+        const size_t b = a + key.size(), e = tag.find('"', b);
+        return e == std::string::npos ? std::string() : tag.substr(b, e - b);
+    };
+    std::vector<double> grams;
+    bool                bad = false;
+    for (size_t pos = first.find("<filament "); pos != std::string::npos; pos = first.find("<filament ", pos + 1)) {
+        const size_t      end = first.find('>', pos);
+        const std::string tag = first.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+        char*             e1  = nullptr;
+        const std::string ids = attr(tag, "id"), gs = attr(tag, "used_g");
+        const long        id  = std::strtol(ids.c_str(), &e1, 10);
+        char*             e2  = nullptr;
+        const double      g   = std::strtod(gs.c_str(), &e2);
+        if (ids.empty() || e1 == ids.c_str() || id < 1 || id > 256 || gs.empty() || e2 == gs.c_str() || !std::isfinite(g) || g < 0) {
+            bad = true;
+            break;
+        }
+        if (grams.size() < (size_t) id) grams.resize((size_t) id, 0.0);
+        grams[(size_t) id - 1] = g;
+    }
+    if (!bad && !grams.empty()) {
+        if (grams.size() < m.filament_types.size()) grams.resize(m.filament_types.size(), 0.0);
+        m.filament_grams = grams;
+    }
     return m;
 }
 
@@ -359,6 +401,7 @@ static FileMeta wlp_read_gcode_3mf(const std::string& path)
             if (m.nozzles.empty()) m.nozzles = g.nozzles;
             if (m.filament_types.empty()) m.filament_types = g.filament_types;
             if (m.filament_colours.empty()) m.filament_colours = g.filament_colours;
+            if (m.filament_grams.empty()) m.filament_grams = g.filament_grams;
             if (m.estimated_time_s == 0) m.estimated_time_s = g.estimated_time_s;
             break;
         }
@@ -453,8 +496,12 @@ json add_body(const std::string& path, const FileMeta& meta, const std::string& 
     for (double d : meta.nozzles) nozzles.push_back(d);
     json fil = json::array();
     for (size_t i = 0; i < meta.filament_types.size(); ++i)
+    {
         fil.push_back({ { "index", (int) i }, { "type", meta.filament_types[i] },
                         { "colour", i < meta.filament_colours.size() ? meta.filament_colours[i] : std::string() } });
+        // PR 6: the grams say which filaments the print uses (the checks skip the others).
+        if (meta.filament_grams.size() >= meta.filament_types.size()) fil.back()["grams"] = meta.filament_grams[i];
+    }
     const size_t slash = path.find_last_of("/\\");
     std::string  title = slash == std::string::npos ? path : path.substr(slash + 1);
     json        job   = { { "title", title },

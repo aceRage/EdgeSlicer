@@ -66,6 +66,9 @@ struct FileMeta
     std::string              printer_model;
     std::vector<double>      nozzles;
     std::vector<std::string> filament_types, filament_colours;
+    // PR 6: grams each project filament uses ("; filament used [g] = ..." / slice_info used_g of the
+    // first plate); empty = not known. A filament with 0 g is not used by the print.
+    std::vector<double>      filament_grams;
     long long                estimated_time_s { 0 };
 };
 
