@@ -226,6 +226,7 @@ add_executable(${_TEST_NAME}_tests
     imgui_decimal_separator_tests.cpp
     emboss_style_preview_tests.cpp
     printers_monitor_tests.cpp
+    worklist_tests.cpp
     moonraker_progress_tests.cpp
     printer_storage_tests.cpp
     elegoo_sdcp_files_tests.cpp
