@@ -251,7 +251,7 @@ TEST_CASE("work list CC1 store: the switch is refused, a persisted rule starts n
     CHECK(r.status == 409);
     CHECK(r.body["code"] == "manual_only");
     CHECK(r.body["error"].get<std::string>().find("nozzle") != std::string::npos);
-    CHECK_FALSE(s.snapshot().rules.count(CC1) && s.snapshot().rules.at(CC1).auto_start);
+    CHECK_FALSE((s.snapshot().rules.count(CC1) && s.snapshot().rules.at(CC1).auto_start));
 
     // A rule written on by hand into worklist.json (or by a later version): the tick still starts nothing.
     {
@@ -375,7 +375,7 @@ TEST_CASE("work list CC1 store: a person's send that got no answer, or was cut b
         REQUIRE(s.outcome(id, json{ { "attempt", st.body["attempt"] }, { "result", "failed" }, { "error", "the CANVAS guard refused" } }, NOW + 3)
                     .status == 200);
         CHECK(s.snapshot().jobs.at(0).state == State::Failed);
-        CHECK_FALSE(s.snapshot().rules.count(CC1) && s.snapshot().rules.at(CC1).lane_paused);
+        CHECK_FALSE((s.snapshot().rules.count(CC1) && s.snapshot().rules.at(CC1).lane_paused));
     }
 }
 
