@@ -15,6 +15,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/miniz_extension.hpp"
+#include "slic3r/Utils/WorkListCompat.hpp" // Work List PR 8b: type_key, colour_key
 
 #include <boost/algorithm/string.hpp>
 #include <boost/lexical_cast.hpp>
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <sstream>
 
 namespace Slic3r {
@@ -809,7 +811,7 @@ Env app_env()
     return env;
 }
 
-Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req)
+Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req, Printer* snap)
 {
     if (!obj) {
         Evaluation ev;
@@ -826,7 +828,74 @@ Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req)
         if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(automatic))
             for (FilamentInfo& r : automatic) { r.tray_id = -1; r.distance = 99999; }
     }
-    return evaluate(snapshot(obj, job), job, req, app_env(), automatic);
+    const Printer pr = snapshot(obj, job);
+    if (snap) *snap = pr;
+    return evaluate(pr, job, req, app_env(), automatic);
+}
+
+// ---- Work List PR 8b ------------------------------------------------------------------------------------
+
+std::string auto_start_refusal(const Printer& pr, const Job& job, const Evaluation& ev, const AutoStartCheck& c)
+{
+    using Slic3r::WorkList::colour_key;
+    using Slic3r::WorkList::type_key;
+    if (!job.error.empty()) return job.error;
+    if (ev.status != 200) return ev.error.empty() ? std::string("the send's checks refused it") : ev.error;
+    if (!pr.lan_mode) return "the printer is not in LAN-only mode";
+    if (!pr.access_code_known || !pr.lan_route) return "the printer's access code or address is not known on this PC";
+    if (pr.extruder_count != 1 || job.dual()) return "a two-nozzle printer or job is started by hand";
+    if (pr.nozzle_rack || !ev.nozzle_mapping_request.empty()) return "a printer with a nozzle rack is started by hand";
+    // The nozzle: evaluate() passes an extruder whose diameter or hardness the printer did not report.
+    if (job.nozzle_diameters.size() != 1) return "the file does not say its nozzle";
+    if (pr.diameters.empty() || pr.diameters[0].empty()) return "the printer has not reported its nozzle diameter";
+    bool diameter_ok = false;
+    for (double d : pr.diameters[0]) diameter_ok = diameter_ok || std::fabs(d - job.nozzle_diameters[0]) < 0.01;
+    if (!diameter_ok) return "the printer's nozzle is not the one the file was sliced for";
+    if (pr.nozzle_hrc.empty() || pr.nozzle_hrc[0] == 0) return "the printer has not reported its nozzle type";
+    if (!pr.has_ams || !pr.ams_mapping_supported || !ev.use_ams) return "the job would not print from AMS slots";
+    if (!ev.can_send) return "the filaments do not map onto the AMS as sliced";
+    if (job.filaments.empty()) return "the file lists no filaments";
+
+    // The mapping evaluated against the hub's, filament by filament.
+    std::vector<Choice> expected;
+    std::string         error;
+    if (c.expected_mapping.empty() || !parse_choices(c.expected_mapping, expected, error)) return "the checked mapping is missing";
+    std::map<int, std::string> want, got;
+    for (const Choice& ch : expected) {
+        if (want.count(ch.filament)) return "the checked mapping names a filament twice";
+        want[ch.filament] = std::to_string(ch.ams_id) + "-" + std::to_string(ch.slot_id);
+    }
+    for (const FilamentInfo& r : ev.result)
+        if (r.tray_id >= 0 && !r.ams_id.empty() && !r.slot_id.empty()) got[r.id] = r.ams_id + "-" + r.slot_id;
+    for (const Filament& f : job.filaments)
+        if (!want.count(f.id) || !got.count(f.id)) return "filament " + std::to_string(f.id + 1) + " has no checked AMS slot";
+    if (want != got) return "the mapping to be sent is not the one that was checked";
+
+    // Each slot as the hub saw it, against the live AMS now.
+    if (!c.verified.is_array() || c.verified.size() != want.size()) return "the checked slots are missing";
+    for (const nlohmann::json& v : c.verified) {
+        if (!v.is_object() || !v.contains("index") || !v["index"].is_number_integer()) return "the checked slots are unreadable";
+        const int         index  = v["index"].get<int>();
+        const std::string wire   = v.value("wire", std::string());
+        const std::string vtype  = v.value("type", std::string());
+        const std::string vcolor = v.value("colour", std::string());
+        const auto        w      = want.find(index);
+        if (w == want.end() || w->second != wire) return "the checked slots do not match the mapping";
+        const Tray* t = nullptr;
+        for (const Tray& x : pr.trays)
+            if (std::to_string(x.ams_id) + "-" + std::to_string(x.slot_id) == wire) t = &x;
+        if (!t || !t->exists || !t->ready) return "slot " + wire + " is empty or not identified now";
+        if (pr.blocked_ams_ids.count(std::to_string(t->ams_id))) return "slot " + wire + " is on an AMS that cannot be mapped";
+        const std::string want_type = type_key(vtype);
+        if (want_type.empty() || (type_key(t->type) != want_type && type_key(t->display_type) != want_type))
+            return "slot " + wire + " no longer holds " + vtype;
+        if (!c.colour_ignore) {
+            if (t->colors.size() > 1) return "slot " + wire + " holds a multi-colour spool";
+            const std::string have = colour_key(t->color);
+            if (have.empty() || colour_key(vcolor).empty() || have != colour_key(vcolor)) return "slot " + wire + " holds another colour now";
+        }
+    }
+    return std::string();
 }
 
 } // namespace BambuReprint

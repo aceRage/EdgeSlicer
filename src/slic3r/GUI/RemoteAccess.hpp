@@ -105,6 +105,22 @@ public:
         ~AutoConfirmScope();
     };
 
+    // Work List PR 8b: an automatic start must never approve a question a person would have been
+    // asked. A worker thread that holds DenyDialogsHere has every GUI-thread call it makes through
+    // call_on_main() run inside a deny scope: any dialog that opens there is answered with its
+    // do-nothing button (No / Cancel, or OK for a pure notice; class rules that would approve are
+    // ignored), in a visible window as well as a hidden one, before AutoConfirmScope and agent test
+    // mode, and counted. The executor compares dialogs_denied() before and after preparing the send
+    // and refuses to send when it moved. Dialogs a person opens meanwhile are not touched.
+    struct DenyDialogsHere
+    {
+        DenyDialogsHere();
+        ~DenyDialogsHere();
+    };
+    static bool     deny_dialogs();      // GUI thread: inside a denied call right now
+    static unsigned dialogs_denied();    // any thread: how many dialogs a denied call answered, ever
+    static void     note_dialog_denied(); // GUI thread, by the dialog answer sites
+
     // Called by the Plater's slicing handlers (GUI thread) so that /api/jobs can report
     // progress of a slice started through the API.
     void note_slice_progress(int plate, int percent, const std::string& text);

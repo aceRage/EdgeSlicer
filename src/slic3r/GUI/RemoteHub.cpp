@@ -4843,7 +4843,8 @@ public:
     // `form` is added to the POST body ("via=hub&<form>"), already url-encoded.
     std::pair<int, std::string> instance_post(long pid, const std::string& sub, const std::string& form = std::string());
     // Work List PR 5: hand a Start's ticket to a slicer window (the one that asked, else any live one).
-    bool worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why);
+    // `only`: hand it to prefer_pid and to no other window (PR 8b, a Bambu automatic start).
+    bool worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why, bool only = false);
     bool worklist_executor_available(long prefer_pid);
     // A job is being sent or printing: the printer rows are asked for watched status.
     bool worklist_watching();
@@ -8573,15 +8574,18 @@ bool HubServer::worklist_executor_available(long prefer_pid)
     return false;
 }
 
-bool HubServer::worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why)
+bool HubServer::worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why, bool only)
 {
     std::vector<long> order;
     for (const Instance& inst : instances(false))
         if (inst.alive && inst.port > 0) {
             if (inst.pid == prefer_pid) order.insert(order.begin(), inst.pid);
-            else order.push_back(inst.pid);
+            else if (!only) order.push_back(inst.pid);
         }
-    if (order.empty()) { why = "No EdgeSlicer window is open to send it."; return false; }
+    if (order.empty()) {
+        why = only ? "The EdgeSlicer window that has this printer selected is no longer open." : "No EdgeSlicer window is open to send it.";
+        return false;
+    }
     // One window takes it: the first that accepts. A window that refuses (busy sending, no hub of its
     // own, the safety switch) leaves it to the next.
     for (long pid : order) {
@@ -8638,7 +8642,9 @@ void HubServer::worklist_auto_tick()
     if (!tick.ticket.empty()) {
         BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List automatic start of job " << tick.job_id << " on " << tick.printer;
         std::string why;
-        if (!worklist_dispatch(0, tick.ticket, why)) {
+        // PR 8b: a Bambu start goes only to the window that has the printer selected and connected.
+        if (tick.only_pid > 0) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List automatic start only for pid " << tick.only_pid;
+        if (!worklist_dispatch(tick.only_pid, tick.ticket, why, tick.only_pid > 0)) {
             BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start not delivered: " << why;
             m_worklist->dispatch_undelivered(tick.ticket, why, (WorkList::Time) std::time(nullptr));
         }
