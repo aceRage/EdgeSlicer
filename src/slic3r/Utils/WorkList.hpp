@@ -122,6 +122,7 @@ struct Printer
     bool        bambu_nozzle_rack { false }; // H2C: the printer picks nozzles from its rack at print time
     bool        bambu_nozzle_rack_known { false };
     bool        bambu_full_report { false }; // a full report (AMS / spools) arrived on the current session
+    bool        bambu_nozzle_type_known { false }; // the first extruder reported its nozzle type (hardness)
     // The window whose live session this row is (the hub's `instance`) has the printer selected:
     // only that window may send to it by itself (D2: an automatic start never switches a window's
     // selected printer, so the Device tab is never changed under a person).

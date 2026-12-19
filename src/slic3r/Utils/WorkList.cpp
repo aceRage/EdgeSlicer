@@ -219,6 +219,7 @@ Printer printer_from_row(const json& row, Time now)
         p.bambu_nozzle_rack_known = row.contains("nozzle_rack") && row["nozzle_rack"].is_boolean();
         p.bambu_nozzle_rack = bool_of(row, "nozzle_rack", false);
         p.bambu_full_report = bool_of(row, "full_report", false);
+        p.bambu_nozzle_type_known = bool_of(row, "nozzle_type_known", false);
         p.bambu_selected_by_executor = bool_of(row, "selected", false) && int_of(row, "instance", 0) > 0;
         // A firmware update, a calibration or a filament load / unload: the printer is moving or
         // cannot take a job, whatever its print state word says (BambuReprint refuses these too).
@@ -314,6 +315,9 @@ std::string bambu_manual_reason(const Printer& p)
     if (p.bambu_extruders > 1)
         return "On a two-nozzle Bambu Lab printer the Work List cannot yet check which side each filament was sliced for. Start "
                "its jobs by hand.";
+    if (!p.bambu_nozzle_type_known)
+        return "This printer has not reported its nozzle type (stainless or hardened), so the Work List cannot check the filament "
+               "is safe for it. Set the nozzle on the printer or the Device tab; until then its jobs start by hand.";
     if (!p.bambu_has_ams || !p.bambu_ams_mapping)
         return "This printer has no AMS that maps slots, and an external spool cannot be checked slot by slot. Start its jobs by hand.";
     if (!p.bambu_storage) return "This printer reports no usable SD card or storage. A LAN print is uploaded to it first.";

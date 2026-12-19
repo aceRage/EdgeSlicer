@@ -2373,6 +2373,9 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
             p["extruder_count"] = m->m_extder_data.total_extder_count;
             p["nozzle_rack"]    = m->has_nozzle_rack();
             p["full_report"]    = m->m_full_report_seen;
+            // The first extruder's nozzle type (hardness): BambuReprint passes an unreported one for a
+            // person's send; an automatic start needs it (auto_start_refusal), so the hub waits for it.
+            p["nozzle_type_known"] = !m->m_extder_data.extders.empty() && m->m_extder_data.extders[0].current_nozzle_type != ntUndefine;
             p["device_busy"]    = m->is_in_upgrading() || m->is_system_printing() || m->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE;
             RemoteSend::describe_bambu(m, p);    // kind, send capabilities, option defaults
             RemoteControl::describe_bambu(m, p); // can_pause / can_resume / can_stop, stage, print error
@@ -3087,7 +3090,16 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
             update_job(jid, pct, text);
         };
         const std::string kind = p->kind;
-        sink.done = [this, jid, report, dry_run, max_pct, kind](bool ok, const std::string& error, const nlohmann::json& res) {
+        const bool     automatic = trigger == "auto";
+        const unsigned denied_at_send = RemoteAccess::dialogs_denied();
+        sink.done = [this, jid, report, dry_run, max_pct, kind, automatic, denied_at_send, job_id](bool ok, const std::string& error,
+                                                                                                  const nlohmann::json& res) {
+            // PR 8b: a question the send itself raised (on this thread, inside the deny scope) was
+            // answered with its do-nothing button; the send's own result says what that did. Logged so
+            // a hand test can see it; nothing after this point is approved by itself either way.
+            if (automatic && RemoteAccess::dialogs_denied() != denied_at_send)
+                BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List automatic start of job " << job_id
+                                           << ": a question came up during the send and was declined";
             // Past the start of the transfer, a failure may still have reached the printer.
             const bool transfer_started = WorkListDispatch::send_in_doubt(res, kind, max_pct->load());
             const bool dry = dry_run || (res.is_object() && res.value("dry_run", false));

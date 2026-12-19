@@ -59,6 +59,7 @@ json x1c_row(Time at = NOW - 2)
                  { "extruder_count", 1 },
                  { "nozzle_rack", false },
                  { "full_report", true },
+                 { "nozzle_type_known", true },
                  { "device_busy", false },
                  { "selected", true },
                  { "instance", PID },
@@ -183,6 +184,7 @@ TEST_CASE("work list Bambu: only a one-extruder LAN-only printer with an AMS is 
     CHECK(lan.bambu_nozzle_rack_known);
     CHECK_FALSE(lan.bambu_nozzle_rack);
     CHECK(lan.bambu_full_report);
+    CHECK(lan.bambu_nozzle_type_known);
     CHECK(lan.bambu_selected_by_executor);
     CHECK(capability(lan).can_auto);
     CHECK(auto_rollout(lan));
@@ -205,6 +207,8 @@ TEST_CASE("work list Bambu: only a one-extruder LAN-only printer with an AMS is 
         { "nozzle rack not reported", [](json& r) { r.erase("nozzle_rack"); }, "not reported its nozzles", true },
         { "H2C nozzle rack", [](json& r) { r["nozzle_rack"] = true; r["extruder_count"] = 2; }, "rack", true },
         { "H2D two extruders", [](json& r) { r["extruder_count"] = 2; }, "two-nozzle", true },
+        { "nozzle type not reported", [](json& r) { r["nozzle_type_known"] = false; }, "nozzle type", true },
+        { "an older row without the nozzle type", [](json& r) { r.erase("nozzle_type_known"); }, "nozzle type", true },
         { "no AMS", [](json& r) { r["has_ams"] = false; }, "no AMS", true },
         { "AMS mapping not supported", [](json& r) { r["ams_mapping"] = false; }, "no AMS", true },
         { "no usable storage", [](json& r) { r["sdcard"] = false; }, "storage", true },
