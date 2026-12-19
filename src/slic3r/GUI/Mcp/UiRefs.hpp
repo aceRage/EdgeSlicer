@@ -41,6 +41,9 @@ struct UiNode
     bool        enabled = true;
     bool        focused = false;
     int         checked = -1; // -1 not checkable, 0/1 state, 2 neither (checked_of())
+    // Selected row of a combo / choice / RadioGroup (0-based); -1 when none or not a list control.
+    // Edges agents disambiguate rows that share a label (e.g. every filament "PLA").
+    int         selection = -1;
     int         depth   = 0;
     int         x = 0, y = 0, w = 0, h = 0; // client coordinates in the parent window / canvas
 };

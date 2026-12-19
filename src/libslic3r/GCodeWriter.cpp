@@ -1422,7 +1422,7 @@ bool GCodeWriter::can_reach(const Vec2d &bed_point) const
     return area == nullptr || area->contains(Point::new_scale(bed_point.x(), bed_point.y()));
 }
 
-std::pair<std::string, std::string> GCodeWriter::park_and_return(const Vec2d &park, double clearance, double max_z) const
+std::pair<std::string, std::string> GCodeWriter::park_and_return(const Vec2d &park, double clearance, double max_z, double extra_retract) const
 {
     if (m_extruder == nullptr || !this->is_current_position_clear())
         return {};
@@ -1451,6 +1451,8 @@ std::pair<std::string, std::string> GCodeWriter::park_and_return(const Vec2d &pa
     };
 
     // Retract, unless the filament already is; `back` gives back exactly what `there` took.
+    // Edge (consistent layer time PR 3): E where the normal retraction leaves it (absolute E), for the extra.
+    double e_retracted = m_extruder->E();
     if (this->config.use_firmware_retraction) {
         if (m_extruder->retracted() < EPSILON) {
             there += FLAVOR_IS(gcfMachinekit) ? "G22 ; retract\n" : "G10 ; retract\n";
@@ -1462,6 +1464,7 @@ std::pair<std::string, std::string> GCodeWriter::park_and_return(const Vec2d &pa
              "retract for pause");
         line(back, std::nullopt, std::nullopt, relative ? length : m_extruder->E(), m_extruder->deretract_speed() * 60.,
              "unretract after pause");
+        e_retracted = m_extruder->E() - length;
     }
     std::string unretract = std::move(back);
     back.clear();
@@ -1471,6 +1474,15 @@ std::pair<std::string, std::string> GCodeWriter::park_and_return(const Vec2d &pa
         line(there, std::nullopt, park_z, std::nullopt, this->z_travel_speed() * 60., "lift for pause");
     const double travel_F = this->active_travel_speed() * 60.;
     line(there, park, std::nullopt, std::nullopt, travel_F, "park for pause");
+    // The extra retraction is taken and given back at the park position, so the filament it pushes out on the way
+    // back to pressure lands there.
+    if (extra_retract > EPSILON && !this->config.use_firmware_retraction) {
+        const bool relative = this->config.use_relative_e_distances.value;
+        line(there, std::nullopt, std::nullopt, relative ? -extra_retract : e_retracted - extra_retract, m_extruder->retract_speed() * 60.,
+             "extra retract for pause");
+        line(back, std::nullopt, std::nullopt, relative ? extra_retract : e_retracted, m_extruder->deretract_speed() * 60.,
+             "extra unretract after pause");
+    }
     line(back, here, std::nullopt, std::nullopt, travel_F, "back from pause");
     if (lift)
         line(back, std::nullopt, head_z, std::nullopt, this->z_travel_speed() * 60., "lower after pause");

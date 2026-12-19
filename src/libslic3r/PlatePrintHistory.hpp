@@ -48,7 +48,7 @@ struct Entry
     int         utc_offset_min { 0 };
     std::string printer_name;
     std::string printer_model;
-    // How it got there: bambu_lan, bambu_cloud, snapmaker_lan, snapmaker_cloud, moonraker, octoprint,
+    // How it got there: bambu_lan, bambu_cloud, bambu_connect (handed to Bambu Connect), snapmaker_lan, snapmaker_cloud, moonraker, octoprint,
     // prusalink, prusaconnect, flashforge, duet, ..., phone_hub, file. Free text for hosts this
     // list does not know.
     std::string connection;
