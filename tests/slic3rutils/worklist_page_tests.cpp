@@ -29,9 +29,17 @@ TEST_CASE("Work List page: plain messages", "[WorkList]")
     CHECK(parse_message("worklist_pause").kind == Kind::Invalid);
 }
 
-TEST_CASE("Work List page: no message starts or sends a job", "[WorkList]")
+TEST_CASE("Work List page: no message starts or sends a job without the confirm sheet", "[WorkList]")
 {
     for (const char* raw : { "worklist_start", "worklist_start:j1", "worklist_start:0:j1", "worklist_send:j1", "worklist_run:j1",
+                             // PR 5: a Start names the job and its rev and carries the person's tick.
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1}",
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":false}",
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":\"yes\"}",
+                             "worklist_start:{\"id\":\"j1\",\"plate_clear\":true}",
+                             "worklist_start:{\"id\":\"../x\",\"rev\":1,\"plate_clear\":true}",
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":true,\"printer\":\"host\"}",
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":true,\"mapping\":\"0:1;x\"}",
                              "worklist_dispatch:j1", "worklist_print:j1", "worklist_plate_clear_and_start:sm:U1",
                              "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"start\":\"auto\"}",
                              "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"state\":\"ready\"}",
@@ -324,8 +332,8 @@ TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkLis
         { { "id", "host" }, { "online", true } }, { { "id", "connect" } }, 5, { { "name", "no id" } } });
     const json out = page_rows(rows, now);
     REQUIRE(out.size() == 6);
-    CHECK(out[0] == json({ { "id", "sm:U1-1" }, { "name", "U1 left" }, { "model", "Snapmaker U1" }, { "online", true },
-                           { "state", "idle" }, { "plate_offered", true } }));
+    CHECK(out[0] == json({ { "id", "sm:U1-1" }, { "name", "U1 left" }, { "model", "Snapmaker U1" }, { "kind", "" }, { "online", true },
+                           { "state", "idle" }, { "plate_offered", true }, { "can_send", false } }));
     CHECK(out[1]["state"] == "printing");
     CHECK(out[1]["plate_offered"] == false);
     CHECK(out[2]["state"] == "unknown");
@@ -338,4 +346,40 @@ TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkLis
     CHECK(out[5]["state"] == "finished");
     CHECK(out[5]["plate_offered"] == false);
     CHECK(page_rows(json::object(), now).empty());
+}
+
+TEST_CASE("Work List page: PR 5 start, hand off, export, queue again, printed", "[WorkList]")
+{
+    Message m = parse_message("worklist_start_preview:{\"id\":\"j1\"}");
+    REQUIRE(m.kind == Kind::StartPreview);
+    CHECK(m.id == "j1");
+    CHECK(m.printer.empty());
+    m = parse_message("worklist_start_preview:{\"id\":\"j1\",\"printer\":\"sm:U1-1\"}");
+    REQUIRE(m.kind == Kind::StartPreview);
+    CHECK(m.printer == "sm:U1-1");
+
+    // Only the person's tick, the printer and the mapping reach the hub; never a dry run or a force.
+    m = parse_message("worklist_start:{\"id\":\"j1\",\"rev\":4,\"plate_clear\":true,\"printer\":\"sm:U1-1\",\"mapping\":\"0:1,1:0\","
+                      "\"dry_run\":true,\"force\":true}");
+    REQUIRE(m.kind == Kind::Start);
+    CHECK(m.id == "j1");
+    CHECK(m.rev == 4);
+    CHECK(m.body == json({ { "rev", 4 }, { "confirm", true }, { "plate_clear", true }, { "printer", "sm:U1-1" }, { "mapping", "0:1,1:0" } }));
+    m = parse_message("worklist_start:{\"id\":\"j1\",\"rev\":4,\"plate_clear\":true,\"ams_mapping\":\"0:0-1\"}");
+    REQUIRE(m.kind == Kind::Start);
+    CHECK(m.body["ams_mapping"] == "0:0-1");
+    CHECK_FALSE(m.body.contains("printer"));
+
+    m = parse_message("worklist_handoff:7:j1");
+    CHECK(m.kind == Kind::HandOff);
+    CHECK(m.rev == 7);
+    CHECK(m.id == "j1");
+    CHECK(parse_message("worklist_requeue:7:j1").kind == Kind::Requeue);
+    CHECK(parse_message("worklist_printed:7:j1").kind == Kind::Printed);
+    m = parse_message("worklist_export:j1");
+    CHECK(m.kind == Kind::Export);
+    CHECK(m.id == "j1");
+    for (const char* bad : { "worklist_handoff:j1", "worklist_handoff:x:j1", "worklist_requeue:1:a/b", "worklist_printed:1:",
+                             "worklist_export:", "worklist_export:a b" })
+        CHECK(parse_message(bad).kind == Kind::Invalid);
 }

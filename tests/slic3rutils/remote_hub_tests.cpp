@@ -999,6 +999,9 @@ TEST_CASE("arrange: the hub proxies the new instance routes and nothing around t
     using Slic3r::GUI::RemoteHub::Testing::instance_api_allowed;
     // arrange / orient one plate (loose=1 is a query value, so the path stays this closed set)
     CHECK(instance_api_allowed("POST", "/api/plates/0/arrange"));
+    // Work List PR 5: the dispatch route is the hub's own (loopback), never the phone's.
+    CHECK_FALSE(instance_api_allowed("POST", "/api/worklist/dispatch"));
+    CHECK_FALSE(instance_api_allowed("GET", "/api/worklist/dispatch"));
     CHECK(instance_api_allowed("POST", "/api/plates/12/arrange"));
     CHECK(instance_api_allowed("POST", "/api/plates/3/orient"));
     CHECK_FALSE(instance_api_allowed("GET", "/api/plates/0/arrange"));

@@ -89,13 +89,21 @@ dialog h2 { font-size: 15px; margin-bottom: 10px; }
 dialog label { display: block; margin: 8px 0 4px; color: var(--mute); font-size: 12px; }
 dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 6px; font: inherit; }
 .dacts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#start { max-width: 600px; }
+#start table { margin-top: 8px; }
+#start .tick { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--fg); font-size: 14px; }
+#start .tick input { width: 16px; height: 16px; }
+.sheet-msg { margin-top: 8px; font-size: 13px; color: var(--mute); }
+.sheet-msg.err { color: var(--err-fg); }
+.jerr { color: var(--err-fg); font-size: 12px; }
+.jok { color: var(--ok-fg); font-size: 12px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>
 </head>
 <body>
 <header>
     <h1>Work List</h1>
-    <span class="tag" title="Behind Developer mode until starting jobs is ready">Developer preview</span>
+    <span class="tag" title="Behind Developer mode while the Work List is being built">Developer preview</span>
     <button id="run" aria-pressed="false" title="Paused: nothing starts by itself. Automatic starts come in a later version.">Paused</button>
     <span id="spacer"></span>
     <span class="seg" role="group" aria-label="View">
@@ -116,6 +124,17 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     <label for="edit-note">Note</label>
     <textarea id="edit-note" rows="3" maxlength="1000"></textarea>
     <div class="dacts"><button id="edit-cancel">Cancel</button><button id="edit-save" class="primary">Save</button></div>
+</dialog>
+<dialog id="start" aria-labelledby="start-title">
+    <h2 id="start-title">Start job</h2>
+    <div id="start-job" class="lmeta"></div>
+    <label for="start-printer">Printer</label>
+    <select id="start-printer"></select>
+    <div id="start-sheet"></div>
+    <div id="start-msg" class="sheet-msg" role="status"></div>
+    <label class="tick" for="start-plate"><input type="checkbox" id="start-plate"> The plate is clear</label>
+    <div class="lmeta">Check the printer's build plate before you tick this. The job starts printing at once.</div>
+    <div class="dacts"><button id="start-cancel">Cancel</button><button id="start-go" class="primary" disabled>Start</button></div>
 </dialog>
 <dialog id="confirm" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -178,6 +197,15 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         dispatch_busy: 'Another job is being sent.',
         stagger: 'Waiting a moment after the last start.',
         cooldown: 'Waiting a minute after the last print finished.'
+    };
+    // What the hub says when a Start is refused, beyond the block reasons (PR 5).
+    var START_CODES = {
+        manual_only: 'This printer cannot be started from the Work List. Use Hand off or Export.',
+        not_delivered: 'No EdgeSlicer window took the job. Nothing was sent.',
+        dispatch_off: 'Starting from the Work List is switched off on this PC.',
+        plate_not_confirmed: 'Tick \u201cThe plate is clear\u201d first.',
+        stale: 'The Work List changed meanwhile. Look again and press Start.',
+        read_only: 'This copy cannot start jobs: the Work List belongs to the main EdgeSlicer install.'
     };
     var STATES = { queued: 'Queued', blocked: 'Blocked', ready: 'Ready', sending: 'Sending', printing: 'Printing', done: 'Done',
                    failed: 'Failed', cancelled: 'Cancelled', handed_off: 'Handed off', unknown: 'Unknown: check the printer' };
@@ -272,21 +300,166 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
             into.appendChild(c);
         });
     }
+    function jobPrinter(j) { return j.target && j.target.printer ? printerById(j.target.printer) : null; }
     function jobActions(j) {
         var box = el('div', 'jacts');
         if (READONLY) return box;
         var waiting = j.state === 'queued' || j.state === 'blocked' || j.state === 'ready';
+        var jp = jobPrinter(j);
         if (waiting) {
+            // PR 5: a person's Start, after the confirm sheet. Never for a printer that can only be
+            // handed off (a Bambu printer without a LAN route).
+            var st = el('button', 'primary', 'Start\u2026');
+            if (jp && !jp.can_send) { st.disabled = true; st.title = 'This printer cannot be started from the Work List. Use Hand off or Export.'; }
+            else if (j.hold) { st.disabled = true; st.title = 'Release the hold first.'; }
+            else st.title = 'Check the printer and the filament, confirm the plate is clear, then start this job.';
+            st.onclick = function() { openStart(j); };
+            box.appendChild(st);
+            if (jp && jp.kind === 'bambu') {
+                var ho = el('button', '', 'Hand off');
+                ho.title = 'Give this job to Bambu Connect. It leaves the Work List: Bambu Connect starts it.';
+                ho.onclick = function() { askHandOff(j); };
+                box.appendChild(ho);
+            }
             var h = el('button', '', j.hold ? 'Release' : 'Hold');
             h.onclick = function() { edit(j, { hold: !j.hold }); };
             box.appendChild(h);
             var e = el('button', '', 'Edit'); e.onclick = function() { openEdit(j); }; box.appendChild(e);
+        }
+        if (j.state === 'failed' || j.state === 'cancelled' || j.state === 'unknown') {
+            var rq = el('button', '', 'Queue again'); rq.onclick = function() { post('worklist_requeue:' + rev() + ':' + j.id); }; box.appendChild(rq);
+        }
+        if (j.state === 'unknown') {
+            var ip = el('button', '', 'It printed');
+            ip.title = 'The printer did print this job: move it to History.';
+            ip.onclick = function() { post('worklist_printed:' + rev() + ':' + j.id); };
+            box.appendChild(ip);
+        }
+        if (waiting || j.state === 'failed' || j.state === 'cancelled' || j.state === 'unknown') {
+            var ex = el('button', '', 'Export'); ex.title = 'Save a copy of this job\u2019s file.';
+            ex.onclick = function() { post('worklist_export:' + j.id); }; box.appendChild(ex);
         }
         if (j.state !== 'sending' && j.state !== 'printing') {
             var r = el('button', '', 'Remove'); r.onclick = function() { askRemove(j); }; box.appendChild(r);
         }
         return box;
     }
+    function askHandOff(j) {
+        $('confirm-text').textContent = 'Give \u201c' + (j.title || j.id) + '\u201d to Bambu Connect? It leaves the Work List; choose the printer and start it in Bambu Connect.';
+        var d = $('confirm');
+        $('confirm-yes').textContent = 'Hand off';
+        $('confirm-yes').onclick = function() { d.close(); $('confirm-yes').textContent = 'Remove'; post('worklist_handoff:' + rev() + ':' + j.id); };
+        $('confirm-no').onclick = function() { d.close(); $('confirm-yes').textContent = 'Remove'; };
+        d.showModal();
+    }
+
+    // ---- the confirm sheet (PR 5) ----
+    // The job's own file is read back and matched against the printer (the same sheet a phone send
+    // shows); the person checks it, ticks "The plate is clear" and starts. Nothing is sent before.
+    var starting = null, sheet = null, sheetChoice = {};
+    function startPrinters(j) {
+        var model = (j.target && j.target.model) || (j.sliced_for && j.sliced_for.printer_model);
+        return printers.filter(function(p) {
+            if (j.target && j.target.printer) return p.id === j.target.printer;
+            return p.can_send && model && p.model && p.model.toLowerCase() === model.toLowerCase();
+        });
+    }
+    function sheetMsg(t, isErr) { var m = $('start-msg'); m.textContent = t || ''; m.className = 'sheet-msg' + (isErr ? ' err' : ''); }
+    function updateGo() {
+        var ok = !!(starting && sheet && sheet.can_send !== false && $('start-plate').checked && $('start-printer').value);
+        $('start-go').disabled = !ok;
+    }
+    function askSheet() {
+        sheet = null; sheetChoice = {}; $('start-sheet').textContent = ''; updateGo();
+        var printer = $('start-printer').value;
+        if (!printer) { sheetMsg('No printer of this model can be started from here.', true); return; }
+        sheetMsg('Reading the printer\u2026', false);
+        if (!post('worklist_start_preview:' + JSON.stringify({ id: starting.id, printer: printer })))
+            sheetMsg('This page is not connected to EdgeSlicer.', true);
+    }
+    function openStart(j) {
+        starting = j;
+        $('start-job').textContent = (j.title || j.id) + (j.estimated_time_s ? ' \u00b7 ' + fmtTime(j.estimated_time_s) : '');
+        var sel = $('start-printer'); sel.textContent = '';
+        startPrinters(j).forEach(function(p) {
+            var o = el('option', '', (p.name || p.id) + ' \u00b7 ' + rowState(p)); o.value = p.id; sel.appendChild(o);
+        });
+        sel.disabled = !!(j.target && j.target.printer);
+        $('start-plate').checked = false;
+        $('start').showModal();
+        askSheet();
+    }
+    $('start-printer').onchange = askSheet;
+    $('start-plate').onchange = updateGo;
+    $('start-cancel').onclick = function() { $('start').close(); starting = null; sheet = null; };
+    // The sheet's targets: a SliceV1 sheet (targets + filaments[].target) or a Bambu reprint
+    // preview (trays + filaments[].tray).
+    function sheetTargets(s) {
+        if (s.trays) return s.trays.map(function(t) { return { id: t.id, label: (t.name || t.id) + (t.type ? ' ' + t.type : ''), wire: t.id, ready: t.ready !== false }; });
+        return (s.targets || []).map(function(t) { return { id: t.id, label: t.label + (t.type ? ' ' + t.type : ''), wire: t.wire, ready: t.ready }; });
+    }
+    function sheetWire(s) {
+        var parts = [], targets = sheetTargets(s);
+        (s.filaments || []).forEach(function(f) {
+            var id = sheetChoice.hasOwnProperty(f.index) ? sheetChoice[f.index] : (s.trays ? f.tray : f.target);
+            var t = targets.filter(function(x) { return x.id === id; })[0];
+            if (t) parts.push(f.index + ':' + t.wire);
+        });
+        return parts.join(',');
+    }
+    function renderSheet(s) {
+        var box = $('start-sheet'); box.textContent = '';
+        var fil = s.filaments || [], targets = sheetTargets(s), editable = s.editable !== false && targets.length > 0;
+        if (fil.length && (targets.length || s.mapping_kind === 'none')) {
+            var t = el('table'); t.setAttribute('aria-label', 'Filament mapping');
+            var hr = el('tr'); ['Filament', 'Goes to'].forEach(function(h) { hr.appendChild(el('th', '', h)); }); t.appendChild(hr);
+            fil.forEach(function(f) {
+                var tr = el('tr'), td = el('td'), col = safeColour(f.colour || f.color);
+                if (col) { var sw = el('span', 'sw'); sw.style.background = col; td.appendChild(sw); }
+                td.appendChild(document.createTextNode((f.type || 'Filament') + ' ' + (f.index + 1)));
+                tr.appendChild(td);
+                var cur = s.trays ? f.tray : f.target, tt = el('td');
+                if (editable) {
+                    var sel = el('select'); sel.setAttribute('aria-label', 'Slot for filament ' + (f.index + 1));
+                    var none = el('option', '', '(none)'); none.value = ''; sel.appendChild(none);
+                    targets.forEach(function(x) { var o = el('option', '', x.label + (x.ready ? '' : ' (empty)')); o.value = x.id; sel.appendChild(o); });
+                    sel.value = cur || '';
+                    sel.onchange = function() { sheetChoice[f.index] = sel.value; };
+                    tt.appendChild(sel);
+                } else {
+                    var lt = targets.filter(function(x) { return x.id === cur; })[0];
+                    tt.textContent = lt ? lt.label : (s.mapping_kind === 'none' ? 'as sliced' : '(none)');
+                }
+                tr.appendChild(tt);
+                if (f.problems && f.problems.length) { var pr = el('td', 'reason', f.problems.map(function(p) { return p.text || p; }).join(' ')); tr.appendChild(pr); }
+                t.appendChild(tr);
+            });
+            box.appendChild(t);
+        }
+        var notes = [];
+        (s.problems || []).forEach(function(p) { if (p && (p.filament === undefined || p.filament < 0)) notes.push(p.text || String(p)); });
+        (s.warnings || []).forEach(function(w) { notes.push(typeof w === 'string' ? w : (w.text || '')); });
+        if (s.can_send === false) sheetMsg(notes.join(' ') || 'This job cannot start on this printer as it is now.', true);
+        else sheetMsg(notes.join(' '), false);
+    }
+    window.__worklistSheet = function(a) {
+        if (!a || !starting || a.id !== starting.id || a.printer !== $('start-printer').value) return;
+        if (!a.ok) { sheet = null; sheetMsg(a.error || 'The printer could not be read.', true); updateGo(); return; }
+        sheet = a.sheet || {};
+        renderSheet(sheet);
+        updateGo();
+    };
+    $('start-go').onclick = function() {
+        var j = starting, s = sheet;
+        if (!j || !s || !$('start-plate').checked) return;
+        var msg = { id: j.id, rev: rev(), plate_clear: true };
+        if (!(j.target && j.target.printer)) msg.printer = $('start-printer').value;
+        var wire = sheetWire(s);
+        if (wire) { if (s.trays) msg.ams_mapping = wire; else if (s.mapping_kind !== 'none') msg.mapping = wire; }
+        $('start').close(); starting = null; sheet = null;
+        result('Starting \u201c' + (j.title || j.id) + '\u201d\u2026', false);
+        post('worklist_start:' + JSON.stringify(msg));
+    };
     function keyMove(node, j) {
         node.tabIndex = 0;
         node.setAttribute('data-job', j.id);
@@ -306,6 +479,15 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         node.addEventListener('drop', function(e) { e.preventDefault(); node.classList.remove('drop'); if (dragId && dragId !== j.id) move(dragId, j.id); dragId = ''; });
         node.addEventListener('dragend', function() { dragId = ''; });
     }
+    // What the last Start did: where it went, why it failed, a dry run's word (PR 5).
+    function attemptLines(j, into) {
+        var a = j.attempt || {};
+        if ((j.state === 'sending' || j.state === 'printing') && a.printer && !(j.target && j.target.printer))
+            into.appendChild(el('div', 'jline', 'On ' + printerName(a.printer)));
+        if ((j.state === 'failed' || j.state === 'unknown' || j.state === 'cancelled') && a.error) into.appendChild(el('div', 'jerr', a.error));
+        if (j.state === 'unknown') into.appendChild(el('div', 'jerr', 'Check the printer: if it printed, press \u201cIt printed\u201d; if not, \u201cQueue again\u201d.'));
+        if (j.dry_run) into.appendChild(el('div', j.dry_run.ok ? 'jok' : 'jerr', j.dry_run.ok ? 'Dry run: the send was prepared, nothing was sent.' : 'Dry run failed: ' + (j.dry_run.error || '')));
+    }
     function jobCard(j) {
         var li = el('li', 'job');
         li.setAttribute('aria-label', (j.title || j.id) + ', ' + (STATES[j.state] || j.state) + '. Alt+Up or Alt+Down moves it.');
@@ -316,6 +498,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         filamentChips(j, line);
         li.appendChild(line);
         if (j.state === 'blocked' && j.block_reason) li.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+        attemptLines(j, li);
         if (j.note) li.appendChild(el('div', 'jline', j.note));
         li.appendChild(jobActions(j));
         keyMove(li, j); dragMove(li, j);
@@ -383,6 +566,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
             tr.appendChild(el('td', '', fmtTime(j.estimated_time_s)));
             var ts = el('td'); ts.appendChild(stateChip(j));
             if (j.state === 'blocked' && j.block_reason) ts.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+            attemptLines(j, ts);
             tr.appendChild(ts);
             var ta = el('td'); ta.appendChild(jobActions(j)); tr.appendChild(ta);
             keyMove(tr, j); dragMove(tr, j);
@@ -420,7 +604,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         if (view === 'history') { renderHistory(main); return; }
         if (!list) return;
         if (!jobs().length) {
-            main.appendChild(el('p', 'empty', 'The Work List is empty. Add sliced files (.gcode, .gcode.3mf) with \u201cAdd files...\u201d. Nothing starts by itself: starting jobs comes in a later version.'));
+            main.appendChild(el('p', 'empty', 'The Work List is empty. Add sliced files (.gcode, .gcode.3mf) with \u201cAdd files...\u201d. Nothing starts by itself: press Start on a job when its printer is ready.'));
             return;
         }
         if (view === 'list') renderList(main); else renderLanes(main);
@@ -432,7 +616,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     }
 
     // ---- the slicer's answers ----
-    function busy() { return !!dragId || $('edit').open || $('confirm').open; }
+    function busy() { return !!dragId || $('edit').open || $('confirm').open || $('start').open; }
     window.__worklist = function(payload) {
         if (!payload) return;
         if (payload.ok) banner(''); else banner(payload.error || 'The Work List could not be read.');
@@ -454,7 +638,12 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         // In #result, not the banner: the list read that follows every action clears the banner at
         // once, which turned every action error into a flash nobody could read.
         if (a.action === 'add') { result(a.message || a.error || (a.ok ? '' : 'That did not work.'), !a.ok); announce(a.message || ''); return; }
-        if (a.ok) { result(''); announce('Done'); }
+        if (a.action === 'start') {
+            if (a.ok) { result('Sent to an EdgeSlicer window: the job follows the printer from here.', false); announce('Started'); }
+            else result(a.error || START_CODES[a.code] || REASONS[a.code] || 'The job did not start.', true);
+            return;
+        }
+        if (a.ok) { result(a.message || ''); announce(a.message || 'Done'); }
         else result(a.error || 'That did not work.', true);
     };
     window.__worklistActive = function(on) {

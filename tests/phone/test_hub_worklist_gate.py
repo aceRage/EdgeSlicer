@@ -13,7 +13,11 @@ What it checks:
   W5  pause / resume need no rev and always work
   W6  a hub restart turns a job found in Sending into Unknown (notice), never re-sent
   W7  a Work List file that is not JSON is set aside on load, the list starts empty
-  W8  there is no start / dispatch route yet (404)
+  W8  Start (PR 5) refuses without the confirm sheet, a printer, the plate tick, a free printer or a
+      slicer window to send it (this gate starts none), and never leaves the job in Sending; a
+      made-up ticket is refused and an outcome for a job that is not sending too; the job's file is
+      served to the slicer window (payload); still no /dispatch or /rules route (404)
+  W10 EDGE_WORKLIST_NO_DISPATCH=1 switches Start off (409 dispatch_off)
   W9  models compare in one spelling: a file sliced for "Bambu Lab P1S" goes to a row whose model is
       the code C12, a file sliced for another Bambu model does not
 
@@ -76,12 +80,12 @@ def wait_for(pred, timeout, step=0.5):
     return pred()
 
 
-def start_hub():
+def start_hub(env=None):
     try:
         os.remove(HUB_JSON)
     except OSError:
         pass
-    proc = subprocess.Popen([EXE, "--hub", "--datadir", DD],
+    proc = subprocess.Popen([EXE, "--hub", "--datadir", DD], env=dict(os.environ, **(env or {})),
                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP, close_fds=True)
     hj = wait_for(lambda: (lambda j: j if j.get("admin_port") else None)(
         json.load(open(HUB_JSON, encoding="utf-8")) if os.path.isfile(HUB_JSON) else {}), 120)
@@ -227,10 +231,40 @@ try:
     st, p = post("/pause", {"paused": True})
     check(st == 200 and p.get("paused") is True, "pause with no rev (%s)" % st)
 
-    print("W8 no start route yet")
-    for sub in ("/jobs/%s/start" % id2, "/jobs/%s/dispatch" % id2, "/rules"):
+    print("W8 start refusals, ticket, outcome, payload")
+    for sub in ("/jobs/%s/dispatch" % id2, "/rules"):
         st, _ = post(sub, {"rev": 0})
         check(st == 404, "POST %s is 404 (%s)" % (sub, st))
+    _, L = get()
+    r0 = L.get("rev")
+    st, s = post("/jobs/%s/start" % id2, {"rev": r0, "plate_clear": True, "printer": U1})
+    check(st == 400 and s.get("code") == "confirm_required", "start without the sheet's confirm is 400 (%s %s)" % (st, s.get("code")))
+    st, s = post("/jobs/%s/start" % id2, {"rev": r0, "confirm": True, "plate_clear": True})
+    check(st == 400 and s.get("code") == "printer_required", "a pool job needs a printer (%s %s)" % (st, s.get("code")))
+    st, s = post("/jobs/%s/start" % id2, {"rev": r0, "confirm": True, "printer": U1})
+    check(st == 400 and s.get("code") == "plate_not_confirmed", "no plate tick is 400 (%s %s)" % (st, s.get("code")))
+    st, s = post("/jobs/%s/start" % id2, {"rev": r0 - 1, "confirm": True, "plate_clear": True, "printer": U1})
+    check(st == 409 and s.get("code") == "stale", "a stale rev is 409 (%s %s)" % (st, s.get("code")))
+    st, s = post("/jobs/%s/start" % id2, {"rev": r0, "confirm": True, "plate_clear": True, "printer": U1_BUSY})
+    check(st == 409 and s.get("code") == "printer_busy", "a printing printer is refused (%s %s)" % (st, s.get("code")))
+    st, s = post("/jobs/%s/start" % id2, {"rev": r0, "confirm": True, "plate_clear": True, "printer": U1})
+    check(st == 409 and s.get("code") == "needs_slicer",
+          "no slicer window to send it: refused before anything happens (%s %s)" % (st, s.get("code")))
+    _, L = get()
+    j2 = [j for j in L.get("jobs", []) if j["id"] == id2]
+    check(j2 and j2[0].get("state") in ("queued", "blocked", "ready") and not (j2[0].get("attempt") or {}).get("id"),
+          "... the job is still waiting, with no attempt (%s)" % (j2[0].get("state") if j2 else None))
+    st, s = post("/tickets/redeem", {"ticket": "0" * 32})
+    check(st in (400, 404, 410) and s.get("code") in ("bad_ticket", "ticket_gone", "ticket_expired"),
+          "a made-up ticket is refused (%s %s)" % (st, s.get("code")))
+    st, s = post("/jobs/%s/outcome" % id2, {"attempt": "x", "result": "sent"})
+    check(st == 409 and s.get("code") in ("no_dispatch", "not_sending"), "an outcome for a waiting job is refused (%s %s)" % (st, s.get("code")))
+    st, b = http(ADM + "/jobs/%s/payload" % id2, headers=H)
+    pl = json.loads(b) if st == 200 else {}
+    check(st == 200 and os.path.isfile(pl.get("path", "")) and pl.get("name") == "gate_plate_1.gcode",
+          "the job's file is served to a slicer window (%s %s)" % (st, pl.get("name")))
+    st, _ = http(ADM + "/jobs/%s/payload" % id2)
+    check(st == 403, "... never without the secret (%s)" % st)
 
     print("W9 one spelling of a model")
     _, L = get()
@@ -240,6 +274,20 @@ try:
     check(st == 200, "... and so does one whose file names the code (%s %s)" % (st, s.get("code")))
     st, s = post("/jobs", {"rev": s.get("rev"), "file": GCODE, "job": job({"printer": P1S}, "Bambu Lab X1 Carbon")})
     check(st == 409 and s.get("code") == "model_mismatch", "an X1C file does not (%s %s)" % (st, s.get("code")))
+finally:
+    stop_hub(proc, hj)
+
+print("W10 EDGE_WORKLIST_NO_DISPATCH=1")
+proc, hj = start_hub({"EDGE_WORKLIST_NO_DISPATCH": "1"})
+try:
+    ADM = "http://127.0.0.1:%d/hub/worklist" % hj["admin_port"]
+    H = {"X-Hub-Secret": hj["secret"], "Content-Type": "application/json"}
+    st, b = http(ADM, headers=H)
+    L = json.loads(b) if st == 200 else {}
+    st, b = http(ADM + "/jobs/%s/start" % id2, "POST", H,
+                 body({"rev": L.get("rev"), "confirm": True, "plate_clear": True, "printer": U1}))
+    s = json.loads(b) if b else {}
+    check(st == 409 and s.get("code") == "dispatch_off", "Start is switched off (%s %s)" % (st, s.get("code")))
 finally:
     stop_hub(proc, hj)
 

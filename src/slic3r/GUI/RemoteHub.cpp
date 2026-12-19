@@ -404,7 +404,7 @@ static const char* status_text(int status)
     case 403: return "403 Forbidden";            case 415: return "415 Unsupported Media Type";
     case 404: return "404 Not Found";            case 409: return "409 Conflict";
     case 413: return "413 Payload Too Large";    case 502: return "502 Bad Gateway";
-    case 429: return "429 Too Many Requests";
+    case 410: return "410 Gone";                 case 429: return "429 Too Many Requests";
     case 503: return "503 Service Unavailable";  default:  return "500 Internal Server Error";
     }
 }
@@ -4840,7 +4840,13 @@ public:
     std::string new_link(); // rotate the phone token (explicit only); returns the new one
     long     spawn_slicer(const std::string& file, bool hidden = false); // "" = an empty window
     // One request to an instance's loopback API (HTTP: never on the tray's GUI thread).
-    std::pair<int, std::string> instance_post(long pid, const std::string& sub);
+    // `form` is added to the POST body ("via=hub&<form>"), already url-encoded.
+    std::pair<int, std::string> instance_post(long pid, const std::string& sub, const std::string& form = std::string());
+    // Work List PR 5: hand a Start's ticket to a slicer window (the one that asked, else any live one).
+    bool worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why);
+    bool worklist_executor_available(long prefer_pid);
+    // A job is being sent or printing: the printer rows are asked for watched status.
+    bool worklist_watching();
     bool     instance_window(long pid, bool show);
     bool     instance_quit(long pid, bool discard);
     std::vector<Instance> instances(bool probe);
@@ -5611,7 +5617,8 @@ void HubServer::poll_printers()
 {
     const std::vector<Instance> live = instances(false);
     const long long             seen = m_watch_ms.load();
-    const bool                  watched = seen != 0 && now_millis() - seen < 45000;
+    // Work List PR 5: a job being sent or printing keeps the rows watched, so its end is seen.
+    const bool                  watched = (seen != 0 && now_millis() - seen < 45000) || worklist_watching();
     // Whether a notification would go anywhere (a destination, a browser, the app): an Elegoo printer's
     // print is then watched to its end even with nobody looking (ElegooSdcpMonitor).
     bool notify = false;
@@ -8532,7 +8539,7 @@ long HubServer::spawn_slicer(const std::string& file, bool hidden)
     return pid;
 }
 
-std::pair<int, std::string> HubServer::instance_post(long pid, const std::string& sub)
+std::pair<int, std::string> HubServer::instance_post(long pid, const std::string& sub, const std::string& form)
 {
     Instance target;
     for (const Instance& inst : instances(false))
@@ -8548,11 +8555,55 @@ std::pair<int, std::string> HubServer::instance_post(long pid, const std::string
     Http::post("http://127.0.0.1:" + std::to_string(target.port) + sub)
         .timeout_connect(2).timeout_max(120)
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .set_post_body(std::string("via=hub"))
+        .set_post_body(std::string("via=hub") + (form.empty() ? std::string() : "&" + form))
         .on_complete([&](std::string b, unsigned s) { status = (int) s; body = b; })
         .on_error([&](std::string b, std::string err, unsigned s) { status = s ? (int) s : 502; body = b.empty() ? json_error(err) : b; })
         .perform_sync();
     return { status, body };
+}
+
+bool HubServer::worklist_executor_available(long prefer_pid)
+{
+    for (const Instance& inst : instances(false))
+        if (inst.alive && inst.port > 0 && (prefer_pid <= 0 || inst.pid == prefer_pid)) return true;
+    // The window that asked is gone: any other live window may execute it.
+    if (prefer_pid > 0) return worklist_executor_available(0);
+    return false;
+}
+
+bool HubServer::worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why)
+{
+    std::vector<long> order;
+    for (const Instance& inst : instances(false))
+        if (inst.alive && inst.port > 0) {
+            if (inst.pid == prefer_pid) order.insert(order.begin(), inst.pid);
+            else order.push_back(inst.pid);
+        }
+    if (order.empty()) { why = "No EdgeSlicer window is open to send it."; return false; }
+    // One window takes it: the first that accepts. A window that refuses (busy sending, no hub of its
+    // own, the safety switch) leaves it to the next.
+    for (long pid : order) {
+        const auto res = instance_post(pid, "/api/worklist/dispatch", "ticket=" + ticket);
+        if (res.first == 202 || res.first == 200) {
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List dispatch taken by pid " << pid;
+            return true;
+        }
+        const json b = json::parse(res.second, nullptr, false);
+        why = b.is_object() && b.contains("error") && b["error"].is_string() ? b["error"].get<std::string>()
+                                                                               : "The EdgeSlicer window did not take the job (" + std::to_string(res.first) + ").";
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List dispatch refused by pid " << pid << ": " << res.first;
+    }
+    return false;
+}
+
+bool HubServer::worklist_watching()
+{
+    if (!m_worklist) return false;
+    const WorkList::Time now = (WorkList::Time) std::time(nullptr);
+    if (m_worklist->dispatch_running(now)) return true;
+    for (const WorkList::Job& j : m_worklist->snapshot().jobs)
+        if (j.state == WorkList::State::Sending || j.state == WorkList::State::Printing) return true;
+    return false;
 }
 
 bool HubServer::instance_window(long pid, bool show) { return instance_post(pid, std::string("/api/window?show=") + (show ? "1" : "0")).first == 200; }
@@ -8597,9 +8648,14 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
     const WorkList::Time now = (WorkList::Time) std::time(nullptr);
     WorkList::Reply      out;
     if (route.kind == WorkList::Route::Kind::List) {
+        // The tab is open: the printer rows are asked for watched status (Elegoo, Moonraker), so
+        // "The plate is clear" and Start can be offered.
+        m_watch_ms = now_millis();
         out = m_worklist->list(now);
     } else if (route.kind == WorkList::Route::Kind::History) {
         out = m_worklist->history();
+    } else if (route.kind == WorkList::Route::Kind::Payload) {
+        out = m_worklist->payload(route.id);
     } else {
         if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
         std::string body;
@@ -8625,6 +8681,41 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
             out = m_worklist->plate_clear(id, printer_row(id), "desktop", now);
             break;
         }
+        case WorkList::Route::Kind::Start: {
+            // Work List PR 5: a person's Start from the confirm sheet. The hub decides and writes
+            // Sending before anything leaves the PC, then hands a single-use ticket to a slicer window.
+            if (std::getenv("EDGE_WORKLIST_NO_DISPATCH") && std::string(std::getenv("EDGE_WORKLIST_NO_DISPATCH")) == "1") {
+                out = WorkList::Reply{ 409, json{ { "error", "Starting from the Work List is switched off on this PC (EDGE_WORKLIST_NO_DISPATCH)." },
+                                                  { "code", "dispatch_off" } } };
+                break;
+            }
+            long pid = 0;
+            if (b.contains("instance_pid") && b["instance_pid"].is_number_integer()) pid = (long) b["instance_pid"].get<long long>();
+            // Which printer: the job's own target, or the one named for a pool job.
+            std::string printer = b.value("printer", std::string());
+            if (printer.empty())
+                for (const WorkList::Job& j : m_worklist->snapshot().jobs)
+                    if (j.id == route.id) printer = j.target_printer;
+            // The row is at most one poll (10 s) old: the open tab keeps the rows watched.
+            out = m_worklist->start(route.id, b, printer.empty() ? json() : printer_row(printer), worklist_executor_available(pid), now);
+            if (out.status == 200) {
+                const std::string ticket = out.body.value("ticket", std::string());
+                std::string       why;
+                if (!worklist_dispatch(pid, ticket, why)) {
+                    m_worklist->dispatch_undelivered(ticket, why, (WorkList::Time) std::time(nullptr));
+                    out = WorkList::Reply{ 503, json{ { "error", why }, { "code", "not_delivered" } } };
+                } else {
+                    out.body.erase("ticket"); // only the executor ever holds it
+                    out.body["delivered"] = true;
+                }
+            }
+            break;
+        }
+        case WorkList::Route::Kind::Redeem: out = m_worklist->redeem(b, now); break;
+        case WorkList::Route::Kind::Outcome: out = m_worklist->outcome(route.id, b, now); break;
+        case WorkList::Route::Kind::HandOff: out = m_worklist->hand_off(route.id, b, now); break;
+        case WorkList::Route::Kind::Requeue: out = m_worklist->requeue(route.id, b); break;
+        case WorkList::Route::Kind::Printed: out = m_worklist->printed(route.id, b, now); break;
         default: respond_json(client, 404, json_error("not found")); return;
         }
         if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << r.path << " -> rev " << out.body.value("rev", 0LL);
@@ -10097,6 +10188,13 @@ void HubServer::loop(bool idle_exit)
         if (std::chrono::steady_clock::now() - printers_at >= std::chrono::milliseconds(PRINTERS_POLL_MS)) {
             printers_at = std::chrono::steady_clock::now();
             try { poll_printers(); } catch (...) {}
+            // Work List PR 5: follow the started jobs to Done / Failed / Cancelled.
+            if (m_worklist) {
+                try {
+                    const int changed = m_worklist->observe_printers(printers_json(), (WorkList::Time) std::time(nullptr));
+                    if (changed > 0) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List followed " << changed << " job(s)";
+                } catch (...) {}
+            }
             try { sweep_derived(); } catch (...) {}
             // Hub-driven Live Activity updates for the phones that turned them on: decided right
             // after the poll, so a push carries the freshest row the hub has. The sends run on

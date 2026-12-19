@@ -31,8 +31,21 @@ colour here is made up. Nothing here talks to a real printer: it binds 127.0.0.1
     GET /mock/mute?on=1|0           stop answering anything (and stop pushing): a printer that hangs
     GET /mock/video?refuse=N        the camera turns the next N stream requests away
     POST /mock/hook                 a notification webhook: counted in /mock/state "hooks"
+    GET /mock/files                 {"files": {name: {size, md5}}, "uploads": n, "starts": [[name, ack]...]}
+  Work List PR 5, the CC1 send (ElegooLink): with --http-port 80 (and --port 3030, both on --host) the
+  mock takes the desktop's upload and print start too:
+    GET /                           a page that says ELEGOO (ElegooLink's elegoo_test)
+    GET /api/version                404 (it is not an OctoPrint)
+    POST /uploadFile/upload         multipart Check, S-File-MD5, Offset, Uuid, TotalSize, File, 1 MiB
+                                    chunks: {"code":"000000"} per chunk, the whole file kept once the
+                                    last chunk is in and its MD5 matches; {"code":"111111"} on a bad MD5
+    Cmd 128                         start: Ack 0 and the status turns printing with that file
+                                    (Data.Filename "/local/<name>"); Ack 1 while printing or paused,
+                                    Ack 2 for a file never uploaded
+    GET /mock/print?state=complete|idle|...  walks the print on (the file name stays shown)
 
-usage: mock_elegoo_sdcp.py --port P [--video-port V]   (prints "READY <port>", runs until killed)
+usage: mock_elegoo_sdcp.py --port P [--video-port V] [--host 127.0.0.1] [--http-port 0]
+       (prints "READY <port>", runs until killed)
 """
 import argparse
 import base64
@@ -50,6 +63,9 @@ BOARD = "MOCKBOARD00000001"
 LOCK = threading.Lock()
 SOCKETS = {}  # socket -> send function
 STATS = {"connections_total": 0, "open": 0, "max_open": 0, "commands": [], "pings": 0, "hooks": 0}
+FILES = {}    # name -> {"size", "md5"}: files the upload completed (Work List PR 5)
+UPLOADS = {}  # uuid -> {"name", "total", "md5", "data": bytearray}
+UPSTATS = {"uploads": 0, "starts": []}
 FLAGS = {"refuse": False, "limit": 4, "mute": False, "video_refuse": 0, "video_port": 0}
 VIDEO = {"requests": 0, "streaming": 0}
 
@@ -257,6 +273,18 @@ class Handler(socketserver.StreamRequestHandler):
                               "Sec-WebSocket-Accept: %s\r\n\r\n" % accept).encode())
             self.wfile.flush()
             return self.websocket()
+        method = parts[0].upper() if parts else "GET"
+        if base == "/" and method == "GET":
+            body = b"<html><head><title>ELEGOO</title></head><body>Centauri Carbon (mock)</body></html>"
+            self.wfile.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
+                              % len(body)).encode() + body)
+            return
+        if base == "/uploadFile/upload" and method == "POST":
+            return self.upload(headers)
+        if base == "/mock/files":
+            with LOCK:
+                return http_reply(self.wfile, 200, {"files": dict(FILES), "uploads": UPSTATS["uploads"],
+                                                    "starts": list(UPSTATS["starts"])})
         if base == "/mock/hook":
             # A notification destination (the gate's webhook): counted, body read and dropped.
             n = int(headers.get("content-length", "0") or 0)
@@ -304,6 +332,47 @@ class Handler(socketserver.StreamRequestHandler):
             FLAGS["mute"] = q.get("on", "1") == "1"
             return http_reply(self.wfile, 200, {"mute": FLAGS["mute"]})
         http_reply(self.wfile, 404, {"error": "not found"})
+
+    def upload(self, headers):
+        # ElegooLink::uploadPart: one multipart POST per 1 MiB chunk. libcurl asks for 100-continue
+        # on a large body first.
+        if headers.get("expect", "").lower() == "100-continue":
+            self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+            self.wfile.flush()
+        n = int(headers.get("content-length", "0") or 0)
+        body = read_exact(self.rfile, n) if n > 0 else b""
+        import email.parser
+        import email.policy
+        msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+            b"Content-Type: " + headers.get("content-type", "").encode() + b"\r\n\r\n" + body)
+        fields, name, data = {}, "", b""
+        for part in msg.iter_parts():
+            key = part.get_param("name", header="content-disposition")
+            if part.get_filename():
+                name, data = part.get_filename(), part.get_payload(decode=True) or b""
+            elif key:
+                fields[key] = (part.get_payload(decode=True) or b"").decode("utf-8", "replace").strip()
+        try:
+            offset, total = int(fields.get("Offset", "0")), int(fields.get("TotalSize", "0"))
+        except ValueError:
+            return http_reply(self.wfile, 200, {"code": "222222", "messages": ["bad numbers"]})
+        uid = fields.get("Uuid", "")
+        if not name or not uid or total <= 0:
+            return http_reply(self.wfile, 200, {"code": "222222", "messages": ["missing fields"]})
+        with LOCK:
+            up = UPLOADS.setdefault(uid, {"name": name, "total": total, "md5": fields.get("S-File-MD5", ""), "data": bytearray()})
+            if offset != len(up["data"]):
+                return http_reply(self.wfile, 200, {"code": "333333", "messages": ["offset out of order"]})
+            up["data"] += data
+            done = len(up["data"]) >= up["total"]
+            if done:
+                del UPLOADS[uid]
+                md5 = hashlib.md5(bytes(up["data"])).hexdigest()
+                if md5.lower() != up["md5"].lower():
+                    return http_reply(self.wfile, 200, {"code": "111111", "messages": ["md5 mismatch"]})
+                FILES[up["name"]] = {"size": len(up["data"]), "md5": md5}
+                UPSTATS["uploads"] += 1
+        return http_reply(self.wfile, 200, {"code": "000000", "messages": None, "data": {}})
 
     def websocket(self):
         wlock = threading.Lock()
@@ -378,6 +447,25 @@ class Handler(socketserver.StreamRequestHandler):
                                 STATE["machine"] = 0
                             broadcast(status_frame())
                         later(1.0, finish)
+                elif cmd == 128:
+                    fname = str(body.get("Filename", ""))
+                    if fname.startswith("/local/"):
+                        fname = fname[len("/local/"):]
+                    with LOCK:
+                        known = fname in FILES
+                    if STATE["machine"] == 1 or STATE["print"] in (13, 6, 5, 16):
+                        ack = 1
+                    elif not known:
+                        ack = 2
+                    else:
+                        ack = 0
+                    with LOCK:
+                        UPSTATS["starts"].append([fname, ack])
+                    send_json(response(128, rid, {"Ack": ack}))
+                    if ack == 0:
+                        set_print("printing")
+                        STATE["file"] = fname
+                        broadcast(status_frame())
                 elif cmd == 386:
                     data = {"Ack": 0}
                     if FLAGS["video_port"]:
@@ -456,11 +544,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--video-port", type=int, default=0)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--http-port", type=int, default=0)
     args = ap.parse_args()
-    srv = Server(("127.0.0.1", args.port), Handler)
+    # Loopback only, whatever --host says.
+    if not args.host.startswith("127."):
+        raise SystemExit("the mock binds 127.x.x.x only")
+    srv = Server((args.host, args.port), Handler)
+    if args.http_port and args.http_port != args.port:
+        hsrv = Server((args.host, args.http_port), Handler)
+        threading.Thread(target=hsrv.serve_forever, daemon=True).start()
     if args.video_port:
         FLAGS["video_port"] = args.video_port
-        vsrv = Server(("127.0.0.1", args.video_port), VideoHandler)
+        vsrv = Server((args.host, args.video_port), VideoHandler)
         threading.Thread(target=vsrv.serve_forever, daemon=True).start()
     threading.Thread(target=pusher, daemon=True).start()
     print("READY %d" % args.port, flush=True)
