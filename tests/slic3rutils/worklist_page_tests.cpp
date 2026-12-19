@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include "slic3r/Utils/WorkList.hpp"
 #include "slic3r/Utils/WorkListPage.hpp"
 #include "libslic3r/miniz_extension.hpp"
 
