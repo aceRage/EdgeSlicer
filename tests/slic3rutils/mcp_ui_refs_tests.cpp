@@ -206,7 +206,19 @@ TEST_CASE("Mcp: a combo box names its rows on its line, a long list cut short an
     UiNode combo = node("w9", "combo", "Sparse infill pattern", 1);
     combo.value  = "Grid";
     combo.note   = options_note({"Grid", "Gyroid", "Honeycomb"}, 2);
-    CHECK(format_snapshot({combo}, 0).find("options: Grid | Gyroid (+1 more)") != std::string::npos);
+    combo.selection = 0;
+    const std::string line = format_snapshot({combo}, 0);
+    CHECK(line.find("options: Grid | Gyroid (+1 more)") != std::string::npos);
+    CHECK(line.find("selected=0") != std::string::npos);
+
+    // Duplicate labels: agents need the index, not only the value string.
+    UiNode filament = node("w20", "combo", "Feature filament", 1);
+    filament.value  = "PLA";
+    filament.selection = 2;
+    filament.note   = options_note({"PLA", "PLA", "PLA"}, 12);
+    const std::string fil = format_snapshot({filament}, 0);
+    CHECK(fil.find("= \"PLA\"") != std::string::npos);
+    CHECK(fil.find("selected=2") != std::string::npos);
 }
 
 // ---- Edge: what a person can see (off-screen controls) ------------------------------------------

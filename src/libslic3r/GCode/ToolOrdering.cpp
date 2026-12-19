@@ -1671,8 +1671,10 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         m_layer_tools[i].wipe_tower_partitions = std::max(m_layer_tools[i + 1].wipe_tower_partitions, m_layer_tools[i].wipe_tower_partitions);
 
     //FIXME this is a hack to get the ball rolling.
+    // Edge (consistent layer time PR 4): the time tower is on every object layer too, as for smooth timelapse.
+    const bool every_layer = config.timelapse_type == TimelapseType::tlSmooth || (m_print != nullptr && m_print->consistent_layer_time_tower());
     for (LayerTools &lt : m_layer_tools)
-        lt.has_wipe_tower = (lt.has_object && (config.timelapse_type == TimelapseType::tlSmooth || lt.wipe_tower_partitions > 0))
+        lt.has_wipe_tower = (lt.has_object && (every_layer || lt.wipe_tower_partitions > 0))
             || lt.print_z < object_bottom_z + EPSILON;
 
     // Test for a raft, insert additional wipe tower layer to fill in the raft separation gap.

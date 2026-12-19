@@ -55,7 +55,7 @@ enum class FuzzySkinMode {
     Combined,
 };
 
-// ORCA: direction in which top_surface_expansion grows the top surfaces.
+// ORCA: direction in which top_surface_expansion and bottom_surface_expansion grow their surfaces.
 enum class TopSurfaceExpansionDirection {
     InwardAndOutward,
     Inward,
@@ -101,10 +101,17 @@ enum InfillPattern : int {
     ipCubic, ipAdaptiveCubic, ipQuarterCubic, ipSupportCubic, ipLightning,
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
-    ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
     ipSupportBase, ipConcentricInternal,
     ipCount,
 };
+
+// Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
+inline bool is_global_fill_pattern(InfillPattern pattern)
+{
+    return pattern == ipMonotonicLine || pattern == ipRectilinear || pattern == ipAlignedRectilinear ||
+           pattern == ipContourConcentric || pattern == ipArchimedeanChords || pattern == ipOctagramSpiral;
+}
 
 // Orca: Infill patterns that the "separated_infills" option can center on each connected body.
 inline bool is_separable_infill_pattern(InfillPattern pattern)
@@ -310,9 +317,9 @@ enum class PrintOrder
 
 enum class SlicingMode
 {
-    // Regular, applying ClipperLib::pftNonZero rule when creating ExPolygons.
+    // Regular, applying pftNonZero rule when creating ExPolygons.
     Regular,
-    // Compatible with 3DLabPrint models, applying ClipperLib::pftEvenOdd rule when creating ExPolygons.
+    // Compatible with 3DLabPrint models, applying pftEvenOdd rule when creating ExPolygons.
     EvenOdd,
     // Orienting all contours CCW, thus closing all holes.
     CloseHoles,
@@ -424,6 +431,13 @@ enum MinLayerTimePausePark {
     mltpAway        = 0,
     mltpPrimeTower  = 1,
     mltpCustom      = 2
+};
+
+// Edge (consistent layer time, PR 3): where a controlled layer waits for the time it still lacks.
+enum ConsistentLayerTimeWait {
+    cltwOff         = 0,
+    cltwPrimeTower  = 1,
+    cltwAway        = 2
 };
 
 enum LiftType {
@@ -1384,6 +1398,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSpeedSmoothMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSlowdownScope)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(MinLayerTimePausePark)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ConsistentLayerTimeWait)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
@@ -1607,6 +1622,9 @@ public:
     void                normalize_fdm(int used_filaments = 0);
     void                normalize_fdm_1();
     //return the changed param set
+    // Edge (consistent layer time PR 4/5): when consistent_layer_time_tower_possible() (the rule of
+    // Print::consistent_layer_time_tower()), enable_prime_tower is kept on a single-filament plate, as smooth timelapse
+    // keeps it, on either tower type.
     t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0);
     // Per-object prime towers: normalize_fdm_2 keeps enable_prime_tower on a plate printed by object with more than one
     // copy (num_copies) and more than one filament when prime_tower_per_object is on, the printer builds a Type 1
@@ -2361,6 +2379,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<InfillPattern>,  bottom_surface_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, top_surface_fill_order))
     ((ConfigOptionEnum<SurfaceFillOrder>, bottom_surface_fill_order))
+    ((ConfigOptionBool,                 top_surface_global_fill))
+    ((ConfigOptionBool,                 bottom_surface_global_fill))
     ((ConfigOptionEnum<InfillPattern>, internal_solid_infill_pattern))
     ((ConfigOptionFloatOrPercent,       outer_wall_line_width))
     // Per-nozzle process P2: per FILAMENT (index filament - 1), the line width the per-nozzle process of the
@@ -2502,6 +2522,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, top_surface_expansion))
     ((ConfigOptionFloat, top_surface_expansion_margin))
     ((ConfigOptionEnum<TopSurfaceExpansionDirection>, top_surface_expansion_direction))
+    ((ConfigOptionFloat, bottom_surface_expansion))
+    ((ConfigOptionFloat, bottom_surface_expansion_margin))
+    ((ConfigOptionEnum<TopSurfaceExpansionDirection>, bottom_surface_expansion_direction))
     ((ConfigOptionInt, top_color_penetration_layers))
     ((ConfigOptionFloats, top_surface_speed))
     //BBS
@@ -2526,6 +2549,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     //SoftFever
     ((ConfigOptionFloatOrPercent,       min_width_top_surface))
     ((ConfigOptionBool,                 only_one_wall_first_layer))
+    ((ConfigOptionBool,                 only_one_wall_bottom))
     ((ConfigOptionFloat,                print_flow_ratio))
     ((ConfigOptionFloatOrPercent,       seam_gap))
     ((ConfigOptionBool,                 role_based_wipe_speed))
@@ -2984,6 +3008,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     // (see VolumetricSpeedFit). Here for the same macro nesting limit.
     ((ConfigOptionBoolsNullable,      filament_adaptive_volumetric_speed))
     ((ConfigOptionStrings,            volumetric_speed_coefficients))
+    // Edge (tower cool phase 3): printer, cap of the outgoing tool's computed cool-down dwell on the Type 2 tower (s).
+    // Here for the same macro nesting limit.
+    ((ConfigOptionFloat,              tower_precool_max_time))
 )
 
 // BBS 2.9.2 P3C idle-nozzle floor, a class of its own: GCodeConfig and PrintConfig are at
@@ -3036,6 +3063,23 @@ PRINT_CONFIG_CLASS_DEFINE(
     // EdgeSlicer, part fan per tool: the Klipper fan name of each tool's own part cooling fan
     // (SET_FAN_SPEED FAN=<name>); "" = none (printer key, here for the same C1009 reason).
     ((ConfigOptionStrings,             tool_part_fan_name))
+    // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2; process keys, G-code export only),
+    // here for the same C1009 reason.
+    ((ConfigOptionBool,                consistent_layer_time))
+    ((ConfigOptionFloat,               consistent_layer_time_target))
+    ((ConfigOptionFloat,               consistent_layer_time_tolerance))
+    ((ConfigOptionPercent,             consistent_layer_time_auto_percentile))
+    ((ConfigOptionPercent,             consistent_layer_time_max_time_increase))
+    ((ConfigOptionInt,                 consistent_layer_time_start_layer))
+    ((ConfigOptionPercent,             consistent_layer_time_max_speedup))
+    ((ConfigOptionPercent,             consistent_layer_time_max_slowdown))
+    // Edge: consistent layer time PR 3, the wait for the rest of the target.
+    ((ConfigOptionEnum<ConsistentLayerTimeWait>, consistent_layer_time_wait))
+    ((ConfigOptionFloat,               consistent_layer_time_wait_retract))
+    // Edge: consistent layer time PR 4, the single-filament time tower (Type 1 prime tower).
+    ((ConfigOptionBool,                consistent_layer_time_tower))
+    ((ConfigOptionInt,                 consistent_layer_time_tower_loops))
+    ((ConfigOptionFloat,               consistent_layer_time_tower_min_speed))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.
@@ -3617,6 +3661,10 @@ struct PreCoolFieldUse
     bool extruder_change_travel = false;
     // "Hotend change" target and travel time: a Bambu Lab rack not driven as separate extruders (H2C).
     bool hotend_change = false;
+    // Edge (tower cool phase 3, tests/design_u1_tower_cool_phase3.md 5.3): the printer's hotend_cooling_rate and
+    // tower_precool_max_time, which size the outgoing tool's dwell on the tower: enable_pre_heating on a
+    // tower_precool_printer(). (Bambu Lab printers keep their per-variant rate hidden.)
+    bool tower_dwell = false;
 };
 PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer);
 // The same mapping from the raw values, for callers that only hold a DynamicPrintConfig or the

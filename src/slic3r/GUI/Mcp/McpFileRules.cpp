@@ -122,6 +122,24 @@ FileRefusal check_read_path(const std::string& path, FileUse use, bool windows)
                                                                       "Model files read: " + list);
 }
 
+FileRefusal check_vendor_id(const std::string& vendor, const std::vector<std::string>& known)
+{
+    if (vendor.empty())
+        return refuse("empty_name", "vendor is required: see vendor_list");
+    const FileRefusal unknown = refuse("no_such_vendor", "No system vendor of that id: vendor_list gives the ids (exact spelling)");
+    if (vendor.size() > 80)
+        return unknown;
+    for (unsigned char c : vendor)
+        if (!Slic3r::is_ascii_alnum(c) && c != ' ' && c != '-' && c != '_' && c != '.' && c != '+')
+            return unknown;
+    if (vendor.front() == '.' || vendor.front() == ' ' || vendor.back() == '.' || vendor.back() == ' ' ||
+        vendor.find("..") != std::string::npos || is_device_name(vendor))
+        return unknown;
+    if (std::find(known.begin(), known.end(), vendor) == known.end())
+        return unknown;
+    return {};
+}
+
 FileRefusal check_save_name(const std::string& name, std::string& file_name)
 {
     file_name.clear();
@@ -144,6 +162,37 @@ FileRefusal check_save_name(const std::string& name, std::string& file_name)
     if (ends_with(lower(stem), ".gcode"))
         return refuse("invalid_name", "A project is not saved under a sliced file's name");
     file_name = stem + ".3mf";
+    return {};
+}
+
+FileRefusal check_export_gcode_name(const std::string& name, std::string& file_name)
+{
+    file_name.clear();
+    if (name.empty())
+        return refuse("empty_name", "Give the export a name");
+    if (name.size() > 80)
+        return refuse("invalid_name", "The name is longer than 80 characters");
+    for (unsigned char c : name)
+        if (!Slic3r::is_ascii_alnum(c) && c != ' ' && c != '-' && c != '_' && c != '.')
+            return refuse("invalid_name", "A name holds letters, digits, spaces, '-', '_' and '.' only: it is a name, not a path");
+    const std::string lowered = lower(name);
+    std::string       stem    = name;
+    bool              as_3mf  = false;
+    if (ends_with(lowered, ".gcode.3mf")) {
+        stem.resize(stem.size() - 10);
+        as_3mf = true;
+    } else if (ends_with(lowered, ".gcode")) {
+        stem.resize(stem.size() - 6);
+    } else if (ends_with(lowered, ".3mf")) {
+        return refuse("invalid_name", "Use project_save for a .3mf project; export_gcode writes .gcode or .gcode.3mf");
+    }
+    if (stem.empty() || stem.front() == '.' || stem.front() == ' ' || stem.back() == '.' || stem.back() == ' ')
+        return refuse("invalid_name", "A name does not start with a dot or a space, nor end in one");
+    if (stem.find("..") != std::string::npos)
+        return refuse("invalid_name", "A name does not hold two dots in a row");
+    if (is_device_name(stem))
+        return refuse("invalid_name", "That is a device's name");
+    file_name = stem + (as_3mf ? ".gcode.3mf" : ".gcode");
     return {};
 }
 
