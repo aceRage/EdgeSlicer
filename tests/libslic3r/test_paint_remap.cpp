@@ -146,4 +146,25 @@ TEST_CASE("ModelVolume save_painting / restore_painting across set_mesh", "[Pain
         vol->restore_painting(std::nullopt);
         CHECK_FALSE(vol->is_any_painted());
     }
+
+    SECTION("set_mesh that only moves vertices leaves paint in place without restore") {
+        // Texture-displacement smooth_model() relies on this: triangles stay the same face indices,
+        // so support/seam/MMU/fuzzy and texture-displacement masks keep working without save/restore
+        // (restore_painting would reset_extra_facets and drop UVs / Edge texture channels).
+        vol->supported_facets.set_data(paint_top(vol->mesh(), EnforcerBlockerType::ENFORCER));
+        vol->mmu_segmentation_facets.set_data(paint_top(vol->mesh(), EnforcerBlockerType::Extruder2));
+        vol->fuzzy_skin_facets.set_data(paint_top(vol->mesh(), EnforcerBlockerType::FUZZY_SKIN));
+        const auto supported = vol->supported_facets.get_data();
+        const auto mmu       = vol->mmu_segmentation_facets.get_data();
+        const auto fuzzy     = vol->fuzzy_skin_facets.get_data();
+
+        indexed_triangle_set its = vol->mesh().its;
+        for (Vec3f &v : its.vertices)
+            v.x() += 1.5f;
+        vol->set_mesh(std::move(its));
+
+        CHECK(vol->supported_facets.get_data() == supported);
+        CHECK(vol->mmu_segmentation_facets.get_data() == mmu);
+        CHECK(vol->fuzzy_skin_facets.get_data() == fuzzy);
+    }
 }

@@ -277,6 +277,10 @@ void AppConfig::set_defaults()
 
     if (get("zoom_to_mouse").empty())
         set_bool("zoom_to_mouse", false);
+    // Edge: the Move arrows of a big part seen up close start from a point of the part on screen when its centre is
+    // near or off the edge of the 3D view (GLGizmoMove3D::view_anchor()).
+    if (get("move_arrows_follow_view").empty())
+        set_bool("move_arrows_follow_view", true);
 
 //#ifdef SUPPORT_SHOW_HINTS
     if (get("show_hints").empty())

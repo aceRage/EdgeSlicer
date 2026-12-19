@@ -78,7 +78,7 @@ Polygons box_polygons(const std::vector<BoundingBoxf> &boxes)
 double region_area_mm2(const Polygons &polys)
 {
     double a = 0.;
-    for (const ExPolygon &ex : union_ex(polys, ClipperLib::pftNonZero))
+    for (const ExPolygon &ex : union_ex(polys, Slic3r::pftNonZero))
         a += ex.area();
     return a * SCALING_FACTOR * SCALING_FACTOR;
 }
@@ -86,8 +86,8 @@ double region_area_mm2(const Polygons &polys)
 // Area of the symmetric difference, in mm^2.
 double xor_area_mm2(const Polygons &a, const Polygons &b)
 {
-    const Polygons ua = to_polygons(union_ex(a, ClipperLib::pftNonZero));
-    const Polygons ub = to_polygons(union_ex(b, ClipperLib::pftNonZero));
+    const Polygons ua = to_polygons(union_ex(a, Slic3r::pftNonZero));
+    const Polygons ub = to_polygons(union_ex(b, Slic3r::pftNonZero));
     return region_area_mm2(diff(ua, ub)) + region_area_mm2(diff(ub, ua));
 }
 
