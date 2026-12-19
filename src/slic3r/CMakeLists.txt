@@ -599,6 +599,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrinterRowsBridge.cpp
     GUI/PrinterRowsBridge.hpp
     GUI/PrintersPanel.hpp
+    GUI/WorkListPanel.cpp
+    GUI/WorkListPanel.hpp
     GUI/HomePanel.cpp
     GUI/ModelBrowserPanel.cpp
     GUI/Theme.cpp
@@ -1166,6 +1168,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/WorkList.hpp
     Utils/WorkListStore.cpp
     Utils/WorkListStore.hpp
+    Utils/WorkListPage.cpp
+    Utils/WorkListPage.hpp
     Utils/HubHandover.hpp
     Utils/HubQuit.hpp
     Utils/WebLoadRetry.hpp

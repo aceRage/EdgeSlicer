@@ -228,6 +228,7 @@ add_executable(${_TEST_NAME}_tests
     printers_monitor_tests.cpp
     worklist_tests.cpp
     worklist_store_tests.cpp
+    worklist_page_tests.cpp
     moonraker_progress_tests.cpp
     printer_storage_tests.cpp
     elegoo_sdcp_files_tests.cpp
