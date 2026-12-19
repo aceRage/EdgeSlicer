@@ -534,11 +534,12 @@ struct CubeObject
     Slic3r::ModelObject*       object = nullptr;
     Slic3r::SlicingParameters  params;
 
-    explicit CubeObject(const Slic3r::DynamicPrintConfig& config, const Slic3r::Vec3d& shrinkage = Slic3r::Vec3d::Ones())
+    explicit CubeObject(const Slic3r::DynamicPrintConfig& config, const Slic3r::Vec3d& shrinkage = Slic3r::Vec3d::Ones(),
+                        double height = 20.)
     {
         object = model.add_object();
-        // Not centred: the cube spans z 0..20 and stands on the bed.
-        object->add_volume(Slic3r::make_cube(20., 20., 20.), Slic3r::ModelVolumeType::MODEL_PART, false);
+        // Not centred: the box spans z 0..height and stands on the bed.
+        object->add_volume(Slic3r::make_cube(20., 20., height), Slic3r::ModelVolumeType::MODEL_PART, false);
         object->add_instance();
         params = Slic3r::PrintObject::slicing_parameters(config, *object, float(object->max_z()), shrinkage);
     }
@@ -666,4 +667,29 @@ TEST_CASE("profiles the app makes itself pass the check (get then set round trip
         passes(adaptive, limits);
         passes(Slic3r::smooth_height_profile(adaptive, cube.params, Slic3r::HeightProfileSmoothingParams{5, false}), limits);
     }
+}
+
+TEST_CASE("Adaptive on an object shorter than its first layer gives a profile the check refuses", "[Mcp][McpReach][VLH]")
+{
+    // set_layer_height_profile runs Adaptive / Smooth results through the same check and refuses this one (no_height):
+    // it ends above the object's top, so the slicer would drop it while the reply said it was set.
+    Slic3r::DynamicPrintConfig config = Slic3r::DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}});
+    CubeObject thin(config, Slic3r::Vec3d::Ones(), 0.1);
+    REQUIRE(thin.params.first_object_layer_height_fixed());
+    const LayerProfileLimits  limits   = layer_profile_limits(thin.params, {});
+    CHECK(limits.object_height == Approx(0.1));
+    const std::vector<double> adaptive = Slic3r::layer_height_profile_adaptive(thin.params, *thin.object, 0.5f);
+    REQUIRE(adaptive.size() >= 4);
+    CHECK(adaptive[adaptive.size() - 2] == Approx(0.2)); // [[0, 0.2], [0.2, 0.2]]
+    CHECK(check_layer_height_profile(adaptive, limits).rule == "last_z");
+    std::vector<double> stored;
+    Slic3r::PrintObject::update_layer_height_profile(*thin.object, thin.params, stored);
+    CHECK(check_layer_height_profile(Slic3r::smooth_height_profile(stored, thin.params, Slic3r::HeightProfileSmoothingParams{5, false}),
+                                     limits).rule == "last_z");
+
+    // A normal object just above the first layer still passes.
+    CubeObject low(config, Slic3r::Vec3d::Ones(), 1.);
+    const LayerProfileLimits low_limits = layer_profile_limits(low.params, {});
+    CHECK(check_layer_height_profile(Slic3r::layer_height_profile_adaptive(low.params, *low.object, 0.5f), low_limits).ok());
 }

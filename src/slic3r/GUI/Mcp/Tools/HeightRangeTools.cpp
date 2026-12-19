@@ -214,6 +214,24 @@ json profile_limits_json(const LayerProfileLimits& limits)
             {"max_pairs", kMaxLayerProfilePairs}};
 }
 
+// Adaptive / Smooth results go through the same check as a raw profile: on an object shorter than its first layer
+// Adaptive gives [[0, h1], [h1, h1]], which ends above the top, and the slicer would drop it while the reply said it
+// was set. Refused with no_height in that case (the last_z rule), invalid_argument for any other rule.
+void require_usable_result(const char* action, const SlicingParameters& params, const ModelObject& object,
+                           const std::vector<double>& profile)
+{
+    const LayerProfileLimits limits = layer_profile_limits(params, range_layer_heights(object));
+    const LayerProfileCheck  check  = check_layer_height_profile(profile, limits);
+    if (check.ok())
+        return;
+    json details    = profile_limits_json(limits);
+    details["code"] = check.rule == "last_z" ? "no_height" : "invalid_argument";
+    details["rule"] = check.rule;
+    throw ToolFailure(std::string(action) + " gives no profile the slicer can use for this object (is it shorter than its "
+                          "first layer?): " + check.message,
+                      details);
+}
+
 json layer_height_profile_reply(int object_index, const ModelObject& object, Plater& plater)
 {
     const std::vector<coordf_t> profile = object.layer_height_profile.get();
@@ -451,8 +469,9 @@ void register_height_range_tools(CommandCatalog& catalog)
         "Adaptive and Smooth use the editor's math (same slicing parameters, shrinkage compensation included). A "
         "stored profile is used before the height ranges: their layer_height no longer applies (reply "
         "`height_ranges_layer_height_ignored`). A slice can still refuse or replace it: Organic tree supports take no "
-        "variable layer height, mixed-filament dithering / height-weighted ranges rebuild the layers. Refused for a "
-        "fully sunk object (no_height). One undo step, none when nothing changed "
+        "variable layer height, mixed-filament dithering / height-weighted ranges rebuild the layers. Refused with "
+        "no_height for a fully sunk object, and when Adaptive / Smooth give a profile the slicer would drop (an object "
+        "shorter than its first layer: the result ends above the top); their results pass the same check as `profile`. One undo step, none when nothing changed "
         "(`changed`) or on a refusal. Reply as get_layer_height_profile plus `changed`.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index from object_list."}}},
                        {"profile",
@@ -518,6 +537,7 @@ void register_height_range_tools(CommandCatalog& catalog)
                     label = "Variable layer height - Adaptive";
                     const SlicingParameters   params   = slicing_params_for(plater, object);
                     const std::vector<double> adaptive = layer_height_profile_adaptive(params, object, float(quality));
+                    require_usable_result("Adaptive", params, object, adaptive);
                     next.assign(adaptive.begin(), adaptive.end());
                 } else { // smooth
                     label = "Variable layer height - Smooth all";
@@ -527,6 +547,7 @@ void register_height_range_tools(CommandCatalog& catalog)
                     const HeightProfileSmoothingParams smooth{unsigned(radius), keep_min};
                     const std::vector<double> smoothed = smooth_height_profile(
                         std::vector<double>(profile.begin(), profile.end()), params, smooth);
+                    require_usable_result("Smooth", params, object, smoothed);
                     next.assign(smoothed.begin(), smoothed.end());
                 }
 
