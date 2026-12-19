@@ -195,7 +195,7 @@ void register_project_tools(CommandCatalog& catalog)
         "unsaved changes, unless `discard` is true: the command never asks, and never saves. New is refused with "
         "too_many_projects when as many projects are open as Preferences > Project allows (close one with "
         "project_close; nothing is closed for you), and with busy (`reason`) when the active project cannot be left. "
-        "Both are refused with project_switching while a strip switch is running. The printer, process and filament "
+        "New is also refused with project_switching while a strip switch is running. The printer, process and filament "
         "selection stays on replace; a new strip slot starts as File > New does.",
         object_schema({{"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")},
                        {"slot", enum_prop({"replace", "new"}, "replace (default): empty the current project; new: another strip tile.")}}),
