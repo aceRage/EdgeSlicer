@@ -51,7 +51,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const PRINTERS = [
     { id: 'sm:U1-GATE', name: 'U1 Lab', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true, can_auto: true },
-    { id: '01P00AGATE01', name: 'P1S cloud', model: 'Bambu Lab P1S', kind: 'bambu', online: true, state: 'idle', can_send: false, can_auto: false },
+    { id: '01P00AGATE01', name: 'P1S cloud', model: 'Bambu Lab P1S', kind: 'bambu', online: true, state: 'idle', can_send: false, can_auto: false,
+      auto_why: 'Bambu Lab printers start only by hand in this version.' },
     { id: 'sm:U1-GATE2', name: 'U1 Two', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true, can_auto: true },
 ];
 const NOZZLE_TEXT = 'U1 Lab has a 0.6 mm nozzle; the file needs 0.4 mm.';
@@ -257,13 +258,14 @@ async function main() {
         await js(`document.getElementById('v-lanes').click(), 1`);
         await sleep(300);
         const sw = name => js(`(function(){ var l = document.querySelector('section.lane[aria-label="Printer ${name}"]'); if (!l) return null;
-            var b = l.querySelector('button.autosw'); return b ? { t: b.textContent, d: b.disabled, on: b.getAttribute('aria-checked') } : null; })()`);
+            var b = l.querySelector('button.autosw'); return b ? { t: b.textContent, d: b.disabled, on: b.getAttribute('aria-checked'), ti: b.title } : null; })()`);
         const clickIn = (name, sel) => js(`(function(){ var l = document.querySelector('section.lane[aria-label="Printer ${name}"]'); var b = l && l.querySelector('${sel}');
             if (!b) return false; b.click(); return true; })()`);
         const u1sw = await sw('U1 Lab');
         check('a U1 lane has an auto-start switch, off by default', !!u1sw && !u1sw.d && u1sw.on === 'false', JSON.stringify(u1sw));
         const bsw = await sw('P1S cloud');
         check('a Bambu lane has the switch dimmed (manual in this version)', !!bsw && bsw.d, JSON.stringify(bsw));
+        check('... with the reason the hub gives (PR 8: auto_why)', !!bsw && bsw.ti === 'Bambu Lab printers start only by hand in this version.', JSON.stringify(bsw));
         n = (await js('window.__sent')).length;
         await clickIn('U1 Lab', 'button.autosw');
         await sleep(100);

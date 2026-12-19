@@ -171,7 +171,8 @@ TEST_CASE("work list auto: only U1 and Moonraker printers start by themselves in
         p.host_type = t;
         CHECK(auto_rollout(p));
     }
-    // Elegoo CC1 and Bambu LAN have the ceiling (capability) but wait for their own PRs (D12).
+    // Elegoo CC1 and Bambu LAN have the ceiling (capability) but wait for their own PRs (D12). PR 8
+    // found the CC1 cannot be fully checked and kept it manual (worklist_cc1_tests.cpp).
     p.host_type = "elegoolink";
     CHECK(capability(p).can_auto);
     CHECK_FALSE(auto_rollout(p));

@@ -60,6 +60,17 @@ nlohmann::json payload_sidecar(const nlohmann::json& job, const std::string& pri
 // have the job, so it is Unknown and a person has to look).
 std::string outcome_word(bool ok, bool dry_run, bool transfer_started);
 
+// PR 8: whether a send's end leaves the printer in doubt (outcome_word's `transfer_started`), from
+// RemoteSend's result and the highest progress it reported:
+//   * the file was uploaded, or a file already on the printer was reused (a start that failed after
+//     that may still have run);
+//   * a Bambu send past 5 % (its upload and start are one opaque step);
+//   * `start_in_doubt`: a print host that uploads and starts in one step (Elegoo Link on a Centauri
+//     Carbon 1, OctoPrint's print=true) failed after bytes went out. The Elegoo start is a Cmd 128
+//     sent once the upload is in; "Start print timeout" is no proof that the printer did not start.
+// Anything else (a guard that refused, nothing transferred) is "failed": nothing reached the printer.
+bool send_in_doubt(const nlohmann::json& result, const std::string& kind, int max_pct);
+
 } // namespace WorkListDispatch
 } // namespace Slic3r
 
