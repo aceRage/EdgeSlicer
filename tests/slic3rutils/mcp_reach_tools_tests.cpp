@@ -224,11 +224,17 @@ TEST_CASE("layer height profile get/set takes object, profile or action", "[Mcp]
     CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "reset"})").empty());
     CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "quality": 0.5})").empty());
     CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "smooth", "radius": 5, "keep_min": true})").empty());
-    CHECK(check("set_layer_height_profile", R"({"object": 0, "profile": [[0, 0.2], [10, 0.2]]})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "profile": [[0, 0.2], [20, 0.2]]})").empty());
     CHECK(check("set_layer_height_profile", R"({"object": 0, "profile": []})").empty());
-    // Neither / both are refused at run time (handler XOR), not by the JSON schema.
+    // Neither / both, and quality / radius / keep_min with another action, are refused by the handler, not by the
+    // JSON schema; the profile's values are checked against the object (check_layer_height_profile, automation_tests).
     CHECK(check("set_layer_height_profile", R"({"object": 0})").empty());
     CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "profile": []})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "reset", "quality": 0.5})").empty());
+    CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "action": "smooth", "radius": 11})").empty());
+    CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "profile": [[0, 0.2, 1]]})").empty());
+    // The description's example is the one shape the check takes for a 20 mm object.
+    CHECK(tool("set_layer_height_profile").description.find("[[0, 0.2], [20, 0.2]] for a 20 mm object") != std::string::npos);
     CHECK_FALSE(check("get_layer_height_profile", "{}").empty());
     CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "action": "bounce"})").empty());
     CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "quality": 2})").empty());
