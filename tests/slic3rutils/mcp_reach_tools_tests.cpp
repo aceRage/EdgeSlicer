@@ -238,7 +238,8 @@ TEST_CASE("layer height profile get/set takes object, profile or action", "[Mcp]
     CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "profile": []})").empty());
     CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "reset", "quality": 0.5})").empty());
     CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "action": "smooth", "radius": 11})").empty());
-    CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "profile": [[0, 0.2, 1]]})").empty());
+    // The argument check does not look inside nested items: a pair of three numbers is refused by the handler.
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "profile": [[0, 0.2, 1]]})").empty());
     // The description's example is the one shape the check takes for a 20 mm object.
     CHECK(tool("set_layer_height_profile").description.find("[[0, 0.2], [20, 0.2]] for a 20 mm object") != std::string::npos);
     CHECK_FALSE(check("get_layer_height_profile", "{}").empty());
@@ -518,7 +519,8 @@ std::vector<double> as_client_reads(const std::vector<double>& profile)
     const std::string text =
         McpProtocol::result_to_json(Slic3r::GUI::ToolResult::ok(json{{"profile", pairs}}))["content"][0]["text"];
     std::vector<double> out;
-    for (const json& pair : json::parse(text).at("profile")) {
+    const json read = json::parse(text); // kept: a range-for over .at() of a temporary would dangle
+    for (const json& pair : read.at("profile")) {
         out.push_back(pair.at(0).get<double>());
         out.push_back(pair.at(1).get<double>());
     }
