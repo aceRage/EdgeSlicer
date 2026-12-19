@@ -28,6 +28,8 @@ and has a control port of its own, so a test can change how the "printer" behave
                                     stays shown in complete / cancelled / error, as Klipper keeps it.
   GET /fake/strict?on=1             refuse /printer/print/start while printing or paused (400), as a
                                     real printer does (off by default: older tests start at will)
+  GET /fake/fail_start?on=1         answer /printer/print/start with 500 and start nothing (Work List
+                                    PR 7: an automatic send that fails after its upload)
   GET /fake/stats                   {"mode":..., "requests": {path: count}}
   GET /fake/files                   {"files": {name: size}, "started": [names], "uploads": n, "deleted": [names]}
   GET /fake/add?name=a.gcode&size=n put a file there without an upload
@@ -50,7 +52,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 LOCK = threading.Lock()
 STATE = {"mode": "normal", "delay": 0.0, "state": "printing", "requests": {},
          "files": {}, "started": [], "uploads": 0, "current": "", "deleted": [], "strict": False,
-         "nozzle": 0.4}
+         "nozzle": 0.4, "fail_start": False}
 ARGS = None
 # server.files.metadata for the job a fresh fake prints (fake_job.gcode): body 100000..900000 of a
 # 1 MB file and a 3600 s slicer estimate, so at file_position 300000 the hub should say 25 % and
@@ -202,6 +204,8 @@ class Printer(BaseHTTPRequestHandler):
             with LOCK:
                 if name not in STATE["files"]:
                     return reply(self, 404, {"error": {"code": 404, "message": "File not found: " + name}})
+                if STATE["fail_start"]:
+                    return reply(self, 500, {"error": {"code": 500, "message": "Internal error (fake fail_start)"}})
                 if STATE["strict"] and STATE["state"] in ("printing", "paused"):
                     return reply(self, 400, {"error": {"code": 400, "message": "Printer is busy"}})
                 STATE["started"].append(name)
@@ -305,6 +309,10 @@ class Control(BaseHTTPRequestHandler):
             with LOCK:
                 STATE["strict"] = q.get("on", "1") == "1"
             return reply(self, 200, {"strict": STATE["strict"]})
+        if u.path == "/fake/fail_start":
+            with LOCK:
+                STATE["fail_start"] = q.get("on", "1") == "1"
+            return reply(self, 200, {"fail_start": STATE["fail_start"]})
         if u.path == "/fake/files":
             with LOCK:
                 return reply(self, 200, {"files": dict(STATE["files"]), "started": list(STATE["started"]),

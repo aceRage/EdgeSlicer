@@ -4847,6 +4847,8 @@ public:
     bool worklist_executor_available(long prefer_pid);
     // A job is being sent or printing: the printer rows are asked for watched status.
     bool worklist_watching();
+    // Work List PR 7: one scheduler tick after the printer poll (automatic starts, notifications).
+    void worklist_auto_tick();
     bool     instance_window(long pid, bool show);
     bool     instance_quit(long pid, bool discard);
     std::vector<Instance> instances(bool probe);
@@ -8599,11 +8601,58 @@ bool HubServer::worklist_dispatch(long prefer_pid, const std::string& ticket, st
 bool HubServer::worklist_watching()
 {
     if (!m_worklist) return false;
+    // PR 7: an armed automatic job (not paused, its printer's switch on) counts as a watcher, or its
+    // printer's status would never be fresh enough to start it (design 4.2 rule 3).
+    return m_worklist->wants_watching((WorkList::Time) std::time(nullptr));
+}
+
+static void worklist_canonical_row(json& row); // below, with printer_row()
+
+static bool worklist_dispatch_off()
+{
+    const char* off = std::getenv("EDGE_WORKLIST_NO_DISPATCH");
+    return off && std::string(off) == "1";
+}
+
+// Work List PR 7 (design 4.2, 4.3, 9): the hub's scheduler. Runs on the hub's own loop right after
+// the printer poll and observe_printers(), on the same rows. The store decides and writes the start
+// down (Sending, the spent plate token, the stagger) before the ticket leaves; then a live slicer
+// window executes it exactly like a person's Start, re-checking the printer itself first. With no
+// window open, or EDGE_WORKLIST_NO_DISPATCH=1, nothing starts (the jobs wait as needs_slicer).
+void HubServer::worklist_auto_tick()
+{
+    if (!m_worklist) return;
+    json rows = printers_json();
+    for (json& row : rows) worklist_canonical_row(row);
     const WorkList::Time now = (WorkList::Time) std::time(nullptr);
-    if (m_worklist->dispatch_running(now)) return true;
-    for (const WorkList::Job& j : m_worklist->snapshot().jobs)
-        if (j.state == WorkList::State::Sending || j.state == WorkList::State::Printing) return true;
-    return false;
+    std::time_t          t   = (std::time_t) now;
+    std::tm              lt {};
+#ifdef _WIN32
+    localtime_s(&lt, &t);
+#else
+    localtime_r(&t, &lt);
+#endif
+    const int  minute = lt.tm_hour * 60 + lt.tm_min;
+    const bool exec   = !worklist_dispatch_off() && worklist_executor_available(0);
+    const WorkList::Store::AutoTick tick = m_worklist->auto_tick(rows, exec, now, minute);
+    if (!tick.ticket.empty()) {
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List automatic start of job " << tick.job_id << " on " << tick.printer;
+        std::string why;
+        if (!worklist_dispatch(0, tick.ticket, why)) {
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start not delivered: " << why;
+            m_worklist->dispatch_undelivered(tick.ticket, why, (WorkList::Time) std::time(nullptr));
+        }
+    }
+    for (json& e : m_worklist->take_notices()) {
+        const std::string id  = e.contains("printer") && e["printer"].is_object() ? e["printer"].value("id", std::string()) : std::string();
+        const json        row = id.empty() ? json() : printer_row(id);
+        std::string       name = row.is_object() ? row.value("alias", std::string()) : std::string();
+        if (name.empty() && row.is_object()) name = row.value("name", std::string());
+        e["printer"] = { { "id", id }, { "name", name.empty() ? id : name },
+                         { "kind", row.is_object() ? row.value("kind", std::string("printhost")) : std::string("printhost") } };
+        e["instance"] = 0;
+        try { accept_event(e); } catch (...) {}
+    }
 }
 
 bool HubServer::instance_window(long pid, bool show) { return instance_post(pid, std::string("/api/window?show=") + (show ? "1" : "0")).first == 200; }
@@ -8693,7 +8742,7 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
         case WorkList::Route::Kind::Start: {
             // Work List PR 5: a person's Start from the confirm sheet. The hub decides and writes
             // Sending before anything leaves the PC, then hands a single-use ticket to a slicer window.
-            if (std::getenv("EDGE_WORKLIST_NO_DISPATCH") && std::string(std::getenv("EDGE_WORKLIST_NO_DISPATCH")) == "1") {
+            if (worklist_dispatch_off()) {
                 out = WorkList::Reply{ 409, json{ { "error", "Starting from the Work List is switched off on this PC (EDGE_WORKLIST_NO_DISPATCH)." },
                                                   { "code", "dispatch_off" } } };
                 break;
@@ -8722,6 +8771,17 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
             }
             break;
         }
+        // PR 7: the auto-start switch, a paused lane and the schedule. This loopback control plane
+        // (X-Hub-Secret) is the PC's own; a token / app route must pass another source and is refused.
+        case WorkList::Route::Kind::Rule: {
+            const std::string id = percent_decode(route.id);
+            out = m_worklist->set_rule(id, b, printer_row(id), "desktop", now);
+            if (out.status == 200)
+                BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start " << (out.body.value("auto_start", false) ? "ON" : "off") << " for " << id;
+            break;
+        }
+        case WorkList::Route::Kind::Resume: out = m_worklist->resume_lane(percent_decode(route.id), b, "desktop"); break;
+        case WorkList::Route::Kind::Settings: out = m_worklist->set_settings(b, "desktop"); break;
         case WorkList::Route::Kind::Redeem: out = m_worklist->redeem(b, now); break;
         case WorkList::Route::Kind::Outcome: out = m_worklist->outcome(route.id, b, now); break;
         case WorkList::Route::Kind::HandOff: out = m_worklist->hand_off(route.id, b, now); break;
@@ -10205,6 +10265,7 @@ void HubServer::loop(bool idle_exit)
                     const int changed = m_worklist->observe_printers(printers_json(), (WorkList::Time) std::time(nullptr));
                     if (changed > 0) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List followed " << changed << " job(s)";
                 } catch (...) {}
+                try { worklist_auto_tick(); } catch (...) {} // PR 7: automatic starts
             }
             try { sweep_derived(); } catch (...) {}
             // Hub-driven Live Activity updates for the phones that turned them on: decided right

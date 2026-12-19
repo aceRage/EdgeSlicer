@@ -41,14 +41,15 @@ TEST_CASE("Work List page: no message starts or sends a job without the confirm 
                              "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":true,\"printer\":\"host\"}",
                              "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":true,\"mapping\":\"0:1;x\"}",
                              "worklist_dispatch:j1", "worklist_print:j1", "worklist_plate_clear_and_start:sm:U1",
-                             "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"start\":\"auto\"}",
+                             // PR 7: start may be manual or auto, nothing else.
+                             "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"start\":\"always\"}",
                              "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"state\":\"ready\"}",
                              "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"mapping\":[0]}" })
         CHECK(parse_message(raw).kind == Kind::Invalid);
     // An edit may carry other fields, but only the editable ones reach the hub.
     const Message m = parse_message("worklist_edit:{\"id\":\"j1\",\"rev\":3,\"hold\":true,\"start\":\"auto\",\"state\":\"ready\"}");
     REQUIRE(m.kind == Kind::Edit);
-    CHECK(m.body == json({ { "rev", 3 }, { "hold", true } }));
+    CHECK(m.body == json({ { "rev", 3 }, { "hold", true }, { "start", "auto" } })); // PR 7: the start rule is editable
 }
 
 TEST_CASE("Work List page: plate and add files take ids with colons", "[WorkList]")
