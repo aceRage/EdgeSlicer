@@ -61,6 +61,9 @@ public:
 
     // GET: {rev, paused, jobs[display rows], rules, plate_tokens, settings, notice?, caps}.
     Reply list(Time now) const;
+    // PR 6: the same, each waiting job's row with its `compat` (WorkListCompat::annotate_list)
+    // against `rows`, the hub's printer rows (models in one spelling). Worked out at read time.
+    Reply list(Time now, const nlohmann::json& rows) const;
     // GET history: {rows[]}.
     Reply history() const;
 
@@ -92,7 +95,12 @@ public:
     // Sending with a new attempt (persisted before anything leaves the PC), the token is spent and a
     // single-use ticket is returned for the executor. A dry run changes nothing in the list: it only
     // makes the ticket. Only one dispatch runs at a time on a hub.
-    Reply start(const std::string& id, const nlohmann::json& body, const nlohmann::json& printer_row, bool executor_available, Time now);
+    // PR 6: the job is checked against the printer (model, nozzle, the filament loaded, with the
+    // sheet's mapping when it names one) and a mismatch is refused in words. A pool job named no
+    // printer: refused with `suggested`, the printer resolve_pool picks now (the plate tick belongs to
+    // one printer the person looked at); `rows` are all the hub's printer rows for that.
+    Reply start(const std::string& id, const nlohmann::json& body, const nlohmann::json& printer_row, bool executor_available, Time now,
+                const nlohmann::json& rows = nlohmann::json());
     // POST tickets/redeem: {ticket}. Single use, at most TICKET_TTL_S old. Answers the job as stored,
     // the printer, the payload's path (loopback only), the overrides and whether it is a dry run.
     Reply redeem(const nlohmann::json& body, Time now);

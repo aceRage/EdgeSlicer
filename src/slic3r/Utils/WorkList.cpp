@@ -134,6 +134,7 @@ static const std::pair<Block, const char*> BLOCK_NAMES[] = {
     { Block::DispatchBusy, "dispatch_busy" },
     { Block::Stagger, "stagger" },
     { Block::Cooldown, "cooldown" },
+    { Block::NozzleNotChecked, "nozzle_not_checked" },
 };
 
 const char* block_name(Block b)
@@ -152,7 +153,8 @@ Block block_from_name(const std::string& name)
 
 bool block_passable(Block b)
 {
-    return b == Block::FilamentMismatch || b == Block::FilamentNotChecked || b == Block::NozzleMismatch || b == Block::NotBefore;
+    return b == Block::FilamentMismatch || b == Block::FilamentNotChecked || b == Block::NozzleMismatch || b == Block::NozzleNotChecked ||
+           b == Block::NotBefore;
 }
 
 // ---- printers -----------------------------------------------------------------------------------------
@@ -207,13 +209,30 @@ Printer printer_from_row(const json& row, Time now)
         const bool sdcard   = bool_of(row, "sdcard", false);
         p.bambu_lan_route   = lan_mode || (code && sdcard);
     }
-    if (row.contains("nozzles") && row["nozzles"].is_array())
-        for (const json& n : row["nozzles"]) {
+    // The nozzle diameters (PR 6), from the first source that names every one of them. A list with a
+    // nozzle missing is no list: it would compare the wrong extruders (unknown is never a match).
+    auto all_of = [](const json& arr, const char* key, std::vector<double>& out) {
+        out.clear();
+        if (!arr.is_array() || arr.empty()) return false;
+        for (const json& n : arr) {
             double d = 0;
             if (n.is_number()) d = n.get<double>();
-            else if (n.is_object()) d = num_of(n, "diameter", 0);
-            if (d > 0 && std::isfinite(d)) p.nozzles.push_back(d);
+            else if (n.is_object() && key) d = num_of(n, key, 0);
+            if (!(d > 0 && d < 5 && std::isfinite(d))) {
+                out.clear();
+                return false;
+            }
+            out.push_back(d);
         }
+        return true;
+    };
+    if (row.contains("nozzle_diameters") && all_of(row["nozzle_diameters"], nullptr, p.nozzles)) {
+        // A Bambu row: every nozzle it has, in no extruder order (design 5; RemoteAccess::api_printers).
+        p.nozzles_unordered = str_of(row, "nozzle_order") != "extruder";
+    } else if (row.contains("nozzles") && all_of(row["nozzles"], "diameter", p.nozzles)) {
+    } else if (row.contains("toolheads") && all_of(row["toolheads"], "nozzle", p.nozzles)) {
+        // A Snapmaker U1: T1..T4 in extruder order (extruder<N>.nozzle_diameter).
+    }
     return p;
 }
 
@@ -352,14 +371,49 @@ bool model_matches(const std::string& job_model, const std::string& printer_mode
     return !a.empty() && a == b;
 }
 
-bool nozzles_match(const std::vector<double>& job, const std::vector<double>& printer)
+const char* check_name(Check c)
 {
-    if (printer.empty()) return true;  // the printer does not say: "Nozzle not checked" (D9)
-    if (job.empty()) return false;     // the file does not say and the printer does: cannot tell
-    if (job.size() != printer.size()) return false;
-    for (size_t i = 0; i < job.size(); ++i)
-        if (std::fabs(job[i] - printer[i]) > 0.001) return false;
-    return true;
+    switch (c) {
+    case Check::Ok: return "ok";
+    case Check::Mismatch: return "mismatch";
+    case Check::NotChecked: return "not_checked";
+    }
+    return "not_checked";
+}
+
+static bool wl_same_diameter(double a, double b) { return std::fabs(a - b) < 0.01; }
+
+static bool wl_has_diameter(const std::vector<double>& v, double d)
+{
+    return std::any_of(v.begin(), v.end(), [d](double x) { return wl_same_diameter(x, d); });
+}
+
+Check nozzle_check(const std::vector<double>& job, const std::vector<double>& printer, bool unordered)
+{
+    if (printer.empty()) return Check::NotChecked; // the printer does not say: "Nozzle not checked" (D9)
+    if (job.empty()) return Check::NotChecked;     // the file does not say
+    if (unordered) {
+        for (double d : job)
+            if (!wl_has_diameter(printer, d)) return Check::Mismatch;
+        return Check::Ok;
+    }
+    if (job.size() == printer.size()) {
+        for (size_t i = 0; i < job.size(); ++i)
+            if (!wl_same_diameter(job[i], printer[i])) return Check::Mismatch;
+        return Check::Ok;
+    }
+    for (double d : job)
+        if (!wl_has_diameter(printer, d)) return Check::Mismatch;
+    auto uniform = [](const std::vector<double>& v) {
+        return std::all_of(v.begin(), v.end(), [&v](double x) { return wl_same_diameter(x, v.front()); });
+    };
+    if (uniform(job) && uniform(printer)) return Check::Ok; // every nozzle is the one the file needs
+    return Check::NotChecked;                               // depends on the toolhead the mapping picks
+}
+
+bool nozzles_match(const std::vector<double>& job, const std::vector<double>& printer, bool unordered)
+{
+    return nozzle_check(job, printer, unordered) != Check::Mismatch;
 }
 
 bool lane_includes(const Job& j, const Printer& p)
@@ -419,10 +473,16 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
 
     // Rule 6: compatibility (section 5). Job-specific blocks come before the printer-wide plate
     // wait, so that a later job may pass them (D10).
-    if (!nozzles_match(job.nozzles, p.nozzles) || compat.nozzle == Check::Mismatch) return Decision::no(Block::NozzleMismatch);
+    if (!nozzles_match(job.nozzles, p.nozzles, p.nozzles_unordered) || compat.nozzle == Check::Mismatch)
+        return Decision::no(Block::NozzleMismatch);
     if (compat.filament == Check::Mismatch) return Decision::no(Block::FilamentMismatch);
+    // A file that does not say its nozzle never starts by itself on a printer that does say (PR 6).
+    if (autostart && job.nozzles.empty() && !p.nozzles.empty()) return Decision::no(Block::NozzleNotChecked);
     if (compat.filament == Check::NotChecked && autostart && !(rule.start_without_slot_data && job.filaments.size() <= 1))
         return Decision::no(Block::FilamentNotChecked);
+    // D9: colour exact (or as the job says) for an automatic start; a person's Start shows the sheet.
+    if (autostart && compat.colour == Check::Mismatch) return Decision::no(Block::FilamentMismatch);
+    if (autostart && compat.colour == Check::NotChecked) return Decision::no(Block::FilamentNotChecked);
     if (autostart) {
         if (job.not_before > 0 && now < job.not_before) return Decision::no(Block::NotBefore);
         if (in_quiet_hours(ctx.quiet, ctx.minute_of_day)) return Decision::no(Block::QuietHours);
