@@ -68,6 +68,9 @@ struct ConsistentLayerTimeInfillParams
     double max_effective_density = 0.9;
     // A raise lasting fewer layers than this, between lower neighbours, is dropped (no flip-flop of the structure).
     int    min_run = 3;
+    // The predicted increase of a layer's time counts this many times against the aim: the prediction reads short
+    // (measured on the X1C cone and Benchy: 20-40 % under the G-code's own layer time, more on crosshatch's raised layers).
+    double increment_margin = 1.;
 };
 
 struct ConsistentLayerTimeInfillChoice
@@ -103,6 +106,30 @@ ConsistentLayerTimeInfillLayer consistent_layer_time_infill_predict(const Layer 
 
 // PrintObject::infill(), after the layers are filled with their own infill: plans the layers and stores each choice in
 // the layer. Returns the layers to fill again. Nothing when the range does not act.
-std::vector<size_t> consistent_layer_time_infill_apply(PrintObject &object);
+// What apply() decided from, for verify().
+struct ConsistentLayerTimeInfillState
+{
+    ConsistentLayerTimeInfillParams params;
+    unsigned int                    filament  = 0;
+    size_t                          instances = 1;
+    // Predicted time of each layer with the base infill (all instances), seconds.
+    std::vector<double>             t_base;
+};
+
+// The aim a layer's predicted time is held under: target less the tower's reserve and half the tolerance.
+double consistent_layer_time_infill_aim(const ConsistentLayerTimeInfillParams &params);
+
+// After a raised layer was filled again: t_new is its predicted time with the new fills. Keeps the choice when
+// t_base + margin x (t_new - t_base) stays at or under the aim; otherwise lowers the density, then the lines, to what the
+// measured increase allows. Returns true when it lowered something.
+bool consistent_layer_time_infill_step_down(const ConsistentLayerTimeInfillParams &params, double t_base, double t_new, int &lines,
+                                            double &density);
+
+std::vector<size_t> consistent_layer_time_infill_apply(PrintObject &object, ConsistentLayerTimeInfillState *state = nullptr);
+
+// Predicts the layers filled again from their new fills, lowers the choice where it reads over the aim and returns the
+// layers to fill once more (empty when every choice holds).
+std::vector<size_t> consistent_layer_time_infill_verify(PrintObject &object, const ConsistentLayerTimeInfillState &state,
+                                                        const std::vector<size_t> &layers);
 
 } // namespace Slic3r

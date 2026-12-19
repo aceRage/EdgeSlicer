@@ -91,6 +91,42 @@ template<typename T> void drop_short_raises(std::vector<T> &v, int min_run, T ep
 
 } // namespace
 
+double consistent_layer_time_infill_aim(const ConsistentLayerTimeInfillParams &params)
+{
+    return params.target - std::max(0., params.reserve) - 0.5 * std::max(0., params.tolerance);
+}
+
+bool consistent_layer_time_infill_step_down(const ConsistentLayerTimeInfillParams &params, double t_base, double t_new, int &lines,
+                                            double &density)
+{
+    const int    base_lines = std::max(1, params.base_lines);
+    const double d0         = params.base_density;
+    const double margin     = std::max(1., params.increment_margin);
+    const double room       = consistent_layer_time_infill_aim(params) - t_base;
+    if (d0 <= 0. || t_base + margin * (t_new - t_base) <= consistent_layer_time_infill_aim(params) + 1e-9)
+        return false;
+    const double scale = double(lines) / double(base_lines) * density / d0;
+    // Time per unit of extra infill, as measured; the time grows with the infill amount.
+    const double rate = scale > 1. + 1e-9 ? std::max(0., t_new - t_base) / (scale - 1.) : 0.;
+    const auto   fits = [&](double sc) { return room > 0. && margin * rate * (sc - 1.) <= room + 1e-9; };
+    const int    lines_before = lines;
+    const double density_before = density;
+    // Density first, down to the base; then the lines with the base density.
+    if (density > d0 + 1e-6) {
+        const double s = double(lines) / double(base_lines);
+        double       d = d0;
+        if (rate > 0. && room > 0.)
+            d = std::floor(d0 * (room / (margin * rate) + 1.) / s * 100. + 1e-9) / 100.;
+        density = std::max(d0, std::min(d, density - 0.01));
+        if (fits(double(lines) / double(base_lines) * density / d0))
+            return true;
+        density = d0;
+    }
+    while (lines > base_lines && !fits(double(lines) / double(base_lines)))
+        --lines;
+    return lines != lines_before || std::abs(density - density_before) > 1e-9;
+}
+
 std::vector<ConsistentLayerTimeInfillChoice> plan_consistent_layer_time_infill(const std::vector<ConsistentLayerTimeInfillLayer> &layers,
                                                                                const ConsistentLayerTimeInfillParams &params)
 {
@@ -105,7 +141,8 @@ std::vector<ConsistentLayerTimeInfillChoice> plan_consistent_layer_time_infill(c
     }
     if (params.target <= 0. || d0 <= 0. || layers.empty())
         return out;
-    const double aim       = params.target - std::max(0., params.reserve) - 0.5 * std::max(0., params.tolerance);
+    const double aim       = consistent_layer_time_infill_aim(params);
+    const double margin    = std::max(1., params.increment_margin);
     const double eff_cap   = std::max(d0, params.max_effective_density);
     const auto   eligible  = [&](const ConsistentLayerTimeInfillLayer &l) { return l.controlled && l.t_sparse > 1e-6 && l.t_layer < aim; };
 
@@ -116,7 +153,7 @@ std::vector<ConsistentLayerTimeInfillChoice> plan_consistent_layer_time_infill(c
         for (size_t i = 0; i < layers.size(); ++i)
             if (eligible(layers[i]))
                 for (int m = max_lines; m > base_lines; --m)
-                    if (consistent_layer_time_infill_time(layers[i], params, m, d0) <= aim) {
+                    if (layers[i].t_layer + margin * (consistent_layer_time_infill_time(layers[i], params, m, d0) - layers[i].t_layer) <= aim) {
                         lines[i] = m;
                         break;
                     }
@@ -130,7 +167,7 @@ std::vector<ConsistentLayerTimeInfillChoice> plan_consistent_layer_time_infill(c
             if (!eligible(layers[i]))
                 continue;
             const double s    = double(lines[i]) / double(base_lines);
-            const double need = d0 * (aim - layers[i].t_layer + layers[i].t_sparse) / (layers[i].t_sparse * s);
+            const double need = d0 * ((aim - layers[i].t_layer) / margin + layers[i].t_sparse) / (layers[i].t_sparse * s);
             const double d    = std::min({ need, params.max_density, eff_cap / s });
             density[i]        = std::max(d0, std::floor(d * 100. + 1e-9) / 100.);
         }
@@ -405,7 +442,7 @@ ConsistentLayerTimeInfillLayer consistent_layer_time_infill_predict(const Layer 
     return out;
 }
 
-std::vector<size_t> consistent_layer_time_infill_apply(PrintObject &object)
+std::vector<size_t> consistent_layer_time_infill_apply(PrintObject &object, ConsistentLayerTimeInfillState *state)
 {
     const Print       &print = *object.print();
     const PrintConfig &pc    = print.config();
@@ -449,7 +486,17 @@ std::vector<size_t> consistent_layer_time_infill_apply(PrintObject &object)
         layers[i].t_sparse *= double(instances);
         layers[i].controlled = layer->id() + 1 >= start_layer;
     }
+    // The prediction reads short, so its increase counts twice (see increment_margin).
+    params.increment_margin = 2.;
     const std::vector<ConsistentLayerTimeInfillChoice> plan = plan_consistent_layer_time_infill(layers, params);
+    if (state) {
+        state->params    = params;
+        state->filament  = filament;
+        state->instances = instances;
+        state->t_base.assign(layers.size(), 0.);
+        for (size_t i = 0; i < layers.size(); ++i)
+            state->t_base[i] = layers[i].t_layer;
+    }
 
     std::vector<size_t> changed;
     for (size_t i = 0; i < plan.size(); ++i) {
@@ -463,6 +510,32 @@ std::vector<size_t> consistent_layer_time_infill_apply(PrintObject &object)
             changed.push_back(i);
     }
     return changed;
+}
+
+std::vector<size_t> consistent_layer_time_infill_verify(PrintObject &object, const ConsistentLayerTimeInfillState &state,
+                                                        const std::vector<size_t> &layers)
+{
+    const ConsistentLayerTimeInfillParams &params = state.params;
+    std::vector<size_t>                    again;
+    for (const size_t i : layers) {
+        if (i >= object.layers().size() || i >= state.t_base.size())
+            continue;
+        Layer       *layer   = object.layers()[i];
+        int          lines   = layer->clt_infill_lines > 0 ? layer->clt_infill_lines : params.base_lines;
+        double       density = layer->clt_infill_density > 0.f ? double(layer->clt_infill_density) / 100. : params.base_density;
+        const double t_new   = consistent_layer_time_infill_predict(*layer, state.filament).t_layer * double(state.instances);
+        layer->clt_infill_pred = float(t_new + params.reserve);
+        if (!consistent_layer_time_infill_step_down(params, state.t_base[i], t_new, lines, density))
+            continue;
+        const bool more_lines   = lines != params.base_lines;
+        const bool more_density = density > params.base_density + 1e-6;
+        layer->clt_infill_lines   = more_lines ? lines : 0;
+        layer->clt_infill_density = more_density ? float(density * 100.) : 0.f;
+        // Back on the base infill: its prediction is the one made before.
+        layer->clt_infill_pred    = float((more_lines || more_density ? t_new : state.t_base[i]) + params.reserve);
+        again.push_back(i);
+    }
+    return again;
 }
 
 } // namespace Slic3r

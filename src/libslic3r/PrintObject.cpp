@@ -820,7 +820,10 @@ void PrintObject::infill()
         m_print->throw_if_canceled();
         // Edge (consistent layer time PR 10, path 1): short layers get more sparse infill (lines, then density), predicted
         // from the fills just made; those layers are filled again with their choice.
-        if (const std::vector<size_t> refill = consistent_layer_time_infill_apply(*this); !refill.empty()) {
+        // The new fills are predicted again and a layer over the aim steps down (up to three more fills).
+        ConsistentLayerTimeInfillState clt_state;
+        std::vector<size_t>            refill = consistent_layer_time_infill_apply(*this, &clt_state);
+        for (int pass = 0; !refill.empty() && pass < 4; ++pass) {
             tbb::parallel_for(tbb::blocked_range<size_t>(0, refill.size()), [this, &refill](const tbb::blocked_range<size_t> &range) {
                 for (size_t i = range.begin(); i < range.end(); ++i) {
                     m_print->throw_if_canceled();
@@ -829,6 +832,10 @@ void PrintObject::infill()
                 }
             });
             m_print->throw_if_canceled();
+            if (pass < 3)
+                refill = consistent_layer_time_infill_verify(*this, clt_state, refill);
+            else
+                refill.clear();
         }
         BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - end";
         /*  we could free memory now, but this would make this step not idempotent

@@ -268,3 +268,51 @@ TEST_CASE("Twice the lines at twice the density print on the same centres", "[Co
         }
     }
 }
+
+TEST_CASE("A filled layer that reads over the aim steps down", "[ConsistentLayerTime][Infill]")
+{
+    ConsistentLayerTimeInfillParams params;
+    params.target           = 20.;
+    params.tolerance        = 2.;
+    params.reserve          = 3.;
+    params.base_lines       = 1;
+    params.max_lines        = 3;
+    params.base_density     = 0.15;
+    params.max_density      = 0.40;
+    params.increment_margin = 2.;
+    // Aim 16 s.
+    REQUIRE(consistent_layer_time_infill_aim(params) == Approx(16.));
+    SECTION("Within the aim: kept") {
+        int lines = 3; double density = 0.15;
+        CHECK_FALSE(consistent_layer_time_infill_step_down(params, 10., 13., lines, density));
+        CHECK(lines == 3);
+    }
+    SECTION("Lines over the aim: fewer lines") {
+        // 3 lines measured +4 s (2 s per extra line): 2 lines = 10 + 2 x 2 = 14 s.
+        int lines = 3; double density = 0.15;
+        CHECK(consistent_layer_time_infill_step_down(params, 10., 14., lines, density));
+        CHECK(lines == 2);
+        CHECK(density == Approx(0.15));
+    }
+    SECTION("Far over: back to the base") {
+        int lines = 3; double density = 0.15;
+        CHECK(consistent_layer_time_infill_step_down(params, 10., 25., lines, density));
+        CHECK(lines == 1);
+    }
+    SECTION("Density goes first") {
+        // 3 lines at 30 %: scale 6, measured +10 s (2 s per unit). Room 6 s / margin 2 = 1.5 units: scale 2.5, d = 12.5 %
+        // -> the base 15 % with 3 lines (scale 3) would be 4 units: too much, so the lines drop as well.
+        int lines = 3; double density = 0.30;
+        CHECK(consistent_layer_time_infill_step_down(params, 10., 20., lines, density));
+        CHECK(density == Approx(0.15));
+        CHECK(lines == 2);
+    }
+    SECTION("Density lowered, lines kept") {
+        // 3 lines at 20 %: scale 4, measured +3.5 s (7/6 s per unit). Room 6 s / margin 2: 17 % (scale 3.4,
+        // 2 x 7/6 x 2.4 = 5.6 <= 6), the lines kept.
+        int lines = 3; double density = 0.20;
+        CHECK(consistent_layer_time_infill_step_down(params, 10., 13.5, lines, density));
+        CHECK(lines == 3);
+        CHECK(density == Approx(0.17));
+    }
+}

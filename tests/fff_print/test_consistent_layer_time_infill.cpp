@@ -258,6 +258,29 @@ TEST_CASE("Extra infill lines spend a short layer's time in the part instead of 
             CHECK(ls.t_raw >= 0.);
 }
 
+TEST_CASE("Extra infill lines on crosshatch turn no layer long", "[ConsistentLayerTime][Infill][GCode][slow]")
+{
+    // Crosshatch's raised layers took twice the predicted time on the X1C Benchy at 15 s (four layers went long). A 30 mm
+    // cube has a real sparse area, with layers about half the target.
+    DynamicPrintConfig off_cfg = infill_config(15, 1), on_cfg = infill_config(15, 3);
+    for (DynamicPrintConfig *c : { &off_cfg, &on_cfg })
+        c->set_deserialize_strict({ { "sparse_infill_pattern", "crosshatch" } });
+    const std::vector<LayerStats> off = parse(slice(off_cfg, TestMesh::cube_20x20x20, 1.5f));
+    const std::vector<LayerStats> on  = parse(slice(on_cfg, TestMesh::cube_20x20x20, 1.5f));
+    REQUIRE(off.size() == on.size());
+    int raised = 0, long_off = 0, long_on = 0;
+    for (size_t i = 0; i < on.size(); ++i) {
+        INFO("layer " << i << " t_raw off " << off[i].t_raw << " on " << on[i].t_raw << " lines " << on[i].clt_lines);
+        raised += on[i].clt_lines > 1;
+        long_off += off[i].status == "long";
+        long_on += on[i].status == "long";
+        if (on[i].status == "long")
+            CHECK(off[i].status == "long");
+    }
+    INFO("raised " << raised << ", long off " << long_off << ", on " << long_on);
+    CHECK(long_on <= long_off);
+}
+
 TEST_CASE("Extra infill lines say why they do nothing", "[ConsistentLayerTime][Infill][slow]")
 {
     std::vector<StringObjectException> warnings;
