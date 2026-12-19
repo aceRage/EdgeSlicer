@@ -53,6 +53,8 @@ wxString PlatePrintHistoryDialog::connection_label(const std::string &key)
     if (key == "snapmaker_cloud")  return _L("Snapmaker cloud");
     if (key == "snapmaker")        return _L("Snapmaker");
     if (key == "phone_hub")        return _L("Phone hub");
+    if (key == "bambu_connect")    return wxString("Bambu Connect");
+    if (key == "bambu_connect_stub") return wxString("Bambu Connect ") + _L("(test stub, nothing sent)");
     if (key == "file")             return _L("File");
     if (key == "octoprint")        return wxString("OctoPrint");
     if (key == "prusalink")        return wxString("PrusaLink");

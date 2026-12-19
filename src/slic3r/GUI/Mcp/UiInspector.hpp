@@ -106,7 +106,8 @@ public:
 
     // Clicks what `ref` (from snapshot()) stands for, inside the app: the element's own event is handed
     // to its handler, queued to run right after the call returns. Supported: a menu item, a button (wxButton, our
-    // Button and SideButton), a toggle (checkbox, switch, toggle button) and a notebook tab. Throws ToolFailure for
+    // Button and SideButton), a toggle (checkbox, switch, toggle button), a notebook tab, and a static text /
+    // Label that listens for a mouse click (e.g. the Nozzles row's "Settings ›"). Throws ToolFailure for
     // a stale ref, an element that is hidden, disabled or hidden from automation, and any other kind.
     nlohmann::json click(const std::string& ref);
 
@@ -114,7 +115,8 @@ public:
     // the value and its own change events are handed to its handlers, queued to run right after the call returns
     // (a change may open a dialog). Nothing is focused and no key is sent. Supported: a text field (wxTextCtrl, our
     // TextInput) and a number field (SpinInput, wxSpinCtrl, wxSpinCtrlDouble), a checkbox, switch, toggle or radio
-    // button, a RadioGroup, a combo box, choice or list box (one of its rows, by label or by index) and a slider.
+    // button, a RadioGroup, a combo box, choice or list box (one of its rows, by label or by index; an editable
+    // combo also takes free text that is not a row — secrets stay refused), and a slider.
     // `commit`, for a text field: "focus" (the field is left, which is when our setting fields store the value),
     // "enter" (Enter, then left) or "none" (the text only). Throws ToolFailure as click() does, and for a value
     // the control cannot take (invalid_arguments, with the rows of a list), a read-only field (read_only), a

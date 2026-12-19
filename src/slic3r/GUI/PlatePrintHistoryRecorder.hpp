@@ -26,7 +26,7 @@ struct Send
     std::vector<int>      plates;
     std::string           printer_name;
     std::string           printer_model;
-    // bambu_lan, bambu_cloud, snapmaker_lan, snapmaker_cloud, phone_hub, a print host's lower-case
+    // bambu_lan, bambu_cloud, bambu_connect, snapmaker_lan, snapmaker_cloud, phone_hub, a print host's lower-case
     // name (octoprint, prusalink, moonraker, ...), or file.
     std::string           connection;
     std::string           file_name;

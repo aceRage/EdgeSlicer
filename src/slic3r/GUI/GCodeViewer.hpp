@@ -7,6 +7,7 @@
 
 #include "3DScene.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/LayerTimeSpread.hpp"
 #include "libslic3r/CostEstimate.hpp"
 #include "libslic3r/CostPricing.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
@@ -287,6 +288,19 @@ private:
 
     libvgcode::Viewer m_viewer;
     bool m_loaded_as_preview{ false };
+
+    // EDGE (consistent layer time PR 1): the layer time spread shown under the Layer Time legend, cached for the
+    // per-layer times it was computed from (the legend is drawn every frame).
+    std::vector<float> m_layer_time_spread_input;
+    LayerTimeSpread    m_layer_time_spread;
+    const LayerTimeSpread &layer_time_spread_cached();
+
+    // EDGE (consistent layer time PR 6): the "; CONSISTENT_LAYER_TIME" records of the loaded G-code (empty with the
+    // mode off), their summary for the Layer Time legend and their per-layer states for the layer slider strip.
+    ConsistentLayerTimeSummary      m_clt_summary;
+    std::vector<LayerTimeBandState> m_clt_states;
+    void                            set_consistent_layer_time(const GCodeProcessorResult &gcode_result);
+    void                            clear_consistent_layer_time();
 
     // EDGE (Showcase S5): the Preview's settings, kept aside while Showcase draws the toolpaths.
     struct ShowcaseSaved
