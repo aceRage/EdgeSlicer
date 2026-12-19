@@ -1,5 +1,6 @@
 #include "MinLayerTimePause.hpp"
 #include "../LocalesUtils.hpp"
+#include "../GCodeWriter.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -174,7 +175,8 @@ std::optional<ShuttleSpan> parse_shuttle_span(std::string_view line)
     return ShuttleSpan{ Vec2d(v[0], v[1]), Vec2d(v[2], v[3]), float(v[4]) };
 }
 
-std::string shuttle_wait_gcode(const ShuttleSpan &span, float seconds)
+// The travel moves of a shuttle of `seconds` over `span`, ending at span.from; empty when the span is too short.
+static std::string shuttle_moves(const ShuttleSpan &span, float seconds)
 {
     const Vec2d  dir    = span.to - span.from;
     const double room   = dir.norm();
@@ -186,14 +188,103 @@ std::string shuttle_wait_gcode(const ShuttleSpan &span, float seconds)
     const Shuttle run     = MinLayerTimePause::shuttle(seconds, float(length), span.max_speed);
     std::string   out;
     char          buf[128];
-    std::snprintf(buf, sizeof(buf), "%s %.2fs (travel over the prime tower)\n", WAIT_COMMENT_TAG, double(seconds));
-    out += buf;
     const long f = std::max(1l, std::lround(double(run.feedrate)));
     for (int pass = 0; pass < run.passes; ++pass) {
         const Vec2d &p = pass % 2 == 0 ? far_end : span.from;
         std::snprintf(buf, sizeof(buf), "G1 X%.3f Y%.3f F%ld\n", p.x(), p.y(), f);
         out += buf;
     }
+    return out;
+}
+
+static std::string shuttle_comment(float seconds)
+{
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "%s %.2fs (travel over the prime tower)\n", WAIT_COMMENT_TAG, double(seconds));
+    return buf;
+}
+
+std::string shuttle_wait_gcode(const ShuttleSpan &span, float seconds)
+{
+    std::string moves = shuttle_moves(span, seconds);
+    return moves.empty() ? moves : shuttle_comment(seconds) + moves;
+}
+
+std::string dip_args(const Dip &dip)
+{
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), " %s %d %d %.3f %.3f %d", DIP_ARG, dip.low, dip.print, double(dip.lead), double(dip.min_wait), dip.tool);
+    return buf;
+}
+
+std::optional<Dip> parse_dip(std::string_view line)
+{
+    if (line.substr(0, std::strlen(DWELL_TAG)) != DWELL_TAG)
+        return std::nullopt;
+    line.remove_prefix(std::strlen(DWELL_TAG));
+    // The DIP word, wherever it stands among the line's words.
+    const std::string key = std::string(" ") + DIP_ARG + " ";
+    const size_t      at  = line.find(key);
+    if (at == std::string_view::npos)
+        return std::nullopt;
+    line.remove_prefix(at + key.size());
+    double v[5];
+    for (double &value : v) {
+        while (!line.empty() && (line.front() == ' ' || line.front() == '\t'))
+            line.remove_prefix(1);
+        size_t n = 0;
+        while (n < line.size() && line[n] != ' ' && line[n] != '\t' && line[n] != '\n' && line[n] != '\r')
+            ++n;
+        if (n == 0)
+            return std::nullopt;
+        value = atof_decimal_point(line.substr(0, n));
+        line.remove_prefix(n);
+    }
+    Dip dip;
+    dip.low      = int(std::lround(v[0]));
+    dip.print    = int(std::lround(v[1]));
+    dip.lead     = float(v[2]);
+    dip.min_wait = float(v[3]);
+    dip.tool     = int(std::lround(v[4]));
+    if (!(dip.low < dip.print) || !(dip.lead > 0.f) || !std::isfinite(dip.min_wait))
+        return std::nullopt;
+    return dip;
+}
+
+std::string wait_dwell_gcode(const std::optional<ShuttleSpan> &span, const std::optional<Dip> &dip, float seconds, GCodeFlavor flavor)
+{
+    const bool shuttles = span && !shuttle_moves(*span, seconds).empty();
+    if (!dip || !(seconds >= dip->min_wait) || !(seconds > dip->lead))
+        return shuttles ? shuttle_wait_gcode(*span, seconds) : wait_gcode(seconds);
+    // One part of the wait: a shuttle that ends where it started, else a G4 of `ms` milliseconds.
+    auto part = [&](float part_seconds, long ms) -> std::string {
+        if (shuttles)
+            if (std::string moves = shuttle_moves(*span, part_seconds); !moves.empty())
+                return moves;
+        if (ms <= 0)
+            return {};
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "G4 P%ld\n", ms);
+        return buf;
+    };
+    const long  total_ms = std::lround(double(seconds) * 1000.);
+    const float first    = seconds - dip->lead;
+    const long  first_ms = std::clamp(std::lround(double(first) * 1000.), 0l, total_ms);
+    std::string out;
+    if (shuttles)
+        out = shuttle_comment(seconds);
+    else {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%s %.2fs\n", WAIT_COMMENT_TAG, double(total_ms) / 1000.);
+        out = buf;
+    }
+    // M400 first: the temperature changes when the head gets there, not when the firmware reads the line.
+    out += "M400\n";
+    out += GCodeWriter::set_temperature(unsigned(std::max(0, dip->low)), flavor, false, dip->tool, DIP_DOWN_COMMENT);
+    out += part(first, first_ms);
+    out += "M400\n";
+    out += GCodeWriter::set_temperature(unsigned(std::max(0, dip->print)), flavor, false, dip->tool, DIP_UP_COMMENT);
+    out += part(seconds - first, total_ms - first_ms);
     return out;
 }
 
