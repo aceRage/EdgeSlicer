@@ -11257,6 +11257,27 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->set_default_value(new ConfigOptionInt(4));
 
+    def = this->add("resin_rim_layers", coInt);
+    def->label = L("Resin rim height");
+    def->category = L("Strength");
+    def->sidetext = L("layers");
+    def->tooltip = L("Lower the solid top shell by this many layers and print only walls above it. The object height stays the same. "
+                     "Use a flat, uniform top with 100% top surface density. Check the preview and test for leaks before pouring resin. "
+                     "Set to 0 to disable.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("resin_rim_wall_loops", coInt);
+    def->label = L("Resin rim wall loops");
+    def->category = L("Strength");
+    def->tooltip = L("Number of wall loops on the rim only. Set to 0 to use Wall loops. One wall on top surfaces and "
+                     "alternating extra walls do not change the rim.");
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("top_shell_thickness", coFloat);
     def->label = L("Top shell thickness");
     def->category = L("Strength");

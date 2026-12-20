@@ -669,6 +669,17 @@ void Layer::make_perimeters()
 	            }
 	        }
 	    }
+    if (resin_rim) {
+        // A void surface is not enough: shell discovery can turn voids back into solid,
+        // and prepare_infill() rebuilds surfaces from fill_expolygons when re-slicing.
+        for (LayerRegion *region : m_regions) {
+            region->thin_fills.clear();
+            region->fills.clear();
+            region->fill_surfaces.clear();
+            region->fill_expolygons.clear();
+            region->fill_no_overlap_expolygons.clear();
+        }
+    }
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id() << " - Done";
 }
 

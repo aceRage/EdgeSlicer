@@ -1988,7 +1988,8 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
 {
 	for (LayerRegion *layerm : m_regions)
 		layerm->fills.clear();
-
+    if (resin_rim)
+        return;
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
 //	this->export_region_fill_surfaces_to_svg_debug("10_fill-initial");
@@ -2443,6 +2444,10 @@ static constexpr uint8_t IRON_SOLID  = 4;
 // Create ironing extrusions over top surfaces.
 void Layer::make_ironing()
 {
+    // AllSolid can iron the entire slice even when there are no fill surfaces.
+    if (resin_rim)
+        return;
+
 	// LayerRegion::slices contains surfaces marked with SurfaceType.
 	// Here we want to collect top surfaces extruded with the same extruder.
 	// A surface will be ironed with the same extruder to not contaminate the print with another material leaking from the nozzle.
@@ -2548,7 +2553,7 @@ void Layer::make_ironing()
 			    (config.ironing_type == IroningType::AllSolid ||
 				    ((config.top_shell_layers > 0 || (this->object()->print()->config().spiral_mode && config.bottom_shell_layers > 1)) &&
 					    (config.ironing_type == IroningType::TopSurfaces ||
-					        (config.ironing_type == IroningType::TopmostOnly && layerm->layer()->upper_layer == nullptr))))) {
+					        (config.ironing_type == IroningType::TopmostOnly && is_top_fill_layer()))))) {
 				// EdgeSlicer: ironing follows the filament of the surface it irons (ironing_filament_1based(): the
 				// ironing filament when one is set, else the top surface filament on top surfaces, the bottom
 				// surface filament on bottom surfaces and the solid infill's on internal solid infill). One entry
