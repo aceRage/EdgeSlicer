@@ -298,6 +298,14 @@ def main():
     lan = {"devices": [{"id": U1_SN, "name": "Dispatcher U1", "model": "Snapmaker U1", "ip": "127.0.0.1", "port": mport, "added_by": "manual"}]}
     g.make_datadir(TEMPLATE, DD, gcode, "Snapmaker U1", "Snapmaker", snapmaker_lan=lan)
     shutil.rmtree(os.path.join(DD, "plugins"), ignore_errors=True)
+    # A real install has finished its first-run setup; a hidden EdgeSlicer that would still need it
+    # raises attention, and the hub then (rightly) asks its dispatcher to quit.
+    conf = os.path.join(DD, "EdgeSlicer.conf")
+    t = open(conf, encoding="utf-8").read()
+    j = json.loads(t[:t.rfind("}") + 1])
+    j.setdefault("firstguide", {})["finish"] = "true"
+    with open(conf, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(j, indent=4) + "\n")
 
     logs = open(os.path.join(WORK, "fakes.log"), "w")
     fake = subprocess.Popen([sys.executable, "-u", os.path.join(REPO, "tests", "slic3rutils", "fake_moonraker.py"),
