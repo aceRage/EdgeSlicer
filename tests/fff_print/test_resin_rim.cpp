@@ -177,30 +177,29 @@ TEST_CASE("Export keeps resin rim loops closed despite a seam gap", "[ResinRim]"
 
 TEST_CASE("Unsafe or unprintable resin rims stop slicing instead of exposing infill", "[ResinRim]")
 {
-    auto         config = rim_config(GENERATE("classic", "arachne"));
-    TriangleMesh plaque = make_cube(30, 30, 6);
-    SECTION("No shell") { config.set_deserialize_strict({{"top_shell_layers", 0}}); }
-    SECTION("Incomplete skin") { config.set_deserialize_strict({{"top_surface_density", "50%"}}); }
-    SECTION("No walls") { config.set_deserialize_strict({{"wall_loops", 0}}); }
-    SECTION("No floor") { config.set_deserialize_strict({{"resin_rim_layers", 30}}); }
-    SECTION("Insufficient shell depth") { config.set_deserialize_strict({{"resin_rim_layers", 28}}); }
-    SECTION("No opening")
-    {
-        config.set_deserialize_strict({{"resin_rim_wall_loops", 6}});
-        plaque = make_cube(4, 30, 6);
-    }
-    SECTION("Varying contour") { plaque = Test::mesh(Test::TestMesh::pyramid); }
+    auto config = rim_config(GENERATE("classic", "arachne"));
+    auto reject = [&](std::initializer_list<ConfigBase::SetDeserializeItem> settings, const TriangleMesh& mesh) {
+        config.set_deserialize_strict(settings);
+        Print print;
+        Model model;
+        Test::init_print({mesh}, print, model, config);
+        REQUIRE_THROWS_AS(print.process(), SlicingError);
+    };
+    const auto plaque = make_cube(30, 30, 6);
+    SECTION("No shell") { reject({{"top_shell_layers", 0}}, plaque); }
+    SECTION("Incomplete skin") { reject({{"top_surface_density", "50%"}}, plaque); }
+    SECTION("No walls") { reject({{"wall_loops", 0}}, plaque); }
+    SECTION("No floor") { reject({{"resin_rim_layers", 30}}, plaque); }
+    SECTION("Insufficient shell depth") { reject({{"resin_rim_layers", 28}}, plaque); }
+    SECTION("No opening") { reject({{"resin_rim_wall_loops", 6}}, make_cube(4, 30, 6)); }
+    SECTION("Varying contour") { reject({}, Test::mesh(Test::TestMesh::pyramid)); }
     SECTION("A one-layer floor overhangs a narrow base")
     {
-        config.set_deserialize_strict({{"top_shell_layers", 1}, {"bottom_shell_layers", 0}});
-        plaque = make_cube(15, 15, 5.2);
-        plaque.translate(7.5, 7.5, 0.);
+        auto base = make_cube(15, 15, 5.2);
+        base.translate(7.5, 7.5, 0.);
         auto cap = make_cube(30, 30, 0.8);
         cap.translate(0., 0., 5.2);
-        plaque.merge(cap);
+        base.merge(cap);
+        reject({{"top_shell_layers", 1}, {"bottom_shell_layers", 0}}, base);
     }
-    Print print;
-    Model model;
-    Test::init_print({plaque}, print, model, config);
-    REQUIRE_THROWS_AS(print.process(), SlicingError);
 }
