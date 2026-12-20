@@ -202,6 +202,8 @@ public:
     // island, the 3D connected body (across all layers) it belongs to, indexing
     // PrintObject::separated_body_bboxes(). Populated by PrintObject::prepare_infill() only when needed.
     std::vector<size_t>      lslices_separated_component_ids;
+    // Local sparse reinforcement, shared by bridge anchor prediction and toolpath generation.
+    ExPolygons               under_top_infill_mask;
 
     // BBS
     ExPolygons              loverhangs;

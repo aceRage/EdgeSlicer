@@ -40,6 +40,7 @@
 #include "Fill/FillLightning.hpp"
 #include "Format/STL.hpp"
 #include "Fill/AdaptiveInfillField.hpp"
+#include "Fill/UnderTopInfill.hpp"
 #include "format.hpp"
 #include "LocalesUtils.hpp"
 
@@ -749,6 +750,9 @@ void PrintObject::prepare_infill()
             }
         }
     }
+
+    // Bridge anchoring already generates sparse lines. Both passes must see the same density.
+    this->prepare_under_top_infill();
 
     // the following step needs to be done before combination because it may need
     // to remove only half of the combined infill
@@ -2228,6 +2232,9 @@ bool PrintObject::invalidate_state_by_config_options(
 #endif
         } else if (
                opt_key == "interface_shells"
+            || opt_key == "under_top_infill_layers"
+            || opt_key == "under_top_infill_density"
+            || opt_key == "under_top_infill_scope"
             || opt_key == "infill_multiline"
             || opt_key == "infill_combination"
             || opt_key == "infill_combination_max_layer_height"
@@ -6862,6 +6869,51 @@ void PrintObject::clip_fill_surfaces()
     }
 }
 
+void PrintObject::prepare_under_top_infill()
+{
+    const int         depth   = m_config.under_top_infill_layers.value;
+    const double      target  = m_config.under_top_infill_density.value;
+    const bool        enabled = depth > 0 && target >= 1. && target <= 99. && !m_print->config().spiral_mode;
+    UnderTopInfill    projection(depth, m_config.under_top_infill_scope.value == UnderTopInfillScope::TopmostOnly);
+    const ExPolygons* upper_slices = nullptr;
+
+    for (auto it = m_layers.rbegin(); it != m_layers.rend(); ++it) {
+        Layer& layer = **it;
+        layer.under_top_infill_mask.clear(); // Also clear stale masks when the feature is switched off.
+        if (!enabled)
+            continue;
+
+        m_print->throw_if_canceled();
+        ExPolygons tops, solid, sparse, already_dense;
+        bool       has_fill = false;
+        for (const LayerRegion* region : layer.regions()) {
+            const PrintRegionConfig& rc = region->region().config();
+            const bool eligible = rc.sparse_infill_density.value > 0. && region->adaptive_merge_patches.empty() &&
+                                  supports_under_top_infill(rc.sparse_infill_pattern.value, rc.adaptive_infill_mode.value);
+            has_fill |= !region->fill_surfaces.empty();
+            for (const Surface& surface : region->fill_surfaces.surfaces) {
+                if (surface.is_top() && rc.top_shell_layers.value > 0 && rc.top_surface_density.value > 0.)
+                    tops.push_back(surface.expolygon);
+                else if (projection.active()) {
+                    if (surface.surface_type == stInternalSolid)
+                        solid.push_back(surface.expolygon);
+                    else if (surface.surface_type == stInternal && eligible) {
+                        sparse.push_back(surface.expolygon);
+                        if (rc.sparse_infill_density.value >= target)
+                            already_dense.push_back(surface.expolygon);
+                    }
+                }
+            }
+        }
+        layer.under_top_infill_mask = projection.step(std::move(tops), solid, sparse, upper_slices);
+        // A denser height modifier consumes one layer of the band without changing its own paths.
+        if (!already_dense.empty() && !layer.under_top_infill_mask.empty())
+            layer.under_top_infill_mask = diff_ex(layer.under_top_infill_mask, already_dense);
+        // A walls-only rim retains its original slice outline but does not cover the floor below.
+        upper_slices = has_fill ? &layer.lslices : nullptr;
+    }
+}
+
 void PrintObject::discover_horizontal_shells()
 {
     BOOST_LOG_TRIVIAL(trace) << "discover_horizontal_shells()";
@@ -7121,6 +7173,14 @@ void PrintObject::combine_infill()
                 if (layer->id() == 0)
                     // Skip first print layer (which may not be first layer in array because of raft).
                     continue;
+                // A reinforced sparse layer must print at its own Z, never as part of a taller bead.
+                if (!layer->under_top_infill_mask.empty()) {
+                    if (num_layers > 0)
+                        combine[layer_idx - 1] = num_layers;
+                    current_height = 0.;
+                    num_layers = 0;
+                    continue;
+                }
                 // Check whether the combination of this layer with the lower layers' buffer
                 // would exceed max layer height or max combined layer count.
                 // BBS: automatically calculate how many layers should be combined
