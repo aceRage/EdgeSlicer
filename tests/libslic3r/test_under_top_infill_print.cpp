@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -8,17 +9,19 @@
 using namespace Slic3r;
 
 namespace {
-double sparse_length(const Layer& layer)
+Polylines sparse_paths(const Layer& layer)
 {
-    double length = 0.;
+    Polylines lines;
     for (const LayerRegion* region : layer.regions()) {
         const auto paths = region->fills.flatten();
         for (const auto* path : paths.entities)
             if (path->role() == erInternalInfill)
-                length += path->length();
+                path->collect_polylines(lines);
     }
-    return length;
+    return lines;
 }
+
+double sparse_length(const Layer& layer) { return total_length(sparse_paths(layer)); }
 } // namespace
 
 TEST_CASE("Reinforcement changes sparse extrusion below a thickness-limited top shell", "[UnderTopInfill][Print]")
@@ -82,5 +85,85 @@ TEST_CASE("Reinforcement changes sparse extrusion below a thickness-limited top 
         object = slice();
         CHECK(object->get_layer(15)->under_top_infill_mask.empty());
         CHECK(sparse_length(*object->get_layer(15)) > 0.8 * base);
+    }
+    SECTION("A denser modifier counts toward the depth without terminating the band")
+    {
+        plate->layer_config_ranges[{3.0, 3.2}].set_key_value("sparse_infill_density", new ConfigOptionPercent(60));
+        object = slice();
+        CHECK(object->get_layer(15)->under_top_infill_mask.empty());
+        CHECK_FALSE(object->get_layer(14)->under_top_infill_mask.empty());
+        CHECK_FALSE(object->get_layer(13)->under_top_infill_mask.empty());
+        CHECK(object->get_layer(12)->under_top_infill_mask.empty());
+    }
+}
+
+TEST_CASE("Reinforcement follows a local terrace and respects object overrides", "[UnderTopInfill][Print]")
+{
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2},
+                                   {"sparse_infill_density", "10%"},
+                                   {"sparse_infill_pattern", "rectilinear"},
+                                   {"top_shell_layers", 4},
+                                   {"under_top_infill_layers", 3},
+                                   {"under_top_infill_density", "40%"}});
+    Model model;
+    for (int i = 0; i < 2; ++i) {
+        auto* plate = model.add_object();
+        plate->add_volume(make_cube(60., 30., 4.));
+        plate->add_volume(make_cube(30., 30., 2.))->translate(0., 0., 4.);
+        plate->add_instance()->set_offset(Vec3d(40. + i * 75., 40., 0.));
+        plate->ensure_on_bed();
+        if (i == 1)
+            plate->config.set_key_value("under_top_infill_scope",
+                                        new ConfigOptionEnum<UnderTopInfillScope>(UnderTopInfillScope::TopmostOnly));
+    }
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.objects().size() == 2);
+
+    int reinforced = 0;
+    for (const PrintObject* object : print.objects()) {
+        REQUIRE(object->layer_count() == 30);
+        CHECK_FALSE(object->get_layer(25)->under_top_infill_mask.empty());
+        // Only the right half is below the lower top. Measure inside equal windows, clear of anchors.
+        const Layer& layer = *object->get_layer(14);
+        const auto   lines = sparse_paths(layer);
+        BoundingBox  left = get_extents(layer.lslices), right = left;
+        left.max.x() = right.min.x() = left.center().x();
+        left.offset(-scale_(4.));
+        right.offset(-scale_(4.));
+        const double low  = total_length(intersection_pl(lines, left.polygon()));
+        const double high = total_length(intersection_pl(lines, right.polygon()));
+        REQUIRE(low > 0.);
+        if (object->config().under_top_infill_scope.value == UnderTopInfillScope::AllExposed) {
+            ++reinforced;
+            CHECK(high > 2.5 * low);
+        } else {
+            CHECK(layer.under_top_infill_mask.empty());
+            CHECK(high < 1.5 * low);
+        }
+    }
+    CHECK(reinforced == 1);
+
+    // The left half should still combine through layers 14–15 while the right prints on both.
+    config.set_deserialize_strict({{"infill_combination", true}, {"infill_combination_max_layer_height", "100%"}});
+    print.apply(model, config);
+    print.process();
+    for (const PrintObject* object : print.objects()) {
+        if (object->config().under_top_infill_scope.value != UnderTopInfillScope::AllExposed)
+            continue;
+        const Layer& layer    = *object->get_layer(14);
+        bool         combined = false;
+        for (const LayerRegion* region : layer.regions())
+            for (const Surface& surface : region->fill_surfaces.surfaces)
+                if (surface.surface_type == stInternal && surface.thickness_layers > 1) {
+                    combined = true;
+                    CHECK(intersection_ex(surface.expolygon, layer.under_top_infill_mask).empty());
+                }
+        CHECK(combined);
+        CHECK(sparse_length(*object->get_layer(13)) > 0.);
     }
 }

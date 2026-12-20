@@ -6905,7 +6905,7 @@ void PrintObject::prepare_under_top_infill()
                 }
             }
         }
-        layer.under_top_infill_mask = projection.step(std::move(tops), solid, sparse, upper_slices);
+        layer.under_top_infill_mask = projection.step(std::move(tops), std::move(solid), sparse, upper_slices);
         // A denser height modifier consumes one layer of the band without changing its own paths.
         if (!already_dense.empty() && !layer.under_top_infill_mask.empty())
             layer.under_top_infill_mask = diff_ex(layer.under_top_infill_mask, already_dense);
@@ -7173,14 +7173,6 @@ void PrintObject::combine_infill()
                 if (layer->id() == 0)
                     // Skip first print layer (which may not be first layer in array because of raft).
                     continue;
-                // A reinforced sparse layer must print at its own Z, never as part of a taller bead.
-                if (!layer->under_top_infill_mask.empty()) {
-                    if (num_layers > 0)
-                        combine[layer_idx - 1] = num_layers;
-                    current_height = 0.;
-                    num_layers = 0;
-                    continue;
-                }
                 // Check whether the combination of this layer with the lower layers' buffer
                 // would exceed max layer height or max combined layer count.
                 // BBS: automatically calculate how many layers should be combined
@@ -7215,11 +7207,6 @@ void PrintObject::combine_infill()
             // Start looping from the second layer and intersect the current intersection with it.
             for (size_t i = 1; i < layerms.size(); ++ i)
                 intersection = intersection_ex(layerms[i]->fill_surfaces.filter_by_type(surface_type), intersection);
-            double area_threshold = layerms.front()->infill_area_threshold();
-            if (! intersection.empty() && area_threshold > 0.)
-                intersection.erase(std::remove_if(intersection.begin(), intersection.end(),
-                    [area_threshold](const ExPolygon &expoly) { return expoly.area() <= area_threshold; }),
-                    intersection.end());
             if (intersection.empty())
                 continue;
 //            Slic3r::debugf "  combining %d %s regions from layers %d-%d\n",
@@ -7242,6 +7229,25 @@ void PrintObject::combine_infill()
                   infill_pattern == ipHoneycomb     ||
                   infill_pattern == ipLateralHoneycomb) ? 1.5f : 0.5f) *
                     layerms.back()->flow(frSolidInfill).scaled_width();
+            // Keep each reinforced footprint at its own Z without disabling combination
+            // elsewhere. Allow for the clearance subsequently removed on the lower layers.
+            if (!use_solid_infill) {
+                ExPolygons reinforced;
+                for (const LayerRegion *layerm : layerms) {
+                    const ExPolygons &mask = layerm->layer()->under_top_infill_mask;
+                    if (!mask.empty())
+                        append(reinforced, intersection_ex(intersection, mask));
+                }
+                if (!reinforced.empty())
+                    intersection = diff_ex(intersection, offset(union_ex(reinforced), clearance_offset));
+            }
+            const double area_threshold = layerms.front()->infill_area_threshold();
+            if (area_threshold > 0.)
+                intersection.erase(std::remove_if(intersection.begin(), intersection.end(),
+                    [area_threshold](const ExPolygon &expoly) { return expoly.area() <= area_threshold; }),
+                    intersection.end());
+            if (intersection.empty())
+                continue;
             for (ExPolygon &expoly : intersection)
                 polygons_append(intersection_with_clearance, offset(expoly, clearance_offset));
             for (LayerRegion *layerm : layerms) {

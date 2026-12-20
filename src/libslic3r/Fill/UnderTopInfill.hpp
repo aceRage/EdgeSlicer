@@ -18,15 +18,18 @@ public:
 
     bool active() const { return !m_shell.empty() || !m_bands.empty(); }
 
-    ExPolygons step(ExPolygons tops, const ExPolygons& solid, const ExPolygons& sparse, const ExPolygons* upper_slices)
+    ExPolygons step(ExPolygons tops, ExPolygons solid, const ExPolygons& sparse, const ExPolygons* upper_slices)
     {
         if (m_depth <= 0)
             return {};
 
+        // Covered top fill (e.g. material interfaces or top expansion) can continue a
+        // shell from above, but only the exposed part may start a new projection.
+        if (!m_shell.empty())
+            append(solid, tops);
         if (m_topmost_only && m_seen_top)
             tops.clear();
         else if (!tops.empty() && upper_slices)
-            // Interface shells and top expansion can label covered areas as stTop.
             tops = diff_ex(tops, *upper_slices);
         m_seen_top |= !tops.empty();
 

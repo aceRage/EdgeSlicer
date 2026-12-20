@@ -47,9 +47,11 @@ TEST_CASE("Different top heights reinforce only the sparse footprint beneath eac
     // The lower top has been expanded into the upper part. The actual exposure ends at x = 20.
     CHECK(projection.step(left, {}, {}, nullptr).empty());
     CHECK(projection.step({}, left, {}, &left).empty());
-    check_mask(projection.step(strip(18, 40), {}, left, &left), left);
+    check_mask(projection.step(strip(18, 40), {}, strip(0, 18), &left), strip(0, 18));
     check_mask(projection.step({}, right, left, &plate), left);
-    check_mask(projection.step({}, {}, plate, &plate), topmost ? ExPolygons{} : right);
+    // The covered 18–20 strip was still shell, not a new top and not sparse. Its second
+    // sparse layer coincides with the first sparse layer under the exposed right terrace.
+    check_mask(projection.step({}, {}, plate, &plate), topmost ? strip(18, 20) : strip(18, 40));
     check_mask(projection.step({}, {}, plate, &plate), topmost ? ExPolygons{} : right);
     CHECK(projection.step({}, {}, plate, &plate).empty());
 }
