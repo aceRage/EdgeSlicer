@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 
 #include "libslic3r/Exception.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
 #include "test_data.hpp"
 
@@ -11,6 +12,8 @@ namespace {
 DynamicPrintConfig rim_config(const char* generator)
 {
     auto config = DynamicPrintConfig::full_print_config();
+    REQUIRE(config.opt_int("resin_rim_layers") == 0);
+    REQUIRE(config.opt_int("resin_rim_wall_loops") == 0);
     config.set_deserialize_strict({{"layer_height", 0.2},
                                    {"initial_layer_print_height", 0.2},
                                    {"wall_generator", generator},
@@ -44,8 +47,11 @@ void check_rim(const Layer& layer, size_t count)
     REQUIRE(walls.entities.size() == count);
     for (const ExtrusionEntity* wall : walls.entities) {
         CHECK(is_perimeter(wall->role()));
-        CHECK(wall->is_loop());
-        CHECK(wall->first_point() == wall->last_point());
+        const auto* loop = dynamic_cast<const ExtrusionLoop*>(wall);
+        REQUIRE(loop != nullptr);
+        REQUIRE_FALSE(loop->paths.empty());
+        for (size_t i = 0; i < loop->paths.size(); ++i)
+            CHECK(loop->paths[i].last_point() == loop->paths[(i + 1) % loop->paths.size()].first_point());
     }
 }
 
@@ -117,6 +123,58 @@ TEST_CASE("Resin rim respects minimum shell thickness and re-slices without stal
     CHECK_FALSE(has_fill(layer(26), erIroning));
 }
 
+TEST_CASE("A resin rim applies to its object only", "[ResinRim]")
+{
+    auto config = rim_config(GENERATE("classic", "arachne"));
+    config.set_deserialize_strict({{"resin_rim_layers", 0}});
+    Print print;
+    Model model;
+    Test::init_print({make_cube(30, 30, 6), make_cube(20, 20, 6)}, print, model, config);
+    model.objects[1]->config.set("resin_rim_layers", 3);
+    model.objects[1]->config.set("resin_rim_wall_loops", 1);
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.objects().size() == 2);
+    for (const PrintObject* object : print.objects()) {
+        if (object->model_object()->id() == model.objects[1]->id()) {
+            check_rim(*object->get_layer(29), 1);
+            CHECK(has_fill(*object->get_layer(26), erTopSolidInfill));
+        } else {
+            CHECK(has_fill(*object->get_layer(29), erTopSolidInfill));
+            CHECK_FALSE(has_fill(*object->get_layer(26), erTopSolidInfill));
+        }
+    }
+}
+
+TEST_CASE("Export keeps resin rim loops closed despite a seam gap", "[ResinRim]")
+{
+    auto config = rim_config(GENERATE("classic", "arachne"));
+    config.set_deserialize_strict(
+        {{"seam_gap", "2"}, {"use_relative_e_distances", true}, {"machine_start_gcode", ""}, {"machine_end_gcode", ""}});
+    Print print;
+    Model model;
+    Test::init_print({make_cube(30, 30, 6)}, print, model, config);
+    GCodeReader reader;
+    reader.apply_config(config);
+    std::vector<std::pair<Vec2d, Vec2d>> runs;
+    bool                                 printing = false;
+    reader.parse_buffer(Test::gcode(print), [&](GCodeReader& parser, const GCodeReader::GCodeLine& line) {
+        if (line.dist_XY(parser) < EPSILON)
+            return;
+        if (line.new_Z(parser) < 5.5 || !line.extruding(parser)) {
+            printing = false;
+            return;
+        }
+        if (!printing)
+            runs.emplace_back(Vec2d(parser.x(), parser.y()), Vec2d::Zero());
+        runs.back().second = Vec2d(line.new_X(parser), line.new_Y(parser));
+        printing           = true;
+    });
+    REQUIRE(runs.size() == 6);
+    for (const auto& run : runs)
+        CHECK((run.second - run.first).norm() < 0.002);
+}
+
 TEST_CASE("Unsafe or unprintable resin rims stop slicing instead of exposing infill", "[ResinRim]")
 {
     auto         config = rim_config(GENERATE("classic", "arachne"));
@@ -132,6 +190,15 @@ TEST_CASE("Unsafe or unprintable resin rims stop slicing instead of exposing inf
         plaque = make_cube(4, 30, 6);
     }
     SECTION("Varying contour") { plaque = Test::mesh(Test::TestMesh::pyramid); }
+    SECTION("A one-layer floor overhangs a narrow base")
+    {
+        config.set_deserialize_strict({{"top_shell_layers", 1}, {"bottom_shell_layers", 0}});
+        plaque = make_cube(15, 15, 5.2);
+        plaque.translate(7.5, 7.5, 0.);
+        auto cap = make_cube(30, 30, 0.8);
+        cap.translate(0., 0., 5.2);
+        plaque.merge(cap);
+    }
     Print print;
     Model model;
     Test::init_print({plaque}, print, model, config);

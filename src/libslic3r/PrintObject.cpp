@@ -9,6 +9,7 @@
 #include "FineDetail.hpp"
 #include "Geometry.hpp"
 #include "I18N.hpp"
+#include "ImageRowWalls.hpp"
 #include "Layer.hpp"
 #include "LocalesUtils.hpp"
 #include "MixedFilament.hpp"
@@ -587,6 +588,12 @@ void PrintObject::validate_resin_rim() const
             _u8L("Resin rim requires wall loops, top shell layers and a 100% top surface. Do not replace the shell with infill."));
     if (rc.offset_layers)
         throw SlicingError(_u8L("Turn off offset layers to print a resin rim."));
+    if (image_row_wall_configured_virtual_id(*this, (*active)->region()) != 0)
+        throw SlicingError(_u8L("Resin rim walls cannot be split into image filament runs. Select a regular wall filament."));
+    // A one-layer shell can otherwise be both roof and overhang. Bottom/bridge takes
+    // precedence there, and zero bottom shells would expose sparse infill beside a valid skin.
+    if (!diff_ex(floor.lslices, m_layers[floor_idx - 1]->lslices, ApplySafetyOffset::Yes).empty())
+        throw SlicingError(_u8L("The resin rim floor must be supported across its whole outline. Reduce the rim height."));
 
     // Use the same physical thickness rule as shell discovery, including variable-height layers.
     size_t first = floor_idx;
@@ -907,9 +914,12 @@ void PrintObject::infill()
             // Check before ironing, which could otherwise disguise an empty floor.
             const Layer &floor = *m_layers[this->shell_layer_count() - 1];
             if (std::none_of(floor.regions().begin(), floor.regions().end(), [](const LayerRegion *region) {
-                    return region->fill_surfaces.has(stTop) && contains_top_skin(&region->fills);
+                    const auto &surfaces = region->fill_surfaces.surfaces;
+                    return !surfaces.empty() && std::all_of(surfaces.begin(), surfaces.end(), [](const Surface &s) {
+                        return s.surface_type == stTop;
+                    }) && contains_top_skin(&region->fills);
                 }))
-                throw SlicingError(_u8L("The resin rim floor has no printable top surface. Reduce the wall count or change the top pattern."));
+                throw SlicingError(_u8L("The resin rim floor needs a complete top surface. Reduce the wall count or change the top pattern."));
         }
         /*  we could free memory now, but this would make this step not idempotent
         ### $_->fill_surfaces->clear for map @{$_->regions}, @{$object->layers};

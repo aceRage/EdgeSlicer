@@ -11262,7 +11262,8 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Strength");
     def->sidetext = L("layers");
     def->tooltip = L("Lower the solid top shell by this many layers and print only walls above it. The object height stays the same. "
-                     "Use a flat, uniform top with 100% top surface density. Check the preview and test for leaks before pouring resin. "
+                     "Use a flat, uniform top with 100% top surface density. Rim walls use zero seam gap. "
+                     "Check the preview and test for leaks before pouring resin. "
                      "Set to 0 to disable.");
     def->min = 0;
     def->mode = comAdvanced;
