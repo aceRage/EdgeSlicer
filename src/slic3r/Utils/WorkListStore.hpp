@@ -190,6 +190,11 @@ public:
     // Whether the hub should stay up for the Work List with no window and no phone access: the
     // setting is on and wants_watching() holds (an armed automatic job, a send or print to follow).
     bool keeps_hub(Time now) const;
+    // Follow-up on #1566: why the hub cannot start a hidden EdgeSlicer on this data dir ("" = it can).
+    // Memory only, set by the hub each round; while set (and the setting is on) the jobs that wait
+    // for a window say so in words, and list() reports it as "dispatcher_blocked".
+    void        set_dispatcher_blocked(const std::string& why);
+    std::string dispatcher_blocked() const;
 
     // For tests and the hub's own log.
     Document           snapshot() const;
@@ -240,6 +245,7 @@ private:
     // never bumps rev), what each job was last notified for, and the notices not yet sent.
     std::map<std::string, std::pair<std::string, Time>> m_state_seen;
     std::map<std::string, AutoWait>                     m_auto_waits;
+    std::string                                         m_dispatcher_blocked; // follow-up on #1566
     std::map<std::string, Block>                        m_notified;
     std::vector<nlohmann::json>                         m_outbox;
 };

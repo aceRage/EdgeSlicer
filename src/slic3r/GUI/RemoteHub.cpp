@@ -4783,6 +4783,7 @@ struct Instance
     std::string attention_reason;
     bool        alive { false };
     bool        dispatcher { false };            // Work List PR 10: a hidden dispatcher a hub started
+    bool        settled { true };                // a dispatcher: its start-up (the first-run check) has run
 };
 
 class HubServer
@@ -5030,6 +5031,9 @@ private:
     std::string                      m_wl_disp_last_sig;
     std::string                      m_wl_disp_last_spawn_verdict; // logged on change only
     void*                            m_wl_disp_job { nullptr };    // Windows: kill-on-close job, so it never outlives the hub
+    // Follow-up on #1566: a dispatcher asked for attention (first-run setup, no printer...). No other
+    // is started until a window is opened on this PC (a person can fix it there) or the setting goes off.
+    std::string                      m_wl_disp_attention;
     std::string                    m_token;
     // The last few links this hub replaced. They authenticate nothing - they exist so a phone
     // that still has one is told what happened instead of getting a bare 404.
@@ -8246,6 +8250,7 @@ std::vector<Instance> HubServer::instances(bool probe)
             inst.needs_attention  = j.value("needs_attention", false);
             inst.attention_reason = j.value("attention_reason", "");
             inst.dispatcher       = j.value("dispatcher", false);
+            inst.settled          = j.value("settled", !inst.dispatcher); // a dispatcher says so once its start-up ran
             inst.title   = j.value("title", "");
             inst.path    = j.value("path", "");
         } catch (...) {}
@@ -8607,7 +8612,9 @@ std::pair<int, std::string> HubServer::instance_post(long pid, const std::string
 bool HubServer::worklist_executor_available(long prefer_pid, bool exclude_dispatchers)
 {
     for (const Instance& inst : instances(false))
-        if (inst.alive && inst.port > 0 && !(exclude_dispatchers && inst.dispatcher) && (prefer_pid <= 0 || inst.pid == prefer_pid)) return true;
+        if (inst.alive && inst.port > 0 && !(exclude_dispatchers && inst.dispatcher) &&
+            WorkListDispatcher::takes_tickets(inst.dispatcher, inst.settled, inst.needs_attention) && (prefer_pid <= 0 || inst.pid == prefer_pid))
+            return true;
     // The window that asked is gone: any other live window may execute it.
     if (prefer_pid > 0) return worklist_executor_available(0, exclude_dispatchers);
     return false;
@@ -8621,6 +8628,8 @@ bool HubServer::worklist_dispatch(long prefer_pid, const std::string& ticket, st
         if (inst.alive && inst.port > 0) {
             // PR 10: a person's Start never goes to the hidden dispatcher (it runs automatic starts only).
             if (exclude_dispatchers && inst.dispatcher) continue;
+            // Follow-up on #1566: never one still starting up, or one that asked for attention.
+            if (!WorkListDispatcher::takes_tickets(inst.dispatcher, inst.settled, inst.needs_attention)) continue;
             if (inst.pid == prefer_pid) order.insert(order.begin(), inst.pid);
             else if (!only) order.push_back(inst.pid);
         }
@@ -8850,6 +8859,27 @@ void HubServer::worklist_dispatcher_tick(bool full)
     const WorkList::Store::DispatcherNeed need = m_worklist->dispatcher_need(rows, wnow, wl_local_minute(wnow));
     const bool                           enabled = m_worklist->hidden_dispatcher_on();
 
+    // Follow-up on #1566: can a hidden EdgeSlicer work on this data dir at all? Not before the first-run
+    // setup is finished (it would stop at the wizard), and not after one asked for attention, until a
+    // window is opened here. The settings file is only read (shared, like the access codes).
+    std::string block;
+    if (enabled) {
+        std::string conf_text;
+        const bool  conf_read = read_whole_file_shared((fs::path(data_dir()) / (SLIC3R_APP_KEY ".conf")).string(), conf_text);
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        if (windows > 0) m_wl_disp_attention.clear(); // a person opened EdgeSlicer here: they can see to it
+        if (registered && attention && m_wl_disp_attention.empty()) {
+            m_wl_disp_attention = attention_reason.empty() ? std::string("it asked for attention") : attention_reason;
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List hidden dispatcher pid " << mine << " asked for attention (" << m_wl_disp_attention
+                                       << "); no other is started until an EdgeSlicer window is opened on this PC";
+        }
+        block = WorkListDispatcher::spawn_block(conf_read, conf_read && WorkListDispatcher::setup_finished(conf_text), m_wl_disp_attention);
+    } else {
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        m_wl_disp_attention.clear();
+    }
+    m_worklist->set_dispatcher_blocked(block);
+
     std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
     WlDispatcher& d = m_wl_disp;
     if (d.pid > 0) {
@@ -8945,6 +8975,7 @@ void HubServer::worklist_dispatcher_tick(bool full)
     in.last_end         = m_wl_disp_last_end;
     in.idle_runs        = m_wl_disp_idle_runs;
     in.last_signature   = m_wl_disp_last_sig;
+    in.blocked          = block;
     const WorkListDispatcher::Spawn verdict = WorkListDispatcher::should_spawn(in);
     if (verdict != WorkListDispatcher::Spawn::Yes) {
         // Logged when it changes, and only once there is something to say (the setting is on).
@@ -8952,7 +8983,8 @@ void HubServer::worklist_dispatcher_tick(bool full)
         if (key != m_wl_disp_last_spawn_verdict) {
             m_wl_disp_last_spawn_verdict = key;
             if (enabled && !need.jobs.empty())
-                BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher not started (" << WorkListDispatcher::spawn_name(verdict) << ") for "
+                BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher not started (" << WorkListDispatcher::spawn_name(verdict)
+                                        << (verdict == WorkListDispatcher::Spawn::Blocked ? ": " + block : std::string()) << ") for "
                                         << need.jobs.size() << " job(s) that wait for a window";
         }
         return;

@@ -17,6 +17,8 @@ Rows:
   D2  a dispatcher stopped mid-send (the fake holds the upload; the test stops the dispatcher by its
       PID, after checking the PID is this install's EdgeSlicer.exe): within seconds the job is Unknown
       and the lane paused; nothing is sent again and no new dispatcher is started for it
+  D3  (runs between D0 and D1) setting on while the data dir's first-run setup is not finished: no
+      dispatcher is started, the list and the job say why in words, nothing is sent
 Nothing here contacts a real printer.
 
 usage: python tests/phone/test_worklist_dispatcher_e2e.py --exe=<install>/EdgeSlicer.exe [--work=<scratch dir>]
@@ -55,6 +57,22 @@ U1_ENC = urllib.parse.quote(U1, safe="")
 U1_PRESET, U1_PROCESS, U1_FIL = "Snapmaker U1 (0.4 nozzle)", "0.20mm Standard @Snapmaker U1 (0.4 nozzle)", "Generic PLA @U1 0.4 nozzle"
 
 SPAWNED = set()  # every dispatcher pid seen (for the final clean-up, by PID only)
+
+
+def conf_json():
+    t = open(os.path.join(DD, "EdgeSlicer.conf"), encoding="utf-8").read()
+    return json.loads(t[:t.rfind("}") + 1])
+
+
+def setup_finished():
+    return str((conf_json().get("firstguide") or {}).get("finish", "")).lower() in ("true", "1")
+
+
+def set_setup_finished():
+    j = conf_json()
+    j.setdefault("firstguide", {})["finish"] = "true"
+    with open(os.path.join(DD, "EdgeSlicer.conf"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(j, indent=4) + "\n")
 
 
 def free_port(host="127.0.0.1"):
@@ -298,14 +316,8 @@ def main():
     lan = {"devices": [{"id": U1_SN, "name": "Dispatcher U1", "model": "Snapmaker U1", "ip": "127.0.0.1", "port": mport, "added_by": "manual"}]}
     g.make_datadir(TEMPLATE, DD, gcode, "Snapmaker U1", "Snapmaker", snapmaker_lan=lan)
     shutil.rmtree(os.path.join(DD, "plugins"), ignore_errors=True)
-    # A real install has finished its first-run setup; a hidden EdgeSlicer that would still need it
-    # raises attention, and the hub then (rightly) asks its dispatcher to quit.
-    conf = os.path.join(DD, "EdgeSlicer.conf")
-    t = open(conf, encoding="utf-8").read()
-    j = json.loads(t[:t.rfind("}") + 1])
-    j.setdefault("firstguide", {})["finish"] = "true"
-    with open(conf, "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(j, indent=4) + "\n")
+    # The template copy has not finished its first-run setup: D3 runs on it as it is, then the test
+    # finishes it (set_setup_finished) as a real install has.
 
     logs = open(os.path.join(WORK, "fakes.log"), "w")
     fake = subprocess.Popen([sys.executable, "-u", os.path.join(REPO, "tests", "slic3rutils", "fake_moonraker.py"),
@@ -351,11 +363,35 @@ def main():
                 "the job waits, nothing was sent (%s, %s)" % (j.get("state"), (j.get("auto_wait") or {}).get("reason")))
         L.check("hidden dispatcher pid" not in hub_log(), "hub.log names no dispatcher")
 
-        L.row("D1", "setting on: one hidden dispatcher, exactly one send, then it quits")
+        L.row("D3", "setting on, first-run setup not finished: no dispatcher, the reason in words, nothing sent")
+        L.check(not setup_finished(), "the data dir's first-run setup is not finished")
         st, r = hub.post("/settings", {"rev": hub.rev(), "hidden_dispatcher": True})
         L.check(st == 400 and r.get("code") == "acknowledge_required", "on without the acknowledgement is refused (%s %s)" % (st, r.get("code")))
         st, r = hub.post("/settings", {"rev": hub.rev(), "hidden_dispatcher": True, "acknowledged": True})
         L.check(st == 200 and hub.list().get("settings", {}).get("hidden_dispatcher") is True, "on with it is taken (%s %s)" % (st, r.get("code", "")))
+        seen = set()
+        t0 = time.time()
+        while time.time() - t0 < 50:  # five printer polls: the hub would have started one by now
+            i = hub.instances()
+            seen.add("no answer" if i is None else len(i))
+            time.sleep(3)
+        L.check(seen == {0}, "no EdgeSlicer process was started, the hub answered every time (seen %s)" % sorted(str(x) for x in seen))
+        lst = hub.list()
+        j = next((x for x in lst.get("jobs", []) if x.get("id") == j1), {})
+        w = j.get("auto_wait") or {}
+        L.check("first-run setup is not finished" in (lst.get("dispatcher_blocked") or ""), "the list says why (%s)" % lst.get("dispatcher_blocked"))
+        L.check(w.get("reason") == "needs_slicer" and "first-run setup is not finished" in (w.get("text") or "")
+                and "Open EdgeSlicer on this PC" in (w.get("text") or ""), "the job says why, in words (%s)" % w.get("text"))
+        L.check(j.get("state") not in ("sending", "printing") and fake_files(ctl).get("uploads", 0) == 0 and start_requests(ctl) == 0,
+                "nothing was sent (%s)" % j.get("state"))
+        log = hub_log()
+        L.check("hidden dispatcher not started (blocked: EdgeSlicer's first-run setup is not finished" in log
+                and "started a hidden dispatcher" not in log, "hub.log: not started (blocked), and no dispatcher was started")
+
+        L.row("D1", "setting on: one hidden dispatcher, exactly one send, then it quits")
+        # A real install has finished its first-run setup: the hub reads the flag each round.
+        set_setup_finished()
+        L.check(setup_finished(), "the first-run setup is now finished")
         d, most = wait_dispatcher(hub, 150)
         L.check(d is not None, "the hub started a dispatcher (%s)" % d)
         dpid = (d or {}).get("pid", 0)

@@ -289,9 +289,16 @@ json Store::list_locked(Time now) const
     // PR 7: why each automatic job waits, as the last scheduler tick saw it (memory only).
     for (json& row : o["jobs"]) {
         const auto w = m_auto_waits.find(row.value("id", std::string()));
-        if (w != m_auto_waits.end())
+        if (w != m_auto_waits.end()) {
             row["auto_wait"] = { { "reason", block_name(w->second.reason) }, { "printer_name", w->second.printer },
                                  { "text", wait_text(w->second.reason, w->second.printer) } };
+            // Follow-up on #1566: no window, and the hub cannot start a hidden EdgeSlicer for it either.
+            if (w->second.reason == Block::NeedsSlicer && m_doc.settings.hidden_dispatcher && !m_dispatcher_blocked.empty()) {
+                row["auto_wait"]["dispatcher_blocked"] = m_dispatcher_blocked;
+                row["auto_wait"]["text"] = "Waiting: no EdgeSlicer window is open, and the hidden one cannot start it: " + m_dispatcher_blocked +
+                                           ". Open EdgeSlicer on this PC once to fix that.";
+            }
+        }
     }
     o["plate_tokens"] = json::object();
     for (const auto& kv : m_doc.tokens) {
@@ -313,6 +320,7 @@ json Store::list_locked(Time now) const
         quiet = { { "start_min", m_doc.settings.quiet.start_min }, { "end_min", m_doc.settings.quiet.end_min } };
     o["settings"]      = { { "stagger_s", m_doc.settings.stagger_s }, { "quiet_hours", quiet },
                            { "hidden_dispatcher", m_doc.settings.hidden_dispatcher } }; // PR 10
+    if (m_doc.settings.hidden_dispatcher && !m_dispatcher_blocked.empty()) o["dispatcher_blocked"] = m_dispatcher_blocked;
     o["last_start_at"] = m_doc.last_start_at;
     o["caps"]     = { { "open_jobs", open_jobs(m_doc) }, { "max_open_jobs", MAX_OPEN_JOBS }, { "payload_bytes", payload_bytes(m_doc) },
                       { "max_payload_bytes", MAX_PAYLOAD_BYTES } };
@@ -1237,6 +1245,18 @@ bool Store::ticket_open(const std::string& ticket, Time now) const
     for (const InFlight& f : m_inflight)
         if (f.ticket == ticket) return now - f.made <= (f.redeemed ? SEND_DEADLINE_S : TICKET_TTL_S);
     return false;
+}
+
+void Store::set_dispatcher_blocked(const std::string& why)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_dispatcher_blocked = why;
+}
+
+std::string Store::dispatcher_blocked() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_dispatcher_blocked;
 }
 
 bool Store::keeps_hub(Time now) const

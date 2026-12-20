@@ -1,5 +1,7 @@
 #include "WorkListDispatcher.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <set>
 
@@ -87,6 +89,7 @@ const char* spawn_name(Spawn s)
     case Spawn::NoDispatch: return "no_dispatch";
     case Spawn::WindowOpen: return "window_open";
     case Spawn::Running: return "running";
+    case Spawn::Blocked: return "blocked";
     case Spawn::NothingDue: return "nothing_due";
     case Spawn::TooSoon: return "too_soon";
     case Spawn::Backoff: return "backoff";
@@ -111,6 +114,7 @@ Spawn should_spawn(const SpawnInput& in)
     if (in.dispatch_off) return Spawn::NoDispatch;
     if (in.dispatcher_alive) return Spawn::Running;
     if (in.windows > 0) return Spawn::WindowOpen;
+    if (!in.blocked.empty()) return Spawn::Blocked;
     if (in.wanted.empty()) return Spawn::NothingDue;
     if (in.last_end > 0) {
         if (in.now - in.last_end < MIN_GAP_S) return Spawn::TooSoon;
@@ -160,6 +164,30 @@ bool self_should_quit(Time uptime, bool sending, bool hidden, bool has_project)
 {
     return uptime > SELF_LIMIT_S && !sending && hidden && !has_project;
 }
+
+bool setup_finished(const std::string& conf_text)
+{
+    const size_t end = conf_text.rfind('}');
+    if (end == std::string::npos) return false;
+    const nlohmann::json j = nlohmann::json::parse(conf_text.substr(0, end + 1), nullptr, false);
+    if (!j.is_object() || !j.contains("firstguide") || !j["firstguide"].is_object()) return false;
+    const nlohmann::json& f = j["firstguide"];
+    if (!f.contains("finish")) return false;
+    if (f["finish"].is_boolean()) return f["finish"].get<bool>();
+    if (!f["finish"].is_string()) return false;
+    const std::string v = f["finish"].get<std::string>();
+    return v == "true" || v == "1";
+}
+
+std::string spawn_block(bool conf_read, bool setup_done, const std::string& attention_reason)
+{
+    if (!conf_read) return "EdgeSlicer's settings on this PC could not be read";
+    if (!setup_done) return "EdgeSlicer's first-run setup is not finished on this PC";
+    if (!attention_reason.empty()) return "the hidden EdgeSlicer needed a person (" + attention_reason + ")";
+    return std::string();
+}
+
+bool takes_tickets(bool dispatcher, bool settled, bool attention) { return !dispatcher || (settled && !attention); }
 
 } // namespace WorkListDispatcher
 } // namespace Slic3r

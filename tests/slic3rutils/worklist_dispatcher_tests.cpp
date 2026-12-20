@@ -670,3 +670,119 @@ TEST_CASE("work list dispatcher: the page's switch message", "[WorkList][WorkLis
     CHECK(parse_message(R"(worklist_settings:{"rev":4,"hidden_dispatcher":"on"})").kind == Message::Kind::Invalid);
     CHECK(parse_message(R"(worklist_settings:{"rev":4,"hidden_dispatcher":true,"acknowledged":"y"})").kind == Message::Kind::Invalid);
 }
+
+// ---- a data dir a hidden EdgeSlicer cannot work on (follow-up on #1566) ------------------------------------
+
+TEST_CASE("work list dispatcher: the first-run flag is read from the settings file as the slicer reads it", "[WorkList][WorkListDispatcher]")
+{
+    CHECK(WD::setup_finished(R"({"app":{},"firstguide":{"finish":"true"}})"));
+    CHECK(WD::setup_finished(R"({"firstguide":{"finish":"1"}})"));
+    CHECK(WD::setup_finished(R"({"firstguide":{"finish":true}})"));
+    // The slicer appends a checksum comment after the JSON.
+    CHECK(WD::setup_finished("{\"firstguide\":{\"finish\":\"true\"}}\n# MD5 checksum 0123456789ABCDEF\n"));
+    CHECK_FALSE(WD::setup_finished(R"({"firstguide":{"finish":"false"}})"));
+    CHECK_FALSE(WD::setup_finished(R"({"firstguide":{"finish":"0"}})"));
+    CHECK_FALSE(WD::setup_finished(R"({"firstguide":{}})"));
+    CHECK_FALSE(WD::setup_finished(R"({"app":{}})"));
+    CHECK_FALSE(WD::setup_finished(R"({"firstguide":"true"})"));
+    CHECK_FALSE(WD::setup_finished(""));
+    CHECK_FALSE(WD::setup_finished("not json at all"));
+}
+
+TEST_CASE("work list dispatcher: no dispatcher while the data dir needs first-run setup or the last one asked for attention",
+          "[WorkList][WorkListDispatcher]")
+{
+    CHECK(WD::spawn_block(true, true, "").empty());
+    const std::string setup = WD::spawn_block(true, false, "");
+    CHECK(setup.find("first-run setup is not finished") != std::string::npos);
+    CHECK(WD::spawn_block(false, false, "").find("could not be read") != std::string::npos);
+    const std::string att = WD::spawn_block(true, true, "this slicer has no printer configured yet");
+    CHECK(att.find("needed a person (this slicer has no printer configured yet)") != std::string::npos);
+    CHECK(WD::spawn_block(true, false, "x") == setup); // the setup comes first
+
+    WD::SpawnInput in;
+    in.enabled = true;
+    in.wanted  = "a1;|sm:U1-0001@1";
+    in.blocked = setup;
+    // Never started while it holds, however long the job waits: no ~400 MB process per backoff round.
+    for (Time t = NOW; t < NOW + 2 * 24 * 3600; t += 600) {
+        in.now = t;
+        CHECK(WD::should_spawn(in) == WD::Spawn::Blocked);
+    }
+    CHECK(std::string(WD::spawn_name(WD::Spawn::Blocked)) == "blocked");
+    // A window open, or the setting off, still say so first.
+    WD::SpawnInput w = in;
+    w.windows        = 1;
+    CHECK(WD::should_spawn(w) == WD::Spawn::WindowOpen);
+    w         = in;
+    w.enabled = false;
+    CHECK(WD::should_spawn(w) == WD::Spawn::Off);
+    // Fixed: started again.
+    in.blocked.clear();
+    CHECK(WD::should_spawn(in) == WD::Spawn::Yes);
+}
+
+TEST_CASE("work list dispatcher: a dispatcher gets no job before its start-up settled or while it asks for attention",
+          "[WorkList][WorkListDispatcher]")
+{
+    // Windows take tickets as before, whatever their start-up or attention state.
+    CHECK(WD::takes_tickets(false, false, false));
+    CHECK(WD::takes_tickets(false, false, true));
+    CHECK(WD::takes_tickets(false, true, true));
+    // The dispatcher only once settled and not asking for attention.
+    CHECK(WD::takes_tickets(true, true, false));
+    CHECK_FALSE(WD::takes_tickets(true, false, false));
+    CHECK_FALSE(WD::takes_tickets(true, true, true));
+    CHECK_FALSE(WD::takes_tickets(true, false, true));
+
+    // With no executor the tick starts nothing and nothing is spent: the job keeps waiting, the plate
+    // confirmation stays usable for a dispatcher that can work.
+    Hub h;
+    for (Time s = NOW; s < NOW + 120; s += 10) CHECK(h.s.auto_tick(json::array({ u1_row("standby", s - 2) }), false, s, 12 * 60).ticket.empty());
+    CHECK(is_waiting(h.state()));
+    CHECK_FALSE(h.rule().lane_paused);
+    CHECK(h.s.dispatcher_need(json::array({ u1_closed() }), NOW + 120, 12 * 60).jobs == std::vector<std::string>{ h.id });
+}
+
+TEST_CASE("work list dispatcher: a job the hub cannot start a dispatcher for says why, in words", "[WorkList][WorkListDispatcher]")
+{
+    Hub h;
+    REQUIRE(h.s.set_settings(json{ { "rev", rev_of(h.s) }, { "hidden_dispatcher", true }, { "acknowledged", true } }, "desktop").status == 200);
+    h.s.observe_printers(json::array({ u1_closed() }), NOW);
+    REQUIRE(h.s.auto_tick(json::array({ u1_closed() }), false, NOW, 12 * 60).ticket.empty());
+    auto wait_of = [&]() {
+        const json l = h.s.list(NOW).body;
+        for (const json& j : l["jobs"])
+            if (j.value("id", std::string()) == h.id) return j.value("auto_wait", json());
+        return json();
+    };
+    // Nothing in the way: the usual words.
+    json w = wait_of();
+    REQUIRE(w.is_object());
+    CHECK(w["reason"] == "needs_slicer");
+    CHECK_FALSE(w.contains("dispatcher_blocked"));
+    CHECK_FALSE(h.s.list(NOW).body.contains("dispatcher_blocked"));
+
+    const std::string why = WD::spawn_block(true, false, "");
+    h.s.set_dispatcher_blocked(why);
+    CHECK(h.s.dispatcher_blocked() == why);
+    w = wait_of();
+    CHECK(w["reason"] == "needs_slicer");
+    CHECK(w["dispatcher_blocked"] == why);
+    const std::string text = w.value("text", std::string());
+    CHECK(text.find("first-run setup is not finished") != std::string::npos);
+    CHECK(text.find("Open EdgeSlicer on this PC") != std::string::npos);
+    CHECK(h.s.list(NOW).body["dispatcher_blocked"] == why);
+    const long long rev = rev_of(h.s);
+    CHECK(rev_of(h.s) == rev); // memory only: nothing written
+
+    // The setting off: the dispatcher is not the person's problem, the usual words again.
+    REQUIRE(h.s.set_settings(json{ { "rev", rev_of(h.s) }, { "hidden_dispatcher", false } }, "desktop").status == 200);
+    w = wait_of();
+    CHECK_FALSE(w.contains("dispatcher_blocked"));
+    CHECK_FALSE(h.s.list(NOW).body.contains("dispatcher_blocked"));
+    // Cleared: the usual words.
+    REQUIRE(h.s.set_settings(json{ { "rev", rev_of(h.s) }, { "hidden_dispatcher", true }, { "acknowledged", true } }, "desktop").status == 200);
+    h.s.set_dispatcher_blocked("");
+    CHECK_FALSE(wait_of().contains("dispatcher_blocked"));
+}

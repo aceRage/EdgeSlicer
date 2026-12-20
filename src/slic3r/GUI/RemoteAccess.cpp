@@ -741,6 +741,12 @@ int RemoteAccess::port()
 }
 
 // <datadir>/hub/instances/<pid>.json — how the hub finds this instance (m_mutex held).
+void RemoteAccess::on_startup_settled()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_on) write_instance_file();
+}
+
 void RemoteAccess::write_instance_file()
 {
     boost::system::error_code ec;
@@ -757,6 +763,7 @@ void RemoteAccess::write_instance_file()
     j["needs_attention"]  = m_needs_attention;
     j["attention_reason"] = m_attention_reason;
     j["dispatcher"]       = dispatcher_marker(); // Work List PR 10: the hub's hidden sender
+    j["settled"]          = wxGetApp().startup_settled();
     boost::nowide::ofstream f((fs::path(RemoteHub::instances_dir()) / (std::to_string(wxGetProcessId()) + ".json")).string(), std::ios::trunc);
     f << j.dump(2);
 }
@@ -2973,6 +2980,20 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         r.status = 409;
         r.body   = json_error("Work List sends are switched off in this window (EDGE_WORKLIST_NO_DISPATCH)");
         return r;
+    }
+    // Follow-up on #1566: the hidden dispatcher takes nothing before its start-up has settled or while
+    // it asks for attention (the hub does not offer it then; this is the backstop).
+    if (is_dispatcher()) {
+        bool attention = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            attention = m_needs_attention;
+        }
+        if (attention || !wxGetApp().startup_settled()) {
+            r.status = 409;
+            r.body   = json_error("this hidden EdgeSlicer is not ready to send (still starting, or it needs a person)");
+            return r;
+        }
     }
     Job job;
     {

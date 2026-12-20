@@ -94,9 +94,11 @@ struct SpawnInput
     Time        last_end { 0 };          // when the last dispatcher ended (0 = none this run)
     int         idle_runs { 0 };         // dispatchers in a row that sent nothing (or ended badly)
     std::string last_signature;          // what the last dispatcher was started for
+    // Why no hidden EdgeSlicer can work on this data dir right now (spawn_block()); "" = nothing in the way.
+    std::string blocked;
 };
 
-enum class Spawn { Yes, Off, Unsupported, NoDispatch, WindowOpen, Running, NothingDue, TooSoon, Backoff };
+enum class Spawn { Yes, Off, Unsupported, NoDispatch, WindowOpen, Running, Blocked, NothingDue, TooSoon, Backoff };
 const char* spawn_name(Spawn s);
 
 // Yes only when the setting is on, nothing switched dispatching off, no window and no dispatcher is
@@ -156,6 +158,22 @@ Verdict life_verdict(const Life& life, const LifeInput& in);
 // The dispatcher's own check (its marker set, a timer in the process): quit when it has run past
 // SELF_LIMIT_S, is not sending, and is still hidden with no project open.
 bool self_should_quit(Time uptime, bool sending, bool hidden, bool has_project);
+
+// ---- a data dir a hidden EdgeSlicer cannot work on (follow-up on #1566) ---------------------------------
+
+// Whether <datadir>/EdgeSlicer.conf says the first-run setup was finished (firstguide/finish "true"
+// or "1", as GUI_App::config_wizard_startup reads it). The text may end with the checksum comment the
+// slicer appends. Empty or unreadable text: not finished.
+bool setup_finished(const std::string& conf_text);
+
+// Why the hub must not start a dispatcher now, in words for the person ("" = nothing in the way):
+// the first-run setup is not finished (a hidden EdgeSlicer would stop at the wizard), or the last
+// dispatcher asked for attention (`attention_reason`, until a window is opened on this PC).
+std::string spawn_block(bool conf_read, bool setup_done, const std::string& attention_reason);
+
+// Whether an instance may be handed a Work List ticket: any window may; a dispatcher only once its
+// start-up has settled (the first-run check ran) and while it does not ask for attention.
+bool takes_tickets(bool dispatcher, bool settled, bool attention);
 
 } // namespace WorkListDispatcher
 } // namespace Slic3r

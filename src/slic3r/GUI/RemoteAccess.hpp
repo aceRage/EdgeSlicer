@@ -163,6 +163,9 @@ public:
     // Arrange / orient jobs (PR D) end here, from the UI job worker's finalize on the GUI thread.
     // state: done | error | cancelled. Unlike finish_job it never touches the send / control flags.
     void finish_plate_job(int id, const std::string& state, const std::string& error, const nlohmann::json& result);
+    // GUI_App: start-up has settled (the first-run check ran). The instance file says so, and the hub
+    // hands a hidden dispatcher Work List tickets only from then on (follow-up on #1566).
+    void on_startup_settled();
 
 private:
     RemoteAccess() = default;
