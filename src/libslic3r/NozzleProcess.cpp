@@ -149,6 +149,22 @@ bool reset_filament_routing(DynamicConfig &project_config, size_t filament_count
     return changed;
 }
 
+bool fit_filament_map(std::vector<int> &filament_map, size_t filament_count, size_t extruder_count)
+{
+    bool changed = false;
+    if (filament_map.size() < filament_count) {
+        filament_map.resize(filament_count, 1);
+        changed = true;
+    }
+    const int top = int(std::max<size_t>(extruder_count, 1));
+    for (int &extruder : filament_map)
+        if (extruder < 1 || extruder > top) {
+            extruder = 1;
+            changed  = true;
+        }
+    return changed;
+}
+
 namespace {
 
 // The layout half of a config, copied before the config is rewritten.

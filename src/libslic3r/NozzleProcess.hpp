@@ -53,6 +53,11 @@ int filament_nozzle_assignment_value(size_t filament, int tool, size_t filament_
 std::string filament_routing_layout(const ConfigBase &printer_config);
 // Back to the defaults for `filament_count` filaments: what a fresh project has on any printer. Returns whether anything changed.
 bool reset_filament_routing(DynamicConfig &project_config, size_t filament_count);
+// A plate's or project's filament_map made before a filament was added or for another printer (an H2C map on a P3C):
+// grows it to `filament_count` with the new filaments on extruder 1 (BambuStudio PartPlate::on_filament_added; never
+// shrinks, a deleted filament's entry is erased where it is deleted) and turns a value outside 1..extruder_count into 1,
+// as Print::apply does for the slice. Returns whether the map changed.
+bool fit_filament_map(std::vector<int> &filament_map, size_t filament_count, size_t extruder_count);
 
 // Copy each extruder's chosen process into that extruder's slots of per_nozzle_process_options() in
 // `config` (a full print config). sources[e] is extruder e's process, nullptr for the plate's process.

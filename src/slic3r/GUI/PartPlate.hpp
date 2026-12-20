@@ -324,6 +324,10 @@ public:
     // The printer changed to another filament routing layout (PresetBundle::update_filament_routing_for_printer): the plate's
     // map, manual grouping and dual-nozzle confirmation were made for the old printer's extruders. Returns whether any was set.
     bool reset_filament_routing();
+    // Keeps this plate's filament_map usable after a filament was added or the printer changed: a map shorter than
+    // filament_count gets the new filaments on extruder 1 (BambuStudio PartPlate::on_filament_added), and a value
+    // outside 1..extruder_count (an H2C map on a P3C) becomes 1. The mode is kept. Returns whether the map changed.
+    bool fit_filament_map(size_t filament_count, size_t extruder_count);
     // Empty unless this plate is in manual grouping.
     std::vector<int> get_manual_filament_map() const;
     // DualNozzleSync::Confirmation JSON (saved in the project; empty = never confirmed).
@@ -1072,6 +1076,8 @@ public:
     void set_filament_count(int filament_count);
     void on_filament_deleted(int filament_count, int filament_id);
     void on_filament_added(int filament_count);
+    // PartPlate::fit_filament_map on every plate; a plate whose map changed loses its slice result.
+    void fit_filament_maps(size_t filament_count, size_t extruder_count);
 
     BedTextureInfo bed_texture_info[btCount];
     BedTextureInfo cali_texture_info;

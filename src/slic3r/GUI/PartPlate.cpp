@@ -32,6 +32,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/MixedFilamentCliGates.hpp"
+#include "libslic3r/NozzleProcess.hpp"
 
 #include "I18N.hpp"
 #include "GUI_App.hpp"
@@ -3907,6 +3908,14 @@ bool PartPlate::reset_filament_routing()
     return changed;
 }
 
+bool PartPlate::fit_filament_map(size_t filament_count, size_t extruder_count)
+{
+    auto *map = m_config.option<ConfigOptionInts>("filament_map");
+    if (map == nullptr)
+        return false;
+    return Slic3r::fit_filament_map(map->values, filament_count, extruder_count);
+}
+
 std::vector<int> PartPlate::get_manual_filament_map() const
 {
     // getInt(): a plate config filled by apply() (3MF load) holds the mode as ConfigOptionEnumGeneric.
@@ -7097,6 +7106,17 @@ void PartPlateList::on_filament_deleted(int filament_count, int filament_id)
         m_plate_list[i]->on_filament_deleted(filament_count, filament_id);
     }
     BOOST_LOG_TRIVIAL(info) << boost::format("%1%: filament_count=%2%, filament_id=%3%") % __FUNCTION__ % filament_count % filament_id;
+}
+
+void PartPlateList::fit_filament_maps(size_t filament_count, size_t extruder_count)
+{
+    for (PartPlate *plate : m_plate_list) {
+        if (plate == nullptr || !plate->fit_filament_map(filament_count, extruder_count))
+            continue;
+        plate->update_slice_result_valid_state(false);
+        BOOST_LOG_TRIVIAL(info) << "plate " << plate->get_index() + 1 << ": filament_map fitted to " << filament_count << " filaments and "
+                                << extruder_count << " extruder(s)";
+    }
 }
 
 
