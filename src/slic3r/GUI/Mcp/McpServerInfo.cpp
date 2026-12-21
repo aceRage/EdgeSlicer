@@ -43,7 +43,7 @@ const char* kInstructions =
     "plate_list); `get_gcode_layers` reads per-layer times, tool changes and material slots; `export_gcode {name}` "
     "writes .gcode or .gcode.3mf to <datadir>/mcp/out/ only; `job_cancel` stops a slice.\n"
     "- `view_set` shows Prepare or Preview, turns and zooms the camera, picks the Preview's layers and colour-by "
-    "view_type, and sets Simple/Advanced user_mode. `project_get_settings` / `project_set_settings` read and move a "
+    "view_type, and sets the Simple/Advanced/Developer user_mode. `project_get_settings` / `project_set_settings` read and move a "
     "plate's prime tower and set flush volumes and filament map. Nothing sends or prints (Send to Bambu Connect "
     "is a stub: a file in <datadir>/mcp/out/, a stub history entry, no launch).\n"
     "- Presets: `vendor_list` / `preset_add_system` list and enable system printer models in this scratch datadir "

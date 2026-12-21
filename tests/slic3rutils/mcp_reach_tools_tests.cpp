@@ -198,7 +198,8 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK_FALSE(check("view_set", R"({"layer_range": [1]})").empty());
     CHECK_FALSE(check("view_set", R"({"layer_z": -1})").empty());
     CHECK_FALSE(check("view_set", R"({"view_type": "summary"})").empty());
-    CHECK_FALSE(check("view_set", R"({"user_mode": "develop"})").empty());
+    CHECK(check("view_set", R"({"user_mode": "develop"})").empty());
+    CHECK_FALSE(check("view_set", R"({"user_mode": "expert"})").empty());
 }
 
 TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")
