@@ -71,6 +71,8 @@ struct ObjectFilamentOverrideValues
     std::optional<double> optional_cooling_fan_speed;   // %, the optional auxiliary fan (P10)
     // PR 4. Also carried by FAN_TAG. The role fans, the first layers' fan, the layer-time slowdown.
     std::optional<double> overhang_fan_speed;                   // %
+    // Not in the tag: GCode reads it where it writes the overhang fan regions (and splits paths at them).
+    std::optional<int>    overhang_fan_threshold;               // OverhangFanThreshold
     std::optional<double> internal_bridge_fan_speed;            // %
     std::optional<double> support_material_interface_fan_speed; // %
     std::optional<double> ironing_fan_speed;                    // %

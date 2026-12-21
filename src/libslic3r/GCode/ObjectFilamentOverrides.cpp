@@ -24,6 +24,11 @@ std::optional<bool> follow_switch(FilamentOverrideSwitch value)
     }
 }
 
+std::optional<int> follow_overhang_threshold(FilamentOverrideOverhangThreshold value)
+{
+    return value == FilamentOverrideOverhangThreshold::Follow ? std::nullopt : std::optional<int>(int(value) - 1);
+}
+
 std::optional<int> follow_z_hop_type(FilamentOverrideZHopType value)
 {
     switch (value) {
@@ -82,7 +87,7 @@ bool ObjectFilamentOverrideValues::any() const
 bool ObjectFilamentOverrideValues::any_fan() const
 {
     return fan_min_speed || fan_max_speed || fan_cooling_layer_time || additional_cooling_fan_speed || optional_cooling_fan_speed ||
-           overhang_fan_speed || internal_bridge_fan_speed || support_material_interface_fan_speed || ironing_fan_speed ||
+           overhang_fan_speed || overhang_fan_threshold || internal_bridge_fan_speed || support_material_interface_fan_speed || ironing_fan_speed ||
            close_fan_the_first_x_layers || full_fan_speed_layer || slow_down_layer_time || slow_down_min_speed ||
            dont_slow_down_outer_wall || slow_down_for_layer_cooling;
 }
@@ -161,6 +166,7 @@ ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObject
     v.additional_cooling_fan_speed = follow_if_negative(config.obj_additional_cooling_fan_speed.value);
     v.optional_cooling_fan_speed   = follow_if_negative(config.obj_optional_cooling_fan_speed.value);
     v.overhang_fan_speed                   = follow_if_negative(config.obj_overhang_fan_speed.value);
+    v.overhang_fan_threshold               = follow_overhang_threshold(config.obj_overhang_fan_threshold.value);
     v.internal_bridge_fan_speed            = follow_if_negative(config.obj_internal_bridge_fan_speed.value);
     v.support_material_interface_fan_speed = follow_if_negative(config.obj_support_material_interface_fan_speed.value);
     v.ironing_fan_speed                    = follow_if_negative(config.obj_ironing_fan_speed.value);

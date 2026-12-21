@@ -613,6 +613,12 @@ enum class FilamentOverrideZHopType {
     Follow, Auto, Normal, Slope, Spiral
 };
 
+// Object filament overrides PR 4: the overhang fan threshold, or the filament's own (Follow). The others are
+// OverhangFanThreshold + 1.
+enum class FilamentOverrideOverhangThreshold {
+    Follow, P0, P10, P25, P50, P75, P95
+};
+
 // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): off, or low cone-shaped wedges joined to the
 // part by full-height webs. Auto: one at every sharp corner of the first layer plus one at every Brim Ears point (BF-1,
 // BF-2). Painted: at the Brim Ears points only (BF-2).
@@ -1457,6 +1463,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintModeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideSwitch)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideZHopType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideOverhangThreshold)
 
 #undef CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS
 
@@ -2063,6 +2070,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Object filament overrides PR 4: role fan speeds, the first layers' fan, the layer-time slowdown. -1 / Follow =
     // the filament's own.
     ((ConfigOptionFloat,              obj_overhang_fan_speed))
+    ((ConfigOptionEnum<FilamentOverrideOverhangThreshold>, obj_overhang_fan_threshold))
     ((ConfigOptionFloat,              obj_internal_bridge_fan_speed))
     ((ConfigOptionFloat,              obj_support_material_interface_fan_speed))
     ((ConfigOptionFloat,              obj_ironing_fan_speed))

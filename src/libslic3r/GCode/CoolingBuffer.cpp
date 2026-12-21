@@ -1945,7 +1945,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
         if (values == m_obj_fan)
             return false;
         m_obj_fan = values;
-        m_obj_fan_seen |= std::any_of(values.begin(), values.end(), [](float v) { return v >= 0.f; });
+        // PR 4: fan values only; slowdown values alone write no fan lines after M624.
+        m_obj_fan_seen |= std::any_of(values.begin(), values.begin() + ObjectFilamentOverrides::FAN_SLOWDOWN_FIRST,
+                                      [](float v) { return v >= 0.f; });
         return true;
     };
     // PR 3: a fan tag before the layer's first extrusion and tool change is in force from the layer's start, so the

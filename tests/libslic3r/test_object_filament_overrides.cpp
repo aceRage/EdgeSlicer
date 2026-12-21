@@ -51,7 +51,7 @@ PrintObjectConfig resolve_levels(const DynamicPrintConfig &process, const Dynami
 TEST_CASE("Object filament overrides follow the filament by default", "[ObjectFilamentOverrides][Config]")
 {
     const std::vector<std::string> keys = obj_override_keys();
-    REQUIRE(keys.size() == 29);
+    REQUIRE(keys.size() == 30);
     CHECK_FALSE(resolve_object_filament_overrides(PrintObjectConfig()).any());
 
     const std::vector<std::string> &process_keys = Preset::print_options();
@@ -381,6 +381,21 @@ TEST_CASE("PR 4: role fan, first layers and slowdown overrides", "[ObjectFilamen
         REQUIRE(def != nullptr);
         CHECK(def->mode == comDevelop);
         CHECK_THAT(def->get_default_value<ConfigOptionFloat>()->value, WithinAbs(-1., 1e-9));
+    }
+    {
+        const ConfigOptionDef *def = print_config_def.get("obj_overhang_fan_threshold");
+        REQUIRE(def != nullptr);
+        CHECK(def->mode == comAdvanced);
+        CHECK(def->get_default_value<ConfigOptionEnum<FilamentOverrideOverhangThreshold>>()->value ==
+              FilamentOverrideOverhangThreshold::Follow);
+        DynamicPrintConfig t;
+        t.set_deserialize_strict({ { "obj_overhang_fan_threshold", "95%" } });
+        const ObjectFilamentOverrideValues tv = resolve_object_filament_overrides(resolve_levels(DynamicPrintConfig(), t));
+        REQUIRE(tv.overhang_fan_threshold);
+        CHECK(*tv.overhang_fan_threshold == int(Overhang_threshold_bridge));
+        t.set_deserialize_strict({ { "obj_overhang_fan_threshold", "0%" } });
+        CHECK(*resolve_object_filament_overrides(resolve_levels(DynamicPrintConfig(), t)).overhang_fan_threshold ==
+              int(Overhang_threshold_none));
     }
     for (const char *key : { "obj_dont_slow_down_outer_wall", "obj_slow_down_for_layer_cooling" }) {
         INFO("option " << key);

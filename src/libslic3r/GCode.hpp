@@ -780,6 +780,8 @@ private:
     bool                                m_obj_fan_tag_on { false };
     std::string                         m_obj_fan_written;
     std::string                         close_role_based_fan_regions();
+    // PR 4: the overhang fan threshold of the object being printed (OverhangFanThreshold), or `filament_threshold`.
+    int                                 object_overhang_fan_threshold(int filament_threshold) const;
     std::string                         object_override_extrusion_state();
     std::string                         object_override_pa_baseline_for_other_filament(unsigned int filament);
     // An object visit: the object's filament overrides apply until it goes out of scope. Does nothing on a

@@ -1331,7 +1331,7 @@ static std::vector<std::string> s_Preset_print_options {
      "obj_filament_max_volumetric_speed", "obj_pressure_advance",
      "obj_fan_min_speed", "obj_fan_max_speed", "obj_fan_cooling_layer_time", "obj_additional_cooling_fan_speed",
      "obj_optional_cooling_fan_speed",
-     "obj_overhang_fan_speed", "obj_internal_bridge_fan_speed", "obj_support_material_interface_fan_speed",
+     "obj_overhang_fan_speed", "obj_overhang_fan_threshold", "obj_internal_bridge_fan_speed", "obj_support_material_interface_fan_speed",
      "obj_ironing_fan_speed", "obj_close_fan_the_first_x_layers", "obj_full_fan_speed_layer",
      "obj_slow_down_layer_time", "obj_slow_down_min_speed", "obj_dont_slow_down_outer_wall", "obj_slow_down_for_layer_cooling",
      "initial_layer_infill_speed", "only_one_wall_top", 

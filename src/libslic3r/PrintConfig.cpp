@@ -716,6 +716,19 @@ static t_config_enum_values s_keys_map_FilamentOverrideZHopType {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FilamentOverrideZHopType)
 
+// Object filament overrides PR 4: the overhang fan threshold names are the filament's own (overhang_fan_threshold),
+// plus "follow".
+static t_config_enum_values s_keys_map_FilamentOverrideOverhangThreshold {
+    { "follow", int(FilamentOverrideOverhangThreshold::Follow) },
+    { "0%",     int(FilamentOverrideOverhangThreshold::P0) },
+    { "10%",    int(FilamentOverrideOverhangThreshold::P10) },
+    { "25%",    int(FilamentOverrideOverhangThreshold::P25) },
+    { "50%",    int(FilamentOverrideOverhangThreshold::P50) },
+    { "75%",    int(FilamentOverrideOverhangThreshold::P75) },
+    { "95%",    int(FilamentOverrideOverhangThreshold::P95) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FilamentOverrideOverhangThreshold)
+
 // Ultra (dual-nozzle) shared helpers (see PrintConfig.hpp).
 bool has_nozzle_rack(const PrintConfig &config)
 {
@@ -12683,9 +12696,9 @@ void PrintConfigDef::init_fff_params()
         // PR 3: the part cooling fan and the auxiliary fans, per object visit. Advanced mode (design D15). The base keys
         // are all labelled "Fan speed", so each gets its own label.
         const std::string fan_note = L("The fan is set when the object starts and set back to the filament's value after "
-                                       "it. The filament's \"No cooling for the first\" layers and its first-layer fan "
-                                       "speed still apply. The wipe tower, tool changes and the plate skirt keep the "
-                                       "filament's value.");
+                                       "it. The filament's first-layer fan speed still applies, and so do its \"No "
+                                       "cooling for the first\" layers unless the object sets its own. The wipe tower, "
+                                       "tool changes and the plate skirt keep the filament's value.");
         auto add_fan_override = [&](const char *key, const char *base_key, const char *label, const char *full_label,
                                     const char *tooltip) {
             ConfigOptionDef *d = add_float_override(key, base_key, (std::string(tooltip) + "\n" + fan_note).c_str());
@@ -12724,6 +12737,18 @@ void PrintConfigDef::init_fff_params()
         add_role_fan_override("obj_overhang_fan_speed", "overhang_fan_speed",
             L("Part cooling fan speed for this object's overhangs and external bridges, instead of the filament's. "
               "Set it to the object's own fan speed to stop the overhang boost on this object."));
+        def = this->add("obj_overhang_fan_threshold", coEnum);
+        def->label    = L("Overhang cooling activation threshold");
+        def->category = L("Filament overrides");
+        // xgettext:no-c-format, no-boost-format
+        def->tooltip  = (std::string(L("Overhang share above which this object's walls get the overhang fan speed, "
+                                       "instead of the filament's threshold. 0% gives every outer wall the overhang "
+                                       "fan speed.")) + "\n" + role_note);
+        def->enum_keys_map = &ConfigOptionEnum<FilamentOverrideOverhangThreshold>::get_enum_values();
+        def->enum_values = { "follow", "0%", "10%", "25%", "50%", "75%", "95%" };
+        def->enum_labels = { L("Follow filament"), "0%", "10%", "25%", "50%", "75%", "95%" };
+        def->mode     = comAdvanced;
+        def->set_default_value(new ConfigOptionEnum<FilamentOverrideOverhangThreshold>(FilamentOverrideOverhangThreshold::Follow));
         add_role_fan_override("obj_internal_bridge_fan_speed", "internal_bridge_fan_speed",
             L("Part cooling fan speed for this object's internal bridges, instead of the filament's. Unlike the "
               "filament setting, -1 here follows the filament (which may follow the overhang fan speed)."));

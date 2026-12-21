@@ -12199,6 +12199,13 @@ std::string GCode::object_override_extrusion_state()
     return gcode;
 }
 
+// Object filament overrides PR 4: the overhang fan threshold of the object being printed, or the filament's.
+int GCode::object_overhang_fan_threshold(int filament_threshold) const
+{
+    const ObjectFilamentOverrideValues *values = m_obj_filament_overrides.active_values();
+    return values != nullptr && values->overhang_fan_threshold ? *values->overhang_fan_threshold : filament_threshold;
+}
+
 // Object filament overrides PR 3: end the role fan regions open now (CoolingBuffer then returns to the layer's fan).
 std::string GCode::close_role_based_fan_regions()
 {
@@ -13785,7 +13792,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         float fan_overlap_threshold = -1.f;
         if (EXTRUDER_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers && path.role() != erBridgeInfill &&
             path.role() != erOverhangPerimeter)
-            fan_overlap_threshold = overhang_fan_overlap_threshold(EXTRUDER_CONFIG(overhang_fan_threshold));
+            fan_overlap_threshold = overhang_fan_overlap_threshold(this->object_overhang_fan_threshold(EXTRUDER_CONFIG(overhang_fan_threshold)));
 
         auto oh1_fop = this->process_flow_value(m_config.overhang_1_4_speed);
         auto oh2_fop = this->process_flow_value(m_config.overhang_2_4_speed);
@@ -14069,7 +14076,8 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         }
     }
 
-    auto overhang_fan_threshold     = EXTRUDER_CONFIG(overhang_fan_threshold);
+    // Object filament overrides PR 4: the object's threshold, if it sets one.
+    auto overhang_fan_threshold     = this->object_overhang_fan_threshold(EXTRUDER_CONFIG(overhang_fan_threshold));
     auto enable_overhang_bridge_fan = EXTRUDER_CONFIG(enable_overhang_bridge_fan);
 
     auto check_overhang_fan = [&overhang_fan_threshold](float overlap, ExtrusionRole role) {
