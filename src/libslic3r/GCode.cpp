@@ -1271,10 +1271,8 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
             "Error: WipeTowerIntegration::append_tcr unexpected toolchange: layer_idx=%1% tool_change_idx=%2% requested=%3% expected=%4% initial=%5%",
             m_layer_idx, m_tool_change_idx, new_extruder_id, tcr.new_tool, tcr.initial_tool));
 
-    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
-    // PR 5: and its own nozzle temperature.
-    std::string gcode = gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline() +
-                        gcodegen.object_override_temperature_baseline();
+    // Object filament overrides PR 5: the tower prints with the filament's own nozzle temperature (D13).
+    std::string gcode = gcodegen.object_override_temperature_baseline();
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -1346,6 +1344,10 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
 
     // BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
     gcodegen.m_writer.add_object_end_labels(gcode);
+    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
+    // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
+    // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline();
 
     double current_z = gcodegen.writer().get_position().z();
     if (z == -1.) // in case no specific z was provided, print at current_z pos
@@ -2012,15 +2014,17 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
             "Error: WipeTowerIntegration::append_tcr unexpected toolchange: layer_idx=%1% tool_change_idx=%2% requested=%3% expected=%4% initial=%5%",
             m_layer_idx, m_tool_change_idx, new_extruder_id, tcr.new_tool, tcr.initial_tool));
 
-    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
-    // PR 5: and its own nozzle temperature.
-    std::string gcode = gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline() +
-                        gcodegen.object_override_temperature_baseline();
+    // Object filament overrides PR 5: the tower prints with the filament's own nozzle temperature (D13).
+    std::string gcode = gcodegen.object_override_temperature_baseline();
 
     // Close the object's label before anything of the tool change: the retraction, wipe and lift,
     // the T and the filament start G-code belong to no object, so cancelling the object (Klipper
     // EXCLUDE_OBJECT, M486) must not skip them. append_tcr (Type 1) does the same.
     gcodegen.m_writer.add_object_end_labels(gcode);
+    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
+    // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
+    // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline();
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -4523,6 +4527,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     m_config.apply(print.default_region_config());
     // Object filament overrides (PR 1): resolved before set_extruders() below, which reads turns_wipe_on().
     m_obj_filament_overrides.init(print);
+    // Review #1573 (a): what must sit outside every object label block. No hook on a plate without overrides.
+    if (m_obj_filament_overrides.any())
+        m_writer.set_object_label_hook([this](bool start) { return this->object_override_label_hook(start); });
+    else
+        m_writer.set_object_label_hook(nullptr);
     m_obj_pa_written.reset();
     m_obj_pa_filament      = 0;
     m_obj_cap_marker_on    = false;
@@ -12176,33 +12185,17 @@ void GCode::set_extruders(const std::vector<unsigned int>& extruder_ids)
         m_wipe.enable = true;
 }
 
-// Object filament overrides PR 2: what the next extrusion needs. Pressure advance: the object's fixed value inside a
-// visit that sets one (only for a filament with pressure advance on, D11), the filament's own again after it.
-// Retimer marker: the object's flow cap for the layer-time stages, written only while one of them is on.
-// Nothing is written on a plate without overrides, nor when the state does not change.
+// Object filament overrides PR 2: what the next extrusion needs, written before its travel. Retimer marker: the
+// object's flow cap for the layer-time stages, written only while one of them is on. Nothing is written on a plate
+// without overrides, nor when the state does not change. The pressure advance is object_override_visit_state().
 std::string GCode::object_override_extrusion_state()
 {
     if (!m_obj_filament_overrides.any() || m_writer.extruder() == nullptr)
         return {};
     std::string                         gcode;
-    const unsigned int                  filament = m_writer.extruder()->id();
     const ObjectFilamentOverrideValues *values   = m_obj_filament_overrides.active_values();
 
-    std::optional<double> wanted_pa;
-    if (values != nullptr && values->pressure_advance &&
-        m_filament_flow.enable_pressure_advance_for(m_config, filament))
-        wanted_pa = values->pressure_advance;
-    if (wanted_pa) {
-        if (!m_obj_pa_written || m_obj_pa_filament != filament || std::abs(*m_obj_pa_written - *wanted_pa) > EPSILON) {
-            gcode += this->object_override_pa_baseline_for_other_filament(filament);
-            gcode += m_writer.set_pressure_advance(*wanted_pa);
-            gcode += this->reset_adaptive_pa(*wanted_pa);
-            m_obj_pa_written  = wanted_pa;
-            m_obj_pa_filament = filament;
-        }
-    } else
-        gcode += this->object_override_pa_baseline();
-
+    const unsigned int filament = m_writer.extruder()->id();
     // PR 5, case C with the opt-in: the object's temperature (M104, no wait) for a filament shared on a by-layer plate,
     // the filament's own again outside such a visit.
     if (!m_obj_temp_in_layers.empty()) {
@@ -12294,6 +12287,59 @@ std::string GCode::object_override_fan_baseline()
     if (!m_enable_cooling_markers)
         return {};
     return this->close_role_based_fan_regions() + ObjectFilamentOverrides::fan_tag(nullptr);
+}
+
+// The pressure advance the object being printed asks of `filament`: its fixed value inside a visit that sets one (only
+// for a filament with pressure advance on, D11); none = the filament's own.
+std::optional<double> GCode::object_override_wanted_pa(unsigned int filament)
+{
+    const ObjectFilamentOverrideValues *values = m_obj_filament_overrides.active_values();
+    if (values != nullptr && values->pressure_advance && m_filament_flow.enable_pressure_advance_for(m_config, filament))
+        return values->pressure_advance;
+    return std::nullopt;
+}
+
+// Object filament overrides PR 2: the object's pressure advance for the next extrusion, the filament's own again
+// after it. Written after the travel's label change (review #1573 (a)), so on a printer that skips whole label blocks
+// the object's value is inside the object's own block: skipping the object before it no longer loses it.
+std::string GCode::object_override_visit_state()
+{
+    if (!m_obj_filament_overrides.any() || m_writer.extruder() == nullptr)
+        return {};
+    std::string        gcode;
+    const unsigned int filament  = m_writer.extruder()->id();
+    const auto         wanted_pa = this->object_override_wanted_pa(filament);
+    if (wanted_pa) {
+        if (!m_obj_pa_written || m_obj_pa_filament != filament || std::abs(*m_obj_pa_written - *wanted_pa) > EPSILON) {
+            gcode += this->object_override_pa_baseline_for_other_filament(filament);
+            gcode += m_writer.set_pressure_advance(*wanted_pa);
+            gcode += this->reset_adaptive_pa(*wanted_pa);
+            m_obj_pa_written  = wanted_pa;
+            m_obj_pa_filament = filament;
+        }
+    } else
+        gcode += this->object_override_pa_baseline();
+    return gcode;
+}
+
+// Object filament overrides, review #1573 (a): a Bambu printer drops every line of a skipped object's label block
+// (M624 ... M625). An object's value is written inside its own block (object_override_visit_state()), so the
+// filament's own value is written again outside every block: right after each end label (`start` false), and right
+// before a start label whose object wants another value (`start` true; a value written outside blocks, for the
+// object's skirt or brim, is still in force there). What is in force outside blocks is then what the generator
+// believes, whichever objects the printer skips. Klipper (EXCLUDE_OBJECT), Marlin and RepRap (M486) only drop moves:
+// nothing to do for them.
+std::string GCode::object_override_label_hook(bool start)
+{
+    if (!this->is_BBL_Printer() || !m_obj_pa_written)
+        return {};
+    if (!start || m_writer.extruder() == nullptr)
+        return this->object_override_pa_baseline();
+    const unsigned int filament  = m_writer.extruder()->id();
+    const auto         wanted_pa = this->object_override_wanted_pa(filament);
+    if (!wanted_pa || m_obj_pa_filament != filament || std::abs(*m_obj_pa_written - *wanted_pa) > EPSILON)
+        return this->object_override_pa_baseline();
+    return {};
 }
 
 // An object's pressure advance written for another filament: put that filament's back first (a tool change normally
@@ -13384,7 +13430,7 @@ HeightSlowdown GCode::height_slowdown_for(const ExtrusionPath &path)
 
 std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_description, double speed)
 {
-    // Object filament overrides PR 2: the object's pressure advance and flow-cap marker, before the travel to the path.
+    // Object filament overrides PR 2: the object's flow-cap marker, before the travel to the path.
     std::string gcode = this->object_override_extrusion_state();
 
     const std::string  bridge_description = is_bridge(path.role()) ? path_description + " (bridge)" : std::string();
@@ -13496,6 +13542,8 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
     // if needed, write the gcode_label_objects_end then gcode_label_objects_start
     // should be already done by travel_to, but just in case
     m_writer.add_object_change_labels(gcode);
+    // Object filament overrides: the object's pressure advance, inside its own label block (review #1573 (a)).
+    gcode += this->object_override_visit_state();
 
     // compensate retraction
     gcode += this->unretract();

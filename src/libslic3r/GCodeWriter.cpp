@@ -1571,6 +1571,8 @@ std::string GCodeWriter::set_exhaust_fan( int speed,bool add_eol)
 void GCodeWriter::add_object_start_labels(std::string& gcode)
 {
     if (!m_gcode_label_objects_start.empty()) {
+        if (m_object_label_hook)
+            gcode += m_object_label_hook(true);
         gcode += m_gcode_label_objects_start;
         m_gcode_label_objects_start = "";
     }
@@ -1586,6 +1588,8 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
         // ref to: https://github.com/SoftFever/OrcaSlicer/pull/205/commits/7f1fe0bd544077626080aa1a9a0576aa735da1a4#r1083470162
         if (!this->config.use_relative_e_distances)
             gcode += reset_e(true);
+        if (m_object_label_hook)
+            gcode += m_object_label_hook(false);
     }
 }
 
