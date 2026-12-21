@@ -330,6 +330,7 @@ struct FlowAndPa
     std::map<std::string, double>                extrusion_time;  // s, sum of the extrusion moves' length / F
     bool                                         clt_sped_up = false; // a CONSISTENT_LAYER_TIME comment with speed > 1
     std::string                                  clt_comments;
+    bool                                         smoothing_sped_up = false; // a LAYER_TIME_SPEED_SMOOTH factor > 1
     std::map<std::string, std::vector<double>>   pa_at_extrusion; // distinct values, in order of first use
     std::vector<double>                          outside_pa_at_extrusion;
     std::vector<double>                          pa_lines;        // every K value written, in order
@@ -354,6 +355,9 @@ FlowAndPa read_flow_and_pa(const std::string &gcode)
             line.pop_back();
         if (line.find("_OBJ_MAX_VOLUMETRIC_SPEED") != std::string::npos)
             out.has_cap_tag = true;
+        if (const size_t p = line.find("LAYER_TIME_SPEED_SMOOTH "); p != std::string::npos)
+            if (const size_t fp = line.find("factor=", p); fp != std::string::npos && std::atof(line.c_str() + fp + 7) > 1.005)
+                out.smoothing_sped_up = true;
         if (line.find("CONSISTENT_LAYER_TIME") != std::string::npos)
             out.clt_comments += line + " | ";
         if (const size_t p = line.find("CONSISTENT_LAYER_TIME t_raw="); p != std::string::npos)
@@ -502,10 +506,11 @@ TEST_CASE("Layer-time speed-ups keep an object's lower flow cap", "[ObjectFilame
     }
     SECTION("layer time speed smoothing")
     {
-        // Equal layers give the smoothing nothing to do; this checks that its tag path leaves ofo_b capped and no tag
-        // in the file.
+        // The solid layers take about twice as long as the sparse ones next to them, so the smoothing speeds them up.
         config.set_deserialize_strict({ { "layer_time_speed_smoothing", "speed_up_all" } });
         const FlowAndPa v = read_flow_and_pa(slice_two(config, b_cap));
+        REQUIRE(v.smoothing_sped_up);
+        CHECK(v.extrusion_time.at(A) < no_stage.extrusion_time.at(A) - 0.5);
         CHECK(v.max_rate.at(B) <= 1. * 1.03);
         CHECK_FALSE(v.has_cap_tag);
     }
@@ -542,8 +547,13 @@ TEST_CASE("An object's pressure advance is set for its visits and the filament's
     {
         DynamicPrintConfig adaptive = config;
         adaptive.option<ConfigOptionBools>("adaptive_pressure_advance")->values = { 1 };
-        adaptive.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = { "0.04,2,1000\n0.06,10,1000" };
+        adaptive.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = { "0.03,2,1000\n0.035,10,1000" };
         const FlowAndPa v = read_flow_and_pa(slice_two(adaptive, object_config({ { "obj_pressure_advance", "0.05" } })));
+        // Adaptive PA did act on ofo_a (values from its model, not only the filament's 0.02)...
+        INFO("ofo_a PA values: " << v.pa_at_extrusion.at(A).size());
+        CHECK(std::any_of(v.pa_at_extrusion.at(A).begin(), v.pa_at_extrusion.at(A).end(),
+                          [](double k) { return k > 0.025 && k < 0.036; }));
+        // ...and never on ofo_b.
         CHECK(only_value(v.pa_at_extrusion.at(B), 0.05));
     }
 }
