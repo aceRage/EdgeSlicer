@@ -327,6 +327,8 @@ namespace {
 struct FlowAndPa
 {
     std::map<std::string, double>                max_rate;
+    std::map<std::string, double>                extrusion_time;  // s, sum of the extrusion moves' length / F
+    bool                                         clt_sped_up = false; // a CONSISTENT_LAYER_TIME comment with speed > 1
     std::map<std::string, std::vector<double>>   pa_at_extrusion; // distinct values, in order of first use
     std::vector<double>                          outside_pa_at_extrusion;
     std::vector<double>                          pa_lines;        // every K value written, in order
@@ -351,9 +353,13 @@ FlowAndPa read_flow_and_pa(const std::string &gcode)
             line.pop_back();
         if (line.find("_OBJ_MAX_VOLUMETRIC_SPEED") != std::string::npos)
             out.has_cap_tag = true;
+        if (const size_t p = line.find("CONSISTENT_LAYER_TIME t_raw="); p != std::string::npos)
+            if (const size_t sp = line.find("speed=", p); sp != std::string::npos && std::atof(line.c_str() + sp + 6) > 1.05)
+                out.clt_sped_up = true;
         if (line.rfind("; printing object ", 0) == 0) {
             open = line.substr(18, line.find(' ', 18) - 18);
             out.max_rate.emplace(open, 0.);
+            out.extrusion_time.emplace(open, 0.);
             out.pa_at_extrusion.emplace(open, std::vector<double>());
             continue;
         }
@@ -393,6 +399,8 @@ FlowAndPa read_flow_and_pa(const std::string &gcode)
                 add_distinct(out.outside_pa_at_extrusion, pa);
         } else {
             out.max_rate[open] = std::max(out.max_rate[open], rate);
+            if (f > 0.)
+                out.extrusion_time[open] += len / (f / 60.);
             if (pa >= 0.)
                 add_distinct(out.pa_at_extrusion[open], pa);
         }
@@ -474,18 +482,24 @@ TEST_CASE("Layer-time speed-ups keep an object's lower flow cap", "[ObjectFilame
     SECTION("consistent layer time")
     {
         config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "1" },
-                                        { "consistent_layer_time_max_speedup", "100%" } });
+                                        { "consistent_layer_time_max_speedup", "100%" }, { "consistent_layer_time_wait", "off" } });
+        const FlowAndPa v = read_flow_and_pa(slice_two(config, b_cap));
+        // The mode did speed layers up (ofo_a's inner moves got faster), and left ofo_b at its own cap.
+        REQUIRE(v.clt_sped_up);
+        CHECK(v.extrusion_time.at(A) < no_stage.extrusion_time.at(A) * 0.97);
+        CHECK(v.max_rate.at(B) <= 1. * 1.03);
+        // The tags never reach the file.
+        CHECK_FALSE(v.has_cap_tag);
     }
     SECTION("layer time speed smoothing")
     {
+        // Equal layers give the smoothing nothing to do; this checks that its tag path leaves ofo_b capped and no tag
+        // in the file.
         config.set_deserialize_strict({ { "layer_time_speed_smoothing", "speed_up_all" } });
+        const FlowAndPa v = read_flow_and_pa(slice_two(config, b_cap));
+        CHECK(v.max_rate.at(B) <= 1. * 1.03);
+        CHECK_FALSE(v.has_cap_tag);
     }
-    const FlowAndPa v = read_flow_and_pa(slice_two(config, b_cap));
-    // The stage did speed ofo_a up, and left ofo_b at its own cap.
-    CHECK(v.max_rate.at(A) > no_stage.max_rate.at(A) * 1.1);
-    CHECK(v.max_rate.at(B) <= 1. * 1.03);
-    // The tags never reach the file.
-    CHECK_FALSE(v.has_cap_tag);
 }
 
 TEST_CASE("An object's pressure advance is set for its visits and the filament's after them", "[ObjectFilamentOverrides]")
