@@ -783,6 +783,11 @@ private:
     // PR 4: the overhang fan threshold of the object being printed (OverhangFanThreshold), or `filament_threshold`.
     int                                 object_overhang_fan_threshold(int filament_threshold) const;
     std::string                         object_override_extrusion_state();
+    // Review #1573 (a): the object's pressure advance, written after the travel's label change so that it sits inside
+    // the object's own label block; object_override_label_hook() writes the filament's again outside every block.
+    std::string                         object_override_visit_state();
+    std::string                         object_override_label_hook(bool start);
+    std::optional<double>               object_override_wanted_pa(unsigned int filament);
     std::string                         object_override_pa_baseline_for_other_filament(unsigned int filament);
     // An object visit: the object's filament overrides apply until it goes out of scope. Does nothing on a
     // plate with no override.
