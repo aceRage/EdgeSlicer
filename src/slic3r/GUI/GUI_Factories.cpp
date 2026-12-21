@@ -448,7 +448,7 @@ std::map<std::string, std::string> SettingsFactory::CATEGORY_ICON =
     { L("Bed adhesion")         , "blank_14"    },
 //  { L("Speed > Acceleration") , "time"        },
     { L("Advanced")             , "blank_14"    },
-    { L("Filament overrides")   , "blank_14"    },
+    { L("Filament overrides")   , "spool"       },  // Object filament overrides PR 6: the badge icon
     // BBS: remove SLA categories
 };
 

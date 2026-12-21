@@ -44,10 +44,18 @@
 //   G-code. No waits inside layers (that is PR 7).
 // The delta is 0 by default and 0 means the filament's temperatures, so no sentinel is needed: an object at 0 under a
 // Process tab value asks for no change.
+//
+// PR 6: showing what is active. object_filament_override_keys() lists an object's overriding keys (the object list
+// badge and its tooltip). At the end of the G-code export one slice notice (PrintStateBase::SlicingObjectFilamentOverrides)
+// says how many objects use overrides and which values were not used and why: pressure advance on a filament that keeps
+// it off, retraction under firmware retraction, slowdown values under consistent layer time, the ignored and the clamped
+// temperature deltas, and (D9) auxiliary fan overrides on visits shorter than OBJECT_AUX_FAN_SHORT_VISIT_S on average,
+// timed by CoolingBuffer. The notice changes no G-code.
 #pragma once
 
 #include "../PrintConfig.hpp"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <optional>
@@ -165,6 +173,51 @@ void apply_object_temperature_deltas(ConfigBase &config, const std::map<unsigned
 
 ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObjectConfig &config);
 
+// PR 6: the obj_* keys of `config` (an object's own settings, or the Process tab's) that override something, each with
+// its serialized value, by key name. A key at its "follow the filament" value is not listed, nor are the
+// filament selector (obj_override_filament) and the in-layers opt-in (obj_temperature_change_in_layers), which change
+// nothing by themselves. Feeds the object list badge and its tooltip.
+std::vector<std::pair<std::string, std::string>> object_filament_override_keys(const ConfigBase &config);
+
+// PR 6: what the slice notice says about the object filament overrides of a plate (design 6, "showing that an override
+// is active"). Filaments are 0-based.
+struct ObjectFilamentOverrideNotices
+{
+    enum class Kind {
+        PressureAdvanceOff,          // the object sets pressure advance, the filament keeps it off (PR 2, D11)
+        FirmwareRetraction,          // retraction length / speeds set under firmware retraction (D12)
+        SlowdownConsistentLayerTime, // slowdown values set while consistent layer time acts (PR 4, design 7.6)
+        TemperatureIgnored,          // ObjectTemperatureDeltas::ignored (PR 5, D8 / design 7.2)
+        TemperatureClamped,          // the delta is cut at the filament's recommended range (design 7.2)
+        AuxFanShortVisits,           // auxiliary fan overrides on short object visits (D9)
+    };
+    struct Entry
+    {
+        Kind        kind;
+        std::string object;       // empty for AuxFanShortVisits
+        int         filament = -1;
+        double      value    = 0.; // PA value, the delta, or the average visit in seconds
+        int         got      = 0;  // TemperatureClamped: the change actually made (degC)
+        int         reason   = 0;  // TemperatureIgnored: ObjectTemperatureDeltas::Ignored
+        // Entries that differ only by their object are merged (a Process-tab value): `object` is then the first one.
+        int         objects  = 1;
+    };
+    // The objects of the plate that use an override (their own or the Process tab's), in plate order.
+    std::vector<std::string> objects;
+    std::vector<Entry>       entries;
+
+    bool   empty() const { return objects.empty() && entries.empty(); }
+    size_t count(Kind kind) const
+    {
+        return size_t(std::count_if(entries.begin(), entries.end(), [kind](const Entry &e) { return e.kind == kind; }));
+    }
+};
+
+// PR 6: below this average (s), an auxiliary fan override on object visits is reported: the fan needs a few seconds to
+// change speed (D9: no hysteresis, a notice only).
+constexpr double OBJECT_AUX_FAN_SHORT_VISIT_S = 3.;
+bool object_aux_fan_visits_too_short(size_t visits, double seconds);
+
 // Write the values into slot `filament_id` of the per-filament vectors. With firmware retraction the
 // length and speeds live in the printer and are left alone (design D12). The writer's copy holds only
 // the keys GCodeWriter / Extruder read; the generator's copy holds them all.
@@ -255,5 +308,14 @@ private:
     Saved        m_saved_gcode;
     Saved        m_saved_writer;
 };
+
+// PR 6: the notices of `print` that follow from its configuration (everything but D9, which needs the G-code's times).
+// `consistent_layer_time_acts`: the mode acts in this export (it then ignores the objects' slowdown values).
+// Empty for a plate without overrides and for calibration plates.
+ObjectFilamentOverrideNotices collect_object_filament_override_notices(const Print &print, bool consistent_layer_time_acts);
+// PR 6: adds the D9 entry when `visits` auxiliary fan override visits took `seconds` in all and that is too short.
+void add_object_aux_fan_notice(ObjectFilamentOverrideNotices &notices, size_t visits, double seconds);
+// PR 6: the notice text: "N objects use filament overrides" and one line per entry; empty when `notices` is.
+std::string object_filament_override_notice_text(const Print &print, const ObjectFilamentOverrideNotices &notices);
 
 } // namespace Slic3r

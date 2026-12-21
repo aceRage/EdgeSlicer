@@ -240,7 +240,10 @@ public:
         SlicingMixedLayeringTowerPlacement,
         // Consistent layer time PR 7: the automatic target refused in Low RAM mode, or turned into a ramp by the time
         // budget. Raised during export_gcode; appended, own id.
-        SlicingConsistentLayerTimeAuto
+        SlicingConsistentLayerTimeAuto,
+        // Object filament overrides PR 6: "N objects use filament overrides" and the values that were not used
+        // (object_filament_override_notice_text()). Raised at the end of export_gcode; appended, own id.
+        SlicingObjectFilamentOverrides
     };
 
     typedef size_t TimeStamp;

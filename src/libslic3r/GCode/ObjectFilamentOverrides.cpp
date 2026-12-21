@@ -1,10 +1,20 @@
-// Object filament overrides (tests/design_object_filament_overrides.md, PR 1-5). See the header.
+// Object filament overrides (tests/design_object_filament_overrides.md, PR 1-6). See the header.
 #include "ObjectFilamentOverrides.hpp"
 
+#include "../I18N.hpp"
 #include "../LocalesUtils.hpp"
 #include "../Print.hpp"
+#include "../format.hpp"
+
+#include <boost/algorithm/string/predicate.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+// PR 6: mark a notice string for localization and translate it (as Print.cpp).
+#define L(s) Slic3r::I18N::translate(s)
 
 namespace Slic3r {
 
@@ -361,6 +371,227 @@ void ObjectFilamentOverrides::leave(PrintConfig &gcode_config, GCodeConfig &writ
     restore(m_saved_writer, m_filament, writer_config);
     m_entered = false;
     m_active  = nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 6: the object list badge and the slice notice.
+
+std::vector<std::pair<std::string, std::string>> object_filament_override_keys(const ConfigBase &config)
+{
+    // The keys by name (PrintObjectConfig::keys()). Each is tried alone on the defaults (every default follows the filament), so a
+    // key is listed exactly when resolve_object_filament_overrides() takes a value from it.
+    static const PrintObjectConfig defaults;
+    static const std::vector<std::string> keys = [] {
+        std::vector<std::string> out;
+        for (const std::string &key : defaults.keys())
+            if (boost::starts_with(key, "obj_") && key != "obj_override_filament" && key != "obj_temperature_change_in_layers")
+                out.push_back(key);
+        return out;
+    }();
+    std::vector<std::pair<std::string, std::string>> out;
+    PrintObjectConfig work = defaults;
+    for (const std::string &key : keys) {
+        const ConfigOption *opt = config.option(key);
+        if (opt == nullptr)
+            continue;
+        work.apply_only(config, { key }, true);
+        if (resolve_object_filament_overrides(work).any())
+            out.emplace_back(key, opt->serialize());
+        work.apply_only(defaults, { key }, true);
+    }
+    return out;
+}
+
+bool object_aux_fan_visits_too_short(size_t visits, double seconds)
+{
+    return visits > 0 && seconds >= 0. && seconds / double(visits) < OBJECT_AUX_FAN_SHORT_VISIT_S;
+}
+
+void add_object_aux_fan_notice(ObjectFilamentOverrideNotices &notices, size_t visits, double seconds)
+{
+    if (!object_aux_fan_visits_too_short(visits, seconds))
+        return;
+    ObjectFilamentOverrideNotices::Entry e{ ObjectFilamentOverrideNotices::Kind::AuxFanShortVisits };
+    e.value = seconds / double(visits);
+    notices.entries.push_back(std::move(e));
+}
+
+ObjectFilamentOverrideNotices collect_object_filament_override_notices(const Print &print, bool consistent_layer_time_acts)
+{
+    using Kind  = ObjectFilamentOverrideNotices::Kind;
+    using Entry = ObjectFilamentOverrideNotices::Entry;
+    ObjectFilamentOverrideNotices out;
+    // Calibration plates never take overrides (ObjectFilamentOverrides::init()).
+    if (print.calib_mode() != CalibMode::Calib_None)
+        return out;
+    const PrintConfig             &config = print.config();
+    const ObjectTemperatureDeltas &deltas = print.object_temperature_deltas();
+    const auto                    *low    = config.option<ConfigOptionInts>("nozzle_temperature_range_low");
+    const auto                    *high   = config.option<ConfigOptionInts>("nozzle_temperature_range_high");
+    const size_t                   filaments = flow_variant_filament_count(config);
+
+    // Entries that differ only by their object are merged: a Process-tab value would otherwise give one line per object.
+    auto add = [&out](Entry e) {
+        for (Entry &have : out.entries)
+            if (have.kind == e.kind && have.filament == e.filament && have.value == e.value && have.got == e.got &&
+                have.reason == e.reason) {
+                if (have.object != e.object)
+                    ++have.objects;
+                return;
+            }
+        out.entries.push_back(std::move(e));
+    };
+
+    for (const PrintObject *object : print.objects()) {
+        const ObjectFilamentOverrideValues v = resolve_object_filament_overrides(object->config());
+        if (!v.any())
+            continue;
+        const std::string &name = object->model_object()->name;
+        out.objects.push_back(name);
+        // The filaments the values apply to: the object's model, support and brim filaments (D5), limited by the selector.
+        std::vector<unsigned int> used;
+        for (unsigned int f : print.object_filaments_for_temperature(*object))
+            if (v.applies_to(f))
+                used.push_back(f);
+
+        // PR 2, D11: an object's pressure advance is only written for a filament that has pressure advance on.
+        if (v.pressure_advance)
+            for (unsigned int f : used)
+                if (!ResolvedFilamentFlow::uncached_enable_pressure_advance(config, f))
+                    add(Entry{ Kind::PressureAdvanceOff, name, int(f), *v.pressure_advance });
+        // D12: firmware retraction keeps the printer's length and speeds (G10 / G11 carry none).
+        if (config.use_firmware_retraction.value && (v.retraction_length || v.retraction_speed || v.deretraction_speed))
+            add(Entry{ Kind::FirmwareRetraction, name });
+        // PR 4, design 7.6: consistent layer time keeps the filament's slowdown.
+        if (consistent_layer_time_acts &&
+            (v.slow_down_layer_time || v.slow_down_min_speed || v.dont_slow_down_outer_wall || v.slow_down_for_layer_cooling))
+            add(Entry{ Kind::SlowdownConsistentLayerTime, name });
+        // Design 7.2: a used delta is kept inside the filament's recommended range.
+        if (v.nozzle_temperature_delta)
+            for (unsigned int f : used) {
+                const int  delta   = *v.nozzle_temperature_delta;
+                const bool applied = deltas.plate.count(f) != 0 || deltas.by_object.count(f) != 0 ||
+                                     (deltas.in_layers.count(f) != 0 && v.temperature_change_in_layers);
+                if (!applied || f >= filaments)
+                    continue;
+                const int lo = low == nullptr || low->values.empty() ? 0 : low->get_at(f);
+                const int hi = high == nullptr || high->values.empty() ? 0 : high->get_at(f);
+                // The other layers' change when it is cut, else the first layer's.
+                std::optional<int> got;
+                for (const char *key : { "nozzle_temperature", "nozzle_temperature_initial_layer" }) {
+                    if (got)
+                        break;
+                    const auto *opt = config.option<ConfigOptionInts>(key);
+                    if (opt == nullptr || opt->values.empty())
+                        continue;
+                    const int base = opt->get_at(get_config_idx(config, ConfigFlowDomain::Filament, f));
+                    if (base <= 0)
+                        continue;
+                    const int change = object_nozzle_temperature(base, delta, lo, hi) - base;
+                    if (change != delta)
+                        got = change;
+                }
+                if (got) {
+                    Entry e{ Kind::TemperatureClamped, name, int(f), double(delta) };
+                    e.got = *got;
+                    add(std::move(e));
+                }
+            }
+    }
+    // PR 5: the deltas that were not used, with the reason.
+    for (const ObjectTemperatureDeltas::IgnoredEntry &ignored : deltas.ignored) {
+        Entry e{ Kind::TemperatureIgnored, ignored.object, ignored.filament, double(ignored.delta) };
+        e.reason = int(ignored.reason);
+        add(std::move(e));
+    }
+    return out;
+}
+
+std::string object_filament_override_notice_text(const Print &print, const ObjectFilamentOverrideNotices &notices)
+{
+    using Kind = ObjectFilamentOverrideNotices::Kind;
+    if (notices.empty())
+        return {};
+    const std::string deg        = u8"°C";
+    const auto       *preset_ids = print.full_print_config().option<ConfigOptionStrings>("filament_settings_id");
+    auto filament_name = [preset_ids](int filament) {
+        std::string out = Slic3r::format(L("filament %1%"), filament + 1);
+        if (preset_ids != nullptr && filament >= 0 && size_t(filament) < preset_ids->values.size() &&
+            !preset_ids->values[size_t(filament)].empty())
+            out += " (" + preset_ids->values[size_t(filament)] + ")";
+        return out;
+    };
+    auto signed_degrees = [&deg](double v) {
+        const int d = int(std::lround(v));
+        return (d > 0 ? "+" : "") + std::to_string(d) + deg;
+    };
+
+    std::string text;
+    if (!notices.objects.empty()) {
+        // Up to four names, then "...".
+        std::string names;
+        for (size_t i = 0; i < notices.objects.size() && i < 4; ++i)
+            names += (i == 0 ? "\"" : ", \"") + notices.objects[i] + "\"";
+        if (notices.objects.size() > 4)
+            names += ", ...";
+        text = notices.objects.size() == 1 ?
+                   Slic3r::format(L("1 object uses filament overrides: %1%."), names) :
+                   Slic3r::format(L("%1% objects use filament overrides: %2%."), notices.objects.size(), names);
+    }
+    for (const ObjectFilamentOverrideNotices::Entry &e : notices.entries) {
+        // "Object "X"" or "3 objects" (one value set for several, a Process-tab value).
+        const std::string who = e.objects > 1 ? Slic3r::format(L("%1% objects"), e.objects) :
+                                                Slic3r::format(L("Object \"%1%\""), e.object);
+        std::string line;
+        switch (e.kind) {
+        case Kind::PressureAdvanceOff:
+            line = Slic3r::format(L("%1%: pressure advance %2% is not used with %3%, which keeps pressure advance off."), who,
+                                  e.value, filament_name(e.filament));
+            break;
+        case Kind::FirmwareRetraction:
+            line = Slic3r::format(L("%1%: the retraction length and speeds are not used: the printer uses firmware retraction."), who);
+            break;
+        case Kind::SlowdownConsistentLayerTime:
+            line = Slic3r::format(L("%1%: the layer time slowdown values are not used while consistent layer time is on."), who);
+            break;
+        case Kind::TemperatureIgnored: {
+            std::string why;
+            switch (ObjectTemperatureDeltas::Ignored(e.reason)) {
+            case ObjectTemperatureDeltas::Ignored::SharedByLayer:
+                why = L("the filament also prints objects with another change on this by-layer plate (print by object, or "
+                        "turn on \"Change temperature inside layers\")");
+                break;
+            case ObjectTemperatureDeltas::Ignored::InterfaceTemperature:
+                why = L("a support interface temperature is set for the filament");
+                break;
+            case ObjectTemperatureDeltas::Ignored::ConsistentLayerTime:
+                why = L("\"Change temperature inside layers\" is off while consistent layer time is on");
+                break;
+            }
+            line = Slic3r::format(L("%1%: the nozzle temperature change %2% on %3% is not used: %4%."), who,
+                                  signed_degrees(e.value), filament_name(e.filament), why);
+            break;
+        }
+        case Kind::TemperatureClamped:
+            line = Slic3r::format(L("%1%: the nozzle temperature change %2% on %3% is limited to %4% by the filament's "
+                                    "recommended range."),
+                                  who, signed_degrees(e.value), filament_name(e.filament), signed_degrees(double(e.got)));
+            break;
+        case Kind::AuxFanShortVisits: {
+            char seconds[32];
+            std::snprintf(seconds, sizeof(seconds), "%.1f", e.value);
+            line = Slic3r::format(L("Auxiliary fan overrides change the fan for object visits of %1% s on average. The fan "
+                                    "takes a few seconds to change speed, so it may not reach the set speed. Print by "
+                                    "object for a steady fan."),
+                                  seconds);
+            break;
+        }
+        }
+        if (!text.empty())
+            text += "\n";
+        text += line;
+    }
+    return text;
 }
 
 } // namespace Slic3r

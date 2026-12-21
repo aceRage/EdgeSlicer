@@ -4468,6 +4468,8 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup->append_single_option_line("obj_additional_cooling_fan_speed");
         optgroup->append_single_option_line("obj_optional_cooling_fan_speed");
         // PR 4: role fan speeds and the first layers' fan (Advanced), the layer-time slowdown (Developer).
+        // PR 6: in a group of their own, so the part and auxiliary fans read as one block.
+        optgroup = page->new_optgroup(L("Role fans and first layers"), L"param_cooling_fan");
         optgroup->append_single_option_line("obj_overhang_fan_threshold");
         optgroup->append_single_option_line("obj_overhang_fan_speed");
         optgroup->append_single_option_line("obj_internal_bridge_fan_speed");

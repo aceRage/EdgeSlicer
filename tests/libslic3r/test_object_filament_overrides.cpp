@@ -533,3 +533,93 @@ TEST_CASE("PR 5: the plate-wide delta goes into the filament's temperatures only
     apply_object_temperature_deltas(same, {});
     CHECK(same.option<ConfigOptionInts>("nozzle_temperature")->values == config.option<ConfigOptionInts>("nozzle_temperature")->values);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 6: the keys behind the object list badge, and the D9 visit rule of the slice notice.
+
+TEST_CASE("PR 6: the badge lists only the keys that override something", "[ObjectFilamentOverrides]")
+{
+    SECTION("no key, or every key at its follow value: nothing")
+    {
+        CHECK(object_filament_override_keys(DynamicPrintConfig()).empty());
+        DynamicPrintConfig follow;
+        follow.set_deserialize_strict({ { "obj_z_hop", "-1" },
+                                        { "obj_z_hop_types", "follow" },
+                                        { "obj_wipe", "follow" },
+                                        { "obj_retract_before_wipe", "-1%" },
+                                        { "obj_overhang_fan_threshold", "follow" },
+                                        { "obj_nozzle_temperature_delta", "0" },
+                                        { "obj_pressure_advance", "-1" },
+                                        { "obj_slow_down_for_layer_cooling", "follow" } });
+        CHECK(object_filament_override_keys(follow).empty());
+    }
+    SECTION("the filament selector and the in-layers opt-in alone are not overrides")
+    {
+        DynamicPrintConfig config;
+        config.set_deserialize_strict({ { "obj_override_filament", "2" }, { "obj_temperature_change_in_layers", "1" } });
+        CHECK(object_filament_override_keys(config).empty());
+    }
+    SECTION("set values are listed with their value, by key name")
+    {
+        DynamicPrintConfig config;
+        config.set_deserialize_strict({ { "obj_nozzle_temperature_delta", "10" },
+                                        { "obj_z_hop", "0" },
+                                        { "obj_wipe", "off" },
+                                        { "obj_additional_cooling_fan_speed", "-1" },
+                                        { "obj_override_filament", "1" },
+                                        { "layer_height", "0.1" } });
+        const auto keys = object_filament_override_keys(config);
+        REQUIRE(keys.size() == 3);
+        // obj_z_hop 0 turns z-hop off: an override, not "follow".
+        CHECK(keys[0] == std::make_pair(std::string("obj_nozzle_temperature_delta"), std::string("10")));
+        CHECK(keys[1] == std::make_pair(std::string("obj_wipe"), std::string("off")));
+        CHECK(keys[2] == std::make_pair(std::string("obj_z_hop"), std::string("0")));
+    }
+    SECTION("every obj_ value key can raise the badge (negative control for the list itself)")
+    {
+        // One overriding value per key; the selector and the opt-in are left out on purpose.
+        const std::vector<std::pair<std::string, std::string>> each = {
+            { "obj_z_hop", "0.2" }, { "obj_z_hop_types", "Normal Lift" }, { "obj_retract_lift_above", "1" },
+            { "obj_retract_lift_below", "1" }, { "obj_retraction_length", "1" }, { "obj_retraction_speed", "30" },
+            { "obj_deretraction_speed", "30" }, { "obj_retraction_minimum_travel", "1" }, { "obj_wipe", "on" },
+            { "obj_wipe_distance", "1" }, { "obj_retract_before_wipe", "50%" }, { "obj_filament_max_volumetric_speed", "5" },
+            { "obj_pressure_advance", "0.02" }, { "obj_fan_min_speed", "10" }, { "obj_fan_max_speed", "10" },
+            { "obj_fan_cooling_layer_time", "10" }, { "obj_additional_cooling_fan_speed", "0" },
+            { "obj_optional_cooling_fan_speed", "0" }, { "obj_overhang_fan_speed", "50" }, { "obj_overhang_fan_threshold", "25%" },
+            { "obj_internal_bridge_fan_speed", "50" }, { "obj_support_material_interface_fan_speed", "50" },
+            { "obj_ironing_fan_speed", "50" }, { "obj_close_fan_the_first_x_layers", "2" }, { "obj_full_fan_speed_layer", "3" },
+            { "obj_slow_down_layer_time", "8" }, { "obj_slow_down_min_speed", "10" }, { "obj_dont_slow_down_outer_wall", "on" },
+            { "obj_slow_down_for_layer_cooling", "off" }, { "obj_nozzle_temperature_delta", "-5" },
+        };
+        // Every obj_ key but the selector and the opt-in is in the list above.
+        size_t obj_keys = 0;
+        for (const std::string &key : PrintObjectConfig().keys())
+            if (key.rfind("obj_", 0) == 0 && key != "obj_override_filament" && key != "obj_temperature_change_in_layers")
+                ++obj_keys;
+        CHECK(obj_keys == each.size());
+        for (const auto &[key, value] : each) {
+            DynamicPrintConfig config;
+            config.set_deserialize_strict({ { key, value } });
+            INFO(key);
+            const auto keys = object_filament_override_keys(config);
+            REQUIRE(keys.size() == 1);
+            CHECK(keys.front().first == key);
+        }
+    }
+}
+
+TEST_CASE("PR 6: auxiliary fan override visits are reported when they average under 3 s (D9)", "[ObjectFilamentOverrides]")
+{
+    CHECK(object_aux_fan_visits_too_short(10, 20.));      // 2 s each
+    CHECK_FALSE(object_aux_fan_visits_too_short(10, 30.)); // 3 s each: long enough
+    CHECK_FALSE(object_aux_fan_visits_too_short(1, 500.));
+    CHECK_FALSE(object_aux_fan_visits_too_short(0, 0.));   // no visit, nothing to say
+
+    ObjectFilamentOverrideNotices notices;
+    add_object_aux_fan_notice(notices, 4, 6.);
+    REQUIRE(notices.count(ObjectFilamentOverrideNotices::Kind::AuxFanShortVisits) == 1);
+    CHECK_THAT(notices.entries.front().value, WithinAbs(1.5, 1e-9));
+    ObjectFilamentOverrideNotices long_visits;
+    add_object_aux_fan_notice(long_visits, 4, 60.);
+    CHECK(long_visits.empty());
+}
