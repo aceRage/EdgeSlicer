@@ -1271,8 +1271,7 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
             "Error: WipeTowerIntegration::append_tcr unexpected toolchange: layer_idx=%1% tool_change_idx=%2% requested=%3% expected=%4% initial=%5%",
             m_layer_idx, m_tool_change_idx, new_extruder_id, tcr.new_tool, tcr.initial_tool));
 
-    // Object filament overrides PR 3: the tower prints with the filament's own fans (D13).
-    std::string gcode = gcodegen.object_override_fan_baseline();
+    std::string gcode;
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -1344,9 +1343,10 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
 
     // BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
     gcodegen.m_writer.add_object_end_labels(gcode);
-    // Object filament overrides PR 2: the tower prints with the filament's own pressure advance (D13). After the end
-    // label (review #1573 (b)): inside the last object's block it would be lost with that object.
-    gcode += gcodegen.object_override_pa_baseline();
+    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
+    // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
+    // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline();
 
     double current_z = gcodegen.writer().get_position().z();
     if (z == -1.) // in case no specific z was provided, print at current_z pos
@@ -2013,16 +2013,16 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
             "Error: WipeTowerIntegration::append_tcr unexpected toolchange: layer_idx=%1% tool_change_idx=%2% requested=%3% expected=%4% initial=%5%",
             m_layer_idx, m_tool_change_idx, new_extruder_id, tcr.new_tool, tcr.initial_tool));
 
-    // Object filament overrides PR 3: the tower prints with the filament's own fans (D13).
-    std::string gcode = gcodegen.object_override_fan_baseline();
+    std::string gcode;
 
     // Close the object's label before anything of the tool change: the retraction, wipe and lift,
     // the T and the filament start G-code belong to no object, so cancelling the object (Klipper
     // EXCLUDE_OBJECT, M486) must not skip them. append_tcr (Type 1) does the same.
     gcodegen.m_writer.add_object_end_labels(gcode);
-    // Object filament overrides PR 2: the tower prints with the filament's own pressure advance (D13). After the end
-    // label (review #1573 (b)): inside the last object's block it would be lost with that object.
-    gcode += gcodegen.object_override_pa_baseline();
+    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
+    // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
+    // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline();
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position

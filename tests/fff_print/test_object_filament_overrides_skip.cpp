@@ -214,19 +214,39 @@ void add_distinct(std::vector<double> &values, double v)
 
 // The distinct values of a quantity in force at the extrusion moves of each object visit ("" = outside every visit).
 // `value_of` reads a line that sets the quantity (-1 = the line does not).
-template<class ValueOf> std::map<std::string, std::vector<double>> in_force_at_extrusions(const std::string &gcode, ValueOf value_of)
+// Only extrusions above `min_z` count.
+template<class ValueOf>
+std::map<std::string, std::vector<double>> in_force_at_extrusions(const std::string &gcode, ValueOf value_of, double min_z = -1.)
 {
     std::map<std::string, std::vector<double>> out;
-    double                                     current = -1.;
+    double                                     current = -1., z = 0.;
     for (const Labelled &l : label_lines(gcode)) {
         if (const double v = value_of(l.text); v >= 0.) {
             current = v;
             continue;
         }
-        if (is_extrusion(l.text) && current >= 0.)
+        if (starts_with(l.text, "G1 ") || starts_with(l.text, "G0 ")) {
+            bool         has_z;
+            const double nz = word_value(code_part(l.text, 3), 'Z', has_z);
+            if (has_z)
+                z = nz;
+        }
+        if (is_extrusion(l.text) && current >= 0. && z > min_z)
             add_distinct(out[l.visit], current);
     }
     return out;
+}
+
+// Auxiliary fan speed (0-255) written by an "M106 P2 S<v>" line, or -1.
+double aux_fan_of(const std::string &line)
+{
+    if (!starts_with(line, "M106 "))
+        return -1.;
+    bool         has_p, has_s;
+    const std::string code = code_part(line, 5);
+    const double p = word_value(code, 'P', has_p);
+    const double s = word_value(code, 'S', has_s);
+    return has_p && has_s && int(p) == 2 ? s : -1.;
 }
 
 bool only_value(const std::map<std::string, std::vector<double>> &values, const std::string &visit, double v)
@@ -338,4 +358,45 @@ TEST_CASE("Skipped objects on a Bambu printer: a plate without overrides is unch
     const std::string followed = slice_bbl(config, { { P, {} }, { A, object_config({ { "obj_pressure_advance", "-1" } }) }, { B, {} } });
     REQUIRE(plain.find("M624 ") != std::string::npos);
     CHECK(commands(plain) == commands(followed));
+}
+
+TEST_CASE("Skipped objects on a Bambu printer: the tower keeps the filament's auxiliary fan", "[ObjectFilamentOverrides]")
+{
+    // P on filament 1, A and B on filament 2; the auxiliary fan at 60 % from layer 3, A turns it off. A tower changes
+    // tools on every layer. Review #1574 (a): the "filament's fans again" tag before the tower sits after the end label.
+    DynamicPrintConfig config = skip_config(2, true);
+    config.set_deserialize_strict({ { "enable_arc_fitting", "0" },
+                                    { "fan_max_speed", "40,40" },
+                                    { "fan_min_speed", "20,20" },
+                                    { "slow_down_layer_time", "100,100" },
+                                    { "fan_cooling_layer_time", "200,200" },
+                                    { "slow_down_for_layer_cooling", "0,0" },
+                                    { "close_fan_the_first_x_layers", "3,3" },
+                                    { "full_fan_speed_layer", "0,0" },
+                                    { "reduce_fan_stop_start_freq", "0,0" },
+                                    { "enable_overhang_bridge_fan", "0,0" },
+                                    { "fan_speedup_time", "0" },
+                                    { "auxiliary_fan", "1" },
+                                    { "additional_cooling_fan_speed", "60,60" },
+                                    { "close_additional_fan_first_x_layers", "3,3" } });
+    const std::string gcode = slice_bbl(config, { { P, {}, 1 }, { A, object_config({ { "obj_additional_cooling_fan_speed", "0" } }), 2 }, { B, {}, 2 } });
+    REQUIRE(gcode.find("M624 ") != std::string::npos);
+    CHECK(gcode.find("_OBJ_") == std::string::npos);
+
+    const double on = double(int(255.0 * 60. / 100.));
+    // From layer 4 on (z > 0.7 mm), whichever object is skipped.
+    for (const std::string &skipped : { std::string(), P, A, B }) {
+        DYNAMIC_SECTION("skipping '" << skipped << "'")
+        {
+            const auto aux = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), aux_fan_of, 0.7);
+            if (skipped != P)
+                CHECK(only_value(aux, P, on));
+            if (skipped != A)
+                CHECK(only_value(aux, A, 0.));
+            if (skipped != B)
+                CHECK(only_value(aux, B, on));
+            REQUIRE(aux.count("") == 1);
+            CHECK(only_value(aux, "", on));
+        }
+    }
 }
