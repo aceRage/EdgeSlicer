@@ -689,7 +689,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
 
     // BBS
     // Orca #17655: the brim filament is a physical tool as well; a slot above the physical count is reset.
-    static const char* keys[] = { "support_filament", "support_interface_filament", "brim_filament_id"};
+    static const char* keys[] = { "support_filament", "support_interface_filament", "brim_filament_id", "obj_override_filament"};
     for (int i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         std::string key = std::string(keys[i]);
         auto* opt = dynamic_cast<ConfigOptionInt*>(config->option(key, false));

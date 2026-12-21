@@ -4515,6 +4515,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // infill flow compensation) never saw the process preset's value.
     m_config.apply(print.default_object_config());
     m_config.apply(print.default_region_config());
+    // Object filament overrides (PR 1): resolved before set_extruders() below, which reads turns_wipe_on().
+    m_obj_filament_overrides.init(print);
 
     // m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
@@ -10628,6 +10630,8 @@ LayerResult GCode::process_layer(const Print& print,
                 m_config.apply(print.default_region_config());
                 m_config.apply(instance_to_print.print_object.config(), true);
                 gcode += this->apply_temp_retract_grid_object(print, instance_to_print.print_object);
+                // Object filament overrides: this Local-Z pass of the object.
+                const ObjectOverrideVisit override_visit(*this, instance_to_print.print_object);
                 m_layer                  = layer_to_print.layer();
                 m_object_layer_over_raft = object_layer_over_raft;
                 const bool saved_reduce_crossing_wall = m_config.reduce_crossing_wall.value;
@@ -11118,6 +11122,8 @@ LayerResult GCode::process_layer(const Print& print,
                     // The brim takes this object's speed and flow, as on a visit.
                     m_config.apply(print.default_region_config());
                     m_config.apply(object->config(), true);
+                    // Object filament overrides: the brim belongs to the object (D5).
+                    const ObjectOverrideVisit override_visit(*this, *object);
                     m_layer                  = ltp.layer();
                     m_object_layer_over_raft = false;
                     out += generate_object_brim(print, *object, i, first_layer, true, extruder_id);
@@ -11154,6 +11160,8 @@ LayerResult GCode::process_layer(const Print& print,
                 for (size_t i = i_begin; i < i_end && i < object->instances().size(); ++ i) {
                     m_config.apply(print.default_region_config());
                     m_config.apply(object->config(), true);
+                    // Object filament overrides: the object's skirt group and brim (D5).
+                    const ObjectOverrideVisit override_visit(*this, *object);
                     m_layer                  = ltp.layer();
                     m_object_layer_over_raft = false;
                     gcode += generate_object_skirt_group(print, *object, i, layer_tools, layer, extruder_id);
@@ -11199,6 +11207,8 @@ LayerResult GCode::process_layer(const Print& print,
             // or a previous layer's object), not this partition's own object.
             m_config.apply(print.default_region_config());
             m_config.apply(obj.config(), true);
+            // Object filament overrides: the object's support (D5).
+            const ObjectOverrideVisit override_visit(*this, obj);
             m_layer                  = ltp.support_layer;
             m_object_layer_over_raft = false;
             for (const PrintInstance& instance : obj.instances()) {
@@ -11374,6 +11384,9 @@ LayerResult GCode::process_layer(const Print& print,
                 m_config.apply(print.default_region_config());
                 m_config.apply(instance_to_print.print_object.config(), true);
                 gcode += this->apply_temp_retract_grid_object(print, instance_to_print.print_object);
+                // Object filament overrides: the visit, its skirt group and brim included (D5). The travel to the
+                // object is part of it, so it takes the arriving object's values (D6).
+                const ObjectOverrideVisit override_visit(*this, instance_to_print.print_object);
                 m_layer                  = layer_to_print.layer();
                 m_object_layer_over_raft = object_layer_over_raft;
                 if (m_config.reduce_crossing_wall)
@@ -12103,6 +12116,25 @@ void GCode::set_extruders(const std::vector<unsigned int>& extruder_ids)
             m_wipe.enable = true;
             break;
         }
+    // Object filament overrides: an object may wipe on a filament that does not.
+    if (m_obj_filament_overrides.turns_wipe_on())
+        m_wipe.enable = true;
+}
+
+GCode::ObjectOverrideVisit::ObjectOverrideVisit(GCode &gcodegen, const PrintObject &object)
+{
+    if (!gcodegen.m_obj_filament_overrides.any() || gcodegen.m_writer.extruder() == nullptr)
+        return;
+    gcodegen.m_obj_filament_overrides.enter(object, gcodegen.m_writer.extruder()->id(), gcodegen.m_config,
+                                            gcodegen.m_writer.config);
+    if (gcodegen.m_obj_filament_overrides.entered())
+        m_gcodegen = &gcodegen;
+}
+
+GCode::ObjectOverrideVisit::~ObjectOverrideVisit()
+{
+    if (m_gcodegen != nullptr)
+        m_gcodegen->m_obj_filament_overrides.leave(m_gcodegen->m_config, m_gcodegen->m_writer.config);
 }
 
 void GCode::set_origin(const Vec2d& pointf)

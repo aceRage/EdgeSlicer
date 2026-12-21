@@ -85,6 +85,7 @@ add_executable(${_TEST_NAME}_tests
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
 	test_brim_filament.cpp
+	test_object_filament_overrides.cpp
 	test_painted_vase.cpp
 	test_support_material.cpp
 	test_support_overhang_highlight.cpp
