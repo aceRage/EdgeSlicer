@@ -329,6 +329,7 @@ struct FlowAndPa
     std::map<std::string, double>                max_rate;
     std::map<std::string, double>                extrusion_time;  // s, sum of the extrusion moves' length / F
     bool                                         clt_sped_up = false; // a CONSISTENT_LAYER_TIME comment with speed > 1
+    std::string                                  clt_comments;
     std::map<std::string, std::vector<double>>   pa_at_extrusion; // distinct values, in order of first use
     std::vector<double>                          outside_pa_at_extrusion;
     std::vector<double>                          pa_lines;        // every K value written, in order
@@ -353,6 +354,8 @@ FlowAndPa read_flow_and_pa(const std::string &gcode)
             line.pop_back();
         if (line.find("_OBJ_MAX_VOLUMETRIC_SPEED") != std::string::npos)
             out.has_cap_tag = true;
+        if (line.find("CONSISTENT_LAYER_TIME") != std::string::npos)
+            out.clt_comments += line + " | ";
         if (const size_t p = line.find("CONSISTENT_LAYER_TIME t_raw="); p != std::string::npos)
             if (const size_t sp = line.find("speed=", p); sp != std::string::npos && std::atof(line.c_str() + sp + 6) > 1.05)
                 out.clt_sped_up = true;
@@ -484,12 +487,15 @@ TEST_CASE("Layer-time speed-ups keep an object's lower flow cap", "[ObjectFilame
 
     SECTION("consistent layer time")
     {
-        config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "1" },
-                                        { "consistent_layer_time_max_speedup", "100%" }, { "consistent_layer_time_wait", "off" } });
+        config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "15" },
+                                        { "consistent_layer_time_tolerance", "1" },
+                                        { "consistent_layer_time_max_speedup", "300%" }, { "consistent_layer_time_wait", "off" } });
         const FlowAndPa v = read_flow_and_pa(slice_two(config, b_cap));
-        // The mode did speed layers up (ofo_a's inner moves got faster), and left ofo_b at its own cap.
+        // The mode did speed the layers it can bring to 15 s up (ofo_a's inner moves got faster; the solid layers of
+        // about 30 s are out of reach and left alone), and left ofo_b at its own cap.
+        INFO(v.clt_comments);
         REQUIRE(v.clt_sped_up);
-        CHECK(v.extrusion_time.at(A) < no_stage.extrusion_time.at(A) * 0.97);
+        CHECK(v.extrusion_time.at(A) < no_stage.extrusion_time.at(A) - 0.5);
         CHECK(v.max_rate.at(B) <= 1. * 1.03);
         // The tags never reach the file.
         CHECK_FALSE(v.has_cap_tag);
