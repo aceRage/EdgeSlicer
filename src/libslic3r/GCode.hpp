@@ -792,6 +792,7 @@ private:
     std::string                         object_override_visit_state();
     std::string                         object_override_label_hook(bool start);
     std::optional<double>               object_override_wanted_pa(unsigned int filament);
+    std::optional<int>                  object_override_wanted_temperature(unsigned int filament);
     std::string                         object_override_pa_baseline_for_other_filament(unsigned int filament);
     // PR 5, case B (print by object): the plate's nozzle temperature vectors (m_config after the export's config is
     // applied: interface temperatures and case A deltas in), and the case B filaments. Empty = no case B on the plate.
