@@ -139,6 +139,11 @@ Visits read_visits(const std::string &gcode)
             visit_max_z       = 0.;
             visit_extrusion_z = -1.;
             extruded_in_visit = false;
+            // Every visited object gets an entry, so the tests can read 0 with at().
+            out.wipes.emplace(open, 0);
+            out.max_retracted.emplace(open, 0.);
+            out.max_arrival_retracted.emplace(open, 0.);
+            out.max_lift.emplace(open, 0.);
             continue;
         }
         if (line.rfind("; stop printing object ", 0) == 0) {
@@ -237,8 +242,8 @@ TEST_CASE("Retraction precedence: object > Process tab > filament preset", "[Obj
         CHECK_THAT(v.max_retracted.at(B), WithinAbs(2., 1e-4));
         CHECK(v.outside_max_retracted <= 1. + 1e-4);
         // D6: the travel from ofo_a into ofo_b retracts ofo_b's length, the one back into ofo_a ofo_a's.
-        CHECK_THAT(v.max_arrival_retracted[B], WithinAbs(2., 1e-4));
-        CHECK_THAT(v.max_arrival_retracted[A], WithinAbs(1.5, 1e-4));
+        CHECK_THAT(v.max_arrival_retracted.at(B), WithinAbs(2., 1e-4));
+        CHECK_THAT(v.max_arrival_retracted.at(A), WithinAbs(1.5, 1e-4));
     }
     SECTION("an object set to -1 follows the filament, not the Process tab")
     {
@@ -253,12 +258,12 @@ TEST_CASE("Wipe can be turned on for one object", "[ObjectFilamentOverrides]")
 {
     const DynamicPrintConfig config = base_config(1, false);
     const Visits plain = read_visits(slice_two(config, DynamicPrintConfig()));
-    CHECK(plain.wipes[A] == 0);
-    CHECK(plain.wipes[B] == 0);
+    CHECK(plain.wipes.at(A) == 0);
+    CHECK(plain.wipes.at(B) == 0);
 
     const Visits v = read_visits(slice_two(config, object_config({ { "obj_wipe", "on" }, { "obj_wipe_distance", "2" } })));
-    CHECK(v.wipes[A] == 0);
-    CHECK(v.wipes[B] > 0);
+    CHECK(v.wipes.at(A) == 0);
+    CHECK(v.wipes.at(B) > 0);
 }
 
 TEST_CASE("Overrides set to follow the filament leave the G-code as it was", "[ObjectFilamentOverrides]")
