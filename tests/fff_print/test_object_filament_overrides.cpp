@@ -470,11 +470,14 @@ TEST_CASE("An object's flow cap may be higher than the filament's (D10)", "[Obje
 
 TEST_CASE("Layer-time speed-ups keep an object's lower flow cap", "[ObjectFilamentOverrides]")
 {
-    // Slow moves, a 1 mm3/s cap on ofo_b, and a stage that speeds every layer up to its limit.
+    // A 1 mm3/s cap on ofo_b (its moves at about 11 mm/s), and a stage that speeds every layer up to its limit.
     DynamicPrintConfig config = flow_config(20.);
-    config.set_deserialize_strict({ { "outer_wall_speed", "15" }, { "inner_wall_speed", "15" }, { "sparse_infill_speed", "15" },
-                                    { "internal_solid_infill_speed", "15" }, { "top_surface_speed", "15" },
-                                    { "slow_down_layer_time", "1" } });
+    // Inner moves at 30 mm/s (about 2.7 mm3/s) stay above the 10 mm/s minimum print speed, which the speed-up skips.
+    config.set_deserialize_strict({ { "outer_wall_speed", "30" }, { "inner_wall_speed", "30" }, { "sparse_infill_speed", "30" },
+                                    { "internal_solid_infill_speed", "30" }, { "top_surface_speed", "30" },
+                                    { "slow_down_for_layer_cooling", "1" }, { "slow_down_layer_time", "1" },
+                                    { "slow_down_min_speed", "10" }, { "dont_slow_down_outer_wall", "0" },
+                                    { "enable_arc_fitting", "0" } });
     const DynamicPrintConfig b_cap = object_config({ { "obj_filament_max_volumetric_speed", "1" } });
     const FlowAndPa          no_stage = read_flow_and_pa(slice_two(config, b_cap));
     REQUIRE(no_stage.max_rate.at(B) <= 1. * 1.03);
