@@ -811,7 +811,7 @@ TEST_CASE("A Process-tab fan value is written once, not again at each object or 
 {
     DynamicPrintConfig config = fan_config(1, false);
     config.set_deserialize_strict({ { "obj_fan_max_speed", "70" } });
-    const Fans v = read_fans(slice_two(config, DynamicPrintConfig()));
+    Fans v = read_fans(slice_two(config, DynamicPrintConfig()));
     CHECK(visits_only(v.part.at(A), 3, 10, part_s(70)));
     CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
     CHECK(v.part_value_count[part_s(70)] == 1);
