@@ -12596,6 +12596,7 @@ void PrintConfigDef::init_fff_params()
                 d->max = base->max;
             d->mode     = comAdvanced;
             d->set_default_value(new ConfigOptionFloat(-1.));
+            return d;
         };
         auto add_switch_override = [this](const char *key, const char *base_key, const char *tooltip) {
             const ConfigOptionDef *base = this->get(base_key);
@@ -12663,6 +12664,20 @@ void PrintConfigDef::init_fff_params()
         def->max      = 100;
         def->mode     = comAdvanced;
         def->set_default_value(new ConfigOptionPercent(-1));
+
+        // PR 2: the flow cap (per move) and a fixed pressure advance (per object visit). Developer mode (design D15).
+        def = add_float_override("obj_filament_max_volumetric_speed", "filament_max_volumetric_speed",
+            L("Max volumetric speed for this object, instead of the filament's. It may be higher or lower than the "
+              "filament's; 0 means no cap. A lower value also slows this object's outer wall, and the layer-time "
+              "features never speed this object up past it. The wipe tower, tool changes and the plate skirt keep "
+              "the filament's value."));
+        def->mode = comDevelop;
+        def = add_float_override("obj_pressure_advance", "pressure_advance",
+            L("A fixed pressure advance for this object, instead of the filament's. It is set when the object starts "
+              "and set back to the filament's value after it; adaptive pressure advance is off while the object prints. "
+              "Only used with filaments that have \"Enable pressure advance\" on: a printer or filament that keeps "
+              "pressure advance off (Snapmaker U1, most Bambu presets) never gets a pressure advance command from it."));
+        def->mode = comDevelop;
     }
 
     def = this->add("detect_narrow_internal_solid_infill", coBool);

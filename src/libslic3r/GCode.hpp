@@ -440,12 +440,17 @@ public:
     // Orca #15144: defer_temp_wait (wait_for_temp_on_wipe_tower) raises the new filament's target ahead
     // of the tool change and leaves the blocking wait to the wipe tower.
     std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false);
+    // set_extruder() without the object pressure advance restore (object filament overrides PR 2).
+    std::string     set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait);
     // Emit PA for this filament's active flow variant (Standard / High-Flow), not raw column = id.
     // reset_adaptive=false keeps the two set_extruder sites that historically skipped the reset.
     std::string     set_filament_pressure_advance(unsigned filament_id, bool reset_adaptive = true);
     // Orca: Adaptive PA. Tell the adaptive PA processor a tool change has just set the PA to `pa`.
     // Returns G-code to append right after that PA command (empty outside the layer pipeline).
     std::string     reset_adaptive_pa(double pa);
+    // Object filament overrides PR 2: the filament's own pressure advance again when an object's is in force (before
+    // the wipe tower, a tool change and the end G-code); empty otherwise.
+    std::string     object_override_pa_baseline();
     bool is_BBL_Printer();
     // Orca #12781: Print::wipe_tower_type(), Type2 without a print.
     WipeTowerType wipe_tower_type() const;
@@ -759,6 +764,16 @@ private:
     // Object filament overrides (PR 1): each object's z-hop / retraction / wipe values, written into the active
     // filament's slot of m_config and m_writer.config while the object prints (one ObjectOverrideVisit per visit).
     ObjectFilamentOverrides             m_obj_filament_overrides;
+    // PR 2: the object pressure advance last written (none = the filament's own is in force) and its filament.
+    std::optional<double>               m_obj_pa_written;
+    unsigned int                        m_obj_pa_filament { 0 };
+    // PR 2: the flow-cap marker for the layer-time stages (consistent layer time, layer time speed smoothing) is
+    // written only while one of them runs; the last value written (-1 = the filament's own cap).
+    bool                                m_obj_cap_marker_on { false };
+    double                              m_obj_cap_marker { -1. };
+    int                                 m_obj_cap_marker_layer { -1 };
+    std::string                         object_override_extrusion_state();
+    std::string                         object_override_pa_baseline_for_other_filament(unsigned int filament);
     // An object visit: the object's filament overrides apply until it goes out of scope. Does nothing on a
     // plate with no override.
     class ObjectOverrideVisit

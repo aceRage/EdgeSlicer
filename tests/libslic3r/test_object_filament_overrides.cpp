@@ -48,7 +48,7 @@ PrintObjectConfig resolve_levels(const DynamicPrintConfig &process, const Dynami
 TEST_CASE("Object filament overrides follow the filament by default", "[ObjectFilamentOverrides][Config]")
 {
     const std::vector<std::string> keys = obj_override_keys();
-    REQUIRE(keys.size() == 12);
+    REQUIRE(keys.size() == 14);
     CHECK_FALSE(resolve_object_filament_overrides(PrintObjectConfig()).any());
 
     const std::vector<std::string> &process_keys = Preset::print_options();
@@ -276,4 +276,37 @@ TEST_CASE("A project with an unknown obj_ key still loads its config", "[ObjectF
     REQUIRE_NOTHROW(config.set_deserialize("obj_z_hop", "0.2", ctxt));
     CHECK_FALSE(config.has("obj_some_future_override"));
     CHECK_THAT(config.opt_float("obj_z_hop"), WithinAbs(0.2, 1e-9));
+}
+
+TEST_CASE("PR 2: the flow cap and pressure advance overrides", "[ObjectFilamentOverrides][Config]")
+{
+    for (const char *key : { "obj_filament_max_volumetric_speed", "obj_pressure_advance" }) {
+        INFO("option " << key);
+        const ConfigOptionDef *def = print_config_def.get(key);
+        REQUIRE(def != nullptr);
+        // Developer mode (design D15), -1 = follow the filament.
+        CHECK(def->mode == comDevelop);
+        CHECK_THAT(def->get_default_value<ConfigOptionFloat>()->value, WithinAbs(-1., 1e-9));
+    }
+
+    DynamicPrintConfig process;
+    process.set_deserialize_strict({ { "obj_pressure_advance", "0.04" } });
+    DynamicPrintConfig object;
+    object.set_deserialize_strict({ { "obj_filament_max_volumetric_speed", "0" } });
+    const ObjectFilamentOverrideValues v = resolve_object_filament_overrides(resolve_levels(process, object));
+    CHECK(v.any());
+    // 0 is a value (no cap), not "follow".
+    REQUIRE(v.max_volumetric_speed);
+    CHECK_THAT(*v.max_volumetric_speed, WithinAbs(0., 1e-9));
+    REQUIRE(v.pressure_advance);
+    CHECK_THAT(*v.pressure_advance, WithinAbs(0.04, 1e-9));
+    // Neither is a travel value: the filament slots stay untouched.
+    CHECK_FALSE(v.retraction_length);
+    CHECK_FALSE(v.z_hop);
+
+    DynamicPrintConfig follow;
+    follow.set_deserialize_strict({ { "obj_pressure_advance", "-1" } });
+    const ObjectFilamentOverrideValues f = resolve_object_filament_overrides(resolve_levels(process, follow));
+    CHECK_FALSE(f.pressure_advance);
+    CHECK_FALSE(f.any());
 }

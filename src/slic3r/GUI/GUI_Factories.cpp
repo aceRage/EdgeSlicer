@@ -192,7 +192,8 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"obj_z_hop", "",2}, {"obj_z_hop_types", "",3}, {"obj_retract_lift_above", "",4}, {"obj_retract_lift_below", "",5},
                     {"obj_retraction_length", "",6}, {"obj_retraction_speed", "",7}, {"obj_deretraction_speed", "",8},
                     {"obj_retraction_minimum_travel", "",9},
-                    {"obj_wipe", "",10}, {"obj_wipe_distance", "",11}, {"obj_retract_before_wipe", "",12}
+                    {"obj_wipe", "",10}, {"obj_wipe_distance", "",11}, {"obj_retract_before_wipe", "",12},
+                    {"obj_filament_max_volumetric_speed", "",13}, {"obj_pressure_advance", "",14}
                     }}
 };
 

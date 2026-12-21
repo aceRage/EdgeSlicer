@@ -4456,6 +4456,10 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup->append_single_option_line("obj_wipe");
         optgroup->append_single_option_line("obj_wipe_distance");
         optgroup->append_single_option_line("obj_retract_before_wipe");
+        // PR 2 (Developer mode): the flow cap and a fixed pressure advance.
+        optgroup = page->new_optgroup(L("Flow and pressure advance"), L"param_retraction");
+        optgroup->append_single_option_line("obj_filament_max_volumetric_speed");
+        optgroup->append_single_option_line("obj_pressure_advance");
 
     // Orca: hide the dependencies tab for process for now. The UI is not ready yet.
     // page = add_options_page(L("Dependencies"), "param_profile_dependencies"); // icons ready

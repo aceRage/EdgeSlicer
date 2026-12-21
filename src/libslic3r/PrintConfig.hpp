@@ -2051,6 +2051,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_wipe))
     ((ConfigOptionFloat,              obj_wipe_distance))
     ((ConfigOptionPercent,            obj_retract_before_wipe))
+    // Object filament overrides PR 2: the flow cap (mm3/s) and a fixed pressure advance. -1 = the filament's own.
+    ((ConfigOptionFloat,              obj_filament_max_volumetric_speed))
+    ((ConfigOptionFloat,              obj_pressure_advance))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.

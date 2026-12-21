@@ -12,6 +12,7 @@
 #include "test_data.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <sstream>
@@ -314,4 +315,255 @@ TEST_CASE("Tool changes and the prime tower keep the filament's values", "[Objec
         const Visits sel = read_visits(slice_two(config, object_config({ { "obj_retraction_length", "2" }, { "obj_override_filament", "1" } }), 2));
         CHECK_THAT(sel.max_retract_move.at(B), WithinAbs(plain.max_retract_move.at(B), 1e-6));
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 2: the flow cap (obj_filament_max_volumetric_speed) and a fixed pressure advance (obj_pressure_advance).
+
+namespace {
+
+// Per object visit and outside every visit: the highest volumetric rate of an extrusion move (mm3/s, from F, the
+// relative E and the move's XY length), and the pressure advance values ("M900 K") in force at extrusion moves.
+struct FlowAndPa
+{
+    std::map<std::string, double>                max_rate;
+    std::map<std::string, std::vector<double>>   pa_at_extrusion; // distinct values, in order of first use
+    std::vector<double>                          outside_pa_at_extrusion;
+    std::vector<double>                          pa_lines;        // every K value written, in order
+    bool                                         has_cap_tag = false;
+};
+
+void add_distinct(std::vector<double> &values, double v)
+{
+    if (std::none_of(values.begin(), values.end(), [v](double x) { return std::abs(x - v) < 1e-6; }))
+        values.push_back(v);
+}
+
+FlowAndPa read_flow_and_pa(const std::string &gcode)
+{
+    FlowAndPa          out;
+    std::istringstream in(gcode);
+    std::string        line, open;
+    double             x = 0., y = 0., f = 0., pa = -1.;
+    const double       area = 0.25 * PI * 1.75 * 1.75;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+            line.pop_back();
+        if (line.find("_OBJ_MAX_VOLUMETRIC_SPEED") != std::string::npos)
+            out.has_cap_tag = true;
+        if (line.rfind("; printing object ", 0) == 0) {
+            open = line.substr(18, line.find(' ', 18) - 18);
+            out.max_rate.emplace(open, 0.);
+            out.pa_at_extrusion.emplace(open, std::vector<double>());
+            continue;
+        }
+        if (line.rfind("; stop printing object ", 0) == 0) {
+            open.clear();
+            continue;
+        }
+        if (line.rfind("M900 ", 0) == 0) {
+            bool found;
+            const double k = word_value(line.substr(5, line.find(';') == std::string::npos ? std::string::npos : line.find(';') - 5), 'K', found);
+            if (found) {
+                pa = k;
+                out.pa_lines.push_back(k);
+            }
+            continue;
+        }
+        if (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0)
+            continue;
+        const std::string code = line.substr(3, line.find(';') == std::string::npos ? std::string::npos : line.find(';') - 3);
+        bool has_x, has_y, has_e, has_f;
+        const double nx = word_value(code, 'X', has_x);
+        const double ny = word_value(code, 'Y', has_y);
+        const double e  = word_value(code, 'E', has_e);
+        const double nf = word_value(code, 'F', has_f);
+        if (has_f)
+            f = nf;
+        const double len = std::hypot((has_x ? nx : x) - x, (has_y ? ny : y) - y);
+        if (has_x)
+            x = nx;
+        if (has_y)
+            y = ny;
+        if (!has_e || e <= 0. || len < 0.5)
+            continue;
+        const double rate = f / 60. * e * area / len;
+        if (open.empty()) {
+            if (pa >= 0.)
+                add_distinct(out.outside_pa_at_extrusion, pa);
+        } else {
+            out.max_rate[open] = std::max(out.max_rate[open], rate);
+            if (pa >= 0.)
+                add_distinct(out.pa_at_extrusion[open], pa);
+        }
+    }
+    return out;
+}
+
+DynamicPrintConfig flow_config(double filament_cap)
+{
+    DynamicPrintConfig config = base_config(1, false);
+    config.option<ConfigOptionFloats>("filament_max_volumetric_speed")->values = { filament_cap };
+    config.set_deserialize_strict({ { "gcode_flavor", "marlin2" } });
+    return config;
+}
+
+DynamicPrintConfig pa_config(int filaments, bool tower)
+{
+    DynamicPrintConfig config = base_config(filaments, tower);
+    const size_t n = size_t(filaments);
+    config.set_deserialize_strict({ { "gcode_flavor", "marlin2" } });
+    config.option<ConfigOptionBools>("enable_pressure_advance")->values = std::vector<unsigned char>(n, 1);
+    std::vector<double> pa;
+    for (size_t i = 0; i < n; ++i)
+        pa.push_back(0.02 + 0.01 * double(i)); // filament 1: 0.02, filament 2: 0.03
+    config.option<ConfigOptionFloats>("pressure_advance")->values = pa;
+    return config;
+}
+
+bool only_value(const std::vector<double> &values, double v)
+{
+    return values.size() == 1 && std::abs(values.front() - v) < 1e-6;
+}
+
+bool contains_value(const std::vector<double> &values, double v)
+{
+    return std::any_of(values.begin(), values.end(), [v](double x) { return std::abs(x - v) < 1e-6; });
+}
+
+} // namespace
+
+TEST_CASE("A lower flow cap limits its object's extrusion rate only", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig config = flow_config(20.);
+    const FlowAndPa plain = read_flow_and_pa(slice_two(config, DynamicPrintConfig()));
+    // The cap below must bite: both objects extrude faster than 1.5 mm3/s without it.
+    REQUIRE(plain.max_rate.at(A) > 2.5);
+    REQUIRE(plain.max_rate.at(B) > 2.5);
+
+    const FlowAndPa v = read_flow_and_pa(slice_two(config, object_config({ { "obj_filament_max_volumetric_speed", "1.5" } })));
+    CHECK(v.max_rate.at(B) <= 1.5 * 1.03);
+    CHECK_THAT(v.max_rate.at(A), WithinAbs(plain.max_rate.at(A), 1e-3));
+    // No layer-time stage runs, so no tag is written.
+    CHECK_FALSE(v.has_cap_tag);
+}
+
+TEST_CASE("An object's flow cap may be higher than the filament's (D10)", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig config = flow_config(2.);
+    const FlowAndPa plain = read_flow_and_pa(slice_two(config, DynamicPrintConfig()));
+    REQUIRE(plain.max_rate.at(B) <= 2. * 1.03);
+
+    const FlowAndPa v = read_flow_and_pa(slice_two(config, object_config({ { "obj_filament_max_volumetric_speed", "15" } })));
+    CHECK(v.max_rate.at(B) > 2.5);
+    CHECK(v.max_rate.at(B) <= 15. * 1.03);
+    CHECK(v.max_rate.at(A) <= 2. * 1.03);
+}
+
+TEST_CASE("Layer-time speed-ups keep an object's lower flow cap", "[ObjectFilamentOverrides]")
+{
+    // Slow moves, a 1 mm3/s cap on ofo_b, and a stage that speeds every layer up to its limit.
+    DynamicPrintConfig config = flow_config(20.);
+    config.set_deserialize_strict({ { "outer_wall_speed", "15" }, { "inner_wall_speed", "15" }, { "sparse_infill_speed", "15" },
+                                    { "internal_solid_infill_speed", "15" }, { "top_surface_speed", "15" },
+                                    { "slow_down_layer_time", "1" } });
+    const DynamicPrintConfig b_cap = object_config({ { "obj_filament_max_volumetric_speed", "1" } });
+    const FlowAndPa          no_stage = read_flow_and_pa(slice_two(config, b_cap));
+    REQUIRE(no_stage.max_rate.at(B) <= 1. * 1.03);
+
+    SECTION("consistent layer time")
+    {
+        config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "1" },
+                                        { "consistent_layer_time_max_speedup", "100%" } });
+    }
+    SECTION("layer time speed smoothing")
+    {
+        config.set_deserialize_strict({ { "layer_time_speed_smoothing", "speed_up_all" } });
+    }
+    const FlowAndPa v = read_flow_and_pa(slice_two(config, b_cap));
+    // The stage did speed ofo_a up, and left ofo_b at its own cap.
+    CHECK(v.max_rate.at(A) > no_stage.max_rate.at(A) * 1.1);
+    CHECK(v.max_rate.at(B) <= 1. * 1.03);
+    // The tags never reach the file.
+    CHECK_FALSE(v.has_cap_tag);
+}
+
+TEST_CASE("An object's pressure advance is set for its visits and the filament's after them", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig config = pa_config(1, false);
+    const FlowAndPa plain = read_flow_and_pa(slice_two(config, DynamicPrintConfig()));
+    CHECK(only_value(plain.pa_at_extrusion.at(A), 0.02));
+    CHECK(only_value(plain.pa_at_extrusion.at(B), 0.02));
+    CHECK_FALSE(contains_value(plain.pa_lines, 0.05));
+
+    SECTION("one object")
+    {
+        const FlowAndPa v = read_flow_and_pa(slice_two(config, object_config({ { "obj_pressure_advance", "0.05" } })));
+        CHECK(only_value(v.pa_at_extrusion.at(B), 0.05));
+        CHECK(only_value(v.pa_at_extrusion.at(A), 0.02));
+        // One line in and one back per layer at most (10 layers, both objects every layer).
+        const auto n_in = std::count_if(v.pa_lines.begin(), v.pa_lines.end(), [](double k) { return std::abs(k - 0.05) < 1e-6; });
+        CHECK(n_in >= 1);
+        CHECK(n_in <= 10);
+    }
+    SECTION("the same value on both objects (Process tab): written once, never put back between them")
+    {
+        DynamicPrintConfig process = config;
+        process.set_deserialize_strict({ { "obj_pressure_advance", "0.05" } });
+        const FlowAndPa v = read_flow_and_pa(slice_two(process, DynamicPrintConfig()));
+        CHECK(only_value(v.pa_at_extrusion.at(A), 0.05));
+        CHECK(only_value(v.pa_at_extrusion.at(B), 0.05));
+        CHECK(std::count_if(v.pa_lines.begin(), v.pa_lines.end(), [](double k) { return std::abs(k - 0.05) < 1e-6; }) == 1);
+    }
+    SECTION("adaptive pressure advance is off while the object prints")
+    {
+        DynamicPrintConfig adaptive = config;
+        adaptive.option<ConfigOptionBools>("adaptive_pressure_advance")->values = { 1 };
+        adaptive.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = { "0.04,2,1000\n0.06,10,1000" };
+        const FlowAndPa v = read_flow_and_pa(slice_two(adaptive, object_config({ { "obj_pressure_advance", "0.05" } })));
+        CHECK(only_value(v.pa_at_extrusion.at(B), 0.05));
+    }
+}
+
+TEST_CASE("An object's pressure advance never turns pressure advance on for a filament that keeps it off", "[ObjectFilamentOverrides]")
+{
+    // U1 presets (and most Bambu presets) keep enable_pressure_advance off: the slicer writes no PA command at all.
+    DynamicPrintConfig config = pa_config(1, false);
+    config.option<ConfigOptionBools>("enable_pressure_advance")->values = { 0 };
+    const FlowAndPa plain = read_flow_and_pa(slice_two(config, DynamicPrintConfig()));
+    REQUIRE(plain.pa_lines.empty());
+    const FlowAndPa v = read_flow_and_pa(slice_two(config, object_config({ { "obj_pressure_advance", "0.05" } })));
+    CHECK(v.pa_lines.empty());
+}
+
+TEST_CASE("The prime tower and tool changes keep the filament's pressure advance", "[ObjectFilamentOverrides]")
+{
+    // ofo_a on filament 1 (PA 0.02), ofo_b on filament 2 (PA 0.03) with its own 0.05, a tower changing tools each layer.
+    const DynamicPrintConfig config = pa_config(2, true);
+    const FlowAndPa plain = read_flow_and_pa(slice_two(config, DynamicPrintConfig(), 2));
+    REQUIRE_FALSE(plain.outside_pa_at_extrusion.empty());
+
+    const FlowAndPa v = read_flow_and_pa(slice_two(config, object_config({ { "obj_pressure_advance", "0.05" } }), 2));
+    CHECK(only_value(v.pa_at_extrusion.at(B), 0.05));
+    CHECK(only_value(v.pa_at_extrusion.at(A), 0.02));
+    // The tower prints outside every visit: never with the object's value.
+    CHECK_FALSE(contains_value(v.outside_pa_at_extrusion, 0.05));
+    CHECK(v.outside_pa_at_extrusion == plain.outside_pa_at_extrusion);
+}
+
+TEST_CASE("PR 2 overrides set to follow the filament leave the G-code as it was", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig config = pa_config(1, false);
+    const std::string plain    = slice_two(config, DynamicPrintConfig());
+    const std::string followed = slice_two(config, object_config({ { "obj_filament_max_volumetric_speed", "-1" },
+                                                                   { "obj_pressure_advance", "-1" } }));
+    auto body = [](const std::string &gcode) {
+        std::istringstream in(gcode);
+        std::string        line, out;
+        while (std::getline(in, line))
+            if (line.rfind("G", 0) == 0 || line.rfind("M", 0) == 0)
+                out += line + '\n';
+        return out;
+    };
+    CHECK(body(plain) == body(followed));
 }

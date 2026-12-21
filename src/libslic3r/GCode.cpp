@@ -1271,7 +1271,8 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
             "Error: WipeTowerIntegration::append_tcr unexpected toolchange: layer_idx=%1% tool_change_idx=%2% requested=%3% expected=%4% initial=%5%",
             m_layer_idx, m_tool_change_idx, new_extruder_id, tcr.new_tool, tcr.initial_tool));
 
-    std::string gcode;
+    // Object filament overrides PR 2: the tower prints with the filament's own pressure advance (D13).
+    std::string gcode = gcodegen.object_override_pa_baseline();
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -2009,7 +2010,8 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
             "Error: WipeTowerIntegration::append_tcr unexpected toolchange: layer_idx=%1% tool_change_idx=%2% requested=%3% expected=%4% initial=%5%",
             m_layer_idx, m_tool_change_idx, new_extruder_id, tcr.new_tool, tcr.initial_tool));
 
-    std::string gcode;
+    // Object filament overrides PR 2: the tower prints with the filament's own pressure advance (D13).
+    std::string gcode = gcodegen.object_override_pa_baseline();
 
     // Close the object's label before anything of the tool change: the retraction, wipe and lift,
     // the T and the filament start G-code belong to no object, so cancelling the object (Klipper
@@ -4517,6 +4519,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     m_config.apply(print.default_region_config());
     // Object filament overrides (PR 1): resolved before set_extruders() below, which reads turns_wipe_on().
     m_obj_filament_overrides.init(print);
+    m_obj_pa_written.reset();
+    m_obj_pa_filament      = 0;
+    m_obj_cap_marker_on    = false;
+    m_obj_cap_marker       = -1.;
+    m_obj_cap_marker_layer = -1;
 
     // m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
@@ -4747,6 +4754,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // mode does nothing (target 0, spiral vase, by object, more than one filament) the smoothing works as set.
     if (m_config.layer_time_speed_smoothing.value != ltssmOff && !this->consistent_layer_time_acts())
         m_layer_time_speed_smoothing = make_unique<LayerTimeSpeedSmoothingFilter>(m_config);
+    // Object filament overrides PR 2: the object flow-cap tags, only for an override plate where a layer-time stage
+    // may speed moves up. The smoothing stage (not in spiral vase, where it passes the G-code through) reads them after
+    // CoolingBuffer, so CoolingBuffer leaves them to it.
+    {
+        const bool smoothing_reads = m_layer_time_speed_smoothing && !m_config.spiral_mode.value;
+        m_obj_cap_marker_on = m_obj_filament_overrides.any() && (this->consistent_layer_time_acts() || smoothing_reads);
+        m_cooling_buffer->set_keep_object_max_volumetric_speed_tags(m_obj_cap_marker_on && smoothing_reads);
+    }
 
     // Orca: Initialise AdaptivePA processor filter
     m_pa_processor = std::make_unique<AdaptivePAProcessor>(*this, tool_ordering.all_extruders());
@@ -6174,6 +6189,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         file.write("M981 S0 P20000 ; close spaghetti detector\n");
     }
 
+    // Object filament overrides PR 2: the end G-code runs with the filament's own pressure advance (D13).
+    file.write(this->object_override_pa_baseline());
     // adds tag for processor
     file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(),
                       ExtrusionEntity::role_to_string(erCustom).c_str());
@@ -12121,6 +12138,68 @@ void GCode::set_extruders(const std::vector<unsigned int>& extruder_ids)
         m_wipe.enable = true;
 }
 
+// Object filament overrides PR 2: what the next extrusion needs. Pressure advance: the object's fixed value inside a
+// visit that sets one (only for a filament with pressure advance on, D11), the filament's own again after it.
+// Retimer marker: the object's flow cap for the layer-time stages, written only while one of them is on.
+// Nothing is written on a plate without overrides, nor when the state does not change.
+std::string GCode::object_override_extrusion_state()
+{
+    if (!m_obj_filament_overrides.any() || m_writer.extruder() == nullptr)
+        return {};
+    std::string                         gcode;
+    const unsigned int                  filament = m_writer.extruder()->id();
+    const ObjectFilamentOverrideValues *values   = m_obj_filament_overrides.active_values();
+
+    std::optional<double> wanted_pa;
+    if (values != nullptr && values->pressure_advance &&
+        m_filament_flow.enable_pressure_advance_for(m_config, filament))
+        wanted_pa = values->pressure_advance;
+    if (wanted_pa) {
+        if (!m_obj_pa_written || m_obj_pa_filament != filament || std::abs(*m_obj_pa_written - *wanted_pa) > EPSILON) {
+            gcode += this->object_override_pa_baseline_for_other_filament(filament);
+            gcode += m_writer.set_pressure_advance(*wanted_pa);
+            gcode += this->reset_adaptive_pa(*wanted_pa);
+            m_obj_pa_written  = wanted_pa;
+            m_obj_pa_filament = filament;
+        }
+    } else
+        gcode += this->object_override_pa_baseline();
+
+    if (m_obj_cap_marker_on) {
+        const double cap = values != nullptr && values->max_volumetric_speed ? *values->max_volumetric_speed : -1.;
+        // The stages read the tag per layer (CoolingBuffer forgets it between layers), so a layer that starts inside
+        // such an object writes it again.
+        if (std::abs(cap - m_obj_cap_marker) > EPSILON || (cap >= 0. && m_layer_index != m_obj_cap_marker_layer)) {
+            m_obj_cap_marker_layer = m_layer_index;
+            char buf[64];
+            sprintf(buf, "%.4f", cap);
+            gcode += ObjectFilamentOverrides::MAX_VOLUMETRIC_SPEED_TAG;
+            gcode += buf;
+            gcode += '\n';
+            m_obj_cap_marker = cap;
+        }
+    }
+    return gcode;
+}
+
+// An object's pressure advance written for another filament: put that filament's back first (a tool change normally
+// did, through object_override_pa_baseline()).
+std::string GCode::object_override_pa_baseline_for_other_filament(unsigned int filament)
+{
+    return m_obj_pa_written && m_obj_pa_filament != filament ? this->object_override_pa_baseline() : std::string();
+}
+
+// The filament's own pressure advance again, if an object's is in force. Called outside object visits, before
+// shared G-code: the wipe tower, a tool change and the end G-code (D13).
+std::string GCode::object_override_pa_baseline()
+{
+    if (!m_obj_pa_written)
+        return {};
+    m_obj_pa_written.reset();
+    // The object's value was only written for a filament with pressure advance on, so this always writes a line.
+    return this->set_filament_pressure_advance(m_obj_pa_filament);
+}
+
 GCode::ObjectOverrideVisit::ObjectOverrideVisit(GCode &gcodegen, const PrintObject &object)
 {
     if (!gcodegen.m_obj_filament_overrides.any() || gcodegen.m_writer.extruder() == nullptr)
@@ -13091,7 +13170,8 @@ HeightSlowdown GCode::height_slowdown_for(const ExtrusionPath &path)
 
 std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_description, double speed)
 {
-    std::string gcode;
+    // Object filament overrides PR 2: the object's pressure advance and flow-cap marker, before the travel to the path.
+    std::string gcode = this->object_override_extrusion_state();
 
     const std::string  bridge_description = is_bridge(path.role()) ? path_description + " (bridge)" : std::string();
     const std::string &description        = bridge_description.empty() ? path_description : bridge_description;
@@ -13459,8 +13539,14 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
     // reason the writer guard reports: the user must be told WHICH value was ignored.
     // Orca #12688 / BBS: with adaptive volumetric speed on, the cap is also limited by the fit of this
     // path's layer height and line width. Off (every stock preset): the cached value, unchanged.
+    // Object filament overrides PR 2: the object's flow cap replaces the filament's (it may be higher or lower, D10);
+    // the adaptive fit still caps it.
+    const ObjectFilamentOverrideValues *obj_override = m_obj_filament_overrides.active_values();
     const double filament_max_volumetric_speed = m_filament_flow.adaptive_max_volumetric_speed(
-        m_writer.extruder()->id(), m_filament_flow.max_volumetric_speed_for(m_config, m_writer.extruder()->id()),
+        m_writer.extruder()->id(),
+        obj_override != nullptr && obj_override->max_volumetric_speed ?
+            *obj_override->max_volumetric_speed :
+            m_filament_flow.max_volumetric_speed_for(m_config, m_writer.extruder()->id()),
         path.height, path.width);
     const bool speed_was_invalid = !(speed >= 1e-6);
     if (speed_was_invalid)
@@ -13812,7 +13898,9 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
                        m_curr_print->calib_mode() == CalibMode::Calib_PA_Pattern || m_curr_print->calib_mode() == CalibMode::Calib_PA_Tower;
     bool evaluate_adaptive_pa = false;
     bool role_change          = (m_last_extrusion_role != path.role());
-    const bool enable_pressure_advance = m_filament_flow.enable_pressure_advance_for(m_config, m_writer.extruder()->id());
+    // Object filament overrides PR 2 (D11): adaptive PA is off while an object's fixed pressure advance is in force.
+    const bool enable_pressure_advance = m_filament_flow.enable_pressure_advance_for(m_config, m_writer.extruder()->id()) &&
+                                         !m_obj_pa_written.has_value();
     if (!is_pa_calib && EXTRUDER_CONFIG(adaptive_pressure_advance) && enable_pressure_advance) {
         evaluate_adaptive_pa = true;
         // If we have already emmited a PA change because the m_multi_flow_segment_path_pa_set is set
@@ -15256,6 +15344,17 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
 {
     if (!m_writer.need_toolchange(extruder_id))
         return "";
+    // Object filament overrides PR 2: the outgoing filament's own pressure advance before the tool change (D13), so a
+    // new filament that sets none keeps what it kept before. Empty without an object's pressure advance in force.
+    if (m_obj_pa_written) {
+        std::string gcode = this->object_override_pa_baseline();
+        return gcode + this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+    }
+    return this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+}
+
+std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait)
+{
 
     // EdgeSlicer print modes: in Single / Copy / Mirror the start G-code selects the tool itself (Single "T<n>", Copy /
     // Mirror "T1" and the COPY_PRINT / MIRROR_PRINT macro), and nothing changes the tool later. Bookkeeping only: no

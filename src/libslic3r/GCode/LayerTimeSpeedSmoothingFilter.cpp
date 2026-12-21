@@ -5,6 +5,7 @@
 #include "../GCodeReader.hpp"
 #include "../LayerTimeSpeedSmoothing.hpp"
 #include "../libslic3r.h"
+#include "ObjectFilamentOverrides.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -43,6 +44,10 @@ struct ParsedLine
     unsigned      extruder      = 0;
     ExtrusionRole role          = erNone;
     float         time          = 0.f;
+    // Object filament overrides PR 2: the flow cap (mm3/s) of the object the line belongs to (< 0 = the filament's),
+    // and the cap's own tag line, which is not written out.
+    float         obj_max_vol   = -1.f;
+    bool          drop          = false;
 };
 
 static std::string trim_copy(std::string s)
@@ -230,7 +235,9 @@ static bool line_eligible(LayerTimeSpeedSmoothMode mode, LayerTimeSlowdownScope 
 static float scaled_feedrate(const ParsedLine &line, double factor, const PrintConfig &config)
 {
     float f = float(line.feedrate_mm_min * factor);
-    const double max_vol = get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, line.extruder);
+    // Object filament overrides PR 2: an object's own flow cap replaces the filament's (0 = no cap).
+    const double max_vol = line.obj_max_vol >= 0.f ? double(line.obj_max_vol) :
+                                                     get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, line.extruder);
     if (max_vol > 0.0 && line.mm3_per_mm > 0.f) {
         const float cap = float(60.0 * max_vol / line.mm3_per_mm);
         if (cap > 0.f)
@@ -251,6 +258,7 @@ struct ParseState
     ExtrusionRole role     = erNone;
     bool          wipe     = false;
     bool          relative_e = false;
+    float         obj_max_vol = -1.f; // Object filament overrides PR 2
     // Per-nozzle process P4: G-code tool -> filament, when the G-code names assigned tools.
     const std::vector<int> *output_tool_filaments = nullptr;
 };
@@ -270,6 +278,15 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
         line.wipe    = state.wipe;
         line.extruder = state.extruder;
         line.has_f   = gline.has_f();
+
+        // Object filament overrides PR 2: CoolingBuffer left the object flow-cap tags for this stage.
+        if (boost::starts_with(line.raw, ObjectFilamentOverrides::MAX_VOLUMETRIC_SPEED_TAG)) {
+            state.obj_max_vol = float(std::atof(line.raw.c_str() + strlen(ObjectFilamentOverrides::MAX_VOLUMETRIC_SPEED_TAG)));
+            line.drop         = true;
+            lines.emplace_back(std::move(line));
+            return;
+        }
+        line.obj_max_vol = state.obj_max_vol;
 
         const ExtrusionRole tagged = role_from_raw(line.raw);
         if (tagged != erNone) {
@@ -384,6 +401,8 @@ static std::string apply_factor_to_lines(const std::vector<ParsedLine> &lines,
     const bool rewrite = std::abs(factor - 1.0) > LTSS_FACTOR_EPS;
 
     for (const ParsedLine &line : lines) {
+        if (line.drop)
+            continue;
         std::string raw = line.raw;
         if (rewrite && line.is_motion) {
             const float original_f = line.feedrate_mm_min > 0.f ? line.feedrate_mm_min : emitted_f;
