@@ -523,6 +523,25 @@ TEST_CASE("object list row name icons are read from the bitmap key", "[Mcp][Obje
     CHECK(tool("object_list").description.find("icon_tooltip") != std::string::npos);
 }
 
+// MCP gaps-08: the object list's right-click menu, listed and clicked without showing it.
+TEST_CASE("object_menu and object_menu_click take an object, a part and an entry path", "[Mcp][Objects]")
+{
+    // Both select the row as a right-click does, so neither is read-only.
+    CHECK_FALSE(tool("object_menu").read_only);
+    CHECK_FALSE(tool("object_menu_click").read_only);
+    CHECK(check("object_menu", R"({"object": 0})").empty());
+    CHECK(check("object_menu", R"({"object": 2, "part": 1})").empty());
+    CHECK_FALSE(check("object_menu", "{}").empty());
+    CHECK_FALSE(check("object_menu", R"({"object": -1})").empty());
+    CHECK_FALSE(check("object_menu", R"({"object": 0, "part": -2})").empty());
+    CHECK_FALSE(check("object_menu", R"({"object": 0, "path": "Delete"})").empty());
+    CHECK(check("object_menu_click", R"({"object": 0, "path": "Split>To objects"})").empty());
+    CHECK(check("object_menu_click", R"({"object": 0, "part": 1, "path": "Delete"})").empty());
+    CHECK_FALSE(check("object_menu_click", R"({"object": 0})").empty());
+    CHECK_FALSE(check("object_menu_click", R"({"path": "Delete"})").empty());
+    CHECK_FALSE(check("object_menu_click", R"({"object": 0, "path": 3})").empty());
+}
+
 // ---- set_layer_height_profile: profiles the app makes itself pass check_layer_height_profile (McpReach) ----
 
 namespace {
