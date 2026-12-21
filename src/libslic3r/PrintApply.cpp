@@ -2813,6 +2813,20 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         }
     }
 
+    // Object filament overrides PR 5: the nozzle temperature deltas, after the interface temperatures (which win). The
+    // obj_* keys only invalidate psGCodeExport; a change of the plate-wide deltas (case A) re-runs the tower too, which
+    // heats each filament to its temperature.
+    {
+        ObjectTemperatureDeltas resolved = this->resolve_object_temperature_deltas();
+        if (resolved != m_object_temperature_deltas) {
+            if (resolved.plate != m_object_temperature_deltas.plate)
+                update_apply_status(this->invalidate_steps({ psWipeTower, psGCodeExport }));
+            else
+                update_apply_status(this->invalidate_step(psGCodeExport));
+            m_object_temperature_deltas = std::move(resolved);
+        }
+    }
+
     // EdgeSlicer, curved tops (review finding a): the guards in apply_curved_tops() read settings of
     // the print, the object and the other objects (supports, skirt, sequence, filaments, copies...)
     // whose change does not by itself re-run posContouring, and a block already cut the planar walls

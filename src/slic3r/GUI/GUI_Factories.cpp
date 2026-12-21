@@ -201,7 +201,8 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"obj_close_fan_the_first_x_layers", "",24}, {"obj_full_fan_speed_layer", "",25},
                     {"obj_slow_down_layer_time", "",26}, {"obj_slow_down_min_speed", "",27},
                     {"obj_dont_slow_down_outer_wall", "",28}, {"obj_slow_down_for_layer_cooling", "",29},
-                    {"obj_overhang_fan_threshold", "",30}
+                    {"obj_overhang_fan_threshold", "",30},
+                    {"obj_nozzle_temperature_delta", "",31}, {"obj_temperature_change_in_layers", "",32}
                     }}
 };
 

@@ -4480,6 +4480,10 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup->append_single_option_line("obj_slow_down_min_speed");
         optgroup->append_single_option_line("obj_dont_slow_down_outer_wall");
         optgroup->append_single_option_line("obj_slow_down_for_layer_cooling");
+        // PR 5: the nozzle temperature delta (Advanced) and the in-layer opt-in (Developer).
+        optgroup = page->new_optgroup(L("Temperature"), L"param_temperature");
+        optgroup->append_single_option_line("obj_nozzle_temperature_delta");
+        optgroup->append_single_option_line("obj_temperature_change_in_layers");
 
     // Orca: hide the dependencies tab for process for now. The UI is not ready yet.
     // page = add_options_page(L("Dependencies"), "param_profile_dependencies"); // icons ready

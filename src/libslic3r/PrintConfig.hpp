@@ -2080,6 +2080,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              obj_slow_down_min_speed))
     ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_dont_slow_down_outer_wall))
     ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_slow_down_for_layer_cooling))
+    // Object filament overrides PR 5: a nozzle temperature delta (0 = the filament's own temperatures) and the Developer
+    // opt-in that lets it change the temperature inside layers where the filament is shared (no waits there).
+    ((ConfigOptionInt,                obj_nozzle_temperature_delta))
+    ((ConfigOptionBool,               obj_temperature_change_in_layers))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.
