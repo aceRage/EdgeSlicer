@@ -2060,6 +2060,18 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              obj_fan_cooling_layer_time))
     ((ConfigOptionFloat,              obj_additional_cooling_fan_speed))
     ((ConfigOptionFloat,              obj_optional_cooling_fan_speed))
+    // Object filament overrides PR 4: role fan speeds, the first layers' fan, the layer-time slowdown. -1 / Follow =
+    // the filament's own.
+    ((ConfigOptionFloat,              obj_overhang_fan_speed))
+    ((ConfigOptionFloat,              obj_internal_bridge_fan_speed))
+    ((ConfigOptionFloat,              obj_support_material_interface_fan_speed))
+    ((ConfigOptionFloat,              obj_ironing_fan_speed))
+    ((ConfigOptionFloat,              obj_close_fan_the_first_x_layers))
+    ((ConfigOptionFloat,              obj_full_fan_speed_layer))
+    ((ConfigOptionFloat,              obj_slow_down_layer_time))
+    ((ConfigOptionFloat,              obj_slow_down_min_speed))
+    ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_dont_slow_down_outer_wall))
+    ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_slow_down_for_layer_cooling))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.

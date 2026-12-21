@@ -4467,6 +4467,18 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup->append_single_option_line("obj_fan_cooling_layer_time");
         optgroup->append_single_option_line("obj_additional_cooling_fan_speed");
         optgroup->append_single_option_line("obj_optional_cooling_fan_speed");
+        // PR 4: role fan speeds and the first layers' fan (Advanced), the layer-time slowdown (Developer).
+        optgroup->append_single_option_line("obj_overhang_fan_speed");
+        optgroup->append_single_option_line("obj_internal_bridge_fan_speed");
+        optgroup->append_single_option_line("obj_support_material_interface_fan_speed");
+        optgroup->append_single_option_line("obj_ironing_fan_speed");
+        optgroup->append_single_option_line("obj_close_fan_the_first_x_layers");
+        optgroup->append_single_option_line("obj_full_fan_speed_layer");
+        optgroup = page->new_optgroup(L("Layer time slowdown"), L"param_cooling_fan");
+        optgroup->append_single_option_line("obj_slow_down_layer_time");
+        optgroup->append_single_option_line("obj_slow_down_min_speed");
+        optgroup->append_single_option_line("obj_dont_slow_down_outer_wall");
+        optgroup->append_single_option_line("obj_slow_down_for_layer_cooling");
 
     // Orca: hide the dependencies tab for process for now. The UI is not ready yet.
     // page = add_options_page(L("Dependencies"), "param_profile_dependencies"); // icons ready

@@ -195,7 +195,12 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"obj_wipe", "",10}, {"obj_wipe_distance", "",11}, {"obj_retract_before_wipe", "",12},
                     {"obj_filament_max_volumetric_speed", "",13}, {"obj_pressure_advance", "",14},
                     {"obj_fan_min_speed", "",15}, {"obj_fan_max_speed", "",16}, {"obj_fan_cooling_layer_time", "",17},
-                    {"obj_additional_cooling_fan_speed", "",18}, {"obj_optional_cooling_fan_speed", "",19}
+                    {"obj_additional_cooling_fan_speed", "",18}, {"obj_optional_cooling_fan_speed", "",19},
+                    {"obj_overhang_fan_speed", "",20}, {"obj_internal_bridge_fan_speed", "",21},
+                    {"obj_support_material_interface_fan_speed", "",22}, {"obj_ironing_fan_speed", "",23},
+                    {"obj_close_fan_the_first_x_layers", "",24}, {"obj_full_fan_speed_layer", "",25},
+                    {"obj_slow_down_layer_time", "",26}, {"obj_slow_down_min_speed", "",27},
+                    {"obj_dont_slow_down_outer_wall", "",28}, {"obj_slow_down_for_layer_cooling", "",29}
                     }}
 };
 

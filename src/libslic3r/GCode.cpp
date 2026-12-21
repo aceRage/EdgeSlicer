@@ -14113,9 +14113,16 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             }
         }
     };
+    // Object filament overrides PR 4: an object's support interface / ironing fan speed opens the region even where the
+    // filament's is -1 (no region). CoolingBuffer then reads the speed from the object's fan tag.
+    const ObjectFilamentOverrideValues *role_fan_override = m_obj_filament_overrides.active_values();
     auto apply_role_based_fan_speed = [&path, &append_role_based_fan_marker,
-                                       supp_interface_fan_speed = EXTRUDER_CONFIG(support_material_interface_fan_speed),
-                                       ironing_fan_speed        = EXTRUDER_CONFIG(ironing_fan_speed)] {
+                                       supp_interface_fan_speed = role_fan_override != nullptr && role_fan_override->support_material_interface_fan_speed ?
+                                                                      int(*role_fan_override->support_material_interface_fan_speed + 0.5) :
+                                                                      EXTRUDER_CONFIG(support_material_interface_fan_speed),
+                                       ironing_fan_speed        = role_fan_override != nullptr && role_fan_override->ironing_fan_speed ?
+                                                                      int(*role_fan_override->ironing_fan_speed + 0.5) :
+                                                                      EXTRUDER_CONFIG(ironing_fan_speed)] {
         append_role_based_fan_marker(erSupportMaterialInterface, "_SUPP_INTERFACE"sv,
                                      supp_interface_fan_speed >= 0 && path.role() == erSupportMaterialInterface);
         append_role_based_fan_marker(erIroning, "_IRONING"sv, ironing_fan_speed >= 0 && path.role() == erIroning);

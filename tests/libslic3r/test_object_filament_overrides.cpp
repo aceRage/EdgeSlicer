@@ -51,7 +51,7 @@ PrintObjectConfig resolve_levels(const DynamicPrintConfig &process, const Dynami
 TEST_CASE("Object filament overrides follow the filament by default", "[ObjectFilamentOverrides][Config]")
 {
     const std::vector<std::string> keys = obj_override_keys();
-    REQUIRE(keys.size() == 19);
+    REQUIRE(keys.size() == 29);
     CHECK_FALSE(resolve_object_filament_overrides(PrintObjectConfig()).any());
 
     const std::vector<std::string> &process_keys = Preset::print_options();
@@ -361,4 +361,71 @@ TEST_CASE("PR 3: the part fan and auxiliary fan overrides", "[ObjectFilamentOver
     CHECK(ObjectFilamentOverrides::fan_tag(&none) == ObjectFilamentOverrides::fan_tag(nullptr));
     for (float f : ObjectFilamentOverrides::parse_fan_tag("-1 -1 -1 -1 -1"))
         CHECK(f < 0.f);
+}
+
+TEST_CASE("PR 4: role fan, first layers and slowdown overrides", "[ObjectFilamentOverrides][Config]")
+{
+    using OFO = ObjectFilamentOverrides;
+    // Role fans and the first layers' fan: Advanced mode. Slowdown: Developer mode (design D15).
+    for (const char *key : { "obj_overhang_fan_speed", "obj_internal_bridge_fan_speed", "obj_support_material_interface_fan_speed",
+                             "obj_ironing_fan_speed", "obj_close_fan_the_first_x_layers", "obj_full_fan_speed_layer" }) {
+        INFO("option " << key);
+        const ConfigOptionDef *def = print_config_def.get(key);
+        REQUIRE(def != nullptr);
+        CHECK(def->mode == comAdvanced);
+        CHECK_THAT(def->get_default_value<ConfigOptionFloat>()->value, WithinAbs(-1., 1e-9));
+    }
+    for (const char *key : { "obj_slow_down_layer_time", "obj_slow_down_min_speed" }) {
+        INFO("option " << key);
+        const ConfigOptionDef *def = print_config_def.get(key);
+        REQUIRE(def != nullptr);
+        CHECK(def->mode == comDevelop);
+        CHECK_THAT(def->get_default_value<ConfigOptionFloat>()->value, WithinAbs(-1., 1e-9));
+    }
+    for (const char *key : { "obj_dont_slow_down_outer_wall", "obj_slow_down_for_layer_cooling" }) {
+        INFO("option " << key);
+        const ConfigOptionDef *def = print_config_def.get(key);
+        REQUIRE(def != nullptr);
+        CHECK(def->mode == comDevelop);
+        CHECK(def->get_default_value<ConfigOptionEnum<FilamentOverrideSwitch>>()->value == FilamentOverrideSwitch::Follow);
+    }
+
+    // Nothing set: no value, so no tag on the plate.
+    CHECK_FALSE(resolve_object_filament_overrides(PrintObjectConfig()).any_fan());
+
+    DynamicPrintConfig process;
+    process.set_deserialize_strict({ { "obj_overhang_fan_speed", "30" }, { "obj_slow_down_layer_time", "12" } });
+    DynamicPrintConfig object;
+    object.set_deserialize_strict({ { "obj_close_fan_the_first_x_layers", "0" }, { "obj_slow_down_for_layer_cooling", "off" },
+                                    { "obj_dont_slow_down_outer_wall", "on" }, { "obj_ironing_fan_speed", "0" } });
+    const ObjectFilamentOverrideValues v = resolve_object_filament_overrides(resolve_levels(process, object));
+    CHECK(v.any());
+    CHECK(v.any_fan());
+    REQUIRE(v.close_fan_the_first_x_layers);
+    CHECK_THAT(*v.close_fan_the_first_x_layers, WithinAbs(0., 1e-9));
+    REQUIRE(v.slow_down_for_layer_cooling);
+    CHECK_FALSE(*v.slow_down_for_layer_cooling);
+    REQUIRE(v.dont_slow_down_outer_wall);
+    CHECK(*v.dont_slow_down_outer_wall);
+    CHECK_FALSE(v.slow_down_min_speed);
+
+    // The tag carries them after PR 3's five values; on/off as 1/0.
+    const std::string tag = OFO::fan_tag(&v);
+    const std::array<float, OFO::FAN_VALUES> read = OFO::parse_fan_tag(
+        std::string_view(tag).substr(strlen(OFO::FAN_TAG), tag.size() - strlen(OFO::FAN_TAG) - 1));
+    CHECK_THAT(read[OFO::FAN_MAX], WithinAbs(-1., 1e-6));
+    CHECK_THAT(read[OFO::FAN_OVERHANG], WithinAbs(30., 1e-6));
+    CHECK_THAT(read[OFO::FAN_INTERNAL_BRIDGE], WithinAbs(-1., 1e-6));
+    CHECK_THAT(read[OFO::FAN_IRONING], WithinAbs(0., 1e-6));
+    CHECK_THAT(read[OFO::FAN_FIRST_LAYERS], WithinAbs(0., 1e-6));
+    CHECK_THAT(read[OFO::FAN_FULL_SPEED_LAYER], WithinAbs(-1., 1e-6));
+    CHECK_THAT(read[OFO::FAN_SLOW_DOWN_LAYER_TIME], WithinAbs(12., 1e-6));
+    CHECK_THAT(read[OFO::FAN_SLOW_DOWN_MIN_SPEED], WithinAbs(-1., 1e-6));
+    CHECK_THAT(read[OFO::FAN_DONT_SLOW_OUTER_WALL], WithinAbs(1., 1e-6));
+    CHECK_THAT(read[OFO::FAN_SLOW_DOWN_ENABLED], WithinAbs(0., 1e-6));
+    // A PR 3 tag (five values) still reads, the rest as the filament's.
+    const std::array<float, OFO::FAN_VALUES> old = OFO::parse_fan_tag("-1 70 -1 0 -1");
+    CHECK_THAT(old[OFO::FAN_MAX], WithinAbs(70., 1e-6));
+    for (size_t i = OFO::FAN_OVERHANG; i < OFO::FAN_VALUES; ++i)
+        CHECK(old[i] < 0.f);
 }

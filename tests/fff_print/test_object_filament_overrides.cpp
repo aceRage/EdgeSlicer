@@ -947,3 +947,192 @@ TEST_CASE("PR 3 overrides set to follow the filament leave the G-code as it was"
     const std::string set = slice_two(config, object_config({ { "obj_additional_cooling_fan_speed", "0" } }));
     CHECK(gm_lines(plain) != gm_lines(set));
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 4: the role fan speeds (obj_overhang_fan_speed, obj_internal_bridge_fan_speed, obj_support_material_interface_fan_speed,
+// obj_ironing_fan_speed), the first layers' fan (obj_close_fan_the_first_x_layers, obj_full_fan_speed_layer) and the
+// layer-time slowdown (obj_slow_down_layer_time, obj_slow_down_min_speed, obj_dont_slow_down_outer_wall,
+// obj_slow_down_for_layer_cooling), carried by PR 3's fan tag.
+
+TEST_CASE("An object's overhang fan speed governs its own overhang boost", "[ObjectFilamentOverrides]")
+{
+    // Every outer wall under the overhang fan (threshold 0 %) at 90 %, the layer fan at 40 %.
+    DynamicPrintConfig config = fan_config(1, false);
+    config.set_deserialize_strict({ { "enable_overhang_bridge_fan", "1" }, { "overhang_fan_threshold", "0%" },
+                                    { "overhang_fan_speed", "90" } });
+    const Fans plain = read_fans(slice_two(config, DynamicPrintConfig()));
+    REQUIRE(plain.part.at(B).size() >= 10);
+    for (size_t k = 3; k < 10; ++k) {
+        INFO("visit " << k);
+        std::vector<int> b = plain.part.at(B)[k];
+        std::sort(b.begin(), b.end());
+        REQUIRE(b == std::vector<int>({ part_s(40), part_s(90) }));
+    }
+
+    SECTION("an overhang speed at the object's base stops the boost on that object only")
+    {
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_overhang_fan_speed", "40" } })));
+        CHECK(visits_only(v.part.at(B), 3, 10, part_s(40)));
+        CHECK(v.part.at(A) == plain.part.at(A));
+        CHECK_FALSE(v.has_tag);
+    }
+    SECTION("a lower part fan with its own overhang speed (the PR 3 gap): no filament boost")
+    {
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_max_speed", "70" }, { "obj_overhang_fan_speed", "70" } })));
+        CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
+        CHECK(v.part.at(A) == plain.part.at(A));
+    }
+    SECTION("another overhang speed")
+    {
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_overhang_fan_speed", "60" } })));
+        for (size_t k = 3; k < 10; ++k) {
+            INFO("visit " << k);
+            std::vector<int> b = v.part.at(B)[k];
+            std::sort(b.begin(), b.end());
+            CHECK(b == std::vector<int>({ part_s(40), part_s(60) }));
+        }
+        CHECK(v.part.at(A) == plain.part.at(A));
+    }
+}
+
+TEST_CASE("An object's ironing fan speed applies where the filament sets none", "[ObjectFilamentOverrides]")
+{
+    // The filament's ironing fan is -1 (no region): only the object's value opens one, on its ironed top layer.
+    DynamicPrintConfig config = fan_config(1, false);
+    config.set_deserialize_strict({ { "ironing_type", "top" } });
+    const Fans plain = read_fans(slice_two(config, DynamicPrintConfig()));
+    REQUIRE(plain.part.at(B).size() >= 10);
+    REQUIRE(visits_only(plain.part.at(B), 3, 10, part_s(40)));
+    REQUIRE(part_s(10) != part_s(40));
+
+    const Fans v = read_fans(slice_two(config, object_config({ { "obj_ironing_fan_speed", "10" } })));
+    const std::vector<int> &top = v.part.at(B).back();
+    CHECK(std::find(top.begin(), top.end(), part_s(10)) != top.end());
+    // Below the top layer, and on ofo_a, nothing changes.
+    CHECK(visits_only(v.part.at(B), 3, 9, part_s(40)));
+    CHECK(v.part.at(A) == plain.part.at(A));
+    CHECK_FALSE(v.has_tag);
+}
+
+TEST_CASE("No cooling for the first N layers per object", "[ObjectFilamentOverrides]")
+{
+    // The filament: fan off for the first 3 layers, then 40 %.
+    const DynamicPrintConfig config = fan_config(1, false);
+    const Fans plain = read_fans(slice_two(config, DynamicPrintConfig()));
+    REQUIRE(visits_only(plain.part.at(B), 0, 3, 0));
+    REQUIRE(visits_only(plain.part.at(B), 3, 10, part_s(40)));
+
+    SECTION("fewer layers: the object's fan starts on layer 2")
+    {
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_close_fan_the_first_x_layers", "1" } })));
+        CHECK(visits_only(v.part.at(B), 0, 1, 0));
+        CHECK(visits_only(v.part.at(B), 1, 10, part_s(40)));
+        CHECK(v.part.at(A) == plain.part.at(A));
+        CHECK_FALSE(v.has_tag);
+    }
+    SECTION("more layers: the object's fan stays off until layer 7")
+    {
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_close_fan_the_first_x_layers", "6" } })));
+        CHECK(visits_only(v.part.at(B), 0, 6, 0));
+        CHECK(visits_only(v.part.at(B), 6, 10, part_s(40)));
+        CHECK(v.part.at(A) == plain.part.at(A));
+    }
+    SECTION("full fan speed layer: the object ramps up, the other does not")
+    {
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_full_fan_speed_layer", "8" } })));
+        REQUIRE(v.part.at(B).size() >= 10);
+        REQUIRE(v.part.at(B)[3].size() == 1);
+        CHECK(v.part.at(B)[3].front() > 0);
+        CHECK(v.part.at(B)[3].front() < part_s(40));
+        CHECK(visits_only(v.part.at(B), 8, 10, part_s(40)));
+        CHECK(v.part.at(A) == plain.part.at(A));
+    }
+}
+
+namespace {
+
+// Inner and outer moves at 30 mm/s, the layer-time slowdown on with a 1 s minimum layer time (never reached: no
+// slowdown), a 1 mm/s minimum print speed.
+DynamicPrintConfig slowdown_config()
+{
+    DynamicPrintConfig config = flow_config(20.);
+    config.set_deserialize_strict({ { "outer_wall_speed", "30" }, { "inner_wall_speed", "30" }, { "sparse_infill_speed", "30" },
+                                    { "internal_solid_infill_speed", "30" }, { "top_surface_speed", "30" },
+                                    { "initial_layer_speed", "30" }, { "initial_layer_infill_speed", "30" },
+                                    { "gap_infill_speed", "30" }, { "enable_overhang_bridge_fan", "0" },
+                                    { "slow_down_for_layer_cooling", "1" }, { "slow_down_layer_time", "1" },
+                                    { "slow_down_min_speed", "1" }, { "dont_slow_down_outer_wall", "0" },
+                                    { "enable_arc_fitting", "0" } });
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("An object's own minimum layer time slows only that object", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = slowdown_config();
+    const FlowAndPa plain = read_flow_and_pa(slice_two(config, DynamicPrintConfig()));
+    REQUIRE(plain.extrusion_time.at(B) > 1.);
+
+    SECTION("a longer minimum layer time on ofo_b")
+    {
+        const std::string gcode = slice_two(config, object_config({ { "obj_slow_down_layer_time", "60" } }));
+        const FlowAndPa   v     = read_flow_and_pa(gcode);
+        CHECK(v.extrusion_time.at(B) > 2. * plain.extrusion_time.at(B));
+        CHECK_THAT(v.extrusion_time.at(A), WithinAbs(plain.extrusion_time.at(A), 1e-3));
+        CHECK(gcode.find("_OBJ_") == std::string::npos);
+    }
+    SECTION("ofo_b opts out: ofo_a takes the whole slowdown")
+    {
+        config.set_deserialize_strict({ { "slow_down_layer_time", "60" } });
+        const FlowAndPa slowed = read_flow_and_pa(slice_two(config, DynamicPrintConfig()));
+        REQUIRE(slowed.extrusion_time.at(B) > 2. * plain.extrusion_time.at(B));
+        const FlowAndPa v = read_flow_and_pa(slice_two(config, object_config({ { "obj_slow_down_for_layer_cooling", "off" } })));
+        CHECK_THAT(v.extrusion_time.at(B), WithinAbs(plain.extrusion_time.at(B), 1e-3));
+        CHECK(v.extrusion_time.at(A) > slowed.extrusion_time.at(A) + 1.);
+    }
+    SECTION("ofo_b's own minimum print speed")
+    {
+        config.set_deserialize_strict({ { "slow_down_layer_time", "60" } });
+        const FlowAndPa slowed = read_flow_and_pa(slice_two(config, DynamicPrintConfig()));
+        const FlowAndPa v = read_flow_and_pa(slice_two(config, object_config({ { "obj_slow_down_min_speed", "25" } })));
+        // Never below 25 mm/s from 30: at most 30 / 25 longer (plus rounding).
+        CHECK(v.extrusion_time.at(B) <= plain.extrusion_time.at(B) * 1.25);
+        CHECK(slowed.extrusion_time.at(B) > plain.extrusion_time.at(B) * 1.5);
+        CHECK(v.extrusion_time.at(A) > slowed.extrusion_time.at(A) + 1.);
+    }
+}
+
+TEST_CASE("An object's slowdown values are ignored while consistent layer time is on", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = slowdown_config();
+    config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "15" },
+                                    { "consistent_layer_time_tolerance", "1" },
+                                    { "consistent_layer_time_max_speedup", "300%" }, { "consistent_layer_time_wait", "off" } });
+    const std::string plain = slice_two(config, DynamicPrintConfig());
+    const std::string v     = slice_two(config, object_config({ { "obj_slow_down_layer_time", "60" }, { "obj_slow_down_min_speed", "25" },
+                                                                { "obj_slow_down_for_layer_cooling", "off" } }));
+    CHECK(gm_lines(plain) == gm_lines(v));
+    CHECK(v.find("_OBJ_") == std::string::npos);
+}
+
+TEST_CASE("PR 4 overrides set to follow the filament leave the G-code as it was", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = slowdown_config();
+    config.set_deserialize_strict({ { "slow_down_layer_time", "20" }, { "enable_overhang_bridge_fan", "1" },
+                                    { "overhang_fan_threshold", "0%" }, { "overhang_fan_speed", "90" } });
+    const std::string plain    = slice_two(config, DynamicPrintConfig());
+    const std::string followed = slice_two(config, object_config({ { "obj_overhang_fan_speed", "-1" }, { "obj_internal_bridge_fan_speed", "-1" },
+                                                                   { "obj_support_material_interface_fan_speed", "-1" },
+                                                                   { "obj_ironing_fan_speed", "-1" },
+                                                                   { "obj_close_fan_the_first_x_layers", "-1" },
+                                                                   { "obj_full_fan_speed_layer", "-1" },
+                                                                   { "obj_slow_down_layer_time", "-1" },
+                                                                   { "obj_slow_down_min_speed", "-1" },
+                                                                   { "obj_dont_slow_down_outer_wall", "follow" },
+                                                                   { "obj_slow_down_for_layer_cooling", "follow" } }));
+    CHECK(gm_lines(plain) == gm_lines(followed));
+    // Negative control: a set value does change the G-code.
+    const std::string set = slice_two(config, object_config({ { "obj_slow_down_layer_time", "60" } }));
+    CHECK(gm_lines(plain) != gm_lines(set));
+}

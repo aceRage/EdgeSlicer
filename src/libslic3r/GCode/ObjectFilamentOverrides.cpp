@@ -1,4 +1,4 @@
-// Object filament overrides (tests/design_object_filament_overrides.md, PR 1-3). See the header.
+// Object filament overrides (tests/design_object_filament_overrides.md, PR 1-4). See the header.
 #include "ObjectFilamentOverrides.hpp"
 
 #include "../LocalesUtils.hpp"
@@ -81,7 +81,10 @@ bool ObjectFilamentOverrideValues::any() const
 
 bool ObjectFilamentOverrideValues::any_fan() const
 {
-    return fan_min_speed || fan_max_speed || fan_cooling_layer_time || additional_cooling_fan_speed || optional_cooling_fan_speed;
+    return fan_min_speed || fan_max_speed || fan_cooling_layer_time || additional_cooling_fan_speed || optional_cooling_fan_speed ||
+           overhang_fan_speed || internal_bridge_fan_speed || support_material_interface_fan_speed || ironing_fan_speed ||
+           close_fan_the_first_x_layers || full_fan_speed_layer || slow_down_layer_time || slow_down_min_speed ||
+           dont_slow_down_outer_wall || slow_down_for_layer_cooling;
 }
 
 std::string ObjectFilamentOverrides::fan_tag(const ObjectFilamentOverrideValues *values)
@@ -93,6 +96,18 @@ std::string ObjectFilamentOverrides::fan_tag(const ObjectFilamentOverrideValues 
         fields[2] = values->fan_cooling_layer_time;
         fields[3] = values->additional_cooling_fan_speed;
         fields[4] = values->optional_cooling_fan_speed;
+        // PR 4.
+        const auto as_number = [](const std::optional<bool> &b) { return b ? std::optional<double>(*b ? 1. : 0.) : std::nullopt; };
+        fields[FAN_OVERHANG]             = values->overhang_fan_speed;
+        fields[FAN_INTERNAL_BRIDGE]      = values->internal_bridge_fan_speed;
+        fields[FAN_SUPPORT_INTERFACE]    = values->support_material_interface_fan_speed;
+        fields[FAN_IRONING]              = values->ironing_fan_speed;
+        fields[FAN_FIRST_LAYERS]         = values->close_fan_the_first_x_layers;
+        fields[FAN_FULL_SPEED_LAYER]     = values->full_fan_speed_layer;
+        fields[FAN_SLOW_DOWN_LAYER_TIME] = values->slow_down_layer_time;
+        fields[FAN_SLOW_DOWN_MIN_SPEED]  = values->slow_down_min_speed;
+        fields[FAN_DONT_SLOW_OUTER_WALL] = as_number(values->dont_slow_down_outer_wall);
+        fields[FAN_SLOW_DOWN_ENABLED]    = as_number(values->slow_down_for_layer_cooling);
     }
     std::string out = FAN_TAG;
     for (size_t i = 0; i < FAN_VALUES; ++i) {
@@ -145,6 +160,16 @@ ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObject
     v.fan_cooling_layer_time       = follow_if_negative(config.obj_fan_cooling_layer_time.value);
     v.additional_cooling_fan_speed = follow_if_negative(config.obj_additional_cooling_fan_speed.value);
     v.optional_cooling_fan_speed   = follow_if_negative(config.obj_optional_cooling_fan_speed.value);
+    v.overhang_fan_speed                   = follow_if_negative(config.obj_overhang_fan_speed.value);
+    v.internal_bridge_fan_speed            = follow_if_negative(config.obj_internal_bridge_fan_speed.value);
+    v.support_material_interface_fan_speed = follow_if_negative(config.obj_support_material_interface_fan_speed.value);
+    v.ironing_fan_speed                    = follow_if_negative(config.obj_ironing_fan_speed.value);
+    v.close_fan_the_first_x_layers         = follow_if_negative(config.obj_close_fan_the_first_x_layers.value);
+    v.full_fan_speed_layer                 = follow_if_negative(config.obj_full_fan_speed_layer.value);
+    v.slow_down_layer_time                 = follow_if_negative(config.obj_slow_down_layer_time.value);
+    v.slow_down_min_speed                  = follow_if_negative(config.obj_slow_down_min_speed.value);
+    v.dont_slow_down_outer_wall            = follow_switch(config.obj_dont_slow_down_outer_wall.value);
+    v.slow_down_for_layer_cooling          = follow_switch(config.obj_slow_down_for_layer_cooling.value);
     return v;
 }
 

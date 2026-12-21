@@ -1,4 +1,4 @@
-// Object filament overrides (tests/design_object_filament_overrides.md, PR 1 and PR 2).
+// Object filament overrides (tests/design_object_filament_overrides.md, PR 1 to PR 4).
 //
 // A filament travel value (z-hop, retraction, wipe) set for an object, or for every object on the Process tab.
 // The keys are PrintObjectConfig options (obj_*), so the object's resolved config already holds
@@ -20,6 +20,14 @@
 // extrusion of a visit, and the filament's values again before the next extrusion outside such a visit, the wipe
 // tower and a tool change. CoolingBuffer keeps the values in force until the next tag, works the layer's fan speeds
 // out with them and drops the tag. Nothing is written on a plate where no object sets a fan value.
+//
+// PR 4: the same tag carries the role fan speeds (overhang, internal bridge, support interface, ironing), the first
+// layers' fan ("No cooling for the first", full fan speed layer) and the layer-time slowdown values. The fan values
+// replace the filament's inside CoolingBuffer's formula. The slowdown values are read by the parse too: an object
+// with its own values is its own slowdown group (an adjustment per filament and value set), so a longer minimum layer
+// time slows only its moves, and "slow down off" leaves them to the other objects. Consistent layer time ignores the
+// slowdown values (design 7.6). GCode opens a support interface / ironing fan region for an object value even where
+// the filament's is -1.
 #pragma once
 
 #include "../PrintConfig.hpp"
@@ -61,10 +69,21 @@ struct ObjectFilamentOverrideValues
     std::optional<double> fan_cooling_layer_time;       // s
     std::optional<double> additional_cooling_fan_speed; // %, the auxiliary fan (P2)
     std::optional<double> optional_cooling_fan_speed;   // %, the optional auxiliary fan (P10)
+    // PR 4. Also carried by FAN_TAG. The role fans, the first layers' fan, the layer-time slowdown.
+    std::optional<double> overhang_fan_speed;                   // %
+    std::optional<double> internal_bridge_fan_speed;            // %
+    std::optional<double> support_material_interface_fan_speed; // %
+    std::optional<double> ironing_fan_speed;                    // %
+    std::optional<double> close_fan_the_first_x_layers;         // layers
+    std::optional<double> full_fan_speed_layer;                 // layer
+    std::optional<double> slow_down_layer_time;                 // s
+    std::optional<double> slow_down_min_speed;                  // mm/s
+    std::optional<bool>   dont_slow_down_outer_wall;
+    std::optional<bool>   slow_down_for_layer_cooling;
 
     // Any value set (the filament selector alone is not an override).
     bool any() const;
-    // Any fan value set (PR 3).
+    // Any value carried by FAN_TAG set (PR 3 fans, PR 4 role fans, first layers, slowdown).
     bool any_fan() const;
     // Whether the values apply while filament `filament_id` (0-based) prints.
     bool applies_to(unsigned int filament_id) const { return filament <= 0 || unsigned(filament - 1) == filament_id; }
@@ -90,8 +109,19 @@ public:
     static constexpr const char *MAX_VOLUMETRIC_SPEED_TAG = ";_OBJ_MAX_VOLUMETRIC_SPEED ";
     // PR 3: a line "<tag><fan min %> <fan max %> <fan-speed layer time s> <aux fan %> <optional aux fan %>", each -1 for
     // the filament's own value. CoolingBuffer reads and drops it.
+    // PR 4 appends "<overhang fan %> <internal bridge fan %> <support interface fan %> <ironing fan %> <no cooling for
+    // the first N layers> <full fan speed layer> <slowdown min layer time s> <slowdown min speed mm/s> <don't slow
+    // outer walls 0/1> <slow down for layer cooling 0/1>" (FAN_* indices below).
     static constexpr const char *FAN_TAG = ";_OBJ_FAN ";
-    static constexpr size_t      FAN_VALUES = 5;
+    enum FanValue : size_t {
+        FAN_MIN = 0, FAN_MAX, FAN_LAYER_TIME, FAN_AUX, FAN_OPTIONAL_AUX,
+        FAN_OVERHANG, FAN_INTERNAL_BRIDGE, FAN_SUPPORT_INTERFACE, FAN_IRONING, FAN_FIRST_LAYERS, FAN_FULL_SPEED_LAYER,
+        FAN_SLOW_DOWN_LAYER_TIME, FAN_SLOW_DOWN_MIN_SPEED, FAN_DONT_SLOW_OUTER_WALL, FAN_SLOW_DOWN_ENABLED,
+        FAN_VALUES_COUNT
+    };
+    static constexpr size_t      FAN_VALUES = FAN_VALUES_COUNT;
+    // PR 4: the first slowdown value; the tag's values from here on decide the object's slowdown group.
+    static constexpr size_t      FAN_SLOWDOWN_FIRST = FAN_SLOW_DOWN_LAYER_TIME;
     // The tag line for `values` (null or no fan value: every value -1, the filament's), with its newline.
     static std::string fan_tag(const ObjectFilamentOverrideValues *values);
     // The values of a tag line (after FAN_TAG); a missing or bad value reads -1.
