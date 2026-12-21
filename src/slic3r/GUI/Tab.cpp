@@ -4460,6 +4460,13 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup = page->new_optgroup(L("Flow and pressure advance"), L"param_retraction");
         optgroup->append_single_option_line("obj_filament_max_volumetric_speed");
         optgroup->append_single_option_line("obj_pressure_advance");
+        // PR 3 (Advanced mode): the part cooling fan and the auxiliary fans.
+        optgroup = page->new_optgroup(L("Cooling"), L"param_cooling_fan");
+        optgroup->append_single_option_line("obj_fan_min_speed");
+        optgroup->append_single_option_line("obj_fan_max_speed");
+        optgroup->append_single_option_line("obj_fan_cooling_layer_time");
+        optgroup->append_single_option_line("obj_additional_cooling_fan_speed");
+        optgroup->append_single_option_line("obj_optional_cooling_fan_speed");
 
     // Orca: hide the dependencies tab for process for now. The UI is not ready yet.
     // page = add_options_page(L("Dependencies"), "param_profile_dependencies"); // icons ready

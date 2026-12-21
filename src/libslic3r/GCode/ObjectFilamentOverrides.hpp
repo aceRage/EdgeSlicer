@@ -14,11 +14,20 @@
 // the speed with the object's value (it replaces the filament's, D10), and writes the object's pressure advance
 // lazily before the visit's first extrusion and the filament's back when it extrudes outside such a visit, or before
 // the tower / a tool change / the end G-code (GCode::object_override_pa_baseline()).
+//
+// PR 3: the part cooling fan (min / max speed, fan-speed layer time) and the auxiliary fans are not slot values
+// either. GCode writes an internal tag FAN_TAG with the object's values (-1 = the filament's) before the first
+// extrusion of a visit, and the filament's values again before the next extrusion outside such a visit, the wipe
+// tower and a tool change. CoolingBuffer keeps the values in force until the next tag, works the layer's fan speeds
+// out with them and drops the tag. Nothing is written on a plate where no object sets a fan value.
 #pragma once
 
 #include "../PrintConfig.hpp"
 
+#include <array>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace Slic3r {
@@ -46,9 +55,17 @@ struct ObjectFilamentOverrideValues
     // PR 2. Not slot values: GCode reads them from the active visit (active_values()).
     std::optional<double> max_volumetric_speed; // mm3/s, 0 = no cap
     std::optional<double> pressure_advance;
+    // PR 3. Not slot values: CoolingBuffer reads them from GCode's FAN_TAG (fan_tag()).
+    std::optional<double> fan_min_speed;                // %
+    std::optional<double> fan_max_speed;                // %
+    std::optional<double> fan_cooling_layer_time;       // s
+    std::optional<double> additional_cooling_fan_speed; // %, the auxiliary fan (P2)
+    std::optional<double> optional_cooling_fan_speed;   // %, the optional auxiliary fan (P10)
 
     // Any value set (the filament selector alone is not an override).
     bool any() const;
+    // Any fan value set (PR 3).
+    bool any_fan() const;
     // Whether the values apply while filament `filament_id` (0-based) prints.
     bool applies_to(unsigned int filament_id) const { return filament <= 0 || unsigned(filament - 1) == filament_id; }
 };
@@ -71,6 +88,14 @@ public:
     // again). Written only while a layer-time stage that speeds moves up runs; CoolingBuffer reads it for consistent
     // layer time and drops it, or leaves it to LayerTimeSpeedSmoothingFilter, which reads and drops it.
     static constexpr const char *MAX_VOLUMETRIC_SPEED_TAG = ";_OBJ_MAX_VOLUMETRIC_SPEED ";
+    // PR 3: a line "<tag><fan min %> <fan max %> <fan-speed layer time s> <aux fan %> <optional aux fan %>", each -1 for
+    // the filament's own value. CoolingBuffer reads and drops it.
+    static constexpr const char *FAN_TAG = ";_OBJ_FAN ";
+    static constexpr size_t      FAN_VALUES = 5;
+    // The tag line for `values` (null or no fan value: every value -1, the filament's), with its newline.
+    static std::string fan_tag(const ObjectFilamentOverrideValues *values);
+    // The values of a tag line (after FAN_TAG); a missing or bad value reads -1.
+    static std::array<float, FAN_VALUES> parse_fan_tag(std::string_view values);
 
     // Resolve every object of the plate. Calibration plates never take overrides (the temperature /
     // retraction grid swaps the writer's retraction itself).
@@ -81,6 +106,8 @@ public:
     bool any() const { return !m_objects.empty(); }
     // Some object turns wipe on, so the generator must record wipe paths even when no filament wipes.
     bool turns_wipe_on() const;
+    // Some object sets a fan value, so the generator writes the fan tags (PR 3).
+    bool sets_fans() const;
     // The resolved values of `object`, or null.
     const ObjectFilamentOverrideValues *find(const PrintObject &object) const;
 

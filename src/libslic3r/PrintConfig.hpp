@@ -2054,6 +2054,12 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Object filament overrides PR 2: the flow cap (mm3/s) and a fixed pressure advance. -1 = the filament's own.
     ((ConfigOptionFloat,              obj_filament_max_volumetric_speed))
     ((ConfigOptionFloat,              obj_pressure_advance))
+    // Object filament overrides PR 3: the part cooling fan and the auxiliary fans. -1 = the filament's own.
+    ((ConfigOptionFloat,              obj_fan_min_speed))
+    ((ConfigOptionFloat,              obj_fan_max_speed))
+    ((ConfigOptionFloat,              obj_fan_cooling_layer_time))
+    ((ConfigOptionFloat,              obj_additional_cooling_fan_speed))
+    ((ConfigOptionFloat,              obj_optional_cooling_fan_speed))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.

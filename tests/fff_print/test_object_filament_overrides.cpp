@@ -600,3 +600,289 @@ TEST_CASE("PR 2 overrides set to follow the filament leave the G-code as it was"
     };
     CHECK(body(plain) == body(followed));
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 3: the part cooling fan (obj_fan_min_speed, obj_fan_max_speed, obj_fan_cooling_layer_time) and the auxiliary fans
+// (obj_additional_cooling_fan_speed, obj_optional_cooling_fan_speed), applied by CoolingBuffer from an internal tag.
+
+namespace {
+
+// The fan speeds in force at the extrusion moves of each visit (in print order, so visit k is layer k on these one-copy
+// by-layer plates), and outside every visit. Part fan: "M106 S", auxiliary fans: "M106 P<n> S" (raw S values).
+struct Fans
+{
+    std::map<std::string, std::vector<std::vector<int>>> part;     // object -> visits -> distinct values
+    std::map<std::string, std::vector<std::vector<int>>> aux;      // the P2 fan
+    std::vector<int>                                     outside_part;
+    int  part_lines     = 0; // "M106 S" lines
+    int  aux_lines      = 0; // "M106 P2" and "M106 P10" lines
+    bool has_tag        = false; // an "_OBJ_" tag reached the file
+    std::map<int, int>  part_value_count; // S value -> number of "M106 S" lines writing it
+};
+
+void add_distinct_int(std::vector<int> &values, int v)
+{
+    if (std::find(values.begin(), values.end(), v) == values.end())
+        values.push_back(v);
+}
+
+Fans read_fans(const std::string &gcode)
+{
+    Fans               out;
+    std::istringstream in(gcode);
+    std::string        line, open;
+    double             x = 0., y = 0.;
+    int                part = -1, aux = -1;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+            line.pop_back();
+        if (line.find("_OBJ_") != std::string::npos)
+            out.has_tag = true;
+        if (line.rfind("; printing object ", 0) == 0) {
+            open = line.substr(18, line.find(' ', 18) - 18);
+            out.part[open].emplace_back();
+            out.aux[open].emplace_back();
+            continue;
+        }
+        if (line.rfind("; stop printing object ", 0) == 0) {
+            open.clear();
+            continue;
+        }
+        const std::string code = line.substr(0, line.find(';'));
+        if (code.rfind("M107", 0) == 0) {
+            part = 0;
+            ++out.part_lines;
+            continue;
+        }
+        if (code.rfind("M106 ", 0) == 0) {
+            bool has_p, has_s;
+            const int p = int(word_value(code.substr(5), 'P', has_p));
+            const int s = int(word_value(code.substr(5), 'S', has_s));
+            if (has_p) {
+                if (p == 2 || p == 10)
+                    ++out.aux_lines;
+                if (p == 2 && has_s)
+                    aux = s;
+            } else if (has_s) {
+                part = s;
+                ++out.part_lines;
+                ++out.part_value_count[s];
+            }
+            continue;
+        }
+        if (code.rfind("G1 ", 0) != 0 && code.rfind("G0 ", 0) != 0)
+            continue;
+        bool has_x, has_y, has_e;
+        const double nx = word_value(code.substr(3), 'X', has_x);
+        const double ny = word_value(code.substr(3), 'Y', has_y);
+        const double e  = word_value(code.substr(3), 'E', has_e);
+        const double len = std::hypot((has_x ? nx : x) - x, (has_y ? ny : y) - y);
+        if (has_x)
+            x = nx;
+        if (has_y)
+            y = ny;
+        if (!has_e || e <= 0. || len < 0.5)
+            continue;
+        if (open.empty())
+            add_distinct_int(out.outside_part, part);
+        else {
+            add_distinct_int(out.part[open].back(), part);
+            add_distinct_int(out.aux[open].back(), aux);
+        }
+    }
+    return out;
+}
+
+// GCodeWriter's S value of a part fan percent, and of an auxiliary fan percent.
+int part_s(int percent) { return int(255.5 * percent / 100.); }
+int aux_s(int percent) { return int(255.0 * percent / 100.); }
+
+// The visits of `object` from visit `from` on all extrude with only `value`.
+bool visits_only(const std::vector<std::vector<int>> &visits, size_t from, size_t to, int value)
+{
+    if (visits.size() < to)
+        return false;
+    for (size_t k = from; k < to; ++k)
+        if (visits[k].size() != 1 || visits[k].front() != value)
+            return false;
+    return true;
+}
+
+// The part fan at its max speed on every layer from the fourth (the layers are far shorter than 100 s), no role fans,
+// no slowdown, no arcs. `filaments` filaments, each at max 40 %.
+DynamicPrintConfig fan_config(int filaments, bool tower)
+{
+    DynamicPrintConfig config = base_config(filaments, tower);
+    const size_t n = size_t(filaments);
+    auto each = [n](const char *v) {
+        std::string s = v;
+        for (size_t i = 1; i < n; ++i)
+            s += std::string(",") + v;
+        return s;
+    };
+    config.set_deserialize_strict({ { "gcode_flavor", "marlin2" },
+                                    { "enable_arc_fitting", "0" },
+                                    { "fan_max_speed", each("40") },
+                                    { "fan_min_speed", each("20") },
+                                    { "slow_down_layer_time", each("100") },
+                                    { "fan_cooling_layer_time", each("200") },
+                                    { "slow_down_for_layer_cooling", each("0") },
+                                    { "close_fan_the_first_x_layers", each("3") },
+                                    { "full_fan_speed_layer", each("0") },
+                                    { "initial_layer_fan_speed", each("-1") },
+                                    { "reduce_fan_stop_start_freq", each("0") },
+                                    { "enable_overhang_bridge_fan", each("0") },
+                                    { "ironing_fan_speed", each("-1") },
+                                    { "support_material_interface_fan_speed", each("-1") },
+                                    { "fan_speedup_time", "0" },
+                                    { "auxiliary_fan", "0" },
+                                    { "additional_cooling_fan_speed", each("60") },
+                                    { "close_additional_fan_first_x_layers", each("3") },
+                                    { "first_x_layer_fan_speed", each("0") },
+                                    { "additional_fan_full_speed_layer", each("0") } });
+    return config;
+}
+
+std::string gm_lines(const std::string &gcode)
+{
+    std::istringstream in(gcode);
+    std::string        line, out;
+    while (std::getline(in, line))
+        if (line.rfind("G", 0) == 0 || line.rfind("M", 0) == 0)
+            out += line + '\n';
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("An object's part fan applies to its visits and the filament's fan after them", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig config = fan_config(1, false);
+    // Control: without the override both objects print every layer from the fourth at the filament's 40 %, and the
+    // first three with the fan off.
+    const Fans plain = read_fans(slice_two(config, DynamicPrintConfig()));
+    REQUIRE(visits_only(plain.part.at(A), 3, 10, part_s(40)));
+    REQUIRE(visits_only(plain.part.at(B), 3, 10, part_s(40)));
+    REQUIRE(visits_only(plain.part.at(B), 0, 3, 0));
+    REQUIRE(part_s(70) != part_s(40));
+
+    const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_max_speed", "70" } })));
+    CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
+    CHECK(visits_only(v.part.at(A), 3, 10, part_s(40)));
+    // The filament's "No cooling for the first 3 layers" wins over the object's speed.
+    CHECK(visits_only(v.part.at(B), 0, 3, 0));
+    CHECK(visits_only(v.part.at(A), 0, 3, 0));
+    // One line in and one back per layer at most, and no tag in the file.
+    CHECK(v.part_lines <= 2 * 10 + 2);
+    CHECK_FALSE(v.has_tag);
+    CHECK_FALSE(plain.has_tag);
+}
+
+TEST_CASE("Part fan min speed and fan-speed layer time per object", "[ObjectFilamentOverrides]")
+{
+    // Layers longer than the 2 s fan-speed layer time: "Keep fan always on" runs the fan at its min speed.
+    DynamicPrintConfig config = fan_config(1, false);
+    config.set_deserialize_strict({ { "reduce_fan_stop_start_freq", "1" }, { "slow_down_layer_time", "1" },
+                                    { "fan_cooling_layer_time", "2" }, { "fan_max_speed", "80" } });
+    const Fans plain = read_fans(slice_two(config, DynamicPrintConfig()));
+    REQUIRE(visits_only(plain.part.at(B), 3, 10, part_s(20)));
+
+    SECTION("min speed")
+    {
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_min_speed", "50" } })));
+        CHECK(visits_only(v.part.at(B), 3, 10, part_s(50)));
+        CHECK(visits_only(v.part.at(A), 3, 10, part_s(20)));
+    }
+    SECTION("fan-speed layer time")
+    {
+        // A 1000 s fan-speed layer time puts every layer in the band between min and max, close to max.
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_cooling_layer_time", "1000" } })));
+        CHECK(visits_only(v.part.at(A), 3, 10, part_s(20)));
+        for (size_t k = 3; k < 10; ++k) {
+            INFO("visit " << k);
+            REQUIRE(v.part.at(B)[k].size() == 1);
+            CHECK(v.part.at(B)[k].front() > part_s(70));
+            CHECK(v.part.at(B)[k].front() <= part_s(80));
+        }
+    }
+}
+
+TEST_CASE("A Process-tab fan value is written once, not again at each object or layer", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = fan_config(1, false);
+    config.set_deserialize_strict({ { "obj_fan_max_speed", "70" } });
+    const Fans v = read_fans(slice_two(config, DynamicPrintConfig()));
+    CHECK(visits_only(v.part.at(A), 3, 10, part_s(70)));
+    CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
+    CHECK(v.part_value_count[part_s(70)] == 1);
+    CHECK(v.part_value_count[part_s(40)] == 0);
+}
+
+TEST_CASE("An object turns the auxiliary fan off on a printer that has one", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = fan_config(1, false);
+    config.set_deserialize_strict({ { "auxiliary_fan", "1" } });
+    const Fans plain = read_fans(slice_two(config, DynamicPrintConfig()));
+    REQUIRE(visits_only(plain.aux.at(A), 3, 10, aux_s(60)));
+    REQUIRE(visits_only(plain.aux.at(B), 3, 10, aux_s(60)));
+
+    const Fans v = read_fans(slice_two(config, object_config({ { "obj_additional_cooling_fan_speed", "0" } })));
+    CHECK(visits_only(v.aux.at(B), 3, 10, 0));
+    CHECK(visits_only(v.aux.at(A), 3, 10, aux_s(60)));
+    // The part fan is the filament's for both.
+    CHECK(visits_only(v.part.at(B), 3, 10, part_s(40)));
+    CHECK_FALSE(v.has_tag);
+}
+
+TEST_CASE("An auxiliary fan override writes nothing on a printer without an auxiliary fan", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig config = fan_config(1, false);
+    const std::string plain = slice_two(config, DynamicPrintConfig());
+    const std::string v     = slice_two(config, object_config({ { "obj_additional_cooling_fan_speed", "0" },
+                                                                { "obj_optional_cooling_fan_speed", "0" } }));
+    CHECK(read_fans(v).aux_lines == 0);
+    CHECK(read_fans(plain).aux_lines == 0);
+    CHECK(gm_lines(plain) == gm_lines(v));
+    CHECK_FALSE(read_fans(v).has_tag);
+}
+
+TEST_CASE("The prime tower and tool changes keep the filament's part fan", "[ObjectFilamentOverrides]")
+{
+    // ofo_a on filament 1, ofo_b on filament 2 with its own 70 %, a tower changing tools each layer.
+    const DynamicPrintConfig config = fan_config(2, true);
+    const Fans plain = read_fans(slice_two(config, DynamicPrintConfig(), 2));
+    REQUIRE_FALSE(plain.outside_part.empty());
+
+    const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_max_speed", "70" } }), 2));
+    CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
+    CHECK(visits_only(v.part.at(A), 3, 10, part_s(40)));
+    // The tower prints outside every visit: never at the object's speed.
+    CHECK(v.outside_part == plain.outside_part);
+    CHECK_FALSE(v.has_tag);
+}
+
+TEST_CASE("Object fans by object, with a tool change between the objects", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = fan_config(2, false);
+    config.set_deserialize_strict({ { "print_sequence", "by object" } });
+    const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_max_speed", "70" } }), 2));
+    // The second object's tool change is written outside the cooling pass: no tag may leak there.
+    CHECK_FALSE(v.has_tag);
+    CHECK(visits_only(v.part.at(A), 3, 10, part_s(40)));
+    CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
+}
+
+TEST_CASE("PR 3 overrides set to follow the filament leave the G-code as it was", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = fan_config(1, false);
+    config.set_deserialize_strict({ { "auxiliary_fan", "1" } });
+    const std::string plain    = slice_two(config, DynamicPrintConfig());
+    const std::string followed = slice_two(config, object_config({ { "obj_fan_min_speed", "-1" }, { "obj_fan_max_speed", "-1" },
+                                                                   { "obj_fan_cooling_layer_time", "-1" },
+                                                                   { "obj_additional_cooling_fan_speed", "-1" },
+                                                                   { "obj_optional_cooling_fan_speed", "-1" } }));
+    CHECK(gm_lines(plain) == gm_lines(followed));
+    // Negative control: a set value does change the G-code.
+    const std::string set = slice_two(config, object_config({ { "obj_additional_cooling_fan_speed", "0" } }));
+    CHECK(gm_lines(plain) != gm_lines(set));
+}

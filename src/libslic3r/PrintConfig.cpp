@@ -12678,6 +12678,39 @@ void PrintConfigDef::init_fff_params()
               "Only used with filaments that have \"Enable pressure advance\" on: a printer or filament that keeps "
               "pressure advance off (Snapmaker U1, most Bambu presets) never gets a pressure advance command from it."));
         def->mode = comDevelop;
+
+        // PR 3: the part cooling fan and the auxiliary fans, per object visit. Advanced mode (design D15). The base keys
+        // are all labelled "Fan speed", so each gets its own label.
+        const std::string fan_note = L("The fan is set when the object starts and set back to the filament's value after "
+                                       "it. The filament's \"No cooling for the first\" layers and its first-layer fan "
+                                       "speed still apply. The wipe tower, tool changes and the plate skirt keep the "
+                                       "filament's value.");
+        auto add_fan_override = [&](const char *key, const char *base_key, const char *label, const char *full_label,
+                                    const char *tooltip) {
+            ConfigOptionDef *d = add_float_override(key, base_key, (std::string(tooltip) + "\n" + fan_note).c_str());
+            d->label      = label;
+            d->full_label = full_label;
+        };
+        add_fan_override("obj_fan_min_speed", "fan_min_speed", L("Min part fan speed"), L("Min part cooling fan speed"),
+            L("Minimum part cooling fan speed for this object, instead of the filament's. It is used when the layer "
+              "takes longer than the fan speed layer time, or as the lowest speed with \"Keep fan always on\"."));
+        add_fan_override("obj_fan_max_speed", "fan_max_speed", L("Max part fan speed"), L("Max part cooling fan speed"),
+            L("Maximum part cooling fan speed for this object, instead of the filament's. It is used when the layer "
+              "takes less than the slow down layer time."));
+        add_fan_override("obj_fan_cooling_layer_time", "fan_cooling_layer_time", L("Fan speed layer time"),
+            L("Part fan speed layer time"),
+            L("Fan speed layer time for this object, instead of the filament's: below it the part fan runs between its "
+              "min and max speed according to the layer time (the time of the whole layer)."));
+        add_fan_override("obj_additional_cooling_fan_speed", "additional_cooling_fan_speed", L("Auxiliary fan speed"),
+            L("Auxiliary part cooling fan speed"),
+            L("Auxiliary part cooling fan speed for this object, instead of the filament's; 0 turns it off. Only for "
+              "printers with an auxiliary fan. The fan takes a few seconds to change speed and blows over the whole "
+              "bed: on a by-layer plate with short object visits it never settles, so it works best by object or on "
+              "long visits."));
+        add_fan_override("obj_optional_cooling_fan_speed", "optional_cooling_fan_speed", L("Optional auxiliary fan speed"),
+            L("Optional auxiliary fan speed"),
+            L("Optional auxiliary fan speed for this object, instead of the filament's; 0 turns it off. Only for "
+              "printers with an optional auxiliary fan of their own."));
     }
 
     def = this->add("detect_narrow_internal_solid_infill", coBool);

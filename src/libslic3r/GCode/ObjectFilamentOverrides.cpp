@@ -1,7 +1,10 @@
-// Object filament overrides (tests/design_object_filament_overrides.md, PR 1). See the header.
+// Object filament overrides (tests/design_object_filament_overrides.md, PR 1-3). See the header.
 #include "ObjectFilamentOverrides.hpp"
 
+#include "../LocalesUtils.hpp"
 #include "../Print.hpp"
+
+#include <algorithm>
 
 namespace Slic3r {
 
@@ -73,7 +76,51 @@ bool ObjectFilamentOverrideValues::any() const
 {
     return z_hop || z_hop_type || retract_lift_above || retract_lift_below || retraction_length || retraction_speed ||
            deretraction_speed || retraction_minimum_travel || wipe || wipe_distance || retract_before_wipe ||
-           max_volumetric_speed || pressure_advance;
+           max_volumetric_speed || pressure_advance || this->any_fan();
+}
+
+bool ObjectFilamentOverrideValues::any_fan() const
+{
+    return fan_min_speed || fan_max_speed || fan_cooling_layer_time || additional_cooling_fan_speed || optional_cooling_fan_speed;
+}
+
+std::string ObjectFilamentOverrides::fan_tag(const ObjectFilamentOverrideValues *values)
+{
+    std::optional<double> fields[FAN_VALUES];
+    if (values != nullptr && values->any_fan()) {
+        fields[0] = values->fan_min_speed;
+        fields[1] = values->fan_max_speed;
+        fields[2] = values->fan_cooling_layer_time;
+        fields[3] = values->additional_cooling_fan_speed;
+        fields[4] = values->optional_cooling_fan_speed;
+    }
+    std::string out = FAN_TAG;
+    for (size_t i = 0; i < FAN_VALUES; ++i) {
+        if (i > 0)
+            out += ' ';
+        // '.' whatever the locale: CoolingBuffer reads it back with atof_decimal_point.
+        out += fields[i] ? float_to_string_decimal_point(*fields[i], 3, false) : std::string("-1");
+    }
+    out += '\n';
+    return out;
+}
+
+std::array<float, ObjectFilamentOverrides::FAN_VALUES> ObjectFilamentOverrides::parse_fan_tag(std::string_view values)
+{
+    std::array<float, FAN_VALUES> out;
+    out.fill(-1.f);
+    size_t pos = 0;
+    for (size_t i = 0; i < FAN_VALUES; ++i) {
+        pos = values.find_first_not_of(' ', pos);
+        if (pos == std::string_view::npos)
+            break;
+        const size_t end = std::min(values.find(' ', pos), values.size());
+        double       v   = 0.;
+        if (try_parse_double_decimal_point(values.substr(pos, end - pos), v) && v >= 0.)
+            out[i] = float(v);
+        pos = end;
+    }
+    return out;
 }
 
 ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObjectConfig &config)
@@ -93,6 +140,11 @@ ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObject
     v.retract_before_wipe       = follow_if_negative(config.obj_retract_before_wipe.value);
     v.max_volumetric_speed      = follow_if_negative(config.obj_filament_max_volumetric_speed.value);
     v.pressure_advance          = follow_if_negative(config.obj_pressure_advance.value);
+    v.fan_min_speed                = follow_if_negative(config.obj_fan_min_speed.value);
+    v.fan_max_speed                = follow_if_negative(config.obj_fan_max_speed.value);
+    v.fan_cooling_layer_time       = follow_if_negative(config.obj_fan_cooling_layer_time.value);
+    v.additional_cooling_fan_speed = follow_if_negative(config.obj_additional_cooling_fan_speed.value);
+    v.optional_cooling_fan_speed   = follow_if_negative(config.obj_optional_cooling_fan_speed.value);
     return v;
 }
 
@@ -141,6 +193,14 @@ bool ObjectFilamentOverrides::turns_wipe_on() const
 {
     for (const auto &entry : m_objects)
         if (entry.second.wipe.value_or(false))
+            return true;
+    return false;
+}
+
+bool ObjectFilamentOverrides::sets_fans() const
+{
+    for (const auto &entry : m_objects)
+        if (entry.second.any_fan())
             return true;
     return false;
 }

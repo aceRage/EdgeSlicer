@@ -451,6 +451,9 @@ public:
     // Object filament overrides PR 2: the filament's own pressure advance again when an object's is in force (before
     // the wipe tower, a tool change and the end G-code); empty otherwise.
     std::string     object_override_pa_baseline();
+    // Object filament overrides PR 3: the filament's own fans again (a fan tag for CoolingBuffer) when an object's are
+    // in force (before the wipe tower and a tool change); empty otherwise, and outside the cooling pipeline.
+    std::string     object_override_fan_baseline();
     bool is_BBL_Printer();
     // Orca #12781: Print::wipe_tower_type(), Type2 without a print.
     WipeTowerType wipe_tower_type() const;
@@ -772,6 +775,11 @@ private:
     bool                                m_obj_cap_marker_on { false };
     double                              m_obj_cap_marker { -1. };
     int                                 m_obj_cap_marker_layer { -1 };
+    // PR 3: some object sets a fan value, so the fan tags are written; the values of the last tag written (empty = the
+    // filament's own, ObjectFilamentOverrides::fan_tag()). CoolingBuffer keeps the last tag's values in force too.
+    bool                                m_obj_fan_tag_on { false };
+    std::string                         m_obj_fan_written;
+    std::string                         close_role_based_fan_regions();
     std::string                         object_override_extrusion_state();
     std::string                         object_override_pa_baseline_for_other_filament(unsigned int filament);
     // An object visit: the object's filament overrides apply until it goes out of scope. Does nothing on a
