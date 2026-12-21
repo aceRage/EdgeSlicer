@@ -882,6 +882,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     const bool reinforce = can_reinforce && config->opt_int("under_top_infill_layers") > 0;
     toggle_line("under_top_infill_density", reinforce);
     toggle_line("under_top_infill_scope", reinforce);
+    toggle_line("under_top_infill_min_width", reinforce);
 
     // gyroid_optimized only applies when the sparse infill pattern is gyroid without adaptive density;
     // hide the whole line otherwise.

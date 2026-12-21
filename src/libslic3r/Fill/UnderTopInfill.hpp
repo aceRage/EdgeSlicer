@@ -11,10 +11,17 @@ namespace Slic3r {
 // Walk the object's fill surfaces once, from the top down. A column is either
 // still in its top shell or in a sparse band with a known number of layers left.
 // Intersect at every step: neither a void nor a later solid may restart a band.
+//
+// min_half_width (scaled, 0 = off): an exposed top footprint is opened by it before it may start
+// a band, so tops narrower than twice that value never start one. It is applied to the top as
+// exposed, not to the band below, so a wide top keeps its band where the sparse area narrows.
+// Topmost only then means the highest top that is wide enough.
 class UnderTopInfill
 {
 public:
-    UnderTopInfill(int depth, bool topmost_only) : m_depth(depth), m_topmost_only(topmost_only) {}
+    UnderTopInfill(int depth, bool topmost_only, float min_half_width = 0.f)
+        : m_depth(depth), m_topmost_only(topmost_only), m_min_half_width(min_half_width)
+    {}
 
     bool active() const { return !m_shell.empty() || !m_bands.empty(); }
 
@@ -29,8 +36,12 @@ public:
             append(solid, tops);
         if (m_topmost_only && m_seen_top)
             tops.clear();
-        else if (!tops.empty() && upper_slices)
-            tops = diff_ex(tops, *upper_slices);
+        else {
+            if (!tops.empty() && upper_slices)
+                tops = diff_ex(tops, *upper_slices);
+            if (!tops.empty() && m_min_half_width > 0.f)
+                tops = opening_ex(tops, m_min_half_width);
+        }
         m_seen_top |= !tops.empty();
 
         if (!m_shell.empty()) {
@@ -62,6 +73,7 @@ private:
 
     int               m_depth;
     bool              m_topmost_only;
+    float             m_min_half_width;
     bool              m_seen_top{false};
     ExPolygons        m_shell;
     std::vector<Band> m_bands;

@@ -2235,6 +2235,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "under_top_infill_layers"
             || opt_key == "under_top_infill_density"
             || opt_key == "under_top_infill_scope"
+            || opt_key == "under_top_infill_min_width"
             || opt_key == "infill_multiline"
             || opt_key == "infill_combination"
             || opt_key == "infill_combination_max_layer_height"
@@ -6874,7 +6875,9 @@ void PrintObject::prepare_under_top_infill()
     const int         depth   = m_config.under_top_infill_layers.value;
     const double      target  = m_config.under_top_infill_density.value;
     const bool        enabled = depth > 0 && target >= 1. && target <= 99. && !m_print->config().spiral_mode;
-    UnderTopInfill    projection(depth, m_config.under_top_infill_scope.value == UnderTopInfillScope::TopmostOnly);
+    const double      min_width = m_config.under_top_infill_min_width.value;
+    UnderTopInfill    projection(depth, m_config.under_top_infill_scope.value == UnderTopInfillScope::TopmostOnly,
+                                 min_width > 0. ? float(scale_(0.5 * min_width)) : 0.f);
     const ExPolygons* upper_slices = nullptr;
 
     for (auto it = m_layers.rbegin(); it != m_layers.rend(); ++it) {
@@ -6886,11 +6889,14 @@ void PrintObject::prepare_under_top_infill()
         m_print->throw_if_canceled();
         ExPolygons tops, solid, sparse, already_dense;
         bool       has_fill = false;
+        double     line_spacing = 0.; // widest sparse line spacing of the eligible regions, mm
         for (const LayerRegion* region : layer.regions()) {
             const PrintRegionConfig& rc = region->region().config();
             const bool eligible = rc.sparse_infill_density.value > 0. && region->adaptive_merge_patches.empty() &&
                                   supports_under_top_infill(rc.sparse_infill_pattern.value, rc.adaptive_infill_mode.value);
             has_fill |= !region->fill_surfaces.empty();
+            if (eligible && projection.active())
+                line_spacing = std::max(line_spacing, double(region->flow(frInfill).spacing()));
             for (const Surface& surface : region->fill_surfaces.surfaces) {
                 if (surface.is_top() && rc.top_shell_layers.value > 0 && rc.top_surface_density.value > 0.)
                     tops.push_back(surface.expolygon);
@@ -6905,10 +6911,20 @@ void PrintObject::prepare_under_top_infill()
                 }
             }
         }
-        layer.under_top_infill_mask = projection.step(std::move(tops), std::move(solid), sparse, upper_slices);
-        // A denser height modifier consumes one layer of the band without changing its own paths.
-        if (!already_dense.empty() && !layer.under_top_infill_mask.empty())
-            layer.under_top_infill_mask = diff_ex(layer.under_top_infill_mask, already_dense);
+        ExPolygons mask = projection.step(std::move(tops), std::move(solid), sparse, upper_slices);
+        if (!mask.empty()) {
+            // Merge fragments: on slopes and around steps the band arrives as slivers that a gap narrower than one
+            // line of the target density separates. Close such gaps (radius = half the target line spacing, so a gap
+            // up to one target line spacing wide is bridged: too narrow to hold a line of its own at that density),
+            // then clip back to the eligible sparse area, so density never appears where there was no sparse infill.
+            // Only the output is closed; the bands themselves keep their exact footprints.
+            if (line_spacing > 0.)
+                mask = intersection_ex(closing_ex(mask, float(scale_(0.5 * line_spacing * 100. / target))), sparse);
+            // A denser height modifier consumes one layer of the band without changing its own paths.
+            if (!already_dense.empty() && !mask.empty())
+                mask = diff_ex(mask, already_dense);
+        }
+        layer.under_top_infill_mask = std::move(mask);
         // A walls-only rim retains its original slice outline but does not cover the floor below.
         upper_slices = has_fill ? &layer.lslices : nullptr;
     }

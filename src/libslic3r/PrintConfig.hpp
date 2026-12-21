@@ -2036,6 +2036,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,                       under_top_infill_layers))
     ((ConfigOptionPercent,                   under_top_infill_density))
     ((ConfigOptionEnum<UnderTopInfillScope>, under_top_infill_scope))
+    ((ConfigOptionFloat,                     under_top_infill_min_width))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.

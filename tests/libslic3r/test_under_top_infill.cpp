@@ -71,6 +71,41 @@ TEST_CASE("A band cannot pass through gaps or restart below an unrelated solid",
     CHECK(projection.step({}, {}, plate, &plate).empty());
 }
 
+TEST_CASE("A minimum width skips narrow exposed tops but not a wide top over a narrowing sparse area", "[UnderTopInfill]")
+{
+    const float    half_width = float(scale_(1.0)); // skip tops narrower than 2 mm
+    UnderTopInfill projection(2, false, half_width);
+    const auto     wide = strip(0, 20), narrow = strip(30, 31.5), plate = strip(0, 40), neck = strip(5, 6.5);
+    // A 20 mm top and a 1.5 mm top (a recessed letter stroke) on the same layer.
+    ExPolygons tops = wide;
+    append(tops, narrow);
+    CHECK(projection.step(tops, {}, {}, nullptr).empty());
+    // The sparse area below the wide top narrows to 1.5 mm: the wide top keeps its band there,
+    // while the narrow top starts none although sparse infill lies right under it.
+    check_mask(projection.step({}, {}, neck, &plate), neck);
+    ExPolygons sparse = neck;
+    append(sparse, narrow);
+    check_mask(projection.step({}, {}, sparse, &plate), neck);
+    CHECK(projection.step({}, {}, plate, &plate).empty());
+
+    // Without a minimum width the 1.5 mm top is reinforced like any other.
+    UnderTopInfill every_top(2, false);
+    CHECK(every_top.step(narrow, {}, {}, nullptr).empty());
+    check_mask(every_top.step({}, {}, plate, &plate), narrow);
+    check_mask(every_top.step({}, {}, plate, &plate), narrow);
+    CHECK(every_top.step({}, {}, plate, &plate).empty());
+}
+
+TEST_CASE("Topmost only with a minimum width means the highest top that is wide enough", "[UnderTopInfill]")
+{
+    UnderTopInfill projection(1, true, float(scale_(1.0)));
+    const auto     spire = strip(10, 11), deck = strip(0, 40);
+    CHECK(projection.step(spire, {}, {}, nullptr).empty());
+    CHECK(projection.step({}, {}, {}, &spire).empty());
+    CHECK(projection.step(deck, {}, {}, &spire).empty());
+    check_mask(projection.step({}, {}, deck, &deck), diff_ex(deck, spire));
+}
+
 TEST_CASE("Denser infill leaves generators with their own spacing plans alone", "[UnderTopInfill]")
 {
     for (auto pattern : {ipAdaptiveCubic, ipSupportCubic, ipLightning, ipLockedZag})

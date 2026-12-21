@@ -167,3 +167,58 @@ TEST_CASE("Reinforcement follows a local terrace and respects object overrides",
         CHECK(sparse_length(*object->get_layer(13)) > 0.);
     }
 }
+
+// Owner 2026-12-21: small flat tops stay reinforced by default (debossed text whose letter floors are
+// filled with resin later). A 40 x 40 x 4 mm plate with a 1.5 mm wide, 1 mm deep recessed stroke.
+TEST_CASE("A narrow recessed top is reinforced unless a minimum width skips it", "[UnderTopInfill][Print]")
+{
+    const double min_width = GENERATE(0., 2.);
+    CAPTURE(min_width);
+    auto config = DynamicPrintConfig::full_print_config();
+    REQUIRE(config.opt_float("under_top_infill_min_width") == 0.);
+    config.set_deserialize_strict({{"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2},
+                                   {"sparse_infill_density", "10%"},
+                                   {"sparse_infill_pattern", "rectilinear"},
+                                   {"top_shell_layers", 4},
+                                   {"top_shell_thickness", 0.},
+                                   {"under_top_infill_layers", 3},
+                                   {"under_top_infill_density", "40%"},
+                                   {"under_top_infill_min_width", min_width}});
+    Model model;
+    auto* plate = model.add_object();
+    plate->add_volume(make_cube(40., 40., 3.));
+    plate->add_volume(make_cube(19.25, 40., 1.))->translate(0., 0., 3.);
+    plate->add_volume(make_cube(19.25, 40., 1.))->translate(20.75, 0., 3.);
+    plate->add_instance()->set_offset(Vec3d(40., 40., 0.));
+    plate->ensure_on_bed();
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.objects().size() == 1);
+    const PrintObject& object = *print.objects().front();
+    REQUIRE(object.layer_count() == 20);
+
+    // The wide tops (layer 19, shell 16-19) keep their band on 13-15 in both cases.
+    for (int i = 13; i <= 15; ++i) {
+        CAPTURE(i);
+        CHECK_FALSE(object.get_layer(i)->under_top_infill_mask.empty());
+    }
+    // The stroke's floor is the top of layer 14, its shell 11-14, its band 8-10, under the stroke only.
+    const BoundingBox stroke = get_extents(object.get_layer(14)->lslices);
+    const coord_t     middle = stroke.center().x();
+    for (int i = 8; i <= 10; ++i) {
+        CAPTURE(i);
+        const ExPolygons& mask = object.get_layer(i)->under_top_infill_mask;
+        if (min_width == 0.) {
+            REQUIRE_FALSE(mask.empty());
+            const BoundingBox box = get_extents(mask);
+            CHECK(box.min.x() > middle - scale_(2.));
+            CHECK(box.max.x() < middle + scale_(2.));
+            CHECK(box.size().y() > scale_(30.));
+        } else
+            CHECK(mask.empty());
+    }
+    CHECK(object.get_layer(7)->under_top_infill_mask.empty());
+}
