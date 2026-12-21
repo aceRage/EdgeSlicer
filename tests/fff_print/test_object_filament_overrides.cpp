@@ -1641,7 +1641,7 @@ NoticeSlice notice_slice(const DynamicPrintConfig &config, const std::vector<std
     return out;
 }
 
-bool contains(const std::string &text, const std::string &part) { return text.find(part) != std::string::npos; }
+bool has_text(const std::string &text, const std::string &part) { return text.find(part) != std::string::npos; }
 
 // Every print speed `speed` mm/s, no slowdown, no flow cap in the way: the object visits take about as long as the speed
 // says. A printer with an auxiliary fan.
@@ -1689,10 +1689,10 @@ TEST_CASE("PR 6: the notice counts the objects that use overrides", "[ObjectFila
     {
         const NoticeSlice s = notice_slice(config, { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_z_hop", "0" } }), 1 } });
         REQUIRE(s.has_notice);
-        CHECK(contains(s.notice, "1 object uses filament overrides: \"ofo_b\"."));
+        CHECK(has_text(s.notice, "1 object uses filament overrides: \"ofo_b\"."));
         // The notice changes no G-code: the same plate's G-code as before PR 6 is checked by the gate; here at least
         // the notice text is not in it.
-        CHECK_FALSE(contains(s.gcode, "filament overrides"));
+        CHECK_FALSE(has_text(s.gcode, "filament overrides"));
     }
     SECTION("a Process-tab value counts every object")
     {
@@ -1700,7 +1700,7 @@ TEST_CASE("PR 6: the notice counts the objects that use overrides", "[ObjectFila
         const ObjectFilamentOverrideNotices n = collect_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } });
         CHECK(n.objects == std::vector<std::string>{ A, B });
         CHECK(n.entries.empty());
-        CHECK(contains(notice_slice(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).notice,
+        CHECK(has_text(notice_slice(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).notice,
                        "2 objects use filament overrides"));
     }
 }
@@ -1717,7 +1717,7 @@ TEST_CASE("PR 6: an object's pressure advance on a filament that keeps it off is
         CHECK(n.entries.front().object == B);
         CHECK(n.entries.front().filament == 0);
         CHECK_THAT(n.entries.front().value, WithinAbs(0.05, 1e-9));
-        CHECK(contains(notice_slice(config, { { DynamicPrintConfig(), 1 }, { pa, 1 } }).notice, "pressure advance 0.05 is not used"));
+        CHECK(has_text(notice_slice(config, { { DynamicPrintConfig(), 1 }, { pa, 1 } }).notice, "pressure advance 0.05 is not used"));
     }
     SECTION("pressure advance on: not reported")
     {
@@ -1771,13 +1771,13 @@ TEST_CASE("PR 6: slowdown values under consistent layer time are reported", "[Ob
         DynamicPrintConfig config = slowdown_config();
         const NoticeSlice off = notice_slice(config, { { DynamicPrintConfig(), 1 }, { slow, 1 } });
         REQUIRE(off.has_notice);
-        CHECK_FALSE(contains(off.notice, "consistent layer time"));
+        CHECK_FALSE(has_text(off.notice, "consistent layer time"));
         config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "15" },
                                         { "consistent_layer_time_tolerance", "1" },
                                         { "consistent_layer_time_max_speedup", "300%" }, { "consistent_layer_time_wait", "off" } });
         const NoticeSlice on = notice_slice(config, { { DynamicPrintConfig(), 1 }, { slow, 1 } });
         REQUIRE(on.has_notice);
-        CHECK(contains(on.notice, "slowdown values are not used while consistent layer time is on"));
+        CHECK(has_text(on.notice, "slowdown values are not used while consistent layer time is on"));
     }
 }
 
@@ -1792,8 +1792,8 @@ TEST_CASE("PR 6: ignored and clamped temperature changes are reported", "[Object
         CHECK(n.entries.front().reason == int(ObjectTemperatureDeltas::Ignored::SharedByLayer));
         CHECK(n.entries.front().object == B);
         const NoticeSlice s = notice_slice(config, { { DynamicPrintConfig(), 1 }, { plus10, 1 } });
-        CHECK(contains(s.notice, "nozzle temperature change +10"));
-        CHECK(contains(s.notice, "is not used: the filament also prints objects with another change"));
+        CHECK(has_text(s.notice, "nozzle temperature change +10"));
+        CHECK(has_text(s.notice, "is not used: the filament also prints objects with another change"));
     }
     SECTION("the in-layers opt-in under consistent layer time: ignored, with that reason")
     {
@@ -1831,7 +1831,7 @@ TEST_CASE("PR 6: ignored and clamped temperature changes are reported", "[Object
         const ObjectFilamentOverrideNotices n = collect_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } });
         REQUIRE(n.count(NoticeKind::TemperatureClamped) == 1);
         CHECK(n.entries.front().objects == 2);
-        CHECK(contains(object_filament_override_notice_text(Print(), n), "2 objects: the nozzle temperature change +40"));
+        CHECK(has_text(object_filament_override_notice_text(Print(), n), "2 objects: the nozzle temperature change +40"));
     }
 }
 
@@ -1842,24 +1842,24 @@ TEST_CASE("PR 6: auxiliary fan overrides on short object visits are reported (D9
     {
         const NoticeSlice s = notice_slice(aux_visit_config("300"), { { DynamicPrintConfig(), 1 }, { aux_off, 1 } });
         REQUIRE(s.has_notice);
-        CHECK(contains(s.notice, "Auxiliary fan overrides change the fan for object visits of"));
+        CHECK(has_text(s.notice, "Auxiliary fan overrides change the fan for object visits of"));
     }
     SECTION("slow visits: not reported")
     {
         const NoticeSlice s = notice_slice(aux_visit_config("5"), { { DynamicPrintConfig(), 1 }, { aux_off, 1 } });
         REQUIRE(s.has_notice); // the object count
-        CHECK_FALSE(contains(s.notice, "Auxiliary fan"));
+        CHECK_FALSE(has_text(s.notice, "Auxiliary fan"));
     }
     SECTION("no auxiliary fan on the printer: not reported")
     {
         DynamicPrintConfig config = aux_visit_config("300");
         config.set_deserialize_strict({ { "auxiliary_fan", "0" } });
-        CHECK_FALSE(contains(notice_slice(config, { { DynamicPrintConfig(), 1 }, { aux_off, 1 } }).notice, "Auxiliary fan"));
+        CHECK_FALSE(has_text(notice_slice(config, { { DynamicPrintConfig(), 1 }, { aux_off, 1 } }).notice, "Auxiliary fan"));
     }
     SECTION("a Process-tab value: the fan is set once for the whole print, not reported")
     {
         DynamicPrintConfig config = aux_visit_config("300");
         config.set_deserialize_strict({ { "obj_additional_cooling_fan_speed", "0" } });
-        CHECK_FALSE(contains(notice_slice(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).notice, "Auxiliary fan"));
+        CHECK_FALSE(has_text(notice_slice(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).notice, "Auxiliary fan"));
     }
 }
