@@ -1308,7 +1308,7 @@ struct Temps
     std::map<std::string, std::vector<int>> first_layer; // distinct temperatures at the visit's extrusions, Z <= 0.2
     std::map<std::string, std::vector<int>> other_layers;
     std::vector<int>                        outside_at_extrusion;
-    std::vector<int>                        outside_values;     // S of the M104 / M109 written outside visits after the first extrusion
+    std::vector<int>                        outside_values;     // S > 0 of the M104 / M109 outside visits after the first extrusion
     std::vector<std::string>                lines;              // every M104 / M109 line
     int                                     waits_after_start = 0; // M109 after the first extrusion
     std::vector<int>                        wait_tags;          // the seconds of each OBJ_TEMPERATURE_WAIT tag
@@ -1352,7 +1352,8 @@ Temps read_temps(const std::string &gcode)
                 temp[has_t ? t : tool] = s;
             if (extruded && code[3] == '9')
                 ++out.waits_after_start;
-            if (extruded && open.empty() && has_s)
+            // The end G-code's heaters off (S0) is not a print temperature.
+            if (extruded && open.empty() && has_s && s > 0)
                 add_distinct_temp(out.outside_values, s);
             continue;
         }
