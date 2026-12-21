@@ -861,15 +861,76 @@ TEST_CASE("The prime tower and tool changes keep the filament's part fan", "[Obj
     CHECK_FALSE(v.has_tag);
 }
 
-TEST_CASE("Object fans by object, with a tool change between the objects", "[ObjectFilamentOverrides]")
+TEST_CASE("Object fans by object", "[ObjectFilamentOverrides]")
 {
-    DynamicPrintConfig config = fan_config(2, false);
-    config.set_deserialize_strict({ { "print_sequence", "by object" } });
-    const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_max_speed", "70" } }), 2));
-    // The second object's tool change is written outside the cooling pass: no tag may leak there.
-    CHECK_FALSE(v.has_tag);
-    CHECK(visits_only(v.part.at(A), 3, 10, part_s(40)));
-    CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
+    SECTION("an override on one object, tool change between the objects")
+    {
+        DynamicPrintConfig config = fan_config(2, false);
+        config.set_deserialize_strict({ { "print_sequence", "by object" } });
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_max_speed", "70" } }), 2));
+        CHECK_FALSE(v.has_tag);
+        CHECK(visits_only(v.part.at(A), 3, 10, part_s(40)));
+        CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
+    }
+    // A Process-tab value: whichever object prints first ends with its fans in force. The tool change between the
+    // copies is written outside the cooling pass (no tag may leak there) and the CoolingBuffer reset forgets the fans:
+    // the generator must forget them too, so the second copy gets its tag again.
+    SECTION("a Process-tab value, two filaments (tool change between the copies)")
+    {
+        DynamicPrintConfig config = fan_config(2, false);
+        config.set_deserialize_strict({ { "print_sequence", "by object" }, { "obj_fan_max_speed", "70" } });
+        const Fans v = read_fans(slice_two(config, DynamicPrintConfig(), 2));
+        CHECK_FALSE(v.has_tag);
+        CHECK(visits_only(v.part.at(A), 3, 10, part_s(70)));
+        CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
+    }
+    SECTION("a Process-tab value, one filament")
+    {
+        DynamicPrintConfig config = fan_config(1, false);
+        config.set_deserialize_strict({ { "print_sequence", "by object" }, { "obj_fan_max_speed", "70" } });
+        const Fans v = read_fans(slice_two(config, DynamicPrintConfig()));
+        CHECK_FALSE(v.has_tag);
+        CHECK(visits_only(v.part.at(A), 3, 10, part_s(70)));
+        CHECK(visits_only(v.part.at(B), 3, 10, part_s(70)));
+    }
+}
+
+TEST_CASE("Role fan regions keep working across an object's fan switch", "[ObjectFilamentOverrides]")
+{
+    // Every outer wall under the overhang fan (threshold 0 %) at 90 %, the layer fan at 40 %.
+    DynamicPrintConfig config = fan_config(1, false);
+    config.set_deserialize_strict({ { "enable_overhang_bridge_fan", "1" }, { "overhang_fan_threshold", "0%" },
+                                    { "overhang_fan_speed", "90" } });
+    const Fans plain = read_fans(slice_two(config, DynamicPrintConfig()));
+    // Control: the role fan acts inside ofo_a (both speeds at its extrusions).
+    REQUIRE(plain.part.at(A).size() >= 10);
+    for (size_t k = 3; k < 10; ++k) {
+        INFO("visit " << k);
+        std::vector<int> a = plain.part.at(A)[k];
+        std::sort(a.begin(), a.end());
+        REQUIRE(a == std::vector<int>({ part_s(40), part_s(90) }));
+    }
+
+    SECTION("object base below the overhang speed: its outer walls still get the overhang fan")
+    {
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_max_speed", "70" } })));
+        CHECK(v.part.at(A) == plain.part.at(A));
+        REQUIRE(v.part.at(B).size() >= 10);
+        for (size_t k = 3; k < 10; ++k) {
+            INFO("visit " << k);
+            std::vector<int> b = v.part.at(B)[k];
+            std::sort(b.begin(), b.end());
+            CHECK(b == std::vector<int>({ part_s(70), part_s(90) }));
+        }
+        CHECK_FALSE(v.has_tag);
+    }
+    SECTION("object base above the overhang speed: the object never leaves its base")
+    {
+        const Fans v = read_fans(slice_two(config, object_config({ { "obj_fan_max_speed", "95" } })));
+        CHECK(v.part.at(A) == plain.part.at(A));
+        CHECK(visits_only(v.part.at(B), 3, 10, part_s(95)));
+        CHECK_FALSE(v.has_tag);
+    }
 }
 
 TEST_CASE("PR 3 overrides set to follow the filament leave the G-code as it was", "[ObjectFilamentOverrides]")
