@@ -952,6 +952,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                 config->option<ConfigOptionPercent>("top_surface_density")->value < 100 && config->opt_int("top_shell_layers") > 2);
     toggle_field("bottom_surface_pattern", has_bottom_shell);
     toggle_field("top_surface_density", has_top_shell_layers);
+    toggle_line("resin_rim_wall_loops", config->opt_int("resin_rim_layers") > 0);
     toggle_field("bottom_surface_density", has_bottom_shell);
     toggle_field("top_layer_direction", has_top_shell);
     toggle_field("bottom_layer_direction", has_bottom_shell);
