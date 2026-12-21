@@ -9,9 +9,11 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/ObjectDataViewModel.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Selection.hpp"
@@ -20,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cctype>
 #include <set>
 #include <string>
 #include <vector>
@@ -28,7 +31,105 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 
 using nlohmann::json;
 
+// MCP gaps-08: the name column's icons of an object list row, read from the key its bitmap was composed under
+// (ObjectDataViewModel::UpdateBitmapForNode: warning icon name, the cut lock "cut_", any badge such as the filament
+// overrides "spool", the volume type digits, then -lm / -dm). Known badges get a name; anything left over is
+// listed as it stands, so a badge added later still shows up.
+std::vector<std::string> name_icons_from_key(std::string key, const std::string& warning_icon_name, bool has_lock, bool is_volume)
+{
+    std::vector<std::string> out;
+    if (key.empty())
+        return out;
+    auto take = [&key](const std::string& token) {
+        if (token.empty())
+            return false;
+        const std::size_t at = key.find(token);
+        if (at == std::string::npos)
+            return false;
+        key.erase(at, token.size());
+        return true;
+    };
+    if (key.size() >= 3 && (key.compare(key.size() - 3, 3, "-lm") == 0 || key.compare(key.size() - 3, 3, "-dm") == 0))
+        key.resize(key.size() - 3);
+    if (!warning_icon_name.empty() && take(warning_icon_name))
+        out.emplace_back("warning");
+    if (has_lock && take("cut_"))
+        out.emplace_back("cut");
+    if (is_volume)
+        while (!key.empty() && std::isdigit(static_cast<unsigned char>(key.back())))
+            key.pop_back();
+    static const std::pair<const char*, const char*> badges[] = {{"spool", "filament_overrides"}};
+    for (const auto& [token, name] : badges)
+        if (take(token))
+            out.emplace_back(name);
+    if (!key.empty())
+        out.emplace_back(key);
+    return out;
+}
+
 namespace {
+
+// The object list row of an object: the icons it shows and, when it shows any in the name column, the tooltip a
+// hover over them gives (ObjectList::set_tooltip_for_item at the icons, then the list's tooltip text, put back
+// afterwards). Null for an object without a row. The row is scrolled into view first when it is out of sight.
+json row_json(int obj_idx)
+{
+    ObjectList* list = wxGetApp().obj_list();
+    if (list == nullptr || list->GetModel() == nullptr)
+        return nullptr;
+    ObjectDataViewModel* model = list->GetModel();
+    const wxDataViewItem item  = model->GetItemById(obj_idx);
+    if (!item.IsOk())
+        return nullptr;
+    const auto* node = static_cast<const ObjectDataViewModelNode*>(item.GetID());
+    json name_icons  = json::array();
+    for (const std::string& icon :
+         name_icons_from_key(node->NameIconsKey(), node->warning_icon_name(), node->has_lock(), (node->GetType() & itVolume) != 0))
+        name_icons.push_back(icon);
+    json icons = json::array();
+    if (node->IsActionEnabled())
+        icons.push_back("settings");
+    if (node->IsPrintable() == piPrintable)
+        icons.push_back("printable");
+    else if (node->IsPrintable() == piUnprintable)
+        icons.push_back("unprintable");
+    if (node->HasSupportPainting())
+        icons.push_back("support_painting");
+    if (node->HasColorPainting())
+        icons.push_back("color_painting");
+    if (node->HasAutoDropOff())
+        icons.push_back("auto_drop_off");
+    else if (node->HasSinking())
+        icons.push_back("sinking");
+    json row = {{"name_icons", name_icons}, {"icons", icons}, {"icon_tooltip", nullptr}};
+    if (name_icons.empty())
+        return row;
+    if (list->GetSelectedItemsCount() > 1) {
+        // A hover shows no tooltip while several rows are selected.
+        row["icon_tooltip_unread"] = "several rows selected";
+        return row;
+    }
+    wxDataViewColumn* name_col = nullptr;
+    for (unsigned int i = 0; i < list->GetColumnCount(); ++i)
+        if (wxDataViewColumn* col = list->GetColumn(i); col != nullptr && col->GetModelColumn() == (unsigned int) colName)
+            name_col = col;
+    if (name_col == nullptr)
+        return row;
+    wxRect rect = list->GetItemRect(item, name_col);
+    if (rect.IsEmpty()) {
+        list->EnsureVisible(item, name_col);
+        rect = list->GetItemRect(item, name_col);
+    }
+    if (rect.IsEmpty())
+        return row;
+    wxWindow* const tip_window = list->GetMainWindow();
+    const wxString  before     = tip_window->GetToolTipText();
+    // The name column's icons sit from 2 em on, as the hover check reads them.
+    list->set_tooltip_for_item(wxPoint(3 * wxGetApp().em_unit(), rect.y + rect.height / 2));
+    row["icon_tooltip"] = into_u8(tip_window->GetToolTipText());
+    tip_window->SetToolTip(before);
+    return row;
+}
 
 // The objects selected in the 3D view, by index.
 std::set<int> selected_objects(Plater& plater)
@@ -78,7 +179,8 @@ json objects_json(Plater& plater)
                          {{"supports", supports},
                           {"seam", seam},
                           {"multi_material", mm},
-                          {"fuzzy_skin", fuzzy}}}});
+                          {"fuzzy_skin", fuzzy}}},
+                        {"row", row_json(int(i))}});
     }
     return list;
 }
@@ -91,7 +193,12 @@ void register_object_tools(CommandCatalog& catalog)
         "object_list", L("List objects"),
         "The project's objects in the order of the object list: index (what object_select takes), name, instances, "
         "parts, printable, plate (the plate its first instance stands on, -1 for none), size_mm [x, y, z], selected, "
-        "and painting {supports, seam, multi_material, fuzzy_skin} booleans (any model part painted).",
+        "and painting {supports, seam, multi_material, fuzzy_skin} booleans (any model part painted). `row` is the "
+        "object list row as drawn (null without one): `name_icons` beside the name (warning, cut, filament_overrides "
+        "for the spool badge; another badge by its icon name), `icons` of the other columns (settings, printable / "
+        "unprintable, support_painting, color_painting, sinking, auto_drop_off) and `icon_tooltip`, the text a hover "
+        "over the name icons shows (null without name icons; with several rows selected it stays null and "
+        "`icon_tooltip_unread` says why). Reading a tooltip may scroll the list to the row.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {

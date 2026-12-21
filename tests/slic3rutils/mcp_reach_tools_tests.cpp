@@ -507,6 +507,22 @@ TEST_CASE("clearing paint is never refused for paint depth, painting is", "[Mcp]
                                     "direction": [0, 0, -1]})").empty());
 }
 
+// MCP gaps-08: object_list reports the icons an object list row draws beside its name.
+TEST_CASE("object list row name icons are read from the bitmap key", "[Mcp][Objects]")
+{
+    using V = std::vector<std::string>;
+    CHECK(name_icons_from_key("", "", false, false).empty());
+    CHECK(name_icons_from_key("obj_warning-lm", "obj_warning", false, false) == V{"warning"});
+    CHECK(name_icons_from_key("cut_-dm", "", true, false) == V{"cut"});
+    CHECK(name_icons_from_key("spool-lm", "", false, false) == V{"filament_overrides"});
+    CHECK(name_icons_from_key("obj_warningcut_spool-dm", "obj_warning", true, false) == V{"warning", "cut", "filament_overrides"});
+    // A volume's key carries its type digits; an unknown badge is listed by its icon name.
+    CHECK(name_icons_from_key("obj_warning2-lm", "obj_warning", false, true) == V{"warning"});
+    CHECK(name_icons_from_key("cut_star-lm", "", true, false) == V{"cut", "star"});
+    CHECK(tool("object_list").read_only);
+    CHECK(tool("object_list").description.find("icon_tooltip") != std::string::npos);
+}
+
 // ---- set_layer_height_profile: profiles the app makes itself pass check_layer_height_profile (McpReach) ----
 
 namespace {
