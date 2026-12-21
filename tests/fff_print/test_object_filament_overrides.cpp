@@ -39,13 +39,13 @@ DynamicPrintConfig base_config(int filaments, bool tower)
     config.option<ConfigOptionFloats>("nozzle_diameter")->values   = std::vector<double>(n, 0.4);
     config.option<ConfigOptionStrings>("filament_colour")->values  = std::vector<std::string>(n, "#FF0000");
     config.option<ConfigOptionFloats>("retraction_length")->values         = std::vector<double>(n, 0.8);
-    config.option<ConfigOptionFloatsNullable>("filament_retraction_length")->values = std::vector<double>(n, 0.8);
+    config.option<ConfigOptionFloatsNullable>("filament_retraction_length", true)->values = std::vector<double>(n, 0.8);
     config.option<ConfigOptionFloats>("z_hop")->values                      = std::vector<double>(n, 0.4);
-    config.option<ConfigOptionFloatsNullable>("filament_z_hop")->values     = std::vector<double>(n, 0.4);
+    config.option<ConfigOptionFloatsNullable>("filament_z_hop", true)->values     = std::vector<double>(n, 0.4);
     config.option<ConfigOptionEnumsGeneric>("z_hop_types")->values          = std::vector<int>(n, int(ZHopType::zhtNormal));
-    config.option<ConfigOptionEnumsGenericNullable>("filament_z_hop_types")->values = std::vector<int>(n, int(ZHopType::zhtNormal));
+    config.option<ConfigOptionEnumsGenericNullable>("filament_z_hop_types", true)->values = std::vector<int>(n, int(ZHopType::zhtNormal));
     config.option<ConfigOptionBools>("wipe")->values                        = std::vector<unsigned char>(n, 0);
-    config.option<ConfigOptionBoolsNullable>("filament_wipe")->values       = std::vector<unsigned char>(n, 0);
+    config.option<ConfigOptionBoolsNullable>("filament_wipe", true)->values       = std::vector<unsigned char>(n, 0);
     config.option<ConfigOptionBool>("single_extruder_multi_material")->value = false;
     config.option<ConfigOptionBool>("enable_prime_tower")->value             = tower;
     config.set_deserialize_strict({
@@ -100,6 +100,8 @@ struct Visits
     std::map<std::string, double> max_retracted; // the most filament held retracted during the object's visits
     std::map<std::string, double> max_lift;      // the highest Z a visit writes above the layer it extrudes at
     std::map<std::string, int>    wipes;         // WIPE_START tags
+    // The longest single E-only retraction move of a visit: its retraction length, whatever a tool change left.
+    std::map<std::string, double> max_retract_move;
     // The most filament held retracted before a visit's first extrusion: the travel into the object (D6).
     std::map<std::string, double> max_arrival_retracted;
     double                        outside_max_retracted = 0.;
@@ -144,6 +146,7 @@ Visits read_visits(const std::string &gcode)
             out.max_retracted.emplace(open, 0.);
             out.max_arrival_retracted.emplace(open, 0.);
             out.max_lift.emplace(open, 0.);
+            out.max_retract_move.emplace(open, 0.);
             continue;
         }
         if (line.rfind("; stop printing object ", 0) == 0) {
@@ -179,6 +182,7 @@ Visits read_visits(const std::string &gcode)
                 out.outside_max_retracted = std::max(out.outside_max_retracted, retracted);
             } else {
                 out.max_retracted[open] = std::max(out.max_retracted[open], retracted);
+                out.max_retract_move[open] = std::max(out.max_retract_move[open], -e);
                 if (!extruded_in_visit)
                     out.max_arrival_retracted[open] = std::max(out.max_arrival_retracted[open], retracted);
             }
@@ -217,7 +221,7 @@ TEST_CASE("Retraction precedence: object > Process tab > filament preset", "[Obj
 {
     DynamicPrintConfig config = base_config(1, false);
     // Level 2: the filament's own retraction override (1 mm) over the printer's 0.8 mm.
-    config.option<ConfigOptionFloatsNullable>("filament_retraction_length")->values = { 1. };
+    config.option<ConfigOptionFloatsNullable>("filament_retraction_length", true)->values = { 1. };
 
     SECTION("filament preset only")
     {
@@ -293,10 +297,12 @@ TEST_CASE("Tool changes and the prime tower keep the filament's values", "[Objec
     const Visits plain = read_visits(slice_two(config, DynamicPrintConfig(), 2));
     const Visits v     = read_visits(slice_two(config, object_config({ { "obj_retraction_length", "2" }, { "obj_z_hop", "0" } }), 2));
 
-    REQUIRE(v.max_retracted.count(B) == 1);
-    CHECK_THAT(v.max_retracted.at(B), WithinAbs(2., 1e-4));
+    // A tool change leaves filament retracted on the tower, so read single retraction moves here.
+    REQUIRE(v.max_retract_move.count(B) == 1);
+    CHECK_THAT(plain.max_retract_move.at(B), WithinAbs(0.8, 1e-4));
+    CHECK_THAT(v.max_retract_move.at(B), WithinAbs(2., 1e-4));
     CHECK_THAT(v.max_lift.at(B), WithinAbs(0., 0.001));
-    CHECK_THAT(v.max_retracted.at(A), WithinAbs(0.8, 1e-4));
+    CHECK_THAT(v.max_retract_move.at(A), WithinAbs(0.8, 1e-4));
     // Everything outside the visits (tower, tool changes, layer changes) retracts as without the override.
     REQUIRE_FALSE(plain.outside_e_moves.empty());
     CHECK(v.outside_e_moves == plain.outside_e_moves);
@@ -306,6 +312,6 @@ TEST_CASE("Tool changes and the prime tower keep the filament's values", "[Objec
     {
         // ofo_b prints with filament 2 only, so an override for filament 1 changes nothing.
         const Visits sel = read_visits(slice_two(config, object_config({ { "obj_retraction_length", "2" }, { "obj_override_filament", "1" } }), 2));
-        CHECK_THAT(sel.max_retracted.at(B), WithinAbs(plain.max_retracted.at(B), 1e-6));
+        CHECK_THAT(sel.max_retract_move.at(B), WithinAbs(plain.max_retract_move.at(B), 1e-6));
     }
 }
