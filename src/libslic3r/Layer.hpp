@@ -237,6 +237,10 @@ public:
     static bool             is_perimeter_compatible(const PrintRegion& a, const PrintRegion& b);
     // Orca #17382: moves a strip of the regions supported next to a bridge of another region to the bridge to anchor on.
     void                    anchor_bridges_in_neighbours();
+    // Set from the object's layer vector, not id() (which includes the raft). The rim still has
+    // its original full contours for wall generation, but it is not a roof over the layer below.
+    bool                    resin_rim { false };
+    bool                    is_top_fill_layer() const { return !resin_rim && (!upper_layer || upper_layer->resin_rim); }
     void                    make_perimeters();
     // Phony version of make_fills() without parameters for Perl integration only.
     void                    make_fills() { this->make_fills(nullptr, nullptr); }

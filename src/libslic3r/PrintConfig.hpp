@@ -2012,6 +2012,8 @@ protected: \
 PRINT_CONFIG_CLASS_DEFINE(
     PrintObjectOverflowConfig,
 
+    ((ConfigOptionInt,                resin_rim_layers))
+    ((ConfigOptionInt,                resin_rim_wall_loops))
     ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
     ((ConfigOptionFloat,              brim_fin_radius))
     ((ConfigOptionFloat,              brim_fin_height))
