@@ -11262,6 +11262,9 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Strength");
     def->sidetext = L("layers");
     def->tooltip = L("Lower the solid top shell by this many layers and print only walls above it. The object height stays the same. "
+                     "Unlike Top surface density 0%, which leaves only the last layer as walls over ordinary solid infill, "
+                     "the rim can be several layers deep and the layer below it is printed as a real top surface "
+                     "(top pattern, ironing and shell thickness move down with it). "
                      "Use a flat, uniform top with 100% top surface density. Rim walls use zero seam gap. "
                      "Check the preview and test for leaks before pouring resin. "
                      "Set to 0 to disable.");
@@ -11315,6 +11318,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Density of top surface layer. A value of 100% creates a fully solid, smooth top layer. "
                      "Reducing this value results in a textured top surface, according to the chosen top surface pattern. "
                      "A value of 0% will result in only the walls on the top layer being created. "
+                     "For walls-only layers more than one layer deep, with a real top surface below them, use Resin rim height. "
                      "Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.");
     def->sidetext = ("%");
     def->min = 0;

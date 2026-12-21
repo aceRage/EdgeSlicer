@@ -55,7 +55,89 @@ void check_rim(const Layer& layer, size_t count)
     }
 }
 
+// Every rim error names its object (several objects can share a plate) and carries the object's id,
+// which the slicing error notification turns into a link to it. Returns the message.
+std::string expect_rim_error(Print& print)
+{
+    std::string message;
+    try {
+        print.process();
+        FAIL("slicing succeeded");
+    } catch (const SlicingError& e) {
+        message = e.what();
+        CAPTURE(message);
+        CHECK(message.find("object.stl") != std::string::npos);
+        REQUIRE(print.objects().size() == 1);
+        CHECK(e.objectId() == print.objects().front()->id().id);
+    }
+    return message;
+}
+
 } // namespace
+
+TEST_CASE("A rim as tall as the object and spiral vase stop slicing with their own messages", "[ResinRim]")
+{
+    auto config = rim_config("classic");
+    Print print;
+    Model model;
+    SECTION("Rim as tall as the object")
+    {
+        config.set_deserialize_strict({{"resin_rim_layers", 30}});
+        Test::init_print({make_cube(30, 30, 6)}, print, model, config);
+        const std::string message = expect_rim_error(print);
+        CHECK(message.find("as tall as the object") != std::string::npos);
+        CHECK(message.find("spiral") == std::string::npos);
+    }
+    SECTION("Spiral vase")
+    {
+        config.set_deserialize_strict({{"spiral_mode", true}});
+        Test::init_print({make_cube(30, 30, 6)}, print, model, config);
+        const std::string message = expect_rim_error(print);
+        CHECK(message.find("spiral vase") != std::string::npos);
+        CHECK(message.find("as tall as the object") == std::string::npos);
+    }
+}
+
+// Seven 0.2 mm layers, rim 3: the floor is layer 3 and the shell below it can reach the first layer.
+TEST_CASE("A floor exactly one top shell thick is accepted down to the first layer", "[ResinRim]")
+{
+    const char* generator     = GENERATE("classic", "arachne");
+    const int   bottom_shells = GENERATE(0, 3);
+    // Four layers by count, or one layer raised to 0.8 mm by the minimum thickness: both end on layer 0.
+    const bool by_thickness = GENERATE(false, true);
+    CAPTURE(generator, bottom_shells, by_thickness);
+    auto config = rim_config(generator);
+    config.set_deserialize_strict({{"bottom_shell_layers", bottom_shells},
+                                   {"bottom_shell_thickness", 0.0},
+                                   {"top_shell_layers", by_thickness ? 1 : 4},
+                                   {"top_shell_thickness", by_thickness ? 0.8 : 0.0}});
+    Print print;
+    Model model;
+    Test::init_print({make_cube(30, 30, 1.4)}, print, model, config);
+    REQUIRE_NOTHROW(print.process());
+    const PrintObject& object = *print.objects().front();
+    REQUIRE(object.layer_count() == 7);
+    for (int i = 4; i <= 6; ++i)
+        check_rim(*object.get_layer(i), 2);
+    CHECK(has_fill(*object.get_layer(3), erTopSolidInfill));
+    // The whole floor is solid down to the bed, whatever the bottom shell count: no sparse infill anywhere.
+    for (int i = 0; i <= 3; ++i) {
+        CAPTURE(i);
+        CHECK_FALSE(object.get_layer(i)->get_region(0)->fills.empty());
+        CHECK_FALSE(has_fill(*object.get_layer(i), erInternalInfill));
+    }
+}
+
+TEST_CASE("A floor thinner than one top shell is still refused", "[ResinRim]")
+{
+    auto config = rim_config(GENERATE("classic", "arachne"));
+    SECTION("One layer short by count") { config.set_deserialize_strict({{"top_shell_layers", 5}}); }
+    SECTION("Short of the minimum thickness") { config.set_deserialize_strict({{"top_shell_layers", 1}, {"top_shell_thickness", 1.0}}); }
+    Print print;
+    Model model;
+    Test::init_print({make_cube(30, 30, 1.4)}, print, model, config);
+    CHECK(expect_rim_error(print).find("too little height for the top shell") != std::string::npos);
+}
 
 TEST_CASE("A resin rim moves the complete top shell below walls-only layers", "[ResinRim]")
 {
@@ -183,7 +265,7 @@ TEST_CASE("Unsafe or unprintable resin rims stop slicing instead of exposing inf
         Print print;
         Model model;
         Test::init_print({mesh}, print, model, config);
-        REQUIRE_THROWS_AS(print.process(), SlicingError);
+        expect_rim_error(print);
     };
     const auto plaque = make_cube(30, 30, 6);
     SECTION("No shell") { reject({{"top_shell_layers", 0}}, plaque); }

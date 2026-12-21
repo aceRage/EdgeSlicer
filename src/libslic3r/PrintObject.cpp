@@ -385,6 +385,14 @@ static void anchor_bridges_in_neighbours(const LayerPtrs &layers, ThrowOnCancel 
     throw_on_cancel();
 }
 
+// Resin rim height is a per-object setting and several objects may share a plate: every rim error
+// names its object and carries its id, so the slicing error notification links to it.
+[[noreturn]] static void throw_resin_rim_error(const PrintObject &object, const std::string &reason)
+{
+    // TRN %1% object name, %2% why its resin rim cannot be printed.
+    throw SlicingError(Slic3r::format(_u8L("Object %1%: %2%"), object.model_object()->name, reason), object.id().id);
+}
+
 void PrintObject::make_perimeters()
 {
     // prerequisites
@@ -394,8 +402,13 @@ void PrintObject::make_perimeters()
         return;
 
     const int rim_layers = m_config.resin_rim_layers.value;
-    if (rim_layers > 0 && (size_t(rim_layers) >= m_layers.size() || m_print->config().spiral_mode))
-        throw SlicingError(_u8L("Resin rim needs room for a solid floor below the rim and cannot be used in spiral vase mode."));
+    if (rim_layers > 0 && m_print->config().spiral_mode)
+        throw_resin_rim_error(*this, _u8L("Resin rim cannot be used in spiral vase mode. Turn off spiral vase or set Resin rim height to 0."));
+    if (rim_layers > 0 && size_t(rim_layers) >= m_layers.size())
+        // TRN %1% rim height in layers, %2% object height in layers.
+        throw_resin_rim_error(*this, Slic3r::format(_u8L("Resin rim height (%1% layers) is as tall as the object (%2% layers). "
+                                                         "Leave room for a solid floor below the rim."),
+                                                    rim_layers, m_layers.size()));
 
     // Curved tops: the walls are regenerated whole here (the fills follow in posInfill, which this
     // step invalidates), so nothing an earlier curved-tops run cut is left.
@@ -577,34 +590,42 @@ void PrintObject::validate_resin_rim() const
     const Layer& floor     = *m_layers[floor_idx];
     const auto&  regions   = floor.regions();
     const auto   active    = std::find_if(regions.begin(), regions.end(), [](const LayerRegion* r) { return !r->slices.empty(); });
+    // A floor on the first layer would be the bottom surface too, which takes precedence over top.
     if (active == regions.end() || floor_idx == 0 || (*active)->fill_expolygons.empty())
-        throw SlicingError(_u8L("Resin rim needs a printable floor. Reduce the rim height or wall count."));
+        throw_resin_rim_error(*this, _u8L("Resin rim needs a printable floor above the first layer. Reduce the rim height or wall count."));
 
     const PrintRegionConfig& rc    = (*active)->region().config();
     const int                loops = m_config.resin_rim_wall_loops.value > 0 ? m_config.resin_rim_wall_loops.value : rc.wall_loops.value;
     if (rc.wall_loops.value < 1 || rc.top_shell_layers.value < 1 || rc.top_surface_density.value != 100. ||
         (rc.sparse_infill_pattern == ipLockedZag && rc.infill_instead_top_bottom_surfaces))
-        throw SlicingError(
+        throw_resin_rim_error(*this,
             _u8L("Resin rim requires wall loops, top shell layers and a 100% top surface. Do not replace the shell with infill."));
     if (rc.offset_layers)
-        throw SlicingError(_u8L("Turn off offset layers to print a resin rim."));
+        throw_resin_rim_error(*this, _u8L("Turn off offset layers to print a resin rim."));
     if (image_row_wall_configured_virtual_id(*this, (*active)->region()) != 0)
-        throw SlicingError(_u8L("Resin rim walls cannot be split into image filament runs. Select a regular wall filament."));
+        throw_resin_rim_error(*this, _u8L("Resin rim walls cannot be split into image filament runs. Select a regular wall filament."));
     // A one-layer shell can otherwise be both roof and overhang. Bottom/bridge takes
     // precedence there, and zero bottom shells would expose sparse infill beside a valid skin.
     if (!diff_ex(floor.lslices, m_layers[floor_idx - 1]->lslices, ApplySafetyOffset::Yes).empty())
-        throw SlicingError(_u8L("The resin rim floor must be supported across its whole outline. Reduce the rim height."));
+        throw_resin_rim_error(*this, _u8L("The resin rim floor must be supported across its whole outline. Reduce the rim height."));
 
-    // Use the same physical thickness rule as shell discovery, including variable-height layers.
+    // Use the same physical thickness rule as shell discovery, including variable-height layers: both the
+    // layer count and the minimum thickness must be met. The shell may reach the first layer (a thin tray
+    // whose floor is exactly one top shell thick). That layer is then also the bottom surface: it is solid
+    // whatever Bottom shell layers says (stBottom with bottom shells, else the top shell projects into it),
+    // and the shape check below includes it, so the floor is supported across its outline down to the bed.
+    const auto shell_complete = [&](size_t first) {
+        return floor_idx - first + 1 >= size_t(rc.top_shell_layers.value) &&
+               floor.print_z - m_layers[first]->bottom_z() >= rc.top_shell_thickness.value - EPSILON;
+    };
     size_t first = floor_idx;
-    while (first > 0 && (floor_idx - first + 1 < size_t(rc.top_shell_layers.value) ||
-                         floor.print_z - m_layers[first]->bottom_z() < rc.top_shell_thickness.value - EPSILON))
+    while (first > 0 && !shell_complete(first))
         --first;
-    if (first == 0)
-        throw SlicingError(_u8L("The resin rim leaves too little height for the top shell. Reduce the rim height."));
+    if (!shell_complete(first))
+        throw_resin_rim_error(*this, _u8L("The resin rim leaves too little height for the top shell. Reduce the rim height."));
 
-    const auto invalid_shape = [] {
-        throw SlicingError(
+    const auto invalid_shape = [this] {
+        throw_resin_rim_error(*this,
             _u8L("Resin rim needs one flat, continuous top without holes, steps or material changes across the rim and floor."));
     };
     const size_t region_idx = size_t(active - regions.begin());
@@ -641,7 +662,7 @@ void PrintObject::validate_resin_rim() const
         }
         const double band = region.flow(frExternalPerimeter).scaled_width() + double(loops - 1) * region.flow(frPerimeter).scaled_spacing();
         if (walls.entities.size() != size_t(loops) || offset_ex(layer.lslices, -band).size() != 1)
-            throw SlicingError(_u8L("The requested resin rim walls do not fit around a continuous opening. Reduce the rim wall loops."));
+            throw_resin_rim_error(*this, _u8L("The requested resin rim walls do not fit around a continuous opening. Reduce the rim wall loops."));
     }
 }
 
@@ -919,7 +940,7 @@ void PrintObject::infill()
                         return s.surface_type == stTop;
                     }) && contains_top_skin(&region->fills);
                 }))
-                throw SlicingError(_u8L("The resin rim floor needs a complete top surface. Reduce the wall count or change the top pattern."));
+                throw_resin_rim_error(*this, _u8L("The resin rim floor needs a complete top surface. Reduce the wall count or change the top pattern."));
         }
         /*  we could free memory now, but this would make this step not idempotent
         ### $_->fill_surfaces->clear for map @{$_->regions}, @{$object->layers};
@@ -1096,7 +1117,7 @@ void PrintObject::contour_z()
     const bool zaa         = this->need_z_contouring();
     const bool curved_tops = m_config.curved_tops_enabled.value && !m_instances.empty();
     if (m_config.resin_rim_layers.value > 0 && (zaa || curved_tops))
-        throw SlicingError(_u8L("Turn off curved tops and Z contouring to print a resin rim."));
+        throw_resin_rim_error(*this, _u8L("Turn off curved tops and Z contouring to print a resin rim."));
     if (!zaa && !curved_tops) {
         this->set_done(posContouring);
         return;
