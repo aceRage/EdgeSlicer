@@ -227,6 +227,10 @@ public:
     void add_object_start_labels(std::string &gcode);
     void add_object_end_labels(std::string &gcode);
     void add_object_change_labels(std::string& gcode);
+    // Object filament overrides: G-code that must sit outside every object label block, so that skipping an object
+    // (Bambu M624 / M625 drop the whole block) never takes it along. Called with false right after an end label is
+    // written and with true right before a start label is written. Unset on a plate without overrides.
+    void set_object_label_hook(std::function<std::string(bool)> hook) { m_object_label_hook = std::move(hook); }
 
     //BBS:
     void set_current_position_clear(bool clear) { m_is_current_pos_clear = clear; };
@@ -308,6 +312,7 @@ public:
 
     std::string m_gcode_label_objects_start;
     std::string m_gcode_label_objects_end;
+    std::function<std::string(bool)> m_object_label_hook;
 
     //SoftFever
     bool            m_is_bbl_printers = false;
