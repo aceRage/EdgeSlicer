@@ -1805,6 +1805,33 @@ TEST_CASE("PR 6: ignored and clamped temperature changes are reported", "[Object
         REQUIRE(n.count(NoticeKind::TemperatureIgnored) == 1);
         CHECK(n.entries.front().reason == int(ObjectTemperatureDeltas::Ignored::ConsistentLayerTime));
     }
+    SECTION("a support interface temperature on the filament: it wins, reported with that reason")
+    {
+        // Model and support body in filament 1, interface in filament 2, which prints no model. Object B's change also
+        // applies to its interface filament (D5), where the interface temperature wins.
+        auto iface = [](int interface_temperature) {
+            DynamicPrintConfig config = temperature_config(2, false);
+            config.set_deserialize_strict({ { "enable_support", "1" },
+                                            { "support_filament", "1" },
+                                            { "support_interface_filament", "2" },
+                                            { "support_interface_nozzle_temperature", std::to_string(interface_temperature) } });
+            return config;
+        };
+        auto interface_entries = [](const ObjectFilamentOverrideNotices &n) {
+            std::vector<ObjectFilamentOverrideNotices::Entry> out;
+            for (const ObjectFilamentOverrideNotices::Entry &e : n.entries)
+                if (e.kind == NoticeKind::TemperatureIgnored && e.reason == int(ObjectTemperatureDeltas::Ignored::InterfaceTemperature))
+                    out.push_back(e);
+            return out;
+        };
+        const std::vector<ObjectFilamentOverrideNotices::Entry> set = interface_entries(
+            collect_parts(iface(235), { { DynamicPrintConfig(), 1 }, { plus10, 1 } }));
+        REQUIRE(set.size() == 1);
+        CHECK(set.front().filament == 1);
+        CHECK(set.front().object == B);
+        // No interface temperature: not reported for that reason.
+        CHECK(interface_entries(collect_parts(iface(0), { { DynamicPrintConfig(), 1 }, { plus10, 1 } })).empty());
+    }
     SECTION("its own filament (case A): used, not reported")
     {
         const ObjectFilamentOverrideNotices n = collect_parts(temperature_config(2, false), { { DynamicPrintConfig(), 1 }, { plus10, 2 } });
