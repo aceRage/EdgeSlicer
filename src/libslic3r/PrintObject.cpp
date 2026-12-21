@@ -41,6 +41,7 @@
 #include "Fill/FillLightning.hpp"
 #include "Format/STL.hpp"
 #include "Fill/AdaptiveInfillField.hpp"
+#include "Fill/UnderTopInfill.hpp"
 #include "format.hpp"
 #include "LocalesUtils.hpp"
 
@@ -858,6 +859,9 @@ void PrintObject::prepare_infill()
             }
         }
     }
+
+    // Bridge anchoring already generates sparse lines. Both passes must see the same density.
+    this->prepare_under_top_infill();
 
     // the following step needs to be done before combination because it may need
     // to remove only half of the combined infill
@@ -2363,6 +2367,10 @@ bool PrintObject::invalidate_state_by_config_options(
 #endif
         } else if (
                opt_key == "interface_shells"
+            || opt_key == "under_top_infill_layers"
+            || opt_key == "under_top_infill_density"
+            || opt_key == "under_top_infill_scope"
+            || opt_key == "under_top_infill_min_width"
             || opt_key == "infill_multiline"
             || opt_key == "infill_combination"
             || opt_key == "infill_combination_max_layer_height"
@@ -7002,6 +7010,66 @@ void PrintObject::clip_fill_surfaces()
     }
 }
 
+void PrintObject::prepare_under_top_infill()
+{
+    const int         depth   = m_config.under_top_infill_layers.value;
+    const double      target  = m_config.under_top_infill_density.value;
+    const bool        enabled = depth > 0 && target >= 1. && target <= 99. && !m_print->config().spiral_mode;
+    const double      min_width = m_config.under_top_infill_min_width.value;
+    UnderTopInfill    projection(depth, m_config.under_top_infill_scope.value == UnderTopInfillScope::TopmostOnly,
+                                 min_width > 0. ? float(scale_(0.5 * min_width)) : 0.f);
+    const ExPolygons* upper_slices = nullptr;
+
+    for (auto it = m_layers.rbegin(); it != m_layers.rend(); ++it) {
+        Layer& layer = **it;
+        layer.under_top_infill_mask.clear(); // Also clear stale masks when the feature is switched off.
+        if (!enabled)
+            continue;
+
+        m_print->throw_if_canceled();
+        ExPolygons tops, solid, sparse, already_dense;
+        bool       has_fill = false;
+        double     line_spacing = 0.; // widest sparse line spacing of the eligible regions, mm
+        for (const LayerRegion* region : layer.regions()) {
+            const PrintRegionConfig& rc = region->region().config();
+            const bool eligible = rc.sparse_infill_density.value > 0. && region->adaptive_merge_patches.empty() &&
+                                  supports_under_top_infill(rc.sparse_infill_pattern.value, rc.adaptive_infill_mode.value);
+            has_fill |= !region->fill_surfaces.empty();
+            if (eligible && projection.active())
+                line_spacing = std::max(line_spacing, double(region->flow(frInfill).spacing()));
+            for (const Surface& surface : region->fill_surfaces.surfaces) {
+                if (surface.is_top() && rc.top_shell_layers.value > 0 && rc.top_surface_density.value > 0.)
+                    tops.push_back(surface.expolygon);
+                else if (projection.active()) {
+                    if (surface.surface_type == stInternalSolid)
+                        solid.push_back(surface.expolygon);
+                    else if (surface.surface_type == stInternal && eligible) {
+                        sparse.push_back(surface.expolygon);
+                        if (rc.sparse_infill_density.value >= target)
+                            already_dense.push_back(surface.expolygon);
+                    }
+                }
+            }
+        }
+        ExPolygons mask = projection.step(std::move(tops), std::move(solid), sparse, upper_slices);
+        if (!mask.empty()) {
+            // Merge fragments: on slopes and around steps the band arrives as slivers that a gap narrower than one
+            // line of the target density separates. Close such gaps (radius = half the target line spacing, so a gap
+            // up to one target line spacing wide is bridged: too narrow to hold a line of its own at that density),
+            // then clip back to the eligible sparse area, so density never appears where there was no sparse infill.
+            // Only the output is closed; the bands themselves keep their exact footprints.
+            if (line_spacing > 0.)
+                mask = intersection_ex(closing_ex(mask, float(scale_(0.5 * line_spacing * 100. / target))), sparse);
+            // A denser height modifier consumes one layer of the band without changing its own paths.
+            if (!already_dense.empty() && !mask.empty())
+                mask = diff_ex(mask, already_dense);
+        }
+        layer.under_top_infill_mask = std::move(mask);
+        // A walls-only rim retains its original slice outline but does not cover the floor below.
+        upper_slices = has_fill ? &layer.lslices : nullptr;
+    }
+}
+
 void PrintObject::discover_horizontal_shells()
 {
     BOOST_LOG_TRIVIAL(trace) << "discover_horizontal_shells()";
@@ -7295,11 +7363,6 @@ void PrintObject::combine_infill()
             // Start looping from the second layer and intersect the current intersection with it.
             for (size_t i = 1; i < layerms.size(); ++ i)
                 intersection = intersection_ex(layerms[i]->fill_surfaces.filter_by_type(surface_type), intersection);
-            double area_threshold = layerms.front()->infill_area_threshold();
-            if (! intersection.empty() && area_threshold > 0.)
-                intersection.erase(std::remove_if(intersection.begin(), intersection.end(),
-                    [area_threshold](const ExPolygon &expoly) { return expoly.area() <= area_threshold; }),
-                    intersection.end());
             if (intersection.empty())
                 continue;
 //            Slic3r::debugf "  combining %d %s regions from layers %d-%d\n",
@@ -7322,6 +7385,25 @@ void PrintObject::combine_infill()
                   infill_pattern == ipHoneycomb     ||
                   infill_pattern == ipLateralHoneycomb) ? 1.5f : 0.5f) *
                     layerms.back()->flow(frSolidInfill).scaled_width();
+            // Keep each reinforced footprint at its own Z without disabling combination
+            // elsewhere. Allow for the clearance subsequently removed on the lower layers.
+            if (!use_solid_infill) {
+                ExPolygons reinforced;
+                for (const LayerRegion *layerm : layerms) {
+                    const ExPolygons &mask = layerm->layer()->under_top_infill_mask;
+                    if (!mask.empty())
+                        append(reinforced, intersection_ex(intersection, mask));
+                }
+                if (!reinforced.empty())
+                    intersection = diff_ex(intersection, offset(union_ex(reinforced), clearance_offset));
+            }
+            const double area_threshold = layerms.front()->infill_area_threshold();
+            if (area_threshold > 0.)
+                intersection.erase(std::remove_if(intersection.begin(), intersection.end(),
+                    [area_threshold](const ExPolygon &expoly) { return expoly.area() <= area_threshold; }),
+                    intersection.end());
+            if (intersection.empty())
+                continue;
             for (ExPolygon &expoly : intersection)
                 polygons_append(intersection_with_clearance, offset(expoly, clearance_offset));
             for (LayerRegion *layerm : layerms) {

@@ -153,6 +153,8 @@ inline bool is_octree_infill_pattern(InfillPattern pattern) { return pattern == 
 // Orca: Infill patterns graded by the "adaptive_infill_mode" option.
 inline bool is_adaptive_infill_pattern(InfillPattern pattern) { return pattern == ipGyroid || pattern == ipTpmsD || pattern == ipTpmsFK; }
 
+enum class UnderTopInfillScope { AllExposed, TopmostOnly };
+
 // Orca: whether the sparse infill lines run across each other or turn back where they cross.
 enum class InfillStrategy {
     Default,
@@ -292,6 +294,13 @@ enum class AdaptiveInfillMode {
     NormalX,
     Count,
 };
+
+// These generators set spacing from an object-wide field or their own skin/skeleton densities.
+inline bool supports_under_top_infill(InfillPattern pattern, AdaptiveInfillMode mode)
+{
+    return !is_octree_infill_pattern(pattern) && pattern != ipLightning && pattern != ipLockedZag &&
+           !(is_adaptive_infill_pattern(pattern) && mode != AdaptiveInfillMode::Disabled);
+}
 
 // Orca: how the adaptive TPMS density changes from the object surface to its deepest point.
 enum class AdaptiveInfillGradient {
@@ -1440,6 +1449,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ToolChangeOrderingType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NozzleVolumeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillStrategy)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(UnderTopInfillScope)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
@@ -2025,6 +2035,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              brim_fin_corner_angle))
     ((ConfigOptionFloat,              brim_fin_corner_radius))
     ((ConfigOptionInt,                brim_fin_count))
+    ((ConfigOptionInt,                       under_top_infill_layers))
+    ((ConfigOptionPercent,                   under_top_infill_density))
+    ((ConfigOptionEnum<UnderTopInfillScope>, under_top_infill_scope))
+    ((ConfigOptionFloat,                     under_top_infill_min_width))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.

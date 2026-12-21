@@ -1896,6 +1896,33 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		[](const SurfaceFill &fill) { return fill.expolygons.empty(); }),
 		surface_fills.end());
 
+    // Only split the final sparse polygons: bridge discovery may have changed their outlines
+    // since the mask was built. Keep the same flow, pattern, filament and sparse extrusion role
+    // in both halves. Both bridge prediction and actual printing go through group_fills().
+    if (!layer.under_top_infill_mask.empty()) {
+        const float target = float(object_config.under_top_infill_density.value);
+        for (size_t i = 0, count = surface_fills.size(); i < count; ++i) {
+            SurfaceFill &fill = surface_fills[i];
+            if (fill.surface.surface_type != stInternal || fill.params.density >= target ||
+                !supports_under_top_infill(fill.params.pattern, fill.params.adaptive_infill_mode))
+                continue;
+            ExPolygons dense = intersection_ex(fill.expolygons, layer.under_top_infill_mask);
+            if (dense.empty())
+                continue;
+            ExPolygons normal = diff_ex(fill.expolygons, layer.under_top_infill_mask);
+            if (normal.empty()) {
+                fill.params.density = target;
+            } else {
+                fill.expolygons.clear();
+                SurfaceFill band    = fill;
+                band.params.density = target;
+                band.expolygons     = std::move(dense);
+                fill.expolygons     = std::move(normal);
+                surface_fills.emplace_back(std::move(band));
+            }
+        }
+    }
+
 	return surface_fills;
 }
 

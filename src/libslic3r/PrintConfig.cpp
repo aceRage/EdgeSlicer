@@ -221,6 +221,12 @@ static t_config_enum_values s_keys_map_InfillStrategy{
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillStrategy)
 
+static t_config_enum_values s_keys_map_UnderTopInfillScope{
+    {"all_exposed", int(UnderTopInfillScope::AllExposed)},
+    {"topmost", int(UnderTopInfillScope::TopmostOnly)},
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(UnderTopInfillScope)
+
 static t_config_enum_values s_keys_map_AdaptiveInfillMode{
     { "disabled",       int(AdaptiveInfillMode::Disabled) },
     { "distance_warp",  int(AdaptiveInfillMode::DistanceWarp) },
@@ -4541,7 +4547,52 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->max = 100;
     def->set_default_value(new ConfigOptionPercent(20));
-        
+
+    def           = this->add("under_top_infill_layers", coInt);
+    def->label    = L("Denser infill below top shells");
+    def->category = L("Strength");
+    def->tooltip  = L("Number of consecutive sparse infill layers to reinforce directly beneath each selected top shell. "
+                       "Zero disables reinforcement. Layers in the band are not combined. "
+                       "Does not apply to Lightning, Adaptive Cubic, Support Cubic, Locked Zag, adaptive density or merged nozzle layers. "
+                       "To grade the infill from every surface instead of only below tops, use Adaptive density (Gyroid and TPMS).");
+    def->sidetext = L("layers");
+    def->min      = 0;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def           = this->add("under_top_infill_density", coPercent);
+    def->label    = L("Infill density below top shells");
+    def->category = L("Strength");
+    def->tooltip  = L("Target sparse infill density below the shell. Never reduces the existing density or fills empty regions. "
+                       "For solid layers, increase Top shell layers instead.");
+    def->sidetext = "%";
+    def->min      = 1;
+    def->max      = 99;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(40));
+
+    def                = this->add("under_top_infill_scope", coEnum);
+    def->label         = L("Top shells to reinforce");
+    def->category      = L("Strength");
+    def->tooltip       = L("Choose All exposed tops to follow steps and recesses, or Topmost only to reinforce "
+                           "just the highest top surface of each object.");
+    def->enum_keys_map = &ConfigOptionEnum<UnderTopInfillScope>::get_enum_values();
+    def->enum_values   = {"all_exposed", "topmost"};
+    def->enum_labels   = {L("All exposed tops"), L("Topmost only")};
+    def->mode          = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<UnderTopInfillScope>(UnderTopInfillScope::AllExposed));
+
+    def           = this->add("under_top_infill_min_width", coFloat);
+    def->label    = L("Skip tops narrower than");
+    def->category = L("Strength");
+    def->tooltip  = L("Top surfaces narrower than this get no denser infill below them, for example the thin rings of a sloped "
+                       "or curved top. Measured on the exposed top, so a wide top keeps its denser infill where the infill area "
+                       "below it narrows. 0 reinforces every top, also small ones such as the floors of debossed text.");
+    def->sidetext = "mm"; // milimeters, don't need translation
+    def->min      = 0;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
     def           = this->add("align_infill_direction_to_model", coBool);
     def->label    = L("Align infill direction to model");
     def->category = L("Strength");
