@@ -1966,7 +1966,7 @@ static void align_thin_faces(const indexed_triangle_set &its, const VertexFaceIn
                     visit(g);
         }
     };
-    const auto much_thinner = [&thickness](size_t f, size_t than) {
+    const auto much_thinner = [&thickness, min_thickness_ratio](size_t f, size_t than) {
         return thickness[f] > 0. && thickness[f] * min_thickness_ratio <= thickness[than];
     };
 
