@@ -64,7 +64,8 @@ const char *const s_runtime_names[] = {
     "total_wipe_tower_cost", "total_wipe_tower_filament", "travel_point_1_x", "travel_point_1_y", "travel_point_2_x",
     "travel_point_2_y", "travel_point_3_x", "travel_point_3_y", "used_filament", "user", "version",
     "wipe_avoid_perimeter", "wipe_avoid_pos_x", "wipe_inward", "wipe_tower_center_pos_valid", "wipe_tower_center_pos_x",
-    "wipe_tower_center_pos_y", "x_after_toolchange", "y_after_toolchange", "year", "z_after_toolchange", "z_offset",
+    "wipe_tower_center_pos_y", "wipe_tower_crossing_deretraction", "wipe_tower_crossing_retraction",
+    "x_after_toolchange", "y_after_toolchange", "year", "z_after_toolchange", "z_offset",
     "zhop",
 };
 

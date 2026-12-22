@@ -257,6 +257,9 @@ public:
 			return e_length;
 		}
 		bool force_travel = false;
+        // Orca #18464: set by WipeTower2 when its travel between the tool change and the layer finish needs a
+        // retraction; WipeTowerIntegration::append_tcr2 (GCode.cpp) fills in the placeholders around it.
+        bool crossing_needs_retraction = false;
 
         // Edge: with wall gaps on (WipeTower2), a point in the tower level with the gap the wall leaves
         // for this tool change, on the gap's side; in the frame of start_pos. The gap is cut at the

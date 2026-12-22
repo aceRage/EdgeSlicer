@@ -317,6 +317,7 @@ public:
 		float               filament_minimal_purge_on_wipe_tower = 0.f;
         float               retract_length;
         float               retract_speed;
+        float               retract_min_travel;
         float               flat_iron_area;
         // The filament's own pressure advance, when its profile sets one (enable_pressure_advance).
         bool                pressure_advance_enabled = false;
@@ -476,6 +477,7 @@ private:
     bool            m_set_extruder_trimpot      = false;
     bool            m_adhesion                  = true;
     GCodeFlavor     m_gcode_flavor;
+    bool            m_use_firmware_retraction   = false;
 
     // Bed properties
     enum {
