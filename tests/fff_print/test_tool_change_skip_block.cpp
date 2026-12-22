@@ -8,10 +8,12 @@
 // end, same Z, with the filament primed exactly (nothing still retracted, nothing primed twice).
 // By object also: a part skipped half way or near its end, and a printer that ignores the change to the loaded filament.
 // On the printers with two nozzles (H2D, H2C): the nozzle that prints must have the target temperature of the complete print too.
+// On all Bambu printers: the fans must run as in the complete print.
 // The skipping is simulated, it was not tried on a printer.
 
 #include <catch2/catch.hpp>
 
+#include "libslic3r/GCode/ObjectBlockFans.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
@@ -376,10 +378,11 @@ PresetBundle &skip_bundle()
 
 struct NozzlePlate
 {
-    const char      *printer; // "H2D" or "H2C"
-    std::vector<int> nozzle;  // of each filament: 1 left, 2 right (filament_map)
-    bool             by_object = false;
-    bool             tower     = false;
+    const char      *printer; // "H2D" or "H2C"; for the fans also "X1C", "P2S", "H3C"
+    std::vector<int> nozzle;  // of each filament: 1 left, 2 right (filament_map); one nozzle: 1
+    bool             by_object  = false;
+    bool             tower      = false;
+    bool             second_abs = false; // filament 2 is ABS, with other fan speeds than the PLA
 };
 
 struct NozzlePart
@@ -396,7 +399,9 @@ std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const Nozzl
     PresetBundle     &b        = skip_bundle();
     const std::string name     = plate.printer;
     const std::string filament = "Bambu PLA Basic @BBL " + name;
-    REQUIRE(b.printers.select_preset_by_name("Bambu Lab " + name + " 0.4 nozzle", true));
+    const bool        two_nozzles = name == "H2D" || name == "H2C";
+    const bool        small_bed   = name == "X1C" || name == "P2S"; // 256 mm
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab " + (name == "X1C" ? "X1 Carbon" : name) + " 0.4 nozzle", true));
     REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL " + name, true));
     REQUIRE(b.filaments.select_preset_by_name(filament, true));
     std::vector<std::string> colours{ "#E01919", "#1943E0", "#19E043" };
@@ -404,6 +409,10 @@ std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const Nozzl
     b.filament_presets = { filament };
     b.set_num_filaments(unsigned(colours.size()), colours);
     b.filament_presets     = std::vector<std::string>(colours.size(), filament);
+    if (plate.second_abs) {
+        REQUIRE(b.filaments.find_preset("Bambu ABS @BBL " + name) != nullptr);
+        b.filament_presets[1] = "Bambu ABS @BBL " + name;
+    }
     DynamicPrintConfig cfg = b.full_config_secure();
     std::string        map;
     for (int nozzle : plate.nozzle)
@@ -411,11 +420,11 @@ std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const Nozzl
     cfg.set_deserialize_strict({
         { "enable_prime_tower", plate.tower ? "1" : "0" },
         { "wipe_tower_x", 40. },
-        { "wipe_tower_y", 250. },
+        { "wipe_tower_y", small_bed ? 180. : 250. },
         { "print_sequence", plate.by_object ? "by object" : "by layer" },
-        { "filament_map_mode", "Manual" },
-        { "filament_map", map },
     });
+    if (two_nozzles)
+        cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", map } });
 
     Print print;
     Model model;
@@ -424,7 +433,7 @@ std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const Nozzl
         ModelObject      *object = model.add_object();
         object->name             = PART_NAMES[i];
         object->add_volume(make_cube(part.size, part.size, part.height));
-        object->add_instance()->set_offset(Vec3d(60. + 105. * double(i), 150., 0.));
+        object->add_instance()->set_offset(small_bed ? Vec3d(35. + 85. * double(i), 100., 0.) : Vec3d(60. + 105. * double(i), 150., 0.));
         object->volumes.front()->config.set("extruder", part.walls);
         for (const char *key : { "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" })
             object->config.set(key, part.infill);
@@ -554,6 +563,101 @@ size_t check_nozzle_temperatures(const std::string &gcode, size_t parts, const N
             }
     }
     return in_block;
+}
+
+// The fans, by number, at every extrusion, the lines of `skipped`'s blocks dropped as in run(). 1 is the part fan: Bambu
+// printers read M106 without P, and M107, as P1. The lines between M622 and M623 run only when a printer flag says so: left out.
+struct FanState
+{
+    std::string                part;
+    std::map<std::string, int> fans;
+};
+
+std::vector<FanState> run_fans(const std::vector<Line> &lines, const std::string &skipped, int from_block = 1, bool ignore_loaded = false)
+{
+    std::vector<FanState>      out;
+    std::map<std::string, int> fans;
+    int                        tool = -1, conditional = 0;
+    bool                       ignoring = false;
+    for (const Line &l : lines) {
+        if (!skipped.empty() && l.block == skipped && l.block_no >= from_block)
+            continue;
+        if (ignore_loaded && l.text.rfind("M620 S", 0) == 0)
+            ignoring = std::atoi(l.text.c_str() + 6) == tool;
+        if (ignoring) {
+            ignoring = l.text.rfind("M621", 0) != 0;
+            continue;
+        }
+        std::istringstream words(l.text);
+        std::string        command, w;
+        words >> command;
+        if (command[0] == 'T' && is_tool_change_line(l.text)) {
+            if (const int t = std::atoi(command.c_str() + 1); t < 255)
+                tool = t;
+        } else if (command == "M622")
+            ++conditional;
+        else if (command == "M623")
+            --conditional;
+        else if ((command == "M106" || command == "M107") && conditional == 0) {
+            std::string fan   = "1";
+            int         speed = command == "M107" ? 0 : 255;
+            while (words >> w)
+                if (w[0] == 'P')
+                    fan = w.substr(1);
+                else if (w[0] == 'S')
+                    speed = std::atoi(w.c_str() + 1);
+            fans[fan] = speed;
+        } else if (command == "G1" || command == "G2" || command == "G3") {
+            bool   xy = false;
+            double e  = 0.;
+            while (words >> w) {
+                xy |= w[0] == 'X' || w[0] == 'Y';
+                if (w[0] == 'E')
+                    e = std::atof(w.c_str() + 1);
+            }
+            if (xy && e > 0. && !l.part.empty())
+                out.push_back({ l.part, fans });
+        }
+    }
+    return out;
+}
+
+// Whichever part is skipped, from whichever of its blocks, and whether or not the printer runs a change to the loaded filament:
+// the extrusions left have the fans of the complete print.
+void check_fans(const std::string &gcode, size_t parts)
+{
+    const std::vector<Line>     lines = read_lines(gcode);
+    const std::vector<FanState> full  = run_fans(lines, "");
+    std::map<std::string, int>  blocks;
+    for (const Line &l : lines)
+        if (!l.block.empty())
+            blocks[l.block] = l.block_no;
+    REQUIRE(blocks.size() == parts);
+    REQUIRE(!full.empty());
+    // The part fan runs at more than one speed: there is something to lose.
+    std::set<int> speeds;
+    for (const FanState &x : full)
+        if (auto it = x.fans.find("1"); it != x.fans.end())
+            speeds.insert(it->second);
+    REQUIRE(speeds.size() > 1);
+
+    for (size_t i = 0; i < parts; ++i) {
+        const std::string     skipped = PART_NAMES[i];
+        const int             last    = blocks[skipped];
+        std::vector<FanState> expected;
+        std::copy_if(full.begin(), full.end(), std::back_inserter(expected), [&](const FanState &x) { return x.part != skipped; });
+        for (int from_block = 1; from_block <= last; ++from_block)
+            for (bool ignore_loaded : { false, true }) {
+                INFO("skipping '" << skipped << "' from its block " << from_block << " of " << last << (ignore_loaded ? ", loaded filament ignored" : ""));
+                std::vector<FanState> left = run_fans(lines, skipped, from_block, ignore_loaded);
+                left.erase(std::remove_if(left.begin(), left.end(), [&](const FanState &x) { return x.part == skipped; }), left.end());
+                REQUIRE(left.size() == expected.size());
+                size_t wrong = 0;
+                for (size_t x = 0; x < left.size(); ++x)
+                    wrong += left[x].fans != expected[x].fans ? 1 : 0;
+                CHECK(wrong == 0);
+            }
+    }
 }
 
 } // namespace
@@ -725,4 +829,54 @@ TEST_CASE("One object on a plate for two nozzles: no temperature is set twice", 
     CHECK(std::count_if(lines.begin(), lines.end(), [](const auto &l) { return l.text.rfind("M632", 0) == 0; }) > 0);
     CHECK(!run_nozzles(lines, "", plate, 1, false, &unchanged).empty());
     CHECK(unchanged == 0);
+}
+
+TEST_CASE("Skipping a part of a Bambu plate leaves the other parts their fans", "[ToolChangeSkip][Fan]")
+{
+    // Tall enough for sparse infill with a bridge over it, which raises the part fan inside a part's block.
+    const std::vector<std::pair<const char *, std::vector<NozzlePart>>> plates = {
+        { "one filament each", { { 1, 1, 2.4 }, { 2, 2, 3. }, { 1, 1, 2. } } },
+        { "two filaments in some parts", { { 1, 2, 2.4 }, { 2, 2, 3. }, { 1, 1, 2. } } },
+        { "one filament", { { 1, 1, 2.4 }, { 1, 1, 3. }, { 1, 1, 2. } } },
+    };
+    for (const char *printer : { "X1C", "P2S", "H2D", "H3C" })
+        for (const auto &[name, parts] : plates)
+            for (int mode = 0; mode < 3; ++mode)
+                DYNAMIC_SECTION(printer << (mode == 0 ? ", by layer, " : mode == 1 ? ", by layer with a prime tower, " : ", by object, ") << name)
+                {
+                    NozzlePlate plate{ printer, { 1, std::string(printer) == "H2D" ? 2 : 1 }, mode == 2, mode == 1 };
+                    plate.second_abs = true;
+                    check_fans(slice_nozzle_parts(parts, plate), parts.size());
+                }
+}
+
+TEST_CASE("Only a fan that an object's label blocks change is set again, before the next extrusion of another object", "[ToolChangeSkip][Fan]")
+{
+    using Lines      = std::vector<std::string>;
+    const auto added = [](ObjectBlockFans &fans, const Lines &lines) {
+        Lines out;
+        for (const std::string &line : lines)
+            for (const std::string &fan_line : fans.lines_before(line))
+                out.push_back(fan_line);
+        return out;
+    };
+    const std::string a = "M624 AQAAAAAAAAA=\n", b = "M624 AgAAAAAAAAA=\n", end = "M625\r\n", extrude = "G1 X1 Y1 E.5\n";
+    ObjectBlockFans   fans;
+    CHECK(added(fans, { "M106 S100\n", "M106 P2 S50 ; aux\n", extrude }).empty());
+    // Raised and set back, or written again at the same speed (M106 is M106 P1): nothing to do.
+    CHECK(added(fans, { a, "M106 S255\n", extrude, "M106 P1 S100\n", "M106 P2 S50\n", end, b, end, extrude }).empty());
+    // Changed: the last speed, of that fan only, before the next object or an extrusion outside the blocks.
+    CHECK(added(fans, { a, "M106 S255\n", "M106 S80\n", end, "G1 X5 Y5 F60000\n", "G1 E-.8 F1800\n" }).empty());
+    CHECK(added(fans, { b }) == Lines{ "M106 P1 S80\n" });
+    CHECK(added(fans, { "M107\n", "M106 P3 S10\n", end }).empty());
+    CHECK(added(fans, { extrude }) == Lines{ "M106 P1 S0\n", "M106 P3 S10\n" });
+    CHECK(added(fans, { extrude, a, end, b, end }).empty());
+    // The object's next block is dropped with it. It undoes the change, but may be the first one dropped.
+    CHECK(added(fans, { a, "M106 S70\n", end, a, "M106 S0\n", end }).empty());
+    CHECK(added(fans, { b, end }) == Lines{ "M106 P1 S0\n" });
+    // Set outside the blocks before anything prints: nothing to do. Inside a filament change it does not count.
+    CHECK(added(fans, { a, "M106 S70\n", end, "M106 S60\n", b, end }).empty());
+    CHECK(added(fans, { a, "M106 S70\n", end, "M620 S1A\n", "M106 S0\n", "M621 S1A\n", b, end }) == Lines{ "M106 P1 S0\n" });
+    // Lines that only some printers run, and comments.
+    CHECK(added(fans, { a, "M622 J1\n", "M106 S1\n", "M623\n", "; M106 S2\n", end, b, end }).empty());
 }
