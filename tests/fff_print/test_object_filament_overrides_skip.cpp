@@ -426,7 +426,7 @@ TEST_CASE("Skipped objects on a Bambu printer: a case C temperature stays inside
     config.set_deserialize_strict({ { "enable_arc_fitting", "0" } });
     const DynamicPrintConfig plus10_in_layers = object_config({ { "obj_nozzle_temperature_delta", "10" },
                                                                 { "obj_temperature_change_in_layers", "1" } });
-    const std::string gcode = slice_bbl(config, { { P, {} }, { A, plus10_in_layers }, { B, {} } });
+    const std::string gcode = slice_bbl(config, { { OBJ_P, {} }, { OBJ_A, plus10_in_layers }, { OBJ_B, {} } });
     REQUIRE(gcode.find("M624 ") != std::string::npos);
 
     // A's temperatures only inside A's blocks, the filament's own only outside every block.
@@ -438,23 +438,23 @@ TEST_CASE("Skipped objects on a Bambu printer: a case C temperature stays inside
         INFO(l.text << " in block '" << l.block << "'");
         if (t == 225. || t == 220.) {
             ++n_set;
-            CHECK(l.block == A);
+            CHECK(l.block == OBJ_A);
         } else
             CHECK(l.block.empty());
     }
     CHECK(n_set >= 1);
 
     // From the second layer on (z > 0.3 mm), whichever object is skipped.
-    for (const std::string &skipped : { std::string(), P, A, B }) {
+    for (const std::string &skipped : { std::string(), OBJ_P, OBJ_A, OBJ_B }) {
         DYNAMIC_SECTION("skipping '" << skipped << "'")
         {
             const auto t = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), nozzle_temperature_of, 0.3);
-            for (const std::string &name : { P, A, B }) {
+            for (const std::string &name : { OBJ_P, OBJ_A, OBJ_B }) {
                 INFO(name);
                 if (name == skipped)
                     CHECK(t.count(name) == 0);
                 else
-                    CHECK(only_value(t, name, name == A ? 220. : 210.));
+                    CHECK(only_value(t, name, name == OBJ_A ? 220. : 210.));
             }
         }
     }
