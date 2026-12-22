@@ -971,6 +971,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "required_nozzle_HRC",
         "upward_compatible_machine",
         "is_infill_first",
+        "first_layer_infill_first",
         // Orca
         "chamber_temperature",
         "chamber_minimal_temperature",

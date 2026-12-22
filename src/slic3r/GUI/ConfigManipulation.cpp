@@ -835,6 +835,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         "seam_position", "staggered_inner_seams", "wall_sequence", "outer_wall_line_width",
         "inner_wall_speed", "outer_wall_speed", "small_perimeter_speed", "small_perimeter_threshold" })
         toggle_field(el, have_perimeters);
+    toggle_line("first_layer_infill_first", config->opt_bool("is_infill_first"));
 
     // Part joints only steer the Aligned family (Aligned, Aligned back, Aligned left/right).
     const SeamPosition seam_pos = config->opt_enum<SeamPosition>("seam_position");
