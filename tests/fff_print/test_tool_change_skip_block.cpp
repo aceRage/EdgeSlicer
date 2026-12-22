@@ -7,19 +7,25 @@
 // part's blocks dropped. Every extrusion that is left must be the one of the complete print: same tool, same start and
 // end, same Z, with the filament primed exactly (nothing still retracted, nothing primed twice).
 // By object also: a part skipped half way or near its end, and a printer that ignores the change to the loaded filament.
+// On the printers with two nozzles (H2D, H2C): the nozzle that prints must have the target temperature of the complete print too.
 // The skipping is simulated, it was not tried on a printer.
 
 #include <catch2/catch.hpp>
 
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Utils.hpp"
 #include "test_data.hpp"
+
+#include <boost/filesystem.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <string>
@@ -345,6 +351,211 @@ void check_skipping_by_object(const std::string &gcode, const std::vector<Part> 
     }
 }
 
+// The temperatures, on the real profiles of the printers with two nozzles. While one nozzle prints, the slicer lets the other
+// one cool down and heats it back in time for its next use (GCode/PreCoolingInjector). Those M104 lines are placed by time.
+PresetBundle &skip_bundle()
+{
+    static std::unique_ptr<PresetBundle> bundle;
+    if (bundle)
+        return *bundle;
+    const std::string             saved_data_dir = data_dir();
+    const boost::filesystem::path scratch = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("tcskip_%%%%-%%%%");
+    boost::filesystem::create_directories(scratch);
+    set_data_dir(scratch.string());
+    const std::string profiles = (boost::filesystem::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles").string();
+    auto              library  = std::make_unique<PresetBundle>();
+    library->load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                           ForwardCompatibilitySubstitutionRule::EnableSilent);
+    auto loaded = std::make_unique<PresetBundle>();
+    loaded->load_vendor_configs_from_json(profiles, "BBL", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+                                          library.get());
+    set_data_dir(saved_data_dir);
+    bundle = std::move(loaded);
+    return *bundle;
+}
+
+struct NozzlePlate
+{
+    const char      *printer; // "H2D" or "H2C"
+    std::vector<int> nozzle;  // of each filament: 1 left, 2 right (filament_map)
+    bool             by_object = false;
+    bool             tower     = false;
+};
+
+struct NozzlePart
+{
+    int    walls;
+    int    infill;
+    double height;
+    double size  = 12.;
+    int    top   = 0; // the filament of the top surface, 0: the infill's
+};
+
+std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const NozzlePlate &plate)
+{
+    PresetBundle     &b        = skip_bundle();
+    const std::string name     = plate.printer;
+    const std::string filament = "Bambu PLA Basic @BBL " + name;
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab " + name + " 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL " + name, true));
+    REQUIRE(b.filaments.select_preset_by_name(filament, true));
+    std::vector<std::string> colours{ "#E01919", "#1943E0", "#19E043" };
+    colours.resize(plate.nozzle.size());
+    b.filament_presets = { filament };
+    b.set_num_filaments(unsigned(colours.size()), colours);
+    b.filament_presets     = std::vector<std::string>(colours.size(), filament);
+    DynamicPrintConfig cfg = b.full_config_secure();
+    std::string        map;
+    for (int nozzle : plate.nozzle)
+        map += (map.empty() ? "" : ",") + std::to_string(nozzle);
+    cfg.set_deserialize_strict({
+        { "enable_prime_tower", plate.tower ? "1" : "0" },
+        { "wipe_tower_x", 40. },
+        { "wipe_tower_y", 250. },
+        { "print_sequence", plate.by_object ? "by object" : "by layer" },
+        { "filament_map_mode", "Manual" },
+        { "filament_map", map },
+    });
+
+    Print print;
+    Model model;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const NozzlePart &part   = parts[i];
+        ModelObject      *object = model.add_object();
+        object->name             = PART_NAMES[i];
+        object->add_volume(make_cube(part.size, part.size, part.height));
+        object->add_instance()->set_offset(Vec3d(60. + 105. * double(i), 150., 0.));
+        object->volumes.front()->config.set("extruder", part.walls);
+        for (const char *key : { "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" })
+            object->config.set(key, part.infill);
+        if (part.top > 0)
+            object->config.set("top_surface_filament", part.top);
+        object->ensure_on_bed();
+    }
+    print.is_BBL_printer() = true;
+    print.apply(model, cfg);
+    print.is_BBL_printer() = true;
+    print.validate();
+    print.set_status_silent();
+    return Slic3r::Test::gcode(print);
+}
+
+struct NozzleState
+{
+    std::string part;
+    int         tool;
+    int         printing; // the target of the nozzle that prints
+    int         idle;     // of the other one
+};
+
+// M104 T names the nozzle: 1 is the left one, 0 the right one.
+int nozzle_of(int filament, const NozzlePlate &plate)
+{
+    return filament >= 0 && size_t(filament) < plate.nozzle.size() && plate.nozzle[size_t(filament)] == 1 ? 1 : 0;
+}
+
+// The targets at every extrusion, the lines of `skipped`'s blocks dropped as in run(). Only the M104 / M109 lines count, not
+// what the firmware may set by itself at a tool change. unchanged: counts the slicer's timed lines ("N0") that set the target
+// the nozzle already has.
+std::vector<NozzleState> run_nozzles(const std::vector<Line> &lines, const std::string &skipped, const NozzlePlate &plate, int from_block = 1,
+                                     bool ignore_loaded = false, size_t *unchanged = nullptr)
+{
+    std::vector<NozzleState> out;
+    int                      target[2] = { 0, 0 };
+    int                      tool      = -1;
+    bool                     ignoring  = false;
+    for (const Line &l : lines) {
+        if (!skipped.empty() && l.block == skipped && l.block_no >= from_block)
+            continue;
+        if (ignore_loaded && l.text.rfind("M620 S", 0) == 0)
+            ignoring = std::atoi(l.text.c_str() + 6) == tool;
+        if (ignoring) {
+            ignoring = l.text.rfind("M621", 0) != 0;
+            continue;
+        }
+        if (l.text[0] == 'T' && is_tool_change_line(l.text)) {
+            if (const int t = std::atoi(l.text.c_str() + 1); t < int(plate.nozzle.size()))
+                tool = t;
+            continue;
+        }
+        std::istringstream words(l.text);
+        std::string        command, w;
+        words >> command;
+        if (command == "M104" || command == "M109") {
+            int  nozzle = nozzle_of(tool, plate), temperature = -1;
+            bool timed = false;
+            while (words >> w) {
+                if (w[0] == 'T')
+                    nozzle = std::atoi(w.c_str() + 1);
+                else if (w[0] == 'S')
+                    temperature = std::atoi(w.c_str() + 1);
+                else if (w == "N0")
+                    timed = true;
+            }
+            if (temperature >= 0 && (nozzle == 0 || nozzle == 1)) {
+                if (unchanged != nullptr && timed && target[nozzle] == temperature)
+                    ++*unchanged;
+                target[nozzle] = temperature;
+            }
+        } else if (command == "G1" || command == "G2" || command == "G3") {
+            bool   xy = false;
+            double e  = 0.;
+            while (words >> w) {
+                xy |= w[0] == 'X' || w[0] == 'Y';
+                if (w[0] == 'E')
+                    e = std::atof(w.c_str() + 1);
+            }
+            if (xy && e > 0. && !l.part.empty())
+                out.push_back({ l.part, tool, target[nozzle_of(tool, plate)], target[1 - nozzle_of(tool, plate)] });
+        }
+    }
+    return out;
+}
+
+// Whichever part is skipped, from whichever of its blocks: the extrusions left have the tool and the nozzle that
+// prints has the target of the complete print. By layer the idle nozzle too. Not by object: the skipped part's own tool changes
+// are dropped with the pre-cools that follow them, so the idle nozzle can stay warm. Returns the number of temperature lines
+// inside the blocks.
+size_t check_nozzle_temperatures(const std::string &gcode, size_t parts, const NozzlePlate &plate)
+{
+    const std::vector<Line>        lines = read_lines(gcode);
+    const std::vector<NozzleState> full  = run_nozzles(lines, "", plate);
+    std::map<std::string, int>     blocks;
+    size_t                         in_block = 0;
+    for (const Line &l : lines)
+        if (!l.block.empty()) {
+            blocks[l.block] = l.block_no;
+            in_block += l.text.rfind("M104", 0) == 0 ? 1 : 0;
+        }
+    REQUIRE(blocks.size() == parts);
+    REQUIRE(!full.empty());
+
+    for (size_t i = 0; i < parts; ++i) {
+        const std::string        skipped = PART_NAMES[i];
+        const int                last    = blocks[skipped];
+        std::vector<NozzleState> expected;
+        std::copy_if(full.begin(), full.end(), std::back_inserter(expected), [&](const NozzleState &x) { return x.part != skipped; });
+        for (int from_block : std::set<int>{ 1, std::min(2, last), (last + 1) / 2, std::max(1, last - 1), last })
+            for (bool ignore_loaded : { false, true }) {
+                INFO("skipping '" << skipped << "' from its block " << from_block << " of " << last << (ignore_loaded ? ", loaded filament ignored" : ""));
+                std::vector<NozzleState> left = run_nozzles(lines, skipped, plate, from_block, ignore_loaded);
+                left.erase(std::remove_if(left.begin(), left.end(), [&](const NozzleState &x) { return x.part == skipped; }), left.end());
+                REQUIRE(left.size() == expected.size());
+                size_t wrong_tool = 0, wrong_printing = 0, wrong_idle = 0;
+                for (size_t x = 0; x < left.size(); ++x) {
+                    wrong_tool += left[x].tool != expected[x].tool ? 1 : 0;
+                    wrong_printing += left[x].printing != expected[x].printing ? 1 : 0;
+                    wrong_idle += left[x].idle != expected[x].idle ? 1 : 0;
+                }
+                CHECK(wrong_tool == 0);
+                CHECK(wrong_printing == 0);
+                if (!plate.by_object)
+                    CHECK(wrong_idle == 0);
+            }
+    }
+    return in_block;
+}
+
 } // namespace
 
 TEST_CASE("Skipping a part never drops a tool change on a Bambu plate without a prime tower", "[ToolChangeSkip]")
@@ -456,4 +667,62 @@ TEST_CASE("Print by object keeps a part's own tool changes in its label blocks",
     REQUIRE(last > 0);
     CHECK(inside >= 2);
     CHECK(!last_inside);
+}
+
+TEST_CASE("Skipping a part of a plate printed by layer leaves both nozzles their temperatures", "[ToolChangeSkip][BambuPreCool]")
+{
+    const std::vector<std::pair<const char *, std::vector<NozzlePart>>> plates = {
+        { "one filament each", { { 1, 1, 1.6, 20. }, { 2, 2, 1.6, 20. }, { 1, 1, 1.6, 20. } } },
+        { "two filaments in some parts", { { 1, 2, 1.6, 20. }, { 2, 2, 1.6 }, { 1, 1, 1.6, 20. } } },
+    };
+    for (const char *printer : { "H2D", "H2C" })
+        for (bool tower : { false, true })
+            for (const auto &[name, parts] : plates)
+                DYNAMIC_SECTION(printer << (tower ? ", prime tower, " : ", no tower, ") << name)
+                {
+                    const NozzlePlate plate{ printer, { 1, 2 }, false, tower };
+                    // Not a plate the slicer happened to place no line in a block of.
+                    CHECK(check_nozzle_temperatures(slice_nozzle_parts(parts, plate), parts.size(), plate) > 0);
+                }
+    DYNAMIC_SECTION("H2D, three filaments")
+    {
+        const NozzlePlate             plate{ "H2D", { 1, 2, 1 } };
+        const std::vector<NozzlePart> parts = { { 1, 2, 1.6, 20. }, { 3, 1, 1.6, 20. }, { 2, 3, 1.6, 20. } };
+        CHECK(check_nozzle_temperatures(slice_nozzle_parts(parts, plate), parts.size(), plate) > 0);
+    }
+}
+
+TEST_CASE("Skipping a part of a plate printed by object leaves the printing nozzle its temperature", "[ToolChangeSkip][BambuPreCool]")
+{
+    const std::vector<std::pair<const char *, std::vector<NozzlePart>>> plates = {
+        { "one filament each", { { 1, 1, 1. }, { 2, 2, 1. }, { 1, 1, 1. } } },
+        { "two filaments, then one each", { { 1, 2, 1. }, { 2, 2, 1. }, { 1, 1, 1. } } },
+        { "two filaments in every part", { { 1, 2, 1.2 }, { 2, 1, 1. }, { 1, 2, 1. } } },
+        { "a third filament on the first one's nozzle", { { 1, 2, 1.2 }, { 1, 3, 1. }, { 2, 2, 1. } } },
+        { "a third filament on top", { { 1, 2, 1.2, 12., 3 }, { 3, 3, 1. }, { 2, 2, 1. } } },
+        { "a third filament on top, odd layers", { { 1, 2, 1., 12., 3 }, { 3, 3, 1. }, { 2, 2, 1. } } },
+        // A part between two that use the other nozzle: that nozzle is heated in its blocks.
+        { "one filament, another nozzle, then two", { { 3, 3, 1. }, { 2, 2, 1. }, { 1, 2, 1. } } },
+        { "one filament, another nozzle, then two, taller parts", { { 1, 1, 2. }, { 2, 2, 2. }, { 2, 3, 2. } } },
+        { "three filaments, taller parts", { { 1, 2, 3. }, { 2, 3, 4. }, { 3, 3, 5. } } },
+        { "a third filament on top, a larger part", { { 1, 2, 1., 25., 3 }, { 3, 3, 1. }, { 2, 2, 1. } } },
+    };
+    for (const char *printer : { "H2D", "H2C" })
+        for (const auto &[name, parts] : plates)
+            DYNAMIC_SECTION(printer << ", " << name)
+            {
+                const NozzlePlate plate{ printer, { 1, 2, 1 }, true, false };
+                check_nozzle_temperatures(slice_nozzle_parts(parts, plate), parts.size(), plate);
+            }
+}
+
+TEST_CASE("One object on a plate for two nozzles: no temperature is set twice", "[ToolChangeSkip][BambuPreCool]")
+{
+    // Nothing is left to print when it is skipped: its G-code stays as it was.
+    const NozzlePlate plate{ "H2D", { 1, 2 } };
+    size_t            unchanged = 0;
+    const auto        lines     = read_lines(slice_nozzle_parts({ { 1, 2, 1.6, 20. } }, plate));
+    CHECK(std::count_if(lines.begin(), lines.end(), [](const auto &l) { return l.text.rfind("M632", 0) == 0; }) > 0);
+    CHECK(!run_nozzles(lines, "", plate, 1, false, &unchanged).empty());
+    CHECK(unchanged == 0);
 }
