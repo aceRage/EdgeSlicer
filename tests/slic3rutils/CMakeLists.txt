@@ -88,6 +88,7 @@ add_executable(${_TEST_NAME}_tests
     vendor_connector_tests.cpp
     ascii_ctype_tests.cpp
     test_small_area_infill_flow_compensation.cpp
+    test_hint_notification.cpp
     vault_provider_tests.cpp
     vendor_csv_split_tests.cpp
     step_mesh_tests.cpp
