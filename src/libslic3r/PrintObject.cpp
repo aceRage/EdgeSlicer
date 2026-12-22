@@ -4623,6 +4623,16 @@ void PrintObject::bridge_over_infill()
         return diff(layers_sparse_infill, not_sparse_infill);
     };
 
+    // Ultra: how far the lines of a bridge over `area` reach at most when they run at `angle`: the extent that way of the
+    // piece that is longest that way.
+    auto longest_reach = [](Polygons area, double angle) {
+        polygons_rotate(area, -angle);
+        coord_t reach = 0;
+        for (const Polygon &piece : area)
+            reach = std::max(reach, get_extents(piece).size().x());
+        return double(reach);
+    };
+
     // Orca: Extend scan sections to the nearest anchors and reconstruct the bridge area.
     // scan_spacing controls boundary sampling independently of the extrusion spacing;
     // anchoring overlap and smoothing thresholds still use the physical bridging flow.
@@ -4810,7 +4820,7 @@ void PrintObject::bridge_over_infill()
                                                                                            target_flow_height_factor, &surfaces_by_layer,
                                                                                            &clustered_layers_for_threads,
                                                                                            gather_areas_w_depth, &infill_lines,
-                                                                                           construct_anchored_polygon](
+                                                                                           construct_anchored_polygon, longest_reach](
                                                                                               tbb::blocked_range<size_t> r) {
         PRINT_OBJECT_TIME_LIMIT_MILLIS(PRINT_OBJECT_TIME_LIMIT_DEFAULT);
         for (size_t cluster_idx = r.begin(); cluster_idx < r.end(); cluster_idx++) {
@@ -5014,6 +5024,20 @@ void PrintObject::bridge_over_infill()
                     // after integer division. This changes boundary accuracy, not infill density.
                     const coord_t scan_spacing = std::max(coord_t(1), flow.scaled_spacing() / (turning_pattern ? 4 : 1));
                     Polygons bridging_area = construct_anchored_polygon(area_to_be_bridge, to_lines(boundary_plines), flow, bridging_angle, scan_spacing);
+
+                    // Ultra: with no sparse lines beneath (0% infill), the vote above went by the walls nearest the bridge's
+                    // outline. That says nothing of how far apart they are, and the vote skips the outline's last edge, so
+                    // over a hollow rectangle the bridge ran the long way or the short by where its outline started. Turn it
+                    // a quarter where that makes its lines clearly shorter, unless the user set the angle.
+                    if (anchors.empty() && region_config.internal_bridge_angle.value <= 0) {
+                        // Kept above zero: a surface's bridge_angle below zero means that it has none.
+                        const double turned_angle = std::max(0.001, bridging_angle >= 0.5 * PI ? bridging_angle - 0.5 * PI : bridging_angle + 0.5 * PI);
+                        Polygons     turned_area  = construct_anchored_polygon(area_to_be_bridge, to_lines(boundary_plines), flow, turned_angle, scan_spacing);
+                        if (!turned_area.empty() && longest_reach(turned_area, turned_angle) < 0.9 * longest_reach(bridging_area, bridging_angle)) {
+                            bridging_angle = turned_angle;
+                            bridging_area  = std::move(turned_area);
+                        }
+                    }
 
                     // Check collision with other expanded surfaces
                     {
