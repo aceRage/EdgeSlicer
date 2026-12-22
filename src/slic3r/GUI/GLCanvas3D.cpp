@@ -3687,6 +3687,7 @@ bool GLCanvas3D::ensure_gl_ready()
         // text with ImGui; on the desktop render() has always called imgui->new_frame() (font atlas
         // + texture) before that could happen. Establish the font the same way: one empty frame.
         ImGuiWrapper* imgui = wxGetApp().imgui();
+        imgui->set_frame_owner(this);
         imgui->new_frame();
         imgui->render();
         report_frame_gl_errors("off-screen first initialisation");
@@ -3807,6 +3808,7 @@ void GLCanvas3D::render(bool only_init)
 
     camera.apply_projection(_max_bounding_box(true, true, true));
     camera.UpdateFrustum();
+    wxGetApp().imgui()->set_frame_owner(this);
     wxGetApp().imgui()->new_frame();
 
     // Edge, MCP port: no picking in a captured frame. It reads single pixels back, which a multisampled
@@ -8797,10 +8799,14 @@ void GLCanvas3D::_render_view_options()
     imgui.set_next_window_size(button_size, button_size, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     imgui.begin(std::string("ViewOptionsButtonWindow"), window_flags);
+    imgui.name_window("View options");
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
     // Open, it keeps its hover look, the way a pressed toggle would.
-    if (ImGui::ImageButton3(m_view_options_open ? hover_id : normal_id, hover_id, ImVec2(button_size, button_size))) {
+    const bool view_options_clicked = ImGui::ImageButton3(m_view_options_open ? hover_id : normal_id, hover_id, ImVec2(button_size, button_size));
+    // Checked while its flyout is open, which is what a click toggles.
+    imgui.record_named_item("View options", "button", m_view_options_open ? 1 : 0);
+    if (view_options_clicked) {
         m_view_options_open = !m_view_options_open;
         set_as_dirty();
         request_extra_frame();
@@ -8827,6 +8833,7 @@ void GLCanvas3D::_render_view_options()
     ImGuiWrapper::push_toolbar_style(scale);
     imgui.begin(std::string("ViewOptionsFlyout"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
                                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+    imgui.name_window("View options menu");
     for (const ViewOption& option : _view_options()) {
         bool value = option.active();
         const bool enabled = option.enabled();
@@ -8834,7 +8841,10 @@ void GLCanvas3D::_render_view_options()
             ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
         }
-        if (imgui.bbl_checkbox(option.label, value) && enabled) {
+        const bool toggled = imgui.bbl_checkbox(option.label, value);
+        // The checkbox already reports its eye; naming it keeps the shown label when the widget's own is empty.
+        imgui.record_named_item(into_u8(option.label), "checkbox", value ? 1 : 0);
+        if (toggled && enabled) {
             option.toggle();
             changed = true;
         }
@@ -8893,9 +8903,12 @@ void GLCanvas3D::_render_streamer_mode_button(float left, float top, float butto
     imgui.begin(std::string("StreamerModeButtonWindow"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
                                                          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                                                          ImGuiWindowFlags_NoSavedSettings);
+    imgui.name_window("Streamer mode");
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    if (ImGui::ImageButton3(normal_id, hover_id, ImVec2(button_size, button_size))) {
+    const bool streamer_clicked = ImGui::ImageButton3(normal_id, hover_id, ImVec2(button_size, button_size));
+    imgui.record_named_item("Streamer mode", "button", on ? 1 : 0);
+    if (streamer_clicked) {
         nm->set_streamer_mode(!on);
         // Both canvases draw the notifications; the other one redraws when it is shown.
         wxGetApp().plater()->set_current_canvas_as_dirty();
@@ -8946,10 +8959,13 @@ void GLCanvas3D::RenderFitCameraButton(float left, float top, float buttonSize)
                                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
                                                       ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                                                       ImGuiWindowFlags_NoSavedSettings);
+    imgui.name_window("Fit in all view");
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    if (ImGui::ImageButton3(normalId, hoverId, ImVec2(buttonSize, buttonSize)))
+    const bool fit_clicked = ImGui::ImageButton3(normalId, hoverId, ImVec2(buttonSize, buttonSize));
+    imgui.record_named_item("Fit in all view");
+    if (fit_clicked)
     {
         ZoomToFit();
     }

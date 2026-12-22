@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 #include <cmath>
 #include <stdexcept>
@@ -557,17 +558,209 @@ void ImGuiWrapper::new_frame()
         m_last_frame_time = now;
     }
 
+    // Recording is armed before NewFrame: the context exists only after the wrapper is built, and a
+    // frame that never ended must not leak its items into the next one.
+    if (m_item_recording) {
+        m_frame = {};
+        m_last_string_id = 0;
+        m_last_string.clear();
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+            ctx->TestEngineHookItems = true;
+            ctx->TestEngine          = this;
+        }
+    }
+
     ImGui::NewFrame();
     m_new_frame_open = true;
 }
 
+ImDrawData* ImGuiWrapper::end_frame()
+{
+    // The frame becomes its owner's latest, and that owner's last one the buffers the next frame fills.
+    if (m_item_recording && m_frame_owner != nullptr) {
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        if (g.ActiveId != 0)
+            for (RecordedItem& item : m_frame.items)
+                item.focused = item.id == g.ActiveId;
+        if (!m_frame.window_names.empty()) {
+            const auto named = [this](const std::string& window) {
+                const auto it = m_frame.window_names.find(window.substr(0, window.find('/')));
+                return it == m_frame.window_names.end() ? std::string() : it->second;
+            };
+            for (RecordedItem& item : m_frame.items)
+                item.window_name = named(item.window);
+            for (RecordedText& text : m_frame.texts)
+                text.window_name = named(text.window);
+        }
+        std::swap(m_recorded[m_frame_owner], m_frame);
+    }
+    m_frame.items.clear();
+    m_frame.texts.clear();
+    m_frame.window_names.clear();
+    m_last_string_id = 0;
+    ImGui::Render();
+    m_new_frame_open = false;
+    return ImGui::GetDrawData();
+}
+
+void ImGuiWrapper::set_item_recording(bool on)
+{
+    m_item_recording = on;
+    // The hooks find the recorder through the context, the slot ImGui keeps for its test engine.
+    if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+        ctx->TestEngineHookItems = on;
+        ctx->TestEngine          = on ? this : nullptr;
+    }
+    if (!on) {
+        m_frame = {};
+        m_recorded.clear();
+    }
+}
+
+std::vector<ImGuiWrapper::RecordedItem> ImGuiWrapper::recorded_items(const void* owner) const
+{
+    auto it = m_recorded.find(owner);
+    return it == m_recorded.end() ? std::vector<RecordedItem>{} : it->second.items;
+}
+
+std::vector<ImGuiWrapper::RecordedText> ImGuiWrapper::recorded_texts(const void* owner) const
+{
+    auto it = m_recorded.find(owner);
+    return it == m_recorded.end() ? std::vector<RecordedText>{} : it->second.texts;
+}
+
+// The status flags of a control that reports `checked` (0 or 1, -1 for none).
+static int checked_flags(int checked)
+{
+    return checked < 0 ? 0 : ImGuiItemStatusFlags_Checkable | (checked > 0 ? ImGuiItemStatusFlags_Checked : 0);
+}
+
+void ImGuiWrapper::record_named_item(const std::string& name, const char* kind, int checked)
+{
+    if (!m_item_recording || name.empty() || ImGui::GetCurrentContext() == nullptr)
+        return;
+    if (const ImGuiID id = ImGui::GetItemID(); id == 0 || !record_item_name(id, name, kind, checked))
+        record_named_item(name, kind, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), checked);
+}
+
+bool ImGuiWrapper::record_item_name(unsigned id, const std::string& name, const char* kind, int checked)
+{
+    if (!m_item_recording || name.empty())
+        return false;
+    for (auto it = m_frame.items.rbegin(); it != m_frame.items.rend(); ++it)
+        if (it->id == id) {
+            it->name = name;
+            if (it->kind.empty() && kind != nullptr)
+                it->kind = kind;
+            it->flags |= checked_flags(checked);
+            return true;
+        }
+    return false;
+}
+
+void ImGuiWrapper::record_named_item(const std::string& name, const char* kind, const ImVec2& min, const ImVec2& max, int checked,
+                                     const std::string& value)
+{
+    if (!m_item_recording || name.empty() || ImGui::GetCurrentContext() == nullptr)
+        return;
+    ImGuiWindow* window = ImGui::GetCurrentWindowRead();
+    if (window == nullptr)
+        return;
+    RecordedItem item;
+    // Same-named controls in one ID scope stay apart by their order in the frame.
+    const ImGuiID base = window->GetIDNoKeepAlive(name.c_str());
+    item.id            = base;
+    for (int n = 1; std::any_of(m_frame.items.begin(), m_frame.items.end(), [&](const RecordedItem& i) { return i.id == item.id; }); ++n)
+        item.id = ImHashData(&n, sizeof(n), base);
+    item.name    = name;
+    item.kind    = kind != nullptr ? kind : "";
+    item.window  = window->Name;
+    item.x = min.x, item.y = min.y, item.w = max.x - min.x, item.h = max.y - min.y;
+    item.value   = value;
+    item.flags   = checked_flags(checked);
+    item.clipped = !window->ClipRect.Contains(ImRect(min, max).GetCenter());
+    item.disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+    m_frame.items.push_back(std::move(item));
+}
+
+void ImGuiWrapper::name_window(const std::string& name)
+{
+    if (!m_item_recording || name.empty() || ImGui::GetCurrentContext() == nullptr)
+        return;
+    if (const ImGuiWindow* window = ImGui::GetCurrentWindowRead())
+        m_frame.window_names[window->RootWindow->Name] = name;
+}
+
+void ImGuiWrapper::record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped, bool disabled)
+{
+    // ImGui reports an item again when it re-submits it within a frame; keep the last rectangle.
+    for (RecordedItem& item : m_frame.items)
+        if (item.id == id) {
+            item.x = x0, item.y = y0, item.w = x1 - x0, item.h = y1 - y0;
+            item.clipped  = clipped;
+            item.disabled = disabled;
+            return;
+        }
+    RecordedItem item;
+    item.id      = id;
+    item.window  = window != nullptr ? window : "";
+    item.x = x0, item.y = y0, item.w = x1 - x0, item.h = y1 - y0;
+    item.clipped  = clipped;
+    item.disabled = disabled;
+    // A widget wholly outside the visible part of its window returns before it reports its label; the
+    // string its id was hashed from is that label. ImGui's own "#image"-style ids are not labels.
+    if (id == m_last_string_id && !(m_last_string.size() > 1 && m_last_string[0] == '#' && m_last_string[1] != '#'))
+        item.label = m_last_string;
+    m_frame.items.push_back(std::move(item));
+}
+
+void ImGuiWrapper::record_item_info(unsigned id, const char* label, int flags)
+{
+    for (auto it = m_frame.items.rbegin(); it != m_frame.items.rend(); ++it)
+        if (it->id == id) {
+            it->label = label != nullptr ? label : "";
+            it->flags = flags;
+            return;
+        }
+}
+
+void ImGuiWrapper::record_item_value(unsigned id, const char* kind, const char* value, int flags)
+{
+    for (auto it = m_frame.items.rbegin(); it != m_frame.items.rend(); ++it)
+        if (it->id == id) {
+            it->kind  = kind != nullptr ? kind : "";
+            it->value = value != nullptr ? value : "";
+            it->flags |= flags;
+            return;
+        }
+}
+
+void ImGuiWrapper::record_text(const char* window, float x0, float y0, float x1, float y1, const char* text, const char* text_end)
+{
+    if (text == nullptr || text == text_end)
+        return;
+    RecordedText t;
+    t.window = window != nullptr ? window : "";
+    t.text.assign(text, text_end != nullptr ? text_end : text + strlen(text));
+    t.x = x0, t.y = y0, t.w = x1 - x0, t.h = y1 - y0;
+    m_frame.texts.push_back(std::move(t));
+}
+
+void ImGuiWrapper::record_string_id(unsigned id, const char* str, const char* str_end)
+{
+    m_last_string_id = id;
+    if (str_end != nullptr)
+        m_last_string.assign(str, str_end);
+    else
+        m_last_string.assign(str);
+}
+
 void ImGuiWrapper::render()
 {
-    ImGui::Render();
+    ImDrawData* draw_data = end_frame();
     // EDGE: EDGESLICER_GL_SKIP=imgui leaves every ImGui draw out (OpenGLManager::gl_skip).
     if (!OpenGLManager::gl_skip("imgui"))
-        render_draw_data(ImGui::GetDrawData());
-    m_new_frame_open = false;
+        render_draw_data(draw_data);
 }
 
 ImVec2 ImGuiWrapper::calc_text_size(std::string_view text,
@@ -3367,3 +3560,51 @@ bool IMTexture::load_from_svg_file(const std::string& filename, unsigned width, 
 
 } // namespace GUI
 } // namespace Slic3r
+
+// ImGui's test-engine hooks (IMGUI_ENABLE_TEST_ENGINE in imconfig.h). ImGui calls them only while
+// ImGuiContext::TestEngineHookItems is set, i.e. while an ImGuiWrapper records items for automation;
+// that wrapper is the context's TestEngine.
+static Slic3r::GUI::ImGuiWrapper* recorder(ImGuiContext* ctx)
+{
+    auto* imgui = static_cast<Slic3r::GUI::ImGuiWrapper*>(ctx->TestEngine);
+    return imgui != nullptr && imgui->item_recording() ? imgui : nullptr;
+}
+
+void ImGuiTestEngineHook_ItemAdd(ImGuiContext* ctx, const ImRect& bb, ImGuiID id)
+{
+    if (Slic3r::GUI::ImGuiWrapper* imgui = recorder(ctx)) {
+        ImGuiWindow* window = ctx->CurrentWindow;
+        imgui->record_item_add(id, bb.Min.x, bb.Min.y, bb.Max.x, bb.Max.y, window ? window->Name : nullptr,
+                               window != nullptr && !window->ClipRect.Contains(bb.GetCenter()),
+                               (ctx->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0);
+    }
+}
+
+void ImGuiTestEngineHook_ItemInfo(ImGuiContext* ctx, ImGuiID id, const char* label, ImGuiItemStatusFlags flags)
+{
+    if (Slic3r::GUI::ImGuiWrapper* imgui = recorder(ctx))
+        imgui->record_item_info(id, label, int(flags));
+}
+
+void ImGuiTestEngineHook_ItemValue(ImGuiContext* ctx, ImGuiID id, const char* kind, const char* value, ImGuiItemStatusFlags flags)
+{
+    if (Slic3r::GUI::ImGuiWrapper* imgui = recorder(ctx))
+        imgui->record_item_value(id, kind, value, int(flags));
+}
+
+void ImGuiTestEngineHook_Text(ImGuiContext* ctx, const ImRect& bb, const char* text, const char* text_end)
+{
+    if (Slic3r::GUI::ImGuiWrapper* imgui = recorder(ctx))
+        imgui->record_text(ctx->CurrentWindow ? ctx->CurrentWindow->Name : nullptr, bb.Min.x, bb.Min.y, bb.Max.x, bb.Max.y, text, text_end);
+}
+
+void ImGuiTestEngineHook_IdInfo(ImGuiContext*, ImGuiDataType, ImGuiID, const void*) {}
+
+void ImGuiTestEngineHook_IdInfo(ImGuiContext* ctx, ImGuiDataType data_type, ImGuiID id, const void* data_id, const void* data_id_end)
+{
+    if (data_type != ImGuiDataType_String)
+        return;
+    if (Slic3r::GUI::ImGuiWrapper* imgui = recorder(ctx))
+        imgui->record_string_id(id, static_cast<const char*>(data_id), static_cast<const char*>(data_id_end));
+}
+void ImGuiTestEngineHook_Log(ImGuiContext*, const char*, ...) {}

@@ -17,11 +17,15 @@
 #include "slic3r/GUI/BBLTopbar.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/ExtraRenderers.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/Showcase/ShowcaseView.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
@@ -82,6 +86,7 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <iterator>
@@ -1057,7 +1062,8 @@ bool UiInspector::push(UiNode node, UiTarget target, std::vector<UiNode>& nodes,
         const std::string q = inspector_lower(o.query);
         if (inspector_lower(node.label).find(q) == std::string::npos && inspector_lower(node.value).find(q) == std::string::npos &&
             inspector_lower(node.name).find(q) == std::string::npos && inspector_lower(node.cls).find(q) == std::string::npos &&
-            inspector_lower(node.kind) != q && inspector_lower(node.option).find(q) == std::string::npos)
+            inspector_lower(node.kind) != q && inspector_lower(node.option).find(q) == std::string::npos &&
+            inspector_lower(node.window).find(q) == std::string::npos)
             return false;
     }
     if (int(nodes.size()) >= o.max_nodes) {
@@ -1114,6 +1120,11 @@ std::string UiInspector::add_ref(UiTarget target)
         };
         break;
     }
+    case UiTarget::Kind::ImGuiItem: {
+        kind  = 'g';
+        alive = [weak = target.window] { return weak.get() != nullptr; };
+        break;
+    }
     }
     return m_refs.add(kind, generation, std::move(target), std::move(alive));
 }
@@ -1151,6 +1162,44 @@ void UiInspector::add_menus(wxMenu* menu, const std::string& path, wxWindow* fra
         push(std::move(node), std::move(t), nodes, omitted, o);
     }
 }
+
+namespace {
+
+GLCanvas3D* canvas_for_window(wxWindow* w)
+{
+    Plater* plater = wxGetApp().plater();
+    if (plater == nullptr || w == nullptr)
+        return nullptr;
+    auto match = [w](GLCanvas3D* canvas) { return canvas != nullptr && canvas->get_wxglcanvas() == w; };
+    if (match(plater->get_view3D_canvas3D()))
+        return plater->get_view3D_canvas3D();
+    if (match(plater->get_preview_canvas3D()))
+        return plater->get_preview_canvas3D();
+    if (match(plater->get_assmeble_canvas3D()))
+        return plater->get_assmeble_canvas3D();
+    if (ShowcaseView* view = plater->get_showcase_view(); view != nullptr && match(view->get_canvas3d()))
+        return view->get_canvas3d();
+    return nullptr;
+}
+
+std::string imgui_item_name(const ImGuiWrapper::RecordedItem& item)
+{
+    return item.name.empty() ? imgui_label_name(item.label) : item.name;
+}
+
+std::string imgui_item_window(const ImGuiWrapper::RecordedItem& item)
+{
+    return item.window_name.empty() ? imgui_window_label(item.window) : item.window_name;
+}
+
+std::string imgui_kind(const ImGuiWrapper::RecordedItem& item)
+{
+    if (!item.kind.empty())
+        return item.kind;
+    return (item.flags & ImGuiItemStatusFlags_Checkable) != 0 ? "checkbox" : "button";
+}
+
+} // namespace
 
 void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& o)
 {
@@ -1211,7 +1260,7 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
         } else if (holds_secret(w))
             node.note = "value withheld";
         else if (kind == "canvas")
-            node.note = "its toolbars, gizmos and panels are not listed yet";
+            node.note = "its ImGui buttons, menus and sliders follow; gizmos and plate icons are not listed yet";
         else if (kind == "webview")
             node.note = "the page's elements are not listed yet";
         const wxPoint pos  = top || popup ? w->GetScreenPosition() : client_pos_in_tlw(w);
@@ -1327,15 +1376,112 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
             push(std::move(row), std::move(t), nodes, omitted, o);
         }
     }
-    // Web views and canvases are listed by their own means; the composite inputs are one control to the agent,
+    // The 3D canvas lists the ImGui items of its last frame; gizmos and plate icons stay unlisted.
+    if (kind == "canvas") {
+        if (GLCanvas3D* canvas = canvas_for_window(w))
+            add_imgui_items(*canvas, child_depth, nodes, omitted, o);
+        return;
+    }
+    // Web views are listed by their own means; the composite inputs are one control to the agent,
     // not their inner text field and buttons; a table's inner windows are its rows.
-    if (kind == "webview" || kind == "canvas" || kind == "html" || kind == "text" || kind == "spin" || kind == "combo" || kind == "checkbox" ||
+    if (kind == "webview" || kind == "html" || kind == "text" || kind == "spin" || kind == "combo" || kind == "checkbox" ||
         kind == "selector" || dynamic_cast<wxGrid*>(w) != nullptr)
         return;
     // Popups are listed after the window they belong to (snapshot()).
     for (wxWindow* child : w->GetChildren())
         if (dynamic_cast<wxTopLevelWindow*>(child) == nullptr && dynamic_cast<wxPopupWindow*>(child) == nullptr && !skipped_by_walks(child))
             walk(child, child_depth, nodes, omitted, o);
+}
+
+void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& o)
+{
+    ImGuiWrapper* imgui = wxGetApp().imgui();
+    if (imgui == nullptr)
+        return;
+    // The items are what the last frame drew. A shown canvas is drawn now so the list matches it.
+    if (canvas.get_wxglcanvas() != nullptr && canvas.get_wxglcanvas()->IsShownOnScreen()) {
+        canvas.set_as_dirty();
+        canvas.render();
+    }
+    const auto items = imgui->recorded_items(&canvas);
+    const float scale = canvas.get_scale() > 0.f ? canvas.get_scale() : 1.f;
+
+    struct Entry
+    {
+        float y, x;
+        int   item;
+    };
+    std::vector<std::string>              windows;
+    std::map<std::string, std::vector<Entry>> entries;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const std::string label = clean_imgui_label(items[i].label);
+        if (label.empty() && imgui_item_name(items[i]).empty())
+            continue;
+        if (entries.find(items[i].window) == entries.end())
+            windows.push_back(items[i].window);
+        entries[items[i].window].push_back({items[i].y + items[i].h / 2.f, items[i].x, int(i)});
+    }
+
+    auto window_label = [&](const std::string& window) {
+        for (const Entry& e : entries[window]) {
+            const std::string& named = items[std::size_t(e.item)].window_name;
+            if (!named.empty())
+                return named;
+        }
+        return imgui_window_label(window);
+    };
+
+    for (const std::string& window : windows) {
+        if (o.query.empty() && int(nodes.size()) < o.max_nodes) {
+            UiNode header;
+            header.ref   = "-";
+            header.kind  = "imgui_window";
+            header.label = window_label(window);
+            header.depth = depth;
+            nodes.push_back(std::move(header));
+        } else if (o.query.empty()) {
+            ++omitted;
+        }
+
+        std::vector<Entry>& list = entries[window];
+        std::stable_sort(list.begin(), list.end(), [](const Entry& a, const Entry& b) { return a.y < b.y; });
+        for (auto row = list.begin(); row != list.end();) {
+            const auto end = std::find_if(row, list.end(), [&](const Entry& e) { return e.y - row->y > 4.f; });
+            std::stable_sort(row, end, [](const Entry& a, const Entry& b) { return a.x < b.x; });
+            row = end;
+        }
+        for (const Entry& e : list) {
+            const ImGuiWrapper::RecordedItem& item = items[std::size_t(e.item)];
+            const std::string                 name = imgui_item_name(item);
+            const std::string                 label = clean_imgui_label(item.label);
+            UiNode                            node;
+            node.kind    = "imgui";
+            node.cls     = imgui_kind(item);
+            node.label   = label;
+            node.name    = name == node.label ? std::string() : name;
+            node.value   = item.value;
+            node.window  = imgui_item_window(item);
+            node.focused = item.focused;
+            node.enabled = !item.disabled;
+            if (item.flags & ImGuiItemStatusFlags_Checkable)
+                node.checked = (item.flags & ImGuiItemStatusFlags_Checked) ? 1 : 0;
+            if (item.clipped)
+                node.note = "clipped";
+            node.depth = depth + 1;
+            node.x     = int(std::lround(item.x / scale));
+            node.y     = int(std::lround(item.y / scale));
+            node.w     = int(std::lround(item.w / scale));
+            node.h     = int(std::lround(item.h / scale));
+            UiTarget t;
+            t.kind     = UiTarget::Kind::ImGuiItem;
+            t.window   = canvas.get_wxglcanvas();
+            t.canvas   = &canvas;
+            t.imgui_id = item.id;
+            t.name     = name.empty() ? label : name;
+            t.locator  = {{"imgui", t.name}, {"window", node.window}};
+            push(std::move(node), std::move(t), nodes, omitted, o);
+        }
+    }
 }
 
 std::vector<wxWindow*> UiInspector::snapshot_roots(const SnapshotOptions& o)
@@ -1662,6 +1808,9 @@ json UiInspector::click(const std::string& ref)
                                       "listed as menu items); it clicks ") +
                               kSupported,
                           {{"code", "unsupported"}});
+    if (t->kind == UiTarget::Kind::ImGuiItem)
+        throw ToolFailure(std::string("widget_click does not click an ImGui item of the 3D canvas yet; it clicks ") + kSupported,
+                          {{"code", "unsupported"}});
     if (t->kind != UiTarget::Kind::Window)
         throw ToolFailure(std::string("widget_click does not click a list row yet; it clicks ") + kSupported, {{"code", "unsupported"}});
 
@@ -1784,6 +1933,9 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
     const UiTarget& t = input_target(ref);
     static const char* const kSupported = "a text field, a number field, a checkbox, switch or toggle, a radio button or group, "
                                           "a combo box, a choice, a list box and a slider";
+    if (t.kind == UiTarget::Kind::ImGuiItem)
+        throw ToolFailure(std::string("widget_set does not set an ImGui item of the 3D canvas yet; it sets ") + kSupported,
+                          {{"code", "unsupported"}});
     if (t.kind != UiTarget::Kind::Window || t.page >= 0)
         throw ToolFailure(std::string("widget_set sets no menu item, tab, toolbar button or list row (widget_click clicks the first two); it sets ") +
                               kSupported,
