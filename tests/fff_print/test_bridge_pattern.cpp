@@ -129,6 +129,63 @@ std::string strip_volatile_gcode(const std::string &gcode)
     return cfg == std::string::npos ? out : out.substr(0, cfg);
 }
 
+// A 30x20x2mm deck on a 10x20x5mm block at one of its ends, so that it reaches 20mm out into the air.
+TriangleMesh cantilever_mesh()
+{
+    TriangleMesh mesh = make_cube(10., 20., 5.);
+    TriangleMesh deck = make_cube(30., 20., 2.);
+    deck.translate(0.f, 0.f, 5.f);
+    mesh.merge(deck);
+    return mesh;
+}
+
+void cantilever(Print &print, const DynamicPrintConfig &bridge_config)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "wall_loops",                 2 },
+        { "enable_support",             false },
+    });
+    config.apply(bridge_config);
+    init_and_process_print({ cantilever_mesh() }, print, config);
+}
+
+double wave_bridge_length(const LayerRegion &region)
+{
+    double length = 0.;
+    for (const ExtrusionEntity *entity : region.fills.entities) {
+        const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity);
+        if (fill == nullptr || ! fill->print_before_walls)
+            continue;
+        for_each_extrusion_path(*fill, [&length](const ExtrusionPath &path) {
+            if (path.role() == erBridgeInfill)
+                length += unscale<double>(path.length());
+        });
+    }
+    return length;
+}
+
+double other_bridge_length(const LayerRegion &region)
+{
+    double length = 0.;
+    for (const ExtrusionEntity *entity : region.fills.entities) {
+        const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity);
+        if (fill != nullptr && fill->print_before_walls)
+            continue;
+        if (fill != nullptr)
+            for_each_extrusion_path(*fill, [&length](const ExtrusionPath &path) {
+                if (path.role() == erBridgeInfill)
+                    length += unscale<double>(path.length());
+            });
+        else if (const auto *path = dynamic_cast<const ExtrusionPath *>(entity))
+            if (path->role() == erBridgeInfill)
+                length += unscale<double>(path->length());
+    }
+    return length;
+}
+
 bool roof_has_bridge_loops(const LayerRegion *roof)
 {
     bool loops = false;
@@ -163,14 +220,22 @@ TEST_CASE("Default external bridge settings give identical G-code", "[Bridge][GC
     DynamicPrintConfig explicit_defaults = defaults;
     explicit_defaults.set_deserialize_strict({
         { "bridge_pattern", "rectilinear" },
+        { "cantilever_bridge_pattern", "same" },
         { "bridge_fill_order", "default" },
         { "bridge_global_fill", false },
+        { "thick_wave_bridges", true },
+        { "wave_bridge_speed", "7" },
     });
 
     const std::string unset = strip_volatile_gcode(slice({ TestMesh::bridge }, defaults));
     const std::string set   = strip_volatile_gcode(slice({ TestMesh::bridge }, explicit_defaults));
     REQUIRE_FALSE(unset.empty());
     CHECK(unset == set);
+
+    const std::string cantilever_unset = strip_volatile_gcode(slice({ cantilever_mesh() }, defaults));
+    const std::string cantilever_set   = strip_volatile_gcode(slice({ cantilever_mesh() }, explicit_defaults));
+    REQUIRE_FALSE(cantilever_unset.empty());
+    CHECK(cantilever_unset == cantilever_set);
 
     const std::string loops = strip_volatile_gcode(slice({ TestMesh::bridge }, [] {
         DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -329,4 +394,50 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
     CHECK(right_roof->region().config().bridge_pattern == ipContourConcentric);
     CHECK_FALSE(roof_has_bridge_loops(left_roof));
     CHECK(roof_has_bridge_loops(right_roof));
+}
+
+TEST_CASE("A cantilever ledge prints as waves with Wave", "[Bridge]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "bridge_pattern", "rectilinear" }, { "cantilever_bridge_pattern", "wave" } });
+    Print print;
+    cantilever(print, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK(wave_bridge_length(*deck) > 100.);
+    CHECK(other_bridge_length(*deck) < 1.);
+}
+
+TEST_CASE("A cantilever ledge prints as waves with Auto", "[Bridge]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "bridge_pattern", "auto" } });
+    Print print;
+    cantilever(print, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK(wave_bridge_length(*deck) > 100.);
+    CHECK(other_bridge_length(*deck) < 1.);
+}
+
+TEST_CASE("A bridge held on both sides prints Rectilinear with Auto", "[Bridge]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "bridge_pattern", "auto" } });
+    Print print;
+    roofed_frame(print, config);
+    const LayerRegion *roof = roof_region(print);
+    REQUIRE(roof != nullptr);
+    CHECK(wave_bridge_length(*roof) == 0.);
+    CHECK(other_bridge_length(*roof) > 100.);
+}
+
+TEST_CASE("Default cantilever settings keep Rectilinear bridges", "[Bridge]")
+{
+    Print print;
+    cantilever(print, DynamicPrintConfig());
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK(wave_bridge_length(*deck) == 0.);
+    CHECK(other_bridge_length(*deck) > 100.);
 }

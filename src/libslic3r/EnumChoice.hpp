@@ -23,6 +23,8 @@ inline bool enum_choice_maps_by_key(const std::string &opt_key)
         // The infill pattern menus each list a subset of InfillPattern.
         opt_key == "top_surface_pattern" || opt_key == "undertop_surface_pattern" || opt_key == "bottom_surface_pattern" ||
         opt_key == "internal_solid_infill_pattern" || opt_key == "sparse_infill_pattern" ||
+        // External bridge menus list a subset of InfillPattern, and not in value order.
+        opt_key == "bridge_pattern" || opt_key == "cantilever_bridge_pattern" ||
         opt_key == "support_base_pattern" || opt_key == "support_interface_pattern" ||
         opt_key == "ironing_pattern" || opt_key == "support_ironing_pattern" ||
         opt_key == "stabilizer_infill_pattern" ||
