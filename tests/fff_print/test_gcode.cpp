@@ -350,9 +350,16 @@ TEST_CASE("The pressure advance line test labels no objects on any flavor", "[GC
     REQUIRE(end != std::string::npos);
     const std::string executable_block = gcode.substr(0, end);
 
-    // Both absences below would also hold with labeling switched off, or with nothing on the plate.
-    REQUIRE(result.label_object_enabled);
+    // The absences below would also hold with labeling switched off, or with nothing on the plate.
+    REQUIRE(print.config().exclude_object.value);
     REQUIRE_FALSE(print.objects().empty());
+    if (print.is_BBL_printer()) {
+        // Bambu skip-object is disabled whenever calib_mode is not Calib_None.
+        REQUIRE_FALSE(result.label_object_enabled);
+    } else {
+        // Edge copies m_enable_exclude_object into the result only for Bambu printers.
+        REQUIRE_FALSE(result.label_object_enabled);
+    }
 
     CAPTURE(flavor);
     // The line test prints its own pattern instead of the objects, so none of them start or stop.
