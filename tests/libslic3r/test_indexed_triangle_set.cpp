@@ -9,9 +9,6 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
-#include <Eigen/Core>
-#include <igl/per_corner_normals.h>
-
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
@@ -426,19 +423,44 @@ TEST_CASE("The parallel face neighbour index is the sequential one on a non-mani
     CHECK(its_face_neighbors_par(sphere) == its_face_neighbors(sphere));
 }
 
+// Edge's bundled libigl does not weight by area, so the reference reproduces upstream libigl's area-weighted
+// per-corner normals.
 static std::vector<Vec3f> igl_corner_normals(const indexed_triangle_set &its, double threshold_degrees)
 {
-    Eigen::MatrixXd vertices(its.vertices.size(), 3);
-    for (size_t i = 0; i < its.vertices.size(); ++i)
-        vertices.row(Eigen::Index(i)) = its.vertices[i].cast<double>().transpose();
-    Eigen::MatrixXi indices(its.indices.size(), 3);
-    for (size_t i = 0; i < its.indices.size(); ++i)
-        indices.row(Eigen::Index(i)) = its.indices[i].transpose();
-    Eigen::MatrixXd corner_normals;
-    igl::per_corner_normals(vertices, indices, threshold_degrees, corner_normals);
-    std::vector<Vec3f> normals(size_t(corner_normals.rows()));
-    for (size_t i = 0; i < normals.size(); ++i)
-        normals[i] = corner_normals.row(Eigen::Index(i)).transpose().cast<float>();
+    const size_t                     num_faces = its.indices.size();
+    std::vector<Vec3d>               area_normals(num_faces);
+    std::vector<Vec3d>               unit_normals(num_faces);
+    std::vector<std::vector<size_t>> vertex_faces(its.vertices.size());
+    const double                     nan = std::numeric_limits<double>::quiet_NaN();
+    for (size_t f = 0; f < num_faces; ++f) {
+        const stl_triangle_vertex_indices &face = its.indices[f];
+        const Vec3d                       v0   = its.vertices[face[0]].cast<double>();
+        area_normals[f] = (its.vertices[face[1]].cast<double>() - v0).cross(its.vertices[face[2]].cast<double>() - v0);
+        const double area_squared = area_normals[f].squaredNorm();
+        if (area_normals[f].allFinite() && area_squared > 0.)
+            unit_normals[f] = area_normals[f] / std::sqrt(area_squared);
+        else
+            unit_normals[f] = Vec3d(nan, nan, nan);
+        for (int j = 0; j < 3; ++j)
+            vertex_faces[size_t(face[j])].push_back(f);
+    }
+    const double       cos_threshold = std::cos(threshold_degrees * PI / 180.);
+    std::vector<Vec3f> normals(3 * num_faces, Vec3f::Zero());
+    for (size_t i = 0; i < num_faces; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            Vec3d sum = Vec3d::Zero();
+            for (const size_t f : vertex_faces[size_t(its.indices[i][j])]) {
+                const double area_squared = area_normals[f].squaredNorm();
+                if (!(area_normals[f].allFinite() && area_squared > 0.))
+                    continue;
+                // A degenerate face i has a NaN unit normal, so every comparison is false and nothing is added.
+                if (unit_normals[i].dot(unit_normals[f]) > cos_threshold)
+                    sum += area_normals[f];
+            }
+            sum.normalize();
+            normals[3 * i + size_t(j)] = sum.cast<float>();
+        }
+    }
     return normals;
 }
 
