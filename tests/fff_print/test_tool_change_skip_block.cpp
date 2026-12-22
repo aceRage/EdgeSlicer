@@ -13,6 +13,7 @@
 
 #include <catch2/catch.hpp>
 
+#include "libslic3r/GCode/ObjectBlockFans.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
@@ -847,4 +848,35 @@ TEST_CASE("Skipping a part of a Bambu plate leaves the other parts their fans", 
                     plate.second_abs = true;
                     check_fans(slice_nozzle_parts(parts, plate), parts.size());
                 }
+}
+
+TEST_CASE("Only a fan that an object's label blocks change is set again, before the next extrusion of another object", "[ToolChangeSkip][Fan]")
+{
+    using Lines      = std::vector<std::string>;
+    const auto added = [](ObjectBlockFans &fans, const Lines &lines) {
+        Lines out;
+        for (const std::string &line : lines)
+            for (const std::string &fan_line : fans.lines_before(line))
+                out.push_back(fan_line);
+        return out;
+    };
+    const std::string a = "M624 AQAAAAAAAAA=\n", b = "M624 AgAAAAAAAAA=\n", end = "M625\r\n", extrude = "G1 X1 Y1 E.5\n";
+    ObjectBlockFans   fans;
+    CHECK(added(fans, { "M106 S100\n", "M106 P2 S50 ; aux\n", extrude }).empty());
+    // Raised and set back, or written again at the same speed (M106 is M106 P1): nothing to do.
+    CHECK(added(fans, { a, "M106 S255\n", extrude, "M106 P1 S100\n", "M106 P2 S50\n", end, b, end, extrude }).empty());
+    // Changed: the last speed, of that fan only, before the next object or an extrusion outside the blocks.
+    CHECK(added(fans, { a, "M106 S255\n", "M106 S80\n", end, "G1 X5 Y5 F60000\n", "G1 E-.8 F1800\n" }).empty());
+    CHECK(added(fans, { b }) == Lines{ "M106 P1 S80\n" });
+    CHECK(added(fans, { "M107\n", "M106 P3 S10\n", end }).empty());
+    CHECK(added(fans, { extrude }) == Lines{ "M106 P1 S0\n", "M106 P3 S10\n" });
+    CHECK(added(fans, { extrude, a, end, b, end }).empty());
+    // The object's next block is dropped with it. It undoes the change, but may be the first one dropped.
+    CHECK(added(fans, { a, "M106 S70\n", end, a, "M106 S0\n", end }).empty());
+    CHECK(added(fans, { b, end }) == Lines{ "M106 P1 S0\n" });
+    // Set outside the blocks before anything prints: nothing to do. Inside a filament change it does not count.
+    CHECK(added(fans, { a, "M106 S70\n", end, "M106 S60\n", b, end }).empty());
+    CHECK(added(fans, { a, "M106 S70\n", end, "M620 S1A\n", "M106 S0\n", "M621 S1A\n", b, end }) == Lines{ "M106 P1 S0\n" });
+    // Lines that only some printers run, and comments.
+    CHECK(added(fans, { a, "M622 J1\n", "M106 S1\n", "M623\n", "; M106 S2\n", end, b, end }).empty());
 }

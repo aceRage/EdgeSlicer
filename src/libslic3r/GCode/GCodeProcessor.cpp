@@ -7,6 +7,7 @@
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/format.hpp"
 #include "GCodeProcessor.hpp"
+#include "ObjectBlockFans.hpp"
 #include "PreCoolingInjector.hpp"
 #include "LayerTimeSpread.hpp"
 #include "libslic3r/CostEstimate.hpp"
@@ -5586,8 +5587,13 @@ void GCodeProcessor::run_post_process()
     const std::map<unsigned int, std::string> filament_change_lines = remaining_filament_change_lines(m_filament_selections);
     auto filament_change_it = filament_change_lines.cbegin();
     auto pre_cooling_it = pre_cooling_lines.cbegin();
+    // EDGE: the fans after an object's label block, for a printer that skips the object. Only on Bambu plates with more than
+    // one object. This is the last pass over the G-code: the cooling buffer and the fan mover are done.
+    std::optional<ObjectBlockFans> object_block_fans;
+    if (m_print != nullptr && m_print->is_BBL_printer() && m_print->num_object_instances() > 1)
+        object_block_fans.emplace();
     auto append_pre_cooling_lines = [&pre_cooling_lines, &pre_cooling_it, &export_lines, &filament_change_lines,
-                                     &filament_change_it](unsigned int id) {
+                                     &filament_change_it, &object_block_fans](unsigned int id) {
         while (filament_change_it != filament_change_lines.cend() && filament_change_it->first < id)
             ++filament_change_it;
         if (filament_change_it != filament_change_lines.cend() && filament_change_it->first == id) {
@@ -5598,8 +5604,11 @@ void GCodeProcessor::run_post_process()
             ++pre_cooling_it;
         if (pre_cooling_it == pre_cooling_lines.cend() || pre_cooling_it->first != id)
             return;
-        for (const std::string &line : pre_cooling_it->second)
+        for (const std::string &line : pre_cooling_it->second) {
             export_lines.append_line(line, true);
+            if (object_block_fans)
+                object_block_fans->lines_before(line);
+        }
         ++pre_cooling_it;
     };
 
@@ -5661,6 +5670,9 @@ void GCodeProcessor::run_post_process()
                         processed = process_used_filament(gcode_line);
                     if (!gcode_line.empty())
                         process_inline_placeholders(gcode_line);
+                    if (object_block_fans)
+                        for (const std::string &line : object_block_fans->lines_before(gcode_line))
+                            export_lines.append_line(line, true);
                     if (!processed && !is_temporary_decoration(gcode_line)) {
                         if (GCodeReader::GCodeLine::cmd_is(gcode_line, "G0") || GCodeReader::GCodeLine::cmd_is(gcode_line, "G1")) {
                             export_lines.append_line(gcode_line);
