@@ -135,7 +135,7 @@ bool roof_has_bridge_loops(const LayerRegion *roof)
     for_each_extrusion_path(roof->fills, [&](const ExtrusionPath &path) {
         if (path.role() != erBridgeInfill)
             return;
-        const Polyline line = path.polyline.to_polyline();
+        const Polyline line = path.polyline;
         if (line.points.size() < 3)
             return;
         const Point &a = line.points.front();
@@ -214,7 +214,7 @@ TEST_CASE("The loops of a bridge print in order each beside the one before it", 
     for_each_extrusion_path(roof->fills, [&](const ExtrusionPath &path) {
         if (path.role() != erBridgeInfill)
             return;
-        for (const Point &point : path.polyline.to_polyline().points)
+        for (const Point &point : path.polyline.points)
             distances.emplace_back(unscale<double>((point - center).cwiseAbs().maxCoeff()));
         volume += path.mm3_per_mm * unscale<double>(path.length());
         CHECK_THAT(path.height, Catch::Matchers::WithinAbs(flow.height(), 0.001));
@@ -244,7 +244,7 @@ TEST_CASE("Global fill prints the lines of a bridge in one sweep across its hole
         std::vector<coord_t> lines;
         for_each_extrusion_path(roof->fills, [&lines](const ExtrusionPath &path) {
             if (path.role() == erBridgeInfill)
-                for (const Line &line : path.polyline.to_polyline().lines())
+                for (const Line &line : path.polyline.lines())
                     if (std::abs(line.b.x() - line.a.x()) < SCALED_EPSILON && line.length() > scaled(2.))
                         lines.emplace_back(line.a.x());
         });
