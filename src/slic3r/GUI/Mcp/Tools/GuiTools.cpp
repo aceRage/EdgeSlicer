@@ -191,7 +191,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "widget_click", L("Click an element"),
         "Clicks one element by its `ref` from widget_list: a menu item, a button, a checkbox, switch or toggle, a "
         "notebook tab, or a static text / Label that listens for a mouse click (e.g. the Nozzles row's \"Settings ›\"), "
-        "or a combo box of the app's own kind (its list opens, or closes; widget_set picks a row). "
+        "or a combo box of the app's own kind or the sidebar's page list (its list opens, or closes; widget_set picks a row). "
         "The click happens inside the app: the element's own click event is handed to its handler. No "
         "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "
         "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
@@ -239,7 +239,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "stored). It happens inside the app: no pointer moves, no key is sent and nothing is focused. `value` by "
         "kind: a text field takes a string (or a number, written as text); a number field (spin) and a slider a "
         "whole number; a checkbox, switch, toggle or radio button true or false; a combo box, choice, list box, "
-        "radio group or strip of page tabs one of its rows, by its label as widget_list shows it or by its index from 0 (a label that "
+        "radio group or page tabs (or the sidebar's page list) one of its rows, by its label as widget_list shows it or by its index from 0 (a label that "
         "several rows carry needs the index — widget_list shows `selected=N` for the current row; headings and the "
         "rows of a preset list that start the setup wizard are no choice). An editable combo also takes free text "
         "that is not a row (`typed: true` in the reply); secret fields stay refused. `commit`, for a text or number "

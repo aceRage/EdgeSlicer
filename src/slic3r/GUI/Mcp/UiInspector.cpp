@@ -31,6 +31,7 @@
 #include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
+#include "slic3r/GUI/Widgets/TabDropDown.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 
 #include "libslic3r/Config.hpp"
@@ -1560,9 +1561,13 @@ std::function<void(wxWindow*)> click_action(wxWindow* w)
             fire(wxEVT_LEFT_DOWN);
             fire(wxEVT_LEFT_UP);
         };
-    // Our combo box: a press opens its list or closes the open one. A row is picked by widget_set.
-    if (dynamic_cast<::ComboBox*>(w) != nullptr)
+    // Our combo box, or a page list shown as one: a press opens its list or closes the open one. A row is picked
+    // by widget_set.
+    const auto* pages = dynamic_cast<::TabDropDown*>(w);
+    if (dynamic_cast<::ComboBox*>(w) != nullptr || (pages != nullptr && pages->IsDropDown()))
         return [](wxWindow* x) {
+            if (auto* list = dynamic_cast<::TabDropDown*>(x))
+                x = list->GetComboBox();
             wxMouseEvent event(wxEVT_LEFT_DOWN);
             event.SetEventObject(x);
             event.SetId(x->GetId());
