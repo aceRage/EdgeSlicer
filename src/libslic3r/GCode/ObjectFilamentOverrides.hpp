@@ -47,7 +47,7 @@
 //
 // PR 6: showing what is active. object_filament_override_keys() lists an object's overriding keys (the object list
 // badge and its tooltip). At the end of the G-code export one slice notice (PrintStateBase::SlicingObjectFilamentOverrides)
-// says how many objects use overrides and which values were not used and why: pressure advance on a filament that keeps
+// says which values were not used or were limited, and why (nothing when every override applies): pressure advance on a filament that keeps
 // it off, retraction under firmware retraction, slowdown values under consistent layer time, the ignored and the clamped
 // temperature deltas, and (D9) auxiliary fan overrides on visits shorter than OBJECT_AUX_FAN_SHORT_VISIT_S on average,
 // timed by CoolingBuffer. The notice changes no G-code.
@@ -179,8 +179,8 @@ ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObject
 // nothing by themselves. Feeds the object list badge and its tooltip.
 std::vector<std::pair<std::string, std::string>> object_filament_override_keys(const ConfigBase &config);
 
-// PR 6: what the slice notice says about the object filament overrides of a plate (design 6, "showing that an override
-// is active"). Filaments are 0-based.
+// PR 6: what the slice notice says about the object filament overrides of a plate: only the values that are ignored
+// or limited (owner 2026-12-21: no summary when everything applies). Filaments are 0-based.
 struct ObjectFilamentOverrideNotices
 {
     enum class Kind {
@@ -202,11 +202,10 @@ struct ObjectFilamentOverrideNotices
         // Entries that differ only by their object are merged (a Process-tab value): `object` is then the first one.
         int         objects  = 1;
     };
-    // The objects of the plate that use an override (their own or the Process tab's), in plate order.
-    std::vector<std::string> objects;
+    // Only what is ignored or limited; a plate whose overrides all apply has none.
     std::vector<Entry>       entries;
 
-    bool   empty() const { return objects.empty() && entries.empty(); }
+    bool   empty() const { return entries.empty(); }
     size_t count(Kind kind) const
     {
         return size_t(std::count_if(entries.begin(), entries.end(), [kind](const Entry &e) { return e.kind == kind; }));
@@ -315,7 +314,7 @@ private:
 ObjectFilamentOverrideNotices collect_object_filament_override_notices(const Print &print, bool consistent_layer_time_acts);
 // PR 6: adds the D9 entry when `visits` auxiliary fan override visits took `seconds` in all and that is too short.
 void add_object_aux_fan_notice(ObjectFilamentOverrideNotices &notices, size_t visits, double seconds);
-// PR 6: the notice text: "N objects use filament overrides" and one line per entry; empty when `notices` is.
+// PR 6: the notice text: one line per entry; empty when `notices` is (nothing ignored or limited).
 std::string object_filament_override_notice_text(const Print &print, const ObjectFilamentOverrideNotices &notices);
 
 } // namespace Slic3r

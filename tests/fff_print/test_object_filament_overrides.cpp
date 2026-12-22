@@ -1682,26 +1682,31 @@ TEST_CASE("PR 6: no notice on a plate without overrides", "[ObjectFilamentOverri
     CHECK_FALSE(notice_slice(config, { { DynamicPrintConfig(), 1 }, { follow, 1 } }).has_notice);
 }
 
-TEST_CASE("PR 6: the notice counts the objects that use overrides", "[ObjectFilamentOverrides]")
+TEST_CASE("PR 6: overrides that all apply give no notice", "[ObjectFilamentOverrides]")
 {
     DynamicPrintConfig config = temperature_config(1, false);
     SECTION("one object of two")
     {
         const NoticeSlice s = notice_slice(config, { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_z_hop", "0" } }), 1 } });
-        REQUIRE(s.has_notice);
-        CHECK(has_text(s.notice, "1 object uses filament overrides: \"ofo_b\"."));
-        // The notice changes no G-code: the same plate's G-code as before PR 6 is checked by the gate; here at least
-        // the notice text is not in it.
+        CHECK_FALSE(s.has_notice);
+        CHECK(s.notice.empty());
         CHECK_FALSE(has_text(s.gcode, "filament overrides"));
     }
-    SECTION("a Process-tab value counts every object")
+    SECTION("a Process-tab value on every object")
     {
         config.set_deserialize_strict({ { "obj_z_hop", "0" } });
-        const ObjectFilamentOverrideNotices n = collect_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } });
-        CHECK(n.objects == std::vector<std::string>{ A, B });
-        CHECK(n.entries.empty());
-        CHECK(has_text(notice_slice(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).notice,
-                       "2 objects use filament overrides"));
+        CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).empty());
+        const NoticeSlice s = notice_slice(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } });
+        CHECK_FALSE(s.has_notice);
+    }
+    SECTION("the text starts with the first entry, with no summary line")
+    {
+        ObjectFilamentOverrideNotices n;
+        CHECK(object_filament_override_notice_text(Print(), n).empty());
+        ObjectFilamentOverrideNotices::Entry e{ NoticeKind::FirmwareRetraction, "X" };
+        n.entries.push_back(e);
+        const std::string text = object_filament_override_notice_text(Print(), n);
+        CHECK(text.rfind("Object \"X\":", 0) == 0);
     }
 }
 
@@ -1770,8 +1775,7 @@ TEST_CASE("PR 6: slowdown values under consistent layer time are reported", "[Ob
     {
         DynamicPrintConfig config = slowdown_config();
         const NoticeSlice off = notice_slice(config, { { DynamicPrintConfig(), 1 }, { slow, 1 } });
-        REQUIRE(off.has_notice);
-        CHECK_FALSE(has_text(off.notice, "consistent layer time"));
+        CHECK_FALSE(off.has_notice);
         config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "15" },
                                         { "consistent_layer_time_tolerance", "1" },
                                         { "consistent_layer_time_max_speedup", "300%" }, { "consistent_layer_time_wait", "off" } });
@@ -1837,7 +1841,7 @@ TEST_CASE("PR 6: ignored and clamped temperature changes are reported", "[Object
         const ObjectFilamentOverrideNotices n = collect_parts(temperature_config(2, false), { { DynamicPrintConfig(), 1 }, { plus10, 2 } });
         CHECK(n.count(NoticeKind::TemperatureIgnored) == 0);
         CHECK(n.count(NoticeKind::TemperatureClamped) == 0);
-        CHECK(n.objects == std::vector<std::string>{ B });
+        CHECK(n.empty());
     }
     SECTION("cut at the filament's range (210 + 40 > 240): reported with the change made")
     {
@@ -1874,8 +1878,7 @@ TEST_CASE("PR 6: auxiliary fan overrides on short object visits are reported (D9
     SECTION("slow visits: not reported")
     {
         const NoticeSlice s = notice_slice(aux_visit_config("5"), { { DynamicPrintConfig(), 1 }, { aux_off, 1 } });
-        REQUIRE(s.has_notice); // the object count
-        CHECK_FALSE(has_text(s.notice, "Auxiliary fan"));
+        CHECK_FALSE(s.has_notice);
     }
     SECTION("no auxiliary fan on the printer: not reported")
     {

@@ -447,7 +447,6 @@ ObjectFilamentOverrideNotices collect_object_filament_override_notices(const Pri
         if (!v.any())
             continue;
         const std::string &name = object->model_object()->name;
-        out.objects.push_back(name);
         // The filaments the values apply to: the object's model, support and brim filaments (D5), limited by the selector.
         std::vector<unsigned int> used;
         for (unsigned int f : print.object_filaments_for_temperature(*object))
@@ -527,17 +526,6 @@ std::string object_filament_override_notice_text(const Print &print, const Objec
     };
 
     std::string text;
-    if (!notices.objects.empty()) {
-        // Up to four names, then "...".
-        std::string names;
-        for (size_t i = 0; i < notices.objects.size() && i < 4; ++i)
-            names += (i == 0 ? "\"" : ", \"") + notices.objects[i] + "\"";
-        if (notices.objects.size() > 4)
-            names += ", ...";
-        text = notices.objects.size() == 1 ?
-                   Slic3r::format(L("1 object uses filament overrides: %1%."), names) :
-                   Slic3r::format(L("%1% objects use filament overrides: %2%."), notices.objects.size(), names);
-    }
     for (const ObjectFilamentOverrideNotices::Entry &e : notices.entries) {
         // "Object "X"" or "3 objects" (one value set for several, a Process-tab value).
         const std::string who = e.objects > 1 ? Slic3r::format(L("%1% objects"), e.objects) :
