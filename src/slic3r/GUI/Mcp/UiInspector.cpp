@@ -83,6 +83,8 @@
 #include <wx/webview.h>
 #include <wx/window.h>
 
+#include <imgui/imgui_internal.h>
+
 #include <algorithm>
 #include <cctype>
 #include <climits>
