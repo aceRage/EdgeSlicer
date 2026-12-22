@@ -202,6 +202,7 @@ add_executable(${_TEST_NAME}_tests
     gizmo_selection_object_tests.cpp
     right_up_select_tests.cpp
     selected_single_instance_tests.cpp
+    gizmo_clipper_radius_tests.cpp
     emboss_picking_tests.cpp
     svg_import_routing_tests.cpp
     emboss_free_transform_tests.cpp
