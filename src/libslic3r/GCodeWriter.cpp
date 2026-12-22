@@ -537,8 +537,11 @@ std::string GCodeWriter::set_pressure_advance(double pa) const
         gcode << "M900 K" <<std::setprecision(4)<< pa << " L1000 M10 ; Override pressure advance value\n";
     }
     else{
-        if (FLAVOR_IS(gcfKlipper))
-            gcode << "SET_PRESSURE_ADVANCE ADVANCE=" << std::setprecision(4) << pa << "; Override pressure advance value\n";
+        if (FLAVOR_IS(gcfKlipper)) {
+            // Keep the space before ';': Anycubic's Klipper port otherwise reads the value as "0.04;"
+            // and sets pressure advance to 0.
+            gcode << "SET_PRESSURE_ADVANCE ADVANCE=" << std::setprecision(4) << pa << " ; Override pressure advance value\n";
+        }
         else if(FLAVOR_IS(gcfRepRapFirmware))
             gcode << ("M572 D0 S") << std::setprecision(4) << pa << "; Override pressure advance value\n";
         else if (FLAVOR_IS(gcfRepetier))
