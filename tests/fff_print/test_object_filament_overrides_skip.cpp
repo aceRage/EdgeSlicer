@@ -498,3 +498,46 @@ TEST_CASE("Skipped objects on a Bambu printer: a case C temperature stays inside
         }
     }
 }
+
+TEST_CASE("Skipped objects on a Bambu printer: tool changes without a tower keep the filament's temperature", "[ObjectFilamentOverrides]")
+{
+    // P on filament 1, A and B share filament 2 (first layer 215, then 210 for both filaments); A is 10 degC hotter inside
+    // the layers (case C). No tower: the tool changes come between the objects (review follow-up to #1576 (a)).
+    DynamicPrintConfig config = skip_config(2, false);
+    config.option<ConfigOptionInts>("nozzle_temperature_initial_layer")->values = { 215, 215 };
+    config.option<ConfigOptionInts>("nozzle_temperature")->values               = { 210, 210 };
+    config.option<ConfigOptionInts>("nozzle_temperature_range_low")->values     = { 190, 190 };
+    config.option<ConfigOptionInts>("nozzle_temperature_range_high")->values    = { 240, 240 };
+    config.set_deserialize_strict({ { "enable_arc_fitting", "0" } });
+    const DynamicPrintConfig plus10_in_layers = object_config({ { "obj_nozzle_temperature_delta", "10" },
+                                                                { "obj_temperature_change_in_layers", "1" } });
+    const std::string gcode = slice_bbl(config, { { OBJ_P, {}, 1 }, { OBJ_A, plus10_in_layers, 2 }, { OBJ_B, {}, 2 } });
+    REQUIRE(gcode.find("M624 ") != std::string::npos);
+
+    // Inside A's blocks only A's temperatures: no restore, no tool change's temperature.
+    int n_set = 0;
+    for (const Labelled &l : label_lines(gcode)) {
+        const double t = nozzle_temperature_of(l.text);
+        if (t < 0.)
+            continue;
+        INFO(l.text << " in block '" << l.block << "'");
+        if (t == 225. || t == 220.) {
+            ++n_set;
+            CHECK(l.block == OBJ_A);
+        } else
+            CHECK(l.block != OBJ_A);
+    }
+    CHECK(n_set >= 1);
+
+    // From the second layer on (z > 0.3 mm), with A printed or skipped.
+    for (const std::string &skipped : { std::string(), OBJ_A }) {
+        DYNAMIC_SECTION("skipping '" << skipped << "'")
+        {
+            const auto t = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), nozzle_temperature_of, 0.3);
+            CHECK(only_value(t, OBJ_P, 210.));
+            CHECK(only_value(t, OBJ_B, 210.));
+            if (skipped != OBJ_A)
+                CHECK(only_value(t, OBJ_A, 220.));
+        }
+    }
+}
