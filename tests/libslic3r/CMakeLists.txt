@@ -302,6 +302,7 @@ add_executable(${_TEST_NAME}_tests
     test_cost_pricing.cpp
     test_showcase_scene.cpp
     test_showcase_materials.cpp
+    test_realistic_env_maps.cpp
     test_showcase_callouts.cpp
     test_showcase_video.cpp
     test_showcase_path.cpp

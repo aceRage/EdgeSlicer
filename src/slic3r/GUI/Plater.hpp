@@ -1120,10 +1120,9 @@ public:
     //BBS: post process string object exception strings by warning types
     void post_process_string_object_exception(StringObjectException &err);
 
-#if ENABLE_ENVIRONMENT_MAP
-    void init_environment_texture();
-    unsigned int get_environment_texture_id() const;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // The realistic view's environment map texture, the one SETTING_OPENGL_REALISTIC_ENV_MAP names, loaded on the
+    // first call and again once another is picked; 0 when disabled or when it cannot be loaded. GL context current.
+    unsigned int get_realistic_env_map_id();
 
     const BuildVolume& build_volume() const;
 

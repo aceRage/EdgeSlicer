@@ -1208,13 +1208,6 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType      type,
                                 volume.first->world_matrix().matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>()));
         shader->set_uniform("slope.normal_z", support_normal_z_for(volume.first->object_idx()));
 
-#if ENABLE_ENVIRONMENT_MAP
-        unsigned int environment_texture_id  = GUI::wxGetApp().plater()->get_environment_texture_id();
-        bool         use_environment_texture = environment_texture_id > 0 && GUI::wxGetApp().app_config->get("use_environment_map") == "1";
-        shader->set_uniform("use_environment_tex", use_environment_texture);
-        if (use_environment_texture)
-            glsafe(::glBindTexture(GL_TEXTURE_2D, environment_texture_id));
-#endif // ENABLE_ENVIRONMENT_MAP
         glcheck();
 
         volume.first->model.set_color(volume.first->render_color);
@@ -1225,11 +1218,6 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType      type,
                                             model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
         shader->set_uniform("view_normal_matrix", view_normal_matrix);
         volume.first->render();
-
-#if ENABLE_ENVIRONMENT_MAP
-        if (use_environment_texture)
-            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
-#endif // ENABLE_ENVIRONMENT_MAP
 
         glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
