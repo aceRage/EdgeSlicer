@@ -1579,6 +1579,7 @@ void GCodeWriter::add_object_start_labels(std::string& gcode)
     if (!m_gcode_label_objects_start.empty()) {
         if (m_neutral_object_blocks) {
             gcode += this->give_back_object_block_retraction();
+            gcode += this->retract_at_object_block_end();
             m_object_block_start_retracted = m_extruder != nullptr ? m_extruder->retracted() : 0.;
             m_object_block_start_z         = this->physical_z();
         }
@@ -1590,9 +1591,18 @@ void GCodeWriter::add_object_start_labels(std::string& gcode)
 void GCodeWriter::add_object_end_labels(std::string& gcode)
 {
     if (!m_gcode_label_objects_end.empty()) {
+        // The object's block goes on after a tool change inside it (join_next_object_block()).
+        const bool joined     = m_object_block_joined && !m_gcode_label_objects_start.empty();
+        m_object_block_joined = false;
+        if (joined) {
+            m_gcode_label_objects_end   = "";
+            m_gcode_label_objects_start = "";
+            return;
+        }
         // Neutral blocks: see the header.
         if (m_neutral_object_blocks) {
             m_object_block_give_back = 0.;
+            gcode += this->retract_at_object_block_end();
             if (m_extruder != nullptr && !this->config.use_firmware_retraction) {
                 const double give_back = m_object_block_start_retracted - m_extruder->retracted();
                 if (give_back > EPSILON) {
@@ -1611,6 +1621,15 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
         if (!this->config.use_relative_e_distances)
             gcode += reset_e(true);
     }
+}
+
+// By object, at both ends of a neutral block: the retraction every block of the object starts and ends with.
+std::string GCodeWriter::retract_at_object_block_end()
+{
+    if (m_extruder == nullptr || this->config.use_firmware_retraction || m_extruder->retracted() + EPSILON >= m_object_block_ends_retraction)
+        return {};
+    const double restart_extra = m_extruder->retracted() > 0. ? m_extruder->restart_extra() : m_extruder->retract_restart_extra();
+    return this->_retract(m_object_block_ends_retraction, restart_extra, "retract at the end of the object's block");
 }
 
 // The filament a neutral block retracted beyond the travel's retraction, back before the next block starts.

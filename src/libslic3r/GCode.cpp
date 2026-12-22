@@ -6001,8 +6001,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                                             bambu_shared_printable_bbx(print));
                     }
                 }
-                this->process_layers(print, object_tower != nullptr ? *object_tower->tool_ordering : tool_ordering,
-                                     collect_layers_to_print(object, true, object_tower != nullptr ? object_tower->data.get() : nullptr),
+                std::vector<LayerToPrint> object_layers =
+                    collect_layers_to_print(object, true, object_tower != nullptr ? object_tower->data.get() : nullptr);
+                // Bambu printers drop a skipped object's label blocks whole: the next copy must find the filament and the
+                // retraction it starts from.
+                if (is_bbl_printers)
+                    this->plan_sequential_object_blocks(print, object, object_tower != nullptr, tool_ordering, object_layers);
+                this->process_layers(print, object_tower != nullptr ? *object_tower->tool_ordering : tool_ordering, std::move(object_layers),
                                      *print_object_instance_sequential_active - object.instances().data(), file, prime_extruder);
                 if (m_wipe_tower) {
                     // The tower ends with its block: nothing to purge (a copy's tower has no final purge, either type).
@@ -6094,6 +6099,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             // Bambu printers drop a skipped object's label blocks whole. Without a prime tower a tool change comes between
             // two objects: it must be outside their blocks, and the blocks must not change what it leaves behind.
             m_writer.set_neutral_object_blocks(is_bbl_printers && !m_wipe_tower && tool_ordering.all_extruders().size() > 1);
+            m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
             // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
             // and export G-code into file.
@@ -6839,6 +6845,55 @@ void GCode::process_layers(const Print&                                         
     }
     // The estimator's precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
+}
+
+// Print by object on a Bambu printer, before the layers of a copy: which of its tool changes go outside its label blocks,
+// with blocks that leave the filament as far retracted as they found it (GCodeWriter::set_neutral_object_blocks).
+//
+// A copy's own tool changes are in its blocks, so a skipped copy does not run them. Only its last one matters to the
+// others: the next copy is written for the filament it loads, with no tool change if it starts with that filament. So the
+// changes of the last layer that has one go outside the blocks, and are made even when the copy is skipped.
+void GCode::plan_sequential_object_blocks(const Print                     &print,
+                                          const PrintObject               &object,
+                                          bool                             has_own_tower,
+                                          const ToolOrdering              &tool_ordering,
+                                          const std::vector<LayerToPrint> &layers)
+{
+    // Its own prime tower takes the copy's tool changes, outside the blocks.
+    const bool neutral = !has_own_tower && m_writer.extruder() != nullptr && print.extruders().size() > 1;
+    m_writer.set_neutral_object_blocks(false);
+    m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
+    if (!neutral)
+        return;
+
+    // The last layer with a tool change, in the order process_layer() prints the filaments.
+    double       below_z = std::numeric_limits<double>::lowest();
+    unsigned int loaded  = m_writer.extruder()->id();
+    std::set<unsigned int> used { loaded };
+    for (const LayerToPrint &layer : layers) {
+        const LayerTools         &layer_tools = tool_ordering.tools_for_layer(layer.print_z());
+        std::vector<unsigned int> extruders   = layer_tools.extruders;
+        if (!layer_tools.fixed_extruder_order)
+            if (auto it = std::find(extruders.begin(), extruders.end(), loaded); it != extruders.end())
+                std::rotate(extruders.begin(), it, extruders.end());
+        for (unsigned int extruder : extruders)
+            if (extruder != loaded) {
+                loaded                                = extruder;
+                m_tool_changes_outside_blocks_above_z = below_z;
+                used.insert(extruder);
+            }
+        below_z = layer.print_z();
+    }
+    // The Local-Z passes change the filament outside the layer's order: all changes go outside the blocks.
+    if (!object.local_z_sublayer_plan().empty())
+        m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
+
+    // The blocks all start and end at one retraction, the longest of the copy's filaments.
+    double ends_retraction = 0.;
+    for (const Extruder &filament : m_writer.extruders())
+        if (used.count(filament.id()) > 0)
+            ends_retraction = std::max(ends_retraction, filament.retraction_length());
+    m_writer.set_neutral_object_blocks(true, ends_retraction);
 }
 
 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
@@ -15370,10 +15425,12 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     // Ultra (H2C 3MF schema): record this filament entry for filament_sequence.json.
     this->record_filament_change(extruder_id);
 
-    // The last object's label block is still open (by layer, no prime tower, Bambu printer): it ends before the tool change,
-    // or skipping that object would drop the change too. The block does the retraction and wipe of any travel away from the
+    // The last object's label block is still open (no prime tower, Bambu printer): it ends before the tool change, or
+    // skipping that object would drop the change too. The block does the retraction and wipe of any travel away from the
     // object; what a tool change retracts more follows after the end label, so it is not lost with the block.
-    const bool close_object_block = m_writer.neutral_object_blocks() && !m_writer.is_object_end_str_empty();
+    // By object, the copy's own tool changes stay in its block, but for the last ones (plan_sequential_object_blocks()).
+    const bool in_object_block    = m_writer.neutral_object_blocks() && !m_writer.is_object_end_str_empty();
+    const bool close_object_block = in_object_block && (by_object || print_z > m_tool_changes_outside_blocks_above_z + EPSILON);
     const bool retract_in_two     = close_object_block && m_writer.extruder() != nullptr &&
                                 m_writer.object_block_start_retraction() + EPSILON < m_writer.extruder()->retract_length_toolchange();
 
@@ -15665,6 +15722,8 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
 
     // We inform the writer about what is happening, but we may not use the resulting gcode.
     std::string toolchange_command = m_writer.toolchange(extruder_id);
+    if (in_object_block && !close_object_block)
+        m_writer.join_next_object_block();
     if (!custom_gcode_changes_tool(toolchange_gcode_parsed, m_writer.toolchange_prefix(), m_writer.output_tool(extruder_id)))
         gcode += toolchange_command;
     else {

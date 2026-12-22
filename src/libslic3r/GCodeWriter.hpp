@@ -232,13 +232,22 @@ public:
     // difference (after a tool change: retract_length_toolchange, against the travel's retraction_length) is retracted
     // before the end label and given back before the next start label, unless a tool change comes first. Set for a Bambu
     // plate printed by layer with several filaments and no prime tower, where the first object after a tool change starts
-    // from the tool change's retraction and Z.
-    void set_neutral_object_blocks(bool on)
+    // from the tool change's retraction and Z, and for one printed by object
+    // (GCode::plan_sequential_object_blocks()), where a skipped part must leave the next one the filament as it expects it.
+    // ends_retraction (by object): the blocks start and end at least that far retracted. The blocks of one object follow each
+    // other with no travel between, so they could end un-retracted, or retracted as far as their last filament asks for,
+    // which is not the filament they started with.
+    void set_neutral_object_blocks(bool on, double ends_retraction = 0.)
     {
-        m_neutral_object_blocks  = on;
+        m_neutral_object_blocks        = on;
+        m_object_block_ends_retraction = on ? ends_retraction : 0.;
         m_object_block_z_left    = false;
         m_object_block_give_back = 0.;
+        m_object_block_joined    = false;
     }
+    // A tool change was made inside the open block. Its end label would follow at the tool change's retraction, deeper
+    // than the block started: the same object's next block goes on in this one instead.
+    void join_next_object_block() { m_object_block_joined = true; }
     bool neutral_object_blocks() const { return m_neutral_object_blocks; }
     // How far the filament was retracted at the start of the block that is open (neutral blocks only).
     double object_block_start_retraction() const { return m_object_block_start_retracted; }
@@ -332,6 +341,9 @@ public:
     std::string give_back_object_block_retraction();
     double      m_object_block_give_back { 0. }; // retracted for the last block only, 0 once un-retracted or changed
     bool        m_object_block_z_left { false };
+    bool        m_object_block_joined { false };
+    double      m_object_block_ends_retraction { 0. };
+    std::string retract_at_object_block_end();
 
     //SoftFever
     bool            m_is_bbl_printers = false;
