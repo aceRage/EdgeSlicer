@@ -1971,11 +1971,12 @@ static std::string first_unbalanced_retraction(const std::string &gcode, double 
 }
 
 // The G-code of `meshes` sliced under `config`, and the footprint of the tower with 1 mm around it.
-static std::pair<std::string, BoundingBox> slice_with_tower_footprint(std::vector<TriangleMesh> &&meshes, const DynamicPrintConfig &config)
+static std::pair<std::string, BoundingBox> slice_with_tower_footprint(std::vector<TriangleMesh> &&meshes, const DynamicPrintConfig &config,
+                                                                      bool arrange = true)
 {
     Print print;
     Model model;
-    init_print(std::move(meshes), print, model, config);
+    init_print(std::move(meshes), print, model, config, false, arrange);
     print.apply(model, config); // see upstream slice_with_prime_tower: a second apply keeps the tower
     std::string out = gcode(print);
     BoundingBox footprint(print.first_layer_wipe_tower_corners());
@@ -2218,7 +2219,7 @@ TEST_CASE("Without sparse layers a Type 2 tower lifts for its crossing travel fr
     std::vector<TriangleMesh> meshes;
     meshes.emplace_back(std::move(tall));
     meshes.emplace_back(std::move(low));
-    const auto [out, footprint]                 = slice_with_tower_footprint(std::move(meshes), config);
+    const auto [out, footprint]                 = slice_with_tower_footprint(std::move(meshes), config, false);
     const std::vector<TowerCrossing> crossings = tower_crossings(out, footprint);
     size_t                           below     = 0;
     for (const TowerCrossing &crossing : crossings) {
