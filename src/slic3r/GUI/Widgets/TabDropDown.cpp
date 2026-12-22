@@ -66,6 +66,7 @@ void TabDropDown::updateMetrics()
     m_row->GetItem(size_t(0))->AssignSpacer(0, FromDIP(COMBO_MARGIN_Y));
     m_row->GetItem(size_t(1))->SetBorder(FromDIP(COMBO_MARGIN_X));
     m_row->GetItem(size_t(2))->AssignSpacer(0, FromDIP(1)); // the settings panel leaves its own space below
+    m_row->ShowItems(m_dropdown); // a new spacer is a shown one
 }
 
 void TabDropDown::relayout()

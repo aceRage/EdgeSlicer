@@ -82,6 +82,10 @@ TEST_CASE("TabDropDown: one page looks like the tab strip, two and more like a l
     f.pages->SelectItem(0);
     CHECK_FALSE(f.pages->IsDropDown());
     CHECK_FALSE(combo->IsShown());
+    // As tall as the plain strip: the hidden list leaves no space.
+    auto* strip = new TabCtrl(f.frame, wxID_ANY, wxDefaultPosition, wxSize(390, 40), wxBORDER_NONE);
+    strip->AppendItem("Plate");
+    CHECK(f.pages->GetSizer()->GetMinSize().y == strip->GetSizer()->GetMinSize().y);
 
     f.add({"Others"});
     CHECK(f.pages->IsDropDown());
