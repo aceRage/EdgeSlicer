@@ -162,7 +162,7 @@ void register_view_tools(CommandCatalog& catalog)
         "(normal, maximized, minimized, fullscreen) and `resizable`. A dialog the system draws has `native: true` and "
         "nothing else. A popup open from a window (a drop-down list, a popup panel: what widget_list lists for the "
         "target popup) follows that window: `kind` popup, `owner` (the window's title), `class`, `ref`, position and "
-        "size; it has no state, and window_screenshot does not take its ref. A menu the system draws is not listed. "
+        "size; it has no state, and window_screenshot takes its ref. A menu the system draws is not listed. "
         "It only reads.",
         object_schema({}), [](const json&, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
@@ -288,14 +288,14 @@ void register_view_tools(CommandCatalog& catalog)
         "the 3D view is drawn into an off-screen buffer and a window prints itself into memory. The screen, the "
         "desktop and other programs' windows are never read, so the picture shows the window whole even when "
         "something covers it. Not in a window's picture: open menus, drop-down lists and tooltips, and other windows "
-        "of the app lying over it. Refused: a minimized or hidden window, a window hidden from automation, a dialog "
+        "of the app lying over it (an open drop-down list has a ref of its own in window_list). Refused: a minimized or hidden window, a window hidden from automation, a dialog "
         "the system draws (a message or colour box), and the Showcase view. Window pictures are made on Windows "
         "and macOS; elsewhere only canvas works and the others answer `unsupported`. The app writes no file: save the "
         "image on your side. The reply's text gives `width` and `height` of the capture, `image_width` and "
         "`image_height` of the picture sent, `source` (framebuffer, print_window on Windows or cache_display on macOS) and, when a part may differ "
         "from the window, `approximate` with a `note`. A picture shows field values as the window does, including "
         "ones widget_list leaves out.",
-        object_schema({{"target", prop("string", "main (default), canvas, dialog, or a window's ref from window_list")},
+        object_schema({{"target", prop("string", "main (default), canvas, dialog, or a window's or popup's ref from window_list")},
                        {"max_dim", {{"type", "integer"},
                                     {"minimum", ImageLimits::kMinMaxDim},
                                     {"maximum", ImageLimits::kMaxMaxDim},
@@ -315,7 +315,7 @@ void register_view_tools(CommandCatalog& catalog)
                         throw ToolFailure("No 3D view is shown; switch to the Prepare or Preview tab first", {{"code", "not_shown"}});
                     ok = capture_canvas(*canvas, *capture, err, code);
                 } else {
-                    wxTopLevelWindow* window = nullptr;
+                    wxNonOwnedWindow* window = nullptr;
                     if (target == "main") {
                         window = wxGetApp().mainframe;
                         if (window == nullptr)
@@ -329,7 +329,7 @@ void register_view_tools(CommandCatalog& catalog)
                                               {{"code", "native_dialog"}, {"title", std::string(top->GetTitle().ToUTF8().data())}});
                         window = top;
                     } else {
-                        window = runtime.inspector().top_level(target);
+                        window = runtime.inspector().window_or_popup(target);
                     }
                     if (hidden_from_automation(window))
                         throw ToolFailure("That window is hidden from automation", {{"code", "hidden"}});
