@@ -818,6 +818,11 @@ private:
     int                                 filament_nozzle_temperature_now(unsigned int filament) const;
     // M104 / M109 of `temperature` for `filament`, naming its tool as the layer 1 -> 2 switch does.
     std::string                         write_filament_nozzle_temperature(unsigned int filament, int temperature, bool wait);
+    // Tool changes: the filament's own values again (set_extruder()); on a Bambu printer written by set_extruder_impl()
+    // after the last object's end label when this is set.
+    bool                                m_obj_baselines_at_change { false };
+    bool                                object_override_change_pending() const;
+    std::string                         object_override_change_baselines();
     // An object visit: the object's filament overrides apply until it goes out of scope. Does nothing on a
     // plate with no override.
     class ObjectOverrideVisit

@@ -4535,6 +4535,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     else
         m_writer.set_object_label_hook(nullptr);
     m_obj_pa_written.reset();
+    m_obj_baselines_at_change = false;
     m_obj_pa_filament      = 0;
     m_obj_cap_marker_on    = false;
     m_obj_cap_marker       = -1.;
@@ -15642,15 +15643,41 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         return "";
     // Object filament overrides PR 2: the outgoing filament's own pressure advance before the tool change (D13), so a
     // new filament that sets none keeps what it kept before. Empty without an object's pressure advance in force.
-    // PR 3: and the filament's own fans (a tag for CoolingBuffer, inside the layer pipeline only).
-    // PR 5: and the outgoing filament's own nozzle temperature (an idle tool must not stay at an object's).
-    if (m_obj_pa_written || !m_obj_fan_written.empty() || m_obj_temp_written) {
-        std::string gcode = this->object_override_fan_baseline();
-        gcode += this->object_override_pa_baseline();
-        gcode += this->object_override_temperature_baseline();
-        return gcode + this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+    if (!this->object_override_change_pending())
+        return this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+    // Review follow-up (#1573 (a)): on a Bambu printer a tool change without a tower comes while the last object's label
+    // block is still open. set_extruder_impl() then closes it after the retraction and writes the baselines after the
+    // M625, so a skipped object does not take them along. Its early returns (no filament loaded yet, one filament, print
+    // modes) do not get there: the baselines then come first, as before.
+    if (this->is_BBL_Printer()) {
+        m_obj_baselines_at_change = true;
+        std::string gcode         = this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+        if (!m_obj_baselines_at_change)
+            return gcode;
+        m_obj_baselines_at_change = false;
+        return this->object_override_change_baselines() + gcode;
     }
-    return this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+    std::string gcode = this->object_override_change_baselines();
+    return gcode + this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+}
+
+// Object filament overrides: an object's value written into the G-code is still in force, so a tool change writes the
+// filament's own first.
+// PR 3: the object's fans too. PR 5: and an object's in-layer temperature.
+bool GCode::object_override_change_pending() const
+{
+    return m_obj_pa_written.has_value() || !m_obj_fan_written.empty() || m_obj_temp_written.has_value();
+}
+
+// The filament's own values again before a tool change (D13). PR 3: and the filament's own fans (a tag for
+// CoolingBuffer, inside the layer pipeline only). PR 5: and the outgoing filament's own nozzle temperature (an idle
+// tool must not stay at an object's).
+std::string GCode::object_override_change_baselines()
+{
+    std::string gcode = this->object_override_fan_baseline();
+    gcode += this->object_override_pa_baseline();
+    gcode += this->object_override_temperature_baseline();
+    return gcode;
 }
 
 std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait)
@@ -15802,6 +15829,12 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
     // BBS: insert skip object label before change filament while by object
     if (by_object)
         m_writer.add_object_change_labels(gcode);
+    // Object filament overrides (see set_extruder()): close the last object's block, then the filament's own values.
+    if (m_obj_baselines_at_change) {
+        m_obj_baselines_at_change = false;
+        m_writer.add_object_end_labels(gcode);
+        gcode += this->object_override_change_baselines();
+    }
 
     if (m_writer.extruder() != nullptr) {
         // Process the custom filament_end_gcode. set_extruder() is only called if there is no wipe tower
