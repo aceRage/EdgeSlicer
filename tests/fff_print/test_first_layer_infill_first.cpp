@@ -92,14 +92,13 @@ std::vector<std::string> first_wall_or_infill_per_layer(const std::string &gcode
     return firsts;
 }
 
-DynamicPrintConfig cube_config(bool infill_first, bool first_layer_infill_first)
+DynamicPrintConfig cube_config(bool infill_first, bool first_layer_infill_first, bool set_first_layer_key = true)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
         { "layer_height",               "0.2" },
         { "initial_layer_print_height", "0.2" },
         { "is_infill_first",            infill_first ? "1" : "0" },
-        { "first_layer_infill_first",   first_layer_infill_first ? "1" : "0" },
         { "skirt_loops",                "0" },
         { "brim_width",                 "0" },
         { "wall_loops",                 "2" },
@@ -107,6 +106,8 @@ DynamicPrintConfig cube_config(bool infill_first, bool first_layer_infill_first)
         { "bottom_shell_layers",        "3" },
         { "gcode_comments",             "1" },
     });
+    if (set_first_layer_key)
+        config.set_deserialize_strict("first_layer_infill_first", first_layer_infill_first ? "1" : "0");
     return config;
 }
 
@@ -126,10 +127,8 @@ TEST_CASE("First layer infill first stays off by default and keeps the G-code by
     REQUIRE(region.optptr("first_layer_infill_first") == &region.first_layer_infill_first);
     CHECK_FALSE(region.first_layer_infill_first.value);
 
-    const std::string implicit = without_generated_stamp(slice_cube(cube_config(true, false)));
-    DynamicPrintConfig explicit_off = cube_config(true, false);
-    explicit_off.set_deserialize_strict("first_layer_infill_first", "0");
-    const std::string explicit_gcode = without_generated_stamp(slice_cube(explicit_off));
+    const std::string implicit = without_generated_stamp(slice_cube(cube_config(true, false, false)));
+    const std::string explicit_gcode = without_generated_stamp(slice_cube(cube_config(true, false, true)));
 
     CHECK(implicit == explicit_gcode);
     CHECK(implicit.find("; first_layer_infill_first") == std::string::npos);
