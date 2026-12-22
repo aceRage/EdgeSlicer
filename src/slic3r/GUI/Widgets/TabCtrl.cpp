@@ -158,6 +158,7 @@ void TabCtrl::DeleteAllItems()
     colours.clear();
     const bool had_selection = sel >= 0;
     sel = -1;
+    relayout();
     itemsChanged();
     if (had_selection)
         sendTabCtrlEvent();
