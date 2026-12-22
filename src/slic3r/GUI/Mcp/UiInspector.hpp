@@ -239,4 +239,4 @@ void update_menu_ui(wxMenu& menu, wxWindow& frame);
 // Whether a person could pick the item: it and every submenu above it enabled.
 bool menu_item_reachable(const wxMenuItem& item);
 
-}}}} // namespace Slic3r::GUI::Mcp
+}}} // namespace Slic3r::GUI::Mcp
