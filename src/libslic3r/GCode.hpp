@@ -779,6 +779,11 @@ private:
     std::string                         object_override_label_hook(bool start);
     std::optional<double>               object_override_wanted_pa(unsigned int filament);
     std::string                         object_override_pa_baseline_for_other_filament(unsigned int filament);
+    // Tool changes: the filament's own values again (set_extruder()); on a Bambu printer written by set_extruder_impl()
+    // after the last object's end label when this is set.
+    bool                                m_obj_baselines_at_change { false };
+    bool                                object_override_change_pending() const;
+    std::string                         object_override_change_baselines();
     // An object visit: the object's filament overrides apply until it goes out of scope. Does nothing on a
     // plate with no override.
     class ObjectOverrideVisit

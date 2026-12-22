@@ -331,6 +331,45 @@ TEST_CASE("Skipped objects on a Bambu printer: the tower keeps the filament's pr
     }
 }
 
+TEST_CASE("Skipped objects on a Bambu printer: tool changes without a tower keep the filament's pressure advance", "[ObjectFilamentOverrides]")
+{
+    // P and B on filament 1 (0.02), A alone on filament 2 (0.03) and sets 0.05. No tower: on every other layer the tool
+    // change comes right after A, while A's label block is still open (review follow-up to #1573 (a)). The filament's
+    // own value and the tool change then follow A's M625, so skipping A keeps P and B at 0.02.
+    // (A tool change after a plain object stays inside that object's block, as on a plate without overrides; skipping
+    // that object is not simulated here.)
+    const DynamicPrintConfig config = skip_config(2, false);
+    const std::string gcode = slice_bbl(config, { { OBJ_P, {}, 1 }, { OBJ_A, object_config({ { "obj_pressure_advance", "0.05" } }), 2 }, { OBJ_B, {}, 1 } });
+    REQUIRE(gcode.find("M624 ") != std::string::npos);
+
+    // Inside A's blocks only A's value: no restore, no tool change's value.
+    int n_set = 0;
+    for (const Labelled &l : label_lines(gcode)) {
+        const double k = pa_of(l.text);
+        if (k < 0.)
+            continue;
+        INFO(l.text << " in block '" << l.block << "'");
+        if (std::abs(k - 0.05) < 1e-6) {
+            ++n_set;
+            CHECK(l.block == OBJ_A);
+        } else
+            CHECK(l.block != OBJ_A);
+    }
+    CHECK(n_set >= 1);
+
+    for (const std::string &skipped : { std::string(), OBJ_A }) {
+        DYNAMIC_SECTION("skipping '" << skipped << "'")
+        {
+            const auto pa = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), pa_of);
+            CHECK(only_value(pa, OBJ_P, 0.02));
+            CHECK(only_value(pa, OBJ_B, 0.02));
+            if (skipped != OBJ_A)
+                CHECK(only_value(pa, OBJ_A, 0.05));
+            CHECK_FALSE(has_value(pa, "", 0.05));
+        }
+    }
+}
+
 TEST_CASE("Skipped objects on a Bambu printer: a plate without overrides is unchanged", "[ObjectFilamentOverrides]")
 {
     const DynamicPrintConfig config = skip_config(1, false);
