@@ -33,6 +33,7 @@ struct Options
     bool        relative_e    = true;
     double      z_hop         = 0.4;
     bool        wipe          = true;
+    bool        layer_retract = false; // retract_when_changing_layer, on in Bambu's profiles
     bool        tower         = false;
     bool        by_object     = false;
     bool        bambu         = true;
@@ -56,6 +57,7 @@ std::string slice_parts(const std::vector<int> &filaments, const Options &o)
     config.option<ConfigOptionFloats>("retract_restart_extra_toolchange")->values = { 0., 0. };
     config.option<ConfigOptionFloats>("z_hop")->values                      = { o.z_hop, o.z_hop };
     config.option<ConfigOptionBools>("wipe")->values                        = { (unsigned char) o.wipe, (unsigned char) o.wipe };
+    config.option<ConfigOptionBools>("retract_when_changing_layer")->values = { (unsigned char) o.layer_retract, (unsigned char) o.layer_retract };
     config.option<ConfigOptionBool>("single_extruder_multi_material")->value = o.shared_nozzle;
     config.option<ConfigOptionBool>("enable_prime_tower")->value             = o.tower;
     config.set_deserialize_strict({
@@ -258,6 +260,19 @@ TEST_CASE("Skipping a part never drops a tool change on a Bambu plate without a 
         DYNAMIC_SECTION("filaments " << filaments[0] << filaments[1] << filaments[2] << ", a nozzle per filament")
         {
             Options o;
+            o.shared_nozzle = false;
+            check_skipping(slice_parts(filaments, o), filaments, o);
+        }
+        DYNAMIC_SECTION("filaments " << filaments[0] << filaments[1] << filaments[2] << ", retraction at the layer change")
+        {
+            Options o;
+            o.layer_retract = true;
+            check_skipping(slice_parts(filaments, o), filaments, o);
+        }
+        DYNAMIC_SECTION("filaments " << filaments[0] << filaments[1] << filaments[2] << ", retraction at the layer change, a nozzle per filament")
+        {
+            Options o;
+            o.layer_retract = true;
             o.shared_nozzle = false;
             check_skipping(slice_parts(filaments, o), filaments, o);
         }

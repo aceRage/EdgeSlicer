@@ -227,6 +227,24 @@ public:
     void add_object_start_labels(std::string &gcode);
     void add_object_end_labels(std::string &gcode);
     void add_object_change_labels(std::string& gcode);
+    // A Bambu printer skips an object by dropping its label blocks (M624 ... M625) whole. With this on, a block leaves the
+    // filament as far retracted as it found it, so what follows is right whether the block was run or dropped: the
+    // difference (after a tool change: retract_length_toolchange, against the travel's retraction_length) is retracted
+    // before the end label and given back before the next start label, unless a tool change comes first. Set for a Bambu
+    // plate printed by layer with several filaments and no prime tower, where the first object after a tool change starts
+    // from the tool change's retraction and Z.
+    void set_neutral_object_blocks(bool on)
+    {
+        m_neutral_object_blocks  = on;
+        m_object_block_z_left    = false;
+        m_object_block_give_back = 0.;
+    }
+    bool neutral_object_blocks() const { return m_neutral_object_blocks; }
+    // How far the filament was retracted at the start of the block that is open (neutral blocks only).
+    double object_block_start_retraction() const { return m_object_block_start_retracted; }
+    // True once after a neutral block that left the head at another Z than it found it, with no z-hop pending that would
+    // write the Z anyway: the next travel must name its Z, a printer that dropped the block is still at the old one.
+    bool take_object_block_z_left() { bool left = m_object_block_z_left; m_object_block_z_left = false; return left; }
 
     //BBS:
     void set_current_position_clear(bool clear) { m_is_current_pos_clear = clear; };
@@ -308,6 +326,12 @@ public:
 
     std::string m_gcode_label_objects_start;
     std::string m_gcode_label_objects_end;
+    bool        m_neutral_object_blocks { false };
+    double      m_object_block_start_retracted { 0. };
+    double      m_object_block_start_z { 0. };
+    std::string give_back_object_block_retraction();
+    double      m_object_block_give_back { 0. }; // retracted for the last block only, 0 once un-retracted or changed
+    bool        m_object_block_z_left { false };
 
     //SoftFever
     bool            m_is_bbl_printers = false;

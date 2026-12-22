@@ -4451,6 +4451,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     m_layer_time_speed_smoothing.reset();
 
     m_writer.set_is_bbl_machine(is_bbl_printers);
+    m_writer.set_neutral_object_blocks(false); // on for the plates that need it, before their layers
 
     // Print by object: the filament -> nozzle grouping of a Bambu plate with two extruders or an H3C rack, and every
     // copy's chained tool ordering, are made by Print::process (Print::group_print_by_object / plan_print_by_object).
@@ -6090,6 +6091,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 }
                 print.throw_if_canceled();
             }
+            // Bambu printers drop a skipped object's label blocks whole. Without a prime tower a tool change comes between
+            // two objects: it must be outside their blocks, and the blocks must not change what it leaves behind.
+            m_writer.set_neutral_object_blocks(is_bbl_printers && !m_wipe_tower && tool_ordering.all_extruders().size() > 1);
             // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
             // and export G-code into file.
@@ -14568,6 +14572,8 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
 
     // if needed, write the gcode_label_objects_end then gcode_label_objects_start
     m_writer.add_object_change_labels(gcode);
+    // A block that moved the head in Z may have been skipped: name the Z in this travel.
+    const bool force_z = m_writer.take_object_block_z_left() || m_need_change_layer_lift_z;
 
     // use G1 because we rely on paths being straight (G0 may make round paths)
     if (travel.size() >= 2) {
@@ -14588,10 +14594,10 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
             for (size_t i = 1; i < travel.size(); ++i) {
                 const Vec2d dest2d = this->point_to_gcode(travel.points[i]);
                 if (i == 1 && layer_z_first) {
-                    gcode += m_writer.travel_to_xyz(Vec3d(dest2d.x(), dest2d.y(), m_nominal_z), comment, m_need_change_layer_lift_z);
+                    gcode += m_writer.travel_to_xyz(Vec3d(dest2d.x(), dest2d.y(), m_nominal_z), comment, force_z);
                     m_need_change_layer_lift_z = false;
                 } else if (i == travel.size() - 1 && (z != DBL_MAX || !layer_z_first)) {
-                    gcode += m_writer.travel_to_xyz(Vec3d(dest2d.x(), dest2d.y(), target_z), comment, m_need_change_layer_lift_z);
+                    gcode += m_writer.travel_to_xyz(Vec3d(dest2d.x(), dest2d.y(), target_z), comment, force_z && !layer_z_first);
                     m_need_change_layer_lift_z = false;
                 } else {
                     gcode += m_writer.travel_to_xy(dest2d, comment);
@@ -15364,11 +15370,24 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     // Ultra (H2C 3MF schema): record this filament entry for filament_sequence.json.
     this->record_filament_change(extruder_id);
 
+    // The last object's label block is still open (by layer, no prime tower, Bambu printer): it ends before the tool change,
+    // or skipping that object would drop the change too. The block does the retraction and wipe of any travel away from the
+    // object; what a tool change retracts more follows after the end label, so it is not lost with the block.
+    const bool close_object_block = m_writer.neutral_object_blocks() && !m_writer.is_object_end_str_empty();
+    const bool retract_in_two     = close_object_block && m_writer.extruder() != nullptr &&
+                                m_writer.object_block_start_retraction() + EPSILON < m_writer.extruder()->retract_length_toolchange();
+
     // prepend retraction on the current extruder
-    std::string gcode = this->retract(true, false);
+    std::string gcode = this->retract(!retract_in_two, false);
 
     // Always reset the extrusion path, even if the tool change retract is set to zero.
     m_wipe.reset_path();
+
+    if (close_object_block) {
+        m_writer.add_object_end_labels(gcode);
+        if (retract_in_two)
+            gcode += this->retract(true, false);
+    }
 
     // BBS: insert skip object label before change filament while by object
     if (by_object)
