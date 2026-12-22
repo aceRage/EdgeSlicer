@@ -1460,7 +1460,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                             params.pattern = region_config.internal_solid_infill_pattern.value;
                         params.density = 100.f;
                     } else {
-                        if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
+                        if (surface.is_external() && (region_config.bridge_pattern != ipRectilinear || region_config.bridge_global_fill))
+                            params.pattern = region_config.bridge_pattern.value;
+                        else if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
                             params.pattern = ipMonotonic;
                         else
                             params.pattern = ipRectilinear;
@@ -1509,7 +1511,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 // region's either.
                 if (is_solid_infill(params.extrusion_role))
                     params.image_row_filament_id = int(image_row_configured_virtual_id(*layer.object(), region_config));
-                // Orca: forced fill order applies only to top/bottom surfaces filled with a
+                // Orca: forced fill order applies only to top/bottom surfaces and bridges filled with a
                 // center-based pattern; everything else stays at Default to keep batching together.
                 params.fill_order = SurfaceFillOrder::Default;
                 // Edge: params is reused from the surface before; global fill is set for top/bottom surfaces only,
@@ -1521,10 +1523,14 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.fill_order = region_config.top_surface_fill_order.value;
                     else if (params.extrusion_role == erBottomSurface)
                         params.fill_order = region_config.bottom_surface_fill_order.value;
+                    else if (params.extrusion_role == erBridgeInfill)
+                        // Orca: never Default, whose shortest path may lay a loop in the air before those that hold it.
+                        params.fill_order = region_config.bridge_fill_order == SurfaceFillOrder::Outward ? SurfaceFillOrder::Outward : SurfaceFillOrder::Inward;
                 }
                 if (is_global_fill_pattern(params.pattern) &&
                     ((params.extrusion_role == erTopSolidInfill && region_config.top_surface_global_fill) ||
-                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill))) {
+                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill) ||
+                     (params.extrusion_role == erBridgeInfill && region_config.bridge_global_fill))) {
                     // Orca: a fill order already prints rings and spirals along their own path, across the holes.
                     if (params.pattern == ipMonotonicLine || params.pattern == ipRectilinear || params.pattern == ipAlignedRectilinear)
                         params.global_fill = true;
