@@ -6189,7 +6189,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         }
     }
     // Object filament overrides PR 6: one slice notice, after every layer went through the cooling buffer (which times
-    // the auxiliary fan override visits, D9). Nothing on a plate without overrides; no G-code either way.
+    // the auxiliary fan override visits, D9). Nothing unless a value is ignored or limited; no G-code either way.
     if (m_obj_filament_overrides.any()) {
         ObjectFilamentOverrideNotices notices = collect_object_filament_override_notices(print, this->consistent_layer_time_acts());
         if (m_cooling_buffer)

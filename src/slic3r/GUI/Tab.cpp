@@ -4436,10 +4436,10 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
 
     // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): the filament travel values for
     // every object (the Process tab) or for one (the object's settings). -1 / Follow filament = the filament's own.
-    page = add_options_page(L("Filament overrides"), "custom-gcode_setting_override"); // ORCA: icon only visible on placeholders
+    page = add_options_page(L("Filament"), "custom-gcode_setting_override"); // ORCA: icon only visible on placeholders; short title, the object-list category and badge keep "Filament overrides"
         // The filament selector is object level only: on the Process tab the overrides apply to every filament.
         if (m_type == Preset::TYPE_MODEL) {
-            optgroup = page->new_optgroup(L("Filament"), L"param_retraction");
+            optgroup = page->new_optgroup(L("Applies to"), L"param_retraction");
             optgroup->append_single_option_line("obj_override_filament");
         }
         optgroup = page->new_optgroup(L("Z-hop"), L"param_retraction");
