@@ -379,22 +379,22 @@ TEST_CASE("Skipped objects on a Bambu printer: the tower keeps the filament's au
                                     { "auxiliary_fan", "1" },
                                     { "additional_cooling_fan_speed", "60,60" },
                                     { "close_additional_fan_first_x_layers", "3,3" } });
-    const std::string gcode = slice_bbl(config, { { P, {}, 1 }, { A, object_config({ { "obj_additional_cooling_fan_speed", "0" } }), 2 }, { B, {}, 2 } });
+    const std::string gcode = slice_bbl(config, { { OBJ_P, {}, 1 }, { OBJ_A, object_config({ { "obj_additional_cooling_fan_speed", "0" } }), 2 }, { OBJ_B, {}, 2 } });
     REQUIRE(gcode.find("M624 ") != std::string::npos);
     CHECK(gcode.find("_OBJ_") == std::string::npos);
 
     const double on = double(int(255.0 * 60. / 100.));
     // From layer 4 on (z > 0.7 mm), whichever object is skipped.
-    for (const std::string &skipped : { std::string(), P, A, B }) {
+    for (const std::string &skipped : { std::string(), OBJ_P, OBJ_A, OBJ_B }) {
         DYNAMIC_SECTION("skipping '" << skipped << "'")
         {
             const auto aux = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), aux_fan_of, 0.7);
-            if (skipped != P)
-                CHECK(only_value(aux, P, on));
-            if (skipped != A)
-                CHECK(only_value(aux, A, 0.));
-            if (skipped != B)
-                CHECK(only_value(aux, B, on));
+            if (skipped != OBJ_P)
+                CHECK(only_value(aux, OBJ_P, on));
+            if (skipped != OBJ_A)
+                CHECK(only_value(aux, OBJ_A, 0.));
+            if (skipped != OBJ_B)
+                CHECK(only_value(aux, OBJ_B, on));
             REQUIRE(aux.count("") == 1);
             CHECK(only_value(aux, "", on));
         }
