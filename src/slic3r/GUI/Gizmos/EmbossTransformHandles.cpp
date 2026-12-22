@@ -77,7 +77,7 @@ bool EmbossTransformHandles::on_init()
     for (size_t i = 0; i < m_rings.size(); ++i) {
         if (!m_rings[i].init())
             return false;
-        m_rings[i].set_highlight_color(AXES_COLOR[i]);
+        m_rings[i].set_highlight_color(axis_color(i));
         m_rings[i].set_angle(EMBOSS_HANDLES_RING_ANGLE[i]);
     }
 
@@ -296,8 +296,8 @@ void EmbossTransformHandles::on_render()
         grabber.enabled     = shown[i];
         grabber.matrix      = frame->matrix;
         grabber.center      = Vec3d::Unit(i) * frame->arrow_length;
-        grabber.color       = AXES_COLOR[i];
-        grabber.hover_color = AXES_HOVER_COLOR[i];
+        grabber.color       = axis_color(i);
+        grabber.hover_color = axis_hover_color(i);
         // a hidden arrow keeps its raycaster where it was last drawn: switch it off
         set_arrow_picking_active(i, shown[i]);
     }
@@ -305,9 +305,11 @@ void EmbossTransformHandles::on_render()
     render_arrow_lines(*frame, shown);
     render_grabbers(0, 2, float(Grabber::FixedGrabberSize), false);
 
-    for (size_t i = 0; i < m_rings.size(); ++i)
+    for (size_t i = 0; i < m_rings.size(); ++i) {
+        m_rings[i].set_highlight_color(axis_color(i));
         if (m_drag_id < 0 || m_drag_id == RotateX + int(i))
             m_rings[i].render();
+    }
 }
 
 void EmbossTransformHandles::render_arrow_lines(const Frame &frame, const std::array<bool, 3> &shown)
@@ -356,7 +358,7 @@ void EmbossTransformHandles::render_arrow_lines(const Frame &frame, const std::a
             line.to   = to_v;
             GLModel::Geometry init_data;
             init_data.format = { GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3 };
-            init_data.color  = AXES_COLOR[i];
+            init_data.color  = axis_color(i);
             init_data.reserve_vertices(2);
             init_data.reserve_indices(2);
             init_data.add_vertex(from_v);
@@ -364,6 +366,7 @@ void EmbossTransformHandles::render_arrow_lines(const Frame &frame, const std::a
             init_data.add_line(0, 1);
             line.model.init_from(std::move(init_data));
         }
+        line.model.set_color(axis_color(i));
         line.model.render();
     }
     shader->stop_using();

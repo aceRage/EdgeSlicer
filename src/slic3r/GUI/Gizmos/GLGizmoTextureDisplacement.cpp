@@ -6,6 +6,7 @@
 #include <boost/log/trivial.hpp>
 
 #include "slic3r/Utils/ColorSpaceConvert.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "libslic3r/AABBTreeIndirect.hpp"
 #include "libslic3r/Color.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -1701,7 +1702,10 @@ void GLGizmoTextureDisplacement::rebuild_paint_overlay()
     m_paint_overlay_glmodel.init_from(std::move(init_data));
     // GLModel::render() re-sets "uniform_color" from this field just before drawing, so the colour
     // has to be set here rather than as a uniform at draw time.
-    m_paint_overlay_glmodel.set_color(ColorRGBA(0.16f, 0.79f, 0.35f, 0.38f));
+    ColorRGBA overlay = ui_color_set() == UIColorSet::Default ? ColorRGBA(0.16f, 0.79f, 0.35f, 0.38f) : ui_colors().enforcer;
+    if (ui_color_set() != UIColorSet::Default)
+        overlay.a(0.38f);
+    m_paint_overlay_glmodel.set_color(overlay);
 }
 
 void GLGizmoTextureDisplacement::render_paint_overlay(GLModel &overlay)
@@ -3476,7 +3480,9 @@ void GLGizmoTextureDisplacement::update_from_model_object(bool first_update)
                 m_selectors_stale = true;
                 break;
             }
-        m_triangle_selectors.emplace_back(std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors));
+        auto selector = std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors);
+        selector->set_live_brush_colors(true);
+        m_triangle_selectors.emplace_back(std::move(selector));
         // The mask uses a single state (ENFORCER): a higher state in the file is reset to NONE.
         m_triangle_selectors.back()->deserialize(data, false, EnforcerBlockerType::ENFORCER);
         m_triangle_selectors.back()->request_update_render_data();

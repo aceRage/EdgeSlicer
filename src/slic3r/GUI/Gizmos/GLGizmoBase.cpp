@@ -187,6 +187,15 @@ ColorRGBA            GLGizmoBase::GRABBER_UNIFORM_COL       = {0, 1.0, 1.0, 1.0f
 ColorRGBA            GLGizmoBase::GRABBER_UNIFORM_HOVER_COL = {0, 0.7, 0.7, 1.0f};
 
 
+const ColorRGBA& GLGizmoBase::axis_color(size_t axis) { return ui_colors().axes[axis]; }
+
+ColorRGBA GLGizmoBase::axis_hover_color(size_t axis)
+{
+    const ColorRGBA& color = axis_color(axis);
+    const float      gb    = axis == size_t(X) ? 1.4f : 1.2f;
+    return { color.r() * 1.2f, color.g() * gb, color.b() * gb, 1.0f };
+}
+
 void GLGizmoBase::update_render_colors()
 {
     GLGizmoBase::AXES_COLOR = { {
@@ -400,37 +409,37 @@ void GLGizmoBase::render_cross_mark(const Vec3f &target, bool is_single)
         render_line(
             {target(0) - half_length, target(1), target(2)}, 
             {target(0) + half_length, target(1), target(2)},
-            ColorRGBA::X()); // ORCA match axis colors
+            ui_colors().axes[X]); // ORCA match axis colors
     }
     else {
         render_line(
             {target(0), target(1), target(2)}, 
             {target(0) + half_length, target(1), target(2)},
-            ColorRGBA::X()); // ORCA match axis colors
+            ui_colors().axes[X]); // ORCA match axis colors
     }
     // draw line for y axis
     if (!is_single) {
         render_line(
             {target(0), target(1) - half_length, target(2)}, 
             {target(0), target(1) + half_length, target(2)},
-            ColorRGBA::Y()); // ORCA match axis colors
+            ui_colors().axes[Y]); // ORCA match axis colors
     } else {
         render_line(
             {target(0), target(1), target(2)}, 
             {target(0), target(1) + half_length, target(2)},
-            ColorRGBA::Y()); // ORCA match axis colors
+            ui_colors().axes[Y]); // ORCA match axis colors
     }
     // draw line for z axis
     if (!is_single) {
         render_line(
             {target(0), target(1), target(2) - half_length}, 
             {target(0), target(1), target(2) + half_length},
-            ColorRGBA::Z()); // ORCA match axis colors
+            ui_colors().axes[Z]); // ORCA match axis colors
     } else {
         render_line(
             {target(0), target(1), target(2)}, 
             {target(0), target(1), target(2) + half_length},
-            ColorRGBA::Z()); // ORCA match axis colors
+            ui_colors().axes[Z]); // ORCA match axis colors
     }
 }
 

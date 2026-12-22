@@ -1105,7 +1105,7 @@ void GLGizmoEmboss::update_handles_visibility()
                          selection.volumes_count() == 1 && selection.get_mode() == Selection::Volume;
     m_handles.set_visible(visible);
     // Together with the handles the in-plane ring is the blue Z ring of the three.
-    m_rotate_gizmo.set_highlight_color(visible ? AXES_COLOR[2] : ColorRGBA(.6f, .6f, .6f, .3f));
+    m_rotate_gizmo.set_highlight_color(visible ? axis_color(2) : ColorRGBA(.6f, .6f, .6f, .3f));
 }
 
 void GLGizmoEmboss::on_handles_drag_finished(const EmbossTransformHandles::Result &result)

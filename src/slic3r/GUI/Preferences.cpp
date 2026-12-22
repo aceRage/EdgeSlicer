@@ -1,6 +1,10 @@
 #include "Preferences.hpp"
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
+#include "GUI_Colors.hpp"
+#include "GCodeViewer.hpp"
+#include "Gizmos/GLGizmoBase.hpp"
+#include "3DBed.hpp"
 #include "SelectionHighlightStyle.hpp"
 #include "CostsDialog.hpp"
 #include "MainFrame.hpp"
@@ -164,6 +168,27 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxWindow *pa
     //// save config
     combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, param, config_name_index](wxCommandEvent& e) {
         app_config->set(param, config_name_index[e.GetSelection()]);
+        if (param == "ui_color_set") {
+            set_ui_color_set(app_config->get(param));
+            sync_ui_color_legacy();
+            GLGizmoBase::load_render_colors();
+            Bed3D::load_render_colors();
+            if (Plater* plater = wxGetApp().plater()) {
+                if (GLCanvas3D* canvas = plater->get_view3D_canvas3D()) {
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+                if (GLCanvas3D* canvas = plater->get_preview_canvas3D()) {
+                    canvas->get_gcode_viewer().update_ranges_colors();
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+                if (GLCanvas3D* canvas = plater->get_assmeble_canvas3D()) {
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+            }
+        }
         e.Skip();
     });
 
@@ -2531,8 +2556,8 @@ wxWindow* PreferencesDialog::create_page_general()
         add_row(sec, create_item_checkbox(_L("Auto sync user presets (Printer/Filament/Process)"), row(sec), _L("User Sync"), 50, "sync_user_preset"));
 
     //dark mode
-#ifdef _WIN32
     sec = begin_section(page, "general.appearance", _L("Appearance"));
+#ifdef _WIN32
     add_row(sec, create_item_darkmode_checkbox(_L("Enable Dark mode"), row(sec), _L("Enable dark mode"), 50, "dark_color_mode"));
     if (Theme::base_dark() >= 0 && m_dark_mode_ckeckbox != nullptr) {
         // The running theme picks light or dark itself.
@@ -2540,6 +2565,17 @@ wxWindow* PreferencesDialog::create_page_general()
         m_dark_mode_ckeckbox->SetToolTip(_L("The current theme chooses light or dark (main menu > Themes...)."));
     }
 #endif
+    add_row(sec, create_item_combobox(_L("Color set"), row(sec),
+        _L("Colors of the color scales of the sliced preview (speed, flow, layer time, etc.), the axes, the two-color "
+           "pairs of the measure, assembly and cut tools, and the brushes and overhang highlight of the painting tools "
+           "(supports, seam, fuzzy skin, etc.).\n"
+           "The colorblind friendly sets keep these colors easier to tell apart:\n"
+           "Green-weak: deuteranopia and deuteranomaly\n"
+           "Red-weak: protanopia and protanomaly\n"
+           "Blue-weak: tritanopia and tritanomaly"),
+        "ui_color_set",
+        {_L("Default"), _L("Colorblind friendly (Green-weak)"), _L("Colorblind friendly (Red-weak)"), _L("Colorblind friendly (Blue-weak)")},
+        {"default", "deutan", "protan", "tritan"}));
 
     // The "User Experience" section ("Join Customer Experience Improvement Program", linking to
     // Snapmaker's privacy policy) is gone: EdgeSlicer runs no such program. What replaced it is

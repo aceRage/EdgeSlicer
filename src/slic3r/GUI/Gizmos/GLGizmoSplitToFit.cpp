@@ -668,8 +668,8 @@ void GLGizmoSplitToFit::sync_grabbers()
     for (size_t i = 0; i < m_plan.planes.size(); ++i) {
         const int a           = m_plan.planes[i].axis;
         Grabber  &g           = m_grabbers[i];
-        g.color               = AXES_COLOR[size_t(a)];
-        g.hover_color         = AXES_HOVER_COLOR[size_t(a)];
+        g.color               = axis_color(size_t(a));
+        g.hover_color         = axis_hover_color(size_t(a));
         // The arrows show the one direction the handle moves in.
         static const EGrabberExtension ext[3] = { EGrabberExtension(int(EGrabberExtension::PosX) | int(EGrabberExtension::NegX)),
                                                   EGrabberExtension(int(EGrabberExtension::PosY) | int(EGrabberExtension::NegY)),

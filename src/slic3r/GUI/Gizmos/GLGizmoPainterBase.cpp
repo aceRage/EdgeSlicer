@@ -1,5 +1,6 @@
 #include "GLGizmoPainterBase.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosCommon.hpp"
 
 #include <glad/gl.h>
@@ -189,6 +190,7 @@ void GLGizmoPainterBase::render_triangles(const Selection& selection) const
         shader->set_uniform("volume_world_matrix", trafo_matrix);
         shader->set_uniform("volume_mirrored", is_left_handed);
         shader->set_uniform("slope.actived", m_parent.is_using_slope());
+        shader->set_uniform("overhang_color", ui_colors().overhang);
         shader->set_uniform("slope.volume_world_normal_matrix", normal_matrix);
         shader->set_uniform("slope.normal_z", normal_z);
         m_triangle_selectors[mesh_id]->render(m_imgui, trafo_matrix);
@@ -1560,6 +1562,19 @@ TriangleSelector::ClippingPlane GLGizmoPainterBase::get_clipping_plane_in_volume
 ColorRGBA TriangleSelectorGUI::enforcers_color = {0.5f, 1.f, 0.5f, 1.f};
 ColorRGBA TriangleSelectorGUI::blockers_color  = {1.f, 0.5f, 0.5f, 1.f};
 
+ColorRGBA TriangleSelectorPatch::state_color(size_t idx) const
+{
+    if (m_live_brush_colors) {
+        if (idx == size_t(EnforcerBlockerType::ENFORCER))
+            return ui_colors().enforcer;
+        if (idx == size_t(EnforcerBlockerType::BLOCKER))
+            return ui_colors().blocker;
+    }
+    if (idx < m_ebt_colors.size())
+        return m_ebt_colors[idx];
+    return GLVolume::NEUTRAL_COLOR;
+}
+
 ColorRGBA TriangleSelectorGUI::get_seed_fill_color(const ColorRGBA& base_color)
 {
     // BBS
@@ -1716,14 +1731,14 @@ void TriangleSelectorPatch::render(ImGuiWrapper* imgui, const Transform3d& matri
                 size_t color_idx = (size_t)*patch.neighbor_types.begin();
                 if (color_idx >= m_ebt_colors.size())
                     continue;
-                color = m_ebt_colors[color_idx];
+                color = state_color(color_idx);
                 color.a(0.85);
             }
             else {
                 size_t color_idx = (size_t)patch.type;
                 if (color_idx >= m_ebt_colors.size())
                     continue;
-                color = m_ebt_colors[color_idx];
+                color = state_color(color_idx);
             }
             //to make black not too hard too see
             ColorRGBA new_color = adjust_color_for_rendering(color);
