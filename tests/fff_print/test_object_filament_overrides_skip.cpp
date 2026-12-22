@@ -27,9 +27,9 @@ using namespace Slic3r::Test;
 
 namespace {
 
-const std::string P = "ofo_p";
-const std::string A = "ofo_a";
-const std::string B = "ofo_b";
+const std::string OBJ_P = "ofo_p";
+const std::string OBJ_A = "ofo_a";
+const std::string OBJ_B = "ofo_b";
 
 struct PlateObject
 {
@@ -278,7 +278,7 @@ TEST_CASE("Skipped objects on a Bambu printer: an object's pressure advance stay
 {
     // P, A and B on one filament (PA 0.02); A sets 0.05.
     const DynamicPrintConfig config = skip_config(1, false);
-    const std::string gcode = slice_bbl(config, { { P, {} }, { A, object_config({ { "obj_pressure_advance", "0.05" } }) }, { B, {} } });
+    const std::string gcode = slice_bbl(config, { { OBJ_P, {} }, { OBJ_A, object_config({ { "obj_pressure_advance", "0.05" } }) }, { OBJ_B, {} } });
     REQUIRE(gcode.find("M624 ") != std::string::npos);
 
     // Where the lines are: A's value only inside A's blocks, the filament's again only outside every block.
@@ -290,7 +290,7 @@ TEST_CASE("Skipped objects on a Bambu printer: an object's pressure advance stay
         INFO(l.text << " in block '" << l.block << "'");
         if (std::abs(k - 0.05) < 1e-6) {
             ++n_set;
-            CHECK(l.block == A);
+            CHECK(l.block == OBJ_A);
         } else {
             ++n_restore;
             CHECK(l.block.empty());
@@ -300,16 +300,16 @@ TEST_CASE("Skipped objects on a Bambu printer: an object's pressure advance stay
     CHECK(n_restore >= 2);
 
     // Whichever object the printer skips, every object left prints with its own value and nothing else does.
-    for (const std::string &skipped : { std::string(), P, A, B }) {
+    for (const std::string &skipped : { std::string(), OBJ_P, OBJ_A, OBJ_B }) {
         DYNAMIC_SECTION("skipping '" << skipped << "'")
         {
             const auto pa = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), pa_of);
-            for (const std::string &name : { P, A, B }) {
+            for (const std::string &name : { OBJ_P, OBJ_A, OBJ_B }) {
                 INFO(name);
                 if (name == skipped)
                     CHECK(pa.count(name) == 0);
                 else
-                    CHECK(only_value(pa, name, name == A ? 0.05 : 0.02));
+                    CHECK(only_value(pa, name, name == OBJ_A ? 0.05 : 0.02));
             }
             CHECK_FALSE(has_value(pa, "", 0.05));
         }
@@ -320,7 +320,7 @@ TEST_CASE("Skipped objects on a Bambu printer: the tower keeps the filament's pr
 {
     // P on filament 1 (0.02), A and B on filament 2 (0.03); A sets 0.05. A tower changes tools on every layer.
     const DynamicPrintConfig config = skip_config(2, true);
-    const std::string gcode = slice_bbl(config, { { P, {}, 1 }, { A, object_config({ { "obj_pressure_advance", "0.05" } }), 2 }, { B, {}, 2 } });
+    const std::string gcode = slice_bbl(config, { { OBJ_P, {}, 1 }, { OBJ_A, object_config({ { "obj_pressure_advance", "0.05" } }), 2 }, { OBJ_B, {}, 2 } });
     REQUIRE(gcode.find("M624 ") != std::string::npos);
 
     for (const Labelled &l : label_lines(gcode)) {
@@ -329,21 +329,21 @@ TEST_CASE("Skipped objects on a Bambu printer: the tower keeps the filament's pr
             continue;
         INFO(l.text << " in block '" << l.block << "'");
         if (std::abs(k - 0.05) < 1e-6)
-            CHECK(l.block == A);
+            CHECK(l.block == OBJ_A);
         else
             CHECK(l.block.empty());
     }
 
-    for (const std::string &skipped : { std::string(), P, A, B }) {
+    for (const std::string &skipped : { std::string(), OBJ_P, OBJ_A, OBJ_B }) {
         DYNAMIC_SECTION("skipping '" << skipped << "'")
         {
             const auto pa = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), pa_of);
-            if (skipped != P)
-                CHECK(only_value(pa, P, 0.02));
-            if (skipped != A)
-                CHECK(only_value(pa, A, 0.05));
-            if (skipped != B)
-                CHECK(only_value(pa, B, 0.03));
+            if (skipped != OBJ_P)
+                CHECK(only_value(pa, OBJ_P, 0.02));
+            if (skipped != OBJ_A)
+                CHECK(only_value(pa, OBJ_A, 0.05));
+            if (skipped != OBJ_B)
+                CHECK(only_value(pa, OBJ_B, 0.03));
             // The tower prints outside every visit.
             REQUIRE(pa.count("") == 1);
             CHECK_FALSE(has_value(pa, "", 0.05));
@@ -354,8 +354,8 @@ TEST_CASE("Skipped objects on a Bambu printer: the tower keeps the filament's pr
 TEST_CASE("Skipped objects on a Bambu printer: a plate without overrides is unchanged", "[ObjectFilamentOverrides]")
 {
     const DynamicPrintConfig config = skip_config(1, false);
-    const std::string plain    = slice_bbl(config, { { P, {} }, { A, {} }, { B, {} } });
-    const std::string followed = slice_bbl(config, { { P, {} }, { A, object_config({ { "obj_pressure_advance", "-1" } }) }, { B, {} } });
+    const std::string plain    = slice_bbl(config, { { OBJ_P, {} }, { OBJ_A, {} }, { OBJ_B, {} } });
+    const std::string followed = slice_bbl(config, { { OBJ_P, {} }, { OBJ_A, object_config({ { "obj_pressure_advance", "-1" } }) }, { OBJ_B, {} } });
     REQUIRE(plain.find("M624 ") != std::string::npos);
     CHECK(commands(plain) == commands(followed));
 }
@@ -379,22 +379,22 @@ TEST_CASE("Skipped objects on a Bambu printer: the tower keeps the filament's au
                                     { "auxiliary_fan", "1" },
                                     { "additional_cooling_fan_speed", "60,60" },
                                     { "close_additional_fan_first_x_layers", "3,3" } });
-    const std::string gcode = slice_bbl(config, { { P, {}, 1 }, { A, object_config({ { "obj_additional_cooling_fan_speed", "0" } }), 2 }, { B, {}, 2 } });
+    const std::string gcode = slice_bbl(config, { { OBJ_P, {}, 1 }, { OBJ_A, object_config({ { "obj_additional_cooling_fan_speed", "0" } }), 2 }, { OBJ_B, {}, 2 } });
     REQUIRE(gcode.find("M624 ") != std::string::npos);
     CHECK(gcode.find("_OBJ_") == std::string::npos);
 
     const double on = double(int(255.0 * 60. / 100.));
     // From layer 4 on (z > 0.7 mm), whichever object is skipped.
-    for (const std::string &skipped : { std::string(), P, A, B }) {
+    for (const std::string &skipped : { std::string(), OBJ_P, OBJ_A, OBJ_B }) {
         DYNAMIC_SECTION("skipping '" << skipped << "'")
         {
             const auto aux = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), aux_fan_of, 0.7);
-            if (skipped != P)
-                CHECK(only_value(aux, P, on));
-            if (skipped != A)
-                CHECK(only_value(aux, A, 0.));
-            if (skipped != B)
-                CHECK(only_value(aux, B, on));
+            if (skipped != OBJ_P)
+                CHECK(only_value(aux, OBJ_P, on));
+            if (skipped != OBJ_A)
+                CHECK(only_value(aux, OBJ_A, 0.));
+            if (skipped != OBJ_B)
+                CHECK(only_value(aux, OBJ_B, on));
             REQUIRE(aux.count("") == 1);
             CHECK(only_value(aux, "", on));
         }
@@ -426,7 +426,7 @@ TEST_CASE("Skipped objects on a Bambu printer: a case C temperature stays inside
     config.set_deserialize_strict({ { "enable_arc_fitting", "0" } });
     const DynamicPrintConfig plus10_in_layers = object_config({ { "obj_nozzle_temperature_delta", "10" },
                                                                 { "obj_temperature_change_in_layers", "1" } });
-    const std::string gcode = slice_bbl(config, { { P, {} }, { A, plus10_in_layers }, { B, {} } });
+    const std::string gcode = slice_bbl(config, { { OBJ_P, {} }, { OBJ_A, plus10_in_layers }, { OBJ_B, {} } });
     REQUIRE(gcode.find("M624 ") != std::string::npos);
 
     // A's temperatures only inside A's blocks, the filament's own only outside every block.
@@ -438,23 +438,23 @@ TEST_CASE("Skipped objects on a Bambu printer: a case C temperature stays inside
         INFO(l.text << " in block '" << l.block << "'");
         if (t == 225. || t == 220.) {
             ++n_set;
-            CHECK(l.block == A);
+            CHECK(l.block == OBJ_A);
         } else
             CHECK(l.block.empty());
     }
     CHECK(n_set >= 1);
 
     // From the second layer on (z > 0.3 mm), whichever object is skipped.
-    for (const std::string &skipped : { std::string(), P, A, B }) {
+    for (const std::string &skipped : { std::string(), OBJ_P, OBJ_A, OBJ_B }) {
         DYNAMIC_SECTION("skipping '" << skipped << "'")
         {
             const auto t = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), nozzle_temperature_of, 0.3);
-            for (const std::string &name : { P, A, B }) {
+            for (const std::string &name : { OBJ_P, OBJ_A, OBJ_B }) {
                 INFO(name);
                 if (name == skipped)
                     CHECK(t.count(name) == 0);
                 else
-                    CHECK(only_value(t, name, name == A ? 220. : 210.));
+                    CHECK(only_value(t, name, name == OBJ_A ? 220. : 210.));
             }
         }
     }
