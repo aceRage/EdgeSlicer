@@ -152,8 +152,9 @@ TEST_CASE("Slicing says once that an adaptive pressure advance model left at its
     CHECK(adaptive_pa_model_warnings("0.07,4.71,500\n0.035,9.41,500").empty());
 }
 
-// The pressure advance commands of a cube whose filament has pressure advance 0.05.
-static std::vector<std::string> pressure_advance_commands(const std::string &model, bool adaptive = true, const std::string &bridge_pa = "0")
+// The pressure advance commands of a print whose filament has pressure advance 0.05.
+static std::vector<std::string> pressure_advance_commands(const std::string &model, bool adaptive = true, const std::string &bridge_pa = "0",
+                                                          TestMesh test_mesh = TestMesh::cube_20x20x20)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
@@ -166,7 +167,7 @@ static std::vector<std::string> pressure_advance_commands(const std::string &mod
     });
     config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = { model };
     std::vector<std::string> commands;
-    std::istringstream       stream(slice({ TestMesh::cube_20x20x20 }, config));
+    std::istringstream       stream(slice({ test_mesh }, config));
     for (std::string line; std::getline(stream, line);)
         if (line.rfind("SET_PRESSURE_ADVANCE", 0) == 0)
             commands.push_back(line.substr(0, line.find(" ;")));
@@ -190,8 +191,8 @@ TEST_CASE("Adaptive pressure advance without measurements prints with the filame
 
 TEST_CASE("The bridge value of adaptive pressure advance is used without measurements", "[AdaptivePressureAdvance]")
 {
-    const std::set<std::string> commands = distinct(pressure_advance_commands("0,0,0\n0,0,0", true, "0.02"));
-    // the internal bridges over the sparse infill, and the rest
+    const std::set<std::string> commands = distinct(pressure_advance_commands("0,0,0\n0,0,0", true, "0.02", TestMesh::bridge));
+    // the bridge, and the rest
     REQUIRE(commands.size() == 2);
     CHECK(commands.begin()->find("0.02") != std::string::npos);
     CHECK(commands.rbegin()->find("0.05") != std::string::npos);
