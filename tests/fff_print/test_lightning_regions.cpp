@@ -135,17 +135,21 @@ TEST_CASE("Lightning infill of a modifier prints at the modifier's density", "[L
     CHECK(sum(high.object) == Approx(sum(low.object)).epsilon(0.02));
 }
 
-TEST_CASE("Lightning angles of a modifier change the modifier only", "[Lightning][LightningRegions]")
+TEST_CASE("Lightning angles of a modifier change the modifier only", "[Lightning][LightningRegions][Regression]")
 {
     // Same density, width and speed: the two regions differ in nothing else that would keep their fills apart.
-    Options steep = lightning("15%");
-    steep.push_back({ "lightning_overhang_angle", "80" });
-    steep.push_back({ "lightning_prune_angle", "80" });
-    steep.push_back({ "lightning_straightening_angle", "80" });
-    const SparseLengths whole  = slice_box(lightning("15%"), {});
-    const SparseLengths angled = slice_box(lightning("15%"), steep);
-    CHECK(std::abs(sum(angled.modifier) - sum(whole.modifier)) > 0.05 * sum(whole.modifier));
-    CHECK(sum(angled.object) == Approx(sum(whole.object)).epsilon(0.05));
+    auto modifier_at = [](const std::string &angle) {
+        Options options = lightning("15%");
+        for (const char *key : { "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle" })
+            options.push_back({ key, angle });
+        return slice_box(lightning("15%"), options);
+    };
+    // Both differ from the object's 45 degrees, so both cut the object into the same two regions.
+    const SparseLengths mild  = modifier_at("40");
+    const SparseLengths steep = modifier_at("80");
+    REQUIRE(sum(mild.modifier) > 100.);
+    CHECK(std::abs(sum(steep.modifier) - sum(mild.modifier)) > 0.05 * sum(mild.modifier));
+    CHECK(sum(steep.object) == Approx(sum(mild.object)).epsilon(0.02));
 }
 
 TEST_CASE("Lightning infill on a raft is the infill of the object without the raft", "[Lightning][LightningRegions][Regression]")
