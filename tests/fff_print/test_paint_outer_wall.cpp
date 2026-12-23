@@ -90,7 +90,8 @@ ModelVolume &side_painted_cube(Model &model, int paint)
     return *volume;
 }
 
-// The 0-based tools of the outer wall on the cube's +X face and on its three other faces, below and above z = 10.
+// The 0-based tools of the outer wall on the cube's +X face and on its three other faces, up to and above z = 10. The
+// topmost layer is left out: it belongs to the unpainted top face, whichever filaments are set.
 struct FaceTools
 {
     std::set<int> painted_low, painted_high, others_low, others_high;
@@ -123,10 +124,15 @@ FaceTools outer_wall_tools(const std::string &gcode, const DynamicPrintConfig &c
         box.merge(s.a);
         box.merge(s.b);
     }
+    double top = 0.;
+    for (const Segment &s : walls)
+        top = std::max(top, s.z);
     FaceTools  out;
     const auto on = [](double a, double b, double at) { return std::abs(a - at) < 0.05 && std::abs(b - at) < 0.05; };
     for (const Segment &s : walls) {
-        const bool low = s.z < 10.;
+        if (s.z > top - 0.1)
+            continue;
+        const bool low = s.z < 10.1;
         if (on(s.a.x(), s.b.x(), box.max.x()))
             (low ? out.painted_low : out.painted_high).insert(s.tool);
         else if (on(s.a.x(), s.b.x(), box.min.x()) || on(s.a.y(), s.b.y(), box.min.y()) || on(s.a.y(), s.b.y(), box.max.y()))
