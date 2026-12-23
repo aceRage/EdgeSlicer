@@ -329,6 +329,17 @@ void UsageBlockBuilder::on_line(const std::string &raw_line, unsigned int line_i
         }
         if (!m_layer_change_tag.empty() && starts_with(tag, m_layer_change_tag))
             ++m_layer_id;
+        // "<filament> S<temperature>"
+        const std::string_view temperature_tag(ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG);
+        if (starts_with(line, temperature_tag)) {
+            std::string_view args     = line.substr(temperature_tag.size());
+            int              filament = -1, temperature = -1;
+            if (parse_int(args, filament) && starts_with(args, " S")) {
+                args.remove_prefix(2);
+                if (parse_int(args, temperature) && temperature > 0)
+                    filament_temperatures.push_back({ line_id, filament, temperature });
+            }
+        }
         return;
     }
 
@@ -336,6 +347,15 @@ void UsageBlockBuilder::on_line(const std::string &raw_line, unsigned int line_i
         int filament_id = -1, nozzle_id = -1;
         if (parse_filament_and_nozzle(line.substr(1), filament_id, nozzle_id))
             handle_filament_change(filament_id, line_id, nozzle_id);
+        return;
+    }
+    if (starts_with(line, "M624 ")) {
+        object_blocks.push_back({ line_id, NoLine, std::string(line.substr(5)) });
+        return;
+    }
+    if (starts_with(line, "M625")) {
+        if (!object_blocks.empty() && object_blocks.back().end_id == NoLine)
+            object_blocks.back().end_id = line_id;
         return;
     }
     if (starts_with(line, "M1020") && (line.size() == 5 || line[5] == ' ' || line[5] == '\t')) {
@@ -373,13 +393,25 @@ void UsageBlockBuilder::finish()
 // ---------------------------------------------------------------------------------------------------
 // PreCoolingInjector: BambuStudio GCodeProcessor.cpp:6490-6858
 
-void PreCoolingInjector::process_pre_cooling_and_heating(InsertedLines &inserted_lines) const
+void PreCoolingInjector::process_pre_cooling_and_heating(InsertedLines &inserted_lines,
+                                                         const std::vector<UsageBlockBuilder::FilamentTemperature> &filament_temperatures) const
 {
     const InjectorParams &p = m_params;
-    auto get_nozzle_temp = [&p](int filament_id, bool from_or_to, bool consider_preheat_temperature_delta) -> int {
+    // The filament's temperature at line `line_id`.
+    auto temperature_at = [&p, &filament_temperatures](int filament_id, unsigned int line_id) -> int {
+        int out = p.filament_nozzle_temps[size_t(filament_id)];
+        for (const UsageBlockBuilder::FilamentTemperature &t : filament_temperatures) {
+            if (t.line_id > line_id)
+                break;
+            if (t.filament == filament_id)
+                out = t.temperature;
+        }
+        return out;
+    };
+    auto get_nozzle_temp = [&p, &temperature_at](int filament_id, unsigned int line_id, bool from_or_to, bool consider_preheat_temperature_delta) -> int {
         if (filament_id < 0 || size_t(filament_id) >= p.filament_nozzle_temps.size())
             return from_or_to ? 140 : 0; // default temp
-        const double temp = p.filament_nozzle_temps[size_t(filament_id)];
+        const double temp = temperature_at(filament_id, line_id);
         if (consider_preheat_temperature_delta && size_t(filament_id) < p.filament_preheat_temperature_delta.size())
             return int(temp - p.filament_preheat_temperature_delta[size_t(filament_id)]);
         return int(temp);
@@ -414,10 +446,10 @@ void PreCoolingInjector::process_pre_cooling_and_heating(InsertedLines &inserted
             // A rack hotend nobody used yet is cold: its first pre-heat starts from 0, not the 140 fallback.
             const float curr_temp = (it->last_filament_id == -1 && p.handle_hotend_as_extruder) ?
                                         0.f :
-                                        float(get_nozzle_temp(it->last_filament_id, true, false));
-            float       target_temp      = float(get_nozzle_temp(it->next_filament_id, false, !it->ignore_cooling_before_tower));
+                                        float(get_nozzle_temp(it->last_filament_id, it->free_lower_gcode_id, true, false));
+            float       target_temp      = float(get_nozzle_temp(it->next_filament_id, it->free_upper_gcode_id, false, !it->ignore_cooling_before_tower));
             if (p.has_filament_switcher && has_mixed_extruder_types && apply_pre_heating) {
-                const float print_temp = float(get_nozzle_temp(it->next_filament_id, false, false));
+                const float print_temp = float(get_nozzle_temp(it->next_filament_id, it->free_upper_gcode_id, false, false));
                 target_temp            = std::min(target_temp, print_temp - switcher_temp_offset);
             }
             if (p.handle_hotend_as_extruder)
@@ -1042,6 +1074,58 @@ void PreCoolingInjector::inject_hotend_cooling_heating_command(
                    block.next_nozzle_id, false, "Multi extruder pre cooling");
     add_M104_lines(heating_gcode_id, extruder_id, int(target_temp), block.next_filament_id, true, block.next_filament_id,
                    block.next_nozzle_id, true, "Multi extruder pre heating");
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Objects skipped on the printer (EdgeSlicer)
+
+void repeat_pre_heats_after_object_blocks(const UsageBlockBuilder &usage, InsertedLines &inserted_lines)
+{
+    using ObjectBlock = UsageBlockBuilder::ObjectBlock;
+    const std::vector<ObjectBlock> &blocks = usage.object_blocks;
+    if (std::all_of(blocks.begin(), blocks.end(), [&blocks](const ObjectBlock &b) { return b.label == blocks.front().label; }))
+        return;
+
+    // The last block that starts before line `id`, or at it: the line itself is then the M624, what is inserted after it is
+    // in the block.
+    auto block_at = [&blocks](unsigned int id) -> const ObjectBlock * {
+        auto it = std::upper_bound(blocks.begin(), blocks.end(), id, [](unsigned int i, const ObjectBlock &b) { return i < b.start_id; });
+        return it != blocks.begin() && std::prev(it)->end_id != NoLine && id < std::prev(it)->end_id ? &*std::prev(it) : nullptr;
+    };
+    // The filament change a pre-heat for `filament`, written after line `id`, is for.
+    auto next_use = [&usage](unsigned int id, int filament) {
+        const std::vector<FilamentUsageBlock> &uses = usage.filament_blocks;
+        return std::find_if(uses.begin(), uses.end(), [&](const FilamentUsageBlock &use) {
+            return use.lower_gcode_id > id && use.filament_id == filament;
+        });
+    };
+
+    InsertedLines repeats;
+    for (const auto &[line_id, lines] : inserted_lines) {
+        const ObjectBlock *block = block_at(line_id);
+        if (block == nullptr)
+            continue;
+        // "M632 S<filament> ... / M104 ... / M633", as add_M104_lines() writes a pre-heat.
+        for (size_t i = 0; i + 2 < lines.size(); ++i) {
+            int              filament = -1;
+            std::string_view arg(lines[i]);
+            if (!starts_with(arg, "M632 S"))
+                continue;
+            arg.remove_prefix(6);
+            if (!parse_int(arg, filament))
+                continue;
+            const auto         use       = next_use(line_id, filament);
+            const ObjectBlock *use_block = use == usage.filament_blocks.end() ? nullptr : block_at(use->lower_gcode_id);
+            if (use_block != nullptr && use_block->label == block->label)
+                continue;
+            std::vector<std::string> &repeat = repeats[block->end_id];
+            repeat.insert(repeat.end(), lines.begin() + i, lines.begin() + i + 3);
+        }
+    }
+    for (auto &[line_id, lines] : repeats) {
+        std::vector<std::string> &out = inserted_lines[line_id];
+        out.insert(out.end(), lines.begin(), lines.end());
+    }
 }
 
 } // namespace PreCooling

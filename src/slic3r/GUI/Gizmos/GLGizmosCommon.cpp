@@ -1,5 +1,6 @@
 #include "GLGizmosCommon.hpp"
 #include "GizmoSelectionObject.hpp"
+#include "slic3r/GUI/GizmoClipperRadius.hpp"
 
 #include <cassert>
 
@@ -273,8 +274,10 @@ void ObjectClipper::on_update()
         }
         m_old_meshes = std::move(meshes);
 
-        m_active_inst_bb_radius =
-            mo->instance_bounding_box(get_pool()->selection_info()->get_active_instance()).radius();
+        // No instance is the active one while several instances of the object are selected,
+        // as they are when the selection changes with the gizmo open, before it is closed for that.
+        m_active_inst_bb_radius = gizmo_clipper_bb_radius(
+            mo, get_pool()->selection_info()->get_active_instance(), m_active_inst_bb_radius);
     }
 }
 

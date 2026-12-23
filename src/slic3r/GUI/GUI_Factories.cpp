@@ -157,6 +157,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"zaa_speed_scaling", "",15}, {"zaa_max_segment_rate", "",15}
 
                     }},
+    { L("Strength"), {{"resin_rim_layers", "",1}, {"resin_rim_wall_loops", "",2}, {"under_top_infill_layers", "",3}, {"under_top_infill_density", "",3}, {"under_top_infill_scope", "",3}, {"under_top_infill_min_width", "",3}}},
     { L("Support"), {{"brim_type", "",1},{"brim_width", "",2},{"brim_object_gap", "",3},{"brim_flow_ratio", "",3},{"brim_use_efc_outline", "",3},
                     {"brim_filament_id", "",3}, // Orca #17655: per-object brim filament
                     {"enable_support", "",4},{"support_type", "",5},{"support_threshold_angle", "",6}, {"support_threshold_overlap", "",6}, {"support_on_build_plate_only", "",7},

@@ -120,6 +120,25 @@ public:
     unsigned int                                       machine_start_gcode_end_id = (unsigned int) -1;
     unsigned int                                       machine_end_gcode_start_id = (unsigned int) -1;
 
+    // An object's label block, M624 <label> ... M625. The printer drops it whole when it skips the object.
+    struct ObjectBlock
+    {
+        unsigned int start_id;
+        unsigned int end_id;
+        std::string  label;
+    };
+    std::vector<ObjectBlock> object_blocks;
+
+    // Object filament overrides, print by object: a filament's temperature from this line on
+    // (ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG). None on other plates: InjectorParams::filament_nozzle_temps.
+    struct FilamentTemperature
+    {
+        unsigned int line_id;
+        int          filament;
+        int          temperature;
+    };
+    std::vector<FilamentTemperature> filament_temperatures;
+
 private:
     void handle_filament_change(int filament_id, unsigned int line_id, int nozzle_id);
 
@@ -196,7 +215,9 @@ public:
     {}
 
     void build_extruder_free_blocks(const std::vector<FilamentUsageBlock> &filament_blocks, const std::vector<ExtruderUsageBlock> &extruder_blocks);
-    void process_pre_cooling_and_heating(InsertedLines &inserted_lines) const;
+    // filament_temperatures: UsageBlockBuilder's, in line order.
+    void process_pre_cooling_and_heating(InsertedLines &inserted_lines,
+                                         const std::vector<UsageBlockBuilder::FilamentTemperature> &filament_temperatures = {}) const;
 
     const std::vector<ExtruderFreeBlock> &free_blocks() const { return m_free_blocks; }
 
@@ -228,6 +249,13 @@ struct Plan
     std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> group;
     InjectorParams                                              params;
 };
+
+// A Bambu printer skips an object by dropping its label blocks (M624 ... M625) whole, with the pre-heats the injector put in
+// them, and the next object would print with a nozzle that is still pre-cooled. Writes such a pre-heat once more right after
+// its block, unless the filament change it is for is dropped with the object as well. Printed or skipped, the hotend then
+// has its target before that change; when nothing is skipped the added lines set the target the hotend already has.
+// Nothing is added on a plate with one object.
+void repeat_pre_heats_after_object_blocks(const UsageBlockBuilder &usage, InsertedLines &inserted_lines);
 
 // Returns false (and leaves plan alone) when pre_cooling_active(print) is false.
 bool make_plan(const Print &print, Plan &plan);
