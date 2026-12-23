@@ -42,6 +42,7 @@
 #include "Tab.hpp"
 #include "ConfigWizard.hpp"
 #include "../Utils/ASCIIFolding.hpp"
+#include "../Utils/ProfileDescription.hpp"
 #include "../Utils/FixModelByWin10.hpp"
 #include "../Utils/UndoRedo.hpp"
 #include "../Utils/ColorSpaceConvert.hpp"
@@ -1641,7 +1642,7 @@ void PlaterPresetComboBox::update()
         assert(bmp);
 
         wxString name = get_preset_name(preset);
-        preset_descriptions.emplace(name, from_u8(preset.description));
+        preset_descriptions.emplace(name, ProfileDescription::shown(preset.description, preset.is_system));
 
         if (preset.is_default || preset.is_system) {
             //BBS: move system to the end
@@ -2211,7 +2212,7 @@ void TabPresetComboBox::update()
         assert(bmp);
 
         const wxString name = get_preset_name(preset);
-        preset_descriptions.emplace(name, from_u8(preset.description));
+        preset_descriptions.emplace(name, ProfileDescription::shown(preset.description, preset.is_system));
 
         if (preset.is_default || preset.is_system) {
             //BBS: move system to the end

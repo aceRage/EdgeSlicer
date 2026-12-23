@@ -1953,6 +1953,68 @@ TEST_CASE("An object loads up to the component reference budget and fails past i
 // (https://www.w3.org/TR/REC-xml/#AVNormalize). source_file is a raw path, not a config option,
 // so it needs the same attribute helper. Placed at EOF so it does not collide with draft PR #117,
 // which inserts above the paint cases.
+TEST_CASE("External bridge pattern fill order and global fill survive a 3MF round trip", "[3mf][Config][Bridge]")
+{
+    REQUIRE(PrintRegionConfig().has("bridge_pattern"));
+    REQUIRE(PrintRegionConfig().has("bridge_fill_order"));
+    REQUIRE(PrintRegionConfig().has("bridge_global_fill"));
+
+    Model src_model;
+    ModelObject *src_object = src_model.add_object();
+    src_object->name = "bridge-pattern";
+    ModelVolume *part = src_object->add_volume(make_cube(10., 10., 10.));
+    part->name = "part";
+    part->config.set_key_value("bridge_pattern", new ConfigOptionEnum<InfillPattern>(ipSpiralInset));
+    part->config.set_key_value("bridge_fill_order", new ConfigOptionEnum<SurfaceFillOrder>(SurfaceFillOrder::Outward));
+    part->config.set_key_value("bridge_global_fill", new ConfigOptionBool(true));
+    src_object->add_instance();
+    src_object->ensure_on_bed();
+
+    DynamicPrintConfig store_config = DynamicPrintConfig::full_print_config();
+    store_config.set_deserialize_strict({
+        { "bridge_pattern", "contourconcentric" },
+        { "bridge_fill_order", "inward" },
+        { "bridge_global_fill", true },
+    });
+
+    const boost::filesystem::path tmp_root = edge_test::snorca_tests_dir();
+    boost::filesystem::create_directories(tmp_root);
+    Slic3r::set_temporary_dir(tmp_root.string());
+    const std::string test_file = (tmp_root / "bridge_pattern_project.3mf").string();
+
+    StoreParams store_params;
+    store_params.path     = test_file.c_str();
+    store_params.model    = &src_model;
+    store_params.config   = &store_config;
+    store_params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    REQUIRE(store_bbs_3mf(store_params));
+
+    Model                     dst_model;
+    DynamicPrintConfig        dst_config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::EnableSilent };
+    PlateDataPtrs             plate_data;
+    std::vector<Preset*>      project_presets;
+    bool                      is_bbl_3mf = false;
+    Semver                    file_version;
+    REQUIRE(load_bbs_3mf(test_file.c_str(), &dst_config, &ctxt, &dst_model, &plate_data, &project_presets, &is_bbl_3mf, &file_version,
+                         nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::AddDefaultInstances | LoadStrategy::Silence));
+    release_PlateData_list(plate_data);
+    boost::filesystem::remove(test_file);
+
+    REQUIRE(dst_config.has("bridge_pattern"));
+    CHECK(dst_config.opt_enum<InfillPattern>("bridge_pattern") == ipContourConcentric);
+    CHECK(dst_config.opt_enum<SurfaceFillOrder>("bridge_fill_order") == SurfaceFillOrder::Inward);
+    CHECK(dst_config.opt_bool("bridge_global_fill"));
+
+    REQUIRE(dst_model.objects.size() == 1);
+    REQUIRE(dst_model.objects.front()->volumes.size() == 1);
+    const DynamicPrintConfig &part_config = dst_model.objects.front()->volumes.front()->config.get();
+    REQUIRE(part_config.has("bridge_pattern"));
+    CHECK(part_config.opt_enum<InfillPattern>("bridge_pattern") == ipSpiralInset);
+    CHECK(part_config.opt_enum<SurfaceFillOrder>("bridge_fill_order") == SurfaceFillOrder::Outward);
+    CHECK(part_config.opt_bool("bridge_global_fill"));
+}
+
 TEST_CASE("Volume config values with XML special characters survive a 3MF round trip", "[3mf][Regression]")
 {
     const bool bbs_format   = GENERATE(false, true);
