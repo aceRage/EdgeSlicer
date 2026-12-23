@@ -139,8 +139,10 @@ class U1(Moonraker):
         for i in range(TOOLHEADS):
             name = "extruder" if i == 0 else "extruder%d" % i
             objs[name] = {"temperature": 220.0 if printing and self.used[i] else 25.0, "target": self.heaters[name],
-                          "power": 0.0, "nozzle_diameter": float(sl[i].get("nozzle", 0.4) or 0.4), "extruder_index": i,
-                          "can_extrude": printing}
+                          "power": 0.0, "nozzle_diameter": float(sl[i].get("nozzle", 0.4)), "extruder_index": i,
+                          "nozzle_volume_type": sl[i].get("flow", "standard"), "can_extrude": printing}
+            if not objs[name]["nozzle_diameter"]:  # a slot with nozzle 0: a firmware before 1.3.0, which does not report them
+                del objs[name]["nozzle_diameter"], objs[name]["nozzle_volume_type"]
         objs["gcode_move"] = {"speed_factor": self.speed_factor, "speed": 1500.0, "extrude_factor": 1.0}
         objs["fan"] = {"speed": self.fan}
         objs["led cavity_led"] = {"color_data": [[0.0, 0.0, 0.0, self.led]]}

@@ -59,7 +59,7 @@
 	"skirt_start_angle": "-135",
 	"sparse_infill_density": "15",
 	"sparse_infill_speed": "270",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"support_angle": "0",
 	"support_type": "normal(auto)",
 	"support_base_pattern_spacing": "2.5",

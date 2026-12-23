@@ -36,6 +36,9 @@ using namespace nlohmann;
 #define SETTING_OPENGL_PHONG_SSAO "opengl_phong_ssao"
 // Orca #14080
 #define SETTING_OPENGL_PHONG_SMOOTH_NORMALS "opengl_phong_smooth_normals"
+// OrcaSlicer #18534: "disable" or the file name of an environment map.
+#define SETTING_OPENGL_REALISTIC_ENV_MAP "opengl_realistic_env_map"
+#define SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED "disable"
 #define OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY "load_geometry_only"
 // Added later; an older build reads an unknown value as "load all".
 #define OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY_WITH_SETTINGS "load_geometry_with_settings"

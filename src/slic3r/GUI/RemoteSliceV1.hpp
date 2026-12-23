@@ -105,6 +105,8 @@ struct SheetFilament
     std::string type;
     std::string color;        // #RRGGBB
     double      grams { 0. };
+    double      nozzle { 0. }; // the nozzle diameter it was sliced for (U1), 0 = unknown (left out)
+    std::string misfit;        // why the chosen toolhead's nozzle cannot print it (SnapmakerLan::nozzle_misfit)
 };
 
 struct SheetTarget
@@ -116,6 +118,7 @@ struct SheetTarget
     bool        ready { false }; // something usable is loaded
     std::string side;         // "L" / "R" on a two-extruder Bambu printer, else ""
     std::string wire;         // the target in the mapping's wire form: "<ams>-<slot>" (AMS); "" = its position ("0", "1"...)
+    double      nozzle { 0. }; // the toolhead's nozzle diameter (U1), 0 = unknown (left out)
 };
 
 struct Sheet
@@ -145,7 +148,8 @@ nlohmann::json sheet_json(const Sheet& sheet);
 std::string positions_wire(const std::map<int, int>& choice);
 
 // A Snapmaker U1 (toolheads): the send's own refusals as problems - a used filament with no
-// toolhead, a toolhead the printer does not have, an empty toolhead (unless `force`) - and a
+// toolhead, a toolhead the printer does not have, a nozzle that does not fit (SheetFilament::misfit,
+// whatever `force` says), an empty toolhead (unless `force`) - and a
 // material other than the filament's as a warning (the send does not refuse that). Sets can_send
 // and mapping.
 void check_toolheads(Sheet& sheet, bool force);

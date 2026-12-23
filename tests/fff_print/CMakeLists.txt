@@ -7,13 +7,19 @@ add_executable(${_TEST_NAME}_tests
 	test_extrusion_processor.cpp
 	test_height_slowdown.cpp
 	test_infill_retraction_mode.cpp
+	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
 	test_fill.cpp
+	test_lightning_regions.cpp
+	test_octree_regions.cpp
 	test_narrow_solid_infill.cpp
 	test_flow.cpp
 	test_small_area_infill_flow_compensation.cpp
 	test_gcode.cpp
 	test_cooling.cpp
+	test_filament_max_print_speed.cpp
+	test_adaptive_flow_table_gcode.cpp
+	test_layer_time_smoothing_custom_gcode.cpp
 	test_bambu_cooling.cpp
 	test_mass_limited_acceleration.cpp
 	test_min_layer_time_pause.cpp
@@ -46,6 +52,8 @@ add_executable(${_TEST_NAME}_tests
 	test_exclude_object_tolerance.cpp
 	test_gcode_file_header.cpp
 	test_tower_labels_and_order.cpp
+	test_tool_change_skip_block.cpp
+	test_toolchange_restart_extra.cpp
 	test_small_print_options.cpp
 	test_locked_zag_width_validation.cpp
 	test_preload_validate.cpp
@@ -98,9 +106,12 @@ add_executable(${_TEST_NAME}_tests
 	test_offset_layers.cpp
 	test_curved_tops.cpp
 	test_surface_filaments.cpp
+	test_paint_outer_wall.cpp
 	test_feature_filament_parts.cpp
 	test_overlap_carving.cpp
 	test_perimeters.cpp
+	test_first_layer_infill_first.cpp
+	test_resin_rim.cpp
 	test_counterbore_bridging.cpp
 	test_extra_perimeters.cpp
 	test_seam_position.cpp
@@ -119,6 +130,7 @@ add_executable(${_TEST_NAME}_tests
 	test_tree_support.cpp
 	test_tree_support_path_anchors.cpp
 	test_organic_foot_gap.cpp
+	test_organic_group_interface.cpp
 	test_ooze_prevention_bambu.cpp
 	test_support_overlap_check.cpp
 	test_support_interface.cpp
@@ -142,7 +154,9 @@ add_executable(${_TEST_NAME}_tests
 	test_extra_bridge_layer_determinism.cpp
 	test_bridge_controls.cpp
 	test_bridge_anchor.cpp
+	test_bridge_pattern.cpp
 	test_first_filament_toolchange.cpp
+	test_start_gcode_nozzle_wait.cpp
 	test_bed_leveling_tool_gcode.cpp
 	test_ironing_overrides.cpp
 	test_bed_temperature.cpp
@@ -166,6 +180,7 @@ add_executable(${_TEST_NAME}_tests
 	test_filament_map_roundtrip.cpp
 	test_filament_map_bounds.cpp
 	test_core_guards.cpp
+	test_layer_time_smoothing_filament.cpp
 	test_layer_time_spread_gcode.cpp
 	test_consistent_layer_time.cpp
 	)

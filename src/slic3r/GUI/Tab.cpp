@@ -94,6 +94,8 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "ExtruderSettingsDialog.hpp"
 #include "libslic3r/NozzleStripModel.hpp"
 #include "FlowVariantEdit.hpp"
+#include "FlowTableField.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
@@ -3724,6 +3726,7 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Walls and surfaces"), L"param_wall_surface");
         optgroup->append_single_option_line("wall_sequence", "quality_settings_wall_and_surfaces#walls-printing-order");
         optgroup->append_single_option_line("is_infill_first", "quality_settings_wall_and_surfaces#print-infill-first");
+        optgroup->append_single_option_line("first_layer_infill_first", "quality_settings_wall_and_surfaces#print-infill-first-on-first-layer");
         optgroup->append_single_option_line("wall_direction", "quality_settings_wall_and_surfaces#wall-loop-direction");
         optgroup->append_single_option_line("print_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio");
         optgroup->append_single_option_line("top_solid_infill_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio");
@@ -3759,6 +3762,9 @@ void TabPrint::build()
 	    optgroup->append_single_option_line("internal_bridge_flow", "quality_settings_bridging#flow-ratio");
         optgroup->append_single_option_line("bridge_density", "quality_settings_bridging#bridge-density");
         optgroup->append_single_option_line("internal_bridge_density", "quality_settings_bridging#bridge-density");
+        optgroup->append_single_option_line("bridge_pattern", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("bridge_fill_order", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("bridge_global_fill", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("bridge_expansion_extra");
         optgroup->append_single_option_line("thick_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("thick_internal_bridges", "quality_settings_bridging#thick-bridges");
@@ -3793,6 +3799,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("undertop_surface_pattern", "fill-patterns#Infill of the top surface and bottom surface");
         optgroup->append_single_option_line("top_shell_layers");
         optgroup->append_single_option_line("top_shell_thickness");
+        optgroup->append_single_option_line("resin_rim_layers");
+        optgroup->append_single_option_line("resin_rim_wall_loops");
         optgroup->append_single_option_line("top_layer_direction", "strength_settings_infill#top-direction");
         optgroup->append_single_option_line("top_surface_expansion", "strength_settings_top_bottom_shells#surface-expansion");
         optgroup->append_single_option_line("top_surface_expansion_margin", "strength_settings_top_bottom_shells#surface-expansion-margin");
@@ -3826,6 +3834,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("adaptive_infill_interior_density", "strength_settings_patterns#interior-density");
         optgroup->append_single_option_line("adaptive_infill_gradient", "strength_settings_patterns#adaptive-gradient");
         optgroup->append_single_option_line("gyroid_optimized", "strength_settings_patterns#gyroid-optimized");
+        optgroup->append_single_option_line("under_top_infill_layers");
+        optgroup->append_single_option_line("under_top_infill_density");
+        optgroup->append_single_option_line("under_top_infill_scope");
+        optgroup->append_single_option_line("under_top_infill_min_width");
         optgroup->append_single_option_line("sparse_infill_smooth_factor", "strength_settings_infill#sparse-infill-smooth-factor");
         optgroup->append_single_option_line("infill_direction", "strength_settings_infill#direction");
         optgroup->append_single_option_line("sparse_infill_rotate_template", "strength_settings_infill_rotation_template_metalanguage");
@@ -5900,8 +5912,14 @@ void TabPrintModel::on_value_change(const std::string& opt_key, const boost::any
             for (auto config : m_object_configs)
                 config.second->erase(k);
             m_all_keys.erase(std::remove(m_all_keys.begin(), m_all_keys.end(), k), m_all_keys.end());
+            // The arrow put back the shown slot only; the edit had written every one (below).
+            if (is_process_flow_variant_option(k))
+                m_config->apply_only(m_prints.get_selected_preset().config, {k});
         }
     } else if (set) {
+        // The field wrote slot 0 (Standard). There is no flow type to choose here, so the typed value is the
+        // object's on a High Flow nozzle as well.
+        fill_process_flow_slots(*m_config, k);
         for (auto config : m_object_configs)
             config.second->apply_only(*m_config, {k});
         m_all_keys = concat(m_all_keys, {k});
@@ -6896,8 +6914,10 @@ void TabFilament::build()
         //BBS
         optgroup = page->new_optgroup(L("Volumetric speed limitation"), L"param_volumetric_speed");
         optgroup->append_single_option_line("filament_max_volumetric_speed");
+        optgroup->append_single_option_line("filament_max_print_speed"); // Edge
         // Orca #12688 / Bambu Studio: cap the flow at the fit of layer height and line width as well.
         optgroup->append_single_option_line("filament_adaptive_volumetric_speed");
+        optgroup->append_single_option_line("filament_adaptive_flow_table"); // Edge: shown while the box above is on
 
         // Per-nozzle process P4 (spec 09-07 "Phase 5"): values this filament takes on particular nozzles, e.g. a hotter
         // temperature and a higher volumetric speed on a 0.6. Resolved when the print is sliced
@@ -7165,10 +7185,40 @@ void TabFilament::build()
         [](const std::string& key) { return is_filament_flow_variant_option(key); });
 }
 
+// Edge: what the adaptive flow table is shown against: the current process's outer wall line and layer height, and the
+// filament's own limit of the flow type on the page.
+void TabFilament::update_adaptive_flow_table()
+{
+    auto* field = m_active_page ? dynamic_cast<FlowTableField*>(m_active_page->get_field("filament_adaptive_flow_table")) : nullptr;
+    if (field == nullptr || m_config == nullptr || m_preset_bundle == nullptr)
+        return;
+    const unsigned int        variant = (unsigned int) flow_variant_view_index();
+    const DynamicPrintConfig& print   = m_preset_bundle->prints.get_edited_preset().config;
+    const auto*               nozzles = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    const double              nozzle  = nozzles != nullptr && !nozzles->values.empty() ? nozzles->values.front() : 0.4;
+    FlowTableField::Context   context;
+    for (const char* key : { "outer_wall_line_width", "line_width" })
+        if (context.line_width <= 0. && print.has(key))
+            context.line_width = print.get_abs_value(key, nozzle);
+    if (context.line_width <= 0.)
+        context.line_width = Flow::auto_extrusion_width(frExternalPerimeter, float(nozzle));
+    if (const auto* ratio = m_config->option<ConfigOptionFloats>("filament_flow_ratio"); ratio != nullptr && !ratio->values.empty())
+        context.flow_ratio = ratio->get_at(variant);
+    if (!(context.flow_ratio > 0.))
+        context.flow_ratio = 1.;
+    const auto*  coefficients = m_config->option<ConfigOptionStrings>("volumetric_speed_coefficients");
+    const auto*  max_flow     = m_config->option<ConfigOptionFloats>("filament_max_volumetric_speed");
+    context.fallback = default_adaptive_flow_rows(coefficients != nullptr && !coefficients->values.empty() ? coefficients->get_at(variant) : std::string(),
+                                                  max_flow != nullptr && !max_flow->values.empty() ? max_flow->get_at(variant) : 0.,
+                                                  print.has("layer_height") ? print.opt_float("layer_height") : 0.2, context.line_width, nozzle);
+    field->set_context(context);
+}
+
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
 void TabFilament::reload_config()
 {
     refresh_flow_variant_view();
+    update_adaptive_flow_table();
     this->compatible_widget_reload(m_compatible_printers);
     this->compatible_widget_reload(m_compatible_prints);
     Tab::reload_config();
@@ -7662,14 +7712,14 @@ void TabFilament::toggle_options()
         bool pa = m_config->opt_bool("enable_pressure_advance", variant_index);
         toggle_option("pressure_advance", pa);
 
-        // Orca #12688: the fit needs six usable coefficients, which only a calibrated profile carries. A line
-        // that is already on stays editable, so it can always be switched off.
+        // Edge: adaptive volumetric speed takes the user's own table, so it no longer needs the coefficients of a
+        // calibrated profile (Orca #12688). The table shows while it is on.
         {
             const auto *adaptive = m_config->option<ConfigOptionBoolsNullable>("filament_adaptive_volumetric_speed");
             const bool  adaptive_on = adaptive != nullptr && !adaptive->values.empty() && !adaptive->is_nil(size_t(variant_index)) &&
                                       adaptive->get_at(size_t(variant_index));
-            toggle_option("filament_adaptive_volumetric_speed",
-                adaptive_on || parse_volumetric_speed_coefficients(m_config->opt_string("volumetric_speed_coefficients", (unsigned int) variant_index)).valid);
+            toggle_line("filament_adaptive_flow_table", adaptive_on);
+            update_adaptive_flow_table();
         }
 
         // BBS: 控制床温选项的显示

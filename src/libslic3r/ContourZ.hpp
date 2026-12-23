@@ -290,7 +290,7 @@ struct ContourZSampleInput
     double hit_distance = 0.0;
     Vec3d  hit_normal   = Vec3d(0.0, 0.0, 1.0);
 
-    // Layer geometry.
+    // Layer geometry, both Z measured from the bottom of the object (without a raft).
     double print_z = 0.0;
     double slice_z = 0.0;
     double height  = 0.2;

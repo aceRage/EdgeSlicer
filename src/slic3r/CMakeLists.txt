@@ -160,6 +160,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/ExtrusionCalibration.cpp
     GUI/ExtrusionCalibration.hpp
     GUI/Field.cpp
+    GUI/FlowTableField.cpp
+    GUI/FlowTableField.hpp
     GUI/Field.hpp
     GUI/FilamentColorUtils.cpp
     GUI/FilamentColorUtils.hpp
@@ -887,6 +889,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Selection.cpp
     GUI/Selection.hpp
     GUI/SelectedSingleInstance.hpp
+    GUI/GizmoClipperRadius.hpp
     GUI/SelectionLocalDisplacement.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp

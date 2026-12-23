@@ -2,14 +2,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
 #include <numeric>
+#include <random>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -274,7 +278,7 @@ TEST_CASE("Sparse plane-path anchors match the printed infill", "[Fill][Internal
     const AABBTreeLines::LinesDistancer<Line> printed_tree(to_lines(printed));
 
     // Orca: Exclude perimeter connections: anchoring and extrusion can trim those differently.
-    const Polylines anchors = intersection_pl(layer.generate_sparse_infill_polylines_for_anchoring(nullptr, nullptr, nullptr),
+    const Polylines anchors = intersection_pl(layer.generate_sparse_infill_polylines_for_anchoring(nullptr, nullptr),
                                               shrink(to_polygons(layer.lslices), scale_(3.)));
     REQUIRE_FALSE(anchors.empty());
     double max_distance = 0.;
@@ -970,6 +974,168 @@ TEST_CASE("Infill rotation template layer count modifier holds each angle for N 
     REQUIRE(run_lengths.size() > 3);
     const std::vector<int> interior(run_lengths.begin() + 1, run_lengths.end() - 1);
     CHECK(std::count(interior.begin(), interior.end(), 2) == int(interior.size()));
+}
+
+// EdgeSlicer: the angles (in degrees) of the first layers of a sliced object for a list of rotation templates, worked out
+// on a thread of their own: a template that never ends then fails the test instead of blocking the test run.
+struct TemplateAngles
+{
+    std::vector<std::string>         templates;
+    std::vector<std::vector<double>> angles; // of each template
+    std::atomic<size_t>              done { 0 };
+    Print                            print;
+};
+
+static std::shared_ptr<TemplateAngles> angles_of_templates(std::vector<std::string> templates, double fixed_angle = 45.)
+{
+    auto run = std::make_shared<TemplateAngles>();
+    run->templates = std::move(templates);
+    run->angles.resize(run->templates.size());
+    Slic3r::Test::init_and_process_print({Slic3r::make_cube(10, 10, 4)}, run->print,
+                                         {{"layer_height", 0.2}, {"initial_layer_print_height", 0.2}});
+    // On a time-out the thread is left spinning; it owns all it reads.
+    std::thread([run, fixed_angle]() {
+        const PrintObject *object = run->print.objects().front();
+        for (size_t i = 0; i < run->templates.size(); ++i) {
+            for (const Layer *layer : object->layers())
+                run->angles[i].push_back(Geometry::rad2deg(calculate_infill_rotation_angle(object, layer->id(), fixed_angle, run->templates[i])));
+            ++run->done;
+        }
+    }).detach();
+
+    size_t seen  = 0;
+    auto   since = std::chrono::steady_clock::now();
+    while (seen < run->templates.size() && std::chrono::steady_clock::now() - since < std::chrono::seconds(20)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (const size_t done = run->done; done != seen) {
+            seen  = done;
+            since = std::chrono::steady_clock::now();
+        }
+    }
+    return run;
+}
+
+TEST_CASE("Infill rotation template of a one-time and set-up instructions ends", "[Fill][RotationTemplate][Regression]")
+{
+    const std::vector<std::pair<std::string, std::vector<double>>> expected = {
+        // These never ended: from the second layer on nothing but "+30*" is left, which takes no layer.
+        { "90!, +30*",           { 90, 120, 150, 180, 210, 240 } },
+        { "45*!, +30*",          { 75, 105, 135, 165, 195, 225 } },
+        { "90!, +30*, +10*",     { 90, 130, 170, 210, 250, 290 } },
+        { "90!, 45*",            { 90, 45, 45, 45, 45, 45 } },
+        { "90!, 45!, +30*",      { 90, 45, 75, 105, 135, 165 } },
+        // Their neighbours keep their angles.
+        { "90, +30*",            { 90, 120, 90, 120, 90, 120 } },
+        { "+30*",                { 30, 60, 90, 120, 150, 180 } },
+        { "90!, +30",            { 90, 120, 150, 180, 210, 240 } },
+        { "90!, 45*, +30",       { 90, 75, 75, 75, 75, 75 } },
+        { "90!, +30*, +10, +5*", { 90, 130, 175, 220, 265, 310 } },
+        { "90!",                 { 90, 90, 90, 90, 90, 90 } },
+        { "45*2, +10",           { 45, 45, 55, 45, 45, 55 } },
+        { "+30, 90!",            { 30, 90, 120, 150, 180, 210 } },
+        { "10*0, +20!, +5",      { 30, 35, 15, 15, 15, 15 } },
+        { "0/2, 90N2",           { 0, 0, 90, 90, 0, 0 } },
+    };
+    std::vector<std::string> templates;
+    for (const auto &e : expected)
+        templates.push_back(e.first);
+
+    const auto run = angles_of_templates(templates);
+    INFO("never ends: " << (run->done.load() < templates.size() ? templates[run->done.load()] : std::string("none")));
+    REQUIRE(run->done.load() == templates.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        CAPTURE(templates[i]);
+        REQUIRE(run->angles[i].size() == 20);
+        for (size_t layer = 0; layer < expected[i].second.size(); ++layer) {
+            CAPTURE(layer);
+            CHECK(run->angles[i][layer] == Approx(expected[i].second[layer]).margin(1e-6));
+        }
+    }
+}
+
+TEST_CASE("Every infill rotation template ends", "[Fill][RotationTemplate]")
+{
+    std::mt19937 rng(20261222);
+    auto pick = [&rng](const std::vector<const char *> &from) { return std::string(from[rng() % from.size()]); };
+    std::vector<std::string> templates;
+    // Instructions as the template field lets them through ...
+    for (int i = 0; i < 2500; ++i) {
+        std::string t;
+        for (int n = 1 + int(rng() % 4); n > 0; --n) {
+            if (! t.empty())
+                t += pick({", ", ",", " "});
+            if (rng() % 8 == 0)
+                t += pick({"B", "T", "B!", "T!", "#2", "#3!"});
+            else
+                t += pick({"", "+", "-"}) + pick({"0", "5", "30", "90", "22.5"}) + pick({"", "", "%"}) + pick({"", "", "*", "*0", "*2"}) +
+                     pick({"", "", "/", "N", "n", "Z", "z", "$", "$", "L", "l", "U", "u", "Q", "q", "~", "^", "|", "#"}) + pick({"", "", "-"}) +
+                     pick({"", "", "1", "3", "0.5", "12"}) + pick({"", "", "mm", "cm", "m", "%", "#", "'", "\"", "B", "T"}) + pick({"", "", "!", "!", "*"});
+        }
+        templates.push_back(std::move(t));
+    }
+    // ... and any characters it can hold.
+    const std::string alphabet = "0123456789.+-*!%/NnZz$LlUuQq~^|#'\"cmBT, +*!, 09";
+    for (int i = 0; i < 2500; ++i) {
+        std::string t;
+        for (int n = 1 + int(rng() % 9); n > 0; --n)
+            t += alphabet[rng() % alphabet.size()];
+        templates.push_back(std::move(t));
+    }
+
+    const auto run = angles_of_templates(templates);
+    INFO("never ends: " << (run->done.load() < templates.size() ? templates[run->done.load()] : std::string("none")));
+    REQUIRE(run->done.load() == templates.size());
+    size_t not_finite = 0;
+    for (size_t i = 0; i < templates.size(); ++i) {
+        // A repeated range ("*2") shorter than a layer can end up empty.
+        const size_t star = templates[i].find('*');
+        if (star != std::string::npos && star + 1 < templates[i].size() && templates[i][star + 1] > '0' && templates[i][star + 1] <= '9')
+            continue;
+        if (std::any_of(run->angles[i].begin(), run->angles[i].end(), [](double a) { return ! std::isfinite(a); })) {
+            UNSCOPED_INFO("not an angle: " << templates[i]);
+            ++not_finite;
+        }
+    }
+    CHECK(not_finite == 0);
+}
+
+TEST_CASE("Arcsine joint of the infill rotation template has an angle at the end of its range", "[Fill][RotationTemplate][Regression]")
+{
+    // "+45$0.1mm" is shorter than a layer, "+60$0.6mm" ends with a layer up to rounding.
+    const auto run = angles_of_templates({"+45$0.1mm", "+60$0.6mm", "+45$3"});
+    REQUIRE(run->done.load() == 3);
+    for (size_t layer = 0; layer < 20; ++layer) {
+        CAPTURE(layer);
+        CHECK(run->angles[0][layer] == Approx(45. * (layer + 1)));
+        CHECK(std::isfinite(run->angles[1][layer]));
+        if (layer % 3 == 2) {
+            CHECK(run->angles[1][layer] == Approx(20. * (layer + 1)));
+            CHECK(run->angles[2][layer] == Approx(15. * (layer + 1)));
+        }
+    }
+    CHECK(run->angles[2][0] == Approx(17.6322).margin(1e-3));
+
+    // The layers without an angle were printed without infill, top and bottom surface included.
+    Print print;
+    Slic3r::Test::init_and_process_print({Slic3r::make_cube(20, 20, 4)}, print,
+                                         {{"sparse_infill_rotate_template", "+45$0.1mm"},
+                                          {"solid_infill_rotate_template", "+45$0.1mm"},
+                                          {"sparse_infill_pattern", "grid"},
+                                          {"layer_height", 0.2},
+                                          {"initial_layer_print_height", 0.2}});
+    for (const Layer *layer : print.objects().front()->layers()) {
+        CAPTURE(layer->id());
+        CHECK(std::any_of(layer->regions().begin(), layer->regions().end(), [](const LayerRegion *r) { return ! r->fills.empty(); }));
+    }
+}
+
+TEST_CASE("Infill rotation template without an angle keeps the infill direction", "[Fill][RotationTemplate][Regression]")
+{
+    // The template field accepts "B" and "T!". Without a list of angles this was a division by zero.
+    const auto run = angles_of_templates({"B", "T!", " ", ","}, 30.);
+    REQUIRE(run->done.load() == 4);
+    for (const std::vector<double> &angles : run->angles)
+        CHECK(std::all_of(angles.begin(), angles.end(), [](double a) { return std::abs(a - 30.) < 1e-9; }));
 }
 
 TEST_CASE("Z anti-aliasing keeps the infill rotation template's step", "[Fill]")
@@ -2609,7 +2775,7 @@ TEST_CASE("Adaptive TPMS anchors match the printed infill", "[Fill][TpmsAdaptive
     const AABBTreeLines::LinesDistancer<Line> printed_tree(to_lines(printed));
 
     // Exclude the perimeter connections, which anchoring and extrusion trim differently.
-    const Polylines anchors = intersection_pl(layer.generate_sparse_infill_polylines_for_anchoring(nullptr, nullptr, nullptr),
+    const Polylines anchors = intersection_pl(layer.generate_sparse_infill_polylines_for_anchoring(nullptr, nullptr),
                                               shrink(to_polygons(layer.lslices), scale_(3.)));
     REQUIRE_FALSE(anchors.empty());
     double max_distance = 0.;
@@ -2623,11 +2789,12 @@ TEST_CASE("Adaptive TPMS anchors match the printed infill", "[Fill][TpmsAdaptive
 // Orca #16274 (OD2): separated infills and per-body octrees. Catch2 v2 port of upstream's cases.
 // ---------------------------------------------------------------------------------------------------
 
-// Orca: Slices the meshes as the parts of one object, where they are.
+// Orca: Slices the meshes as the parts of one object, where they are, with modifiers of their own config.
 // EdgeSlicer: our Test::init_print() arranges and centres the first part, so the parts are added here
 // uncentred to one instance at the bed origin: the same mesh then lands at the same bed position in
 // every print, which unmatched_between_prints() relies on.
-static Print &slice_parts(Print &print, DynamicPrintConfig config, const std::vector<TriangleMesh> &parts)
+static Print &slice_parts(Print &print, DynamicPrintConfig config, const std::vector<TriangleMesh> &parts,
+                          const std::vector<std::pair<TriangleMesh, DynamicPrintConfig>> &modifiers = {})
 {
     config.set_deserialize_strict({{"layer_height", 0.2},
                                    {"initial_layer_print_height", 0.2},
@@ -2639,6 +2806,8 @@ static Print &slice_parts(Print &print, DynamicPrintConfig config, const std::ve
     object->name = "parts.stl";
     for (const TriangleMesh &part : parts)
         object->add_volume(TriangleMesh(part), ModelVolumeType::MODEL_PART, false);
+    for (const auto &[mesh, modifier_config] : modifiers)
+        object->add_volume(TriangleMesh(mesh), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(modifier_config);
     object->add_instance()->set_offset(Vec3d(0., 0., 0.)); // bed coordinates = mesh coordinates, as upstream's regions expect
     object->ensure_on_bed();
     print.auto_assign_extruders(object);
@@ -2827,6 +2996,39 @@ TEST_CASE("Adaptive infill fills each body like the body sliced alone", "[Fill][
     const std::pair<double, double> unmatched = frame_and_pillar_unmatched(config);
     CHECK(unmatched.first < 0.02);
     CHECK(unmatched.second < 0.02);
+}
+
+TEST_CASE("Adaptive infill of a modifier leaves the density of the other regions", "[Fill][Regression]")
+{
+    const std::string pattern = GENERATE("adaptivecubic", "supportcubic");
+    CAPTURE(pattern);
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"sparse_infill_pattern", pattern},
+                                   {"sparse_infill_density", "15%"},
+                                   {"top_shell_layers", 0},
+                                   {"bottom_shell_layers", 0}});
+    TriangleMesh bodies = make_cube(30, 30, 6), second = make_cube(30, 30, 6);
+    second.translate(40, 0, 0);
+    bodies.merge(second);
+    // Orca: A denser modifier over the right half of the second body.
+    TriangleMesh modifier = make_cube(20, 40, 10);
+    modifier.translate(55, -5, -2);
+    DynamicPrintConfig dense = config;
+    dense.set_deserialize_strict({{"sparse_infill_density", "60%"}});
+    // EdgeSlicer: the modifier takes the density only; a whole config would also give it the extruder and more.
+    DynamicPrintConfig modifier_config;
+    modifier_config.set_key_value("sparse_infill_density", dense.option("sparse_infill_density")->clone());
+    Print print, print_sparse, print_dense;
+    slice_parts(print, config, {bodies}, {{modifier, modifier_config}});
+    slice_parts(print_sparse, config, {bodies});
+    slice_parts(print_dense, dense, {bodies});
+
+    // Orca: Bed regions 3 mm inside the walls and the modifier, away from the links along them.
+    auto rect = [](double x0, double y0, double x1, double y1) {
+        return Polygon({Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1), Point::new_scale(x0, y1)});
+    };
+    CHECK(unmatched_between_prints(print, print_sparse, erInternalInfill, {rect(3, 3, 27, 27), rect(43, 3, 52, 27)}) < 0.02);
+    CHECK(unmatched_between_prints(print, print_dense, erInternalInfill, {rect(58, 3, 67, 27)}) < 0.02);
 }
 
 // EdgeSlicer: the connected-body pass (Orca #14674 / #16274) on the two-cube object: two bodies, each with
