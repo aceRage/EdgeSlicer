@@ -74,7 +74,7 @@ size_t notice_count(std::initializer_list<ConfigBase::SetDeserializeItem> change
     return notices(config).size();
 }
 
-bool contains(const std::string &text, const std::string &what) { return text.find(what) != std::string::npos; }
+bool has_text(const std::string &text, const std::string &what) { return text.find(what) != std::string::npos; }
 
 } // namespace
 
@@ -103,9 +103,9 @@ TEST_CASE("Infill vibration: one text names each pattern once, with the highest 
     check.note(ipGyroid, 10000);
     check.note(ipCrossHatch, 20000);
     const std::string text = check.message();
-    CHECK(contains(text, "Honeycomb, Gyroid infill at 15000 mm/s"));
-    CHECK(contains(text, "below 10000 mm/s"));
-    CHECK(contains(text, "Cross Hatch"));
+    CHECK(has_text(text, "Honeycomb, Gyroid infill at 15000 mm/s"));
+    CHECK(has_text(text, "below 10000 mm/s"));
+    CHECK(has_text(text, "Cross Hatch"));
     // Another path order gives the same text: a closed notice is recognised by it.
     InfillVibrationCheck other;
     other.note(ipHoneycomb, 15000);
@@ -136,7 +136,7 @@ TEST_CASE("Infill vibration: a slice warns once, for the acceleration in force",
     SECTION("Gyroid at the threshold: one notice that names it") {
         const std::vector<std::string> found = notices(vibrating_config());
         REQUIRE(found.size() == 1);
-        CHECK(contains(found.front(), "Gyroid infill at 10000 mm/s"));
+        CHECK(has_text(found.front(), "Gyroid infill at 10000 mm/s"));
     }
     SECTION("the other two patterns") {
         CHECK(notice_count({ { "sparse_infill_pattern", "honeycomb" } }) == 1);
@@ -167,7 +167,7 @@ TEST_CASE("Infill vibration: a slice warns once, for the acceleration in force",
         config.set_deserialize_strict({ { "sparse_infill_acceleration", "15000" }, { "machine_max_acceleration_extruding", "12000,12000" } });
         const std::vector<std::string> found = notices(config);
         REQUIRE(found.size() == 1);
-        CHECK(contains(found.front(), "at 12000 mm/s"));
+        CHECK(has_text(found.front(), "at 12000 mm/s"));
         // Klipper: the X and Y limits count too.
         CHECK(notice_count({ { "gcode_flavor", "klipper" }, { "machine_max_acceleration_x", "20000,20000" }, { "machine_max_acceleration_y", "20000,20000" } }) == 1);
         CHECK(notice_count({ { "gcode_flavor", "klipper" }, { "machine_max_acceleration_x", "20000,20000" }, { "machine_max_acceleration_y", "5000,5000" } }) == 0);
@@ -257,7 +257,7 @@ TEST_CASE("Infill vibration: the value of the nozzle that prints the infill", "[
     CHECK(notices(config_for(1)).empty());
     const std::vector<std::string> found = notices(config_for(2));
     REQUIRE(found.size() == 1);
-    CHECK(contains(found.front(), "at 12000 mm/s"));
+    CHECK(has_text(found.front(), "at 12000 mm/s"));
 }
 
 TEST_CASE("Infill vibration: the value of the nozzle's flow type", "[InfillVibration]")
@@ -276,5 +276,5 @@ TEST_CASE("Infill vibration: the value of the nozzle's flow type", "[InfillVibra
     CHECK(notices(config_for(fvtStandard)).empty());
     const std::vector<std::string> found = notices(config_for(fvtHighFlow));
     REQUIRE(found.size() == 1);
-    CHECK(contains(found.front(), "at 12000 mm/s"));
+    CHECK(has_text(found.front(), "at 12000 mm/s"));
 }
