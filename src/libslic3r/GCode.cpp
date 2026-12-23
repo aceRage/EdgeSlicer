@@ -5478,12 +5478,20 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         }
 
         {
+            // Per-nozzle process P4: by the tools the G-code names, like the config block.
+            DynamicPrintConfig per_tool;
+            if (!m_writer.output_tools().empty())
+                filament_values_to_tool_space(per_tool, m_config, m_writer.output_tools());
+            auto list_of = [&per_tool](const ConfigOptionFloats& by_filament, const char* key) {
+                const ConfigOption* by_tool = per_tool.option(key);
+                return by_tool != nullptr ? by_tool->serialize() : by_filament.serialize();
+            };
             std::string filament_density_list = "; filament_density: ";
-            (filament_density_list += m_config.filament_density.serialize()) += '\n';
+            (filament_density_list += list_of(m_config.filament_density, "filament_density")) += '\n';
             file.writeln(filament_density_list);
 
             std::string filament_diameter_list = "; filament_diameter: ";
-            (filament_diameter_list += m_config.filament_diameter.serialize()) += '\n';
+            (filament_diameter_list += list_of(m_config.filament_diameter, "filament_diameter")) += '\n';
             file.writeln(filament_diameter_list);
 
             coordf_t max_height_z = -1;
@@ -5520,7 +5528,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             for (size_t idx = 0; idx < used_filaments.size(); ++idx) {
                 if (idx != 0)
                     out << ',';
-                out << used_filaments[idx] + 1;
+                out << m_writer.output_tool(used_filaments[idx]) + 1; // its own number unless it moved
             }
             file.writeln(out.str());
 
