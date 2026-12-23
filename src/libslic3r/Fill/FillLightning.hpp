@@ -23,6 +23,8 @@ public:
     bool is_self_crossing() override { return false; }
 
     Generator   *generator { nullptr };
+    // EdgeSlicer: index of the layer in the generator, which has no raft layers. layer_id counts them when printing.
+    size_t       tree_layer_id { 0 };
 protected:
     Fill* clone() const override { return new Filler(*this); }
 

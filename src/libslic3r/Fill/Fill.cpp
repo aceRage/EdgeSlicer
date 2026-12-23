@@ -2062,8 +2062,11 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
             assert(fill_concentric != nullptr);
             fill_concentric->print_config = &this->object()->print()->config();
             fill_concentric->print_object_config = &this->object()->config();
-        } else if (surface_fill.params.pattern == ipLightning)
-            dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
+        } else if (surface_fill.params.pattern == ipLightning) {
+            auto *lightning          = dynamic_cast<FillLightning::Filler*>(f.get());
+            lightning->generator     = lightning_generator;
+            lightning->tree_layer_id = this->id() - this->object()->get_layer(0)->id(); // We need to subtract raft layers.
+        }
         // calculate flow spacing for infill pattern generation
         bool using_internal_flow = ! surface_fill.surface.is_solid() && ! surface_fill.params.bridge;
         double link_max_length = 0.;
@@ -2357,8 +2360,11 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         f->print_config        = &this->object()->print()->config();
         f->print_object_config = &this->object()->config();
 
-        if (surface_fill.params.pattern == ipLightning)
-            dynamic_cast<FillLightning::Filler *>(f.get())->generator = lightning_generator;
+        if (surface_fill.params.pattern == ipLightning) {
+            auto *lightning          = dynamic_cast<FillLightning::Filler *>(f.get());
+            lightning->generator     = lightning_generator;
+            lightning->tree_layer_id = f->layer_id;
+        }
 
         // calculate flow spacing for infill pattern generation
         double link_max_length = 0.;
