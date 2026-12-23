@@ -31,7 +31,11 @@ void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dial
 void register_view_tools(CommandCatalog& catalog); // The view: window_list, window_screenshot, view_set
 // Edge: the project, its objects and its plates.
 void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save, undo, redo
-void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, object_select
+void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, object_select, object_menu, object_menu_click
+// The names of the icons beside an object list row's name, from the key its bitmap was composed under
+// (ObjectDataViewModel::UpdateBitmapForNode): "warning", "cut", "filament_overrides" (the spool badge), and any
+// other badge by its icon name. Empty for an empty key (the row shows no name icon). For tests.
+std::vector<std::string> name_icons_from_key(std::string key, const std::string& warning_icon_name, bool has_lock, bool is_volume);
 void register_scene_tools(CommandCatalog& catalog);   // Scene (Y2): add_shape, add_volume, transform_objects, set_instance_count, delete_objects
 void register_height_range_tools(CommandCatalog& catalog); // Height ranges (Y4) + VLH profile (PR-14)
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice, get_gcode_layers, plate_arrange
