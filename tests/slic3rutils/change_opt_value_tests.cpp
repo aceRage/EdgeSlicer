@@ -149,8 +149,7 @@ static DynamicPrintConfig u1_standard_and_high_flow()
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_num_filaments(2);
     config.option<ConfigOptionStrings>("process_flow_support", true)->values = { "standard", "high_flow" };
-    config.set_key_value("filament_volume_type", new ConfigOptionEnumsGeneric(&ConfigOptionEnum<FilamentVolumeType>::get_enum_values(),
-                                                                              { int(fvtStandard), int(fvtHighFlow) }));
+    config.option<ConfigOptionEnumsGeneric>("filament_volume_type", true)->values = { int(fvtStandard), int(fvtHighFlow) };
     config.set_key_value("outer_wall_speed", new ConfigOptionFloats{ 200., 500. });
     config.set_key_value("inner_wall_speed", new ConfigOptionFloats{ 300., 600. });
     config.set_key_value("overhang_1_4_speed", new ConfigOptionFloatsOrPercents{ FloatOrPercent{ 60, false }, FloatOrPercent{ 70, false } });
