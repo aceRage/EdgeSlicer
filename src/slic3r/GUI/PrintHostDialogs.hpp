@@ -106,8 +106,8 @@ public:
 
     // ---- "Add to Work List" (design tests/design_work_list_queue.md, PR 4) ----
     //
-    // Call before init() to offer the button (Developer mode, and only on the plain print-host
-    // send: the Snapmaker connect flow goes on to its pre-print page whatever the dialog answers).
+    // Call before init() to offer the button (Developer mode): the print-host sends and, since PR 11,
+    // the U1's own dialog, before its pre-print page opens.
     // The dialog then ends with ID_ADD_TO_WORK_LIST and the caller queues the plate with what the
     // dialog shows (device, file name, mapping, options) instead of uploading anything.
     static constexpr int ID_ADD_TO_WORK_LIST = wxID_ADD;

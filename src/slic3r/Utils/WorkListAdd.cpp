@@ -144,6 +144,43 @@ std::pair<int, std::string> post_job(const Call& call, const std::function<json(
     return res;
 }
 
+bool printer_refused(int status, const std::string& reply_body)
+{
+    if (status < 400) return false;
+    const json        j    = parse(reply_body);
+    const std::string code = j.is_object() && j.contains("code") && j["code"].is_string() ? j["code"].get<std::string>() : std::string();
+    return code == "unknown_printer" || code == "not_a_target" || code == "model_mismatch";
+}
+
+std::string all_plates_sentence(int added, size_t count, const std::string& where, const std::string& first_error)
+{
+    if (added <= 0) return first_error.empty() ? std::string("Not added to the Work List.") : first_error;
+    std::string s = std::to_string(added);
+    if ((size_t) added < count) s += " of " + std::to_string(count);
+    s += count == 1 ? " sliced plate" : " sliced plates";
+    s += " added to the Work List" + (where.empty() ? std::string() : " (" + where + ")") + ".";
+    if (!first_error.empty()) {
+        // The rest was not: only the reason, the sentence above already says what happened.
+        static const std::string lead = "Not added to the Work List: ";
+        std::string              why  = first_error.compare(0, lead.size(), lead) == 0 ? first_error.substr(lead.size()) : first_error;
+        if (!why.empty()) why[0] = (char) std::toupper((unsigned char) why[0]);
+        s += " " + why;
+    }
+    return s;
+}
+
+std::string toolheads_wire(const std::map<int, int>& chosen, const std::vector<int>& used_filaments, int toolheads)
+{
+    std::string wire;
+    for (int f : used_filaments) {
+        const auto it = chosen.find(f);
+        if (f < 0 || it == chosen.end() || it->second < 0 || it->second >= toolheads) continue;
+        if (!wire.empty()) wire += ",";
+        wire += std::to_string(f) + ":" + std::to_string(it->second);
+    }
+    return wire;
+}
+
 std::string where_text(const Plan& plan, const std::string& printer_name)
 {
     if (plan.to_pool || !plan.job.is_object() || !plan.job.contains("target")) {

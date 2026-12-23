@@ -316,3 +316,41 @@ TEST_CASE("U1 send: a comma-decimal UI language still reads the file's nozzle si
     std::setlocale(LC_NUMERIC, previous.c_str());
     CHECK(nozzles == std::vector<double>{ 0.4, 0.6 });
 }
+
+// Work List PR 11: the Prepare tab's choice may name one filament of several.
+TEST_CASE("U1 send: a mapping that leaves filaments out is completed", "[u1_send]")
+{
+    auto fil = [](int index, const std::string& colour, double nozzle) {
+        SnapmakerLan::FileFilament f;
+        f.index  = index;
+        f.color  = colour;
+        f.type   = "PLA";
+        f.nozzle = nozzle;
+        return f;
+    };
+    auto head = [](int index, const std::string& colour, double nozzle, bool loaded = true) {
+        SnapmakerLan::Toolhead t;
+        t.index  = index;
+        t.color  = colour;
+        t.type   = "PLA";
+        t.nozzle = nozzle;
+        t.loaded = loaded;
+        return t;
+    };
+    const std::vector<SnapmakerLan::FileFilament> fils  = { fil(0, "#FF0000", 0.4), fil(1, "#FF0000", 0.4), fil(2, "#0000FF", 0.6) };
+    const std::vector<SnapmakerLan::Toolhead>     heads = { head(0, "#FF0000", 0.4), head(1, "#FF1010", 0.4), head(2, "#0000FF", 0.4), head(3, "#00FF00", 0.6) };
+
+    std::vector<int> m = { 0, -1, -1 }; // filament 1 chosen; its colour's toolhead is taken, blue fits only T4
+    SnapmakerLan::complete_mapping(fils, heads, m);
+    CHECK(m == std::vector<int>{ 0, 1, 3 });
+
+    m = { 3, 1, 0 }; // everything chosen: left alone, right or wrong (the nozzle check speaks)
+    SnapmakerLan::complete_mapping(fils, heads, m);
+    CHECK(m == std::vector<int>{ 3, 1, 0 });
+
+    // No spare toolhead fits: the same as an automatic mapping gives it, shared if need be.
+    const std::vector<SnapmakerLan::Toolhead> two = { head(0, "#FF0000", 0.4), head(1, "#FFFFFF", 0.4, false) };
+    m = { 0, -1 };
+    SnapmakerLan::complete_mapping({ fils[0], fils[1] }, two, m);
+    CHECK(m == std::vector<int>{ 0, 0 });
+}

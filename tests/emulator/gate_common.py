@@ -180,7 +180,8 @@ class Instance:
 
     def start(self, timeout=600):
         env = dict(os.environ)
-        env.update({"SNORCA_PHONE_ACCESS": TOKEN, "SNORCA_NEW_INSTANCE": "1", "SNORCA_HIDDEN": "1"})
+        env.update({"SNORCA_PHONE_ACCESS": TOKEN, "SNORCA_NEW_INSTANCE": "1", "SNORCA_HIDDEN": "1",
+                    "EDGESLICER_NO_DISCOVERY": "1"})  # never find (and then probe) a real printer on this network
         for k in ("SNORCA_SEND_DRYRUN", "SNORCA_SDCP_PORT"):
             env.pop(k, None)
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP

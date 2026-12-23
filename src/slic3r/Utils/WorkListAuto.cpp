@@ -114,9 +114,8 @@ AutoPlan plan_auto(const Document& d, const std::vector<PrinterView>& printers, 
             const Report r   = check_job(j, p, v.loaded, v.name);
             Decision     dec = decide(j, p, rule, token, r.compat(), ctx, Trigger::Auto);
             if (dec.start) {
-                // A fixed mapping was checked slot by slot (check_job); an automatic one is sent as
-                // the slots the check found, so the send cannot pick another colour of the type.
-                const bool fixed = j.mapping.is_object() || j.mapping.is_array();
+                // Fixed or automatic, the job is sent as the slots the check found, so the send cannot pick
+                // another colour of the type (a fixed mapping may name only some of the filaments).
                 if (p.kind == "bambu") {
                     // PR 8b: AMS slots, fixed or automatic, are sent as the slots the check verified
                     // (ams_mapping), and the executor compares each with the live AMS once more
@@ -127,12 +126,10 @@ AutoPlan plan_auto(const Document& d, const std::vector<PrinterView>& printers, 
                         lane_mappings[j.id]  = m;
                         lane_verified[j.id] = verified_slots(r, v.loaded);
                     }
-                } else if (!fixed) {
+                } else {
                     const std::string m = verified_mapping(r, v.loaded);
                     if (m.empty() || v.loaded.kind != "toolheads") dec = Decision::no(Block::FilamentNotChecked);
                     else lane_mappings[j.id] = m;
-                } else if (!v.loaded.known || v.loaded.kind != "toolheads") {
-                    dec = Decision::no(Block::FilamentNotChecked);
                 }
             }
             if (!dec.start) note(j, dec.reason, p.id);

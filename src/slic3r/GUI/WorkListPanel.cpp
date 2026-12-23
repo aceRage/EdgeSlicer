@@ -243,7 +243,7 @@ void WorkListPanel::OnScriptMessage(wxWebViewEvent& evt)
         break;
     }
     case WLP::Message::Kind::Drag: show_drop_overlay(); break;
-    case WLP::Message::Kind::StartPreview: start_preview(m.id, m.printer); break;
+    case WLP::Message::Kind::StartPreview: start_preview(m.id, m.printer, m.body); break;
     case WLP::Message::Kind::Start: {
         // The hub decides (manual start rules, the click's plate token) and hands the send to this
         // window or another live one; the page hears the hub's word, then follows the list.
@@ -371,10 +371,10 @@ static json worklist_payload_info(const std::string& job_id, std::string& error)
     return b;
 }
 
-void WorkListPanel::start_preview(const std::string& job_id, const std::string& printer_in)
+void WorkListPanel::start_preview(const std::string& job_id, const std::string& printer_in, const json& overrides)
 {
     std::weak_ptr<bool> alive = m_alive;
-    std::thread([this, alive, job_id, printer_in]() {
+    std::thread([this, alive, job_id, printer_in, overrides]() {
         json        answer = { { "id", job_id }, { "ok", false } };
         std::string error;
         const json  info = worklist_payload_info(job_id, error);
@@ -385,13 +385,14 @@ void WorkListPanel::start_preview(const std::string& job_id, const std::string& 
             if (printer.empty()) {
                 answer["error"] = "Pick the printer this job should start on.";
             } else {
-                const WorkListDispatch::SendPlan plan = WorkListDispatch::send_plan(job, printer, json::object(), true);
+                const WorkListDispatch::SendPlan plan = WorkListDispatch::send_plan(job, printer, overrides, true);
                 RemoteSend::Request req;
                 req.plate              = -1;
                 req.printer            = printer;
                 req.mode               = "print";
                 req.name               = plan.name;
                 req.mapping            = plan.mapping;
+                req.complete_mapping   = !(overrides.is_object() && overrides.contains("mapping"));
                 req.ams_mapping        = plan.ams_mapping;
                 req.unload_at_end      = plan.unload_at_end;
                 req.bed_leveling       = plan.bed_leveling;

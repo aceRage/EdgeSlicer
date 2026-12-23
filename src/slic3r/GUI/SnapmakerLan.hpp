@@ -264,6 +264,9 @@ std::string nozzle_misfit(const FileFilament& filament, const Toolhead& head);
 // one that fits, else the choice without the nozzle: both are refused by the send with the reason.
 // Returns one toolhead per filament (-1 for a filament the file does not use).
 std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads);
+// A mapping that names only some of the used filaments (the Prepare tab's toolhead choice, which may be
+// for one filament of three): the others get auto_match()'s toolhead, on one nobody named when it can.
+void             complete_mapping(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads, std::vector<int>& mapping);
 
 // POST /printer/gcode/script?script= - one or more macros, run at once. The transport every
 // task-config command below travels on.

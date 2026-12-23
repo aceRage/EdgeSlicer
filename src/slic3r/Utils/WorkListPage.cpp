@@ -236,6 +236,10 @@ Message parse_message(const std::string& raw)
             m.kind    = Message::Kind::StartPreview;
             m.id      = j["id"].get<std::string>();
             m.printer = printer;
+            if (j.contains("mapping")) {
+                if (!wire_ok(j["mapping"]) || j["mapping"].get<std::string>().empty()) return Message();
+                m.body = json{ { "mapping", j["mapping"] } };
+            }
             return m;
         }
         if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;

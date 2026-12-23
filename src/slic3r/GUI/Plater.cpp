@@ -29128,9 +29128,21 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
                                 config->get_bool("open_device_tab_post_upload"));
         if (offer_unload_at_end)
             dlg.offer_unload_at_end(unload_at_end_default);
+        dlg.offer_work_list(plate_idx != PLATE_ALL_IDX && WorkListPlate::offered());
         dlg.init();
-        if (dlg.ShowModal() == wxID_CANCEL) {
+        const int answer = dlg.ShowModal();
+        if (answer == wxID_CANCEL) {
             SSWCP::clear_pending_unload_at_end();
+            return;
+        }
+        if (answer == PrintHostSendDialog::ID_ADD_TO_WORK_LIST) {
+            // Work List (PR 11): the connected U1 (else its model's pool), before the Snapmaker page opens.
+            SSWCP::clear_pending_unload_at_end();
+            WorkListPlate::Options wl;
+            wl.selected_printer = true;
+            wl.file_name        = into_u8(dlg.filename().filename().wstring());
+            if (offer_unload_at_end) wl.choice.options["unload_at_end"] = dlg.unload_at_end();
+            WorkListPlate::add_plate(plate_idx == PLATE_CURRENT_IDX ? get_partplate_list().get_curr_plate_index() : plate_idx, wl);
             return;
         }
         config->set_bool("open_device_tab_post_upload", dlg.switch_to_device_tab());

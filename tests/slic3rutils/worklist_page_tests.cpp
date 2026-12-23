@@ -352,6 +352,20 @@ TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkLis
     CHECK(page_rows(json::object(), now).empty());
 }
 
+TEST_CASE("Work List page: PR 11 the sheet is checked again with picked toolheads", "[WorkList]")
+{
+    Message m = parse_message(R"(worklist_start_preview:{"id":"j1","printer":"sm:U1-1","mapping":"0:1,1:0"})");
+    CHECK(m.kind == Kind::StartPreview);
+    CHECK(m.printer == "sm:U1-1");
+    CHECK(m.body["mapping"] == "0:1,1:0");
+    m = parse_message(R"(worklist_start_preview:{"id":"j1","printer":"sm:U1-1"})");
+    CHECK(m.kind == Kind::StartPreview);
+    CHECK_FALSE(m.body.contains("mapping"));
+    for (const char* bad : { R"(worklist_start_preview:{"id":"j1","mapping":"M112"})", R"(worklist_start_preview:{"id":"j1","mapping":""})",
+                             R"(worklist_start_preview:{"id":"j1","mapping":{"kind":"slots"}})" })
+        CHECK(parse_message(bad).kind == Kind::Invalid);
+}
+
 TEST_CASE("Work List page: PR 5 start, hand off, export, queue again, printed", "[WorkList]")
 {
     Message m = parse_message("worklist_start_preview:{\"id\":\"j1\"}");

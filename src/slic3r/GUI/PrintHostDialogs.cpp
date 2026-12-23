@@ -1737,8 +1737,11 @@ void PrintHostSendDialog::add_work_list_button(const std::function<bool(const wx
     auto* btn = add_button(ID_ADD_TO_WORK_LIST, false, _L("Add to Work List"));
     btn->SetToolTip(_L("Queue this plate in the Work List for this printer instead of sending it now. Nothing is sent or started."));
     btn->Bind(wxEVT_BUTTON, [this, validate](wxCommandEvent&) {
-        if (validate(txt_filename->GetValue()))
+        if (validate(txt_filename->GetValue())) {
+            // The queued job will print, so "Unload filaments after print" counts (unload_at_end()).
+            post_upload_action = PrintHostPostUploadAction::StartPrint;
             EndDialog(ID_ADD_TO_WORK_LIST);
+        }
     });
 }
 

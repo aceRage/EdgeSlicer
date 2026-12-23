@@ -58,6 +58,7 @@
 #include "HomePanel.hpp"
 #include "LayerlingPanel.hpp"
 #include "WorkListPanel.hpp"
+#include "WorkListAddPlate.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginPageTabs.hpp"
 #endif
@@ -3158,6 +3159,25 @@ wxBoxSizer* MainFrame::create_side_tools()
                 p->Dismiss();
             });
             p->append_button(btn);
+        }
+        // The Work List (PR 11), last and in the same place for every printer. Like "Filament arrangement..."
+        // in the slice drop-down these act at once: they never become the button's action or the remembered
+        // default. What cannot be queued is said in one notification.
+        if (WorkListPlate::offered()) {
+            SideButton* add_btn = new SideButton(p, _L("Add to Work List"), "");
+            add_btn->SetCornerRadius(0);
+            add_btn->Bind(wxEVT_BUTTON, [p](wxCommandEvent&) {
+                p->Dismiss();
+                WorkListPlate::add_to_selected(-1);
+            });
+            p->append_button(add_btn);
+            SideButton* add_all_btn = new SideButton(p, _L("Add all sliced plates to Work List"), "");
+            add_all_btn->SetCornerRadius(0);
+            add_all_btn->Bind(wxEVT_BUTTON, [p](wxCommandEvent&) {
+                p->Dismiss();
+                WorkListPlate::add_sliced_plates();
+            });
+            p->append_button(add_all_btn);
         }
         p->Popup(m_print_btn);
          }
