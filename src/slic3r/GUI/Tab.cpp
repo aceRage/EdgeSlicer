@@ -94,6 +94,8 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "ExtruderSettingsDialog.hpp"
 #include "libslic3r/NozzleStripModel.hpp"
 #include "FlowVariantEdit.hpp"
+#include "FlowTableField.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
@@ -6912,8 +6914,10 @@ void TabFilament::build()
         //BBS
         optgroup = page->new_optgroup(L("Volumetric speed limitation"), L"param_volumetric_speed");
         optgroup->append_single_option_line("filament_max_volumetric_speed");
+        optgroup->append_single_option_line("filament_max_print_speed"); // Edge
         // Orca #12688 / Bambu Studio: cap the flow at the fit of layer height and line width as well.
         optgroup->append_single_option_line("filament_adaptive_volumetric_speed");
+        optgroup->append_single_option_line("filament_adaptive_flow_table"); // Edge: shown while the box above is on
 
         // Per-nozzle process P4 (spec 09-07 "Phase 5"): values this filament takes on particular nozzles, e.g. a hotter
         // temperature and a higher volumetric speed on a 0.6. Resolved when the print is sliced
@@ -7181,10 +7185,40 @@ void TabFilament::build()
         [](const std::string& key) { return is_filament_flow_variant_option(key); });
 }
 
+// Edge: what the adaptive flow table is shown against: the current process's outer wall line and layer height, and the
+// filament's own limit of the flow type on the page.
+void TabFilament::update_adaptive_flow_table()
+{
+    auto* field = m_active_page ? dynamic_cast<FlowTableField*>(m_active_page->get_field("filament_adaptive_flow_table")) : nullptr;
+    if (field == nullptr || m_config == nullptr || m_preset_bundle == nullptr)
+        return;
+    const unsigned int        variant = (unsigned int) flow_variant_view_index();
+    const DynamicPrintConfig& print   = m_preset_bundle->prints.get_edited_preset().config;
+    const auto*               nozzles = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    const double              nozzle  = nozzles != nullptr && !nozzles->values.empty() ? nozzles->values.front() : 0.4;
+    FlowTableField::Context   context;
+    for (const char* key : { "outer_wall_line_width", "line_width" })
+        if (context.line_width <= 0. && print.has(key))
+            context.line_width = print.get_abs_value(key, nozzle);
+    if (context.line_width <= 0.)
+        context.line_width = Flow::auto_extrusion_width(frExternalPerimeter, float(nozzle));
+    if (const auto* ratio = m_config->option<ConfigOptionFloats>("filament_flow_ratio"); ratio != nullptr && !ratio->values.empty())
+        context.flow_ratio = ratio->get_at(variant);
+    if (!(context.flow_ratio > 0.))
+        context.flow_ratio = 1.;
+    const auto*  coefficients = m_config->option<ConfigOptionStrings>("volumetric_speed_coefficients");
+    const auto*  max_flow     = m_config->option<ConfigOptionFloats>("filament_max_volumetric_speed");
+    context.fallback = default_adaptive_flow_rows(coefficients != nullptr && !coefficients->values.empty() ? coefficients->get_at(variant) : std::string(),
+                                                  max_flow != nullptr && !max_flow->values.empty() ? max_flow->get_at(variant) : 0.,
+                                                  print.has("layer_height") ? print.opt_float("layer_height") : 0.2, context.line_width, nozzle);
+    field->set_context(context);
+}
+
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
 void TabFilament::reload_config()
 {
     refresh_flow_variant_view();
+    update_adaptive_flow_table();
     this->compatible_widget_reload(m_compatible_printers);
     this->compatible_widget_reload(m_compatible_prints);
     Tab::reload_config();
@@ -7678,14 +7712,14 @@ void TabFilament::toggle_options()
         bool pa = m_config->opt_bool("enable_pressure_advance", variant_index);
         toggle_option("pressure_advance", pa);
 
-        // Orca #12688: the fit needs six usable coefficients, which only a calibrated profile carries. A line
-        // that is already on stays editable, so it can always be switched off.
+        // Edge: adaptive volumetric speed takes the user's own table, so it no longer needs the coefficients of a
+        // calibrated profile (Orca #12688). The table shows while it is on.
         {
             const auto *adaptive = m_config->option<ConfigOptionBoolsNullable>("filament_adaptive_volumetric_speed");
             const bool  adaptive_on = adaptive != nullptr && !adaptive->values.empty() && !adaptive->is_nil(size_t(variant_index)) &&
                                       adaptive->get_at(size_t(variant_index));
-            toggle_option("filament_adaptive_volumetric_speed",
-                adaptive_on || parse_volumetric_speed_coefficients(m_config->opt_string("volumetric_speed_coefficients", (unsigned int) variant_index)).valid);
+            toggle_line("filament_adaptive_flow_table", adaptive_on);
+            update_adaptive_flow_table();
         }
 
         // BBS: 控制床温选项的显示
