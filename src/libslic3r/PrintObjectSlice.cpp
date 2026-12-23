@@ -5341,7 +5341,9 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                         const ByExtruder &segmented = by_extruder[extruder_idx];
                         if (!assigned_extruder[extruder_idx])
                             continue;
-                        if (int(extruder_idx + 1) != self_extruder_id && segmented.bbox.defined && parent_layer_region_bbox.overlap(segmented.bbox)) {
+                        // Also the parent's own wall filament: painted with it, the area has a region of its own when that
+                        // differs from the parent (an outer wall filament the paint replaces), and must leave this one.
+                        if (segmented.bbox.defined && parent_layer_region_bbox.overlap(segmented.bbox)) {
                             mine = diff(mine, segmented.expolygons);
                             if (mine.empty())
                                 break;
