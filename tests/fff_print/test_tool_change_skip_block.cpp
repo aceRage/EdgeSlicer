@@ -692,22 +692,27 @@ size_t check_nozzle_temperatures(const std::string &gcode, size_t parts, const N
 }
 
 // Parts with their own nozzle temperature (obj_nozzle_temperature_delta), `plain`: the same plate without. Every part prints
-// `deltas` degrees from its filament's temperature. pre_heats: the slicer's timed pre-heats are to the temperature the nozzle
+// `deltas` degrees from its filament's temperature. Before a nozzle's first use the G-code may name no print temperature for
+// it, with or without overrides (M620.10 P names it to the firmware): then that is accepted too. pre_heats: the slicer's timed pre-heats are to the temperature the nozzle
 // then prints at. Not by layer: there a part's own temperature starts and ends with its visit.
 void check_own_temperatures(const std::string &gcode, const std::string &plain, const std::vector<int> &deltas, const NozzlePlate &plate, bool pre_heats)
 {
     const std::vector<Line>        lines = read_lines(gcode);
     const std::vector<NozzleState> own   = run_nozzles(lines, "", plate), base = run_nozzles(read_lines(plain), "", plate);
     REQUIRE(own.size() == base.size());
-    size_t wrong = 0;
+    size_t      wrong = 0;
+    std::string first_wrong;
+    const int   filament_temperature = std::max_element(base.begin(), base.end(), [](const auto &a, const auto &b) { return a.printing < b.printing; })->printing;
     for (size_t i = 0; i < own.size(); ++i) {
         const size_t part = size_t(std::find(std::begin(PART_NAMES), std::end(PART_NAMES), own[i].part) - std::begin(PART_NAMES));
         REQUIRE(part < deltas.size());
-        if (own[i].tool != base[i].tool || own[i].printing != base[i].printing + deltas[part]) {
+        const bool unset = base[i].printing != filament_temperature && own[i].printing == base[i].printing;
+        if (own[i].tool != base[i].tool || (own[i].printing != filament_temperature + deltas[part] && !unset))
             if (++wrong == 1)
-                UNSCOPED_INFO("extrusion " << i << " of " << own.size() << ", " << own[i].part << ", tool " << own[i].tool << ": " << own[i].printing << ", without overrides " << base[i].printing);
-        }
+                first_wrong = "extrusion " + std::to_string(i) + ", " + own[i].part + ", tool " + std::to_string(own[i].tool) + ": " +
+                              std::to_string(own[i].printing) + ", without overrides " + std::to_string(base[i].printing);
     }
+    INFO(first_wrong);
     CHECK(wrong == 0);
     if (!pre_heats)
         return;
