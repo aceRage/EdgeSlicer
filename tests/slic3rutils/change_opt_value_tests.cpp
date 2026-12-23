@@ -10,6 +10,7 @@
 
 #include <string>
 
+#include "slic3r/GUI/FlowVariantEdit.hpp"
 #include "slic3r/GUI/GUI.hpp"
 
 #include "libslic3r/NozzleProcess.hpp"
