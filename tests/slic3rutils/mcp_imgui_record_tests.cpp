@@ -216,6 +216,41 @@ TEST_CASE("Mcp: the imgui recorder names canvas controls and reads eye and disab
     imgui.set_item_recording(false);
 }
 
+TEST_CASE("Mcp: a view option keeps its untranslated name beside its translated label", "[Mcp][Edge]")
+{
+    ensure_wx_app();
+    ImGuiWrapper imgui;
+    int          owner = 0;
+    imgui.set_item_recording(true);
+    if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+        ctx->TestEngineHookItems = true;
+        ctx->TestEngine          = &imgui;
+    }
+    imgui.set_frame_owner(&owner);
+    begin_headless_frame();
+    imgui.begin(std::string("ViewOptionsFlyout"), ImGuiWindowFlags_NoTitleBar);
+    imgui.name_window("View options menu");
+    // As GLCanvas3D::_render_view_options() does in a German UI: the translated label is drawn, the
+    // untranslated name is recorded.
+    bool xray = true;
+    const std::string translated = "R\xc3\xb6ntgenansicht"; // UTF-8, escaped to keep the source ASCII
+    imgui.bbl_checkbox(wxString::FromUTF8(translated.c_str()), xray);
+    imgui.record_named_item("X-Ray", "checkbox", xray ? 1 : 0);
+    imgui.end();
+    imgui.end_frame();
+
+    const auto items = imgui.recorded_items(&owner);
+    const ImGuiWrapper::RecordedItem* item = find_named(items, "X-Ray");
+    REQUIRE(item != nullptr);
+    CHECK(clean_imgui_label(item->label) == translated);
+    CHECK(item->kind == "checkbox");
+    CHECK((item->flags & ImGuiItemStatusFlags_Checked) != 0);
+    // One record: the name went onto the checkbox's own record, not a second one.
+    CHECK(items.size() == 1);
+
+    imgui.set_item_recording(false);
+}
+
 TEST_CASE("Mcp: a frame drawn without an owner is not published under the canvas that drew last", "[Mcp][Edge]")
 {
     ensure_wx_app();

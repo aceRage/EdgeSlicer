@@ -8703,15 +8703,15 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
 {
     Plater* plater = wxGetApp().plater();
     std::vector<ViewOption> options;
-    // To add one (e.g. Smooth normals, Shadows), append it here: label, tooltip, shortcut (empty for
+    // To add one (e.g. Smooth normals, Shadows), append it here: untranslated name, label, tooltip, shortcut (empty for
     // none), and the getters / toggle of the setting the View menu or Preferences already own.
-    options.push_back({ _L("X-Ray"),
+    options.push_back({ "X-Ray", _L("X-Ray"),
                         _L("Show every object as a translucent, edge-weighted surface to see inside and behind parts. Prepare only."),
                         std::string(),
                         [plater]() { return plater->is_show_xray(); },
                         [this]() { return m_canvas_type != ECanvasType::CanvasPreview; },
                         [plater]() { plater->toggle_show_xray(); } });
-    options.push_back({ _L("Realistic View"),
+    options.push_back({ "Realistic View", _L("Realistic View"),
                         _L("Render objects with Phong shading, and optionally ambient occlusion and cast shadows (Preferences > Graphics)."),
                         std::string(),
                         []() { return wxGetApp().app_config->get_bool(SETTING_OPENGL_REALISTIC_MODE); },
@@ -8720,13 +8720,13 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
                             AppConfig* cfg = wxGetApp().app_config;
                             cfg->set_bool(SETTING_OPENGL_REALISTIC_MODE, !cfg->get_bool(SETTING_OPENGL_REALISTIC_MODE));
                         } });
-    options.push_back({ _L("Center of Mass"),
+    options.push_back({ "Center of Mass", _L("Center of Mass"),
                         _L("Show the center of mass of each plate, object, separate part and support in Prepare and Preview. Click a marker for its weight, volume and moment of inertia."),
                         std::string(),
                         []() { return wxGetApp().show_center_of_mass(); },
                         []() { return true; },
                         []() { wxGetApp().toggle_show_center_of_mass(); } });
-    options.push_back({ _L("Surface Collision"),
+    options.push_back({ "Surface Collision", _L("Surface Collision"),
                         _L("Show where the surfaces of two parts touch (blue) or cross into each other (red), like the outline drawn where an object meets the bed. Prepare only."),
                         std::string(),
                         []() { return wxGetApp().show_surface_collision(); },
@@ -8842,8 +8842,9 @@ void GLCanvas3D::_render_view_options()
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
         }
         const bool toggled = imgui.bbl_checkbox(option.label, value);
-        // The checkbox already reports its eye; naming it keeps the shown label when the widget's own is empty.
-        imgui.record_named_item(into_u8(option.label), "checkbox", value ? 1 : 0);
+        // The checkbox already reports its eye and its translated label; the untranslated name keeps
+        // widget_list's name the same in every UI language.
+        imgui.record_named_item(option.name, "checkbox", value ? 1 : 0);
         if (toggled && enabled) {
             option.toggle();
             changed = true;
