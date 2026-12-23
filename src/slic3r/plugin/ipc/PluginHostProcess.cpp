@@ -5,6 +5,7 @@
 #include "PluginHostProcess.hpp"
 #include "PluginSandbox.hpp"
 
+#include <libslic3r/Utils.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 
 #include <boost/dll/runtime_symbol_info.hpp>
