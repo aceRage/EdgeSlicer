@@ -186,6 +186,8 @@ def run_matrix(inst, emu):
 
     L.row("N7", "a reprint of the archived file")
     L.check(bool(record), "N1's file was archived (%s)" % record)
+    side = json.load(open(os.path.join(DD, "gcode_archive", "%s.json" % record), encoding="utf-8"))
+    L.check(side.get("nozzle_diameters") == [0.4, 0.6, 0.4, 0.4], "the record has the project's nozzle sizes (%s)" % side.get("nozzle_diameters"))
     mark = setup(emu, FITTING)
     mapped(emu, mark, inst.reprint(record), 0, 1)
     mark = setup(emu, [slot(WHITE, 0.4), slot(RED, 0.4), slot(YELLOW, 0.4), slot(BLUE, 0.4)])
