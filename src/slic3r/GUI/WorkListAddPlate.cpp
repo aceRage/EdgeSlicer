@@ -83,6 +83,7 @@ struct Selected
     std::string id, name;          // "" = none the Work List can address
     bool        other_model { false }; // one is selected, but the plate was not sliced for it
     bool        device_page { false }; // the U1 the Device tab is connected to (the Prepare tab's toolheads are its)
+    bool        takes_3mf { false };   // a Flashforge on its HTTP local API: its send uploads a .gcode.3mf
 };
 
 // GUI thread. Nothing is asked over the network: these are the slicer's own lists.
@@ -144,6 +145,8 @@ static Selected selected_printer(PresetBundle& bundle, const std::string& model)
         }
         s.id   = "ph:" + pick->id;
         s.name = pick->display_name();
+        // As Plater::send_gcode_legacy decides it.
+        s.takes_3mf = PrintHostDevices::host_type_enum(pick->host_type) == htFlashforge && !pick->serial.empty() && !pick->apikey.empty();
     } catch (...) {}
     return s;
 }
@@ -205,6 +208,7 @@ void add_plate(int plate, const Options& options, std::function<void(const Resul
         o.choice.printer_id    = sel.id;
         o.printer_name         = sel.name;
         other_model            = sel.other_model;
+        if (o.format == Format::Auto) gcode_3mf |= sel.takes_3mf;
         if (sel.device_page) {
             o.choice.mapping_kind = "slots";
             o.choice.mapping_wire = prepare_tab_toolheads(meta.filaments);
