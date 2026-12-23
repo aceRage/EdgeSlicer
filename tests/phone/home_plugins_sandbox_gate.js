@@ -200,7 +200,8 @@ async function main() {
                     ' o.wx = typeof window.wx; parent.postMessage({ probe: o }, "*");' +
                     ' parent.postMessage({ command: "plugin_no_sandbox", plugin_key: "k" }, "*"); parent.postMessage({ __orca: "plugin_no_sandbox" }, "*");<\\/script>';
                 window.addEventListener('message', function(e){ if (e.data && e.data.probe) window.__probe = e.data.probe; }); return true; })()`);
-            await sleep(400);
+            for (let i = 0; i < 50 && !(await evalJs('!!window.__probe')); i++) await sleep(100);
+            await sleep(200);
             const probe = await evalJs('window.__probe');
             check(th + ': inspector: the settings frame is cut off', probe && probe.token === 'blocked' && probe.wx === 'undefined', probe);
             check(th + ': inspector: its messages ask for nothing', !(await evalJs('window.__sent')).some(m => /sandbox/.test(m.command)), await evalJs('window.__sent'));
