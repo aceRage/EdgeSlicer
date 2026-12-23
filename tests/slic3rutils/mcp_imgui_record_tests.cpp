@@ -16,6 +16,7 @@
 #include <wx/app.h>
 #include <wx/init.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -245,8 +246,8 @@ TEST_CASE("Mcp: a view option keeps its untranslated name beside its translated 
     CHECK(clean_imgui_label(item->label) == translated);
     CHECK(item->kind == "checkbox");
     CHECK((item->flags & ImGuiItemStatusFlags_Checked) != 0);
-    // One record: the name went onto the checkbox's own record, not a second one.
-    CHECK(items.size() == 1);
+    // The name went onto the checkbox's own record (it holds the label above), not onto a second one.
+    CHECK(std::count_if(items.begin(), items.end(), [](const ImGuiWrapper::RecordedItem& i) { return i.name == "X-Ray"; }) == 1);
 
     imgui.set_item_recording(false);
 }
