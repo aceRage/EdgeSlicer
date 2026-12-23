@@ -48,6 +48,8 @@ bool read_number(const TextInput* field, double& value)
 
 wxString flow_text(double flow) { return number(flow, 1) + " " + from_u8(u8"mm³/s"); }
 
+std::string calibrated_name(const Preset& stock) { return (stock.alias.empty() ? stock.name : stock.alias) + " Max Flow Calibrated"; }
+
 } // namespace
 
 MaxFlowResultDialog::MaxFlowResultDialog(wxWindow* parent, const std::string& filament_preset)
@@ -69,9 +71,8 @@ MaxFlowResultDialog::MaxFlowResultDialog(wxWindow* parent, const std::string& fi
 
     m_test_box = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(wide, -1), 0, nullptr, wxCB_READONLY);
     for (const MaxFlowTestRecord& r : m_records)
-        m_test_box->Append(format_wxstr("%1% mm, %2%%3%, %4%", number(r.test.layer_height, 3), from_u8(r.filament_preset),
-                                        r.flow_type == fvtHighFlow ? ", " + _L("High flow") : wxString(),
-                                        wxDateTime(time_t(r.time)).Format("%d %b %H:%M")));
+        m_test_box->Append(format_wxstr("%1% mm, %2%%3%, %4%", number(r.test.layer_height, 3), wxDateTime(time_t(r.time)).Format("%d %b %H:%M"),
+                                        r.flow_type == fvtHighFlow ? ", " + _L("High flow") : wxString(), from_u8(r.filament_preset)));
     row(_L("Test"), m_test_box);
 
     m_filament_box = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(wide, -1), 0, nullptr, wxCB_READONLY);
@@ -140,6 +141,9 @@ MaxFlowResultDialog::MaxFlowResultDialog(wxWindow* parent, const std::string& fi
     m_test_box->Bind(wxEVT_COMBOBOX, [this, edited](wxCommandEvent& e) {
         e.Skip();
         select_test_filament();
+        // What was measured on the other wall does not hold for this one.
+        m_height->GetTextCtrl()->ChangeValue(wxEmptyString);
+        m_good_to_top->SetValue(false);
         edited();
     });
     m_filament_box->Bind(wxEVT_COMBOBOX, [edited](wxCommandEvent& e) {
@@ -221,7 +225,13 @@ void MaxFlowResultDialog::select_test_filament()
     const MaxFlowTestRecord* test = record();
     for (const std::string& name : { m_wanted_filament, test != nullptr ? test->filament_preset : std::string(),
                                      wxGetApp().preset_bundle->filaments.get_edited_preset().name })
-        if (const auto it = std::find(m_filaments.begin(), m_filaments.end(), name); !name.empty() && it != m_filaments.end()) {
+        if (auto it = std::find(m_filaments.begin(), m_filaments.end(), name); !name.empty() && it != m_filaments.end()) {
+            // A stock filament's first result made a preset of its own. The next heights of that filament belong in it too.
+            PresetCollection& filaments = wxGetApp().preset_bundle->filaments;
+            if (const Preset* stock = filaments.find_preset(name, false, true); stock != nullptr && stock->is_system)
+                if (const Preset* own = filaments.find_preset(calibrated_name(*stock), false, true); own != nullptr && own->inherits() == name)
+                    if (const auto own_it = std::find(m_filaments.begin(), m_filaments.end(), own->name); own_it != m_filaments.end())
+                        it = own_it;
             m_filament_box->SetSelection(int(it - m_filaments.begin()));
             return;
         }
@@ -296,7 +306,7 @@ void MaxFlowResultDialog::update()
     m_max_row->ShowItems(offer_max);
     const bool stock = preset != nullptr && (preset->is_system || preset->is_external) && m_saved_text.empty();
     if (stock && m_name->GetTextCtrl()->GetValue().empty())
-        m_name->GetTextCtrl()->ChangeValue(from_u8(preset->alias.empty() ? preset->name : preset->alias) + " Max Flow Calibrated");
+        m_name->GetTextCtrl()->ChangeValue(from_u8(calibrated_name(*preset)));
     if (!stock)
         m_name->GetTextCtrl()->ChangeValue(wxEmptyString);
     m_name_row->ShowItems(stock);
