@@ -12,7 +12,8 @@
 //
 // Reading changes nothing the app shows or holds, with two exceptions a person causes too: listing the main menus
 // runs their update handlers first (update_menu_ui()), so each item is listed in the state it would show, and
-// listing a shown 3D canvas draws one frame so the ImGui items match what is on screen.
+// listing a shown 3D canvas draws one frame so the ImGui items match what is on screen (not while any canvas is
+// inside render(), e.g. from a nested event loop: then its last published frame is listed).
 
 #include "UiRefs.hpp"
 

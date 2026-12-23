@@ -1401,7 +1401,11 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
     if (imgui == nullptr)
         return;
     // The items are what the last frame drew. A shown canvas is drawn now so the list matches it.
-    if (canvas.get_wxglcanvas() != nullptr && canvas.get_wxglcanvas()->IsShownOnScreen()) {
+    // widget_list runs on the UI thread, also inside a nested event loop (it is an Inspect call, which
+    // works behind a modal dialog), and such a loop can run while a canvas is inside render(). The
+    // ImGui frame is shared by every canvas, so a second canvas drawn then would end the first one's
+    // frame under it (render_and_capture refuses the same way). Then the last published frame is listed.
+    if (canvas.get_wxglcanvas() != nullptr && canvas.get_wxglcanvas()->IsShownOnScreen() && !GLCanvas3D::is_frame_in_progress()) {
         canvas.set_as_dirty();
         canvas.render();
     }
