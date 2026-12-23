@@ -371,7 +371,8 @@ void check_skipping_by_object(const std::string &gcode, const std::vector<Part> 
 
 // Parts with their own retraction or z-hop (object filament overrides), with or without a tool change on the plate: each part
 // skipped from several of its blocks. What is left, the prime tower too, must have the tool, the place, the Z and the
-// retraction of the complete print, in which every part is primed exactly.
+// retraction of the complete print, in which every part is primed exactly (not checked for a prime tower with a nozzle per
+// filament: there the change G-code of the real printers sets the retraction of the incoming nozzle, the one here does not).
 void check_skipping_overrides(const std::string &gcode, size_t parts, const Options &o)
 {
     const std::vector<Line>      lines = read_lines(gcode);
@@ -382,7 +383,8 @@ void check_skipping_overrides(const std::string &gcode, size_t parts, const Opti
             blocks[l.block] = l.block_no;
     REQUIRE(blocks.size() == parts);
     REQUIRE(!full.empty());
-    CHECK(std::none_of(full.begin(), full.end(), [](const Extrusion &x) { return !x.part.empty() && std::abs(x.still_retracted) > 0.01; }));
+    if (o.shared_nozzle || !o.tower)
+        CHECK(std::none_of(full.begin(), full.end(), [](const Extrusion &x) { return !x.part.empty() && std::abs(x.still_retracted) > 0.01; }));
 
     std::map<size_t, double> after_change;
     const bool               change_sets_retraction = !o.shared_nozzle;
@@ -983,7 +985,9 @@ TEST_CASE("Skipping a part of a Bambu plate leaves the others their pressure adv
                     o.by_object        = mode == 2;
                     const std::string gcode = slice_parts(parts, o);
                     check_pressure_advance(gcode, parts);
-                    check_skipping_overrides(gcode, parts.size(), o);
+                    // With a prime tower the blocks are neutral only for parts with their own retraction or z-hop.
+                    if (!o.tower || set != 0)
+                        check_skipping_overrides(gcode, parts.size(), o);
                     // By object the part's own changes stay in its blocks, as without the overrides.
                     if (o.by_object)
                         CHECK(changes_in_blocks(gcode) == changes_in_blocks(slice_parts(plain, o)));
