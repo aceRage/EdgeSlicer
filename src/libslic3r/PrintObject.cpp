@@ -2418,6 +2418,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_surface_global_fill"
             || opt_key == "bottom_surface_global_fill"
             || opt_key == "internal_solid_infill_pattern"
+            || opt_key == "bridge_pattern"
+            || opt_key == "bridge_fill_order"
+            || opt_key == "bridge_global_fill"
             || opt_key == "external_fill_link_max_length"
             || opt_key == "infill_anchor"
             || opt_key == "infill_anchor_max"
@@ -5899,8 +5902,8 @@ PrintObject::ModifierPaintNotes PrintObject::modifier_paint_notes() const
                         effective = true;
                         if (region.region != nullptr && parent.region != nullptr) {
                             const PrintRegionConfig &a = region.region->config(), &b = parent.region->config();
-                            if (a.wall_filament != b.wall_filament || a.sparse_infill_filament != b.sparse_infill_filament ||
-                                a.solid_infill_filament != b.solid_infill_filament)
+                            if (a.wall_filament != b.wall_filament || a.outer_wall_filament != b.outer_wall_filament ||
+                                a.sparse_infill_filament != b.sparse_infill_filament || a.solid_infill_filament != b.solid_infill_filament)
                                 differs = true;
                         }
                     }
@@ -6040,7 +6043,7 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
 
 bool model_volume_sets_filament(const ModelVolume &volume)
 {
-    for (const char *key : { "extruder", "wall_filament", "sparse_infill_filament", "solid_infill_filament",
+    for (const char *key : { "extruder", "wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
                              "top_surface_filament", "bottom_surface_filament", "ironing_filament" })
         if (const ConfigOption *opt = volume.config.option(key); opt != nullptr && opt->getInt() > 0)
             return true;

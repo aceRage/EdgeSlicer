@@ -228,6 +228,75 @@ TEST_CASE("Filaments assigned to other tools are named by those tools in the G-c
     CHECK(after.feeds.at(1) == before.feeds.at(0));
 }
 
+TEST_CASE("The per-filament amounts and header lists are by the tools the G-code names", "[ToolSlots][GCode][OutputTools][Footer]")
+{
+    // Two equal cubes, filament 2 five times as dense and as dear per kg.
+    DynamicPrintConfig config = two_tools("0.4,0.4,0.4");
+    config.set_deserialize_strict({ { "filament_density", "1,5" }, { "filament_diameter", "1.75,2.85" }, { "filament_cost", "10,50" } });
+    config.option<ConfigOptionStrings>("filament_settings_id", true)->values = { "one", "two" };
+    config.option<ConfigOptionStrings>("filament_ids", true)->values         = { "ID1", "ID2" };
+    auto text = [](const std::string &gcode, const std::string &key) {
+        const size_t at = gcode.find("\n; " + key);
+        REQUIRE(at != std::string::npos);
+        const size_t from = at + 3 + key.size();
+        std::string  out  = gcode.substr(from, gcode.find('\n', from) - from);
+        return out.substr(std::min(out.size(), out.find_first_not_of(" =:")));
+    };
+    auto numbers = [&text](const std::string &gcode, const std::string &key) {
+        std::vector<double> out;
+        std::stringstream   list(text(gcode, key));
+        for (std::string item; std::getline(list, item, ',');)
+            out.push_back(std::stod(item));
+        return out;
+    };
+    auto same = [](const std::vector<double> &a, const std::vector<double> &b) {
+        REQUIRE(a.size() == b.size());
+        for (size_t i = 0; i < a.size(); ++i)
+            CHECK(a[i] == Approx(b[i]).epsilon(0.05));
+    };
+    const std::vector<std::string> amounts = { "filament used [mm]", "filament used [cm3]", "filament used [g]", "filament cost" };
+
+    const std::string plain = slice(config);
+    CHECK(text(plain, "filament_density:") == "1,5");
+    CHECK(text(plain, "filament:") == "1,2");
+    CHECK(numbers(plain, "filament used [g]")[1] > 4. * numbers(plain, "filament used [g]")[0]);
+
+    // Filaments 1 and 2 swapped: every list trades places, as the config block's do.
+    config.option<ConfigOptionInts>("filament_nozzle_assignment", true)->values = { 2, 1 };
+    const std::string swapped = slice(config);
+    CHECK(text(plain, "filament_settings_id =") == "one;two");
+    CHECK(text(plain, "filament_ids =") == "ID1;ID2");
+    CHECK(text(swapped, "filament_settings_id =") == "two;one");
+    CHECK(text(swapped, "filament_ids =") == "ID2;ID1");
+    CHECK(text(swapped, "filament_density =") == "5,1");
+    CHECK(text(swapped, "filament_density:") == "5,1");
+    CHECK(text(swapped, "filament_diameter:") == "2.85,1.75");
+    CHECK(text(swapped, "filament:") == "2,1");
+    for (const std::string &key : amounts) {
+        const std::vector<double> before = numbers(plain, key);
+        REQUIRE(before.size() == 2);
+        same(numbers(swapped, key), { before[1], before[0] });
+    }
+    same(numbers(swapped, "total filament used [g]"), numbers(plain, "total filament used [g]"));
+
+    // Filament 1 on T3, filament 2 on T1: nothing printed on T2.
+    config.option<ConfigOptionInts>("filament_nozzle_assignment")->values = { 3, 1 };
+    const std::string moved = slice(config);
+    CHECK(text(moved, "filament:") == "3,1");
+    for (const std::string &key : amounts) {
+        const std::vector<double> before = numbers(plain, key);
+        const std::vector<double> after  = numbers(moved, key);
+        same(after, { before[1], 0., before[0] });
+    }
+
+    // Both on one tool: the G-code keeps the filaments' numbers, and so do the lists.
+    config.option<ConfigOptionInts>("filament_nozzle_assignment")->values = { 2, 2 };
+    const std::string shared = slice(config);
+    CHECK(text(shared, "filament_density:") == "1,5");
+    CHECK(text(shared, "filament:") == "1,2");
+    CHECK(numbers(shared, "filament used [g]")[1] > 4. * numbers(shared, "filament used [g]")[0]);
+}
+
 // ---- Per-nozzle process P5 ----------------------------------------------------------------------------------------
 
 TEST_CASE("A process split by nozzle size in the editor prints each size its own speed", "[ToolSlots][GCode][P5]")

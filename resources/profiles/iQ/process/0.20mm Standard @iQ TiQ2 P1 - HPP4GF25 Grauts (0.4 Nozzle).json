@@ -50,7 +50,7 @@
 	"small_perimeter_speed": "30%",
 	"small_perimeter_threshold": "5",
 	"sparse_infill_density": "30%",
-	"sparse_infill_pattern": "triangles",
+	"sparse_infill_pattern": "crosshatch",
 	"support_base_pattern_spacing": "1",
 	"support_bottom_interface_spacing": "0.3",
 	"support_bottom_z_distance": "0.24",
