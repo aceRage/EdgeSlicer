@@ -49,6 +49,7 @@ struct Options
     bool        tower         = false;
     bool        by_object     = false;
     bool        bambu         = true;
+    bool        pressure_advance = false; // on: 0.02 for filament 1, 0.03 for filament 2, 0.04 for filament 3
 };
 
 const char *const PART_NAMES[] = { "part_1", "part_2", "part_3" };
@@ -114,6 +115,13 @@ std::string slice_parts(const std::vector<Part> &parts, const Options &o)
         { "initial_layer_print_height", "0.2" },
         { "print_sequence",             o.by_object ? "by object" : "by layer" },
     });
+    if (o.pressure_advance) {
+        config.option<ConfigOptionBools>("enable_pressure_advance")->values = std::vector<unsigned char>(n, 1);
+        std::vector<double> pa;
+        for (size_t i = 0; i < n; ++i)
+            pa.push_back(0.02 + 0.01 * double(i));
+        config.option<ConfigOptionFloats>("pressure_advance")->values = pa;
+    }
     if (o.tower) {
         config.option<ConfigOptionFloats>("wipe_tower_x")->values    = { 150. };
         config.option<ConfigOptionFloats>("wipe_tower_y")->values    = { 150. };
@@ -403,6 +411,68 @@ void check_skipping_overrides(const std::string &gcode, size_t parts, const Opti
             CHECK(wrong_retraction == 0);
         }
     }
+}
+
+// The pressure advance at every extrusion, each part skipped from several of its blocks, for a printer that runs or ignores a
+// change to the loaded filament: the part's own value (obj_pressure_advance), else that of the filament loaded. The prime
+// tower never prints with a part's.
+void check_pressure_advance(const std::string &gcode, const std::vector<Part> &parts)
+{
+    const std::vector<Line>    lines = read_lines(gcode);
+    std::map<std::string, int> blocks;
+    for (const Line &l : lines)
+        if (!l.block.empty())
+            blocks[l.block] = l.block_no;
+    REQUIRE(blocks.size() == parts.size());
+    std::map<std::string, double> own;
+    for (size_t i = 0; i < parts.size(); ++i)
+        if (const auto *opt = parts[i].overrides.option<ConfigOptionFloat>("obj_pressure_advance"); opt != nullptr)
+            own[PART_NAMES[i]] = opt->value;
+
+    for (size_t s = 0; s <= parts.size(); ++s) {
+        const std::string skipped = s == 0 ? std::string() : PART_NAMES[s - 1];
+        const int         last    = s == 0 ? 1 : blocks[skipped];
+        for (int from_block : std::set<int>{ 1, std::min(2, last), (last + 1) / 2, std::max(1, last - 1), last })
+            for (bool ignore_loaded : { false, true }) {
+                INFO("skipping '" << skipped << "' from its block " << from_block << " of " << last << (ignore_loaded ? ", loaded filament ignored" : ""));
+                double pa = -1.;
+                int    tool = 0;
+                bool   ignoring = false;
+                size_t extrusions = 0, wrong = 0;
+                for (const Line &l : lines) {
+                    if (!skipped.empty() && l.block == skipped && l.block_no >= from_block)
+                        continue;
+                    if (ignore_loaded && l.text.rfind("M620 S", 0) == 0)
+                        ignoring = std::atoi(l.text.c_str() + 6) == tool;
+                    if (ignoring) {
+                        ignoring = l.text.rfind("M621", 0) != 0;
+                        continue;
+                    }
+                    if (l.text[0] == 'T' && is_tool_change_line(l.text))
+                        tool = std::atoi(l.text.c_str() + 1);
+                    else if (l.text.rfind("M900 K", 0) == 0)
+                        pa = std::atof(l.text.c_str() + 6);
+                    else if (l.text.rfind("G1 ", 0) == 0 && l.text.find(" E") != std::string::npos && l.text.find(" E-") == std::string::npos &&
+                             (l.text.find('X') != std::string::npos || l.text.find('Y') != std::string::npos) && (l.part.empty() || l.part != skipped)) {
+                        ++extrusions;
+                        const auto it = own.find(l.part);
+                        if (l.part.empty())
+                            wrong += std::any_of(own.begin(), own.end(), [pa](const auto &x) { return std::abs(x.second - pa) < 1e-6; }) ? 1 : 0;
+                        else
+                            wrong += std::abs(pa - (it != own.end() ? it->second : 0.02 + 0.01 * tool)) > 1e-6 ? 1 : 0;
+                    }
+                }
+                CHECK(extrusions > 0);
+                CHECK(wrong == 0);
+            }
+    }
+}
+
+// The number of filament changes inside the parts' blocks.
+size_t changes_in_blocks(const std::string &gcode)
+{
+    const std::vector<Line> lines = read_lines(gcode);
+    return size_t(std::count_if(lines.begin(), lines.end(), [](const Line &l) { return l.text.rfind("M620 S", 0) == 0 && !l.block.empty(); }));
 }
 
 // The temperatures, on the real profiles of the printers with two nozzles. While one nozzle prints, the slicer lets the other
@@ -845,6 +915,40 @@ TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own retr
                     }
                 }
         }
+}
+
+TEST_CASE("Skipping a part of a Bambu plate leaves the others their pressure advance", "[ToolChangeSkip][ObjectFilamentOverrides]")
+{
+    const std::vector<std::pair<const char *, std::vector<Part>>> plates = {
+        { "one filament each, 1-2-1", { 1, 2, 1 } },
+        { "one filament each, 1-2-2", { 1, 2, 2 } },
+        { "two filaments in every part", { { 1, 2, 1. }, { 2, 1, 1. }, { 1, 2, 1. } } },
+        { "three filaments", { { 1, 2, 1. }, { 2, 3, 1. }, { 3, 3, 1. } } },
+    };
+    for (const auto &[name, plain] : plates)
+        for (int mode = 0; mode < 3; ++mode)
+            for (int set = 0; set < 3; ++set) {
+                std::vector<Part> parts = plain;
+                if (set != 1)
+                    parts[0].with({ { "obj_pressure_advance", "0.05" } });
+                if (set != 0)
+                    parts[1].with({ { "obj_pressure_advance", "0.06" }, { "obj_retraction_length", "2.5" } });
+                DYNAMIC_SECTION(name << (mode == 0 ? ", by layer" : mode == 1 ? ", by layer with a prime tower" : ", by object") << ", set on "
+                                     << (set == 0 ? "the first" : set == 1 ? "the second" : "both"))
+                {
+                    Options o;
+                    o.layer_retract    = true;
+                    o.pressure_advance = true;
+                    o.tower            = mode == 1;
+                    o.by_object        = mode == 2;
+                    const std::string gcode = slice_parts(parts, o);
+                    check_pressure_advance(gcode, parts);
+                    check_skipping_overrides(gcode, parts.size(), o);
+                    // By object the part's own changes stay in its blocks, as without the overrides.
+                    if (o.by_object)
+                        CHECK(changes_in_blocks(gcode) == changes_in_blocks(slice_parts(plain, o)));
+                }
+            }
 }
 
 TEST_CASE("Print by object keeps a part's own tool changes in its label blocks", "[ToolChangeSkip]")

@@ -15665,9 +15665,12 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
     if (by_object)
         m_writer.add_object_change_labels(gcode);
     // Object filament overrides (see set_extruder()): close the last object's block, then the filament's own values.
+    // A change that stays in the object's block (print by object) leaves it open: the values and the change are dropped
+    // together, and what follows the block is written after its M625.
     if (m_obj_baselines_at_change) {
         m_obj_baselines_at_change = false;
-        m_writer.add_object_end_labels(gcode);
+        if (!in_object_block || close_object_block)
+            m_writer.add_object_end_labels(gcode);
         gcode += this->object_override_change_baselines();
     }
 
