@@ -160,7 +160,7 @@ static std::string prepare_tab_toolheads(const std::vector<GcodeArchive::Filamen
         for (const auto& kv : app->get_filament_extruder_map_ref()) chosen[kv.first] = kv.second;
     std::vector<int> filaments;
     for (const GcodeArchive::Filament& f : used) filaments.push_back(f.index);
-    return WLA::toolheads_wire(chosen, filaments, SnapmakerTaskConfig::TOOLHEAD_COUNT);
+    return WLA::toolheads_wire(chosen, filaments, SnapmakerLan::TOOLHEAD_COUNT);
 }
 
 void add_plate(int plate, const Options& options, std::function<void(const Result&)> done)
