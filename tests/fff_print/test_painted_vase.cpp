@@ -323,15 +323,40 @@ TEST_CASE("Spiral vase accepts a painted model only when it prints one physical 
     }
 }
 
-TEST_CASE("Spiral vase still refuses a painted-all-over model with a filament the paint does not take", "[EdgePaintedVase]")
+TEST_CASE("Spiral vase accepts a painted-all-over model with an outer wall filament", "[EdgePaintedVase]")
 {
-    // An outer wall filament of the part's own keeps the outer wall, which is the vase, on filament 1.
+    // The paint wins over the outer wall filament (owner, 2026-12-23), so the vase prints with filament 2 only.
     const PaintedVaseAutoGenerateOff auto_generate_off;
-    const auto config = painted_vase_config("100%,100%,100%", { { "spiral_mode", 1 } });
+    const bool on_part = GENERATE(true, false);
+    CAPTURE(on_part);
+    auto config = painted_vase_config("100%,100%,100%", { { "spiral_mode", 1 } });
+    if (! on_part)
+        config.set_deserialize_strict({ { "outer_wall_filament", "3" } });
     Print print;
     Model model;
     ModelVolume &volume = painted_cube(print, model, config, Paint::AllOverFilament2);
-    volume.config.set("outer_wall_filament", 1);
+    if (on_part)
+        volume.config.set("outer_wall_filament", 1);
+    else
+        volume.config.erase("extruder"); // an assigned filament would replace the process's outer wall filament
+    print.apply(model, config);
+    const std::string error = print.validate().string;
+    INFO(error);
+    REQUIRE(error.empty());
+    const ObjectTools tools = object_tools(Test::gcode(print), config);
+    CHECK(tools.walls == std::set<int>{ 1 });
+    CHECK(tools.all == std::set<int>{ 1 });
+}
+
+TEST_CASE("Spiral vase still refuses a painted-all-over model with a filament the paint does not take", "[EdgePaintedVase]")
+{
+    // An ironing filament of the part's own is not replaced by the paint.
+    const PaintedVaseAutoGenerateOff auto_generate_off;
+    const auto config = painted_vase_config("100%,100%,100%", { { "spiral_mode", 1 }, { "ironing_type", "top" } });
+    Print print;
+    Model model;
+    ModelVolume &volume = painted_cube(print, model, config, Paint::AllOverFilament2);
+    volume.config.set("ironing_filament", 1);
     print.apply(model, config);
     const std::string error = print.validate().string;
     INFO(error);
@@ -405,4 +430,22 @@ TEST_CASE("Filament shrinkage of a painted-all-over model keeps an explicit spar
     print.set_status_silent();
     print.process();
     CHECK_THAT(middle_layer_width(print), Catch::Matchers::WithinAbs(20., 0.01));
+}
+
+TEST_CASE("Filament shrinkage of a painted-all-over model ignores an outer wall filament", "[EdgePaintedVase]")
+{
+    // The paint wins over the outer wall filament, so only filament 2 prints and its shrinkage applies.
+    const PaintedVaseAutoGenerateOff auto_generate_off;
+    const auto config = painted_vase_config("100%,90%,90%", {});
+    Print print;
+    Model model;
+    ModelVolume &volume = painted_cube(print, model, config, Paint::AllOverFilament2);
+    volume.config.set("outer_wall_filament", 1);
+    print.apply(model, config);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string.empty());
+    CHECK_FALSE(has_shrinkage_mismatch_warning(warnings));
+    print.set_status_silent();
+    print.process();
+    CHECK_THAT(middle_layer_width(print), Catch::Matchers::WithinAbs(20. * 100. / 90., 0.01));
 }

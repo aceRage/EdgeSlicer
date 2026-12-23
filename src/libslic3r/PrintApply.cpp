@@ -965,16 +965,21 @@ static bool solid_infill_filament_is_image_row(const MixedFilamentManager &mixed
            ! mf->image_fill_ref.empty();
 }
 
-// EdgeSlicer surface filaments on a painted region: paint colours the visible skins too, as it colours the walls
-// and the solid infill. With the surface keys and outer_wall_filament at 0 the skins already follow the painted
-// wall_filament, and the config stays as it was (a painted region equal to its parent still aliases it).
-static void paint_surface_filaments(PrintRegionConfig &cfg, int painted_extruder_id)
+// EdgeSlicer surface filaments on a painted region: paint colours the visible skins and the outer wall too, as it
+// colours the walls and the solid infill. With the surface keys and outer_wall_filament at 0 they already follow the
+// painted wall_filament, and the config stays as it was (a painted region equal to its parent still aliases it).
+// Owner 2026-12-23: paint wins over outer_wall_filament, wherever that was set. An Image Row on the outer wall is the
+// one exception, as it is for wall_filament: the row is the same image as the paint, only finer.
+static void paint_surface_filaments(PrintRegionConfig &cfg, int painted_extruder_id, const MixedFilamentManager &mixed_mgr,
+                                    size_t num_physical)
 {
     const bool follows_painted_wall = cfg.outer_wall_filament.value <= 0;
     if (cfg.top_surface_filament.value > 0 || ! follows_painted_wall)
         cfg.top_surface_filament.value = painted_extruder_id;
     if (cfg.bottom_surface_filament.value > 0 || ! follows_painted_wall)
         cfg.bottom_surface_filament.value = painted_extruder_id;
+    if (! follows_painted_wall && ! solid_infill_filament_is_image_row(mixed_mgr, cfg.outer_wall_filament.value, num_physical))
+        cfg.outer_wall_filament.value = 0; // follow the painted wall_filament
 }
 
 // Whether the sparse infill filament of a region was chosen explicitly rather than left at Default.
@@ -1148,7 +1153,7 @@ bool verify_update_print_object_regions(
             if (! solid_infill_filament_is_image_row(mixed_mgr, cfg.solid_infill_filament.value, num_physical_filaments))
                 cfg.solid_infill_filament.value = region.extruder_id;
             // EdgeSlicer surface filaments: mirrors generate_print_object_regions().
-            paint_surface_filaments(cfg, int(region.extruder_id));
+            paint_surface_filaments(cfg, int(region.extruder_id), mixed_mgr, num_physical_filaments);
             // Paint Depth Stage 2 (Task 3 item 2): mirrors generate_print_object_regions() -
             // sparse infill only follows the painted claim when paint_sparse_infill is active.
             // Orca #17314: an explicitly chosen sparse infill filament is kept; painting then only colors the surfaces.
@@ -1496,8 +1501,8 @@ static PrintObjectRegions* generate_print_object_regions(
                                                           num_physical_filaments);
                     if (! keep_image_row_solid_infill)
                         cfg.solid_infill_filament.value = painted_extruder_id;
-                    // EdgeSlicer surface filaments: the painted skins print with the paint.
-                    paint_surface_filaments(cfg, int(painted_extruder_id));
+                    // EdgeSlicer surface filaments: the painted skins and outer wall print with the paint.
+                    paint_surface_filaments(cfg, int(painted_extruder_id), mixed_mgr, num_physical_filaments);
                     // Read before get_create_region() moves `cfg` out from under us.
                     const int expected_solid_infill_filament = cfg.solid_infill_filament.value;
                     // Paint Depth Stage 2 (Task 3 item 2): sparse infill only follows the
