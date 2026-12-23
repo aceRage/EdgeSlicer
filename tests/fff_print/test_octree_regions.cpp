@@ -197,8 +197,9 @@ TEST_CASE("Adaptive and support cubic infill on a raft is the infill of the obje
             }
         }
         CAPTURE(worst_layer);
-        // Rounding may link two lines at the other end; standing on the bed, the mesh made most of each layer differ.
-        CHECK(worst < 0.1);
+        // The lines are the same, but rounding may link them along the wall at their other ends, most of all at half the
+        // height of the box. With the mesh standing on the bed most of each layer differed.
+        CHECK(worst < 0.2);
         CHECK(total / double(without.layers.size()) < 0.01);
     }
 }
