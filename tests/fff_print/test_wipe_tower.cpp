@@ -2197,8 +2197,17 @@ TEST_CASE("A Type 2 tower retracts without a lift for its crossing travel when Z
 
 TEST_CASE("Without sparse layers a Type 2 tower lifts for its crossing travel from the tower's own Z", "[WipeTower][Regression]")
 {
-    // As in the upstream no-sparse-layers cases: at the tall cube's top the tower is still about 2 mm high.
-    DynamicPrintConfig config = crossing_multifilament_config(2, {
+    // As in the upstream no-sparse-layers cases: filament 2 on top surfaces only, so the layers between the short
+    // cube's top and the tall cube's top have no tool change and the tower skips them: at the tall cube's top it is
+    // still about 2 mm high.
+    // Edge: with two filaments each of those top layers changes the tool once (the layer starts with the filament
+    // the last one ended with), and a layer finish joined to the only change of its layer starts where that purge
+    // ended, so the upstream case is not required to reach a long crossing below the layer here; it keeps its checks
+    // of the crossings it has. The section that must reach the case irons the tall cube's top with a third
+    // filament: its top layer then changes the tool twice, on the tower about 8 mm below.
+    const bool ironing = GENERATE(false, true);
+    INFO((ironing ? "three filaments, the top ironed with the third" : "two filaments, as upstream"));
+    DynamicPrintConfig config = crossing_multifilament_config(ironing ? 3 : 2, {
         { "top_surface_filament",           "2"     },
         { "enable_prime_tower",             "1"     },
         { "wipe_tower_type",                "type2" },
@@ -2207,11 +2216,13 @@ TEST_CASE("Without sparse layers a Type 2 tower lifts for its crossing travel fr
         { "wipe_tower_y",                   "30"    },
         { "layer_height",                   "0.2"   },
         { "single_extruder_multi_material", "0"     },
-        { "nozzle_diameter",                "0.4,0.4" },
-        { "filament_multitool_ramming",     "1,1"   },
+        { "nozzle_diameter",                ironing ? "0.4,0.4,0.4" : "0.4,0.4" },
+        { "filament_multitool_ramming",     ironing ? "1,1,1" : "1,1" },
         { "gcode_comments",                 "1"     },
         { "timelapse_type",                 "0"     },
         { "raft_layers",                    "0"     } });
+    if (ironing)
+        config.set_deserialize_strict({ { "ironing_type", "topmost" }, { "ironing_filament", "3" } });
     TriangleMesh tall = make_cube(10., 10., 10.);
     tall.translate(120.f, 120.f, 0.f);
     TriangleMesh low = make_cube(10., 10., 2.);
@@ -2221,10 +2232,15 @@ TEST_CASE("Without sparse layers a Type 2 tower lifts for its crossing travel fr
     meshes.emplace_back(std::move(low));
     const auto [out, footprint]                 = slice_with_tower_footprint(std::move(meshes), config, false);
     const std::vector<TowerCrossing> crossings = tower_crossings(out, footprint);
-    size_t                           below     = 0;
+    size_t retracting = 0, below = 0;
+    double longest = 0., lowest_tower = 1e9, highest_layer = 0.;
     for (const TowerCrossing &crossing : crossings) {
+        longest = std::max(longest, crossing.length);
         if (!retracts_for(crossing))
             continue;
+        ++retracting;
+        lowest_tower  = std::min(lowest_tower, crossing.tower_z);
+        highest_layer = std::max(highest_layer, crossing.layer_z);
         INFO("crossing of " << crossing.length << " mm at tower Z " << crossing.tower_z << ", layer Z " << crossing.layer_z);
         if (crossing.tower_z < crossing.layer_z - 0.1)
             ++below;
@@ -2233,7 +2249,13 @@ TEST_CASE("Without sparse layers a Type 2 tower lifts for its crossing travel fr
         CHECK_THAT(crossing.lift, Catch::Matchers::WithinAbs(0.4, 1e-3));
         CHECK_THAT(crossing.return_z, Catch::Matchers::WithinAbs(0., 1e-3));
     }
-    CHECK(below > 0);
+    CAPTURE(crossings.size(), retracting, below, longest, lowest_tower, highest_layer);
+    if (ironing) {
+        // Ordered, so a failure says which part is missing: crossings at all, long ones, long ones below the layer.
+        REQUIRE(crossings.size() > 0);
+        REQUIRE(retracting > 0);
+        CHECK(below > 0);
+    }
 }
 
 // X, Y, Z and E of every extruding move.
