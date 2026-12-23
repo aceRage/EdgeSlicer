@@ -1049,6 +1049,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_c
         "consistent_layer_time_max_slowdown",
         "consistent_layer_time_wait",
         "consistent_layer_time_wait_retract",
+        "consistent_layer_time_dip",
+        "consistent_layer_time_dip_min_wait",
         "consistent_layer_time_tower_min_speed",
         // Edge (consistent layer time PR 10): chosen at slice time; they re-make the infill (below).
         "consistent_layer_time_infill_lines_max",

@@ -1323,6 +1323,7 @@ static std::vector<std::string> s_Preset_print_options {
      "consistent_layer_time_auto_percentile", "consistent_layer_time_max_time_increase",
      "consistent_layer_time_start_layer", "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown",
      "consistent_layer_time_wait", "consistent_layer_time_wait_retract",
+     "consistent_layer_time_dip", "consistent_layer_time_dip_min_wait",
      "consistent_layer_time_tower", "consistent_layer_time_tower_loops", "consistent_layer_time_tower_min_speed",
      "consistent_layer_time_infill_lines_max", "consistent_layer_time_infill_density_max",
      "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",

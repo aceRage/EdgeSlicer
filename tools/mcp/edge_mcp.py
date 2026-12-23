@@ -1953,7 +1953,7 @@ def check_commands(copy, client, report, out, with_printer=False):
               "object_list", "object_select", "plate_list", "plate_select",
               "plate_slice", "job_cancel", "view_set", "window_set", "vendor_list", "preset_add_system",
               "preset_list", "preset_select", "settings_get", "settings_set",
-              "get_layer_height_profile", "set_layer_height_profile"]
+              "get_layer_height_profile", "set_layer_height_profile", "object_menu", "object_menu_click"]
     need("tools_listed", all(name in names for name in wanted))
     need("no_export_or_send_tool", not outbound_tools(names))
     need("benchy_there", benchy.is_file())
