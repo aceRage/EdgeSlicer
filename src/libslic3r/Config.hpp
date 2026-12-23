@@ -2059,6 +2059,8 @@ public:
         plugin_config,
         // A complete numeric curve edited through a dialog, independent of extruder count.
         curve,
+        // Edge: rows of layer height and max flow, stored as one string (AdaptiveFlowTable).
+        flow_table,
     };
 
 	// Identifier of this option. It is stored here so that it is accessible through the by_serialization_key_ordinal map.

@@ -571,6 +571,8 @@ set(lisbslic3r_sources
     CliOutput.hpp
     BambuExtruderMap.cpp
     BambuExtruderMap.hpp
+    AdaptiveFlowTable.cpp
+    AdaptiveFlowTable.hpp
     BambuFlowSupport.cpp
     BambuFlowSupport.hpp
     BambuDualNozzleSync.cpp
@@ -683,6 +685,8 @@ set(lisbslic3r_sources
     PrintMode.cpp
     PrintMode.hpp
     PrintBase.cpp
+    InfillVibration.cpp
+    InfillVibration.hpp
     MemoryGuardPolicy.hpp
     MemoryMode.cpp
     MemoryMode.hpp

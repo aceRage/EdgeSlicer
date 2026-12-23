@@ -1207,6 +1207,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_c
             || opt_key == "filament_minimal_purge_on_wipe_tower"
             || opt_key == "filament_max_volumetric_speed"
             || opt_key == "filament_adaptive_volumetric_speed"
+            || opt_key == "filament_max_print_speed" // Edge: the tower's wall, brim and fill follow it too
+            || opt_key == "filament_adaptive_flow_table" // Edge: and the tower's flow follows the table
             || opt_key == "filament_loading_speed"
             || opt_key == "filament_loading_speed_start"
             || opt_key == "filament_unloading_speed"

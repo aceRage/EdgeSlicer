@@ -43,6 +43,9 @@ struct ParsedLine
     float         length        = 0.f;
     float         feedrate_mm_min = 0.f;
     float         mm3_per_mm    = 0.f;
+    // Edge: the fastest F (mm/min) this stage may give the line: the filament's own limits, never below the F the line
+    // came with. 0 = none.
+    float         max_feedrate  = 0.f;
     unsigned      extruder      = 0;
     ExtrusionRole role          = erNone;
     float         time          = 0.f;
@@ -244,6 +247,8 @@ static float scaled_feedrate(const ParsedLine &line, double factor, const PrintC
         if (cap > 0.f)
             f = std::min(f, cap);
     }
+    if (line.max_feedrate > 0.f)
+        f = std::min(f, line.max_feedrate);
     if (factor < 1.0) {
         const float floor_f = min_print_feedrate_mm_min(line, config);
         if (floor_f > 0.f)
@@ -262,6 +267,9 @@ struct ParseState
     bool          relative_e = false;
     // Per-nozzle process P4: G-code tool -> filament, when the G-code names assigned tools.
     const std::vector<int> *output_tool_filaments = nullptr;
+    // Edge: the filaments' limits, resolved once for the print.
+    ResolvedFilamentFlow filament_flow;
+    float                layer_height = 0.f; // of the last height tag; 0 before the first one
 };
 
 static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::string &gcode, const PrintConfig &config)
@@ -297,6 +305,7 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
         if (raw_has_tag(line.raw, "WIPE_END"))
             state.wipe = false;
         line.wipe = state.wipe;
+        read_layer_height_tag(line.raw, state.layer_height);
 
         unsigned tool = state.extruder;
         if (parse_toolchange(line.raw, config.manual_filament_change.value, tool)) {
@@ -351,6 +360,13 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
         if (line.extruding && line.length > 0.f) {
             const float area = float((M_PI / 4.0) * std::pow(config.filament_diameter.get_at(line.extruder), 2));
             line.mm3_per_mm  = (e_mm * (area > 0.f ? area : filament_area0)) / line.length;
+            if (const double max_speed = state.filament_flow.max_print_speed_for(config, line.extruder); max_speed > 0.)
+                line.max_feedrate = std::max(line.feedrate_mm_min, float(60. * max_speed));
+            if (const double table_flow = state.filament_flow.table_max_flow(line.extruder, state.layer_height);
+                table_flow > 0. && line.mm3_per_mm > 0.f) {
+                const float cap   = std::max(line.feedrate_mm_min, float(60. * table_flow / line.mm3_per_mm));
+                line.max_feedrate = line.max_feedrate > 0.f ? std::min(line.max_feedrate, cap) : cap;
+            }
         }
 
         lines.emplace_back(std::move(line));
@@ -592,6 +608,7 @@ std::string LayerTimeSpeedSmoothingFilter::flush()
         state.extruder   = m_current_extruder;
         state.relative_e = m_relative_e;
         state.output_tool_filaments = &m_output_tool_filaments;
+        state.filament_flow         = ResolvedFilamentFlow::resolve(m_config);
     };
 
     // Pass 1: layer times only.

@@ -1,5 +1,6 @@
 #include "NotificationManager.hpp"
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/WarningText.hpp"
 
 #include "HintNotification.hpp"
@@ -2012,6 +2013,38 @@ void NotificationManager::push_slicing_warning_notification(const std::string& t
 	if (push_notification_data(std::move(notification), 0)) {
 		m_pop_notifications.back()->set_gray(gray);
 	}
+}
+void NotificationManager::push_infill_vibration_notification(const std::string &text, ObjectID print_id, int warning_step)
+{
+	if (slicing_warning_switched_off(wxGetApp().app_config, PrintStateBase::SlicingInfillVibration))
+		return;
+	if (auto it = m_closed_infill_vibration.find(print_id.id); it != m_closed_infill_vibration.end() && it->second == text)
+		return;
+
+	auto callback = [](wxEvtHandler *) {
+		if (AppConfig *app_config = wxGetApp().app_config; app_config != nullptr) {
+			app_config->set_bool(INFILL_VIBRATION_WARN_CONFIG_KEY, false);
+			app_config->save();
+		}
+		return true; // close after click
+	};
+	NotificationData data { NotificationType::SlicingWarning, NotificationLevel::WarningNotificationLevel, 0,
+	                        _u8L("Warning:") + "\n" + text, _u8L("Don't show again"), callback };
+	data.sub_msg_id = PrintStateBase::SlicingInfillVibration;
+	data.ori_text   = text;
+
+	auto notification = std::make_unique<NotificationManager::ObjectIDNotification>(data, m_id_provider, m_evt_handler);
+	notification->object_id    = print_id;
+	notification->warning_step = warning_step;
+	notification->on_closed_by_user = [this, id = print_id.id, text]() { m_closed_infill_vibration[id] = text; };
+	push_notification_data(std::move(notification), 0);
+}
+void NotificationManager::close_infill_vibration_notification()
+{
+	for (std::unique_ptr<PopNotification> &notification : m_pop_notifications)
+		if (notification->get_type() == NotificationType::SlicingWarning &&
+			notification->get_data().sub_msg_id == PrintStateBase::SlicingInfillVibration)
+			notification->close();
 }
 void NotificationManager::push_plater_error_notification(const std::string& text)
 {

@@ -7067,13 +7067,15 @@ int CLI::run(int argc, char **argv)
                                         }
                                         if (status.message_type == PrintStateBase::SlicingPreciseSeamWarning || status.message_type == PrintStateBase::SlicingRackMixedDiameter || status.message_type == PrintStateBase::SlicingHeadCollision ||
                                             status.message_type == PrintStateBase::SlicingCurvedTopsHeadCheck ||
-                                            status.message_type == PrintStateBase::SlicingByObjectGantryReach) {
+                                            status.message_type == PrintStateBase::SlicingByObjectGantryReach ||
+                                            status.message_type == PrintStateBase::SlicingInfillVibration) {
                                             sliced_plate_info.warning_message = status.text;
                                             sliced_plate_info.warnings.push_back(status.text);
                                             cli_record_warning(sliced_info, "slicing_warning_non_critical",
                                                                nlohmann::json{{"plate_id", index+1}, {"text", status.text}});
                                             BOOST_LOG_TRIVIAL(warning) << "plate "<< index+1<< ": found NON_CRITICAL slicing warnings: "<<status.text <<std::endl;
-                                            if (sliced_info.strict_mode) {
+                                            // The infill vibration notice is advice about noise: it never fails a run, --strict included.
+                                            if (sliced_info.strict_mode && status.message_type != PrintStateBase::SlicingInfillVibration) {
                                                 sliced_info.sliced_plates.push_back(sliced_plate_info);
                                                 record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info);
                                                 flush_and_exit(CLI_SLICING_ERROR);
