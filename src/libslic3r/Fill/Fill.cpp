@@ -123,6 +123,7 @@ double calculate_infill_rotation_angle(const PrintObject* object,
                     limit_fill_z = object->get_layer(i)->print_z;
                     // Solid handling removed: this function only computes rotation.
                     fill_form    = std::string::npos;
+                    size_t visited = 0; // tokens looked at for this layer
                     do {
                         if (!stop[t]) {
                             _noop     = false;
@@ -206,6 +207,10 @@ double calculate_infill_rotation_angle(const PrintObject* object,
                         }
                         if (++t >= tk.size())
                             t = 0;
+                        // EdgeSlicer: a whole round that met nothing but set-up instructions ends here. With the first token
+                        // spent ("90!, +30*") the condition below never lets go of them.
+                        if (++visited >= tk.size() && _noop)
+                            break;
                     } while (std::all_of(stop.begin(), stop.end(), [](bool v) { return v; }) ?
                                  false :
                                  (t ? _noop : false) || stop[t]); // if this is a dumb instruction which never reaprated twice
@@ -220,7 +225,8 @@ double calculate_infill_rotation_angle(const PrintObject* object,
             case 2: negvalue -= sin(negvalue * PI * 2.) / (PI * 4.); break; // n-joint, sinus, vertical start, lazy
             case 3: negvalue += sin(negvalue * PI * 2.) / (PI * 2.); break; // Z-joint, sinus, horizontal start
             case 4: negvalue += sin(negvalue * PI * 2.) / (PI * 4.); break; // z-joint, sinus, horizontal start, lazy
-            case 5: negvalue = asin(negvalue * 2. - 1.) / PI + 0.5; break;  // $-joint, arcsin
+            // EdgeSlicer: the last layer of a range can end past it (negvalue above 1), where asin() is not a number.
+            case 5: negvalue = asin(std::clamp(negvalue * 2. - 1., -1., 1.)) / PI + 0.5; break; // $-joint, arcsin
             case 6: negvalue = sin(negvalue * PI / 2.); break;              // L-joint, quarter of circle, horizontal start
             case 7: negvalue = 1. - cos(negvalue * PI / 2.); break;         // l-joint, quarter of circle, vertical start
             case 8: negvalue = 1. - pow(1. - negvalue, 2); break;           // U-joint, squared, x2
@@ -236,6 +242,8 @@ double calculate_infill_rotation_angle(const PrintObject* object,
         }
     } else {
         rotate_angles.deserialize(template_string);
+        if (rotate_angles.empty()) // EdgeSlicer: no angle in it ("B", or only blanks)
+            return Geometry::deg2rad(fixed_infill_angle);
         auto rotate_angle_idx = layer_id % rotate_angles.size();
         angle                 = Geometry::deg2rad(rotate_angles.values[rotate_angle_idx]);
     }
