@@ -46,7 +46,7 @@
 	"small_perimeter_speed": "5%",
 	"small_perimeter_threshold": "0",
 	"sparse_infill_density": "35%",
-	"sparse_infill_pattern": "triangles",
+	"sparse_infill_pattern": "crosshatch",
 	"support_angle": "45",
 	"support_base_pattern": "default",
 	"support_base_pattern_spacing": "3",

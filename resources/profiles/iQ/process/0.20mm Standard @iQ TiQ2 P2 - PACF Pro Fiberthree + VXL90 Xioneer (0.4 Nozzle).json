@@ -53,7 +53,7 @@
 	"skirt_loops": "2",
 	"small_perimeter_speed": "30%",
 	"small_perimeter_threshold": "5",
-	"sparse_infill_pattern": "triangles",
+	"sparse_infill_pattern": "crosshatch",
 	"support_angle": "45",
 	"support_base_pattern_spacing": "1",
 	"support_bottom_interface_spacing": "0.3",

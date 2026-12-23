@@ -603,8 +603,8 @@ TEST_CASE("Tool change on wipe tower forces the travel to the Type 2 tower befor
 
 // Type 2 tower with no sparse layers, so the tower is below the layer on changes after skipped
 // layers: a U1-like toolchanger, two 20 mm cubes, the second in filament 2 below 1 mm and between
-// 6 and 7 mm. The tool change goes over the tower (tool_change_on_wipe_tower).
-static std::string slice_toolchanger_low_tower(bool ramming)
+// 6 and 7 mm. The tool change goes over the tower (tool_change_on_wipe_tower). `extra` is set last.
+static std::string slice_toolchanger_low_tower(bool ramming, const std::vector<std::pair<std::string, std::string>> &extra = {})
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_num_extruders(2);
@@ -632,6 +632,8 @@ static std::string slice_toolchanger_low_tower(bool ramming)
         {"layer_height",                "0.2"},
         {"initial_layer_print_height",  "0.2"},
     });
+    for (const auto &[key, value] : extra)
+        config.set_deserialize_strict(key, value);
 
     Print print;
     Model model;
@@ -747,6 +749,136 @@ TEST_CASE("A tool change with a ram still goes down to a lower Type 2 tower to r
         if (c.extruded_low)
             ++rammed_low;
     CHECK(rammed_low > 0);
+}
+
+// A tool change whose result carries tower extrusion in front of the change: the layer finish laid first
+// (the change goes into a support or soluble filament) or a banded tower's band fill of the start filament.
+struct FrontFillChange
+{
+    double layer_z        = 0.;      // the layer the change is made on
+    size_t front          = 0;       // tower extrusions from the result's start up to the Tn line
+    double front_min_z    = DBL_MAX; // their lowest and highest nozzle Z
+    double front_max_z    = -DBL_MAX;
+    bool   restore_before = false;   // "Restore layer Z before toolchange" after them, before Tn
+    double tower_z        = -1.;     // Z of the first extrusion after Tn (the tower's layer)
+    bool   force_after    = false;   // "Force restore layer Z" between Tn and that extrusion
+};
+
+static std::vector<FrontFillChange> front_fill_changes(const std::string &gcode)
+{
+    std::vector<FrontFillChange> out;
+    std::istringstream           in(gcode);
+    std::string                  line;
+    double                       z = 0., layer_z = -1.;
+    bool                         in_tower = false, relative = false;
+    FrontFillChange              window;   // the result being read, up to its Tn
+    FrontFillChange             *open = nullptr;
+    auto                         read = [](const std::string &l, char axis, double &v) {
+        size_t p = l.find(std::string(" ") + axis);
+        if (p == std::string::npos)
+            return false;
+        v = std::atof(l.c_str() + p + 2);
+        return true;
+    };
+    while (std::getline(in, line)) {
+        const std::string code = line.substr(0, line.find(';'));
+        if (line.rfind(";Z:", 0) == 0) {
+            layer_z = std::atof(line.c_str() + 3);
+            window  = {};
+            continue;
+        }
+        if (line.find("WIPE_TOWER_START") != std::string::npos) {
+            in_tower = true;
+            continue;
+        }
+        if (line.find("WIPE_TOWER_END") != std::string::npos) {
+            in_tower = false;
+            continue;
+        }
+        if (line.find("; CP TOOLCHANGE END") != std::string::npos) {
+            open   = nullptr;
+            window = {};
+            continue;
+        }
+        if (line.find("Restore layer Z before toolchange") != std::string::npos && window.front > 0)
+            window.restore_before = true;
+        if (line.find("Force restore layer Z") != std::string::npos && open != nullptr && open->tower_z < 0.)
+            open->force_after = true;
+        if (code.rfind("G91", 0) == 0) {
+            relative = true;
+            continue;
+        }
+        if (code.rfind("G90", 0) == 0) {
+            relative = false;
+            continue;
+        }
+        if (code.size() >= 2 && code[0] == 'T' && std::isdigit(static_cast<unsigned char>(code[1])) && layer_z > 0.) {
+            window.layer_z = layer_z;
+            out.push_back(window);
+            open   = &out.back();
+            window = {};
+            continue;
+        }
+        if (code.rfind("G1 ", 0) != 0 && code.rfind("G0 ", 0) != 0)
+            continue;
+        double     v;
+        if (read(code, 'Z', v))
+            z = relative ? z + v : v;
+        const bool xy       = read(code, 'X', v) || read(code, 'Y', v);
+        double     e        = 0.;
+        const bool extrudes = xy && read(code, 'E', e) && e > 0.;
+        if (! extrudes)
+            continue;
+        if (open != nullptr) {
+            if (open->tower_z < 0.)
+                open->tower_z = z;
+        } else if (in_tower) {
+            ++window.front;
+            window.front_min_z = std::min(window.front_min_z, z);
+            window.front_max_z = std::max(window.front_max_z, z);
+        } else
+            window = {}; // an object extrusion: the tower result has not started yet
+    }
+    return out;
+}
+
+// The front extrusion must be laid on the tower, at its height, not at the layer's height above it: the change
+// does not ram, but the result still goes down to the tower before the change, lifts for it and comes back down.
+static void check_front_fill_on_low_tower(const std::vector<FrontFillChange> &changes)
+{
+    size_t exercised = 0;
+    for (const FrontFillChange &c : changes) {
+        if (c.front == 0 || c.tower_z < 0. || c.tower_z > c.layer_z - 1.)
+            continue;
+        ++exercised;
+        CAPTURE(c.layer_z, c.front, c.front_min_z, c.front_max_z, c.tower_z);
+        CHECK(c.front_max_z <= c.tower_z + 1e-3);
+        CHECK(c.front_min_z >= c.tower_z - 1e-3);
+        CHECK(c.restore_before);
+        CHECK(c.force_after);
+    }
+    // The case is exercised: some changes on a tower more than 1 mm below the layer lay tower extrusion first.
+    CHECK(exercised > 0);
+}
+
+TEST_CASE("A no-ram change with the layer finish in front prints that finish on the lower Type 2 tower", "[GCode][WipeTower][U1C]")
+{
+    // Filament 2 is a support filament: the layer's finish is laid by filament 1 before the change into it.
+    for (const char *on_tower : {"1", "0"}) {
+        CAPTURE(on_tower);
+        check_front_fill_on_low_tower(front_fill_changes(slice_toolchanger_low_tower(
+            false, {{"filament_is_support", "0,1"}, {"wipe_tower_material_blocks", "0"}, {"tool_change_on_wipe_tower", on_tower}})));
+    }
+}
+
+TEST_CASE("A no-ram change with a band fill in front prints that fill on the lower banded Type 2 tower", "[GCode][WipeTower][U1C]")
+{
+    // PLA and PETG: a banded tower; the start filament fills its own band before the change into the other one.
+    for (const char *on_tower : {"1", "0"}) {
+        CAPTURE(on_tower);
+        check_front_fill_on_low_tower(front_fill_changes(slice_toolchanger_low_tower(
+            false, {{"filament_type", "PLA;PETG"}, {"wipe_tower_material_blocks", "1"}, {"tool_change_on_wipe_tower", on_tower}})));
+    }
 }
 
 // Orca #16422: firmwares read the compatibility header lines, so they must describe the filament

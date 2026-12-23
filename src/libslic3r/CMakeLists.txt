@@ -127,6 +127,8 @@ set(lisbslic3r_sources
     ImageFill.hpp
     RealisticRenderSettings.cpp
     RealisticRenderSettings.hpp
+    RealisticEnvMaps.cpp
+    RealisticEnvMaps.hpp
     Showcase/ShowcaseScene.cpp
     Showcase/ShowcaseSurfaceColours.cpp
     Showcase/ShowcaseSurfaceColours.hpp
@@ -780,6 +782,7 @@ set(lisbslic3r_sources
     Support/SupportLayer.hpp
     Support/SupportMaterial.cpp
     Support/SupportMaterial.hpp
+    Support/SupportGridInternal.hpp
     Support/SupportMergePlan.cpp
     Support/SupportMergePlan.hpp
     Support/SupportOverhangDetect.cpp

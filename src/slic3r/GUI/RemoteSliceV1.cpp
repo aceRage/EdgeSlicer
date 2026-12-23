@@ -295,6 +295,7 @@ nlohmann::json sheet_json(const Sheet& s)
         const SheetTarget& t = s.targets[i];
         tj.push_back({ { "id", ids[i] }, { "label", t.label }, { "type", or_null(t.type) }, { "color", or_null(t.color) },
                        { "ready", t.ready }, { "side", t.side }, { "wire", wires[i] } });
+        if (t.nozzle > 0) tj.back()["nozzle"] = t.nozzle;
     }
     j["targets"] = tj;
     nlohmann::json fj = nlohmann::json::array();
@@ -304,6 +305,7 @@ nlohmann::json sheet_json(const Sheet& s)
         o["type"]     = f.type;
         o["color"]    = f.color;
         o["grams"]    = round2(f.grams);
+        if (f.nozzle > 0) o["nozzle"] = f.nozzle;
         const auto c   = s.choice.find(f.index);
         const int  pos = c == s.choice.end() ? -1 : c->second;
         o["target"]   = pos >= 0 && pos < (int) s.targets.size() ? nlohmann::json(ids[size_t(pos)]) : nlohmann::json(nullptr);
@@ -349,6 +351,8 @@ void check_toolheads(Sheet& s, bool force)
             probs.push_back("filament " + std::to_string(f.index + 1) + " has no toolhead; every filament the file uses needs one");
         else if (heads > 0 && pos >= heads)
             probs.push_back("the printer has " + std::to_string(heads) + " toolheads, so there is no toolhead " + std::to_string(pos + 1));
+        else if (!f.misfit.empty())
+            probs.push_back(f.misfit);
         else if (heads > 0 && !s.targets[size_t(pos)].ready && !force)
             probs.push_back("toolhead " + std::to_string(pos + 1) + " is empty; load it, pick another, or send anyway");
         else if (heads > 0 && !f.type.empty() && !s.targets[size_t(pos)].type.empty() && upper(f.type) != upper(s.targets[size_t(pos)].type))

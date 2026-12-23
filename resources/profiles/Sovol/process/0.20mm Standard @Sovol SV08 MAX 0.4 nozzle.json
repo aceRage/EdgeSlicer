@@ -34,7 +34,7 @@
 	"line_width": "0.4",
 	"infill_direction": "45",
 	"sparse_infill_density": "10%",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"internal_solid_infill_acceleration": "50%",
 	"initial_layer_acceleration": "1000",
 	"travel_acceleration": "20000",
