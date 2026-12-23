@@ -17,6 +17,8 @@
 #include <vector>
 
 using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
 using namespace Slic3r::Test;
 
 namespace {
@@ -93,10 +95,11 @@ TEST_CASE("A table holds a TPU at one speed at every layer height, Standard and 
             held[layer_height] = slice(config);
         }
         // The flow limit alone lets the thin layer run away (High Flow reaches the 0.08 mm process's own speed there).
-        CHECK((high_flow || free_speed["0.08"] > 1.5 * free_speed["0.20"]));
+        if (!high_flow)
+            CHECK(free_speed["0.08"] > 1.5 * free_speed["0.20"]);
         for (const auto &[layer_height, speed] : held) {
             CAPTURE(layer_height, free_speed[layer_height]);
-            CHECK(speed == Approx(std::min(target, free_speed[layer_height])).epsilon(0.05));
+            CHECK_THAT(speed, WithinRel(std::min(target, free_speed[layer_height]), 0.05));
         }
     }
 }
@@ -138,7 +141,7 @@ TEST_CASE("The filament's max volumetric speed still caps a table above it", "[A
         if (move.length > MIN_LENGTH)
             peak = std::max(peak, move.flow);
     });
-    CHECK(peak == Approx(4.).epsilon(0.03));
+    CHECK_THAT(peak, WithinRel(4., 0.03));
 }
 
 TEST_CASE("Adaptive volumetric speed on without a table or a formula slices as off", "[AdaptiveFlowTable][GCode]")
@@ -195,7 +198,7 @@ TEST_CASE("Two filaments keep their own tables, on the prime tower too", "[Adapt
         for (int tool = 0; tool < 2; ++tool) {
             CAPTURE(tool);
             const double limit = tables[size_t(tool)].max_flow_at(0.12);
-            CHECK(peak[{ tool, false }] == Approx(limit).epsilon(0.03));
+            CHECK_THAT(peak[{ tool, false }], WithinRel(limit, 0.03));
             REQUIRE(peak[{ tool, true }] > 0.);
             CHECK(peak[{ tool, true }] <= limit * 1.06);
         }

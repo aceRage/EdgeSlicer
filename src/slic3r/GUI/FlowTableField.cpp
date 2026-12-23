@@ -108,6 +108,7 @@ void FlowTableField::rebuild()
 
     const std::array<wxString, ColCount> units{ _L("mm"), from_u8(u8"mm³/s"), _L("mm/s") };
     const std::array<int, ColCount>      widths{ 8, 10, 10 };
+    const std::array<wxString, ColCount> names{ _L("Layer height"), _L("Max flow"), _L("Speed") }; // for screen readers and MCP
     const size_t                         count = shown().rows.size();
     for (size_t row = 0; row < count; ++row) {
         RowControls controls;
@@ -115,6 +116,7 @@ void FlowTableField::rebuild()
             auto* cell = new ::TextInput(window, wxEmptyString, units[size_t(column)], "", wxDefaultPosition,
                                          wxSize(widths[size_t(column)] * em, -1), wxTE_PROCESS_ENTER);
             cell->SetToolTip(_L(m_opt.tooltip));
+            cell->SetName(names[size_t(column)]);
             cell->GetTextCtrl()->Bind(wxEVT_TEXT_ENTER, [this, row, column](wxCommandEvent&) { commit(row, column); });
             cell->GetTextCtrl()->Bind(wxEVT_KILL_FOCUS, [this, row, column, alive = std::weak_ptr<bool>(m_alive)](wxFocusEvent& e) {
                 e.Skip();

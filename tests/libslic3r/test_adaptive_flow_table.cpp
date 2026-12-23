@@ -16,6 +16,8 @@
 #include <vector>
 
 using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
 
 namespace {
 
@@ -35,8 +37,8 @@ TEST_CASE("The adaptive flow table reads and writes plain text", "[AdaptiveFlowT
 {
     const AdaptiveFlowTable table = AdaptiveFlowTable::parse("0.2=9 0.08=4.5  0.12=6");
     REQUIRE(table.rows.size() == 3);
-    CHECK(table.rows.front().layer_height == Approx(0.08));
-    CHECK(table.rows.back().max_flow == Approx(9.));
+    CHECK_THAT(table.rows.front().layer_height, WithinAbs(0.08, 1e-6));
+    CHECK_THAT(table.rows.back().max_flow, WithinAbs(9., 1e-6));
     CHECK(table.serialize() == "0.08=4.5 0.12=6 0.2=9");
     CHECK(AdaptiveFlowTable::parse(table.serialize()).rows == table.rows);
 
@@ -51,16 +53,16 @@ TEST_CASE("The adaptive flow table reads and writes plain text", "[AdaptiveFlowT
 TEST_CASE("The adaptive flow table interpolates between rows and keeps the nearest outside", "[AdaptiveFlowTable]")
 {
     const AdaptiveFlowTable table = AdaptiveFlowTable::parse("0.08=4 0.12=6 0.2=8");
-    CHECK(table.max_flow_at(0.08) == Approx(4.));
-    CHECK(table.max_flow_at(0.10) == Approx(5.));
-    CHECK(table.max_flow_at(0.12) == Approx(6.));
-    CHECK(table.max_flow_at(0.16) == Approx(7.));
-    CHECK(table.max_flow_at(0.2) == Approx(8.));
-    CHECK(table.max_flow_at(0.) == Approx(4.));
-    CHECK(table.max_flow_at(0.02) == Approx(4.));
-    CHECK(table.max_flow_at(0.4) == Approx(8.));
+    CHECK_THAT(table.max_flow_at(0.08), WithinAbs(4., 1e-6));
+    CHECK_THAT(table.max_flow_at(0.10), WithinAbs(5., 1e-6));
+    CHECK_THAT(table.max_flow_at(0.12), WithinAbs(6., 1e-6));
+    CHECK_THAT(table.max_flow_at(0.16), WithinAbs(7., 1e-6));
+    CHECK_THAT(table.max_flow_at(0.2), WithinAbs(8., 1e-6));
+    CHECK_THAT(table.max_flow_at(0.), WithinAbs(4., 1e-6));
+    CHECK_THAT(table.max_flow_at(0.02), WithinAbs(4., 1e-6));
+    CHECK_THAT(table.max_flow_at(0.4), WithinAbs(8., 1e-6));
     CHECK(AdaptiveFlowTable().max_flow_at(0.2) == 0.);
-    CHECK(AdaptiveFlowTable::parse("0.2=5").max_flow_at(0.08) == Approx(5.));
+    CHECK_THAT(AdaptiveFlowTable::parse("0.2=5").max_flow_at(0.08), WithinAbs(5., 1e-6));
 
     AdaptiveFlowTable edited = table;
     CHECK(edited.set_row(0.12, 5.5));
@@ -71,8 +73,8 @@ TEST_CASE("The adaptive flow table interpolates between rows and keeps the neare
     CHECK_FALSE(edited.set_row(0.24, std::nan("")));
     CHECK(edited.rows.size() == 4);
     // The speed column is the speed the slicer prints that flow at.
-    CHECK(extrusion_line_area(0.42, 0.2) == Approx(Flow(0.42f, 0.2f, 0.4f).mm3_per_mm()).epsilon(1e-4));
-    CHECK(extrusion_line_area(0.42, 0.08) == Approx(Flow(0.42f, 0.08f, 0.4f).mm3_per_mm()).epsilon(1e-4));
+    CHECK_THAT(extrusion_line_area(0.42, 0.2), WithinRel(Flow(0.42f, 0.2f, 0.4f).mm3_per_mm(), 1e-4));
+    CHECK_THAT(extrusion_line_area(0.42, 0.08), WithinRel(Flow(0.42f, 0.08f, 0.4f).mm3_per_mm(), 1e-4));
 }
 
 TEST_CASE("A table caps the flow by layer height, below the filament's own limit and instead of the formula", "[AdaptiveFlowTable][AdaptiveVolumetricSpeed]")
@@ -94,12 +96,12 @@ TEST_CASE("A table caps the flow by layer height, below the filament's own limit
         cfg.set_deserialize_strict("filament_adaptive_volumetric_speed", "1,1,0");
         const ResolvedFilamentFlow flow = ResolvedFilamentFlow::resolve(cfg);
         // Filament 1: the table, up to the filament's limit; the formula (3) no longer acts.
-        CHECK(flow.adaptive_max_volumetric_speed(0, 10., 0.1, 0.42) == Approx(5.));
-        CHECK(flow.adaptive_max_volumetric_speed(0, 10., 0.12, 0.42) == Approx(8.));
-        CHECK(flow.adaptive_max_volumetric_speed(0, 10., 0.2, 0.42) == Approx(10.));
-        CHECK(flow.adaptive_max_volumetric_speed(0, 0., 0.2, 0.42) == Approx(20.)); // no limit of its own
+        CHECK_THAT(flow.adaptive_max_volumetric_speed(0, 10., 0.1, 0.42), WithinAbs(5., 1e-6));
+        CHECK_THAT(flow.adaptive_max_volumetric_speed(0, 10., 0.12, 0.42), WithinAbs(8., 1e-6));
+        CHECK_THAT(flow.adaptive_max_volumetric_speed(0, 10., 0.2, 0.42), WithinAbs(10., 1e-6));
+        CHECK_THAT(flow.adaptive_max_volumetric_speed(0, 0., 0.2, 0.42), WithinAbs(20., 1e-6)); // no limit of its own
         // Filament 2: no table, the formula. Filament 3: a table that is off.
-        CHECK(flow.adaptive_max_volumetric_speed(1, 10., 0.1, 0.42) == Approx(3.));
+        CHECK_THAT(flow.adaptive_max_volumetric_speed(1, 10., 0.1, 0.42), WithinAbs(3., 1e-6));
         CHECK(flow.adaptive_max_volumetric_speed(2, 10., 0.1, 0.42) == 10.);
         CHECK(flow.table_max_flow(1, 0.1) == 0.);
         CHECK(flow.table_max_flow(2, 0.1) == 0.);
@@ -111,7 +113,7 @@ TEST_CASE("A table caps the flow by layer height, below the filament's own limit
         const ResolvedFilamentFlow flow = ResolvedFilamentFlow::resolve(cfg);
         CHECK(flow.adaptive_table.empty());
         for (unsigned id = 0; id < 3; ++id)
-            CHECK(flow.adaptive_max_volumetric_speed(id, 10., 0.1, 0.42) == Approx(3.));
+            CHECK_THAT(flow.adaptive_max_volumetric_speed(id, 10., 0.1, 0.42), WithinAbs(3., 1e-6));
     }
 }
 
@@ -120,7 +122,7 @@ TEST_CASE("The rows shown without a table are the limit already in force", "[Ada
     // No formula: one row, the flow limit, which holds at every layer height.
     const AdaptiveFlowTable single = default_adaptive_flow_rows("", 3.2, 0.12, 0.42, 0.4);
     CHECK(single.serialize() == "0.12=3.2");
-    CHECK(single.max_flow_at(0.28) == Approx(3.2));
+    CHECK_THAT(single.max_flow_at(0.28), WithinAbs(3.2, 1e-6));
     CHECK(default_adaptive_flow_rows("0 0 0 0 0 0", 3.2, 0.12, 0.42, 0.4).serialize() == "0.12=3.2");
 
     // Bambu's formula: its values at the line width.
@@ -129,7 +131,7 @@ TEST_CASE("The rows shown without a table are the limit already in force", "[Ada
     const AdaptiveFlowTable  rows         = default_adaptive_flow_rows(coefficients, 12., 0.2, 0.42, 0.4);
     REQUIRE(!rows.empty());
     REQUIRE(rows.find(0.2) >= 0);
-    CHECK(rows.max_flow_at(0.2) == Approx(fit.max_volumetric_speed(0.2, 0.42)).margin(1e-3));
+    CHECK_THAT(rows.max_flow_at(0.2), WithinAbs(fit.max_volumetric_speed(0.2, 0.42), 1e-3));
     CHECK(rows.rows.front().layer_height >= 0.08 - 1e-9);
     CHECK(rows.rows.back().layer_height <= 0.28 + 1e-9);
 }
@@ -205,12 +207,12 @@ TEST_CASE("Reads the layer height tag of both G-code styles", "[AdaptiveFlowTabl
 {
     float height = 0.1f;
     CHECK(read_layer_height_tag(";HEIGHT:0.24", height));
-    CHECK(height == Approx(0.24f));
+    CHECK_THAT(height, WithinAbs(0.24f, 1e-6));
     CHECK(read_layer_height_tag("; LAYER_HEIGHT: 0.08", height));
-    CHECK(height == Approx(0.08f));
+    CHECK_THAT(height, WithinAbs(0.08f, 1e-6));
     for (const char *other : { "", ";Z:0.4", "G1 X1", "; layer_height = 0.2", ";HEIGHT:", ";HEIGHT:x" }) {
         CAPTURE(other);
         CHECK_FALSE(read_layer_height_tag(other, height));
     }
-    CHECK(height == Approx(0.08f));
+    CHECK_THAT(height, WithinAbs(0.08f, 1e-6));
 }
