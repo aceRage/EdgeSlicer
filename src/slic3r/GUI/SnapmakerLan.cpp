@@ -1474,7 +1474,8 @@ void filament_answer_by_tool(json& answer, const std::vector<int>& tool_filament
 {
     if (tool_filaments.empty())
         return;
-    for (const char* key : { "filament_color", "filament_color_rgba", "filament_color_multi", "filament_type", "filament_weight", "filament_used_mm" }) {
+    for (const char* key : { "filament_color", "filament_color_rgba", "filament_color_multi", "filament_type", "filament_volume_type",
+                             "filament_weight", "filament_used_mm" }) {
         const auto it = answer.find(key);
         if (it == answer.end() || !it->is_array() || it->empty())
             continue;
