@@ -777,6 +777,91 @@ TEST_CASE("Z contouring of an object floating above the bed matches the same obj
     CHECK(lifted > 0);
 }
 
+// A raft lifts print_z but neither the slicing planes nor the mesh the rays are cast in. Contouring used to take the
+// raft for a gap under the surface: flat tops on a raft were not contoured, and leaning walls could be lowered.
+static void slice_contoured(const TriangleMesh &mesh, const std::string &raft_layers, const std::string &raft_gap, Print &print, Model &model)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "zaa_enabled", "1" },
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "independent_support_layer_height", "1" }, // or the gap is rounded to whole layers
+        { "raft_layers", raft_layers },
+        { "raft_contact_distance", raft_gap },
+        // The raft layers count when the solid infill alternates its direction; here it keeps one direction.
+        { "solid_infill_rotate_template", "45" },
+    });
+    ModelObject *object = model.add_object();
+    object->add_volume(mesh);
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+}
+
+TEST_CASE("Z contouring of an object on a raft matches the same object without the raft", "[PrintObject][Raft][Regression]")
+{
+    // A top surface that slopes 5 degrees, and walls that lean inwards, 25 and 12 degrees from vertical.
+    struct Shape { const char *name; double tilt; double top_inset; };
+    const Shape shape = GENERATE(Shape{ "sloping top", 5., 0. }, Shape{ "walls leaning 25 degrees", 0., 2.8 }, Shape{ "walls leaning 12 degrees", 0., 1.3 });
+    CAPTURE(shape.name);
+    indexed_triangle_set its = its_make_cube(20., 20., 6.);
+    for (stl_vertex &v : its.vertices)
+        if (v.z() > 3.f) {
+            v.x() += float(v.x() > 10.f ? -shape.top_inset : shape.top_inset);
+            v.y() += float(v.y() > 10.f ? -shape.top_inset : shape.top_inset);
+        }
+    TriangleMesh mesh(std::move(its));
+    if (shape.tilt > 0.)
+        mesh.rotate_x(float(Geometry::deg2rad(shape.tilt)));
+
+    Print reference_print;
+    Model reference_model;
+    slice_contoured(mesh, "0", "0.1", reference_print, reference_model);
+    const auto reference = contoured_heights(*reference_print.objects().front());
+
+    auto count_moved = [](const auto &heights) {
+        size_t n = 0;
+        for (const auto &layer : heights)
+            for (const auto &[xy, z] : layer)
+                n += std::abs(z) > 0.01f;
+        return n;
+    };
+    const size_t reference_moved = count_moved(reference);
+    if (shape.tilt > 0.)
+        REQUIRE(reference_moved > 1000);
+    else
+        REQUIRE(reference_moved == 0);
+
+    for (const char *raft_layers : { "1", "2", "4" })
+        for (const char *raft_gap : { "0", "0.1", "0.25" }) {
+            CAPTURE(raft_layers, raft_gap);
+            Print print;
+            Model model;
+            slice_contoured(mesh, raft_layers, raft_gap, print, model);
+            const PrintObject &object = *print.objects().front();
+            REQUIRE(object.slicing_parameters().object_print_z_min > 0.19);
+            const auto heights = contoured_heights(object);
+            REQUIRE(heights.size() == reference.size());
+
+            size_t matched = 0, total = 0, wrong = 0;
+            for (size_t layer_idx = 0; layer_idx < heights.size(); ++layer_idx) {
+                total += reference[layer_idx].size();
+                for (const auto &[xy, z] : reference[layer_idx])
+                    if (const auto it = heights[layer_idx].find(xy); it != heights[layer_idx].end()) {
+                        ++matched;
+                        wrong += std::abs(z - it->second) > 0.001f;
+                    }
+            }
+            CHECK(wrong == 0);
+            CHECK(matched * 100 >= total * 95);
+            CHECK(double(count_moved(heights)) == Approx(double(reference_moved)).epsilon(0.02));
+        }
+}
+
 // OD2 review: options read by prepare_infill() (bridge_over_infill(), the separated-infill bodies) must
 // invalidate posPrepareInfill, or changing them after a first slice changes nothing in the GUI. Not crossing
 // zero, top_surface_density keeps the perimeters.
