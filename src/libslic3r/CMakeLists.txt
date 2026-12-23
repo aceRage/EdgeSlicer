@@ -127,6 +127,8 @@ set(lisbslic3r_sources
     ImageFill.hpp
     RealisticRenderSettings.cpp
     RealisticRenderSettings.hpp
+    RealisticEnvMaps.cpp
+    RealisticEnvMaps.hpp
     Showcase/ShowcaseScene.cpp
     Showcase/ShowcaseSurfaceColours.cpp
     Showcase/ShowcaseSurfaceColours.hpp

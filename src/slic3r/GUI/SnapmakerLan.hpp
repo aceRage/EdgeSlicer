@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -244,6 +245,11 @@ struct FileFilament
 // type each filament was sliced for, and - for a toolhead whose size the printer does not report -
 // the size the file's printer preset gives that toolhead.
 void apply_sliced_nozzles(std::vector<FileFilament>& filaments, std::vector<Toolhead>& heads, const WorkListPage::FileMeta& meta);
+
+// The tools of a file archived before its record named them (FileFilament::tool): each used filament is
+// the one of the G-code's `used_tools` whose colour and material in the file are the filament's. Changes
+// nothing when every filament is on its own number, or when they do not pair up one to one.
+void restore_gcode_tools(std::vector<FileFilament>& filaments, const WorkListPage::FileMeta& meta, const std::set<int>& used_tools);
 
 // Why `filament` cannot print from `head`: another nozzle diameter, or a High Flow slice on a Standard
 // nozzle (a Standard slice prints on a High Flow one; the firmware's own rule). "" when it fits, or
