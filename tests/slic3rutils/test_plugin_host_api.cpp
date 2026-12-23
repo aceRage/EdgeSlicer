@@ -22,8 +22,6 @@
 
 #include <string>
 
-#include <wx/app.h>
-
 namespace py = pybind11;
 using namespace Slic3r;
 
@@ -197,7 +195,6 @@ TEST_CASE("Plugin host API preset writes need a plugin callback; local bundles a
 
 TEST_CASE("Plugin host API reports unavailable GUI objects before Orca app initialization", "[PluginHost][Python]")
 {
-    SKIP_WITH_LEFTOVER_WX_APP();
     ScopedPluginManager plugin_system;
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
@@ -223,7 +220,6 @@ TEST_CASE("Plugin host API reports unavailable GUI objects before Orca app initi
 
 TEST_CASE("Plugin host API exposes the UI module and guards it before Orca app initialization", "[PluginHost][Python]")
 {
-    SKIP_WITH_LEFTOVER_WX_APP();
     ScopedPluginManager plugin_system;
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
