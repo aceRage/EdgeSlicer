@@ -670,9 +670,9 @@ std::string probe_source(const fs::path& data_dir)
     return src;
 }
 
-json run_probe(PluginManager& manager, const std::string& key)
+json run_probe(PluginManager& manager, const std::string& key, const std::string& cap = "Probe")
 {
-    const ScriptCompletion run = run_script(manager, key, "Probe");
+    const ScriptCompletion run = run_script(manager, key, cap);
     INFO(run.error);
     REQUIRE(run.error.empty());
     INFO(run.result.message);
@@ -939,6 +939,9 @@ TEST_CASE("UM-1: a sandboxed plugin next to an unsandboxed one keeps its confine
                        "                f.write('x')\n"
                        "        t('own', lambda: store('" + key + "'))\n"
                        "        t('peer', lambda: store('" + (key == boxed ? free : boxed) + "'))\n" + tag);
+        // Two loaded plugins may not share a capability name.
+        const std::string cap = "return \"Probe\"";
+        source.replace(source.find(cap), cap.size(), "return \"" + key + "\"");
         write_file(data.plugins_dir() / key / (key + ".py"), source);
         fs::create_directories(data.plugins_dir() / "plugin_data" / key);
     }
@@ -952,16 +955,16 @@ TEST_CASE("UM-1: a sandboxed plugin next to an unsandboxed one keeps its confine
 
     PluginHostClient& client = PluginHostClient::instance();
     ScopedWindowed    parked(boxed); // as with a page or window open: its helper stays alive
-    const json        first = run_probe(manager, boxed);
+    const json        first = run_probe(manager, boxed, boxed);
     CHECK(first.value("own", "") == "ok");
-    const json other = run_probe(manager, free);
+    const json other = run_probe(manager, free, free);
     CHECK(other.value("model_downloads", "") == "ok");
     CHECK(client.helper_runs_without_sandbox(free));
     // Both are alive now, each with its own token.
     CHECK(client.helper_sandbox_status(boxed).confinement == HostConfinement::Confined);
     CHECK_FALSE(client.helper_runs_without_sandbox(boxed));
 
-    const json second = run_probe(manager, boxed);
+    const json second = run_probe(manager, boxed, boxed);
     CHECK(second.value("pid", 0) == first.value("pid", 0)); // same helper, not restarted
     CHECK(second.value("own", "") == "ok");                 // its folder grant still works
     CHECK(second.value("model_downloads", "") != "ok");
@@ -972,7 +975,7 @@ TEST_CASE("UM-1: a sandboxed plugin next to an unsandboxed one keeps its confine
     allow.set(0);
     client.stop_unconfined_helpers();
     CHECK(wait_helper_stopped(free));
-    const json third = run_probe(manager, boxed);
+    const json third = run_probe(manager, boxed, boxed);
     CHECK(third.value("pid", 0) == first.value("pid", 0));
     CHECK(third.value("own", "") == "ok");
     CHECK(third.value("model_downloads", "") != "ok");
