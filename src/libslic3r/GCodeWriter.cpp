@@ -1289,12 +1289,14 @@ std::string GCodeWriter::retract_for_toolchange(bool before_wipe, double retract
     assert(factor >= 0. && factor <= 1. + EPSILON);
     return this->_retract(
         retract_length > EPSILON ? retract_length : factor * m_extruder->retract_length_toolchange(),
-        factor * m_extruder->retract_restart_extra_toolchange(),
-        "retract for toolchange"
+        // The firmware unretracts what it retracted (G11), it cannot take an extra length.
+        this->config.use_firmware_retraction ? 0. : factor * m_extruder->retract_restart_extra_toolchange(),
+        "retract for toolchange",
+        true
     );
 }
 
-std::string GCodeWriter::_retract(double length, double restart_extra, const std::string &comment)
+std::string GCodeWriter::_retract(double length, double restart_extra, const std::string &comment, bool toolchange)
 {
     /*  If firmware retraction is enabled, we use a fake value of 1
     since we ignore the actual configured retract_length which
@@ -1306,7 +1308,7 @@ std::string GCodeWriter::_retract(double length, double restart_extra, const std
         m_object_block_give_back = std::max(0., std::min(m_object_block_give_back, m_extruder->retracted() - length));
 
     std::string gcode;
-    if (double dE = m_extruder->retract(length, restart_extra);  !is_zero(dE)) {
+    if (double dE = m_extruder->retract(length, restart_extra, toolchange);  !is_zero(dE)) {
         if (this->config.use_firmware_retraction) {
             gcode = FLAVOR_IS(gcfMachinekit) ? "G22 ; retract\n" : "G10 ; retract\n";
         }
