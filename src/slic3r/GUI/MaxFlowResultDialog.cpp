@@ -5,6 +5,7 @@
 #include "MainFrame.hpp"
 #include "MsgDialog.hpp"
 #include "Plater.hpp"
+#include "SavePresetDialog.hpp"
 #include "Tab.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/CheckBox.hpp"
@@ -14,13 +15,14 @@
 #include "format.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
-#include "slic3r/Utils/CalibUtils.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 
 #include <wx/datetime.h>
 #include <wx/sizer.h>
 
 #include <algorithm>
+
+#include <boost/algorithm/string/trim.hpp>
 
 namespace Slic3r { namespace GUI {
 
@@ -48,13 +50,15 @@ bool read_number(const TextInput* field, double& value)
 
 wxString flow_text(double flow) { return number(flow, 1) + " " + from_u8(u8"mm³/s"); }
 
-// "Generic PLA @U1" -> "Generic PLA Max Flow Calibrated @U1": the same filament on another printer needs a preset of its own.
+// "Generic PLA @U1" -> "Generic PLA Max Flow @U1": the same filament on another printer needs a preset of its own.
 std::string calibrated_name(const Preset& stock)
 {
     const size_t at = stock.name.find('@');
     if (at == std::string::npos || at == 0)
-        return stock.name + " Max Flow Calibrated";
-    return stock.name.substr(0, at) + "Max Flow Calibrated " + stock.name.substr(at);
+        return stock.name + " Max Flow";
+    std::string filament = stock.name.substr(0, at);
+    boost::trim(filament);
+    return filament + " Max Flow " + stock.name.substr(at);
 }
 
 } // namespace
@@ -350,10 +354,9 @@ void MaxFlowResultDialog::save()
         // As the other calibrations save a stock filament: a new user preset, which takes the stock one's place.
         const std::string stock    = preset->name;
         const std::string new_name = into_u8(m_name->GetTextCtrl()->GetValue().Trim().Trim(false));
-        if (!CalibUtils::validate_input_name(from_u8(new_name)))
-            return;
-        if (filaments.find_preset(new_name, false, true) != nullptr) {
-            MessageDialog(this, _L("The name is the same as another existing preset name"), _L("Save max flowrate result"), wxICON_WARNING | wxOK).ShowModal();
+        if (const PresetNameCheck check = validate_preset_name(filaments, new_name, std::string(), PresetNameUse::Rename);
+            check.level != PresetNameCheck::Level::Ok) {
+            MessageDialog(this, preset_name_check_message(check, new_name), _L("Save max flowrate result"), wxICON_WARNING | wxOK).ShowModal();
             return;
         }
         Preset       copy      = *preset;
