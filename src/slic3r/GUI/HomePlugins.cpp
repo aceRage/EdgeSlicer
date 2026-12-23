@@ -218,6 +218,7 @@ bool HomePlugins::handle(const json& msg)
 
     if (command == "plugin_state") {
         PluginManager::instance().rescan_plugins();
+        PluginSandboxUi::announce_updated_plugins();
         send_state();
         PluginImportCleanup::start(PluginImportCleanup::Mode::UsageOnly); // the sizes follow
     } else if (command == "plugin_install")
@@ -348,6 +349,7 @@ void HomePlugins::install()
         return;
     }
     mgr.rescan_plugins();
+    PluginSandboxUi::announce_updated_plugins();
     send_state();
 }
 

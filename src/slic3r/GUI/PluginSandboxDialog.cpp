@@ -46,12 +46,14 @@ public:
     {
         const wxColour text_colour = StateColor::darkModeColorFor(wxColour("#323A3D"));
         const int      width       = FromDIP(460);
-        const auto     add_text    = [this, width](const wxString& text, const wxFont& font, const wxColour& colour, int gap) {
+        auto*          body        = new wxBoxSizer(wxVERTICAL);
+        content_sizer->Add(body, 1, wxEXPAND | wxRIGHT, FromDIP(20));
+        const auto add_text = [this, width, body](const wxString& text, const wxFont& font, const wxColour& colour, int gap) {
             auto* label = new wxStaticText(this, wxID_ANY, text);
             label->SetFont(font);
             label->SetForegroundColour(colour);
             label->Wrap(width);
-            content_sizer->Add(label, 0, wxBOTTOM, FromDIP(gap));
+            body->Add(label, 0, wxBOTTOM, FromDIP(gap));
         };
 
         add_text(plain_label(warning.question), ::Label::Head_14, text_colour, 6);
@@ -70,9 +72,9 @@ public:
             text->Wrap(width - FromDIP(16));
             row->Add(dot, 0, wxLEFT | wxRIGHT, FromDIP(5));
             row->Add(text, 1);
-            content_sizer->Add(row, 0, wxBOTTOM, FromDIP(4));
+            body->Add(row, 0, wxBOTTOM, FromDIP(4));
         }
-        content_sizer->AddSpacer(FromDIP(4));
+        body->AddSpacer(FromDIP(4));
         add_text(from_u8(warning.outro), ::Label::Body_13, text_colour, 10);
 
         m_understood = new ::CheckBox(this);
@@ -94,8 +96,8 @@ public:
         auto* row = new wxBoxSizer(wxHORIZONTAL);
         row->Add(m_understood, 0, wxALIGN_CENTER_VERTICAL);
         row->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
-        content_sizer->Add(row, 0, wxTOP | wxBOTTOM, FromDIP(2));
-        content_sizer->AddSpacer(FromDIP(12));
+        body->Add(row, 0, wxTOP | wxBOTTOM, FromDIP(2));
+        body->AddSpacer(FromDIP(12));
 
         Button* keep = add_button(wxID_NO, /*set_focus=*/true, _L("Keep the sandbox"));
         Button* run  = add_button(wxID_YES, /*set_focus=*/false, _L("Run without the sandbox"));
@@ -156,13 +158,14 @@ void refresh_views(const std::string& plugin_key)
     PluginsInspectorDialog::notify_permissions_changed(plugin_key);
 }
 
-// One notice per update that put a plugin back in the sandbox; its link opens the question again.
+} // namespace
+
 void announce_updated_plugins()
 {
     Plater*              plater        = wxGetApp().plater();
     NotificationManager* notifications = plater != nullptr ? plater->get_notification_manager() : nullptr;
     if (notifications == nullptr)
-        return; // asked again at the next helper start
+        return; // at the next call
     for (const plugin_ipc::UnconfinedPlugin& plugin : plugin_ipc::take_updated_unconfined_plugins()) {
         const std::string key = plugin.plugin_key;
         notifications->push_notification(
@@ -180,8 +183,6 @@ void announce_updated_plugins()
             });
     }
 }
-
-} // namespace
 
 void start()
 {
@@ -277,8 +278,7 @@ bool confirm_allow(wxWindow* parent)
 
 void allow_changed(bool allowed)
 {
-    BOOST_LOG_TRIVIAL(warning) << "[AUDIT] running plugins without the sandbox was " << (allowed ? "allowed" : "turned off")
-                               << " in Preferences";
+    BOOST_LOG_TRIVIAL(warning) << "[AUDIT] Preferences: running plugins without the sandbox is now " << (allowed ? "allowed" : "off");
     if (!allowed)
         plugin_ipc::PluginHostClient::instance().stop_unconfined_helpers();
     refresh_views(std::string());
