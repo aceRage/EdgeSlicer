@@ -174,6 +174,11 @@ struct Filament
     int         index { 0 };
     std::string type, colour;
     double      grams { 0 };
+    // The tool the G-code prints it on (its T number, 0-based) when the project put the filament on
+    // another tool than its own number (GcodeArchive::Filament::tool); -1 = `index`. `index` is what
+    // a mapping names; the tool is what the printer's toolhead map and the nozzle checks need.
+    int         tool { -1 };
+    int         gcode_tool() const { return tool >= 0 ? tool : index; }
 };
 
 struct Attempt

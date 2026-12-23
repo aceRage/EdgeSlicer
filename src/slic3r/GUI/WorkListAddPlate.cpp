@@ -108,7 +108,7 @@ void add_plate(int plate, const Options& o, std::function<void(const Result&)> d
     job.bed_type         = meta.bed_type;
     job.estimated_time_s = meta.estimated_time_s;
     job.input_hash       = p->input_fingerprint();
-    for (const GcodeArchive::Filament& f : meta.filaments) job.filaments.push_back({ f.index, f.type, f.colour, f.grams });
+    for (const GcodeArchive::Filament& f : meta.filaments) job.filaments.push_back({ f.index, f.type, f.colour, f.grams, f.tool });
     auto plan = std::make_shared<WLA::Plan>(WLA::plan(job, o.choice));
     if (plan->status != 200) { refuse(plan->status, "Not added to the Work List: " + plan->error); return; }
     const std::string where = WLA::where_text(*plan, o.printer_name);

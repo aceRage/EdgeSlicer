@@ -176,6 +176,35 @@ TEST_CASE("work list dispatch: the payload sidecar", "[WorkList]")
     CHECK(s["nozzle_diameters"].size() == 2);
 }
 
+TEST_CASE("work list dispatch: the sidecar names the G-code's tool of a moved filament", "[WorkList]")
+{
+    // A project that prints filament 1 on tool 2 and filament 2 on tool 1.
+    const json job = { { "filaments", json::array({ json{ { "index", 0 }, { "type", "PLA" }, { "colour", "#D93A2B" }, { "grams", 3.0 }, { "tool", 1 } },
+                                                    json{ { "index", 1 }, { "type", "PLA" }, { "colour", "#F5F5F5" }, { "grams", 2.0 }, { "tool", 0 } } }) } };
+    const json s = WorkListDispatch::payload_sidecar(job, "sm:U1-0001");
+    REQUIRE(s["filaments"].size() == 2);
+    CHECK(s["filaments"][0]["tool"] == 1);
+    CHECK(s["filaments"][1]["tool"] == 0);
+
+    SECTION("an unmoved filament has no tool, a senseless one is dropped") {
+        const json plain = { { "filaments", json::array({ json{ { "index", 0 }, { "type", "PLA" }, { "grams", 3.0 } },
+                                                          json{ { "index", 1 }, { "type", "PLA" }, { "grams", 3.0 }, { "tool", -1 } },
+                                                          json{ { "index", 2 }, { "type", "PLA" }, { "grams", 3.0 }, { "tool", "1" } } }) } };
+        for (const json& f : WorkListDispatch::payload_sidecar(plain, "sm:U1-0001")["filaments"]) CHECK_FALSE(f.contains("tool"));
+    }
+    SECTION("filaments the print does not use need no toolhead") {
+        const json file = { { "filaments", json::array({ json{ { "index", 0 }, { "type", "PLA" }, { "grams", 0.0 } },
+                                                         json{ { "index", 1 }, { "type", "PLA" }, { "grams", 4.5 } } }) } };
+        const json used = WorkListDispatch::payload_sidecar(file, "sm:U1-0001")["filaments"];
+        REQUIRE(used.size() == 1);
+        CHECK(used[0]["index"] == 1);
+    }
+    SECTION("no amounts at all: every filament is listed") {
+        const json file = { { "filaments", json::array({ json{ { "index", 0 }, { "type", "PLA" } }, json{ { "index", 1 }, { "type", "PLA" } } }) } };
+        CHECK(WorkListDispatch::payload_sidecar(file, "sm:U1-0001")["filaments"].size() == 2);
+    }
+}
+
 TEST_CASE("work list dispatch: outcome words", "[WorkList]")
 {
     CHECK(WorkListDispatch::outcome_word(true, true, false) == "dry_run");
