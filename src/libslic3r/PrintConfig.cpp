@@ -2367,7 +2367,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Speed");
     def->tooltip = L("Speed of the external bridges printed as waves. If expressed as a percentage, it will be calculated on the external bridge speed.\n"
                      "Each line of a wave has to cool before the next one holds on to it, so waves may need a very low speed.\n\n"
-                     "The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
+                     "The resulting speed is limited by the filament's \"Max volumetric speed\".");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "bridge_speed";
     def->min = 1;
