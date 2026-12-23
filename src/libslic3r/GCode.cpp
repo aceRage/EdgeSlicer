@@ -12507,6 +12507,9 @@ std::string GCode::begin_object_temperature_block(const PrintObject &object, uns
         m_obj_temp_base_other = m_config.nozzle_temperature.values;
         m_obj_temp_base_first = m_config.nozzle_temperature_initial_layer.values;
     }
+    // The first copy starts with the filament the start G-code loaded, which need not be the first one of its tool ordering.
+    if (first_copy && m_writer.extruder() != nullptr)
+        filament = m_writer.extruder()->id();
     // The temperature `filament` was left at: the start G-code's first layer one, else the last copy's other layers'.
     const int before = first_copy ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament) :
                                     this->filament_nozzle_temperature_now(filament);
@@ -12569,7 +12572,7 @@ std::string GCode::object_temperature_tags() const
 
 std::string GCode::object_temperature_after_change(unsigned int filament)
 {
-    if (m_obj_temp_by_object.count(filament) == 0 || !is_bbl_multi_extruder())
+    if (m_obj_temp_by_object.empty() || !is_bbl_multi_extruder())
         return {};
     const ConfigOptionInts &temperatures = this->filament_in_first_layer_phase(filament) ? m_config.nozzle_temperature_initial_layer :
                                                                                            m_config.nozzle_temperature;
