@@ -37,6 +37,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -1775,7 +1776,11 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
         // has. Anything else (gone, a different size, the printer cannot say) uploads again.
         p->reuse_remote       = same_printer && SnapmakerLan::file_on_printer(d, name, rec.size);
         p->file_filaments     = file_filaments_of_record(j);
-        SnapmakerLan::apply_sliced_nozzles(p->file_filaments, p->toolheads, WorkListPage::read_file_meta(rec.path));
+        const WorkListPage::FileMeta meta = WorkListPage::read_file_meta(rec.path);
+        // A record made before it named the tools of moved filaments: the archived G-code still tells them.
+        if (std::none_of(p->file_filaments.begin(), p->file_filaments.end(), [](const auto& f) { return f.tool >= 0; }))
+            SnapmakerLan::restore_gcode_tools(p->file_filaments, meta, WorkListPage::used_tools(rec.path));
+        SnapmakerLan::apply_sliced_nozzles(p->file_filaments, p->toolheads, meta);
         // A reprint unloads if the print it replays did. A record written before this existed has
         // no such key and reprints the way it always has.
         p->unload_supported   = true; // an archived Snapmaker send: the same family, the same firmware
