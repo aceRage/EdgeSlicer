@@ -133,3 +133,43 @@ TEST_CASE("Layer time smoothing takes each object's own filament when printing b
     CHECK(on.at(1) <= 4.1);
     CHECK(on.at(0) > 1.3 * off.at(0));
 }
+
+TEST_CASE("Layer time smoothing gives a manual filament change the same speeds as a tool command", "[LayerTimeSpeedSmoothing][ManualFilamentChange]")
+{
+    const std::string mode = GENERATE(std::string("speed_up_exclude_outer"), std::string("speed_up_all"), std::string("slow_down"));
+    CAPTURE(mode);
+    // The walls on a fast filament, the infill on a slow one: two changes per layer.
+    const DynamicPrintConfig config = [&mode]() {
+        DynamicPrintConfig out = two_filament_config(mode, "50,4");
+        out.set_deserialize_strict({ { "wall_filament", 1 }, { "sparse_infill_filament", 2 }, { "solid_infill_filament", 2 } });
+        // As on the shipped presets with manual filament change.
+        out.set_key_value("change_filament_gcode", new ConfigOptionString("M600"));
+        return out;
+    }();
+
+    // The lines from the first layer on, with the manual change comments as tool commands.
+    auto slice = [&config](bool manual) {
+        DynamicPrintConfig full = config;
+        full.set_key_value("manual_filament_change", new ConfigOptionBool(manual));
+        std::string       gcode   = Test::slice({ foot_with_post() }, full);
+        const std::string comment = "\n; MANUAL_TOOL_CHANGE T";
+        size_t            changes = 0;
+        for (size_t pos = gcode.find(comment); pos != std::string::npos; pos = gcode.find(comment, pos)) {
+            gcode.replace(pos, comment.size(), "\nT");
+            ++changes;
+        }
+        CHECK((changes > 20) == manual);
+        const size_t begin = gcode.find("LAYER_CHANGE");
+        const size_t end   = gcode.rfind("LAYER_CHANGE");
+        REQUIRE(begin < end);
+        return gcode.substr(begin, end - begin);
+    };
+    const std::string manual = slice(true);
+    // In brackets, or a failure prints both files.
+    CHECK((manual == slice(false)));
+    if (mode != "slow_down") {
+        const std::map<int, double> flow = peak_flow(manual, config);
+        REQUIRE(flow.count(1) == 1);
+        CHECK(flow.at(1) <= 4.1);
+    }
+}

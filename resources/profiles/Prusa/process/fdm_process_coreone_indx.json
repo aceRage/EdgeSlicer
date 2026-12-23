@@ -26,7 +26,7 @@
 	"outer_wall_acceleration": [
 		"5000"
 	],
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"filename_format": "{input_filename_base}_{layer_height}mm_{printer_model}_{print_time}.gcode",
 	"overhang_1_4_speed": [
 		"75%"

@@ -158,6 +158,20 @@ bool replicate_flow_variant_value(DynamicPrintConfig             &config,
     return true;
 }
 
+bool fill_process_flow_slots(DynamicPrintConfig &config, const std::string &opt_key)
+{
+    if (!is_process_flow_variant_option(opt_key))
+        return false;
+    auto *vec = dynamic_cast<ConfigOptionVectorBase *>(config.option(opt_key));
+    if (vec == nullptr || vec->size() < 2)
+        return false;
+
+    const std::unique_ptr<ConfigOption> before(vec->clone());
+    for (size_t index = 1; index < vec->size(); ++index)
+        vec->set_at(before.get(), index, 0);
+    return *vec != *before;
+}
+
 int filament_tab_option_index(const std::string &key, size_t view_index)
 {
     return is_filament_flow_variant_option(key) ? int(view_index) : 0;

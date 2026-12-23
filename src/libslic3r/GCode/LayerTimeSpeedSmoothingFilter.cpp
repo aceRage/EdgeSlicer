@@ -1,4 +1,5 @@
 #include "LayerTimeSpeedSmoothingFilter.hpp"
+#include "GCodeProcessor.hpp"
 
 #include "../Circle.hpp"
 #include "../ExtrusionEntity.hpp"
@@ -107,11 +108,15 @@ static float g4_seconds(const std::string &raw)
     return p >= 0.f ? p * 0.001f : 0.f;
 }
 
-static bool parse_toolchange(const std::string &raw, unsigned &extruder)
+static bool parse_toolchange(const std::string &raw, bool manual_filament_change, unsigned &extruder)
 {
     const char *c = raw.c_str();
     while (*c == ' ' || *c == '\t')
         ++c;
+    // With manual filament change the tool is only named in a comment (GCodeWriter::toolchange_prefix()).
+    if (manual_filament_change && *c == ';')
+        if (const std::string &tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Manual_Tool_Change); boost::starts_with(c + 1, tag))
+            c += 1 + tag.size();
     if (*c == 'T' && c[1] >= '0' && c[1] <= '9') {
         extruder = unsigned(std::atoi(c + 1));
         return true;
@@ -301,7 +306,7 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
         line.wipe = state.wipe;
 
         unsigned tool = state.extruder;
-        if (parse_toolchange(line.raw, tool)) {
+        if (parse_toolchange(line.raw, config.manual_filament_change.value, tool)) {
             if (state.output_tool_filaments != nullptr && tool < state.output_tool_filaments->size() && (*state.output_tool_filaments)[tool] >= 0)
                 tool = unsigned((*state.output_tool_filaments)[tool]);
             state.extruder = tool;
