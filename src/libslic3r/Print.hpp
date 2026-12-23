@@ -306,7 +306,7 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
                                                   const DynamicPrintConfig *layer_range_config,
                                                   const ModelVolume        &volume,
                                                   size_t                    num_extruders);
-// The volume's own config sets a filament (extruder, wall, sparse or solid infill filament > 0).
+// The volume's own config sets a filament (extruder, or any feature filament the paint replaces, > 0).
 bool model_volume_sets_filament(const ModelVolume &volume);
 // A modifier with "Override paint" on that sets a filament: inside it its filament wins over colour painting.
 bool model_volume_overrides_paint(const ModelVolume &volume);

@@ -5,7 +5,7 @@
     "from": "system",
     "setting_id": "GP178",
     "instantiation": "true",
-    "description": "Compared with the default profile of a 0.2 mm nozzle, it has a smaller layer lines, lower speeds and acceleration, and the sparse infill pattern is Gyroid. So, it results in almost invisible layer lines and much higher printing quality, but much longer printing time.",
+    "description": "Compared with the default profile of a 0.2 mm nozzle, it has a smaller layer lines, lower speeds and acceleration, and the sparse infill pattern is Cross Hatch. So, it results in almost invisible layer lines and much higher printing quality, but much longer printing time.",
     "default_acceleration": [
         "4000"
     ],
@@ -34,7 +34,7 @@
         "225"
     ],
     "smooth_coefficient": "4",
-    "sparse_infill_pattern": "gyroid",
+    "sparse_infill_pattern": "crosshatch",
     "travel_acceleration": [
         "8000"
     ],

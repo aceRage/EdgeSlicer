@@ -1459,8 +1459,8 @@ void ObjectGridTable::update_value_to_config(ModelConfig* config, std::string& k
 // Orca #14479 (adapted): the Outer wall speed key is a vector option here (one value per flow
 // variant) while the grid edits a scalar. Writing the scalar ConfigOptionFloat under that key left
 // a wrongly typed option in the object/part config (later static_cast to ConfigOptionFloats), so
-// write a vector instead: the existing override (or the global vector) with the standard (first)
-// value replaced.
+// write a vector instead, as long as the existing override (or the global vector), with the typed
+// value for every flow type: the grid has no flow type to choose.
 void ObjectGridTable::update_speed_value_to_config(ModelConfig* config, std::string& key, ConfigOptionFloat& new_value, ConfigOptionFloat& ori_value)
 {
     if (new_value.value == ori_value.value) {
@@ -1485,7 +1485,7 @@ void ObjectGridTable::update_speed_value_to_config(ModelConfig* config, std::str
     if (speeds->values.empty())
         speeds->values.push_back(new_value.value);
     else
-        speeds->values.front() = new_value.value;
+        std::fill(speeds->values.begin(), speeds->values.end(), new_value.value);
 
     config->set_key_value(key, speeds.release());
     config->touch();

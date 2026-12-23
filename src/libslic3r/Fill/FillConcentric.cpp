@@ -111,11 +111,17 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
     if (min_spacing <= 0)
         return;
 
-    if (params.density > 0.9999f && !params.dont_adjust) {
-        coord_t                loops_count = std::max(bbox_size.x(), bbox_size.y()) / min_spacing + 1;
-        Polygons               polygons = offset(expolygon, float(min_spacing) / 2.f);
+    // Orca: the loops of a bridge are fitted at any density, as gaps between them would be holes in it.
+    const bool bridge = is_bridge(params.extrusion_role);
+    if (bridge || (params.density > 0.9999f && !params.dont_adjust)) {
+        const double density = bridge ? params.density : 1.;
+        const coord_t fit_spacing = density == 1. ? min_spacing : coord_t(min_spacing / density);
+        coord_t                loops_count = std::max(bbox_size.x(), bbox_size.y()) / fit_spacing + 1;
+        Polygons               polygons = offset(expolygon, float(fit_spacing) / 2.f);
 
         double min_nozzle_diameter = min_physical_nozzle_diameter(*print_config); // P4: rack nozzles count too
+        if (density != 1.)
+            min_nozzle_diameter /= density;
         Arachne::WallToolPathsParams input_params;
         input_params.min_bead_width = 0.85 * min_nozzle_diameter;
         input_params.min_feature_size = 0.25 * min_nozzle_diameter;
@@ -124,9 +130,14 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
         input_params.wall_transition_filter_deviation = 0.25 * min_nozzle_diameter;
         input_params.wall_distribution_count = 1;
 
-        Arachne::WallToolPaths wallToolPaths(polygons, min_spacing, min_spacing, loops_count, 0, params.layer_height, input_params);
+        Arachne::WallToolPaths wallToolPaths(polygons, fit_spacing, fit_spacing, loops_count, 0, params.layer_height, input_params);
 
         std::vector<Arachne::VariableWidthLines>    loops = wallToolPaths.getToolPaths();
+        if (density != 1.)
+            for (Arachne::VariableWidthLines &lines : loops)
+                for (Arachne::ExtrusionLine &line : lines)
+                    for (Arachne::ExtrusionJunction &junction : line.junctions)
+                        junction.w = coord_t(junction.w * density);
         std::vector<const Arachne::ExtrusionLine*> all_extrusions;
         for (Arachne::VariableWidthLines& loop : loops) {
             if (loop.empty())
