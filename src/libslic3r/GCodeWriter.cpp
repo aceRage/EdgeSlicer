@@ -710,6 +710,14 @@ std::string GCodeWriter::toolchange_prefix() const
            FLAVOR_IS(gcfSailfish)  ? "M108 T" : "T";
 }
 
+void GCodeWriter::set_hotend_of_filament(std::function<size_t(unsigned int)> hotend_of_filament)
+{
+    m_hotend_of_filament = std::move(hotend_of_filament);
+    if (m_hotend_of_filament)
+        for (Extruder &e : m_extruders)
+            e.set_shared_retraction(m_hotend_of_filament(e.id()));
+}
+
 std::string GCodeWriter::toolchange(unsigned int extruder_id)
 {
     // set the new extruder
@@ -726,6 +734,8 @@ std::string GCodeWriter::toolchange(unsigned int extruder_id)
         throw SlicingError(msg);
     }
     m_extruder = &*it_extruder;
+    if (m_hotend_of_filament)
+        m_extruder->set_shared_retraction(m_hotend_of_filament(extruder_id));
     m_object_block_give_back = 0.;
 
     // return the toolchange command

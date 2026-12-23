@@ -4,6 +4,8 @@
 #include "libslic3r.h"
 #include "Point.hpp"
 
+#include <vector>
+
 namespace Slic3r {
 
 class GCodeConfig;
@@ -18,9 +20,7 @@ public:
         // BBS
         if (m_share_extruder) {
             m_share_E = 0.;
-            m_share_retracted = 0.;
-            m_share_restart_extra = 0.;
-            m_share_toolchange_extra_pending = false;
+            m_shared_retractions.assign(m_shared_retractions.size(), SharedRetraction());
         } else {
             m_E             = 0;
             m_retracted     = 0;
@@ -53,15 +53,19 @@ public:
     double position() const { return m_E; }
     // Get current retraction value. Only non-negative values.
     // SEMM (m_share_extruder) reads the shared scalar so custom G-code e_retracted
-    // matches retract()/unretract(). Edge keeps one static, not Orca's per-physical vector.
-    double retracted() const { return m_share_extruder ? m_share_retracted : m_retracted; }
+    // matches retract()/unretract().
+    double retracted() const { return m_share_extruder ? shared().retracted : m_retracted; }
     // Get extra retraction planned after
-    double restart_extra() const { return m_share_extruder ? m_share_restart_extra : m_restart_extra; }
+    double restart_extra() const { return m_share_extruder ? shared().restart_extra : m_restart_extra; }
     // Setters for the PlaceholderParser.
     // Set current extruder position. Only applicable with absolute extruder addressing.
     void   set_position(double e) { m_E = e; }
     // Sets current retraction value & restart extra filament amount if retracted > 0.
     void   set_retracted(double retracted, double restart_extra);
+    // The filaments of a SEMM printer share one retraction. Not so on a nozzle rack that changes the whole hotend (Bambu
+    // H3C, P3C): a filament stays in its hotend as it was parked. `slot`: which hotend this filament is in.
+    void   set_shared_retraction(size_t slot);
+    static double shared_retracted(size_t slot) { return slot < m_shared_retractions.size() ? m_shared_retractions[slot].retracted : 0.; }
     
     double filament_diameter() const;
     double filament_crossection() const { return this->filament_diameter() * this->filament_diameter() * 0.25 * PI; }
@@ -108,9 +112,15 @@ private:
     // Create shared E and retraction data for single extruder multi-material machine
     bool          m_share_extruder;
     static double m_share_E;
-    static double m_share_retracted;
-    static double m_share_restart_extra;
-    static bool   m_share_toolchange_extra_pending;
+    struct SharedRetraction
+    {
+        double retracted { 0. };
+        double restart_extra { 0. };
+        bool   toolchange_extra_pending { false };
+    };
+    SharedRetraction &shared() const { return m_shared_retractions[m_shared_retraction]; }
+    size_t        m_shared_retraction { 0 };
+    static std::vector<SharedRetraction> m_shared_retractions;
 };
 
 // Sort Extruder objects by the extruder id by default.

@@ -69,6 +69,13 @@ public:
     void                 apply_print_config(const PrintConfig &print_config);
     // Extruders are expected to be sorted in an increasing order.
     void                 set_extruders(std::vector<unsigned int> extruder_ids);
+    // Bambu H3C, P3C: the hotend each filament is in, asked again at every change to it. The filaments then share their
+    // retraction by hotend, see Extruder::set_shared_retraction(). Unset: all filaments of a SEMM printer share one.
+    // Set after set_extruders().
+    void                 set_hotend_of_filament(std::function<size_t(unsigned int)> hotend_of_filament);
+    bool                 retraction_per_hotend() const { return bool(m_hotend_of_filament); }
+    // Only with set_hotend_of_filament(): how far the filament in the hotend that `extruder_id` goes to is retracted.
+    double               retracted_in_hotend_of(unsigned int extruder_id) const { return Extruder::shared_retracted(m_hotend_of_filament(extruder_id)); }
     const std::vector<Extruder>& extruders() const { return m_extruders; }
     std::vector<unsigned int> extruder_ids() const { 
         std::vector<unsigned int> out; 
@@ -278,6 +285,7 @@ public:
     std::vector<int> m_output_tools;
 	// Extruders are sorted by their ID, so that binary search is possible.
     std::vector<Extruder> m_extruders;
+    std::function<size_t(unsigned int)> m_hotend_of_filament;
     bool            m_single_extruder_multi_material;
     Extruder*       m_extruder;
     unsigned int    m_last_acceleration;
