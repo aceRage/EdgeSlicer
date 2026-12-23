@@ -5981,6 +5981,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 // tool change and the first layer temperatures below; the wait is written after them.
                 const std::string object_temperature_wait =
                     this->begin_object_temperature_block(object, initial_extruder_id, finished_objects == 0);
+                file.write(this->object_temperature_tags());
 
                 // BBS: prime extruder if extruder change happens before this object instance
                 bool prime_extruder = false;
@@ -11205,6 +11206,7 @@ LayerResult GCode::process_layer(const Print& print,
         if (!gcode_toolchange.empty()) {
             // Disable vase mode for layers that has toolchange
             result.spiral_vase_enable = false;
+            gcode_toolchange += this->object_temperature_after_change(extruder_id);
         }
         gcode += std::move(gcode_toolchange);
 
@@ -12543,6 +12545,25 @@ std::string GCode::begin_object_temperature_block(const PrintObject &object, uns
     }
     m_obj_temp_block_delta = std::move(deltas);
     return gcode;
+}
+
+std::string GCode::object_temperature_tags() const
+{
+    std::string gcode;
+    if (m_pre_cooling_markers)
+        for (unsigned int f : m_obj_temp_by_object)
+            gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" +
+                     std::to_string(get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, f)) + "\n";
+    return gcode;
+}
+
+std::string GCode::object_temperature_after_change(unsigned int filament)
+{
+    if (m_obj_temp_by_object.count(filament) == 0 || !is_bbl_multi_extruder())
+        return {};
+    const ConfigOptionInts &temperatures = this->filament_in_first_layer_phase(filament) ? m_config.nozzle_temperature_initial_layer :
+                                                                                           m_config.nozzle_temperature;
+    return this->write_filament_nozzle_temperature(filament, get_value_at(m_config, temperatures, ConfigFlowDomain::Filament, filament), false);
 }
 
 void GCode::end_object_temperature_blocks()

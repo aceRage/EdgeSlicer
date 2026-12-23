@@ -689,6 +689,44 @@ size_t check_nozzle_temperatures(const std::string &gcode, size_t parts, const N
     return in_block;
 }
 
+// Parts with their own nozzle temperature (obj_nozzle_temperature_delta), `plain`: the same plate without. Every part prints
+// `deltas` degrees from its filament's temperature. pre_heats: the slicer's timed pre-heats are to the temperature the nozzle
+// then prints at. Not by layer: there a part's own temperature starts and ends with its visit.
+void check_own_temperatures(const std::string &gcode, const std::string &plain, const std::vector<int> &deltas, const NozzlePlate &plate, bool pre_heats)
+{
+    const std::vector<Line>        lines = read_lines(gcode);
+    const std::vector<NozzleState> own   = run_nozzles(lines, "", plate), base = run_nozzles(read_lines(plain), "", plate);
+    REQUIRE(own.size() == base.size());
+    size_t wrong = 0;
+    for (size_t i = 0; i < own.size(); ++i) {
+        const size_t part = size_t(std::find(std::begin(PART_NAMES), std::end(PART_NAMES), own[i].part) - std::begin(PART_NAMES));
+        REQUIRE(part < deltas.size());
+        wrong += own[i].tool != base[i].tool || own[i].printing != base[i].printing + deltas[part] ? 1 : 0;
+    }
+    CHECK(wrong == 0);
+    if (!pre_heats)
+        return;
+    size_t extrusion = 0, wrong_pre_heat = 0;
+    int    tool = -1, pending[2] = { -1, -1 };
+    for (const Line &l : lines) {
+        if (l.text[0] == 'T' && is_tool_change_line(l.text)) {
+            if (const int t = std::atoi(l.text.c_str() + 1); t < int(plate.nozzle.size()))
+                tool = t;
+        } else if (l.text.rfind("M104 T", 0) == 0 && l.text.find(" N0 W") != std::string::npos) {
+            if (const int nozzle = std::atoi(l.text.c_str() + 6); nozzle == 0 || nozzle == 1)
+                pending[nozzle] = std::atoi(l.text.c_str() + l.text.find('S') + 1);
+        } else if (!l.part.empty() && l.text.find(" E") != std::string::npos && l.text.find(" E-") == std::string::npos &&
+                   (l.text.find('X') != std::string::npos || l.text.find('Y') != std::string::npos) && l.text[0] == 'G') {
+            REQUIRE(extrusion < own.size());
+            int &heated = pending[nozzle_of(tool, plate)];
+            wrong_pre_heat += heated >= 0 && heated != own[extrusion].printing ? 1 : 0;
+            heated = -1;
+            ++extrusion;
+        }
+    }
+    CHECK(wrong_pre_heat == 0);
+}
+
 // The fans, by number, at every extrusion, the lines of `skipped`'s blocks dropped as in run(). 1 is the part fan: Bambu
 // printers read M106 without P, and M107, as P1. The lines between M622 and M623 run only when a printer flag says so: left out.
 struct FanState
@@ -1017,6 +1055,35 @@ TEST_CASE("Skipping a part of a plate printed by object leaves the printing nozz
                 const NozzlePlate plate{ printer, { 1, 2, 1 }, true, false };
                 check_nozzle_temperatures(slice_nozzle_parts(parts, plate), parts.size(), plate);
             }
+}
+
+TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own nozzle temperature and the others theirs", "[ToolChangeSkip][BambuPreCool][ObjectFilamentOverrides]")
+{
+    const std::vector<std::pair<const char *, std::vector<NozzlePart>>> plates = {
+        { "one filament each", { { 1, 1, 1.6, 20. }, { 2, 2, 1.6, 20. }, { 1, 1, 1.6, 20. } } },
+        { "two filaments in every part", { { 1, 2, 1.2 }, { 2, 1, 1. }, { 1, 2, 1. } } },
+        { "a third filament on top", { { 1, 2, 1.2, 12., 3 }, { 3, 3, 1. }, { 2, 2, 1. } } },
+    };
+    const std::vector<std::vector<int>> all_deltas = { { 10, 0, -10 }, { 0, 10, 0 }, { 10, 10, 0 } };
+    for (const char *printer : { "X1C", "H2D", "H2C" })
+        for (const auto &[name, plain] : plates)
+            for (int mode = 0; mode < 3; ++mode)
+                DYNAMIC_SECTION(printer << (mode == 0 ? ", by layer, " : mode == 1 ? ", by layer with a prime tower, " : ", by object, ") << name)
+                {
+                    const bool        one_nozzle = std::string(printer) == "X1C";
+                    const NozzlePlate plate{ printer, one_nozzle ? std::vector<int>{ 2, 2, 2 } : std::vector<int>{ 1, 2, 1 }, mode == 2, mode == 1 };
+                    const std::string without = slice_nozzle_parts(plain, plate);
+                    for (const std::vector<int> &deltas : all_deltas) {
+                        INFO("deltas " << deltas[0] << " " << deltas[1] << " " << deltas[2]);
+                        std::vector<NozzlePart> parts = plain;
+                        for (size_t i = 0; i < parts.size(); ++i)
+                            if (deltas[i] != 0)
+                                parts[i].overrides.set_deserialize_strict({ { "obj_nozzle_temperature_delta", deltas[i] }, { "obj_temperature_change_in_layers", "1" } });
+                        const std::string gcode = slice_nozzle_parts(parts, plate);
+                        check_own_temperatures(gcode, without, deltas, plate, plate.by_object);
+                        check_nozzle_temperatures(gcode, parts.size(), plate);
+                    }
+                }
 }
 
 TEST_CASE("One object on a plate for two nozzles: no temperature is set twice", "[ToolChangeSkip][BambuPreCool]")

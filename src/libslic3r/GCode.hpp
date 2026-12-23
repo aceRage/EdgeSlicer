@@ -808,6 +808,12 @@ private:
     // changes from the one the nozzle was left at (the start G-code's for the first copy). Empty otherwise.
     std::string                         begin_object_temperature_block(const PrintObject &object, unsigned int filament,
                                                                        bool first_copy);
+    // Case B on a printer whose idle nozzle is cooled and pre-heated by time: the copy's temperatures as tags
+    // (ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG), written before the copy's first tool change.
+    std::string                         object_temperature_tags() const;
+    // Case B on a Bambu printer with two nozzles, after a change to `filament` inside a copy: its temperature (M104). Its
+    // nozzle may still have the last copy's: the change G-code sets none, and a short idle time has no pre-heat.
+    std::string                         object_temperature_after_change(unsigned int filament);
     // The plate's temperatures back into m_config (after the last copy, before the end G-code).
     void                                end_object_temperature_blocks();
     // PR 5, case C with the opt-in: the filaments whose temperature changes inside layers, and the (filament,

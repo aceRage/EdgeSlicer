@@ -190,6 +190,9 @@ public:
     // PR 5: "<tag><seconds>" before the M109 of a case B wait (print by object). It stays in the G-code;
     // GCodeProcessor books the seconds as estimate-only time (a M109 adds none by itself).
     static constexpr const char *TEMPERATURE_WAIT_TAG = "; OBJ_TEMPERATURE_WAIT ";
+    // PR 5: "<tag><filament> S<temperature>", at the start of each copy of a case B plate for two nozzles: what the filament
+    // prints at from here on. It stays in the G-code; the pre-heat of an idle nozzle (PreCoolingInjector) is made to it.
+    static constexpr const char *NOZZLE_TEMPERATURE_TAG = "; OBJ_NOZZLE_TEMPERATURE F";
     enum FanValue : size_t {
         FAN_MIN = 0, FAN_MAX, FAN_LAYER_TIME, FAN_AUX, FAN_OPTIONAL_AUX,
         FAN_OVERHANG, FAN_INTERNAL_BRIDGE, FAN_SUPPORT_INTERFACE, FAN_IRONING, FAN_FIRST_LAYERS, FAN_FULL_SPEED_LAYER,

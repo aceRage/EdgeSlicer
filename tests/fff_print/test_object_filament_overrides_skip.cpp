@@ -530,13 +530,15 @@ TEST_CASE("Skipped objects on a Bambu printer: tool changes without a tower keep
     }
     CHECK(n_set >= 1);
 
-    // From the second layer on (z > 0.3 mm), with A printed or skipped.
-    for (const std::string &skipped : { std::string(), OBJ_A }) {
+    // From the second layer on (z > 0.3 mm), whichever object is skipped.
+    for (const std::string &skipped : { std::string(), OBJ_P, OBJ_A, OBJ_B }) {
         DYNAMIC_SECTION("skipping '" << skipped << "'")
         {
             const auto t = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), nozzle_temperature_of, 0.3);
-            CHECK(only_value(t, OBJ_P, 210.));
-            CHECK(only_value(t, OBJ_B, 210.));
+            if (skipped != OBJ_P)
+                CHECK(only_value(t, OBJ_P, 210.));
+            if (skipped != OBJ_B)
+                CHECK(only_value(t, OBJ_B, 210.));
             if (skipped != OBJ_A)
                 CHECK(only_value(t, OBJ_A, 220.));
         }

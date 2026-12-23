@@ -5927,7 +5927,7 @@ std::map<unsigned int, std::vector<std::string>> GCodeProcessor::plan_pre_coolin
     PreCooling::PreCoolingInjector injector(moves, *plan.group, plan.params, builder.skippable_blocks, builder.machine_start_gcode_end_id,
                                             builder.machine_end_gcode_start_id);
     injector.build_extruder_free_blocks(builder.filament_blocks, builder.extruder_blocks);
-    injector.process_pre_cooling_and_heating(out);
+    injector.process_pre_cooling_and_heating(out, builder.filament_temperatures);
     // Not the rack hotends of an H3C: their change G-code sets the temperature itself (M104).
     if (!plan.params.handle_hotend_as_extruder)
         PreCooling::repeat_pre_heats_after_object_blocks(builder, out);
