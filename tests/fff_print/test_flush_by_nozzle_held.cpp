@@ -1,6 +1,5 @@
 #include <catch2/catch.hpp>
 
-#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -14,7 +13,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <map>
 #include <memory>
 #include <regex>
@@ -1053,19 +1051,18 @@ struct RowSpan
     double e   = 0.; // mm of filament
 };
 
-// The Y range and filament of the extruding moves: of a purge ("; CP TOOLCHANGE WIPE" to the tower's end tag), or of all of
-// the text (a ramming block).
-RowSpan extruded_rows(const std::string &gcode, bool purge_only)
+// The Y range and filament of the extruding moves: of a purge ("; CP TOOLCHANGE WIPE" to "; CP TOOLCHANGE END"), or of all of
+// the text (a ramming block). The tower writes no Y while it stays at start_y, where the block begins.
+RowSpan extruded_rows(const std::string &gcode, bool purge_only, double start_y)
 {
-    const std::string  end_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
     std::istringstream ss(gcode);
     RowSpan            out;
     bool               on = !purge_only;
-    double             y  = std::numeric_limits<double>::quiet_NaN();
+    double             y  = start_y;
     for (std::string line; std::getline(ss, line);) {
         if (purge_only && line.rfind("; CP TOOLCHANGE WIPE", 0) == 0)
             on = true;
-        else if (purge_only && line.rfind(end_tag, 0) == 0)
+        else if (purge_only && line.rfind("; CP TOOLCHANGE END", 0) == 0)
             on = false;
         if (line.rfind("G1 ", 0) != 0)
             continue;
@@ -1077,13 +1074,20 @@ RowSpan extruded_rows(const std::string &gcode, bool purge_only)
         if (!on || e <= 0. || (line.find(" X") == std::string::npos && line.find(" Y") == std::string::npos))
             continue;
         out.e += e;
-        for (const double v : { from, y })
-            if (!std::isnan(v)) {
-                out.min = std::min(out.min, v);
-                out.max = std::max(out.max, v);
-            }
+        out.min = std::min({ out.min, from, y });
+        out.max = std::max({ out.max, from, y });
     }
     return out;
+}
+
+RowSpan ramming_rows(const WipeTower::ToolChangeResult &tcr)
+{
+    return extruded_rows(tcr.nozzle_change_result.gcode, false, tcr.nozzle_change_result.start_pos.y());
+}
+
+RowSpan purge_rows(const WipeTower::ToolChangeResult &tcr)
+{
+    return extruded_rows(tcr.gcode, true, tcr.entry_run_in ? tcr.run_in_end.y() : tcr.tool_change_start_pos.y());
 }
 
 // Slices `objects` (layer height, height) of 20 x 20 mm, outer walls in filament 1, inner walls in 3, infill in 2.
@@ -1156,10 +1160,10 @@ TowerReplay check_tower_changes(const Print &print, const std::vector<int> &nozz
                 const std::string marker = "; NOZZLE_CHANGE_START OF" + std::to_string(from) + " NF" + std::to_string(to) + " ON" +
                                            std::to_string(nozzle[size_t(from)]) + " NN" + std::to_string(nozzle[size_t(to)]) + "\n";
                 CHECK(tcr.nozzle_change_result.gcode.find(marker) != std::string::npos);
-                if (const RowSpan ram = extruded_rows(tcr.nozzle_change_result.gcode, false); ram.e > 0.)
+                if (const RowSpan ram = ramming_rows(tcr); ram.e > 0.)
                     rows.push_back(ram);
             }
-            rows.push_back(extruded_rows(tcr.gcode, true));
+            rows.push_back(purge_rows(tcr));
             CHECK(rows.back().e > 0.);
             ++r.changes;
             const auto inserted = first_to.emplace(to, std::make_pair(flush, other));
@@ -1253,11 +1257,11 @@ TEST_CASE("Each tower change uses its own plan when a tower layer changes to a f
                 CHECK(tcr.nozzle_change_result.gcode.find("; NOZZLE_CHANGE_START OF" + std::to_string(p.from) + " NF" + std::to_string(p.to) +
                                                           " ON" + std::to_string(nozzle[p.from]) + " NN" + std::to_string(nozzle[p.to]) + "\n") !=
                       std::string::npos);
-                rows.push_back(extruded_rows(tcr.nozzle_change_result.gcode, false));
+                rows.push_back(ramming_rows(tcr));
                 CHECK(rows.back().e > 0.);
             }
             // The wipe length: whole rows, at least the planned volume (the first layer has its own flow).
-            rows.push_back(extruded_rows(tcr.gcode, true));
+            rows.push_back(purge_rows(tcr));
             const double laid = rows.back().e * M_PI / 4. * std::pow(config.filament_diameter.get_at(p.to), 2);
             INFO("laid " << laid << " of " << p.prime);
             CHECK(laid > p.prime - 1.);
