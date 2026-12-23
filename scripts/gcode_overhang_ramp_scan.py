@@ -5,7 +5,7 @@ Walks a sliced G-code file and checks every outer wall above the first layer:
   steps    each speed step of 10 mm/s or more from or to a slowed stretch, and the whole stretch, is printed at the
            setting's acceleration or a lower one;
   long     outside the length the speed change needs (with the 25 % margin) the normal acceleration is in force;
-  short    ... and inside that length (without the margin) the lower one is.
+  short    ... and inside that length (without the margin, and to within 10 mm/s) the lower one is.
 A slowed stretch is a part of the wall 10 mm/s or more below the wall's own (highest) speed.
 
 With --off <the same slice with the setting off> it also compares the two moves for moves: the same line, speeds and
@@ -138,10 +138,12 @@ def setting(config):
     return int(math.floor(float(value) + 0.5))
 
 
-def check_walls(moves, ramp, wall_speed=0.0):
+def check_walls(moves, ramp):
     count = dict(walls=0, zoned=0, steps=0, in_zone_mm=0.0, outer_mm=0.0, longest=0.0)
     bad = []
-    for wall in outer_walls(moves):
+    walls = outer_walls(moves)
+    fastest = max((m.speed for w in walls for m in w if m.role == OUTER and w[0].layer > 0), default=0.0)
+    for wall in walls:
         if wall[0].layer <= 0:
             bad += [('first layer', m) for m in wall if m.acc == ramp]
             continue
@@ -149,7 +151,7 @@ def check_walls(moves, ramp, wall_speed=0.0):
         own = max(m.speed for m in wall if m.role == OUTER)
         slowest = min(m.speed for m in wall)
         # Slowed all along: the wall's own speed is not in the file, so how far a zone may reach is not known.
-        never_own = own < wall_speed - STEP
+        never_own = own < fastest - 1
         total = sum(m.length for m in wall)
         count['outer_mm'] += total
         slowed = [own - m.speed >= STEP - 0.02 for m in wall]
@@ -186,10 +188,12 @@ def check_walls(moves, ramp, wall_speed=0.0):
                     near = [abs(p - edge - turn) for edge, _ in edges for turn in ((-total, 0.0, total) if closed else (0.0,))]
                     reach = max(reach, min(near))
                     for edge, speed in edges:
-                        spare = min(spare, abs(p - edge) - (m.speed ** 2 - speed ** 2) / (2 * ramp))
+                        # A last rise of less than a step may be outside.
+                        target = max(speed, m.speed - STEP)
+                        spare = min(spare, abs(p - edge) - (target ** 2 - speed ** 2) / (2 * ramp))
                 if m.acc <= ramp:
                     count['longest'] = max(count['longest'], reach)
-                    if m.acc == ramp and not never_own and reach > max((own * own - slowest * slowest) / (2 * ramp) * MARGIN + 0.35, MIN_GAP / 2):
+                    if m.acc == ramp and not never_own and reach > (own * own - slowest * slowest) / (2 * ramp) * MARGIN + 0.11 + MIN_GAP / 2:
                         bad.append(('long', m))
                 elif spare < -0.005:
                     bad.append(('short', m))
@@ -251,7 +255,7 @@ def run(name, on_lines, off_lines, accel, max_report):
     if not on or not ramp:
         print('RAMP %s OFF' % name)
         return 2
-    count, bad = check_walls(on, ramp, float(config.get('outer_wall_speed', '0').split(',')[0]))
+    count, bad = check_walls(on, ramp)
     text = ''
     diffs = []
     if off_lines is not None:

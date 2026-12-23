@@ -344,7 +344,7 @@ struct ZoneCount
 // The three rules, for every outer wall above the first layer: the lower acceleration at every step from or to a slowed
 // stretch and all through it; the normal one again within the length the speed change needs plus the margin; and not
 // before that length.
-ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal)
+ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool scarf = false)
 {
     ZoneCount n;
     size_t    step_wrong = 0, slow_wrong = 0, too_long = 0, too_short = 0, first_layer = 0, other = 0;
@@ -368,8 +368,9 @@ ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal)
             continue;
         }
         ++n.with_zone;
-        // The two ends of a loop meet; those of an open wall and of a scarf joint do not.
-        const bool closed = std::hypot(wall.front().x0 - wall.back().x1, wall.front().y0 - wall.back().y1) < 0.5;
+        // The two ends of a loop meet, those of an open wall do not. A scarf joint lays the stretch at the seam twice, so
+        // its zones do not run on across the start (on a short loop the ends meet all the same).
+        const bool closed = !scarf && std::hypot(wall.front().x0 - wall.back().x1, wall.front().y0 - wall.back().y1) < 0.5;
         // The ends of the slowed stretches along the wall, and the speed there.
         std::vector<std::pair<double, double>> edges;
         double                                 pos = 0.;
@@ -466,7 +467,7 @@ TEST_CASE("Acceleration near overhangs changes the acceleration of outer walls a
             const std::vector<Move> off = read_moves(slice_plate(c.items));
             const std::vector<Move> on  = read_moves(slice_plate(with(c.items, "2000")));
             check_same_print(off, on);
-            const ZoneCount n = check_zones(on, RAMP_ACC, WALL_ACC);
+            const ZoneCount n = check_zones(on, RAMP_ACC, WALL_ACC, std::string(c.name) == "scarf seam");
             CHECK(n.with_zone >= 5);
             CHECK(n.steps >= 10);
             CHECK(n.in_zone > 40);
