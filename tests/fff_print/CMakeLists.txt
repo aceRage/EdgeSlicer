@@ -87,7 +87,6 @@ add_executable(${_TEST_NAME}_tests
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
 	test_brim_filament.cpp
-	test_paint_outer_wall.cpp
 	test_painted_vase.cpp
 	test_support_material.cpp
 	test_support_overhang_highlight.cpp
@@ -101,6 +100,7 @@ add_executable(${_TEST_NAME}_tests
 	test_offset_layers.cpp
 	test_curved_tops.cpp
 	test_surface_filaments.cpp
+	test_paint_outer_wall.cpp
 	test_feature_filament_parts.cpp
 	test_overlap_carving.cpp
 	test_perimeters.cpp
