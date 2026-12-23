@@ -14,7 +14,7 @@
 	"internal_solid_infill_pattern": "zig-zag",
 	"print_settings_id": "",
 	"seam_gap": "2%",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"support_interface_bottom_layers": "4",
 	"support_interface_top_layers": "4",
 	"support_on_build_plate_only": "1",
