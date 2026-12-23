@@ -693,13 +693,39 @@ size_t check_nozzle_temperatures(const std::string &gcode, size_t parts, const N
 
 // Parts with their own nozzle temperature (obj_nozzle_temperature_delta), `plain`: the same plate without. Every part prints
 // `deltas` degrees from its filament's temperature. Before a nozzle's first use the G-code may name no print temperature for
-// it, with or without overrides (M620.10 P names it to the firmware): then that is accepted too. pre_heats: the slicer's timed pre-heats are to the temperature the nozzle
+// it, with or without overrides (M620.10 P names it to the firmware): then that is accepted too, and so is the temperature
+// M620.10 names at a change between two filaments of one nozzle, where the G-code has no M104 either. pre_heats: the slicer's timed pre-heats are to the temperature the nozzle
 // then prints at. Not by layer: there a part's own temperature starts and ends with its visit.
 void check_own_temperatures(const std::string &gcode, const std::string &plain, const std::vector<int> &deltas, const NozzlePlate &plate, bool pre_heats)
 {
     const std::vector<Line>        lines = read_lines(gcode);
     const std::vector<NozzleState> own   = run_nozzles(lines, "", plate), base = run_nozzles(read_lines(plain), "", plate);
     REQUIRE(own.size() == base.size());
+    // What the last change named for the nozzle, by extrusion; -1 after an M104 / M109 for it.
+    std::vector<int> named;
+    {
+        int tool = -1, next = -1, at[2] = { -1, -1 };
+        for (const Line &l : lines) {
+            const std::string &t = l.text;
+            if (t.rfind("M620.10 A1", 0) == 0) {
+                if (const size_t p = t.find(" P"); p != std::string::npos)
+                    next = std::atoi(t.c_str() + p + 2);
+            } else if (t[0] == 'T' && is_tool_change_line(t)) {
+                if (const int n = std::atoi(t.c_str() + 1); n < int(plate.nozzle.size())) {
+                    tool                      = n;
+                    at[nozzle_of(tool, plate)] = next;
+                }
+            } else if (t.rfind("M104", 0) == 0 || t.rfind("M109", 0) == 0) {
+                const size_t p      = t.find(" T");
+                const int    nozzle = p != std::string::npos ? std::atoi(t.c_str() + p + 2) : nozzle_of(tool, plate);
+                if (nozzle == 0 || nozzle == 1)
+                    at[nozzle] = -1;
+            } else if (t[0] == 'G' && !l.part.empty() && t.find(" E") != std::string::npos && t.find(" E-") == std::string::npos &&
+                       (t.find('X') != std::string::npos || t.find('Y') != std::string::npos))
+                named.push_back(at[nozzle_of(tool, plate)]);
+        }
+    }
+    REQUIRE(named.size() == own.size());
     size_t      wrong = 0;
     std::string first_wrong;
     const int   filament_temperature = std::max_element(base.begin(), base.end(), [](const auto &a, const auto &b) { return a.printing < b.printing; })->printing;
@@ -707,7 +733,7 @@ void check_own_temperatures(const std::string &gcode, const std::string &plain, 
         const size_t part = size_t(std::find(std::begin(PART_NAMES), std::end(PART_NAMES), own[i].part) - std::begin(PART_NAMES));
         REQUIRE(part < deltas.size());
         const bool unset = base[i].printing != filament_temperature && own[i].printing == base[i].printing;
-        if (own[i].tool != base[i].tool || (own[i].printing != filament_temperature + deltas[part] && !unset))
+        if (own[i].tool != base[i].tool || (own[i].printing != filament_temperature + deltas[part] && named[i] != filament_temperature + deltas[part] && !unset))
             if (++wrong == 1)
                 first_wrong = "extrusion " + std::to_string(i) + ", " + own[i].part + ", tool " + std::to_string(own[i].tool) + ": " +
                               std::to_string(own[i].printing) + ", without overrides " + std::to_string(base[i].printing);
