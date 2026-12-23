@@ -107,12 +107,22 @@ json payload_sidecar(const json& job, const std::string& printer)
     s["mode"]      = "print";
     s["source"]    = "worklist";
     s["filaments"] = json::array();
-    if (job.is_object() && job.contains("filaments") && job["filaments"].is_array())
-        for (const json& f : job["filaments"])
-            if (f.is_object() && f.contains("index") && f["index"].is_number_integer() && f["index"].get<long long>() >= 0 &&
-                f["index"].get<long long>() < 64)
-                s["filaments"].push_back({ { "index", f["index"] }, { "type", wld_str(f, "type") }, { "colour", wld_str(f, "colour") },
-                                           { "grams", f.contains("grams") && f["grams"].is_number() ? f["grams"] : json(0.0) } });
+    const json fil = job.is_object() && job.contains("filaments") && job["filaments"].is_array() ? job["filaments"] : json::array();
+    // A sidecar lists the filaments the print uses (every one listed needs a toolhead). A job made from
+    // a file lists all the file names; once it says how much of any it uses, the 0 g ones are left out.
+    auto grams = [](const json& f) { return f.is_object() && f.contains("grams") && f["grams"].is_number() ? f["grams"].get<double>() : 0.0; };
+    bool amounts = false;
+    for (const json& f : fil) amounts |= grams(f) > 0;
+    for (const json& f : fil)
+        if (f.is_object() && f.contains("index") && f["index"].is_number_integer() && f["index"].get<long long>() >= 0 &&
+            f["index"].get<long long>() < 64 && (!amounts || grams(f) > 0)) {
+            s["filaments"].push_back({ { "index", f["index"] }, { "type", wld_str(f, "type") }, { "colour", wld_str(f, "colour") },
+                                       { "grams", grams(f) } });
+            // The G-code's tool, when the project moved the filament: the send maps the printer's
+            // toolheads by it (SnapmakerLan::gcode_mapping).
+            if (f.contains("tool") && f["tool"].is_number_integer() && f["tool"].get<long long>() >= 0 && f["tool"].get<long long>() < 64)
+                s["filaments"].back()["tool"] = f["tool"];
+        }
     if (job.is_object() && job.contains("payload") && job["payload"].is_object()) s["sent_name"] = wld_str(job["payload"], "name");
     const json mapping = job.is_object() && job.contains("mapping") ? job["mapping"] : json("auto");
     if (mapping.is_object() && wld_str(mapping, "kind") == "slots" && !wld_wire(mapping).empty()) s["mapping"] = wld_wire(mapping);

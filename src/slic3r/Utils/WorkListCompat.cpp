@@ -147,6 +147,11 @@ Loaded loaded_from_row(const json& row)
             s.loaded = wlc_bool(t, "loaded", false);
             s.type   = s.loaded ? wlc_str(t, "type") : std::string();
             s.colour = s.loaded ? colour_key(wlc_str(t, "color")) : std::string();
+            if (t.is_object() && t.contains("nozzle") && t["nozzle"].is_number()) {
+                const double d = t["nozzle"].get<double>();
+                if (std::isfinite(d) && d > 0 && d < 5) s.nozzle = d;
+            }
+            s.flow = wlc_str(t, "flow");
             l.slots.push_back(s);
             ++i;
         }
@@ -209,7 +214,15 @@ static std::string wlc_filament_words(const Filament& f)
     return s + " (filament " + std::to_string(f.index + 1) + ")";
 }
 
-static std::string wlc_loaded_words(const Loaded& l)
+// "0.6 mm", "High Flow", "0.6 mm High Flow": the nozzle a filament needs or a toolhead has.
+static std::string wlc_nozzle_words(double d, const std::string& flow)
+{
+    std::string s = d > 0 ? wlc_mm(d) : std::string();
+    if (flow == "high_flow") s += std::string(s.empty() ? "" : " ") + "High Flow";
+    return s;
+}
+
+static std::string wlc_loaded_words(const Loaded& l, bool nozzles = false)
 {
     std::string out;
     for (const Slot& s : l.slots) {
@@ -217,6 +230,8 @@ static std::string wlc_loaded_words(const Loaded& l)
         if (!out.empty()) out += ", ";
         out += s.label + " " + (s.type.empty() ? std::string("(not identified)") : s.type);
         if (!s.colour.empty()) out += " " + s.colour;
+        const std::string n = nozzles ? wlc_nozzle_words(s.nozzle, s.flow) : std::string();
+        if (!n.empty()) out += " (" + n + ")";
     }
     return out.empty() ? std::string("nothing loaded") : out;
 }
@@ -256,6 +271,31 @@ static std::string wlc_fixed_target(const Job& j, const Loaded& l, int index)
     return std::string();
 }
 
+double wanted_nozzle(const Job& j, const Filament& f)
+{
+    if (f.nozzle > 0) return f.nozzle;
+    if (j.nozzles.empty()) return 0;
+    for (double d : j.nozzles)
+        if (std::fabs(d - j.nozzles.front()) >= 0.01) return 0; // which tool it prints from is not known
+    return j.nozzles.front();
+}
+
+// Whether filament `f` can print from slot `s` of a U1, by the send's own rule (SnapmakerLan::nozzle_misfit:
+// another diameter, or a High Flow slice on a Standard nozzle, never prints; a Standard slice may use
+// either). NotChecked when the file or the printer leaves something open. Slots of any other printer: Ok.
+static Check wlc_nozzle_fit(const Job& j, const Filament& f, const Loaded& l, const Slot& s)
+{
+    if (l.kind != "toolheads") return Check::Ok;
+    const double want = wanted_nozzle(j, f);
+    if (want > 0 && s.nozzle > 0 && std::fabs(want - s.nozzle) >= 0.01) return Check::Mismatch;
+    const bool head_standard = !s.flow.empty() && s.flow != "high_flow";
+    if (f.flow == "high_flow" && head_standard) return Check::Mismatch;
+    if (want <= 0 || s.nozzle <= 0) return Check::NotChecked;
+    if (f.flow == "high_flow" && s.flow.empty()) return Check::NotChecked;
+    if (f.flow.empty() && head_standard) return Check::NotChecked;
+    return Check::Ok;
+}
+
 static Need wlc_need(const Job& j, const Filament& f, const Loaded& l, ColourPolicy policy)
 {
     Need n;
@@ -271,6 +311,8 @@ static Need wlc_need(const Job& j, const Filament& f, const Loaded& l, ColourPol
         if (!s) { n.verdict = "slot_missing"; n.slot = fixed; return n; }
         n.slot = s->label;
         if (!s->loaded) { n.verdict = "slot_empty"; return n; }
+        n.nozzle = wlc_nozzle_fit(j, f, l, *s);
+        if (n.nozzle == Check::Mismatch) { n.verdict = "slot_nozzle"; return n; }
         if (want.empty() || s->type.empty()) { n.verdict = "type_unknown"; return n; }
         if (type_key(s->type) != want) { n.verdict = "slot_changed"; return n; }
         if (policy == ColourPolicy::Ignore) n.verdict = "ok";
@@ -279,27 +321,42 @@ static Need wlc_need(const Job& j, const Filament& f, const Loaded& l, ColourPol
         return n;
     }
     if (want.empty()) { n.verdict = "type_unknown"; return n; }
-    const Slot* same_type = nullptr;
-    const Slot* unknown_colour = nullptr;
-    bool        unidentified = false;
+    // The best slot of its type on a nozzle that fits: the right colour first (then a colour that is not
+    // known, then another one), a nozzle that was checked before one that was not, else slot order.
+    const Slot* best = nullptr;
+    int         best_rank = 0;
+    bool        unidentified = false, loaded = false, fits = false, type_misfit = false;
     for (const Slot& s : l.slots) {
         if (!s.loaded) continue;
+        loaded          = true;
+        const Check fit = wlc_nozzle_fit(j, f, l, s);
+        if (fit == Check::Mismatch) {
+            type_misfit |= type_key(s.type) == want;
+            continue;
+        }
+        fits = true;
         if (s.type.empty()) { unidentified = true; continue; }
         if (type_key(s.type) != want) continue;
-        if (!same_type) same_type = &s;
-        if (policy == ColourPolicy::Ignore || (!n.colour.empty() && !s.colour.empty() && wlc_colour_ok(policy, n.colour, s.colour))) {
-            n.verdict = "ok";
-            n.slot    = s.label;
-            return n;
+        int rank = 4;
+        if (policy == ColourPolicy::Ignore || (!n.colour.empty() && !s.colour.empty() && wlc_colour_ok(policy, n.colour, s.colour))) rank = 0;
+        else if (n.colour.empty() || s.colour.empty()) rank = 2;
+        rank += fit == Check::Ok ? 0 : 1;
+        if (!best || rank < best_rank) {
+            best      = &s;
+            best_rank = rank;
+            n.nozzle  = fit;
         }
-        if ((n.colour.empty() || s.colour.empty()) && !unknown_colour) unknown_colour = &s;
     }
-    if (!same_type) {
-        n.verdict = unidentified ? "type_unknown" : "no_type";
+    if (!best) {
+        if (loaded && (!fits || (type_misfit && !unidentified))) {
+            n.verdict = "no_nozzle";
+            n.nozzle  = Check::Mismatch;
+        } else
+            n.verdict = unidentified ? "type_unknown" : "no_type";
         return n;
     }
-    n.verdict = unknown_colour ? "colour_unknown" : "colour_differs";
-    n.slot    = (unknown_colour ? unknown_colour : same_type)->label;
+    n.verdict = best_rank < 2 ? "ok" : best_rank < 4 ? "colour_unknown" : "colour_differs";
+    n.slot    = best->label;
     return n;
 }
 
@@ -331,9 +388,41 @@ Report check_job(const Job& j, const Printer& p, const Loaded& l, const std::str
         return r;
     }
 
+    const ColourPolicy policy = colour_policy(j);
+    bool               usage_known = false;
+    const std::vector<Filament> used = used_filaments(j, &usage_known);
+    // A U1: each filament goes to a toolhead the mapping picks, so each is checked against the nozzle of
+    // that toolhead (wlc_need); the two lists are not compared position by position.
+    const bool by_toolhead = l.known && l.kind == "toolheads";
+    std::vector<Need> needs;
+    if (l.known && usage_known && !j.filaments.empty())
+        for (const Filament& f : used) needs.push_back(wlc_need(j, f, l, policy));
+
     // The nozzle(s).
-    r.nozzle = nozzle_check(j.nozzles, p.nozzles, p.nozzles_unordered);
-    if (r.nozzle == Check::Mismatch) {
+    if (!by_toolhead) r.nozzle = nozzle_check(j.nozzles, p.nozzles, p.nozzles_unordered);
+    else if (needs.empty()) {
+        // Which filaments print is not known: only a size no toolhead has is certain.
+        r.nozzle = nozzle_check(j.nozzles, p.nozzles, true) == Check::Mismatch && wanted_nozzle(j, Filament()) > 0 ? Check::Mismatch
+                                                                                                                   : Check::NotChecked;
+        if (r.nozzle != Check::Mismatch && nozzle_check(j.nozzles, p.nozzles, false) == Check::Ok) r.nozzle = Check::Ok;
+    } else {
+        r.nozzle = p.nozzles.empty() ? Check::NotChecked : Check::Ok;
+        for (const Need& n : needs)
+            if (n.nozzle == Check::NotChecked && r.nozzle == Check::Ok) r.nozzle = Check::NotChecked;
+        for (size_t i = 0; i < needs.size(); ++i)
+            if (needs[i].verdict == "no_nozzle" && r.nozzle != Check::Mismatch) {
+                const Filament& f = used[i];
+                r.nozzle = Check::Mismatch;
+                r.block  = Block::NozzleMismatch;
+                r.state  = "mismatch";
+                r.text   = name + " has no " + (f.type.empty() ? std::string("filament") : f.type) + " on a toolhead with a " +
+                         wlc_nozzle_words(wanted_nozzle(j, f), f.flow) + " nozzle, which " + wlc_filament_words(f) +
+                         " was sliced for. Loaded: " + wlc_loaded_words(l, true) + ".";
+            }
+    }
+    if (r.nozzle == Check::Mismatch && !r.text.empty()) {
+        // said above, filament by filament
+    } else if (r.nozzle == Check::Mismatch) {
         r.block = Block::NozzleMismatch;
         r.state = "mismatch";
         r.text  = name + " has " + (p.nozzles.size() == 1 ? "a " : "") + wlc_mm_list(p.nozzles) + (p.nozzles.size() == 1 ? " nozzle" : " nozzles") +
@@ -341,13 +430,12 @@ Report check_job(const Job& j, const Printer& p, const Loaded& l, const std::str
     } else if (r.nozzle == Check::NotChecked) {
         if (p.nozzles.empty()) r.notes.push_back("Nozzle not checked: " + name + " does not report its nozzle.");
         else if (j.nozzles.empty()) r.notes.push_back("Nozzle not checked: the file does not say which nozzle it was sliced for.");
+        else if (by_toolhead && !needs.empty())
+            r.notes.push_back("Nozzle not checked: the file or " + name + " does not say enough about the nozzle size or flow type.");
         else r.notes.push_back("Nozzle not checked: " + name + " has " + wlc_mm_list(p.nozzles) + "; it depends on the toolhead the job is mapped to.");
     }
 
     // The filaments.
-    const ColourPolicy policy = colour_policy(j);
-    bool               usage_known = false;
-    const std::vector<Filament> used = used_filaments(j, &usage_known);
     if (j.filaments.empty()) {
         r.filament = Check::NotChecked;
         r.notes.push_back("Filament not checked: the file does not list its filaments.");
@@ -360,17 +448,27 @@ Report check_job(const Job& j, const Printer& p, const Loaded& l, const std::str
         r.notes.push_back("Filament not checked: " + name + " does not report its loaded filament.");
     } else {
         bool mismatch = false, unknown = false, colour_bad = false, colour_unknown = false;
-        for (const Filament& f : used) {
-            Need n = wlc_need(j, f, l, policy);
-            if (n.verdict == "no_type" || n.verdict == "slot_empty" || n.verdict == "slot_changed" || n.verdict == "slot_missing") {
-                if (!mismatch) {
+        for (size_t i = 0; i < needs.size(); ++i) {
+            const Filament& f = used[i];
+            const Need&     n = needs[i];
+            if (n.verdict == "no_nozzle") {
+                // The nozzle's own block (above); whether its type is loaded elsewhere does not matter.
+            } else if (n.verdict == "no_type" || n.verdict == "slot_empty" || n.verdict == "slot_changed" || n.verdict == "slot_missing" ||
+                       n.verdict == "slot_nozzle") {
+                if (!mismatch && r.nozzle != Check::Mismatch) {
                     if (n.verdict == "no_type")
                         r.text = name + " has no " + f.type + " loaded for " + wlc_filament_words(f) + ". Loaded: " + wlc_loaded_words(l) + ".";
                     else if (n.verdict == "slot_empty")
                         r.text = n.slot + " of " + name + " is empty; the job's mapping puts " + wlc_filament_words(f) + " there.";
                     else if (n.verdict == "slot_missing")
                         r.text = name + " has no slot " + n.slot + "; the job's mapping puts " + wlc_filament_words(f) + " there.";
-                    else {
+                    else if (n.verdict == "slot_nozzle") {
+                        std::string has;
+                        for (const Slot& s : l.slots)
+                            if (s.label == n.slot) has = wlc_nozzle_words(s.nozzle, s.flow);
+                        r.text = n.slot + " of " + name + " has a " + (has.empty() ? std::string("Standard") : has) + " nozzle; the job's mapping puts " +
+                                 wlc_filament_words(f) + " there, which was sliced for " + wlc_nozzle_words(wanted_nozzle(j, f), f.flow) + ".";
+                    } else {
                         std::string holds;
                         for (const Slot& s : l.slots)
                             if (s.label == n.slot) holds = s.type;
