@@ -49,7 +49,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "2000) bounds the reply; `omitted` says how much was left out. `widget_click` and `widget_set` take a ref. A "
         "combo box or choice shows its picked row as its value, `selected=N` (0-based index, for duplicate labels), and "
         "names its rows after `options:`, in order; a long list is cut after 12 rows and says how many more there are "
-        "(a widget_set with a value that is no row answers with up to 200 of them). An element a person "
+        "(a widget_set with a value that is no row answers with up to 200 of them); `row tooltip:` is the picked row's hover text. An element a person "
         "could not see where it is carries a mark: `[scrolled out]` (out of its scrolling panel: widget_click scrolls it "
         "into view first) or `[off-screen]` (no room for it in the window, or past the window's edge: widget_click "
         "refuses it). The buttons of the title bar (File, Account, Calibration, save, undo...) are listed under "
