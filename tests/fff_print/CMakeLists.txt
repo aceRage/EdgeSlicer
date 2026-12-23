@@ -15,6 +15,7 @@ add_executable(${_TEST_NAME}_tests
 	test_small_area_infill_flow_compensation.cpp
 	test_gcode.cpp
 	test_cooling.cpp
+	test_layer_time_smoothing_custom_gcode.cpp
 	test_bambu_cooling.cpp
 	test_mass_limited_acceleration.cpp
 	test_min_layer_time_pause.cpp
@@ -173,6 +174,7 @@ add_executable(${_TEST_NAME}_tests
 	test_filament_map_roundtrip.cpp
 	test_filament_map_bounds.cpp
 	test_core_guards.cpp
+	test_layer_time_smoothing_filament.cpp
 	test_layer_time_spread_gcode.cpp
 	test_consistent_layer_time.cpp
 	)
