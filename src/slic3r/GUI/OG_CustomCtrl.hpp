@@ -59,6 +59,7 @@ class OG_CustomCtrl :public wxPanel
         int     get_max_win_width();
         void    correct_items_positions();
         void    msw_rescale();
+        void    reset_height();
         void    update_visibility(LineShow show);
 
         void render_separator(wxDC& dc, wxCoord v_pos);
@@ -109,6 +110,9 @@ public:
     int    get_title_width();
     // BBS
     void fixup_items_positions();
+    // Edge: a control in a line changed its height: the lines take their height again, smaller or larger, and the group
+    // its size.
+    void    refit_lines();
 
     void    msw_rescale();
     void    sys_color_changed();

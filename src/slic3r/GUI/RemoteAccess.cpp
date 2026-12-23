@@ -50,6 +50,7 @@
 #include "libslic3r/FilamentColorLibrary.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/Thumbnails.hpp"
+#include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PlateBedTypes.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -2686,11 +2687,11 @@ RemoteAccess::ApiResponse RemoteAccess::api_plate_result(int plate)
         }
         // The warnings the desktop's notifications showed for this plate's slice: the current
         // warnings of the plate's Print steps and of every object's steps (Plater::priv::
-        // on_slicing_update pushes exactly these).
+        // on_slicing_update pushes exactly these), so not one the user switched off in Preferences.
         if (Print* print = p->fff_print()) {
             auto add = [&in](const PrintStateBase::StateWithWarnings& st, const std::string& object) {
                 for (const auto& w : st.warnings) {
-                    if (!w.current) continue;
+                    if (!w.current || slicing_warning_switched_off(wxGetApp().app_config, w.message_id)) continue;
                     SliceV1::PlateWarning pw;
                     pw.code     = "slicing";
                     pw.severity = w.level == PrintStateBase::WarningLevel::CRITICAL ? "error" : "warning";
