@@ -137,3 +137,105 @@ TEST_CASE("A per-nozzle edit of an overhang speed sticks to that nozzle", "[GUI]
     CHECK(opt.get_at(process_config_idx(config, opt.size(), 1)) == FloatOrPercent{ 25, false });
     CHECK(opt.get_at(process_config_idx(config, opt.size(), 0)) == FloatOrPercent{ 60, false });
 }
+
+// ---- Object, part, modifier and height range settings (flaw G6) ----
+// Their tabs have no flow-type selector: a field edits slot 0 and TabPrintModel::on_value_change() then calls
+// fill_process_flow_slots(). Before that a High Flow filament kept printing the object at the process speed.
+
+// Filament 1 prints Standard, filament 2 High Flow, on the U1's two-column process.
+static DynamicPrintConfig u1_standard_and_high_flow()
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_filaments(2);
+    config.option<ConfigOptionStrings>("process_flow_support", true)->values = { "standard", "high_flow" };
+    config.set_key_value("filament_volume_type", new ConfigOptionEnumsGeneric(&ConfigOptionEnum<FilamentVolumeType>::get_enum_values(),
+                                                                              { int(fvtStandard), int(fvtHighFlow) }));
+    config.set_key_value("outer_wall_speed", new ConfigOptionFloats{ 200., 500. });
+    config.set_key_value("inner_wall_speed", new ConfigOptionFloats{ 300., 600. });
+    config.set_key_value("overhang_1_4_speed", new ConfigOptionFloatsOrPercents{ FloatOrPercent{ 60, false }, FloatOrPercent{ 70, false } });
+    config.set_key_value("enable_overhang_speed", new ConfigOptionBools{ true, true });
+    return config;
+}
+
+TEST_CASE("A speed typed on an object is what Standard and High Flow filaments print", "[GUI][ChangeOptValue][FlowVariant][ObjectOverride]")
+{
+    DynamicPrintConfig config = u1_standard_and_high_flow();
+    auto printed = [&config](const char *key, unsigned int filament) {
+        return get_value_at(config, *config.option<ConfigOptionFloats>(key), ConfigFlowDomain::Process, filament);
+    };
+    REQUIRE(printed("outer_wall_speed", 0) == Approx(200.));
+    REQUIRE(printed("outer_wall_speed", 1) == Approx(500.));
+
+    GUI::change_opt_value(config, "outer_wall_speed", boost::any(33.), 0);
+    CHECK(printed("outer_wall_speed", 1) == Approx(500.)); // the flaw: the field alone reaches Standard only
+    CHECK(GUI::fill_process_flow_slots(config, "outer_wall_speed"));
+    CHECK(printed("outer_wall_speed", 0) == Approx(33.));
+    CHECK(printed("outer_wall_speed", 1) == Approx(33.));
+    CHECK_FALSE(GUI::fill_process_flow_slots(config, "outer_wall_speed"));
+
+    // The other option types of the list, mm/s-or-% and on/off.
+    GUI::change_opt_value(config, "overhang_1_4_speed", boost::any(std::string("25%")), 0);
+    CHECK(GUI::fill_process_flow_slots(config, "overhang_1_4_speed"));
+    CHECK(slot(config, "overhang_1_4_speed", 1) == FloatOrPercent{ 25, true });
+    GUI::change_opt_value(config, "enable_overhang_speed", boost::any((unsigned char) 0), 0);
+    CHECK(GUI::fill_process_flow_slots(config, "enable_overhang_speed"));
+    CHECK(config.option<ConfigOptionBools>("enable_overhang_speed")->values == std::vector<unsigned char>{ 0, 0 });
+
+    // A setting nobody typed keeps its High Flow value.
+    CHECK(config.option<ConfigOptionFloats>("inner_wall_speed")->values == std::vector<double>{ 300., 600. });
+}
+
+TEST_CASE("Filling the flow slots leaves one-value vectors and other settings alone", "[GUI][ChangeOptValue][FlowVariant][ObjectOverride]")
+{
+    DynamicPrintConfig config = u1_standard_and_high_flow();
+    // One value (a printer without flow types, or settings_set {"outer_wall_speed": "33"}): every reader takes it as it is.
+    config.set_key_value("outer_wall_speed", new ConfigOptionFloats{ 33. });
+    CHECK_FALSE(GUI::fill_process_flow_slots(config, "outer_wall_speed"));
+    CHECK(config.option<ConfigOptionFloats>("outer_wall_speed")->values == std::vector<double>{ 33. });
+    CHECK(get_value_at(config, *config.option<ConfigOptionFloats>("outer_wall_speed"), ConfigFlowDomain::Process, 1) == Approx(33.));
+    // Not process flow settings: a per-filament and a per-extruder vector, a scalar, and a missing key.
+    config.set_key_value("nozzle_temperature", new ConfigOptionInts{ 210, 230 });
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats{ 0.4, 0.6 });
+    for (const char *key : { "nozzle_temperature", "nozzle_diameter", "wall_loops" })
+        CHECK_FALSE(GUI::fill_process_flow_slots(config, key));
+    CHECK(config.option<ConfigOptionInts>("nozzle_temperature")->values == std::vector<int>{ 210, 230 });
+    config.erase("inner_wall_speed");
+    CHECK_FALSE(GUI::fill_process_flow_slots(config, "inner_wall_speed"));
+}
+
+// H2D / H2C: a process split per nozzle has one slot per nozzle and variant, more than process_flow_support names.
+TEST_CASE("A speed typed on an object reaches every nozzle of a process split per nozzle", "[GUI][ChangeOptValue][NozzleProcess][ObjectOverride]")
+{
+    DynamicPrintConfig process = u1_standard_and_high_flow();
+    process.option<ConfigOptionFloats>("nozzle_diameter", true)->values             = { 0.4, 0.4 };
+    process.option<ConfigOptionBool>("single_extruder_multi_material", true)->value = false;
+    process.option<ConfigOptionStrings>("extruder_variant_list", true)->values      = { "Direct Drive Standard,Direct Drive High Flow",
+                                                                                      "Direct Drive Standard,Direct Drive High Flow" };
+    process.option<ConfigOptionInts>("print_extruder_id", true)->values             = { 1, 1, 1, 2, 2, 2, 2 };
+    process.option<ConfigOptionStrings>("print_extruder_variant", true)->values     = { "Direct Drive Standard", "Direct Drive High Flow",
+                                                                                      "Direct Drive E3D High Flow", "Direct Drive Standard",
+                                                                                      "Direct Drive High Flow", "Direct Drive TPU High Flow",
+                                                                                      "Direct Drive E3D High Flow" };
+    process.option<ConfigOptionInts>("filament_map", true)->values                  = { 1, 2 };
+    REQUIRE(split_process_per_nozzle(process, 2));
+    for (const char *key : { "outer_wall_speed", "inner_wall_speed" })
+        GUI::change_opt_value(process, key, boost::any(150.), process_nozzle_slot(process, key, 1, fvtHighFlow)); // Right differs on purpose
+
+    DynamicPrintConfig object(process); // what the object tab shows and writes
+    auto printed = [](const DynamicPrintConfig &config, const char *key, unsigned int filament) {
+        const auto &opt = *config.option<ConfigOptionFloats>(key);
+        return opt.get_at(process_config_idx(config, opt.size(), filament));
+    };
+    REQUIRE(printed(object, "outer_wall_speed", 1) == Approx(150.));
+
+    GUI::change_opt_value(object, "outer_wall_speed", boost::any(33.), 0);
+    CHECK(GUI::fill_process_flow_slots(object, "outer_wall_speed"));
+    CHECK(object.option<ConfigOptionFloats>("outer_wall_speed")->values == std::vector<double>(7, 33.));
+    CHECK(printed(object, "outer_wall_speed", 0) == Approx(33.));
+    CHECK(printed(object, "outer_wall_speed", 1) == Approx(33.));
+    // The setting not typed, and the process itself, keep their left / right difference.
+    CHECK(printed(object, "inner_wall_speed", 0) == Approx(300.));
+    CHECK(printed(object, "inner_wall_speed", 1) == Approx(150.));
+    CHECK(printed(process, "outer_wall_speed", 0) == Approx(200.));
+    CHECK(printed(process, "outer_wall_speed", 1) == Approx(150.));
+}

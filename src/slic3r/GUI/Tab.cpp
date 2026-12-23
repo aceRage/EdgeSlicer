@@ -5907,8 +5907,14 @@ void TabPrintModel::on_value_change(const std::string& opt_key, const boost::any
             for (auto config : m_object_configs)
                 config.second->erase(k);
             m_all_keys.erase(std::remove(m_all_keys.begin(), m_all_keys.end(), k), m_all_keys.end());
+            // The arrow put back the shown slot only; the edit had written every one (below).
+            if (is_process_flow_variant_option(k))
+                m_config->apply_only(m_prints.get_selected_preset().config, {k});
         }
     } else if (set) {
+        // The field wrote slot 0 (Standard). There is no flow type to choose here, so the typed value is the
+        // object's on a High Flow nozzle as well.
+        fill_process_flow_slots(*m_config, k);
         for (auto config : m_object_configs)
             config.second->apply_only(*m_config, {k});
         m_all_keys = concat(m_all_keys, {k});
