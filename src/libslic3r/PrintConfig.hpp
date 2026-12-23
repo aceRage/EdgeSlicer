@@ -1196,6 +1196,8 @@ struct ResolvedFilamentFlow
     std::vector<double>        flow_ratio;
     std::vector<double>        max_volumetric_speed;
     std::vector<unsigned char> enable_pressure_advance;
+    // Edge: filament_max_print_speed (mm/s) per filament, 0 = no limit.
+    std::vector<double>        max_print_speed;
     // Orca #12688: per filament, the fit of the filaments that turned adaptive volumetric speed on; empty when
     // none did (the usual case, every stock preset has it off), so _extrude pays nothing.
     std::vector<VolumetricSpeedFit> adaptive_fit;
@@ -1207,6 +1209,7 @@ struct ResolvedFilamentFlow
     static double uncached_flow_ratio(const ConfigBase &config, unsigned int filament_id);
     static double uncached_max_volumetric_speed(const ConfigBase &config, unsigned int filament_id);
     static bool   uncached_enable_pressure_advance(const ConfigBase &config, unsigned int filament_id);
+    static double uncached_max_print_speed(const ConfigBase &config, unsigned int filament_id);
 
     size_t process_config_idx_for(const ConfigBase &config, unsigned int filament_id) const
     {
@@ -1229,6 +1232,11 @@ struct ResolvedFilamentFlow
     {
         return filament_id < max_volumetric_speed.size() ? max_volumetric_speed[filament_id] :
                                                            uncached_max_volumetric_speed(config, filament_id);
+    }
+    // Edge: the fastest (mm/s) the filament is printed, 0 = no limit.
+    double max_print_speed_for(const ConfigBase &config, unsigned int filament_id) const
+    {
+        return filament_id < max_print_speed.size() ? max_print_speed[filament_id] : uncached_max_print_speed(config, filament_id);
     }
     // `limit` (the filament's max volumetric speed) capped by the fit of layer height and line width when the
     // filament has adaptive volumetric speed on and a usable fit; `limit` unchanged otherwise. A fit that
@@ -3037,6 +3045,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     // (see VolumetricSpeedFit). Here for the same macro nesting limit.
     ((ConfigOptionBoolsNullable,      filament_adaptive_volumetric_speed))
     ((ConfigOptionStrings,            volumetric_speed_coefficients))
+    // Edge: the filament's speed limit in mm/s, 0 = none (ResolvedFilamentFlow::max_print_speed). Same reason.
+    ((ConfigOptionFloats,             filament_max_print_speed))
     // Edge (tower cool phase 3): printer, cap of the outgoing tool's computed cool-down dwell on the Type 2 tower (s).
     // Here for the same macro nesting limit.
     ((ConfigOptionFloat,              tower_precool_max_time))

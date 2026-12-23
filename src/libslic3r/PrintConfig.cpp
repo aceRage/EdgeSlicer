@@ -3872,6 +3872,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 2. });
 
+    // Edge: a plain speed limit of the filament, whatever the feature, layer height or line width (the flow limit above
+    // allows about twice the speed at half the layer height). Stored per flow variant, like filament_max_volumetric_speed.
+    def = this->add("filament_max_print_speed", coFloats);
+    def->label = L("Max print speed");
+    def->tooltip = L("The fastest this filament is printed, in every feature and at every layer height. "
+                     "Slower speeds stay as they are, and travel, purge and filament change moves are not limited. "
+                     "0 means no limit.");
+    def->sidetext = L("mm/s");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 0. });
+
     // Orca #12688 / Bambu Studio 02.09.01.70: the flow cap fitted from layer height and line width.
     // Off by default; the stock presets all carry 0. Bambu shows it as an Advanced line; Orca keeps it in
     // developer mode with the note below. Stored per flow variant, like filament_max_volumetric_speed.
@@ -13451,6 +13463,7 @@ const std::vector<std::string>& filament_flow_variant_options()
         "nozzle_temperature_initial_layer",
         "nozzle_temperature",
         "filament_max_volumetric_speed",
+        "filament_max_print_speed", // Edge
         // Orca #12688 / BBS: the fitted flow cap is stored per variant slot too.
         "filament_adaptive_volumetric_speed",
         "volumetric_speed_coefficients",
@@ -14186,6 +14199,15 @@ bool ResolvedFilamentFlow::uncached_enable_pressure_advance(const ConfigBase &co
     return get_value_at(config, *opt, ConfigFlowDomain::Filament, filament_id);
 }
 
+double ResolvedFilamentFlow::uncached_max_print_speed(const ConfigBase &config, unsigned int filament_id)
+{
+    const auto *opt = config.option<ConfigOptionFloats>("filament_max_print_speed");
+    if (opt == nullptr || opt->values.empty())
+        return 0.;
+    const double speed = get_value_at(config, *opt, ConfigFlowDomain::Filament, filament_id);
+    return speed > 0. && std::isfinite(speed) ? speed : 0.;
+}
+
 double VolumetricSpeedFit::max_volumetric_speed(double layer_height, double line_width) const
 {
     if (!valid)
@@ -14267,6 +14289,13 @@ ResolvedFilamentFlow ResolvedFilamentFlow::resolve(const ConfigBase &config)
             if (any)
                 out.adaptive_fit = std::move(fits);
         }
+    }
+    // Edge: each filament's own speed limit (0 = none).
+    {
+        const size_t n = flow_variant_filament_count(config);
+        out.max_print_speed.reserve(n);
+        for (size_t i = 0; i < n; ++i)
+            out.max_print_speed.push_back(uncached_max_print_speed(config, static_cast<unsigned int>(i)));
     }
     const auto *ratio   = config.option<ConfigOptionFloats>("filament_flow_ratio");
     const auto *mvs     = config.option<ConfigOptionFloats>("filament_max_volumetric_speed");

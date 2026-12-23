@@ -306,6 +306,9 @@ public:
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
         float               max_e_speed = std::numeric_limits<float>::max();
+        // Edge: filament_max_print_speed in mm/min, 0 = no limit. Holds the wall, brim and fill, not the purge or ramming.
+        float               max_print_feedrate = 0.f;
+        float               cap_print_feedrate(float f) const { return max_print_feedrate > 0.f ? std::min(f, max_print_feedrate) : f; }
         std::vector<float>  ramming_speed;
         float               nozzle_diameter = 0.f;
         // Orca #15841: tallest layer this filament's nozzle can lay down; caps the sparse layer combination.
