@@ -605,6 +605,9 @@ public:
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
         float               max_e_speed = std::numeric_limits<float>::max();
+        // Edge: filament_max_print_speed in mm/min, 0 = no limit. Holds the wall, brim and fill, not the purge or ramming.
+        float               max_print_feedrate = 0.f;
+        float               cap_print_feedrate(float f) const { return max_print_feedrate > 0.f ? std::min(f, max_print_feedrate) : f; }
         std::vector<float>  ramming_speed;
         float               nozzle_diameter = 0.f;
         float               filament_area;
@@ -904,7 +907,10 @@ private:
     // PR-C (Bambu Studio calc_tower_feedrate(filament, extrusion_flow, first_layer)): at the flow the extrusion is laid with.
     float   calc_tower_feedrate(size_t tool, bool first_layer, float extrusion_flow) const;
     // Speed of the outer wall, brim and fills (calc_tower_feedrate() on the current layer).
-    float   wall_feedrate(size_t tool) const { return calc_tower_feedrate(tool, is_first_layer()); }
+    float   wall_feedrate(size_t tool) const { return print_feedrate(tool, is_first_layer(), m_extrusion_flow); }
+    // Edge: calc_tower_feedrate() for what the tower prints rather than purges, held to the filament's max print speed.
+    float   print_feedrate(size_t tool, bool first_layer, float extrusion_flow) const
+        { return m_filpar[tool].cap_print_feedrate(calc_tower_feedrate(tool, first_layer, extrusion_flow)); }
 
     // Bambu Studio 2.9.1 tail slowdown (handle_hotend_as_extruder only): the last prime_tower_tail_slowdown_volume mm3 of
     // every tower visit at prime_tower_tail_speed_factor, never on the tower's first layer.

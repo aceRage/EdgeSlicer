@@ -2140,6 +2140,7 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
     float max_vol_speed = float(get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, idx));
     if (max_vol_speed!= 0.f)
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
+    m_filpar[idx].max_print_feedrate = float(60. * ResolvedFilamentFlow::uncached_max_print_speed(config, (unsigned int) idx));
     m_filpar[idx].wipe_dist = float(config.wipe_distance.get_at(idx));
     // Orca #10780 / #15035: the filament's block, and the retraction and spiral of the wall gap ironing.
     m_filpar[idx].category       = adhesiveness_category(config.filament_adhesiveness_category.values.empty() ? 0 : config.filament_adhesiveness_category.get_at(idx),
@@ -3646,7 +3647,7 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
     // Slow down on the 1st layer.
     const bool  first_layer          = is_first_layer();
     // BBS: speed up perimeter speed to 90mm/s for non-first layer (prime_tower_max_speed, 90 mm/s by default)
-    float       feedrate             = per_nozzle ? calc_tower_feedrate(m_current_tool, first_layer, fill_flow) : wall_feedrate(m_current_tool);
+    float       feedrate             = per_nozzle ? print_feedrate(m_current_tool, first_layer, fill_flow) : wall_feedrate(m_current_tool);
     const bool  toolchanges_on_layer = m_layer_info->toolchanges_depth() > WT_EPSILON;
 
     std::vector<Vec2f> finish_rect_wipe_path;
@@ -3784,7 +3785,7 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
         if (extrude_perimeter && std::abs(wall_height - m_layer_height) > WT_EPSILON)
             writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height) + analyzer_tag_value(wall_height) + "\n");
         wall_first_layer = is_first_layer_for_slab(wall_height);
-        feedrate         = calc_tower_feedrate(m_current_tool, wall_first_layer, perimeter_flow);
+        feedrate         = print_feedrate(m_current_tool, wall_first_layer, perimeter_flow);
     }
     // capped_wall_grid_width(): the outer wall narrowed above the first layer; the brim and chamfer loops keep pw.
     const bool  wall_narrowed    = extrude_perimeter && grid_narrowed && !wall_first_layer;
@@ -3982,7 +3983,7 @@ WipeTower::ToolChangeResult WipeTower::finish_block(const WipeTowerBlock &block,
     writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start) + "\n");
 
     const bool  first_layer = per_nozzle ? is_first_layer_for_slab(height) : is_first_layer();
-    const float feedrate    = per_nozzle ? calc_tower_feedrate(filament_id, first_layer, fill_flow) : wall_feedrate(filament_id);
+    const float feedrate    = per_nozzle ? print_feedrate(filament_id, first_layer, fill_flow) : wall_feedrate(filament_id);
 
     box_coordinates fill_box(Vec2f(pw, block.cur_depth), m_wipe_tower_width - 2 * pw,
                              block.start_depth + block.layer_depths[m_cur_layer_id] - block.cur_depth - pw);
@@ -4129,9 +4130,9 @@ WipeTower::ToolChangeResult WipeTower::finish_block_solid(const WipeTowerBlock &
 
     writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start) + "\n");
 
-    float feedrate = per_nozzle ? calc_tower_feedrate(filament_id, is_first_layer_for_slab(slab_height), e_flow) : wall_feedrate(filament_id);
+    float feedrate = per_nozzle ? print_feedrate(filament_id, is_first_layer_for_slab(slab_height), e_flow) : wall_feedrate(filament_id);
     if (layer_type == WipeTowerLayerType::Contact || layer_type == WipeTowerLayerType::Contact_UP)
-        feedrate = m_contact_speed;
+        feedrate = m_filpar[filament_id].cap_print_feedrate(m_contact_speed);
     box_coordinates fill_box(Vec2f(pw, block.cur_depth), m_wipe_tower_width - 2 * pw,
                              block.start_depth + block.layer_depths[m_cur_layer_id] - block.cur_depth - pw);
     const bool  toolchanges_on_layer = m_layer_info->toolchanges_depth() > WT_EPSILON;
@@ -7287,7 +7288,8 @@ WipeTower::ToolChangeResult WipeTower::time_tower_visit(bool with_wall, bool wit
     // The writer caps the speed at the filament's maximum volumetric speed.
     const float mm3_per_mm   = m_extrusion_flow * filament_area();
     const float rate         = time_tower_conditioning_rate();
-    const float conditioning = rate > 0.f && mm3_per_mm > 0.f ? std::max(60.f, 60.f * rate / mm3_per_mm) : feedrate;
+    const float conditioning = m_filpar[m_current_tool].cap_print_feedrate(
+        rate > 0.f && mm3_per_mm > 0.f ? std::max(60.f, 60.f * rate / mm3_per_mm) : feedrate);
     const bool  wall_is_last = with_wall && with_loops && loops.empty();
     const size_t paced_loops = loops.empty() ? 0 : loops.size() - 1;
 

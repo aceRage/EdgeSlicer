@@ -109,6 +109,14 @@ inline CalibFlowValues calib_filament_flow_values(const ConfigBase &filament_pre
     return out;
 }
 
+// Edge: the calibrations that print at speeds or flows of their own (max flowrate, VFA, input shaping, cornering) are not
+// held back by the filament's max print speed. Edits only the filament preset being calibrated, and only a limit it has.
+inline void calib_lift_filament_speed_limits(DynamicPrintConfig &filament_preset)
+{
+    if (auto *speed = filament_preset.option<ConfigOptionFloats>("filament_max_print_speed"); speed != nullptr)
+        std::fill(speed->values.begin(), speed->values.end(), 0.);
+}
+
 // Orca #11178: the input shaping and cornering towers print with pressure advance on. A filament with
 // PA on for the flow type the calibration slices with keeps its own PA settings; one with PA off (every
 // U1 filament: owner rule) gets PA on at 0, with adaptive PA off, for the test. This edits only the

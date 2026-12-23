@@ -6912,6 +6912,7 @@ void TabFilament::build()
         //BBS
         optgroup = page->new_optgroup(L("Volumetric speed limitation"), L"param_volumetric_speed");
         optgroup->append_single_option_line("filament_max_volumetric_speed");
+        optgroup->append_single_option_line("filament_max_print_speed"); // Edge
         // Orca #12688 / Bambu Studio: cap the flow at the fit of layer height and line width as well.
         optgroup->append_single_option_line("filament_adaptive_volumetric_speed");
 

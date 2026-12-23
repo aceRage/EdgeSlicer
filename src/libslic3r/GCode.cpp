@@ -5113,6 +5113,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             outer_wall_volumetric_speed = outer_wall_speed * outer_wall_flow.mm3_per_mm();
             if (outer_wall_volumetric_speed > filament_max_volumetric_speed)
                 outer_wall_volumetric_speed = filament_max_volumetric_speed;
+            // Edge: the wall is not printed faster than the filament's speed limit.
+            if (const double max_print_speed = m_filament_flow.max_print_speed_for(m_config, initial_non_support_extruder_id); max_print_speed > 0.)
+                outer_wall_volumetric_speed = std::min(outer_wall_volumetric_speed, float(max_print_speed * outer_wall_flow.mm3_per_mm()));
             this->placeholder_parser().set("outer_wall_volumetric_speed", new ConfigOptionFloat(outer_wall_volumetric_speed));
         }
 
@@ -13575,6 +13578,12 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
     const bool speed_was_invalid = !(speed >= 1e-6);
     if (speed_was_invalid)
         speed = filament_max_volumetric_speed / _mm3_per_mm;
+    // Edge: the printing filament's own speed limit in mm/s, 0 = none (the default). Applied last, wherever a speed is
+    // settled or raised below.
+    const double filament_max_print_speed = m_filament_flow.max_print_speed_for(m_config, m_writer.extruder()->id());
+    const auto   cap_print_speed          = [filament_max_print_speed](double mm_s) {
+        return filament_max_print_speed > 0. ? std::min(mm_s, filament_max_print_speed) : mm_s;
+    };
     const auto _layer = layer_id();
     if (this->first_layer_path(path) || this->object_layer_over_raft()) {
         // BBS: for solid infill of initial layer, speed can be higher as long as
@@ -13679,6 +13688,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         // cap speed with max_volumetric_speed anyway (even if user is not using autospeed)
         speed = std::min(speed, filament_max_volumetric_speed / _mm3_per_mm);
     }
+    speed = cap_print_speed(speed);
     // ORCA: resonance‑avoidance on short external perimeters
     {
         double ref_speed = speed; // stash the pre‑cap speed
@@ -13699,8 +13709,9 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             if (m_resonance_avoidance && speed < m_config.max_resonance_avoidance_speed.value) {
                 const double ra_min = m_config.min_resonance_avoidance_speed.value;
                 const double ra_max = m_config.max_resonance_avoidance_speed.value;
-                const bool   max_within_volumetric_cap = filament_max_volumetric_speed <= 0 ||
-                                                       ra_max <= filament_max_volumetric_speed / _mm3_per_mm;
+                const bool   max_within_volumetric_cap = (filament_max_volumetric_speed <= 0 ||
+                                                        ra_max <= filament_max_volumetric_speed / _mm3_per_mm) &&
+                                                       ra_max <= cap_print_speed(ra_max);
                 if (speed < ra_min + (ra_max - ra_min) / 2 || !max_within_volumetric_cap)
                     speed = std::min(speed, ra_min);
                 else
@@ -13746,6 +13757,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         if (filament_max_volumetric_speed > 0) {
             ref_speed = std::min(ref_speed, filament_max_volumetric_speed / _mm3_per_mm);
         }
+        ref_speed = cap_print_speed(ref_speed);
         if (sloped) {
             // As above: a scarf_joint_speed of 0 is the wall's own speed, not a reference speed of 0.
             const double scarf = m_config.scarf_joint_speed.get_abs_value(ref_speed);
@@ -13814,6 +13826,10 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         if (height_slowdown.active)
             for (ProcessedPoint &point : new_points)
                 point.speed = std::min(point.speed, float(height_slowdown.max_speed));
+        // Edge: an overhang or bridge speed of its own may be above the filament's speed limit.
+        if (filament_max_print_speed > 0.)
+            for (ProcessedPoint &point : new_points)
+                point.speed = std::min(point.speed, float(filament_max_print_speed));
         variable_speed = std::any_of(new_points.begin(), new_points.end(), [speed](const ProcessedPoint& p) {
             return fabs(double(p.speed) - speed) > 1;
         }); // Ignore small speed variations (under 1mm/sec)
@@ -13853,7 +13869,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         // Preferred fallback: this object/region's resolved outer wall speed, converted to mm/min.
         // Resolved the same variant-aware way as every other role speed above. If it is itself
         // unusable the writer's ladder falls through to the last valid emitted speed.
-        m_writer.set_guard_fallback_speed(this->process_flow_value(m_config.outer_wall_speed) * 60.);
+        m_writer.set_guard_fallback_speed(cap_print_speed(this->process_flow_value(m_config.outer_wall_speed)) * 60.);
 
         // The role speed was zero/denormal/NaN and the volumetric ceiling above stood in for it.
         // The writer guard will never fire for this path (F is now a large valid number), so

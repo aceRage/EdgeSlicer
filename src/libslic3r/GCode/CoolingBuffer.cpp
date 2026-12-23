@@ -1331,6 +1331,8 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
         const double       max_vol  = get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
         const double       diameter = m_config.filament_diameter.get_at(filament);
         const double       area     = 0.25 * PI * diameter * diameter;
+        // Edge: the filament's own speed limit (mm/s, 0 = none) caps a speed-up too.
+        const double       max_print_speed = ResolvedFilamentFlow::uncached_max_print_speed(m_config, filament);
         for (CoolingLine &line : adj.lines) {
             if (! line.clt_eligible || ! (line.type & CoolingLine::TYPE_ADJUSTABLE) || line.length <= 0.f || line.feedrate <= 0.f ||
                 line.time <= 0.f || line.line_start < m_timed_from)
@@ -1343,6 +1345,8 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
                 if (mm3_per_mm > 0.)
                     cap = std::max(line.feedrate, float(max_vol / mm3_per_mm));
             }
+            if (max_print_speed > 0.)
+                cap = std::max(line.feedrate, std::min(cap, float(max_print_speed)));
             eligible.push_back({ &line, line.feedrate, cap, adj.slow_down_min_speed });
         }
     }
