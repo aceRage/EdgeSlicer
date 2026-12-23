@@ -3516,8 +3516,8 @@ static std::vector<unsigned int> used_mixed_filament_ids(const Print &print)
 }
 
 // Mixed color sublayer checks (design_mixed_color_sublayer.md D7-D9): a Ratio row's components share one nozzle
-// diameter; a single-nozzle printer is told what the sub-layers cost. Returns an error, or adds warnings.
-static StringObjectException validate_mixed_color_sublayer(const Print &print, const std::function<void(std::string, std::string)> &warn)
+// diameter. What the sub-layers cost is shown in the mixed filament dialog, not as a warning per filament.
+static StringObjectException validate_mixed_color_sublayer(const Print &print)
 {
     const PrintConfig          &cfg     = print.config();
     const MixedFilamentManager &mgr     = print.mixed_filament_manager();
@@ -3529,13 +3529,6 @@ static StringObjectException validate_mixed_color_sublayer(const Print &print, c
     std::vector<double> nozzle_by_filament(num_physical, 0.);
     for (size_t i = 0; i < num_physical; ++i)
         nozzle_by_filament[i] = nozzle_diameter_for_filament(cfg, unsigned(i + 1));
-    const bool single_nozzle = cfg.nozzle_diameter.size() == 1 || cfg.single_extruder_multi_material.value;
-
-    double max_object_height = 0.;
-    for (const PrintObject *object : print.objects())
-        max_object_height = std::max(max_object_height, unscale<double>(object->height()));
-    const double layer_height = std::max(0.01, print.default_object_config().layer_height.value);
-    const size_t layers       = size_t(std::ceil(max_object_height / layer_height));
 
     for (unsigned int id : used_mixed_filament_ids(print)) {
         const MixedFilament *mf = mgr.mixed_filament_from_id(id, num_physical);
@@ -3561,28 +3554,6 @@ static StringObjectException validate_mixed_color_sublayer(const Print &print, c
         // P3 (D9): on a plate that merges layers of different nozzle diameters the passes split the merged band
         // heights (PrintObject::adapt_local_z_ratio_plan_to_merge_bands); a band no pass can split is reported by
         // the perimeter step.
-        if (single_nozzle && components.size() >= 2) {
-            const size_t per_layer = mixed_ratio_toolchanges_per_layer(components.size(), mf->sublayer_bs_order, print.has_wipe_tower());
-            const size_t changes   = per_layer * layers;
-            double       flush     = 0.;
-            size_t       pairs     = 0;
-            const auto  &matrix    = cfg.flush_volumes_matrix.values;
-            for (size_t a = 0; a < components.size(); ++a)
-                for (size_t b = 0; b < components.size(); ++b) {
-                    if (a == b)
-                        continue;
-                    const size_t ia = components[a].extruder - 1, ib = components[b].extruder - 1;
-                    if (ia * num_physical + ib < matrix.size()) {
-                        flush += matrix[ia * num_physical + ib];
-                        ++pairs;
-                    }
-                }
-            const double flush_per_change = pairs > 0 ? flush / double(pairs) * cfg.flush_multiplier.value : 0.;
-            warn(Slic3r::format(L("Mixed filament %1% prints a sub-layer per filament on a single-nozzle printer: up to about %2% "
-                                  "extra filament changes (%3% per layer) and %4% mm3 of flush. Expect a much longer print."),
-                                id, changes, per_layer, int(std::lround(flush_per_change * double(changes)))),
-                 "enable_mixed_color_sublayer");
-        }
     }
     return {};
 }
@@ -3710,8 +3681,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             brim_filament > 0 && m_mixed_filament_mgr.is_mixed(unsigned(brim_filament), m_config.filament_diameter.size()))
             return { L("The brim filament cannot be a mixed filament."), object, "brim_filament_id" };
 
-    if (StringObjectException err = validate_mixed_color_sublayer(*this, [&warn](std::string msg, std::string key) { warn(std::move(msg), std::move(key)); });
-        !err.string.empty())
+    if (StringObjectException err = validate_mixed_color_sublayer(*this); !err.string.empty())
         return err;
 
     // Orca #17645: wide crossing walls overlap over a large area at every crossing.
