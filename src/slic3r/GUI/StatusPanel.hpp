@@ -34,6 +34,8 @@
 #include "Widgets/FanControl.hpp"
 #include "HMS.hpp"
 #include "PrintErrorCommands.hpp"
+#include "SkipObjectsDesk.hpp"
+#include <memory>
 #include <set>
 #include <string>
 
@@ -43,6 +45,8 @@ class StepIndicator;
 
 namespace Slic3r {
 namespace GUI {
+
+class SkipObjectsWatch;
 
 enum CameraRecordingStatus {
     RECORDING_NONE,
@@ -196,6 +200,8 @@ private:
     wxStaticBitmap* m_bitmap_static_use_weight;
     ScalableButton* m_button_pause_resume;
     ScalableButton* m_button_abort;
+    // Skip objects P3 (SkipObjectsDialog): beside Pause / Stop while a print runs or is paused.
+    Button*         m_button_skip_objects { nullptr };
     Button*         m_button_market_scoring;
     Button*         m_button_clean;
     Button *                      m_button_market_retry;
@@ -227,7 +233,9 @@ public:
     void update_stage_value(wxString stage, int val);
     void update_progress_percent(wxString percent, wxString icon);
     void update_left_time(wxString time);
-    void update_left_time(int mc_left_time);
+    void update_left_time(int mc_left_time, bool is_printing_finished = false);
+    // The estimated end time, or a status such as "Finished", under the progress bar.
+    void update_end_time(const wxString& text);
     void update_layers_num(bool show, wxString num = wxEmptyString);
     void show_priting_use_info(bool show, wxString time = wxEmptyString, wxString weight = wxEmptyString);
     void show_profile_info(bool show, wxString profile = wxEmptyString);
@@ -240,6 +248,7 @@ public:
 public:
     ScalableButton* get_abort_button() {return m_button_abort;};
     ScalableButton* get_pause_resume_button() {return m_button_pause_resume;};
+    Button* get_skip_objects_button() { return m_button_skip_objects; }
     Button* get_market_scoring_button() {return m_button_market_scoring;};
     Button * get_market_retry_buttom() { return m_button_market_retry; };
     Button* get_clean_button() {return m_button_clean;};
@@ -562,6 +571,8 @@ protected:
     void on_market_retry(wxCommandEvent &event);
     void on_subtask_pause_resume(wxCommandEvent &event);
     void on_subtask_abort(wxCommandEvent &event);
+    // Skip objects P3: opens the Skip objects window for the printer on screen.
+    void on_skip_objects(wxCommandEvent &event);
     void on_print_error_clean(wxCommandEvent &event);
     void show_error_message(
         MachineObject *obj, bool is_exist, wxString msg, std::string print_error_str = "", wxString image_url = "", std::vector<int> used_button = std::vector<int>());
@@ -643,6 +654,11 @@ protected:
     void update_basic_print_data(bool def = false);
     void update_model_info();
     void update_subtask(MachineObject* obj);
+    // Skip objects P3: the button beside Pause / Stop, shown while a print runs or is paused, enabled
+    // when the phone's row would say available, else disabled with the row's message as its tooltip.
+    void update_skip_objects(MachineObject* obj);
+    void apply_skip_objects_state(const std::string& key, const SkipObjects::Desk::ButtonState& state);
+    std::unique_ptr<SkipObjectsWatch> m_skip_watch;
     void update_cloud_subtask(MachineObject *obj);
     void update_sdcard_subtask(MachineObject *obj);
     static wxString device_page_stage_text(MachineObject *obj);

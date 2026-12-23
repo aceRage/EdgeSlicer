@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -159,6 +160,95 @@ TEST_CASE("Tree hybrid with zero base pattern spacing finishes slicing", "[Suppo
     REQUIRE(! print.objects().front()->support_layers().empty());
 }
 
+// Orca #18113: normal support enforcers used to bypass "On build plate only" and
+// rest on the model. After the port they follow the same restriction as automatic supports.
+TEST_CASE("Build-plate-only support excludes a support enforcer on the model", "[SupportMaterial][Regression]")
+{
+    const bool build_plate_only = GENERATE(false, true);
+    CAPTURE(build_plate_only);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",              1 },
+        { "support_type",                "normal(manual)" },
+        { "support_on_build_plate_only", build_plate_only },
+        { "layer_height",                0.2 },
+    });
+
+    Print print;
+    Model model;
+    // support_capital() with a 40x40x2 mm base under it, as in upstream's test: the enforcer
+    // must sit above a printed part of the model, not above the bare bed.
+    TriangleMesh capital_on_base = make_cube(40, 40, 2);
+    capital_on_base.merge(support_capital());
+    init_print({ capital_on_base }, print, model, config, false);
+
+    // This enforcer is under the cap but above the broad printed base. Without
+    // the build-plate restriction it creates support that starts on the base.
+    TriangleMesh enforcer = make_cube(4, 4, 4);
+    enforcer.translate(4, 4, 10);
+    model.objects.front()->add_volume(std::move(enforcer), ModelVolumeType::SUPPORT_ENFORCER);
+    print.apply(model, config);
+    print.process();
+
+    bool has_support = false;
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        has_support |= !layer->support_fills.entities.empty();
+    REQUIRE(has_support == !build_plate_only);
+}
+
+// Orca #18352
+TEST_CASE("A grid support column keeps its fill lines below a distant lower support", "[SupportMaterial][Regression]")
+{
+    // Two roofs on poles, 56 mm apart along Y: a low one and a high one. Below the low roof the support of a layer
+    // spans both, above it only the column under the high roof. The grid cells of the column must not move with
+    // the extents of the layer's support: its edge cells end 5 units past a fill line, and a cell that moved
+    // further than that loses the line.
+    TriangleMesh model     = make_cube(4, 4, 6);
+    TriangleMesh low_roof  = make_cube(16, 10, 1);  low_roof.translate(4, 0, 5);
+    TriangleMesh high_pole = make_cube(4, 4, 30);   high_pole.translate(0, 62, 0);
+    TriangleMesh high_roof = make_cube(16, 16, 1);  high_roof.translate(4, 56, 29);
+    for (const TriangleMesh *part : { &low_roof, &high_pole, &high_roof })
+        model.merge(*part);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",                1 },
+        { "support_type",                  "normal(auto)" },
+        { "support_style",                 "grid" },
+        { "layer_height",                  0.16 },
+        { "support_line_width",            0.44 },
+        { "support_base_pattern_spacing",  2.5 },
+        { "independent_support_layer_height", false },
+    });
+    Print print;
+    Test::init_and_process_print({ model }, print, config);
+    const PrintObject &object = *print.objects().front();
+
+    const coord_t column_y_min = get_extents(object.layers().back()->lslices).min.y() - scaled<coord_t>(8.);
+    // Lowest fill line of the column under the high roof, per support layer.
+    auto lowest_column_line = [&object, column_y_min](double z_min, double z_max) {
+        std::set<coord_t> lowest;
+        for (const SupportLayer *layer : object.support_layers())
+            if (layer->print_z > z_min && layer->print_z < z_max) {
+                Points points;
+                layer->support_fills.collect_points(points);
+                coord_t y = std::numeric_limits<coord_t>::max();
+                for (const Point &pt : points)
+                    if (pt.y() > column_y_min)
+                        y = std::min(y, pt.y());
+                lowest.insert(y);
+            }
+        return lowest;
+    };
+    const std::set<coord_t> beside_low_support = lowest_column_line(1., 4.);
+    const std::set<coord_t> above_low_support  = lowest_column_line(8., 25.);
+    REQUIRE(beside_low_support.size() == 1);
+    REQUIRE(above_low_support.size() == 1);
+    REQUIRE(*above_low_support.begin() != std::numeric_limits<coord_t>::max());
+    // Up to 2 units for rounding. Before the fix the cells were 8 units apart.
+    CHECK(std::abs(*beside_low_support.begin() - *above_low_support.begin()) <= 2);
+}
+
 // v2.5a Task 1 (spec: "residual pin", ToolOrdering.cpp's is_support_overriddable):
 // a mode-active object (support_filament_matching == true) must never
 // be overriddable by WipingExtrusions, for ANY support role, regardless of the
@@ -270,30 +360,7 @@ SCENARIO("SupportMaterial: support_layers_z and contact_distance", "[SupportMate
 				layer_height_maximum_ok = false;
 		}
 
-#if 0
-		double expected_top_spacing = print.default_object_config().layer_height + print.config().nozzle_diameter.get_at(0);
-		bool wrong_top_spacing = 0;
-        std::vector<coordf_t> top_z { 1.1 };
-		for (coordf_t top_z_el : top_z) {
-			// find layer index of this top surface.
-			size_t layer_id = -1;
-			for (size_t i = 0; i < support_z.size(); ++ i) {
-				if (abs(support_z[i] - top_z_el) < EPSILON) {
-					layer_id = i;
-					i = static_cast<int>(support_z.size());
-				}
-			}
-
-			// check that first support layer above this top surface (or the next one) is spaced with nozzle diameter
-			if (abs(support_z[layer_id + 1] - support_z[layer_id] - expected_top_spacing) > EPSILON && 
-				abs(support_z[layer_id + 2] - support_z[layer_id] - expected_top_spacing) > EPSILON) {
-				wrong_top_spacing = 1;
-			}
-		}
-		d = ! wrong_top_spacing;
-#else
 		top_spacing_ok = true;
-#endif
 	};
 
     GIVEN("A print object having one modelObject") {
@@ -344,124 +411,6 @@ SCENARIO("SupportMaterial: support_layers_z and contact_distance", "[SupportMate
         }
     }
 }
-
-#if 0
-// Test 8.
-TEST_CASE("SupportMaterial: forced support is generated", "[SupportMaterial]")
-{
-    // Create a mesh & modelObject.
-    TriangleMesh mesh = TriangleMesh::make_cube(20, 20, 20);
-
-    Model model = Model();
-    ModelObject *object = model.add_object();
-    object->add_volume(mesh);
-    model.add_default_instances();
-    model.align_instances_to_origin();
-
-    Print print = Print();
-
-    std::vector<coordf_t> contact_z = {1.9};
-    std::vector<coordf_t> top_z = {1.1};
-    print.default_object_config.support_material_enforce_layers = 100;
-    print.default_object_config.support_material = 0;
-    print.default_object_config.layer_height = 0.2;
-    print.default_object_config.set_deserialize("initial_layer_print_height", "0.3");
-
-    print.add_model_object(model.objects[0]);
-    print.objects.front()->_slice();
-
-    SupportMaterial *support = print.objects.front()->_support_material();
-    auto support_z = support->support_layers_z(contact_z, top_z, print.default_object_config.layer_height);
-
-    bool check = true;
-    for (size_t i = 1; i < support_z.size(); i++) {
-        if (support_z[i] - support_z[i - 1] <= 0)
-            check = false;
-    }
-
-    REQUIRE(check == true);
-}
-
-// TODO
-bool test_6_checks(Print& print)
-{
-	bool has_bridge_speed = true;
-
-	// Pre-Processing.
-	PrintObject* print_object = print.objects.front();
-	print_object->infill();
-	SupportMaterial* support_material = print.objects.front()->_support_material();
-	support_material->generate(print_object);
-	// TODO but not needed in test 6 (make brims and make skirts).
-
-	// Exporting gcode.
-	// TODO validation found in Simple.pm
-
-
-	return has_bridge_speed;
-}
-
-// Test 6.
-SCENARIO("SupportMaterial: Checking bridge speed", "[SupportMaterial]")
-{
-    GIVEN("Print object") {
-        // Create a mesh & modelObject.
-        TriangleMesh mesh = TriangleMesh::make_cube(20, 20, 20);
-
-        Model model = Model();
-        ModelObject *object = model.add_object();
-        object->add_volume(mesh);
-        model.add_default_instances();
-        model.align_instances_to_origin();
-
-        Print print = Print();
-        print.config.brim_width = 0;
-        print.config.skirts = 0;
-        print.config.skirts = 0;
-        print.default_object_config.support_material = 1;
-        print.default_region_config.top_shell_layers = 0; // so that we don't have the internal bridge over infill.
-        print.default_region_config.bridge_speed = 99;
-        print.config.cooling = 0;
-        print.config.set_deserialize("initial_layer_speed", "100%");
-
-        WHEN("support_material_contact_distance = 0.2") {
-            print.default_object_config.support_material_contact_distance = 0.2;
-            print.add_model_object(model.objects[0]);
-
-            bool check = test_6_checks(print);
-            REQUIRE(check == true); // bridge speed is used.
-        }
-
-        WHEN("support_material_contact_distance = 0") {
-            print.default_object_config.support_material_contact_distance = 0;
-            print.add_model_object(model.objects[0]);
-
-            bool check = test_6_checks(print);
-            REQUIRE(check == true); // bridge speed is not used.
-        }
-
-        WHEN("support_material_contact_distance = 0.2 & raft_layers = 5") {
-            print.default_object_config.support_material_contact_distance = 0.2;
-            print.default_object_config.raft_layers = 5;
-            print.add_model_object(model.objects[0]);
-
-            bool check = test_6_checks(print);
-            REQUIRE(check == true); // bridge speed is used.
-        }
-
-        WHEN("support_material_contact_distance = 0 & raft_layers = 5") {
-            print.default_object_config.support_material_contact_distance = 0;
-            print.default_object_config.raft_layers = 5;
-            print.add_model_object(model.objects[0]);
-
-            bool check = test_6_checks(print);
-
-            REQUIRE(check == true); // bridge speed is not used.
-        }
-    }
-}
-
-#endif
 
 
 // ============================================================================================

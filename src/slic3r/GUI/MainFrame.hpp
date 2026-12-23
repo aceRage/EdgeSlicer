@@ -34,6 +34,7 @@
 
 // BBS
 #include "BBLTopbar.hpp"
+#include "WindowAspect.hpp"
 #include "PrinterWebView.hpp"
 #include "StreamPanel.hpp"
 #include "PrintersPanel.hpp"
@@ -63,6 +64,7 @@ class ParamsDialog;
 class SliceModePopup;
 class HomePanel;
 class LayerlingPanel;
+class WorkListPanel;
 class TabVisibilityPopup;
 #ifdef EDGE_PYTHON_PLUGINS
 class PluginPageTabs;
@@ -232,6 +234,25 @@ protected:
 #ifdef __WIN32__
     WXLRESULT MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam) override;
 #endif
+
+    // View > Window size (presets for screen recording; tests/design_window_aspect_presets.md).
+    // The lock and "Restore previous size" are session only (not saved).
+    bool        m_aspect_locked { false };
+    AspectRatio m_aspect { 16, 9 };
+    bool        m_has_last_preset_ratio { false };
+    AspectRatio m_last_preset_ratio { 16, 9 };
+    bool        m_has_prev_window { false };
+    wxRect      m_prev_window_rect;
+    bool        m_prev_window_maximized { false };
+    void        append_window_size_menu(wxMenu* viewMenu);
+    // fixed = {0,0}: the largest size of `ratio` that fits the window's display.
+    void        apply_window_size_preset(AspectRatio ratio, SizeWH fixed);
+    void        set_aspect_lock(bool locked);
+    void        restore_previous_window_size();
+    bool        window_preset_fits(SizeWH capture) const;
+    // Outer window rect minus the rect a window capture records (Windows: client area).
+    Insets      capture_insets() const;
+    SizeWH      capture_size() const;
 
     // The PC woke from sleep (WM_POWERBROADCAST resume on Windows): after a
     // short settle, ask every live MQTT client to re-establish its session,
@@ -481,6 +502,12 @@ public:
     // tab". It is the last built-in page (plugin page tabs follow it) and has no TabPosition: it is found
     // by pointer, never by index.
     void update_layerling_tab();
+    // The Work List tab (WorkListPanel, tests/design_work_list_queue.md PR 3): shown while Developer
+    // mode is on (D22, until PR 5). Like Layerling it has no TabPosition and is found by pointer: it
+    // goes after Calibration, before Layerling.
+    void update_worklist_tab();
+    // "Open Work List" (an add's notification): selects the Work List tab when it is in.
+    void show_worklist_tab();
     // The Layerling tab's panel, null before the tab was first shown.
     LayerlingPanel *layerling_panel() const { return m_layerling; }
     // Where Calibration goes back in (show_device): the end of the built-in tabs, or just before the
@@ -541,6 +568,7 @@ public:
     LazyPanelHolder*      m_monitor_holder{ nullptr };
     StreamPanel*          m_stream{ nullptr };
     LayerlingPanel*       m_layerling{ nullptr };
+    WorkListPanel*        m_worklist{ nullptr };
     // The gear at the end of the tab row and the keys of the hidden tabs (saved as "hidden_tabs").
     ::Button*             m_tab_gear{ nullptr };
     // The gear's popup while it is open, and when it last closed (a gear click that closed it must

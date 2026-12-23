@@ -1,4 +1,5 @@
 #include "wxMediaCtrl2.h"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/Time.hpp"
 #include "I18N.hpp"
 #include "GUI_App.hpp"
@@ -68,7 +69,8 @@ void wxMediaCtrl2::Load(wxURI url)
                 wxString url = IsWindows10OrGreater() 
                         ? "ms-settings:optionalfeatures?activationSource=SMC-Article-14209" 
                         : "https://support.microsoft.com/en-au/windows/get-windows-media-player-81718e0d-cfce-25b1-aee3-94596b658287";
-                wxExecute("cmd /c start " + url, wxEXEC_HIDE_CONSOLE);
+                if (!Slic3r::AgentTestMode::refuse("opening a system page"))
+                    wxExecute("cmd /c start " + url, wxEXEC_HIDE_CONSOLE);
             }
         });
         m_error = 100;

@@ -688,3 +688,30 @@ TEST_CASE("CC2 heartbeat and status topic", "[ElegooCc2]")
     CHECK_FALSE(ElegooCc2::is_pong(R"({"id":1,"method":1002,"result":{}})"));
     CHECK_FALSE(ElegooCc2::is_pong("not json"));
 }
+
+TEST_CASE("CC2 connection failures are sorted for the user", "[ElegooCc2]")
+{
+    using F = ElegooCc2::ConnectFailure;
+    // The text Http produces for a curl failure (Http::priv::curl_error).
+    auto curl = [](const char* what, int code) {
+        return std::string("curl:") + what + ":\nConnection timed out after 5009 milliseconds\n[Error " + std::to_string(code) + "]";
+    };
+    CHECK(ElegooCc2::classify_connect_failure(curl("Timeout was reached", 28), 0, 0) == F::Unreachable);
+    CHECK(ElegooCc2::classify_connect_failure(curl("Couldn't connect to server", 7), 0, 0) == F::Unreachable);
+    CHECK(ElegooCc2::classify_connect_failure(curl("Couldn't resolve host name", 6), 0, 0) == F::HostNotFound);
+    CHECK(ElegooCc2::classify_connect_failure(curl("Couldn't resolve proxy name", 5), 0, 0) == F::HostNotFound);
+    CHECK(ElegooCc2::classify_connect_failure(std::string(), 401, 0) == F::WrongCode);
+    CHECK(ElegooCc2::classify_connect_failure(std::string(), 403, 0) == F::WrongCode);
+    CHECK(ElegooCc2::classify_connect_failure(std::string(), 200, 1000) == F::WrongCode);
+    CHECK(ElegooCc2::classify_connect_failure(curl("Failure when receiving data from the peer", 56), 0, 0) == F::BadResponse);
+    CHECK(ElegooCc2::classify_connect_failure(std::string(), 500, 0) == F::BadResponse);
+    CHECK(ElegooCc2::classify_connect_failure(std::string(), 200, 0) == F::BadResponse);
+
+    CHECK(ElegooCc2::system_info_error_code(R"({"error_code":1000})") == 1000);
+    CHECK(ElegooCc2::system_info_error_code(R"({"error_code":0,"system_info":{"sn":"X"}})") == 0);
+    CHECK(ElegooCc2::system_info_error_code("<html>not json</html>") == 0);
+    CHECK(ElegooCc2::system_info_error_code(std::string()) == 0);
+    // A bad answer: not JSON, or JSON without the serial, is "answered but not as expected".
+    CHECK(ElegooCc2::classify_connect_failure(std::string(), 200, ElegooCc2::system_info_error_code("<html>ELEGOO</html>")) == F::BadResponse);
+    CHECK(ElegooCc2::classify_connect_failure(std::string(), 200, ElegooCc2::system_info_error_code(R"({"error_code":0,"system_info":{}})")) == F::BadResponse);
+}

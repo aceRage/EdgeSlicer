@@ -1,4 +1,5 @@
 #include "ThemePack.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -69,7 +70,7 @@ std::string normalize_colour(const std::string& colour)
         hex.resize(6);
     else if (hex.size() != 6)
         return {};
-    std::transform(hex.begin(), hex.end(), hex.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    std::transform(hex.begin(), hex.end(), hex.begin(), [](unsigned char c) { return char(Slic3r::ascii_toupper(c)); });
     return "#" + hex;
 }
 
@@ -102,7 +103,7 @@ bool valid_id(const std::string& id)
     if (id.empty() || id.size() > 64 || id[0] == '.' || id[0] == ' ' || id.back() == ' ' || id.back() == '.')
         return false;
     return std::all_of(id.begin(), id.end(), [](unsigned char c) {
-        return std::isalnum(c) != 0 || c == '.' || c == '_' || c == '-' || c == ' ';
+        return Slic3r::is_ascii_alnum(c) != 0 || c == '.' || c == '_' || c == '-' || c == ' ';
     });
 }
 
@@ -110,7 +111,7 @@ std::string id_from_name(const std::string& name)
 {
     std::string id;
     for (unsigned char c : name)
-        id += (std::isalnum(c) != 0 || c == '.' || c == '_' || c == '-' || c == ' ') ? char(c) : '-';
+        id += (Slic3r::is_ascii_alnum(c) != 0 || c == '.' || c == '_' || c == '-' || c == ' ') ? char(c) : '-';
     while (!id.empty() && (id[0] == '.' || id[0] == ' '))
         id.erase(0, 1);
     while (!id.empty() && (id.back() == '.' || id.back() == ' '))

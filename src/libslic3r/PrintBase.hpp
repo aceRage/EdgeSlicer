@@ -216,7 +216,31 @@ public:
         // A labelled modifier asks for its own top Z distance; it prints at the object's (D1a).
         SlicingSupportGroupModifierGap,
         // A group's interface filament sits on a nozzle that cannot print the object's layer height.
-        SlicingSupportGroupInterfaceLayerHeight
+        SlicingSupportGroupInterfaceLayerHeight,
+        // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md 2.6-2.7). Raised in posSupportMaterial, one of each per
+        // object, except SlicingBrimFinsNeighbour, raised once in psSkirtBrim. Appended, own ids.
+        SlicingBrimFinsRefused,
+        SlicingBrimFinsDropped,
+        SlicingBrimFinsWebsSkipped,
+        SlicingBrimFinsFilament,
+        SlicingBrimFinsByObjectFootprint,
+        SlicingBrimFinsNeighbour,
+        // Chamber temperature control asked for by a filament (activate_chamber_temp_control) on a printer without it
+        // (support_chamber_temp_control off): no chamber command is written. Raised during export_gcode; appended, own id.
+        SlicingChamberNoControl,
+        // Support extrusions inside the object's own slices (Support/SupportOverlapCheck.hpp, PR #1431). Raised in
+        // posSupportMaterial, one per object; appended, own id.
+        SlicingSupportOverlapsModel,
+        // Mixed layer heights with a prime tower (tests/design_mixed_layer_heights_tower.md, D3): the extra tool changes
+        // the plate makes, and a tower over tower_flush_large_share() of the bed. Raised in psWipeTower; appended, own ids.
+        SlicingMixedLayeringToolChanges,
+        SlicingMixedLayeringTowerLarge,
+        // PR 3: the tower made overlaps an object, or came out larger than the pre-slice box (warn_mixed_layering_tower_placement()).
+        // Raised in psSkirtBrim; own id.
+        SlicingMixedLayeringTowerPlacement,
+        // Consistent layer time PR 7: the automatic target refused in Low RAM mode, or turned into a ramp by the time
+        // budget. Raised during export_gcode; appended, own id.
+        SlicingConsistentLayerTimeAuto
     };
 
     typedef size_t TimeStamp;
@@ -626,11 +650,11 @@ public:
     };
     typedef std::function<void(const SlicingStatus&)>  status_callback_type;
     // Default status console print out in the form of percent => message.
-    void                    set_status_default() { m_status_callback = nullptr; }
+    void                    set_status_default() { set_status_callback(nullptr); }
     // No status output or callback whatsoever, useful mostly for automatic tests.
-    void                    set_status_silent() { m_status_callback = [](const SlicingStatus&){}; }
+    void                    set_status_silent() { set_status_callback([](const SlicingStatus&){}); }
     // Register a custom status callback.
-    void                    set_status_callback(status_callback_type cb) { m_status_callback = cb; }
+    void                    set_status_callback(status_callback_type cb) { std::scoped_lock<std::mutex> lock(m_status_callback_mutex); m_status_callback = std::move(cb); }
     // Calls a registered callback to update the status, or print out the default message.
     void                    set_status(int percent, const std::string &message, unsigned int flags = SlicingStatus::DEFAULT, int warning_step = -1) const;
 
@@ -819,6 +843,9 @@ private:
     // The mutex will be used to guard the worker thread against entering a stage
     // while the data influencing the stage is modified.
     mutable std::mutex                      m_state_mutex;
+    // Held while the status callback runs or is replaced: the objects run their steps concurrently, a callback may keep
+    // state of its own, such as the warnings the command line collects, and the GUI replaces it while a slice runs.
+    mutable std::mutex                      m_status_callback_mutex;
 
     friend PrintTryCancel;
 };

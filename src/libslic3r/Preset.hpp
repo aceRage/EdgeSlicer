@@ -470,6 +470,9 @@ enum class ProjectPresetPrinters {
     FollowParent,
     // Every printer: no list, no condition. It stays listed and selected across printer switches.
     EveryPrinter,
+    // Edge: only the current printer (the one-printer list a new user filament gets). For a user preset
+    // the Save dialog gives this when "Use for every printer" is unticked; it needs the printer's name.
+    ThisPrinter,
 };
 
 enum class PresetSelectCompatibleType {
@@ -519,6 +522,37 @@ struct LegacyUserFilamentPreset {
     // The list the file gets: the parent's current printers plus the lost ones.
     std::vector<std::string> compatible_printers;
 };
+
+// PresetCollection::load_external_preset() puts a project key that the project's
+// different_settings_to_system list does not name back to the parent system preset's value, so
+// that a project follows later system profile updates (Bambu Studio and OrcaSlicer do the same).
+// A project edited outside the app (a script, a hand edit) loses its values that way, and before
+// this policy it lost them silently. The policy keeps them where nothing can have changed, and
+// reports what it did put back (owner, 2026-12-05).
+struct ExternalPresetResetPolicy
+{
+    // Vendors (VendorProfile::id) whose installed profiles are the version the project was saved
+    // with (its "profile_vendor_versions"): a preset based on one of them keeps the project's values.
+    const std::set<std::string> *current_vendors = nullptr;
+    // "Keep project values": keep every value the project holds.
+    bool                         keep_all = false;
+    // The keys the project file holds. A key it does not hold (an older file, a key stripped on
+    // export) always takes the parent's value and is not reported. nullptr: the keys of the config passed in.
+    const std::set<std::string> *held_keys = nullptr;
+    // Keys the app itself composes when it writes a project (project-wide values such as the filament
+    // colours, the per-nozzle process slots): they always take the parent's value and are not reported.
+    const std::set<std::string> *follow_parent_keys = nullptr;
+    // Out: the keys put back to the parent's value although the project held another value.
+    std::vector<std::string>    *reset_keys = nullptr;
+    // Load into a new preset of the project's own ("<name>(<file>)") even when a preset of that name matches: another
+    // filament slot holds that preset's edited copy with other values.
+    bool                         force_copy = false;
+    // Out: set when the load pointed at the edited copy of the selected preset (its values equal the config's).
+    bool                        *pointed_at_edited = nullptr;
+};
+
+// Bookkeeping keys the reset may change without it being worth a report.
+bool is_unreported_project_reset_key(const std::string &key);
 
 // Collections of presets of the same type (one of the Print, Filament or Printer type).
 class PresetCollection
@@ -656,20 +690,36 @@ public:
         // Select the preset after loading?
         LoadAndSelect                select = LoadAndSelect::Always,
         const Semver                file_version = Semver(),
-        const std::string           filament_id = std::string());
+        const std::string           filament_id = std::string(),
+        // How to treat a key different_settings_list does not name (nullptr: put it back to the parent's value).
+        const ExternalPresetResetPolicy *reset_policy = nullptr);
 
     // Save the preset under a new name. If the name is different from the old one,
     // a new preset is stored into the list of presets.
     // All presets are marked as not modified and the new preset is activated.
     //BBS: add project embedded preset logic
+    // Edge: `bind_printer` is the printer ProjectPresetPrinters::ThisPrinter binds to (the selected printer's
+    // system base). `new_parent` (a system preset, not with detach) re-parents the saved preset: it keeps every
+    // value it holds now, so the file stores the difference to the new parent instead (see reparent_candidates).
     void            save_current_preset(const std::string &new_name, bool detach = false, bool save_to_project = false, Preset* _curr_preset = nullptr, const Preset* _current_printer = nullptr,
-                                        ProjectPresetPrinters project_printers = ProjectPresetPrinters::Keep);
+                                        ProjectPresetPrinters project_printers = ProjectPresetPrinters::Keep,
+                                        const std::string &bind_printer = std::string(), const std::string &new_parent = std::string());
+    // Edge: the system presets `preset` could take as its parent on `printer`, best first: the nearest layer
+    // height, then the same quality name as its parent ("0.12mm Fine"), then the printer's default process,
+    // then by name. Process presets only (empty otherwise).
+    std::vector<const Preset*> reparent_candidates(const Preset &preset, const PresetWithVendorProfile &printer) const;
+    // Edge: the preset's direct parent is a system preset that `printer` is not listed for, so the Save dialog
+    // offers re-parenting. False for a preset with no parent or a user parent (that parent decides its values).
+    bool            parent_misfits_printer(const Preset &preset, const PresetWithVendorProfile &printer) const;
     // Printer G-code sync: the shipped-text history save_current_preset() reads to record a printer's G-code bases
     // (nullptr: GcodeSync::History::app()). PresetBundle::load_user_presets() passes its own.
     const GcodeSync::History *gcode_history = nullptr;
     // Ultra: set the printers a project preset is listed for (see ProjectPresetPrinters). No-op for
     // printer presets and for presets that are not project presets.
     void            set_project_preset_printers(Preset &preset, ProjectPresetPrinters project_printers);
+    // Edge: the same for a user (library) preset: EveryPrinter clears the list and condition, ThisPrinter lists
+    // `bind_printer` alone (no-op when it is empty), FollowParent takes the parent's. No-op for printer presets.
+    void            set_user_preset_printers(Preset &preset, ProjectPresetPrinters printers, const std::string &bind_printer);
 
     // Delete the current preset, activate the first visible preset.
     // returns true if the preset was deleted successfully.

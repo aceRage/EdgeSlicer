@@ -7,6 +7,7 @@
 // the app; only the ones whose web view is this tab's are taken.
 
 #include "LayerlingBrowser.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #if defined(__linux__) && !defined(__APPLE__)
 
@@ -173,7 +174,7 @@ private:
                 if (m_cb.on_external_link && m_cb.on_external_link(url))
                     return;
                 if (untrusted::is_safe_to_open_externally(url))
-                    wxLaunchDefaultBrowser(evt.GetURL());
+                    Slic3r::GUI::launch_default_browser(evt.GetURL());
                 return;
             }
             evt.Veto();
@@ -183,7 +184,7 @@ private:
             if (m_cb.on_external_link && m_cb.on_external_link(url))
                 return;
             if (!layerling::origin_of(url).empty() && untrusted::is_safe_to_open_externally(url))
-                wxLaunchDefaultBrowser(evt.GetURL());
+                Slic3r::GUI::launch_default_browser(evt.GetURL());
         });
         m_view->Bind(wxEVT_WEBVIEW_LOADED, [this](wxWebViewEvent &evt) {
             if (m_cb.on_loaded)

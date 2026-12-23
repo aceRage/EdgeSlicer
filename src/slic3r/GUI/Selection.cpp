@@ -1,5 +1,6 @@
 #include "libslic3r/libslic3r.h"
 #include "Selection.hpp"
+#include "SelectionLocalDisplacement.hpp"
 #include "SelectedSingleInstance.hpp"
 #include <cfloat>
 
@@ -1277,7 +1278,7 @@ void Selection::move_to_center(const Vec3d& displacement, bool local)
             if (local)
                 v.set_volume_offset(m_cache.volumes_data[i].get_volume_position() + displacement);
             else {
-                const Vec3d local_displacement = (m_cache.volumes_data[i].get_instance_rotation_matrix() * m_cache.volumes_data[i].get_instance_scale_matrix() * m_cache.volumes_data[i].get_instance_mirror_matrix()).inverse() * displacement;
+                const Vec3d local_displacement = instance_local_displacement(m_cache.volumes_data[i].get_instance_transform(), displacement);
                 v.set_volume_offset(m_cache.volumes_data[i].get_volume_position() + local_displacement);
             }
         }
@@ -1286,12 +1287,21 @@ void Selection::move_to_center(const Vec3d& displacement, bool local)
                 v.set_instance_offset(m_cache.volumes_data[i].get_instance_position() + displacement);
             }
             else {
-                const Vec3d local_displacement = (m_cache.volumes_data[i].get_instance_rotation_matrix() * m_cache.volumes_data[i].get_instance_scale_matrix() * m_cache.volumes_data[i].get_instance_mirror_matrix()).inverse() * displacement;
+                const Vec3d local_displacement = instance_local_displacement(m_cache.volumes_data[i].get_instance_transform(), displacement);
                 v.set_volume_offset(m_cache.volumes_data[i].get_volume_position() + local_displacement);
                 translation_type = Volume;
             }
         }
     }
+
+#if !DISABLE_INSTANCES_SYNCH
+    // A part is shared by every instance of its object, but only the selected copy was moved. Bring the other
+    // copies along as translate() does, otherwise do_move() writes a stale copy's old offset back to the model.
+    // Orca #17550.
+    if (translation_type == Volume)
+        synchronize_unselected_volumes();
+#endif // !DISABLE_INSTANCES_SYNCH
+
     this->set_bounding_boxes_dirty();
 }
 

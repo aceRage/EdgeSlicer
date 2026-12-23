@@ -1,4 +1,5 @@
 #include "ShowcaseRenderCli.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -16,7 +17,7 @@ namespace {
 std::string cli_lower(std::string s)
 {
     for (char &c : s)
-        c = char(std::tolower((unsigned char) c));
+        c = char(Slic3r::ascii_tolower((unsigned char) c));
     return s;
 }
 

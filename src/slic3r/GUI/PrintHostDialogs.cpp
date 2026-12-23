@@ -1,4 +1,5 @@
 #include "PrintHostDialogs.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/UploadName.hpp"
 
@@ -1691,6 +1692,7 @@ void PrintHostSendDialog::init()
     }
     if (m_probe_pending)
         set_send_enabled(false);
+    add_work_list_button(validate_path);
 
     // if (post_actions.has(PrintHostPostUploadAction::StartSimulation)) {
     //     // Using wxID_MORE as a button identifier to be different from the other buttons, wxID_MORE has no other meaning here.
@@ -1725,6 +1727,18 @@ void PrintHostSendDialog::init()
             txt_filename->SetInsertionPoint(0);
             txt_filename->SetSelection(recent_path_len, recent_path_len + stem_len);
         });
+    });
+}
+
+void PrintHostSendDialog::add_work_list_button(const std::function<bool(const wxString&)>& validate)
+{
+    if (!m_offer_work_list)
+        return;
+    auto* btn = add_button(ID_ADD_TO_WORK_LIST, false, _L("Add to Work List"));
+    btn->SetToolTip(_L("Queue this plate in the Work List for this printer instead of sending it now. Nothing is sent or started."));
+    btn->Bind(wxEVT_BUTTON, [this, validate](wxCommandEvent&) {
+        if (validate(txt_filename->GetValue()))
+            EndDialog(ID_ADD_TO_WORK_LIST);
     });
 }
 
@@ -1982,6 +1996,7 @@ void FlashforgePrintHostSendDialog::init()
         });
     }
 
+    add_work_list_button(validate_path);
     add_button(wxID_CANCEL, false, _L("Cancel"));
     finalize();
     txt_filename->SetFocus();
@@ -2265,7 +2280,7 @@ bool FlashforgePrintHostSendDialog::validate_before_close()
 std::string FlashforgePrintHostSendDialog::normalize_material(const std::string& material) const
 {
     std::string normalized = boost::to_upper_copy(material);
-    normalized.erase(std::remove_if(normalized.begin(), normalized.end(), [](unsigned char ch) { return !std::isalnum(ch); }), normalized.end());
+    normalized.erase(std::remove_if(normalized.begin(), normalized.end(), [](unsigned char ch) { return !Slic3r::is_ascii_alnum(ch); }), normalized.end());
 
     if (normalized.empty())
         return {};
@@ -2977,6 +2992,7 @@ void ElegooPrintHostSendDialog::init() {
     });
     txt_filename->SetFocus();
 
+    add_work_list_button(validate_path);
     add_button(wxID_CANCEL, false, _L("Cancel"));
     if (m_probe_pending)
         set_send_enabled(false);

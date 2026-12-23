@@ -32,6 +32,10 @@ struct GUI_InitParams
     // --no-hub / --take-hub (RemoteHub::init_hub_mode): whether this copy may start or take over the phone hub.
     bool                        no_hub_flag { false };
     bool                        take_hub_flag { false };
+    // MCP port (OrcaSlicer #17819): --mcp / --mcp-port. Agent test mode and the MCP endpoint on 127.0.0.1;
+    // port 0 lets the system pick. Only ever set with a scratch --datadir (common::mcp_launch_refusal()).
+    bool                        mcp { false };
+    int                         mcp_port { 0 };
     // Showcase S5: --showcase-render. A hidden instance that loads the project, renders and exits:
     // no single-instance hand-off, no network, no window, no dialogs (answered by the hidden policy).
     std::shared_ptr<Showcase::RenderRequest> showcase_render;

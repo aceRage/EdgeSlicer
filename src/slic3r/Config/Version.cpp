@@ -1,4 +1,5 @@
 #include "Version.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <cctype>
 
@@ -21,8 +22,8 @@ static int compare_prerelease(const char *p1, const char *p2)
 	for (;;) {
 		char c1 = *p1 ++;
 		char c2 = *p2 ++;
-		bool a1 = std::isalpha(c1) && c1 != 0;
-		bool a2 = std::isalpha(c2) && c2 != 0;
+		bool a1 = Slic3r::is_ascii_alpha(c1) && c1 != 0;
+		bool a2 = Slic3r::is_ascii_alpha(c2) && c2 != 0;
 		if (a1) {
 			if (a2) {
 				if (c1 != c2)
@@ -221,7 +222,7 @@ size_t Index::load(const boost::filesystem::path &path)
     	char *key_end = key;
     	bool  maybe_semver = true;
 		for (; *key_end != 0; ++ key_end) {
-			if (std::isalnum(*key_end) || strchr("+.-", *key_end) != nullptr) {
+			if (Slic3r::is_ascii_alnum(*key_end) || strchr("+.-", *key_end) != nullptr) {
 				// It may be a semver.
 			} else if (*key_end == '_') {
 				// Cannot be a semver, but it may be a key.

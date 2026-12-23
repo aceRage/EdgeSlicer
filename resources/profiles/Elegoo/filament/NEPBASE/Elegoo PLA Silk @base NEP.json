@@ -1,0 +1,8 @@
+{
+	"type": "filament",
+	"name": "Elegoo PLA Silk @base NEP",
+	"inherits": "Elegoo PLA @base NEP",
+	"from": "system",
+	"filament_id": "OFXz7Mwx",
+	"instantiation": "false"
+}

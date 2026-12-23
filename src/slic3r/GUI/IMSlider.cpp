@@ -9,6 +9,9 @@
 #endif
 #include <imgui/imgui_internal.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace Slic3r {
 
 namespace GUI {
@@ -250,8 +253,6 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
         return;
     }
 
-    static bool last_spiral_vase_status = false;
-
     const bool was_empty = m_ticks.empty();
 
     m_ticks.ticks.clear();
@@ -265,14 +266,6 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
         if (!wxGetApp().plater()->only_gcode_mode() && !wxGetApp().plater()->using_exported_file())
         {
             m_ticks.erase_all_ticks_with_code(ToolChange);
-            post_ticks_changed_event();
-        }
-    }
-
-    if (last_spiral_vase_status != m_is_spiral_vase) {
-        last_spiral_vase_status = m_is_spiral_vase;
-        if (!m_ticks.empty()) {
-            m_ticks.ticks.clear();
             post_ticks_changed_event();
         }
     }
@@ -347,10 +340,7 @@ void IMSlider::SetModeAndOnlyExtruder(const bool is_one_extruder_printed_model, 
 
     m_is_wipe_tower = m_mode != SingleExtruder;
 
-    auto config = wxGetApp().preset_bundle->full_config();
-    m_is_spiral_vase = config.option<ConfigOptionBool>("spiral_mode")->value;
-
-    m_can_change_color = can_change_color && !m_is_spiral_vase;
+    m_can_change_color = can_change_color;
 
     // close opened menu window after reslice
     m_show_menu = false;
@@ -660,6 +650,67 @@ void IMSlider::draw_colored_band(const ImRect& groove, const ImRect& slideable_r
             }
         }
         tick_it++;
+    }
+}
+
+ImU32 IMSlider::layer_time_state_color(LayerTimeBandState state, bool dark)
+{
+    switch (state) {
+    case LayerTimeBandState::InBand: return dark ? IM_COL32(46, 204, 113, 255) : IM_COL32(0, 166, 81, 255);
+    case LayerTimeBandState::Short:  return dark ? IM_COL32(94, 166, 255, 255) : IM_COL32(30, 110, 230, 255);
+    case LayerTimeBandState::Long:   return dark ? IM_COL32(236, 96, 220, 255) : IM_COL32(190, 30, 170, 255);
+    case LayerTimeBandState::Other:  return dark ? IM_COL32(170, 170, 170, 255) : IM_COL32(120, 120, 120, 255);
+    default:                         return IM_COL32(0, 0, 0, 0);
+    }
+}
+
+// EDGE (consistent layer time PR 6, design 9.2): one mark per controlled layer to the right of the groove, coloured by
+// its state (in band, under the band, long and left as is); runs of equal states are drawn as one rectangle. Layers
+// without a record leave a gap. Hovering a mark names the layer and its state.
+void IMSlider::draw_layer_time_strip(const ImRect& groove, const ImRect& slideable_region)
+{
+    if (m_layer_time_states == nullptr || m_layer_time_states->empty())
+        return;
+    const std::vector<LayerTimeBandState> &states = *m_layer_time_states;
+    const int v_min = GetMinValue();
+    const int v_max = GetMaxValue();
+    // The records index the same layers as the slider; more records than layers means they do not belong to it.
+    if (v_max <= v_min || states.size() > size_t(v_max - v_min + 1) || m_draw_mode == dmSequentialFffPrint)
+        return;
+
+    ImDrawList *draw_list = ImGui::GetWindowDrawList();
+    const float x0   = groove.GetCenter().x + 14.0f * m_scale;
+    const float x1   = x0 + 5.0f * m_scale;
+    const float step = std::abs(get_pos_from_value(v_min, v_max, v_min + 1, slideable_region) -
+                                get_pos_from_value(v_min, v_max, v_min, slideable_region));
+    const float half = std::max(0.5f * step, 0.5f * m_scale);
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    int hovered = -1;
+    for (size_t i = 0; i < states.size();) {
+        size_t j = i;
+        while (j + 1 < states.size() && states[j + 1] == states[i])
+            ++j;
+        if (states[i] != LayerTimeBandState::None) {
+            // Higher values are higher up (smaller y).
+            const float y_low  = get_pos_from_value(v_min, v_max, v_min + int(i), slideable_region) + half;
+            const float y_high = get_pos_from_value(v_min, v_max, v_min + int(j), slideable_region) - half;
+            const ImVec2 a(x0, std::max(y_high, slideable_region.Min.y));
+            const ImVec2 b(x1, std::min(y_low, slideable_region.Max.y));
+            draw_list->AddRectFilled(a, b, layer_time_state_color(states[i], m_is_dark));
+            if (mouse.x >= a.x - 2.0f * m_scale && mouse.x <= b.x + 2.0f * m_scale && mouse.y >= a.y && mouse.y <= b.y && step > 0.f) {
+                const float pos0 = get_pos_from_value(v_min, v_max, v_min, slideable_region);
+                hovered = std::clamp(int(std::lround((pos0 - mouse.y) / step)), int(i), int(j));
+            }
+        }
+        i = j + 1;
+    }
+    if (hovered >= 0) {
+        const LayerTimeBandState st = states[size_t(hovered)];
+        const wxString what = st == LayerTimeBandState::InBand ? _L("in the target band") :
+                              st == LayerTimeBandState::Short  ? _L("under the target band") :
+                              st == LayerTimeBandState::Long   ? _L("long, left as is") :
+                                                                 _L("other status");
+        show_tooltip(into_u8(wxString::Format(_L("Layer %d: %s"), hovered + 1, what)));
     }
 }
 
@@ -1135,6 +1186,7 @@ bool IMSlider::vertical_slider(const char* str_id, int* higher_value, int* lower
 
         // draw ticks
         draw_ticks(h_selected ? higher_slideable_region : lower_slideable_region);
+        draw_layer_time_strip(groove, h_selected ? higher_slideable_region : lower_slideable_region);
         // draw colored band
         draw_colored_band(groove, h_selected ? higher_slideable_region : lower_slideable_region);
 
@@ -1202,6 +1254,7 @@ bool IMSlider::vertical_slider(const char* str_id, int* higher_value, int* lower
         
         // draw ticks
         draw_ticks(one_slideable_region);
+        draw_layer_time_strip(groove, one_slideable_region);
         // draw colored band
         draw_colored_band(groove, one_slideable_region);
 

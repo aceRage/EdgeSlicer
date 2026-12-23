@@ -1,4 +1,5 @@
 #include "ShowcaseScene.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "../ImageFill.hpp"   // image_fill_sha256_hex
 
@@ -116,7 +117,7 @@ std::string normalize_hex_color(const std::string &hex, const std::string &fallb
     if (!parse_hex_color(hex, c))
         return fallback;
     std::string out = hex;
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) { return char(Slic3r::ascii_toupper(ch)); });
     return out;
 }
 
@@ -1214,7 +1215,7 @@ bool parse_image_archive_path(const std::string &path, std::string &sha, std::st
     if (dot == std::string::npos || dot != 64)
         return false;
     std::string e = name.substr(dot + 1);
-    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     if (e == "jpeg")
         e = "jpg";
     if (e != "png" && e != "jpg")
@@ -1224,7 +1225,7 @@ bool parse_image_archive_path(const std::string &path, std::string &sha, std::st
         if (hex_digit(c) < 0)
             return false;
     sha = s;
-    std::transform(sha.begin(), sha.end(), sha.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(sha.begin(), sha.end(), sha.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     ext = e;
     return true;
 }

@@ -8,7 +8,8 @@
 	"filament_id": "OFDSrzZ8",
 	"instantiation": "true",
 	"compatible_printers": [
-		"Prusa MK4S HF0.4 nozzle"
+		"Prusa MK4S HF0.4 nozzle",
+		"Prusa MK4S MMU3 HF0.4 nozzle"
 	],
 	"filament_max_volumetric_speed": [
 		"22"

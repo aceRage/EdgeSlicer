@@ -1,4 +1,5 @@
 #include "GcodeArchive.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <chrono>
 #include <cstdio>
@@ -75,6 +77,12 @@ int max_records()
         } catch (...) { n = 100; }
     }
     return std::max(1, std::min(10000, n));
+}
+
+std::string mode_on_preprint_close(bool send_page, bool finished, bool archived_this_send)
+{
+    if (!finished || archived_this_send) return "";
+    return send_page ? "upload" : "print";
 }
 
 // ----------------------------------------------------------------- helpers ----
@@ -172,6 +180,14 @@ static std::string stamp(long long unix_seconds)
 
 // ------------------------------------------------------------------- meta ----
 
+int gcode_tool_of(const std::vector<int>& tool_filaments, int filament)
+{
+    for (size_t t = 0; t < tool_filaments.size(); ++t)
+        if (tool_filaments[t] == filament)
+            return (int) t == filament ? -1 : (int) t;
+    return -1;
+}
+
 Meta meta_for_plate(int plate, const std::string& mode)
 {
     // Shared, not captured by reference: a call that times out leaves the lambda queued, and it
@@ -188,6 +204,10 @@ Meta meta_for_plate(int plate, const std::string& mode)
         m.project_path  = plater->get_project_filename().ToUTF8().data();
         if (auto* model = bundle->printers.get_edited_preset().config.option<ConfigOptionString>("printer_model"))
             m.printer_model = model->value;
+        // Work List (PR 4): the nozzle of every extruder, as the plate is sliced for it: the printer
+        // preset's, or the size this project gives the tool.
+        for (double d : bundle->effective_nozzle_diameters())
+            if (std::isfinite(d) && d > 0) m.nozzle_diameters.push_back(d);
 
         PartPlateList& plates = plater->get_partplate_list();
         const int      index  = (plate >= 0 && plate < plates.get_plate_count()) ? plate : plates.get_curr_plate_index();
@@ -195,6 +215,7 @@ Meta meta_for_plate(int plate, const std::string& mode)
         PartPlate* p          = (index >= 0 && index < plates.get_plate_count()) ? plates.get_plate(index) : nullptr;
         if (!p) return;
         m.plate_name = p->get_plate_name();
+        m.bed_type   = bed_type_to_gcode_string(p->get_bed_type(true));
 
         // One local copy: full_config() returns by value, and a temporary must not be read through
         // afterwards (RemoteSend's file_filaments_of does the same).
@@ -220,6 +241,7 @@ Meta meta_for_plate(int plate, const std::string& mode)
                 f.colour       = kv.first < colours.size() ? colours[kv.first] : "";
                 const double d = kv.first < density.size() ? density[kv.first] : 1.24;
                 f.grams        = kv.second / 1000.0 * d;
+                f.tool         = gcode_tool_of(p->get_slice_result()->output_tool_filaments, f.index);
                 m.estimated_weight_g += f.grams;
                 m.filaments.push_back(f);
             }
@@ -254,7 +276,7 @@ std::string bambu_printer_name(const std::string& dev_id)
 
 // --------------------------------------------------------------- archiving ----
 
-static json meta_json(const Meta& m)
+json sidecar_json(const Meta& m)
 {
     json j;
     j["printer"] = { { "id", m.printer_id }, { "kind", m.printer_kind }, { "name", m.printer_name }, { "model", m.printer_model } };
@@ -267,15 +289,31 @@ static json meta_json(const Meta& m)
     j["mode"]          = m.mode;
     j["sent_name"]     = m.file_name; // the name the printer was given, before the archive tidied it
     j["filaments"]     = json::array();
-    for (const Filament& f : m.filaments)
+    for (const Filament& f : m.filaments) {
         j["filaments"].push_back({ { "index", f.index }, { "type", f.type }, { "colour", f.colour }, { "grams", f.grams } });
+        if (f.tool >= 0) j["filaments"].back()["tool"] = f.tool;
+    }
     if (m.estimated_time_s > 0)     j["estimated_time_s"] = m.estimated_time_s;
     if (m.estimated_weight_g > 0.0) j["estimated_weight_g"] = m.estimated_weight_g;
     if (!m.mapping.empty())         j["mapping"] = m.mapping;
     if (m.unload_at_end)            j["unload_at_end"] = true;
     if (!m.remote_path.empty())     j["remote_path"] = m.remote_path;
+    if (!m.nozzle_diameters.empty()) {
+        j["nozzle_diameters"] = json::array();
+        for (double d : m.nozzle_diameters) j["nozzle_diameters"].push_back(d);
+    }
+    if (!m.bed_type.empty())        j["bed_type"] = m.bed_type;
     j["spoolman_deduct"] = m.spoolman_deduct;
     return j;
+}
+
+std::vector<double> nozzle_diameters_of(const json& sidecar)
+{
+    std::vector<double> out;
+    if (!sidecar.is_object() || !sidecar.contains("nozzle_diameters") || !sidecar["nozzle_diameters"].is_array()) return out;
+    for (const json& d : sidecar["nozzle_diameters"])
+        if (d.is_number() && std::isfinite(d.get<double>()) && d.get<double>() > 0) out.push_back(d.get<double>());
+    return out;
 }
 
 static Record record_from_sidecar(const fs::path& sidecar)
@@ -393,7 +431,7 @@ Record archive(const std::string& sent_file_path, const Meta& meta)
         if (!meta.thumbnail_png.empty())
             has_thumb = write_atomic(root / (id + ".png"), meta.thumbnail_png);
 
-        json j    = meta_json(meta);
+        json j    = sidecar_json(meta);
         j["id"]   = id;
         j["time"] = time;
         j["file"] = dest.filename().string();
@@ -595,7 +633,7 @@ bool remove(const std::string& id)
 
 static std::string lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -656,7 +694,7 @@ bool name_is_address(const std::string& name)
 {
     std::string word;
     for (size_t i = 0; i <= name.size(); ++i) {
-        if (i == name.size() || std::isspace((unsigned char) name[i])) {
+        if (i == name.size() || Slic3r::is_ascii_space((unsigned char) name[i])) {
             if (word_is_address(word)) return true;
             word.clear();
         } else {
@@ -771,7 +809,7 @@ std::string model_key(const std::string& canonical)
 {
     std::string key;
     for (char c : lower_ascii(trimmed(canonical))) {
-        if (std::isspace((unsigned char) c)) {
+        if (Slic3r::is_ascii_space((unsigned char) c)) {
             if (!key.empty() && key.back() != ' ') key += ' ';
         } else {
             key += c;

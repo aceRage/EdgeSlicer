@@ -128,7 +128,8 @@ not apply on the first layer). Wider lines stick to the bed better; the nozzle d
 ### Drop centre lines shorter than
 
 Arachne only. Open centre lines shorter than this many times their own width are not printed, which saves short
-starts and stops. Higher values remove more and longer lines.
+starts and stops. Higher values remove more and longer lines. A short wall that is all there is of an island, such as
+the tip of a spike, is always kept.
 
 > [!NOTE]
 > Top and bottom surfaces always use 0.5, to avoid visual gaps.

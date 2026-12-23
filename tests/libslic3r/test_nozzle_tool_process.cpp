@@ -69,6 +69,11 @@ PresetBundle &u1_bundle(const std::vector<double> &sizes)
     b.project_config.option<ConfigOptionStrings>("nozzle_process_edits", true)->values.clear();
     b.project_config.option<ConfigOptionInts>("filament_nozzle_assignment", true)->values.clear();
     b.set_nozzle_diameter_override(sizes);
+    // Start from the saved process, whatever an earlier case (or the filament count change above, which
+    // rewrites mixed_filament_definitions in the edited copy) left in the edited one: a case must not
+    // depend on the order the cases run in.
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @Snapmaker U1 (0.4 nozzle)", true));
+    REQUIRE_FALSE(b.prints.current_is_dirty());
     return b;
 }
 
@@ -559,6 +564,59 @@ TEST_CASE("The finest nozzle's process on Plate keeps its widths on that nozzle"
     CHECK(scaled[0] == Approx(0.44));
     CHECK(scaled[1] == Approx(0.11));
     CHECK(validate_message(std_process, 2).find("is not wider than the layer height 0.12 mm") != std::string::npos);
+}
+
+TEST_CASE("Two 0.8 nozzles on the H2D 0.4 preset keep a 0.8 Plate process's widths", "[NozzleToolProcess][PlateProcess][Validate]")
+{
+    // Owner bug 2026-12-14: an H2D 0.4 printer preset set to two 0.8 nozzles. "Use one process" now lists (and keeps) the 0.8
+    // processes on Plate; their 0.82 mm widths are for the 0.8 nozzles and must not be doubled against the preset's 0.4.
+    auto config_for = [](const std::vector<double> &nozzles, const std::vector<double> &sizes, const char *process_printer) {
+        DynamicPrintConfig config = four_tool_config(nozzles);
+        config.set_key_value("printer_variant", new ConfigOptionString("0.4"));
+        config.set_key_value(NOZZLE_DIAMETER_OVERRIDE_KEY, new ConfigOptionFloats(sizes));
+        config.set_key_value("print_compatible_printers", new ConfigOptionStrings({ process_printer }));
+        config.option<ConfigOptionFloat>("layer_height")->value               = 0.4;
+        config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.4;
+        for (const char *key : { "line_width", "inner_wall_line_width", "outer_wall_line_width", "sparse_infill_line_width",
+                                 "internal_solid_infill_line_width", "top_surface_line_width", "support_line_width", "initial_layer_line_width" }) {
+            auto *opt    = config.option<ConfigOptionFloatOrPercent>(key);
+            opt->value   = 0.82;
+            opt->percent = false;
+        }
+        return config;
+    };
+    auto resolved = [](DynamicPrintConfig config) {
+        apply_nozzle_diameter_override(config);
+        resolve_nozzle_line_widths(config);
+        std::vector<double> out;
+        if (const auto *inner = config.option<ConfigOptionFloatsOrPercents>("nozzle_inner_wall_line_width"))
+            for (const FloatOrPercent &w : inner->values)
+                out.push_back(w.value);
+        return out;
+    };
+
+    const DynamicPrintConfig both_08 = config_for({ 0.4, 0.4 }, { 0.8, 0.8 }, "Bambu Lab H2D 0.8 nozzle");
+    CHECK(finest_nozzle_plate_process_size(both_08) == Approx(0.8));
+    CHECK(line_width_reference_diameter(both_08) == Approx(0.8));
+    // Before the fix both came out at 1.64 mm and validation refused the inner wall on the 0.8 nozzle.
+    for (double w : resolved(both_08))
+        CHECK(w == Approx(0.82));
+    const std::string message = validate_message(both_08, 1);
+    INFO(message);
+    CHECK(message.find("more than 2.0 x the diameter") == std::string::npos);
+
+    // Control: a 0.4 process on the same two 0.8 nozzles still scales its widths against the 0.4, as before.
+    const DynamicPrintConfig std_process = config_for({ 0.4, 0.4 }, { 0.8, 0.8 }, "Bambu Lab H2D 0.4 nozzle");
+    CHECK(finest_nozzle_plate_process_size(std_process) == 0.);
+    CHECK(line_width_reference_diameter(std_process) == Approx(0.4));
+    // The preset's own size on every nozzle: nothing changes.
+    CHECK(finest_nozzle_plate_process_size(config_for({ 0.4, 0.4 }, { 0.4, 0.4 }, "Bambu Lab H2D 0.4 nozzle")) == 0.);
+
+    // A single-nozzle printer keeps today's reference (the printer_variant's size) whatever its process is named for.
+    const DynamicPrintConfig single = config_for({ 0.4 }, { 0.8 }, "Bambu Lab X1 Carbon 0.8 nozzle");
+    REQUIRE_FALSE(supports_nozzle_processes(single));
+    CHECK(finest_nozzle_plate_process_size(single) == 0.);
+    CHECK(line_width_reference_diameter(single) == Approx(0.4));
 }
 
 TEST_CASE("Support on Default too wide for the finest nozzle names the filament and tool on it", "[NozzleToolProcess][Validate]")

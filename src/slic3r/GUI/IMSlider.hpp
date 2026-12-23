@@ -2,6 +2,7 @@
 #define slic3r_GUI_IMSlider_hpp_
 
 #include "TickCode.hpp"
+#include "libslic3r/GCode/LayerTimeSpread.hpp"
 #include <imgui/imgui.h>
 #include <wx/slider.h>
 
@@ -61,6 +62,13 @@ public:
 
     ~IMSlider() {}
 
+    // EDGE (consistent layer time PR 6): the per-layer states of the mode (index = slider value), drawn as a strip
+    // beside the groove; nullptr (or empty) draws nothing. The viewer owns the vector and passes it only while a Layer
+    // Time view is shown.
+    void set_layer_time_states(const std::vector<LayerTimeBandState> *states) { m_layer_time_states = states; }
+    // The strip's (and the legend's) colour of a state.
+    static ImU32 layer_time_state_color(LayerTimeBandState state, bool dark);
+
     int    GetMinValue() const { return m_min_value; }
     int    GetMaxValue() const { return m_max_value; }
     double GetMinValueD() { return m_values.empty() ? 0. : m_values[m_min_value]; }
@@ -71,6 +79,8 @@ public:
     double GetLowerValueD() { return get_double_value(ssLower); }
     double GetHigherValueD() { return get_double_value(ssHigher); }
     SelectedSlider GetSelection() { return m_selection; }
+    // Edge MCP (view_set layers): the height of each slider position.
+    const std::vector<double>& GetSliderValues() const { return m_values; }
 
     // Set low and high slider position. If the span is non-empty, disable the "one layer" mode.
     void SetLowerValue(const int lower_val);
@@ -152,6 +162,7 @@ protected:
     void draw_colored_band(const ImRect& groove, const ImRect& slideable_region);
     void draw_custom_label_block(const ImVec2 anchor, Type type);
     void draw_ticks(const ImRect& slideable_region);
+    void draw_layer_time_strip(const ImRect& groove, const ImRect& slideable_region);
     void draw_tick_on_mouse_position(const ImRect& slideable_region);
     void show_tooltip(const TickCode& tick); //menu
     void show_tooltip(const std::string tooltip); //menu
@@ -177,6 +188,7 @@ private:
 
     // Use those values to disable selection of active extruders
     bool m_is_dark = false;
+    const std::vector<LayerTimeBandState> *m_layer_time_states{ nullptr };
 
     bool is_osx{false};
     int  m_min_value;
@@ -196,7 +208,6 @@ private:
     bool m_show_go_to_layer_dialog = false; //menu
     bool m_force_mode_apply   = true;
     bool m_is_wipe_tower      = false; // This flag indicates that there is multiple extruder print with wipe tower
-    bool m_is_spiral_vase     = false;
 
     /* BBS slider images */
     void *m_one_layer_on_id;

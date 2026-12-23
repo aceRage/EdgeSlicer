@@ -18,7 +18,7 @@ the bundle name and the user-visible metadata are EdgeSlicer.
 ## CI
 
 `.github/workflows/build_all.yml` has a `flatpak` job, matrix `x86_64` (ubuntu-24.04) and
-`aarch64` (ubuntu-24.04-arm), in the `ghcr.io/flathub-infra/flatpak-github-actions:gnome-49`
+`aarch64` (ubuntu-24.04-arm), in the `ghcr.io/flathub-infra/flatpak-github-actions:gnome-51`
 container. It produces:
 
 ```

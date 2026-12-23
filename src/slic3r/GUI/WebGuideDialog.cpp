@@ -1,4 +1,5 @@
 #include "WebGuideDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "ConfigWizard.hpp"
 
 #include <boost/filesystem/operations.hpp>
@@ -373,7 +374,7 @@ void GuideFrame::OnNewWindow(wxWebViewEvent &evt)
     wxString flag = " (other)";
 
     wxString NewUrl= evt.GetURL();
-    wxLaunchDefaultBrowser(NewUrl);
+    Slic3r::GUI::launch_default_browser(NewUrl);
     //if (evt.GetNavigationAction() == wxWEBVIEW_NAV_ACTION_USER) { flag = " (user)"; }
     // wxLogMessage("%s", "New window; url='" + evt.GetURL() + "'" + flag);
 
@@ -568,7 +569,7 @@ void GuideFrame::OnScriptMessage(wxWebViewEvent &evt)
             std::string url = j["url"];
             std::string local = j["local"];
             if (!url.empty()) {
-                wxLaunchDefaultBrowser(url.c_str());
+                Slic3r::GUI::launch_default_browser(url.c_str());
             }
         }
         else if (strCmd == "network_plugin_install") {

@@ -7,6 +7,7 @@
 #include "slic3r/Utils/BambuConnectStatus.hpp"
 #include "slic3r/GUI/GcodeArchive.hpp"
 #include "slic3r/GUI/PlatePrintHistoryRecorder.hpp"
+#include "slic3r/GUI/SkipObjects.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -803,6 +804,12 @@ void PrintJob::process(Ctl &ctl)
             am.file_name    = params.project_name + ".gcode.3mf";
             GcodeArchive::archive(params.filename, am);
         }
+
+        // Skip objects from the phone: the skip index the hub answers from, kept for every Bambu send
+        // whatever the archive setting. It copies the file and reads it on a thread of its own, so it
+        // neither holds up nor fails the send.
+        if (!params.filename.empty())
+            SkipObjects::Bambu::record_send(m_dev_id, params.filename, params.project_name + ".gcode.3mf", params.plate_index);
 
         // Plate print history: this plate went to the printer and was told to start. The plate is the
         // one the job printed (params.plate_index, 1-based): for "print all" that is the current

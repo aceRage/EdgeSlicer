@@ -194,15 +194,20 @@ wxPoint OG_CustomCtrl::get_pos(const Line& line, Field* field_in/* = nullptr*/)
             int blinking_button_width = m_bmp_blinking_sz.GetWidth() + m_h_gap;
 
             if (line.widget) {
+                // Widget rows with undo UI (serialized list as one value) reserve the same revert-button
+                // slot as option rows when option_label_at_right. Other widget rows keep the blink slot.
+                if (line.has_undo_ui() && opt_group->option_label_at_right)
+                    add_buttons_width(blinking_button_width);
 #ifndef DISABLE_BLINKING
-                h_pos += (line.has_undo_ui() ? 3 : 1) * blinking_button_width;
+                else if (!line.has_undo_ui())
+                    h_pos += blinking_button_width;
 #endif
                 // A widget-only row (no option) in a group whose option rows keep the revert-button slot in front of
                 // their control (option_label_at_right: every Process tab page, see below) starts its widget in the
                 // same column as those controls. Without this the Prime tower group's "Use Bambu defaults" button sat
                 // one slot left of the Enable checkbox and the Width field (owner hand test of #1080). Lines that
                 // carry an option next to their widget keep their old position.
-                if (opt_group->option_label_at_right && line.get_options().empty())
+                if (opt_group->option_label_at_right && line.get_options().empty() && !line.has_undo_ui())
                     add_buttons_width(blinking_button_width);
 
                 for (auto child : line.widget_sizer->GetChildren())
@@ -826,6 +831,9 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
     bool is_url_string = false;
     if (ctrl->opt_group->label_width != 0 && !label.IsEmpty()) {
         const wxColour* text_clr = field ? field->label_color() : og_line.label_color();
+        // A widget row has no Field, the search highlights the Line itself.
+        if (og_line.widget && og_line.blink())
+            text_clr = &blink_color;
         for (const Option& opt : option_set) {
             Field* field = ctrl->opt_group->get_field(opt.opt_id);
             if (field && field->blink()) {
@@ -861,13 +869,23 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
             draw_not_in_bambu_chip(dc, v_pos, h_pos - ctrl->m_h_gap);
     }
 
-    // If there's a widget, build it and set result to the correct position.
-#ifndef DISABLE_BLINKING
+    // Widget rows have no Field; use the line's undo state and reserve the same
+    // space as get_pos(), so the widget cannot cover the icon or its hit area.
     if (og_line.widget != nullptr) {
-        draw_blinking_bmp(dc, wxPoint(h_pos, v_pos), og_line.blink);
+        if (og_line.has_undo_ui()) {
+            if (!ctrl->opt_group->option_label_at_right)
+                for (auto* child : og_line.widget_sizer->GetChildren())
+                    if (child->IsWindow())
+                        h_pos += child->GetWindow()->GetSize().x + ctrl->m_h_gap;
+            draw_act_bmps(dc, wxPoint(h_pos, v_pos), og_line.undo_to_sys_bitmap()->bmp(),
+                          og_line.undo_bitmap()->bmp(), og_line.blink());
+        }
+#ifndef DISABLE_BLINKING
+        else
+            draw_blinking_bmp(dc, wxPoint(h_pos, v_pos), og_line.blink());
+#endif
         return;
     }
-#endif
 
     // If we're here, we have more than one option or a single option with sidetext
     // so we need a horizontal sizer to arrange these things

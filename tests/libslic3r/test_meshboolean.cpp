@@ -12,6 +12,7 @@
 #include <vector>
 
 using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
 
 TEST_CASE("CGAL and TriangleMesh conversions", "[MeshBoolean]") {
     TriangleMesh sphere = make_sphere(1.);
@@ -305,6 +306,93 @@ TEST_CASE("Mesh Boolean gizmo: the second part as the source", "[MeshBoolean]")
     check_same_box(world_bbox(*mo, *nv), expected);
     check_same_box(world_bbox(*mo, *mo->volumes[0]), a_before);
     check_same_box(world_bbox(*mo, *mo->volumes[2]), c_before);
+}
+
+// ----------------------------------------------------------------------------
+// Mesh Boolean gizmo: put the object back on the bed after the boolean (Orca #18014),
+// unless it was sinking and still is. ensure_on_bed() already leaves Auto-Drop-off
+// objects where they are. The gizmo calls ModelObject::ensure_on_bed_after_boolean().
+// ----------------------------------------------------------------------------
+
+// A 10 mm cube whose instance puts its lowest point at `z`.
+static ModelObject *cube_at_z(Model &model, double z, bool auto_drop = true)
+{
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance()->set_offset(Vec3d(0., 0., z));
+    object->auto_drop = auto_drop;
+    return object;
+}
+
+TEST_CASE("Mesh Boolean gizmo: a result left above the bed is put back on it", "[MeshBoolean]")
+{
+    Model        model;
+    ModelObject *object      = cube_at_z(model, 15.);
+    const bool   was_sinking = object->min_z() < SINKING_Z_THRESHOLD;
+    CHECK_FALSE(was_sinking);
+    object->ensure_on_bed_after_boolean(was_sinking);
+    CHECK_THAT(object->min_z(), WithinAbs(0., 1e-6));
+}
+
+TEST_CASE("Mesh Boolean gizmo: an object that was sinking and still is stays sunk", "[MeshBoolean]")
+{
+    Model        model;
+    ModelObject *object = cube_at_z(model, -5.);
+    REQUIRE(object->min_z() < SINKING_Z_THRESHOLD);
+    object->ensure_on_bed_after_boolean(true);
+    CHECK_THAT(object->min_z(), WithinAbs(-5., 1e-6));
+}
+
+TEST_CASE("Mesh Boolean gizmo: a sunk object whose result is no longer in the bed is put on it", "[MeshBoolean]")
+{
+    Model        model;
+    ModelObject *object = cube_at_z(model, 10.);
+    REQUIRE(object->min_z() >= SINKING_Z_THRESHOLD);
+    object->ensure_on_bed_after_boolean(true);
+    CHECK_THAT(object->min_z(), WithinAbs(0., 1e-6));
+}
+
+TEST_CASE("Mesh Boolean gizmo: Auto-Drop off leaves a result off the bed", "[MeshBoolean]")
+{
+    Model        model;
+    ModelObject *object = cube_at_z(model, 15., false);
+    object->ensure_on_bed_after_boolean(false);
+    CHECK_THAT(object->min_z(), WithinAbs(15., 1e-6));
+}
+
+TEST_CASE("Mesh Boolean gizmo: a result a few microns below the bed is put on it", "[MeshBoolean]")
+{
+    // mcut nudges coplanar tools; that can push min_z past SINKING_Z_THRESHOLD (-0.001 mm).
+    Model        model;
+    ModelObject *object = cube_at_z(model, -0.002);
+    REQUIRE(object->min_z() < SINKING_Z_THRESHOLD);
+    object->ensure_on_bed_after_boolean(false);
+    CHECK_THAT(object->min_z(), WithinAbs(0., 1e-6));
+}
+
+TEST_CASE("Mesh Boolean gizmo: intersection leftover above the bed is dropped onto it", "[MeshBoolean]")
+{
+    // Intersection with Delete input off: the overlap and the leftover tool sit above the bed.
+    Model        model;
+    ModelObject *mo = model.add_object();
+    mo->add_instance();
+    // 20 mm cube on the bed: x 0..20 y 0..20 z 0..20
+    ModelVolume *src = mo->add_volume(TriangleMesh(its_make_cube(20., 20., 20.)));
+    src->set_offset(Vec3d(10., 10., 10.));
+    // 10 mm cube on the top +X +Y corner, sticking 5 mm above: x 10..20 y 10..20 z 15..25
+    ModelVolume *tool = mo->add_volume(TriangleMesh(its_make_cube(10., 10., 10.)));
+    tool->set_offset(Vec3d(15., 15., 20.));
+
+    const bool was_sinking = mo->min_z() < SINKING_Z_THRESHOLD;
+    CHECK_FALSE(was_sinking);
+
+    BoundingBoxf3 expected;
+    double        expected_volume = 0.;
+    run_gizmo_boolean(mo, 0, 1, "INTERSECTION", "intersection", false, expected, expected_volume);
+
+    CHECK(mo->min_z() > 10.);
+    mo->ensure_on_bed_after_boolean(was_sinking);
+    CHECK_THAT(mo->min_z(), WithinAbs(0., 0.01));
 }
 
 TEST_CASE("CGAL volume checks ignore unreferenced vertices", "[MeshBoolean][Regression]") {

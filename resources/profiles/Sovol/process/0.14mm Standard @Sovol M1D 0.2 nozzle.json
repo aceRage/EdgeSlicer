@@ -1,0 +1,23 @@
+{
+    "type": "process",
+    "name": "0.14mm Standard @Sovol M1D 0.2 nozzle",
+    "inherits": "0.10mm Standard @Sovol M1D 0.2 nozzle",
+    "from": "system",
+    "setting_id": "3jRRQ7Yv2aMvoO2t",
+    "instantiation": "true",
+    "accel_to_decel_enable": "0",
+    "accel_to_decel_factor": "50%",
+    "bridge_acceleration": "50%",
+    "layer_height": "0.14",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "30",
+    "overhang_3_4_speed": "20",
+    "overhang_4_4_speed": "10",
+    "prime_volume": "32",
+    "seam_gap": "10%",
+    "slowdown_for_curled_perimeters": "0",
+    "top_bottom_infill_wall_overlap": "25%",
+    "compatible_printers": [
+        "Sovol M1D 0.2 nozzle"
+    ]
+}

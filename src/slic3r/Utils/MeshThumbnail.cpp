@@ -1,4 +1,5 @@
 #include "MeshThumbnail.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "StepMesh.hpp"
 
 #include "libslic3r/miniz_extension.hpp"
@@ -95,7 +96,7 @@ bool parse_stl(const std::string& bytes, Triangles& out, const MeshLimits& limit
         std::memcpy(&n, bytes.data() + 80, 4); // little-endian, as every platform we build for
     const bool exact_binary = size >= 84 && uint64_t(84) + uint64_t(n) * 50 == size;
     size_t     s = 0;
-    while (s < size && std::isspace((unsigned char) bytes[s]))
+    while (s < size && Slic3r::is_ascii_space((unsigned char) bytes[s]))
         ++s;
     const bool ascii = !exact_binary && bytes.compare(s, 5, "solid") == 0;
 

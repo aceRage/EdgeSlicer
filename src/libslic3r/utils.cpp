@@ -16,6 +16,10 @@
 #include <stdio.h>
 #include <filesystem>
 
+#include <boost/date_time/c_time.hpp>
+#include <boost/date_time/gregorian/conversion.hpp>
+#include <boost/date_time/gregorian/gregorian_types.hpp>
+
 #include "format.hpp"
 #include "Platform.hpp"
 #include "Time.hpp"
@@ -460,6 +464,13 @@ void set_log_observer(std::function<void(int severity, const std::string& messag
     g_log_observer_sink = boost::make_shared<boost::log::sinks::synchronous_sink<LogObserverBackend>>(backend);
     g_log_observer_sink->set_filter(logging::trivial::severity >= logging::trivial::severity_level(min_severity));
     core->add_sink(g_log_observer_sink);
+}
+
+std::string get_log_file_name()
+{
+	if (!g_log_sink)
+		return {};
+	return g_log_sink->locked_backend()->get_current_file_name().string();
 }
 
 void flush_logs()
@@ -1434,6 +1445,37 @@ bool is_shapes_dir(const std::string& dir)
 	return dir == sys_shapes_dir() || dir == custom_shapes_dir();
 }
 
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format, std::time_t now)
+{
+    // Less than a second left, or no estimate: there is no end time to show.
+    if (time_in_secs < 1)
+        return {};
+
+    // Both instants go through the local time zone on their own, so the end time is what the wall clock
+    // will read then, also when a daylight saving change falls in between.
+    // Boost fills the buffer it is given only where the C library has localtime_r; elsewhere, as on Windows, it
+    // returns the library's own buffer instead, so the result is copied from what it returns.
+    const auto local_tm = [](std::time_t t) {
+        std::tm buffer{};
+        return *boost::date_time::c_time::localtime(&t, &buffer);
+    };
+    const std::time_t end    = now + static_cast<std::time_t>(time_in_secs);
+    const std::tm     now_tm = local_tm(now);
+    const std::tm     end_tm = local_tm(end);
+
+    std::string result = format_clock_time(end_tm.tm_hour, end_tm.tm_min, use_12h_format);
+
+    const long day_offset = (boost::gregorian::date_from_tm(end_tm) - boost::gregorian::date_from_tm(now_tm)).days();
+    if (day_offset != 0)
+        result += " +" + std::to_string(day_offset);
+    return result;
+}
+
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format)
+{
+    return get_bbl_monitor_end_time_dhm(time_in_secs, use_12h_format, std::time(nullptr));
+}
+
 } // namespace Slic3r
 
 #ifdef WIN32
@@ -1890,6 +1932,34 @@ void log_memory_step(const char *where)
     if (logSeverity > boost::log::trivial::debug)
         return;
     BOOST_LOG_TRIVIAL(debug) << "memory step [" << (where ? where : "") << "]" << log_memory_info(true);
+}
+
+size_t current_process_private_bytes()
+{
+#ifdef WIN32
+    PROCESS_MEMORY_COUNTERS_EX pmc;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *) &pmc, sizeof(pmc)))
+        return pmc.PrivateUsage;
+#endif
+    return 0;
+}
+
+size_t current_process_heap_live_bytes()
+{
+#ifdef WIN32
+    // HeapSummary is looked up at run time (Windows 10 and later).
+    struct HeapSummaryData { DWORD cb; SIZE_T cbAllocated; SIZE_T cbCommitted; SIZE_T cbReserved; SIZE_T cbMaxReserve; };
+    using HeapSummaryFn = BOOL(WINAPI *)(HANDLE, DWORD, HeapSummaryData *);
+    static const HeapSummaryFn fn = reinterpret_cast<HeapSummaryFn>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapSummary")));
+    if (fn != nullptr) {
+        HeapSummaryData s{};
+        s.cb = sizeof(s);
+        if (fn(GetProcessHeap(), 0, &s))
+            return s.cbAllocated;
+    }
+#endif
+    return 0;
 }
 
 // Returns the size of physical memory (RAM) in bytes.

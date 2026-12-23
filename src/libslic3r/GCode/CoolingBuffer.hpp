@@ -4,6 +4,7 @@
 #include "../libslic3r.h"
 #include "../PrintConfig.hpp"
 #include "GCodeProcessor.hpp"
+#include "../ConsistentLayerTime.hpp"
 #include <map>
 #include <set>
 #include <utility>
@@ -37,7 +38,14 @@ public:
     // Mixed first slab (review S7): per filament (0-based), the layer ids above the first on which its bed slab is
     // extruded; its fans count those as layer 0. Set before the layers are processed; empty without a bed slab.
     void        set_first_layer_phase_layer_ids(std::map<unsigned int, std::set<size_t>> layer_ids) { m_first_layer_phase_layer_ids = std::move(layer_ids); }
-    std::string process_layer(std::string &&gcode, size_t layer_id, bool flush);
+    // last_layer: the last layer of the print (consistent layer time PR 7: with the automatic target every layer is
+    // held back and the whole print is returned with the last one).
+    std::string process_layer(std::string &&gcode, size_t layer_id, bool flush, bool last_layer = false);
+    // Edge (consistent layer time PR 7): the "; CONSISTENT_LAYER_TIME_SUMMARY" comment for after the layers (time added
+    // against the same print with the mode off, the target and how it was chosen); empty when the mode does not act.
+    std::string consistent_layer_time_summary() const;
+    // The automatic target's plan, once the last layer is in; nullptr with a manual target or the mode off.
+    const ConsistentLayerTimeAutoPlan *consistent_layer_time_auto_plan() const { return m_clt_auto_done ? &m_clt_plan : nullptr; }
     // Orca #17540: remembers the motion limits that G-code outside the layers sets, such as the start G-code,
     // to time the layers.
     void        remember_motion_settings(const std::string &gcode);
@@ -55,14 +63,48 @@ private:
     // Orca #17540: slows the layer down to the minimum layer time as the time estimate gives it, and returns that time.
     float       slow_down_layer(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
     // The time of the layer's timed part, with acceleration, as the preview estimates it.
-    float       estimate_layer_time(const std::string &gcode, const std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
+    // Edge (consistent layer time PR 3): with_pause_moves times the moves of the layer's park-and-return blocks too
+    // (without their dwell); by default a block takes no time.
+    // Edge (consistent layer time PR 5): with dwell_text, a block's DWELL tag line is timed as that text (the time tower's shuttle).
+    float       estimate_layer_time(const std::string &gcode, const std::vector<PerExtruderAdjustments> &per_extruder_adjustments,
+                                    bool with_pause_moves = false, const std::string *dwell_text = nullptr);
     void        remember_motion_setting(const std::string &line);
     // The G-code that puts the layer timer in the machine state with this filament at this position.
     std::string timer_setup(unsigned int extruder, const std::vector<float> &position) const;
     // Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
     // Returns the adjusted G-code.
-    std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
+    // fan_layer_time >= 0: the fan follows that time instead of layer_time (consistent layer time: the target).
+    std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments,
+                                     float fan_layer_time = -1.f);
+    // Edge (consistent layer time, tests/design_consistent_layer_time.md, PR 2): retimes the inner features of a
+    // controlled layer towards m_clt_target with the layer timer, instead of the cooling slowdown. Outer walls and
+    // every other line keep their speed. Returns the layer time; comment gets the layer's CONSISTENT_LAYER_TIME line.
+    // PR 7: with probe, nothing is solved or changed: the probe gets the layer's t_raw, t_min and t_max.
+    float       consistent_layer_time(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments, std::string &comment,
+                                      ConsistentLayerTimeProbe *probe = nullptr);
+    // The layer once parsed: consistent layer time or the cooling slowdown, then the fan. Clears m_gcode. t_off >= 0:
+    // the layer's mode-off time, already known (the automatic target's replay).
+    std::string cool_layer(size_t layer_id, std::vector<PerExtruderAdjustments> &per_extruder_adjustments, double t_off = -1.);
+    // The cooling slowdown of a layer the mode does not control, as with the mode off (resonance avoidance included).
+    float       slow_down_layer_as_off(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
+    // PR 7 (task B): the layer's time as the same print with the mode off would have it: without its CLT_ONLY parts
+    // (time tower, the move over it, the wait), with the filament's cooling slowdown, timed from where the mode-off
+    // print's previous layer ended. Keeps the parse state of the real layer.
+    double      layer_time_off(const std::string &gcode);
+    // PR 7: the automatic target, at the last layer: plans it from the probes and cools every held-back layer.
+    std::string finish_consistent_layer_time_auto();
+    // The layer is one consistent layer time brings to its target.
+    bool        consistent_layer_time_controls(size_t layer_id) const { return m_clt_target > 0.f && layer_id + 1 >= m_clt_start_layer; }
+    // The layer is at or above the start layer (whatever the target).
+    bool        consistent_layer_time_from_start(size_t layer_id) const { return layer_id + 1 >= m_clt_start_layer; }
+    // EdgeSlicer, part fan per tool: the SET_FAN_SPEED lines written after the T line of `tool` (a G-code tool),
+    // its fan at fan_speed (percent), the others at 0. Empty when that tool names no fan.
+    std::string tool_part_fan_gcode(unsigned int tool, int fan_speed, unsigned int part_cooling_fan_min_pwm) const;
 
+    // EdgeSlicer, part fan per tool: tool_part_fan_name per G-code tool, and the distinct names in the order they are
+    // written. Both empty (the feature off) unless the flavor is Klipper and two or more different names are set.
+    std::vector<std::string>    m_tool_part_fan_names;
+    std::vector<std::string>    m_tool_part_fan_order;
     // G-code snippet cached for the support layers preceding an object layer.
     std::string                 m_gcode;
     // Internal data.
@@ -117,6 +159,45 @@ private:
     // layer is timed, unless a filament change comes before its first extrusion: then it is timed from that extrusion.
     size_t                      m_timed_from { std::string::npos };
     std::string                 m_timer_setup;
+
+    // Edge (consistent layer time): the target in seconds, already raised to the longest minimum layer time of the
+    // filaments in use; 0 = the mode is off (or does nothing: target 0, spiral vase, by object). The first controlled
+    // layer, 1-based (layer_id + 1, as the setting counts).
+    float                       m_clt_target { 0.f };
+    size_t                      m_clt_start_layer { 2 };
+    // The extrusion role the G-code is at while it is parsed (role tags are written only when the role changes, so
+    // a layer can start without one).
+    uint8_t                     m_parse_role { 0 };
+    // Edge (consistent layer time PR 4): the parse is between the time tower's CLT_PACE tags.
+    bool                        m_parse_pace { false };
+
+    // Edge (consistent layer time PR 7). The mode acts (a manual target above 0, or the automatic target).
+    bool                        m_clt_acts { false };
+    // The automatic target: every flushed layer is parsed, probed and held back until the last one.
+    bool                        m_clt_auto { false };
+    bool                        m_clt_auto_done { false };
+    float                       m_clt_floor { 0.f };
+    struct HeldLayer
+    {
+        std::string                                           gcode;
+        size_t                                                layer_id;
+        // The parse state the layer started from, to parse it again at the replay.
+        std::vector<float>                                    pos;
+        std::map<std::string, std::pair<size_t, std::string>> motion_settings;
+        size_t                                                motion_settings_count;
+        uint8_t                                               parse_role;
+    };
+    std::vector<HeldLayer>                m_clt_held;
+    std::vector<ConsistentLayerTimeProbe> m_clt_probes;
+    ConsistentLayerTimeAutoPlan           m_clt_plan;
+    // Task B: the time the mode adds (mode on minus mode off, per layer by the layer timer) and the mode-off time.
+    double                      m_clt_time_added { 0. };
+    double                      m_clt_time_off { 0. };
+    // The mode-off print's parse chain: where its previous layer ended and its motion limits.
+    bool                        m_off_init { false };
+    std::vector<float>          m_off_pos;
+    std::map<std::string, std::pair<size_t, std::string>> m_off_motion_settings;
+    size_t                      m_off_motion_settings_count { 0 };
 };
 
 }

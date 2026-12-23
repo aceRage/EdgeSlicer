@@ -1,4 +1,5 @@
 #include "PluginSandbox.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "PluginSandboxPriv.hpp"
 #include "PluginHostProcess.hpp"
 #include "PluginIpcProtocol.hpp"
@@ -282,7 +283,7 @@ std::string network_target_host(const std::string& target)
     } else {
         host = rest.substr(0, rest.find(':'));
     }
-    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     while (!host.empty() && host.back() == '.')
         host.pop_back();
     return host;
@@ -760,7 +761,7 @@ std::vector<std::string> path_components_for_compare(const std::string& path)
         if (s.empty() || s == "." || s == "/" || s == "\\")
             continue;
 #ifdef _WIN32
-        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(Slic3r::ascii_tolower(c)); });
 #endif
         out.push_back(std::move(s));
     }

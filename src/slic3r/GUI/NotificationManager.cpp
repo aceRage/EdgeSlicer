@@ -1,4 +1,6 @@
 #include "NotificationManager.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/WarningText.hpp"
 
 #include "HintNotification.hpp"
 #include "SlicingProgressNotification.hpp"
@@ -69,6 +71,7 @@ namespace {
 
 	void open_folder(const std::string& path)
 	{
+		if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
 		// Code taken from desktop_open_datadir_folder()
 
 		// Execute command to open a file explorer, platform dependent.
@@ -165,10 +168,9 @@ NotificationManager::PopNotification::PopNotification(const NotificationData &n,
 // We cannot call plater()->get_current_canvas3D() from constructor, so we do it here
 void NotificationManager::PopNotification::ensure_ui_inited()
 {
-    if (!m_is_dark_inited) {
-        m_is_dark        = wxGetApp().plater()->get_current_canvas3D()->get_dark_mode_status();
-        m_is_dark_inited = true;
-    }
+    // Orca #18226: virtual, so a notification's own panels (the slicing progress daily tips) take the mode too.
+    if (!m_is_dark_inited)
+        on_change_color_mode(wxGetApp().plater()->get_current_canvas3D()->get_dark_mode_status());
 
 	if (!m_WindowRadius_inited) {
         m_WindowRadius = 4.0f * wxGetApp().plater()->get_current_canvas3D()->get_scale();
@@ -957,7 +959,10 @@ void NotificationManager::PopNotification::update(const NotificationData& n)
 
 void NotificationManager::PopNotification::append(const std::string& append_str)
 {
-	m_text1            = m_text1 + "\n" + append_str;
+	// EdgeSlicer: the Plater re-pushes every current warning of a step each time the step raises another one, so a
+	// text this notification already shows is not added again (libslic3r/WarningText.hpp).
+	if (! append_unique_block(m_text1, append_str))
+		return;
 	//m_hypertext      = n.hypertext;
 	//m_text2          = n.text2;
 	//const_cast<NotificationData&>(m_data).callback	 = n.callback;
@@ -1809,6 +1814,12 @@ void NotificationManager::push_crash_report_offer(const std::string& text, const
 {
     close_notification_of_type(NotificationType::CrashReportOffer);
     push_notification_data({ NotificationType::CrashReportOffer, NotificationLevel::ImportantNotificationLevel, 0, text, hypertext, callback }, 0);
+}
+
+void NotificationManager::push_project_values_reset(const std::string& text, const std::string& hypertext, std::function<bool(wxEvtHandler*)> callback)
+{
+    close_notification_of_type(NotificationType::ProjectValuesReset);
+    push_notification_data({ NotificationType::ProjectValuesReset, NotificationLevel::WarningNotificationLevel, 0, text, hypertext, callback }, 0);
 }
 
 void NotificationManager::push_delayed_notification(const NotificationType type, std::function<bool(void)> condition_callback, int64_t initial_delay, int64_t delay_interval)

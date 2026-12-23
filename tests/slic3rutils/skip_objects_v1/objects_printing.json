@@ -1,0 +1,15 @@
+{
+  "printer": {"id": "sm:u1-a1b2", "name": "U1", "kind": "snapmaker"},
+  "source": "moonraker",
+  "printing": true,
+  "bed": {"min": [0.0, 0.0], "max": [270.0, 270.0]},
+  "can_skip": true,
+  "objects": [
+    {"id": "CUBE_ID_0_COPY_0", "name": "Cube", "center": [100.0, 100.0],
+     "polygon": [[90.0, 90.0], [110.0, 90.0], [110.0, 110.0], [90.0, 110.0]], "skipped": false, "current": true},
+    {"id": "CUBE_ID_0_COPY_1", "name": "Cube (2)", "center": [140.0, 100.0],
+     "polygon": [[130.0, 90.0], [150.0, 90.0], [150.0, 110.0], [130.0, 110.0]], "skipped": true, "current": false},
+    {"id": "BENCHY_3DBENCHY_ID_1_COPY_0", "name": "Benchy 3dbenchy", "center": [120.0, 160.0],
+     "polygon": [[100.0, 150.0], [140.0, 150.0], [140.0, 172.0], [100.0, 172.0]], "skipped": false, "current": false}
+  ]
+}

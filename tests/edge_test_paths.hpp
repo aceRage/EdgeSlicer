@@ -22,11 +22,15 @@ const char *resources_dir();
 // <source>/tests/slic3rutils/slice_v1 and .../paint_v1, forward slashes (slic3rutils_tests fixtures).
 const char *slice_v1_fixtures_dir();
 const char *paint_v1_fixtures_dir();
+// <source>/tests/slic3rutils/skip_objects_v1, forward slashes: the skip objects v1 contract's fixtures,
+// copied byte for byte from the hand-off (the app tests against the same files).
+const char *skip_objects_v1_fixtures_dir();
 } // namespace edge_test
 
 #define TEST_DATA_DIR (::edge_test::test_data_dir())
 #define SLIC3R_TEST_RESOURCES_DIR (::edge_test::resources_dir())
 #define SLICE_V1_FIXTURES_DIR (::edge_test::slice_v1_fixtures_dir())
 #define PAINT_V1_FIXTURES_DIR (::edge_test::paint_v1_fixtures_dir())
+#define SKIP_OBJECTS_V1_FIXTURES_DIR (::edge_test::skip_objects_v1_fixtures_dir())
 
 #endif // EDGE_TEST_PATHS_HPP

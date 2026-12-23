@@ -1,5 +1,7 @@
 #include "StatusResubscribe.hpp"
 
+#include <algorithm>
+
 namespace Slic3r {
 namespace StatusResubscribe {
 
@@ -48,6 +50,20 @@ void Resubscriber::note_status(long long now)
     std::lock_guard<std::mutex> lk(m_mtx);
     if (now > m_last_seen)
         m_last_seen = now;
+    m_recent.push_back(now);
+    while ((int) m_recent.size() > (std::max)(1, m_timing.busy_count))
+        m_recent.pop_front();
+    const bool busy_now = (int) m_recent.size() >= m_timing.busy_count &&
+                          m_recent.back() - m_recent.front() <= m_timing.busy_window_ms;
+    if (busy_now) {
+        // A busy stream (printing): a silence is suspicious again after stall_ms.
+        m_busy          = true;
+        m_stall_replays = 0;
+    } else if (m_stall_replays == 0) {
+        // Sparse status with no stall run going (the print ended, an idle printer). A replay's own
+        // snapshot during a stall run does not count: it says nothing about the stream.
+        m_busy = false;
+    }
 }
 
 void Resubscriber::note_notification(const std::string& method, long long)
@@ -71,8 +87,11 @@ void Resubscriber::forget()
     m_subscribe   = nullptr;
     m_filter      = nullptr;
     m_pending.clear();
-    m_last_seen   = 0;
-    m_last_replay = -1;
+    m_last_seen     = 0;
+    m_last_replay   = -1;
+    m_recent.clear();
+    m_busy          = false;
+    m_stall_replays = 0;
 }
 
 bool Resubscriber::has_subscription() const
@@ -90,9 +109,23 @@ std::string Resubscriber::due_locked(long long now) const
             return m_pending;
         return {};
     }
-    if (now - m_last_seen >= m_timing.stall_ms)
+    if (now - m_last_seen >= stall_wait_locked())
         return "no status for " + std::to_string((now - m_last_seen) / 1000) + " s";
     return {};
+}
+
+long long Resubscriber::stall_wait_locked() const
+{
+    long long wait = m_busy ? m_timing.stall_ms : m_timing.quiet_stall_ms;
+    for (int i = 0; i < m_stall_replays && wait < m_timing.stall_max_ms; ++i)
+        wait *= 2;
+    return (std::min)(wait, (std::max)(m_timing.stall_max_ms, m_timing.stall_ms));
+}
+
+long long Resubscriber::stall_wait() const
+{
+    std::lock_guard<std::mutex> lk(m_mtx);
+    return stall_wait_locked();
 }
 
 std::string Resubscriber::due(long long now) const
@@ -112,6 +145,8 @@ std::string Resubscriber::tick(long long now, bool connected, const std::shared_
         why = due_locked(now);
         if (why.empty())
             return {};
+        if (m_pending.empty())
+            ++m_stall_replays; // a stall, not an asked-for replay: the next one waits longer
         m_pending.clear();
         m_last_replay = now;
         m_last_seen   = now; // the next stall is measured from this replay

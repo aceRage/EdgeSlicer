@@ -1,7 +1,9 @@
 // Implementation of Moonraker printer host communication
 #include "MoonRaker.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "MQTT.hpp"
 #include "StatusResubscribe.hpp"
+#include "CameraMonitorGate.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -849,9 +851,9 @@ bool Moonraker::retry_on_port_8080(unsigned status)
 std::string Moonraker::url_on_port_8080(const std::string& host, const std::string& path)
 {
     std::string h = host;
-    while (!h.empty() && (h.back() == '/' || std::isspace((unsigned char) h.back())))
+    while (!h.empty() && (h.back() == '/' || Slic3r::is_ascii_space((unsigned char) h.back())))
         h.pop_back();
-    while (!h.empty() && std::isspace((unsigned char) h.front()))
+    while (!h.empty() && Slic3r::is_ascii_space((unsigned char) h.front()))
         h.erase(h.begin());
     std::string scheme = "http://";
     if (const size_t sep = h.find("://"); sep != std::string::npos) {
@@ -3240,6 +3242,21 @@ void Moonraker_Mqtt::status_watch_tick()
     const std::string why = watch.tick(now, connected, transport);
     if (!why.empty())
         BOOST_LOG_TRIVIAL(warning) << "[Moonraker_Mqtt] status keep-alive: printer objects subscribed again (" << why << ")";
+}
+
+void Moonraker_Mqtt::camera_gate_tick()
+{
+    CameraMonitorGate::Gate& gate = CameraMonitorGate::app_gate();
+    const long long          now  = CameraMonitorGate::now_ms();
+    for (const std::string& domain : gate.due_stop(now)) {
+        BOOST_LOG_TRIVIAL(warning) << "[Moonraker_Mqtt] camera gate: stopping the " << domain
+                                   << " camera monitor, the Device tab has been hidden for "
+                                   << gate.hidden_for(now) / 1000 << " s";
+        async_canmera_stop(domain, [domain](const nlohmann::json& answer) {
+            BOOST_LOG_TRIVIAL(info) << "[Moonraker_Mqtt] camera gate: " << domain << " monitor stop "
+                                    << (answer.is_object() && !answer.contains("error") ? "answered" : "not confirmed");
+        });
+    }
 }
 
 // Handle notification messages

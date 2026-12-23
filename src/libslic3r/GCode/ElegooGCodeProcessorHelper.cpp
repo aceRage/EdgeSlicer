@@ -4,6 +4,7 @@
 // keeps one per physical extruder, so the change itself goes through process_T().
 
 #include "GCodeProcessor.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/libslic3r.h"
 
@@ -20,7 +21,7 @@ namespace ElegooM6211 {
 bool equals_case_insensitive(std::string_view lhs, std::string_view rhs)
 {
     return lhs.size() == rhs.size() && std::equal(lhs.begin(), lhs.end(), rhs.begin(), [](unsigned char l, unsigned char r) {
-        return std::tolower(l) == std::tolower(r);
+        return Slic3r::ascii_tolower(l) == Slic3r::ascii_tolower(r);
     });
 }
 

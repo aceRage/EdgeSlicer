@@ -7,6 +7,7 @@
 #include "slic3r/Utils/BambuConnectStatus.hpp"
 #include "slic3r/GUI/GcodeArchive.hpp"
 #include "slic3r/GUI/PlatePrintHistoryRecorder.hpp"
+#include "slic3r/GUI/SkipObjects.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -408,6 +409,11 @@ void SendJob::process(Ctl &ctl)
             am.file_name    = params.project_name;
             GcodeArchive::archive(params.filename, am);
         }
+
+        // Skip objects from the phone: an upload started later from the printer's screen is still a
+        // print EdgeSlicer sent (PrintJob explains the index).
+        if (!params.filename.empty())
+            SkipObjects::Bambu::record_send(m_dev_id, params.filename, params.project_name, params.plate_index);
 
         // Plate print history: the plate's file is on the printer's storage (not started).
         {

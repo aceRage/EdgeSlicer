@@ -1,4 +1,5 @@
 #include "WebSMUserLoginDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include <string.h>
 #include "I18N.hpp"
@@ -424,7 +425,7 @@ void SMUserLogin::OnScriptMessage(wxWebViewEvent &evt)
                 std::string jump_url = j["data"]["url"].get<std::string>();
                 CallAfter([this, jump_url] {
                     wxString url = wxString::FromUTF8(jump_url);
-                    wxLaunchDefaultBrowser(url);
+                    Slic3r::GUI::launch_default_browser(url);
                     });
             }
         }
@@ -433,7 +434,7 @@ void SMUserLogin::OnScriptMessage(wxWebViewEvent &evt)
                 std::string jump_url = j["data"]["url"].get<std::string>();
                 CallAfter([this, jump_url] {
                     wxString url = wxString::FromUTF8(jump_url);
-                    wxLaunchDefaultBrowser(url);
+                    Slic3r::GUI::launch_default_browser(url);
                     });
             }
             return;

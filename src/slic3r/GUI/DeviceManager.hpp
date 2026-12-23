@@ -928,6 +928,18 @@ public:
         has_get_pa_calib_tab = false;
         pa_calib_tab.clear();
     }
+    // The PA table (extrusion_cali_get) is asked for once per cali_version (StatusPanel::update_ams).
+    bool pa_tab_request_due() const { return last_cali_version != cali_version; }
+    // The printer's answer to that request. A failed answer settles the cali_version too: the H3C
+    // answers "Cann't find" to the request the panel sends, and asking again on every status push
+    // (about once a second, clearing pa_calib_tab each time) never got another answer.
+    // has_get_pa_calib_tab stays false after a failure, so the history window does not ask either.
+    void note_pa_tab_reply(bool succeeded)
+    {
+        last_cali_version = cali_version;
+        if (succeeded)
+            has_get_pa_calib_tab = true;
+    }
 
     void reset_pa_cali_result() {
         get_pa_calib_result = false;
@@ -1058,6 +1070,9 @@ public:
     bool is_support_ams_humidity {false};
     bool is_support_remote_dry {false}; // fun2 bit 5: "ams_filament_drying" is accepted
     bool is_support_print_with_emmc {false}; // fun2 bit 0: the printer can print from its internal storage
+    bool is_support_partskip {false}; // fun bit 49: the printer takes "skip_objects" (Part Skip)
+    std::vector<int> m_partskip_ids;  // print.s_obj: the identify_ids of the objects the printer has skipped
+    int  m_print_plate_idx { -1 };    // print.plate_idx: the 1-based plate the printer runs, when it says
     // Whether a LAN print without a usable card can go to the internal storage: fun2 bit 0 AND an H2
     // series printer or a P2S. LAN sends store the job on internal storage only for these models;
     // others (the P3C among them) upload to the USB drive / card (bambu_lan_internal_storage_print).
@@ -1232,6 +1247,9 @@ public:
     int command_task_cancel(std::string job_id);
     int command_task_pause();
     int command_task_resume();
+    // Bambu Studio's Part Skip: {"print": {"command": "skip_objects", "obj_list": [identify_id..]}}
+    // (SkipObjects::Bambu::skip_command). The printer then lists them in s_obj (m_partskip_ids).
+    int command_task_partskip(const std::vector<int>& part_ids);
     int command_set_bed(int temp);
     int command_set_nozzle(int temp);
     // Per-extruder target on multi-nozzle printers (H2D/H2C/X2D): extruder_index 0 = right/main,

@@ -265,6 +265,9 @@ const std::vector<AddonCase> &addon_cases()
         { "fin walls full", "support_fin_walls",
           [] { return (ConfigOption *) new ConfigOptionEnum<SupportFinWallsMode>(sfwFull); },
           [] { return (ConfigOption *) new ConfigOptionEnum<SupportFinWallsMode>(sfwOff); } },
+        { "brim fins auto", "brim_fins",
+          [] { return (ConfigOption *) new ConfigOptionEnum<BrimFinsMode>(bfmAuto); },
+          [] { return (ConfigOption *) new ConfigOptionEnum<BrimFinsMode>(bfmOff); } },
     };
     return cases;
 }
@@ -405,8 +408,10 @@ TEST_CASE("SupportActivity matches PrintObject support predicates for every mode
     for (const auto &stab : ConfigOptionEnum<StabilizerMode>::get_enum_values())
         for (const auto &fins : ConfigOptionEnum<SupportFinsMode>::get_enum_values())
             for (const auto &walls : ConfigOptionEnum<SupportFinWallsMode>::get_enum_values())
+              for (const auto &brim_fins : ConfigOptionEnum<BrimFinsMode>::get_enum_values())
                 for (int material = 0; material < 4; ++material) {
                     PrintObjectConfig poc;
+                    poc.brim_fins.value              = BrimFinsMode(brim_fins.second);
                     poc.stabilizer_supports.value    = StabilizerMode(stab.second);
                     poc.support_fins.value           = SupportFinsMode(fins.second);
                     poc.support_fin_walls.value      = SupportFinWallsMode(walls.second);
@@ -418,7 +423,7 @@ TEST_CASE("SupportActivity matches PrintObject support predicates for every mode
                     cfg.apply(poc, true);
                     const SupportActivity a = support_activity_from_config(cfg);
 
-                    INFO(stab.first << " / " << fins.first << " / " << walls.first << " / material " << material);
+                    INFO(stab.first << " / " << fins.first << " / " << walls.first << " / " << brim_fins.first << " / material " << material);
                     CHECK(a.uses_support_material() == PrintObject::has_support_material(poc));
                     CHECK(a.uses_support_addons() == PrintObject::has_support_addons(poc));
                     CHECK(a.uses_support_filament() ==

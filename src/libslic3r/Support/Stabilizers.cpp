@@ -179,10 +179,9 @@ std::vector<PaintedSpot> painted_spots(const ModelObject &object, const Transfor
     return painted_spots(object, trafo, ring_spacing, EnforcerBlockerType::STABILIZER);
 }
 
-std::vector<PaintedSpot> painted_spots(const ModelObject &object, const Transform3d &trafo, double ring_spacing,
-                                       EnforcerBlockerType state)
+std::vector<PaintedPatch> painted_patches(const ModelObject &object, const Transform3d &trafo, EnforcerBlockerType state)
 {
-    std::vector<PaintedSpot> out;
+    std::vector<PaintedPatch> out;
     for (const ModelVolume *mv : object.volumes) {
         if (! mv->is_model_part() || mv->supported_facets.empty() ||
             ! mv->supported_facets.has_facets(*mv, state))
@@ -225,8 +224,8 @@ std::vector<PaintedSpot> painted_spots(const ModelObject &object, const Transfor
             parent[find(f(2))] = find(f(0));
         }
 
-        struct Tri { Vec3d c; Vec3d n; double area; };
-        std::unordered_map<int, std::vector<Tri>> patches;
+        // Patches in the order of their first triangle, each triangle list in mesh order.
+        std::unordered_map<int, size_t> patch_of;
         for (const stl_triangle_vertex_indices &f : its.indices) {
             const Vec3d a = its.vertices[f(0)].cast<double>(), b = its.vertices[f(1)].cast<double>(),
                         c = its.vertices[f(2)].cast<double>();
@@ -234,10 +233,26 @@ std::vector<PaintedSpot> painted_spots(const ModelObject &object, const Transfor
             const double area = 0.5 * cr.norm();
             if (area <= 0.)
                 continue;
-            patches[find(f(0))].push_back({ (a + b + c) / 3., cr.normalized(), area });
+            auto [it, inserted] = patch_of.emplace(find(f(0)), out.size());
+            if (inserted)
+                out.emplace_back();
+            out[it->second].push_back({ a, b, c, cr.normalized(), area });
         }
+    }
+    return out;
+}
 
-        for (auto &[id, tris] : patches) {
+std::vector<PaintedSpot> painted_spots(const ModelObject &object, const Transform3d &trafo, double ring_spacing,
+                                       EnforcerBlockerType state)
+{
+    struct Tri { Vec3d c; Vec3d n; double area; };
+    std::vector<PaintedSpot> out;
+    for (const PaintedPatch &patch : painted_patches(object, trafo, state)) {
+        std::vector<Tri> tris;
+        tris.reserve(patch.size());
+        for (const PaintedTriangle &t : patch)
+            tris.push_back({ (t.a + t.b + t.c) / 3., t.normal, t.area });
+        {
             double zmin = std::numeric_limits<double>::max(), zmax = std::numeric_limits<double>::lowest();
             for (const Tri &t : tris) {
                 zmin = std::min(zmin, t.c.z());

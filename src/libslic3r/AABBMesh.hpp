@@ -30,8 +30,9 @@ class AABBMesh {
     const indexed_triangle_set* m_tm;
 
     std::unique_ptr<AABBImpl> m_aabb;
-    VertexFaceIndex m_vfidx;    // vertex-face index
-    std::vector<Vec3i32> m_fnidx; // face-neighbor index
+    // EDGE (project memory 2026-12-14): the vertex-face and face-neighbour indices this class used to build were
+    // read by nobody, yet cost 40 bytes per triangle in every raycaster (each GLVolume has one): 0.6 GB for a
+    // 15M-triangle project. Build them where they are needed (VertexFaceIndex, its_face_neighbors).
 
 #ifdef SLIC3R_HOLE_RAYCASTER
     // This holds a copy of holes in the mesh. Initialized externally
@@ -132,8 +133,8 @@ public:
 
     const indexed_triangle_set * get_triangle_mesh() const { return m_tm; }
 
-    const VertexFaceIndex &vertex_face_index() const { return m_vfidx; }
-    const std::vector<Vec3i32> &face_neighbor_index() const { return m_fnidx; }
+    // Bytes this object holds of its own (the AABB tree); the mesh it points to is not counted.
+    size_t memory_size() const;
 };
 
 

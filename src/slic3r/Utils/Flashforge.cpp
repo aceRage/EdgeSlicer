@@ -1,4 +1,5 @@
 #include "Flashforge.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include <algorithm>
 #include <array>
 #include <ctime>
@@ -389,6 +390,12 @@ const char* Flashforge::get_name() const { return "Flashforge"; }
 
 bool Flashforge::discover_printers(std::vector<FlashforgeDiscoveredPrinter>& printers, wxString& msg, int timeout_ms, int idle_timeout_ms, int max_retries)
 {
+    // Agent test mode: no LAN discovery.
+    if (Slic3r::AgentTestMode::refuse("LAN discovery (FlashForge)")) {
+        printers.clear();
+        msg = wxString::FromUTF8(Slic3r::AgentTestMode::refusal("LAN discovery (FlashForge)"));
+        return false;
+    }
     printers.clear();
 
     try {

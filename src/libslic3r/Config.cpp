@@ -1,4 +1,5 @@
 #include "Config.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "format.hpp"
 #include "Utils.hpp"
 #include "LocalesUtils.hpp"
@@ -243,7 +244,7 @@ bool unescape_strings_cstyle(const std::string &str, std::vector<std::string> &o
 bool deserialize_float_value(const std::string &str, double &value)
 {
     size_t i = 0;
-    while (i < str.size() && std::isspace((unsigned char)str[i]))
+    while (i < str.size() && Slic3r::is_ascii_space((unsigned char)str[i]))
         ++ i;
     // fast_float takes no '+'; the stream fails "+-1".
     if (i < str.size() && str[i] == '+' && ++ i < str.size() && str[i] == '-') {
@@ -669,6 +670,9 @@ bool ConfigBase::set_deserialize_nothrow(const t_config_option_key &opt_key_src,
             substitutions_ctxt.unrecogized_keys.push_back(opt_key_src);
         return true;
     }
+    // Orca: Bambu Studio's Global monotonic line is Monotonic line with global fill.
+    if (value_src == "globalmonotonicline" && (opt_key == "top_surface_pattern" || opt_key == "bottom_surface_pattern"))
+        this->set_deserialize_raw(opt_key == "top_surface_pattern" ? "top_surface_global_fill" : "bottom_surface_global_fill", "1", substitutions_ctxt, append);
     return this->set_deserialize_raw(opt_key, value, substitutions_ctxt, append);
 }
 
@@ -1694,7 +1698,7 @@ size_t ConfigBase::load_from_gcode_string_legacy(ConfigBase& config, const char*
     // Walk line by line in reverse until a non-configuration key appears.
     const char *data_start = result;
     data_start = skip_whitespaces(data_start);
-    if (std::toupper(*data_start) == 'N')
+    if (Slic3r::ascii_toupper(*data_start) == 'N')
         data_start = skip_word(data_start);
 
     // boost::nowide::ifstream seems to cook the text data somehow, so less then the 64k of characters may be retrieved.
@@ -1845,7 +1849,7 @@ ConfigSubstitutions ConfigBase::load_from_gcode_file(const std::string &file, Fo
         while (std::getline(ifs, header)) {
             // BBS
             const char* line_c = skip_whitespaces(header.c_str());
-            if (std::toupper(*line_c) == 'N')
+            if (Slic3r::ascii_toupper(*line_c) == 'N')
                 line_c = skip_word(line_c);
             line_c = skip_whitespaces(line_c);
             // BBS

@@ -1090,10 +1090,139 @@ TEST_CASE("A mixed H2D plate lists the processes of its finest nozzle", "[Nozzle
     CHECK(b.plate_process_nozzle() == 0.);
     CHECK(print_listed(b, "0.16mm Standard @BBL H2D"));
     CHECK_FALSE(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
-    // Both 0.2: one size, the printer preset's list as well (the project's sizes are not mixed).
+    // Both 0.2 (owner bug 2026-12-14, was "the printer preset's list as well"): one size other than the preset's, so the Plate
+    // lists the 0.2 processes too.
     h2d_bundle({ 0.2, 0.2 });
-    CHECK(b.plate_process_nozzle() == 0.);
+    CHECK(b.plate_process_nozzle() == Approx(0.2));
+    CHECK(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    CHECK_FALSE(print_listed(b, "0.16mm Standard @BBL H2D"));
     h2d_bundle({ 0. });
+}
+
+TEST_CASE("Project nozzle sizes against the printer preset's: the size the Plate's processes are made for", "[NozzleOverride][PlateProcess]")
+{
+    // Owner bug 2026-12-14: one size on every nozzle other than the preset's counts as well as a mix.
+    CHECK(project_plate_nozzle_size({ 0.4, 0.4 }, { 0.8, 0.8 }) == Approx(0.8));
+    CHECK(project_plate_nozzle_size({ 0.4, 0.4 }, { 0.2, 0.2 }) == Approx(0.2));
+    CHECK(project_plate_nozzle_size({ 0.4 }, { 0.8 }) == Approx(0.8)); // one extruder (H3C)
+    // Mixed (owner report 2026-12-01): the finest, the preset's size included.
+    CHECK(project_plate_nozzle_size({ 0.4, 0.4 }, { 0.8, 0.2 }) == Approx(0.2));
+    CHECK(project_plate_nozzle_size({ 0.4, 0.4 }, { 0.4, 0.8 }) == Approx(0.4));
+    CHECK(project_plate_nozzle_size({ 0.4, 0.4 }, { 0.8, 0.4 }) == Approx(0.4));
+    // The preset's own size: its own list.
+    CHECK(project_plate_nozzle_size({ 0.4, 0.4 }, { 0.4, 0.4 }) == 0.);
+    CHECK(project_plate_nozzle_size({ 0.8, 0.8 }, { 0.8, 0.8 }) == 0.);
+    // A preset cut for mixed sizes (U1 0.4+0.6) has processes of its own; nothing known: nothing.
+    CHECK(project_plate_nozzle_size({ 0.4, 0.6 }, { 0.8, 0.8 }) == 0.);
+    CHECK(project_plate_nozzle_size({}, { 0.8, 0.8 }) == 0.);
+    CHECK(project_plate_nozzle_size({ 0.4, 0.4 }, {}) == 0.);
+}
+
+namespace {
+
+// A BBL printer and Plate process with this project's sizes (no per-nozzle choices), as h2d_bundle.
+PresetBundle &bbl_sized_bundle(const std::string &printer, const std::string &process, const std::vector<double> &sizes)
+{
+    PresetBundle &b = vendor_bundle("BBL");
+    b.end_nozzle_tool_view();
+    b.set_nozzle_diameter_override({ 0. });
+    REQUIRE(b.printers.select_preset_by_name(printer, true));
+    REQUIRE(b.prints.select_preset_by_name(process, true));
+    b.project_config.option<ConfigOptionStrings>("nozzle_process_presets", true)->values.clear();
+    b.set_nozzle_diameter_override(sizes);
+    b.update_compatible(PresetSelectCompatibleType::Never);
+    return b;
+}
+
+} // namespace
+
+TEST_CASE("An H2D 0.4 preset set to two 0.8 nozzles lists the 0.8 processes on Plate", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    // Owner bug 2026-12-14: both nozzles set back to 0.8 on the 0.4 printer preset (the variant did not follow), then "Use one
+    // process": the Plate listed only the 0.4 processes.
+    PresetBundle &b = h2d_bundle({ 0.8, 0.8 });
+    (void)b.take_process_replacements();
+    CHECK(b.plate_process_nozzle() == Approx(0.8));
+    CHECK(print_listed(b, "0.40mm Standard @BBL H2D 0.8 nozzle"));
+    CHECK(print_listed(b, "0.24mm Balanced Quality @BBL H2D 0.8 nozzle"));
+    CHECK_FALSE(print_listed(b, "0.16mm Standard @BBL H2D"));
+    CHECK_FALSE(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    // Nothing reselected by the list itself: the 0.4 process stays selected (and listed) until it is replaced.
+    CHECK(b.prints.get_selected_preset_name() == "0.20mm Standard @BBL H2D");
+    CHECK(print_listed(b, "0.20mm Standard @BBL H2D"));
+
+    // "Use one process" (TabPrint::use_one_process) clears the choices, then replaces a Plate process of another size.
+    b.clear_nozzle_processes();
+    CHECK(b.replace_incompatible_plate_process());
+    const std::string replaced = b.prints.get_selected_preset_name();
+    CHECK(replaced.find("@BBL H2D 0.8 nozzle") != std::string::npos);
+    const std::vector<PresetBundle::ProcessReplacement> r = b.take_process_replacements();
+    REQUIRE(r.size() == 1);
+    CHECK(r.front().extruder == -1);
+    CHECK(r.front().made_for == Approx(0.4));
+    CHECK(r.front().nozzle == Approx(0.8));
+    // A 0.8 process picked on Plate stays selected whatever update_compatible is asked to do.
+    REQUIRE(b.prints.select_preset_by_name("0.40mm Standard @BBL H2D 0.8 nozzle", true));
+    for (PresetSelectCompatibleType mode : { PresetSelectCompatibleType::Never, PresetSelectCompatibleType::OnlyIfWasCompatible,
+                                             PresetSelectCompatibleType::Always }) {
+        b.update_compatible(mode);
+        CHECK(b.prints.get_selected_preset_name() == "0.40mm Standard @BBL H2D 0.8 nozzle");
+    }
+    CHECK_FALSE(b.replace_incompatible_plate_process());
+    // Both tools follow the Plate: no auto-picked process (the plate's is for their size).
+    CHECK(b.auto_nozzle_process(0).empty());
+    CHECK(b.auto_nozzle_process(1).empty());
+
+    // 0.4 + 0.4 again: the preset's own list, nothing replaced.
+    h2d_bundle({ 0.4, 0.4 });
+    CHECK(b.plate_process_nozzle() == 0.);
+    CHECK(print_listed(b, "0.16mm Standard @BBL H2D"));
+    CHECK_FALSE(print_listed(b, "0.40mm Standard @BBL H2D 0.8 nozzle"));
+    CHECK_FALSE(b.replace_incompatible_plate_process());
+
+    // Mixed 0.4 + 0.8 (the existing design: the Plate is the finest nozzle's, the 0.8 gets its own process): the 0.4 list.
+    h2d_bundle({ 0.4, 0.8 });
+    CHECK(b.plate_process_nozzle() == Approx(0.4));
+    CHECK(print_listed(b, "0.16mm Standard @BBL H2D"));
+    CHECK_FALSE(print_listed(b, "0.40mm Standard @BBL H2D 0.8 nozzle"));
+    CHECK_FALSE(b.replace_incompatible_plate_process());
+    CHECK(b.auto_nozzle_process(1).find("@BBL H2D 0.8 nozzle") != std::string::npos);
+    h2d_bundle({ 0. });
+    (void)b.take_process_replacements();
+}
+
+TEST_CASE("H2C and H3C 0.4 presets set to 0.8 nozzles list the 0.8 processes; a single-nozzle printer is untouched",
+          "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    {
+        PresetBundle &b = bbl_sized_bundle("Bambu Lab H2C 0.4 nozzle", "0.20mm Standard @BBL H2C", { 0.8, 0.8 });
+        CHECK(b.plate_process_nozzle() == Approx(0.8));
+        CHECK(print_listed(b, "0.40mm Standard @BBL H2C 0.8 nozzle"));
+        CHECK_FALSE(print_listed(b, "0.16mm Standard @BBL H2C"));
+        bbl_sized_bundle("Bambu Lab H2C 0.4 nozzle", "0.20mm Standard @BBL H2C", { 0. });
+        CHECK(b.plate_process_nozzle() == 0.);
+        CHECK(print_listed(b, "0.16mm Standard @BBL H2C"));
+    }
+    {
+        PresetBundle &b = bbl_sized_bundle("Bambu Lab H3C 0.4 nozzle", "0.20mm Standard @BBL H3C", { 0.8 });
+        CHECK(b.plate_process_nozzle() == Approx(0.8));
+        CHECK(print_listed(b, "0.40mm Standard @BBL H3C 0.8 nozzle"));
+        CHECK_FALSE(print_listed(b, "0.16mm Standard @BBL H3C"));
+        bbl_sized_bundle("Bambu Lab H3C 0.4 nozzle", "0.20mm Standard @BBL H3C", { 0. });
+        CHECK(b.plate_process_nozzle() == 0.);
+        CHECK(print_listed(b, "0.16mm Standard @BBL H3C"));
+    }
+    {
+        // X1C (one nozzle, no per-nozzle processes): a project size of 0.8 leaves the preset's list and the Plate as they are.
+        PresetBundle &b = bbl_sized_bundle("Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BBL X1C", { 0.8 });
+        CHECK(b.plate_process_nozzle() == 0.);
+        CHECK(print_listed(b, "0.20mm Standard @BBL X1C"));
+        CHECK_FALSE(b.replace_incompatible_plate_process());
+        CHECK(b.prints.get_selected_preset_name() == "0.20mm Standard @BBL X1C");
+        bbl_sized_bundle("Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BBL X1C", { 0. });
+    }
+    h2d_bundle({ 0. });
+    (void)vendor_bundle("BBL").take_process_replacements();
 }
 
 TEST_CASE("The finest nozzle's process picked on a mixed H2D Plate stays selected", "[NozzleToolProcess][PlateProcess][PresetBundle]")

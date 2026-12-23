@@ -1180,3 +1180,625 @@ TEST_CASE("Mixed sublayer: Local-Z passes next to a plain colour on a Type1 towe
         for (size_t i = 1; i < layer.size(); ++i)
             CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
 }
+
+// Mixed Z gradient on whole layers (fix/mixed-z-gradient): an unpainted part on a two-component gradient row
+// prints each layer with one component, A's share ramping from gradient_start at its bottom to gradient_end at
+// its top, on each part's own height. Collect_extruders, the wipe planner and the G-code agree on every layer.
+namespace {
+
+// Per object (by X) and per layer: the extruded E of each tool on the objects (the tower and anything else are left out).
+using MixgradLayers = std::vector<std::map<int, double>>;
+std::vector<MixgradLayers> mixgrad_object_layers(const std::string &gcode, const std::vector<double> &object_x)
+{
+    std::vector<MixgradLayers> out(object_x.size());
+    const std::string layer_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
+    int                layer = -1;
+    int                tool  = -1;
+    std::istringstream in(gcode);
+    std::string        line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.rfind(layer_tag, 0) == 0) {
+            ++layer;
+            continue;
+        }
+        if (line.size() >= 2 && line[0] == 'T' && std::isdigit(static_cast<unsigned char>(line[1]))) {
+            tool = std::atoi(line.c_str() + 1);
+            continue;
+        }
+        if (layer < 0 || tool < 0 || line.rfind("G1 ", 0) != 0)
+            continue;
+        const size_t xpos = line.find(" X");
+        const size_t epos = line.find(" E");
+        if (xpos == std::string::npos || epos == std::string::npos)
+            continue;
+        const double x = std::atof(line.c_str() + xpos + 2);
+        const double e = std::atof(line.c_str() + epos + 2);
+        if (e <= 0.)
+            continue;
+        for (size_t o = 0; o < object_x.size(); ++o)
+            if (std::abs(x - object_x[o]) <= 8.) {
+                if (out[o].size() <= size_t(layer))
+                    out[o].resize(size_t(layer) + 1);
+                out[o][size_t(layer)][tool] += e;
+            }
+    }
+    return out;
+}
+
+// How slice_gradient_cubes slices: the mixed color sublayer key, the prime tower ("" none, "type1" or "type2"),
+// the layer height and the nozzles' minimum layer height (the Ratio thin-pass floor).
+struct MixgradOptions
+{
+    bool        sublayer { false };
+    std::string tower;
+    double      layer_height { 0.2 };
+    double      min_layer_height { 0.04 };
+    float       start { 0.8f };
+    float       end { 0.2f };
+};
+
+// A 20 mm and a 10 mm unpainted cube on mixed filament 3 (A = 1, B = 2), 0.2 mm layers unless told otherwise.
+std::string slice_gradient_cubes(Print &print, Model &model, bool gradient, const MixgradOptions &opt)
+{
+    const bool         tower  = !opt.tower.empty();
+    DynamicPrintConfig config = mixed_sublayer_config(opt.sublayer, false);
+    config.option<ConfigOptionFloats>("min_layer_height")->values = { opt.min_layer_height, opt.min_layer_height };
+    config.set_deserialize_strict({ { "layer_height", std::to_string(opt.layer_height) } });
+    if (opt.tower == "type1")
+        config.set_deserialize_strict({ { "wipe_tower_type", "type1" }, { "filament_map", "1,2" }, { "prime_tower_width", "35" } });
+    else if (opt.tower == "type2")
+        config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, { "#FF0000", "#0000FF" });
+    MixedFilament &row   = mgr.mixed_filaments().back();
+    row.gradient_enabled = gradient;
+    row.gradient_start   = opt.start;
+    row.gradient_end     = opt.end;
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    config.option<ConfigOptionBool>("enable_prime_tower")->value = tower;
+    config.set_deserialize_strict({
+        { "wipe_tower_x", "15" },
+        { "wipe_tower_y", "15" },
+        { "skirt_loops", "0" },
+        { "brim_type", "no_brim" },
+    });
+    double x = 100.;
+    for (double height : { 20., 10. }) {
+        ModelObject *object = model.add_object();
+        object->name        = "gradient_cube";
+        ModelVolume *v      = object->add_volume(TriangleMesh(its_make_cube(10., 10., height)));
+        v->config.set("extruder", 3);
+        object->add_instance()->set_offset(Vec3d(x, 100., 0.));
+        object->ensure_on_bed();
+        x += 30.;
+    }
+    print.apply(model, config);
+    print.apply(model, config);
+    if (opt.tower == "type1")
+        print.is_BBL_printer() = true;
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+    REQUIRE(print.has_wipe_tower() == tower);
+    if (opt.tower == "type1")
+        REQUIRE(print.wipe_tower_type() == WipeTowerType::Type1);
+    else if (opt.tower == "type2")
+        REQUIRE(print.wipe_tower_type() == WipeTowerType::Type2);
+    return gcode;
+}
+
+// Share of tool 0's extrusion over each band of `band` layers (passes of both tools may share a layer).
+std::vector<double> mixgrad_band_e_shares(const MixgradLayers &layers, size_t band)
+{
+    std::vector<double> shares;
+    for (size_t first = 0; first + band <= layers.size(); first += band) {
+        double e0 = 0., e = 0.;
+        for (size_t i = first; i < first + band; ++i)
+            for (const auto &[tool, extruded] : layers[i]) {
+                e += extruded;
+                if (tool == 0)
+                    e0 += extruded;
+            }
+        shares.push_back(e > 0. ? e0 / e : -1.);
+    }
+    return shares;
+}
+
+// The ramp's share of component A at the i-th of n layers.
+double mixgrad_target_a(const MixgradOptions &opt, size_t i, size_t n)
+{
+    return double(opt.start) + (double(opt.end) - double(opt.start)) * (2. * double(i) + 1.) / (2. * double(n));
+}
+
+// Per layer of `object`'s plan: the height each component (index 0 = A = filament 1) prints, and the pass count.
+struct MixgradPlanLayer
+{
+    double h[2] { 0., 0. };
+    size_t passes { 0 };
+    double base_height { 0. };
+    bool   split { false };
+};
+std::vector<MixgradPlanLayer> mixgrad_plan_layers(const PrintObject &object)
+{
+    std::vector<MixgradPlanLayer> out(object.layer_count());
+    const auto &plans = object.local_z_sublayer_plan();
+    for (const LocalZInterval &interval : object.local_z_intervals()) {
+        if (interval.layer_id >= out.size())
+            continue;
+        MixgradPlanLayer &layer = out[interval.layer_id];
+        layer.base_height       = interval.base_height;
+        layer.split             = local_z_interval_has_passes(interval, plans);
+        if (!layer.split)
+            continue;
+        for (size_t i = interval.first_sublayer_idx; i < interval.first_sublayer_idx + interval.sublayer_count && i < plans.size(); ++i) {
+            const SubLayerPlan &plan = plans[i];
+            for (size_t e = 0; e < plan.painted_masks_by_extruder.size() && e < 2; ++e)
+                if (!plan.painted_masks_by_extruder[e].empty()) {
+                    layer.h[e] += plan.flow_height;
+                    ++layer.passes;
+                }
+        }
+    }
+    return out;
+}
+
+// Share of tool 0 over each band of `band` layers; every layer must print with exactly one tool.
+std::vector<double> mixgrad_band_shares(const MixgradLayers &layers, size_t band)
+{
+    std::vector<double> shares;
+    for (size_t first = 0; first + band <= layers.size(); first += band) {
+        size_t t0 = 0;
+        for (size_t i = first; i < first + band; ++i) {
+            INFO("layer " << i);
+            REQUIRE(layers[i].size() == 1);
+            if (layers[i].begin()->first == 0)
+                ++t0;
+        }
+        shares.push_back(double(t0) / double(band));
+    }
+    return shares;
+}
+
+} // namespace
+
+TEST_CASE("Mixed Z gradient: an unpainted part ramps from start to end over its own height", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    // The mixed color sublayer key is off: whole-layer picks (with the key on, see the Ratio gradient cases below).
+    const bool tower = GENERATE(false, true);
+    INFO("prime tower " << tower);
+    Print       print;
+    Model       model;
+    MixgradOptions opt;
+    opt.tower = tower ? "default" : "";
+    // The cubes' centres: 105 and 135 mm.
+    const std::vector<MixgradLayers> objects = mixgrad_object_layers(slice_gradient_cubes(print, model, true, opt), { 105., 135. });
+    REQUIRE(objects[0].size() == 100);
+    REQUIRE(objects[1].size() == 50);
+    for (const PrintObject *object : print.objects())
+        CHECK(object->local_z_intervals().empty());
+
+    const std::vector<double> tall = mixgrad_band_shares(objects[0], 20);
+    REQUIRE(tall.size() == 5);
+    for (size_t k = 0; k < tall.size(); ++k)
+        CHECK(std::abs(tall[k] - (0.8 - 0.6 * (double(k) + 0.5) / 5.)) <= 0.06);
+    const std::vector<double> shorter = mixgrad_band_shares(objects[1], 10);
+    REQUIRE(shorter.size() == 5);
+    for (size_t k = 0; k < shorter.size(); ++k)
+        CHECK(std::abs(shorter[k] - (0.8 - 0.6 * (double(k) + 0.5) / 5.)) <= 0.11);
+
+    if (tower)
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+            for (size_t i = 1; i < layer.size(); ++i)
+                CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
+}
+
+TEST_CASE("Mixed Z gradient: a row without the gradient still alternates layers", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    Print       print;
+    Model       model;
+    const std::vector<MixgradLayers> objects = mixgrad_object_layers(slice_gradient_cubes(print, model, false, MixgradOptions{}), { 105., 135. });
+    REQUIRE(objects[0].size() == 100);
+    for (double share : mixgrad_band_shares(objects[0], 20))
+        CHECK(std::abs(share - 0.5) <= 0.06);
+}
+
+// Mixed Z gradient with the mixed color sublayer on (owner 2026-12-08, Bambu Studio 2.9.1's Mixed color sublayer):
+// an unpainted part on a gradient row prints every layer above the first as an A and a B pass whose heights follow
+// the Z ramp, "Full domain" off. The first layer is never split and prints the start component.
+// The thin-pass floor of a 0.4 nozzle is 0.08 mm (D5: 0.2 x nozzle, or the minimum layer height if higher), so at
+// 0.2 mm layers both passes fit only while each share is 40 % or more: the ramp here runs 58 % to 42 %.
+TEST_CASE("Mixed Z gradient: with the mixed color sublayer every layer splits into ramped passes", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const std::string tower = GENERATE(as<std::string>{}, "", "type1", "type2");
+    INFO("prime tower '" << tower << "'");
+    Print          print;
+    Model          model;
+    MixgradOptions opt;
+    opt.sublayer = true;
+    opt.tower    = tower;
+    opt.start    = 0.58f;
+    opt.end      = 0.42f;
+    const std::vector<MixgradLayers> objects = mixgrad_object_layers(slice_gradient_cubes(print, model, true, opt), { 105., 135. });
+    REQUIRE(print.objects().size() == 2);
+
+    for (size_t o = 0; o < 2; ++o) {
+        INFO("object " << o);
+        const PrintObject &object = *print.objects()[o];
+        REQUIRE(!object.local_z_intervals().empty());
+        const std::vector<MixgradPlanLayer> plan = mixgrad_plan_layers(object);
+        const size_t n = plan.size();
+        REQUIRE(n == (o == 0 ? 100u : 50u));
+        CHECK_FALSE(plan[0].split);
+        for (size_t i = 1; i < n; ++i) {
+            INFO("layer " << i);
+            REQUIRE(plan[i].split);
+            CHECK(plan[i].passes == 2);
+            CHECK_THAT(plan[i].h[0] + plan[i].h[1], WithinAbs(plan[i].base_height, 1e-6));
+            CHECK_THAT(plan[i].h[0] / plan[i].base_height, WithinAbs(mixgrad_target_a(opt, i, n), 0.005));
+        }
+
+        // The G-code: the first layer prints A alone; each band's extrusion follows the ramp. The first layer is
+        // left out of the bands: it is unsplit and, solid and wider, outweighs the layers above it.
+        REQUIRE(objects[o].size() == n);
+        REQUIRE(objects[o][0].size() == 1);
+        CHECK(objects[o][0].begin()->first == 0);
+        MixgradLayers above_first = objects[o];
+        above_first[0].clear();
+        const size_t              band   = n / 5;
+        const std::vector<double> shares = mixgrad_band_e_shares(above_first, band);
+        REQUIRE(shares.size() == 5);
+        for (size_t k = 0; k < shares.size(); ++k) {
+            double target = 0.;
+            for (size_t i = std::max<size_t>(1, k * band); i < (k + 1) * band; ++i)
+                target += mixgrad_target_a(opt, i, n);
+            target /= double((k + 1) * band - std::max<size_t>(1, k * band));
+            INFO("band " << k);
+            CHECK_THAT(shares[k], WithinAbs(target, 0.04));
+        }
+    }
+
+    if (!tower.empty())
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+            for (size_t i = 1; i < layer.size(); ++i)
+                CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
+}
+
+// A pass thinner than its floor is never printed (D5: 0.2 x nozzle, or the minimum layer height if higher; 0.08 mm
+// on a 0.4 nozzle). At 0.12 mm layers two passes never fit, so the object keeps the whole-layer picks: the same
+// G-code tool sequence as with the key off, one tool per layer, and no plan (owner's mixtest.3mf is such a case).
+TEST_CASE("Mixed Z gradient: a ramp no layer can split keeps the whole-layer picks", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    auto tool_sequence = [](const std::string &gcode) {
+        std::string        seq;
+        std::istringstream in(gcode);
+        std::string        line;
+        while (std::getline(in, line))
+            if (line.size() >= 2 && line[0] == 'T' && std::isdigit(static_cast<unsigned char>(line[1])))
+                seq += line.substr(0, 2);
+        return seq;
+    };
+    MixgradOptions opt;
+    opt.tower            = "type2";
+    opt.layer_height     = 0.12;
+    opt.min_layer_height = 0.08;
+    Print             print_off;
+    Model             model_off;
+    const std::string gcode_off = slice_gradient_cubes(print_off, model_off, true, opt);
+    opt.sublayer = true;
+    Print             print;
+    Model             model;
+    const std::string gcode = slice_gradient_cubes(print, model, true, opt);
+    for (const PrintObject *object : print.objects())
+        CHECK(object->local_z_intervals().empty());
+    CHECK(tool_sequence(gcode) == tool_sequence(gcode_off));
+    const std::vector<MixgradLayers> objects = mixgrad_object_layers(gcode, { 105., 135. });
+    REQUIRE(objects[0].size() > 100);
+    const size_t              band   = objects[0].size() / 5;
+    const std::vector<double> shares = mixgrad_band_shares(objects[0], band);
+    for (size_t k = 0; k < shares.size(); ++k) {
+        double target = 0.;
+        for (size_t i = k * band; i < (k + 1) * band; ++i)
+            target += mixgrad_target_a(opt, i, objects[0].size());
+        INFO("band " << k);
+        CHECK_THAT(shares[k], WithinAbs(target / double(band), 0.06));
+    }
+}
+
+// A ramp only part of which fits two passes over the floor (0.8 -> 0.2 at 0.2 mm layers, 0.08 mm floor: both passes
+// fit while each share is 40 % or more) is planned. Elsewhere the minor component's pass is skipped while under the
+// floor and its share carried over until it reaches the floor (the planner's D5 rule), so no pass is ever thinner
+// than 0.08 mm and those layers alternate one component / two passes. The bands follow the ramp either way.
+TEST_CASE("Mixed Z gradient: sublayer layers under the thin-pass floor print one component", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    // The one-component layers are filed under their one filament with a tower too (local_z_ratio_single_extruder):
+    // the tower's tool changes must still chain.
+    const std::string tower = GENERATE(as<std::string>{}, "", "type1", "type2");
+    INFO("prime tower '" << tower << "'");
+    Print          print;
+    Model          model;
+    MixgradOptions opt;
+    opt.sublayer = true;
+    opt.tower    = tower;
+    const std::vector<MixgradLayers> objects = mixgrad_object_layers(slice_gradient_cubes(print, model, true, opt), { 105., 135. });
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(!object.local_z_intervals().empty());
+    const std::vector<MixgradPlanLayer> plan = mixgrad_plan_layers(object);
+    const size_t n = plan.size();
+    REQUIRE(n == 100);
+    REQUIRE(objects[0].size() == n);
+    size_t two_pass = 0, one_pass = 0;
+    for (size_t i = 1; i < n; ++i) {
+        INFO("layer " << i);
+        REQUIRE(plan[i].split);
+        CHECK(plan[i].passes <= 2);
+        for (double h : plan[i].h)
+            CHECK((h == 0. || h >= 0.08 - 1e-6));
+        // The G-code prints the components the plan names.
+        CHECK(objects[0][i].size() == plan[i].passes);
+        (plan[i].passes >= 2 ? two_pass : one_pass) += 1;
+    }
+    CHECK(two_pass > 20);
+    CHECK(one_pass > 15);
+    const size_t band = n / 5;
+    for (size_t k = 0; k < 5; ++k) {
+        double a = 0., h = 0., target = 0.;
+        for (size_t i = std::max<size_t>(1, k * band); i < (k + 1) * band; ++i) {
+            a += plan[i].h[0];
+            h += plan[i].h[0] + plan[i].h[1];
+            target += mixgrad_target_a(opt, i, n) * plan[i].base_height;
+        }
+        INFO("band " << k);
+        REQUIRE(h > 0.);
+        CHECK_THAT(a / h, WithinAbs(target / h, 0.05));
+    }
+
+    if (!tower.empty())
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+            for (size_t i = 1; i < layer.size(); ++i)
+                CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
+}
+
+// The sublayer passes are for gradient rows only: an unpainted part on a plain (non-gradient) Ratio row keeps
+// its whole-layer alternation and no plan, as before.
+TEST_CASE("Mixed Z gradient: the sublayer key leaves an unpainted non-gradient row on whole layers", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    Print          print;
+    Model          model;
+    MixgradOptions opt;
+    opt.sublayer = true;
+    const std::vector<MixgradLayers> objects = mixgrad_object_layers(slice_gradient_cubes(print, model, false, opt), { 105., 135. });
+    for (const PrintObject *object : print.objects())
+        CHECK(object->local_z_intervals().empty());
+    REQUIRE(objects[0].size() == 100);
+    for (double share : mixgrad_band_shares(objects[0], 20))
+        CHECK(std::abs(share - 0.5) <= 0.06);
+}
+
+// Multi-colour gradient (colour stops, port of the gradient stops patch): an unpainted 20 mm cube on a 3-stop row
+// (1 held over 0-20 %, 2 over 40-60 %, 3 over 80-100 %) prints through the Ratio plan with the mixed color sublayer
+// key off, too. Inside each hold only that colour prints, the colours never come back once their range is over (no
+// stray layer from a 0 % component's carry), and with a tower the tower's tool changes chain.
+TEST_CASE("Mixed Z gradient: a 3-colour gradient on an unpainted part prints its stops in order", "[MixedSublayer][Slice][ZGradient][GradientStops]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const std::string tower = GENERATE(as<std::string>{}, "", "type1", "type2");
+    INFO("prime tower '" << tower << "'");
+    DynamicPrintConfig config = mixed_sublayer_config(false, false, { 0.4, 0.4, 0.4 });
+    config.set_num_extruders(3);
+    config.set_num_filaments(3);
+    config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75, 1.75, 1.75 };
+    config.option<ConfigOptionStrings>("filament_colour")->values  = { "#FF0000", "#00FF00", "#0000FF" };
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4, 0.4 };
+    config.option<ConfigOptionFloats>("min_layer_height")->values  = { 0.04, 0.04, 0.04 };
+    if (tower == "type1")
+        config.set_deserialize_strict({ { "wipe_tower_type", "type1" }, { "filament_map", "1,2,3" }, { "prime_tower_width", "35" } });
+    else if (tower == "type2")
+        config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, { "#FF0000", "#00FF00", "#0000FF" });
+    MixedFilament &row      = mgr.mixed_filaments().back();
+    row.gradient_enabled    = true;
+    row.gradient_stops      = { { 1, 0.f, 0.2f }, { 2, 0.4f, 0.6f }, { 3, 0.8f, 1.f } };
+    row.gradient_stop_curves = { {}, {} };
+    row.sublayer_method     = 3;
+    const std::string definitions = mgr.serialize_custom_entries();
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(definitions));
+    config.option<ConfigOptionBool>("enable_prime_tower")->value = !tower.empty();
+    config.set_deserialize_strict({
+        { "wipe_tower_x", "15" },
+        { "wipe_tower_y", "15" },
+        { "skirt_loops", "0" },
+        { "brim_type", "no_brim" },
+    });
+    Print        print;
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "gradient_stops_cube";
+    ModelVolume *v      = object->add_volume(TriangleMesh(its_make_cube(10., 10., 20.)));
+    v->config.set("extruder", 4); // the mixed row after 3 physical filaments
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    print.apply(model, config);
+    print.apply(model, config);
+    if (tower == "type1")
+        print.is_BBL_printer() = true;
+    print.set_status_silent();
+    {
+        // The loaded row is still a 3-stop Ratio row.
+        const MixedFilament *mf = print.mixed_filament_manager().mixed_filament_from_id(4, 3);
+        REQUIRE(mf != nullptr);
+        REQUIRE(mf->has_gradient_stops());
+    }
+    const std::string gcode = Test::gcode(print);
+    REQUIRE(print.has_wipe_tower() == !tower.empty());
+    if (tower == "type1")
+        REQUIRE(print.wipe_tower_type() == WipeTowerType::Type1);
+    else if (tower == "type2")
+        REQUIRE(print.wipe_tower_type() == WipeTowerType::Type2);
+    REQUIRE(!print.objects().front()->local_z_intervals().empty());
+
+    const MixgradLayers layers = mixgrad_object_layers(gcode, { 105. }).front();
+    REQUIRE(layers.size() == 100);
+    for (size_t i = 0; i < layers.size(); ++i) {
+        const double t = (2. * double(i) + 1.) / 200.;
+        INFO("layer " << i << " t " << t);
+        REQUIRE(!layers[i].empty());
+        auto prints = [&layers, i](int tool) { return layers[i].count(tool) != 0; };
+        if (t < 0.2) {
+            CHECK(layers[i].size() == 1);
+            CHECK(prints(0));
+        } else if (t > 0.4 && t < 0.6) {
+            CHECK(layers[i].size() == 1);
+            CHECK(prints(1));
+        } else if (t > 0.8) {
+            CHECK(layers[i].size() == 1);
+            CHECK(prints(2));
+        }
+        if (t > 0.4)
+            CHECK_FALSE(prints(0)); // colour 1 is done once colour 2 is held
+        if (t < 0.6)
+            CHECK_FALSE(prints(2)); // colour 3 does not start before colour 2's hold ends
+    }
+
+    if (!tower.empty())
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+            for (size_t i = 1; i < layer.size(); ++i)
+                CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
+}
+
+// Support filament matching names the support after the walls it touches, and an unpainted part on a mixed row has
+// the row's virtual id as its filament. The pass handed that id on as a tool: ToolOrdering scheduled it and GCode
+// switched to it, past the end of the per-filament tables (owner's 3-stop file: heap corruption, the app crashed
+// after "Detect overhangs for auto-lift"). Every support layer must name physical filaments only.
+TEST_CASE("Mixed Z gradient: support filament matching on a mixed-row part prints its support in physical filaments",
+          "[MixedSublayer][Slice][ZGradient][GradientStops][SupportFilamentMatching]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const bool        stops    = GENERATE(true, false);
+    const bool        sublayer = GENERATE(true, false);
+    const std::string tower    = GENERATE(as<std::string>{}, "", "type2");
+    INFO("stops " << stops << " sublayer key " << sublayer << " prime tower '" << tower << "'");
+    DynamicPrintConfig config = mixed_sublayer_config(sublayer, false, { 0.4, 0.4, 0.4 });
+    config.set_num_extruders(3);
+    config.set_num_filaments(3);
+    config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75, 1.75, 1.75 };
+    config.option<ConfigOptionStrings>("filament_colour")->values  = { "#FFFFFF", "#000000", "#9B9EA0" };
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4, 0.4 };
+    config.option<ConfigOptionFloats>("min_layer_height")->values  = { 0.04, 0.04, 0.04 };
+    if (tower == "type2")
+        config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
+    // The owner's row: 3 stops with holds, a 0.8 -> 0.2 transition curve, Ratio passes. The plain row is the
+    // same filaments as an ordinary 50/50 mix.
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, { "#FFFFFF", "#000000", "#9B9EA0" });
+    MixedFilament &row = mgr.mixed_filaments().back();
+    if (stops) {
+        row.gradient_enabled     = true;
+        row.gradient_stops       = { { 1, 0.f, 0.05f }, { 2, 0.45f, 0.55f }, { 3, 0.95f, 1.f } };
+        row.gradient_stop_curves = { { { 0.f, 0.8f }, { 1.f, 0.2f } }, {} };
+        row.sublayer_method      = 3;
+    }
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    config.option<ConfigOptionBool>("enable_prime_tower")->value = !tower.empty();
+    config.set_deserialize_strict({
+        { "layer_height", "0.12" },
+        { "initial_layer_print_height", "0.2" },
+        { "enable_support", "1" },
+        { "support_type", "normal(auto)" },
+        { "support_on_build_plate_only", "1" },
+        { "support_filament", "0" },
+        { "support_interface_filament", "0" },
+        { "support_filament_matching", "1" },
+        { "wipe_tower_x", "15" },
+        { "wipe_tower_y", "15" },
+        { "skirt_loops", "0" },
+        { "brim_type", "no_brim" },
+    });
+    // A stem under a wide cap: the cap's underside needs support.
+    TriangleMesh mesh = make_cube(10, 10, 6);
+    mesh.translate(10., 10., 0.);
+    TriangleMesh cap = make_cube(30, 30, 2);
+    cap.translate(0., 0., 6.);
+    mesh.merge(cap);
+    Print        print;
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "mixed_row_capped_stem";
+    ModelVolume *v      = object->add_volume(std::move(mesh));
+    v->config.set("extruder", 4); // the mixed row after 3 physical filaments
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    print.apply(model, config);
+    print.apply(model, config);
+    print.set_status_silent();
+    REQUIRE(print.mixed_filament_manager().mixed_filament_from_id(4, 3) != nullptr);
+    REQUIRE(print.mixed_filament_manager().mixed_filament_from_id(4, 3)->has_gradient_stops() == stops);
+    const std::string gcode = Test::gcode(print);
+    REQUIRE(!gcode.empty());
+    REQUIRE(print.has_wipe_tower() == !tower.empty());
+
+    const PrintObject &po        = *print.objects().front();
+    size_t             visited   = 0;
+    size_t             supported = 0;
+    for (const SupportLayer *layer : po.support_layers()) {
+        INFO("support layer at " << layer->print_z);
+        visited += layer->chameleon_interface_visited ? 1 : 0;
+        if (!layer->interface_by_extruder.empty() || !layer->support_fills.entities.empty())
+            ++supported;
+        for (const auto &[extruder, bucket] : layer->interface_by_extruder)
+            CHECK(extruder < 3);
+        CHECK(layer->chameleon_residual_extruder < 3);
+    }
+    REQUIRE(supported > 0);
+    REQUIRE(visited > 0); // the matching pass ran
+
+    // No tool past the physical filaments, in the G-code or on the tower.
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);)
+        if (line.size() >= 2 && line[0] == 'T' && std::isdigit(static_cast<unsigned char>(line[1]))) {
+            INFO(line);
+            CHECK(std::stoi(line.substr(1)) < 3);
+        }
+    if (!tower.empty())
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+            for (const WipeTower::ToolChangeResult &tc : layer)
+                CHECK(tc.new_tool < 3);
+}
+
+// A ramp that never reaches 40 % for its minor component (0.9 -> 0.7 at 0.2 mm, 0.08 mm floor) is still planned: the
+// layer holds both floors (0.16 mm), so the minor component's carried share prints a floor-height pass now and then.
+TEST_CASE("Mixed Z gradient: a ramp outside the split zone is planned with carried passes", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    Print          print;
+    Model          model;
+    MixgradOptions opt;
+    opt.sublayer = true;
+    opt.start    = 0.9f;
+    opt.end      = 0.7f;
+    slice_gradient_cubes(print, model, true, opt);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(!object.local_z_intervals().empty());
+    const std::vector<MixgradPlanLayer> plan = mixgrad_plan_layers(object);
+    size_t two_pass = 0;
+    double a = 0., h = 0.;
+    for (size_t i = 1; i < plan.size(); ++i) {
+        INFO("layer " << i);
+        for (double ph : plan[i].h)
+            CHECK((ph == 0. || ph >= 0.08 - 1e-6));
+        if (plan[i].passes >= 2)
+            ++two_pass;
+        a += plan[i].h[0];
+        h += plan[i].h[0] + plan[i].h[1];
+    }
+    CHECK(two_pass > 10);
+    REQUIRE(h > 0.);
+    CHECK_THAT(a / h, WithinAbs(0.8, 0.03));
+}

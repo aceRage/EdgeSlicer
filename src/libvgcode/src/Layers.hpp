@@ -26,8 +26,15 @@ public:
             for (std::size_t i = 0; i < TIME_MODES_COUNT; ++i)
                 m_items[layer_id].times[i] += times[i];
     }
+    // EDGE: time of the start G-code moves on this layer. It stays in the layer time; get_print_times() and
+    // get_layer_print_time() leave it out.
+    void add_prepare_time(std::size_t layer_id, const std::array<float, TIME_MODES_COUNT>& times) {
+        if (layer_id < m_items.size())
+            for (std::size_t i = 0; i < TIME_MODES_COUNT; ++i)
+                m_items[layer_id].prepare_times[i] += times[i];
+    }
     void reset();
-    
+
     bool empty() const { return m_items.empty(); }
     std::size_t count() const { return m_items.size(); }
 
@@ -37,6 +44,16 @@ public:
     float get_layer_time(ETimeMode mode, std::size_t layer_id) const {
         return (mode < ETimeMode::COUNT&& layer_id < m_items.size()) ?
             m_items[layer_id].times[static_cast<std::size_t>(mode)] : 0.0f;
+    }
+    // EDGE: the time printing the layer takes, without the start G-code (heating, homing, leveling, purge line).
+    // What the Layer Time view shows; get_times() / get_layer_time() keep the start G-code in the first layer.
+    std::vector<float> get_print_times(ETimeMode mode) const;
+    float get_layer_print_time(ETimeMode mode, std::size_t layer_id) const {
+        if (mode >= ETimeMode::COUNT || layer_id >= m_items.size())
+            return 0.0f;
+        const std::size_t m = static_cast<std::size_t>(mode);
+        const float       t = m_items[layer_id].times[m] - m_items[layer_id].prepare_times[m];
+        return t > 0.0f ? t : 0.0f;
     }
     float get_layer_z(std::size_t layer_id) const {
         return (layer_id < m_items.size()) ? m_items[layer_id].z : 0.0f;
@@ -48,7 +65,7 @@ public:
     void set_view_range(Interval::value_type min, Interval::value_type max) { m_view_range.set(min, max); }
     
     bool layer_contains_colorprint_options(std::size_t layer_id) const {
-        return (layer_id < m_items.size()) ? m_items[layer_id].contains_colorprint_options : false;
+        return (layer_id < m_items.size()) ? m_items[layer_id].colorprint_options > 0 : false;
     }
 
     std::size_t size_in_bytes_cpu() const;
@@ -59,11 +76,20 @@ private:
         float z{ 0.0f };
         Range range;
         std::array<float, TIME_MODES_COUNT> times{ 0.0f, 0.0f };
-        bool contains_colorprint_options{ false };
+        // EDGE: the part of `times` that is start G-code, see add_prepare_time()
+        std::array<float, TIME_MODES_COUNT> prepare_times{ 0.0f, 0.0f };
+        // the pauses and custom G-codes on the layer that are not part of a filament change, see update_colorprint_options()
+        uint32_t colorprint_options{ 0 };
     };
-    
+
+    void update_colorprint_options(const PathVertex& vertex);
+
     std::vector<Item> m_items;
     Range m_view_range;
+    // the layers of the pauses and custom G-codes since the last extrusion, and whether a tool change came since it, see
+    // update_colorprint_options()
+    std::vector<std::size_t> m_open_options;
+    bool m_tool_changed{ false };
 };
 
 } // namespace libvgcode

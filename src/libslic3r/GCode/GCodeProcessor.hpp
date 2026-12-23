@@ -7,12 +7,14 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/CustomGCode.hpp"
+#include "LayerTimeSpread.hpp"
 
 #include <cstdint>
 #include <array>
 #include <functional>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <vector>
 #include <mutex>
 #include <string>
@@ -320,6 +322,13 @@ inline bool is_bbl_special_tool_command(int tool_number)
         std::vector<CustomGCode::Item> custom_gcode_per_print_z;
         bool spiral_vase_mode{ false };
         float z_offset{ 0.0f };
+        // EDGE (consistent layer time PR 6): the "; CONSISTENT_LAYER_TIME" records, one per layer (index = the moves'
+        // layer_id; state None where the layer has no record), empty when the G-code has none (mode off). The
+        // tolerance comes from the config (consistent_layer_time_tolerance), -1 when the G-code does not carry it.
+        std::vector<ConsistentLayerTimeRecord> consistent_layer_time_records;
+        float consistent_layer_time_tolerance{ -1.f };
+        // EDGE (consistent layer time PR 7): the summary line after the layers (time added against the mode off).
+        ConsistentLayerTimeExportSummary consistent_layer_time_summary;
         //BBS
         std::vector<SliceWarning> warnings;
         int nozzle_hrc;
@@ -378,6 +387,9 @@ inline bool is_bbl_special_tool_command(int tool_number)
             custom_gcode_per_print_z = std::forward<Other>(other).custom_gcode_per_print_z;
             spiral_vase_mode = other.spiral_vase_mode;
             z_offset = other.z_offset;
+            consistent_layer_time_records = std::forward<Other>(other).consistent_layer_time_records;
+            consistent_layer_time_tolerance = other.consistent_layer_time_tolerance;
+            consistent_layer_time_summary = std::forward<Other>(other).consistent_layer_time_summary;
             warnings = std::forward<Other>(other).warnings;
             nozzle_hrc = std::forward<Other>(other).nozzle_hrc;
             nozzle_type = std::forward<Other>(other).nozzle_type;
@@ -435,6 +447,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
             Total_Cost_Placeholder,
             Total_Wipe_Tower_Cost_Placeholder,
             Total_Wipe_Tower_Filament_Placeholder,
+            // EDGE (consistent layer time PR 1): the "; layer time spread:" summary line, filled by run_post_process().
+            Layer_Time_Spread_Placeholder,
         };
 
         static const std::string& reserved_tag(ETags tag) { return s_IsBBLPrinter ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }
@@ -449,6 +463,9 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // Tracks G90 (absolute) / G91 (relative) positioning: a relative Z move is a
         // delta added to the running Z, not an absolute position (Snapmaker #1083 / #1191).
         static bool get_last_z_from_gcode(const std::string& gcode_str, double& z, double start_z);
+        // True when the block commands a toolhead move. Inert custom g-code (comments, M-codes,
+        // E-only G1) cannot invalidate the writer position; G28, Bambu M9711 and macro calls can.
+        static bool gcode_moves_toolhead(const std::string &gcode_str);
 
         static const float Wipe_Width;
         static const float Wipe_Height;
@@ -487,6 +504,18 @@ inline bool is_bbl_special_tool_command(int tool_number)
             float feedrate; // mm/s
 
             void reset();
+        };
+
+        // Klipper SAVE_GCODE_STATE: what RESTORE_GCODE_STATE puts back.
+        // Edge has no m_axis_origin_known / m_axis_position_known (Orca #18006 dropped those fields).
+        struct KlipperGCodeState
+        {
+            AxisCoords origin;                     // G92 offsets, mm
+            AxisCoords position;                   // mm, used by RESTORE_GCODE_STATE MOVE=1
+            float e_position;                      // E in G-code coordinates at save time, mm
+            EPositioningType global_positioning_type;
+            EPositioningType e_local_positioning_type;
+            float feedrate;                        // mm/s
         };
 
         struct CpColor
@@ -741,7 +770,16 @@ inline bool is_bbl_special_tool_command(int tool_number)
             double role_cache;
             std::map<ExtrusionRole, std::pair<double, double>> filaments_per_role;
 
+            // Tracks how far each filament is retracted behind the nozzle tip (in mm^3),
+            // used on SEMM printers with filament ramming (e.g. Prusa MMU) so cooling,
+            // stamping, and loading moves inside the cooling tube are not counted as extrusion.
+            std::vector<double> filament_retracted_volume;
+            bool recent_toolchange{ false };
+
             void reset();
+
+            void on_toolchange() { recent_toolchange = true; }
+            double apply_retraction_tracking(double extruded_volume, size_t filament_id, double parking_volume, double extra_loading_volume);
 
             void increase_support_caches(double extruded_volume);
             void increase_model_caches(double extruded_volume);
@@ -919,11 +957,16 @@ inline bool is_bbl_special_tool_command(int tool_number)
         AxisCoords m_end_position; // mm
         AxisCoords m_origin; // mm
         CachedPosition m_cached_position;
+        // Klipper SAVE_GCODE_STATE states by NAME.
+        std::unordered_map<std::string, KlipperGCodeState> m_klipper_gcode_states;
         bool m_wiping;
         bool m_flushing;
         // Between "; VFLUSH_START" and "; VFLUSH_END" (VFlush_Start_Tag).
         bool m_virtual_flushing;
         bool m_wipe_tower;
+        bool m_track_retracted_filament{ false };
+        float m_parking_position{ 0.0f };
+        float m_extra_loading_move{ 0.0f };
         float m_remaining_volume;
         bool m_manual_filament_change{ false };
         // BBS pre-cooling: where the time estimator booked each synchronising wait (a tool change, G4,
@@ -979,9 +1022,12 @@ inline bool is_bbl_special_tool_command(int tool_number)
         ExtrusionRole m_extrusion_role;
         unsigned char m_extruder_id;
         unsigned char m_last_extruder_id;
+        // Number of the last T command, even one naming a tool with no filament; -1 before any.
+        int m_selected_tool{-1};
         // False until the G-code selects its first filament. m_extruder_id starts at 0 only as a placeholder
         // (BambuStudio / OrcaSlicer start at -1): the first selection is a load, not a change away from filament 0.
         bool m_filament_selected;
+        int  m_locked_filament = -1; // see set_locked_filament()
         std::vector<int> m_output_tool_filaments; // Per-nozzle process P4: see set_output_tool_filaments()
         std::map<unsigned int, std::set<unsigned int>> m_first_layer_phase_layers; // see set_first_layer_phase_layers()
         ExtruderColors m_extruder_colors;
@@ -996,6 +1042,11 @@ inline bool is_bbl_special_tool_command(int tool_number)
         bool m_processing_start_custom_gcode;
         unsigned int m_g1_line_id;
         unsigned int m_layer_id;
+        // EDGE (consistent layer time PR 6): a "; CONSISTENT_LAYER_TIME" record read but not yet bound to a layer. The
+        // comment is written either just ahead of its layer's change tag or after it, so it belongs to the next layer
+        // change or to the layer of the next extruding move, whichever comes first.
+        std::optional<ConsistentLayerTimeRecord> m_clt_pending;
+        void bind_consistent_layer_time_record(size_t layer);
         CpColor m_cp_color;
         SeamsDetector m_seams_detector;
         OptionsZCorrector m_options_z_corrector;
@@ -1055,6 +1106,21 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // Per-nozzle process P4: the filament each G-code tool prints (output_tool_filaments), when the G-code names
         // assigned tools rather than filaments; empty otherwise. T<n> is read back as that filament.
         void set_output_tool_filaments(std::vector<int> tool_filaments) { m_output_tool_filaments = std::move(tool_filaments); }
+        // EdgeSlicer print modes (Copy / Mirror): the start G-code selects the right nozzle ("T1") for the firmware's
+        // copy macro, but every path prints with filament 1 on the left nozzle. Books what follows to that filament,
+        // without a filament change, and without writing a T command.
+        void select_filament_without_change(unsigned int id)
+        {
+            if (id >= m_result.extruders_count || id >= m_extruder_colors.size())
+                return;
+            m_extruder_id       = static_cast<unsigned char>(id);
+            m_cp_color.current  = m_extruder_colors[id];
+            m_filament_selected = true;
+        }
+        // EdgeSlicer print modes (Copy / Mirror): every T command of the G-code (the start G-code's "T0" and "T1") selects
+        // this filament: no filament change is counted or timed and no tool change move is stored. -1 (the default, and
+        // after reset()) reads T commands as usual. Set after reset(), before the start G-code is processed.
+        void set_locked_filament(int id) { m_locked_filament = id; }
         // Mixed first slab (review S3): per filament, the G-code layers (1-based, after the first) on which it still
         // prints its first layer because its bed slab is extruded there. A tool change pre-heat on those layers takes
         // the first layer temperature. Empty without a bed slab.
@@ -1209,6 +1275,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
 
         // Set extruder temperature
         void process_M104(const GCodeReader::GCodeLine& line);
+        // Store the nozzle temperature an M104 or M109 sets for the tool its T names
+        void set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature);
 
         // Set fan speed
         void process_M106(const GCodeReader::GCodeLine& line);
@@ -1251,6 +1319,10 @@ inline bool is_bbl_special_tool_command(int tool_number)
 
         // Klipper SET_VELOCITY_LIMIT
         void process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& line);
+
+        // Klipper SAVE_GCODE_STATE / RESTORE_GCODE_STATE
+        void process_SAVE_GCODE_STATE(const GCodeReader::GCodeLine& line);
+        void process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& line);
 
         // Set extrude factor override percentage
         void process_M221(const GCodeReader::GCodeLine& line);

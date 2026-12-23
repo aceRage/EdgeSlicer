@@ -5,6 +5,7 @@
   - [Inner/Outer/Inner](#innerouterinner)
   - [Outer/Inner](#outerinner)
   - [Print infill first](#print-infill-first)
+  - [Print infill first on first layer](#print-infill-first-on-first-layer)
 - [Wall loop direction](#wall-loop-direction)
 - [Surface flow ratio](#surface-flow-ratio)
 - [Only one wall](#only-one-wall)
@@ -47,6 +48,12 @@ When this option is enabled, the [infill](strength_settings_infill) and [top/bot
 ![infill-ghosting](https://github.com/SoftFever/OrcaSlicer/blob/main/doc/images/Wall-Order/infill-ghosting.png?raw=true)
 
 When using this option is recommended to use the [Precise Wall](quality_settings_precision#precise-wall), [Inner/Outer/Inner](#innerouterinner) wall printing order or reduce [Infill/Wall Overlap](strength_settings_infill#infill-wall-overlap) to avoid the infill pushing out the external wall.
+
+The first layer still prints its walls first, for bed adhesion, unless [Print infill first on first layer](#print-infill-first-on-first-layer) is enabled.
+
+### Print infill first on first layer
+
+Also print the infill before the walls on the first layer. When unchecked, the first layer always prints its walls first, which helps them stick to the bed. This option is shown only while Print infill first is on, and it is off by default.
 
 ## Wall loop direction
 
@@ -117,12 +124,11 @@ This is a native implementation of @Alexander-T-Moss [Small Area Flow Compensati
 
 ### Flow Compensation Model
 
-The model uses a list of Extrusion Length and Flow Correction Factor value pairs. Each pair defines how much flow should be used for a specific Extrusion Length.  
-For values between the listed points, the flow is calculated using linear interpolation.
+The model is a curve through Extrusion Length (mm) and Flow Correction Factor points. Open the editor with the **Set** button next to the setting to drag points on the graph, edit them in a table, or import/export CSV. Lengths and factors must strictly increase; the first length must be 0 and the last factor must be 1. Between points the slicer interpolates with PCHIP (the same curve the graph draws).
 
 ![flow-compensation-model-graph](https://github.com/SoftFever/OrcaSlicer/blob/main/doc/images/Wall-Order/flow-compensation-model-graph.png?raw=true)
 
-For example for the following model:
+Default points:
 
 | Extrusion Length | Flow Correction Factor |
 |------------------|------------------------|
@@ -136,18 +142,3 @@ For example for the following model:
 | 3                | 0.9231                 |
 | 5                | 0.952                  |
 | 10               | 1                      |
-
-You should write it as:
-
-```c++
-0,0;
-0.2,0.4444;
-0.4,0.6145;
-0.6,0.7059;
-0.8,0.7619;
-1.5,0.8571;
-2,0.8889;
-3,0.9231;
-5,0.9520;
-10,1;
-```

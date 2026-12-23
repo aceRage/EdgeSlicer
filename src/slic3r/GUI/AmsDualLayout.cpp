@@ -1,4 +1,5 @@
 #include "AmsDualLayout.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "AmsTypes.hpp"
 
 #include <algorithm>
@@ -16,7 +17,7 @@ uint32_t flag_bits_no_border(const std::string &str, int start, int count)
     std::string hex;
     hex.reserve(str.size());
     size_t i = 0;
-    while (i < str.size() && std::isspace(static_cast<unsigned char>(str[i])))
+    while (i < str.size() && Slic3r::is_ascii_space(static_cast<unsigned char>(str[i])))
         ++i;
     if (i + 1 < str.size() && str[i] == '0' && (str[i + 1] == 'x' || str[i + 1] == 'X'))
         i += 2;

@@ -1,4 +1,5 @@
 #include "MediaFilePanel.h"
+#include "libslic3r/AgentTestMode.hpp"
 #include "ImageGrid.h"
 #include "I18N.hpp"
 #include "GUI_App.hpp"
@@ -650,9 +651,11 @@ void MediaFilePanel::doAction(size_t index, int action)
 #ifdef __WXMSW__
                     auto             wfile = boost::filesystem::path(file.local_path).wstring();
                     SHELLEXECUTEINFO info{sizeof(info), 0, NULL, NULL, wfile.c_str(), L"", SW_HIDE};
-                    ::ShellExecuteEx(&info);
+                    if (!Slic3r::AgentTestMode::refuse("opening a downloaded file in another program"))
+                        ::ShellExecuteEx(&info);
 #else
-                    wxShell("open " + file.local_path);
+                    if (!Slic3r::AgentTestMode::refuse("opening a downloaded file in another program"))
+                        wxShell("open " + file.local_path);
 #endif
                 } else {
                     fs->DownloadCancel(index);

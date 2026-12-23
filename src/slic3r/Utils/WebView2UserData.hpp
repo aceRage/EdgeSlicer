@@ -22,6 +22,7 @@
 // the rules.
 
 #include <cctype>
+#include "libslic3r/AsciiCtype.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -42,7 +43,7 @@ inline bool env_on(const char *v)
         return false;
     std::string s(v);
     for (char &c : s)
-        c = char(std::tolower(static_cast<unsigned char>(c)));
+        c = char(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return s == "1" || s == "true" || s == "yes" || s == "on";
 }
 
@@ -75,7 +76,7 @@ inline std::string copy_folder_name(const std::string &exe_dir_utf8)
         if (c == '\\')
             c = '/';
         else
-            c = char(std::tolower(static_cast<unsigned char>(c)));
+            c = char(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     }
     while (norm.size() > 1 && norm.back() == '/')
         norm.pop_back();
@@ -97,7 +98,7 @@ inline std::string copy_folder_name(const std::string &exe_dir_utf8)
     for (unsigned char c : leaf_in) {
         if (leaf.size() >= 40)
             break;
-        leaf += (std::isalnum(c) || c == '-' || c == '_') ? char(c) : '_';
+        leaf += (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_') ? char(c) : '_';
     }
     if (leaf.empty())
         leaf = "copy";

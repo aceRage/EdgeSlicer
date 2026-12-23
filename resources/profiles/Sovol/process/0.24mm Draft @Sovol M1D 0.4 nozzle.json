@@ -1,0 +1,26 @@
+{
+    "type": "process",
+    "name": "0.24mm Draft @Sovol M1D 0.4 nozzle",
+    "inherits": "0.20mm Standard @Sovol M1D 0.4 nozzle",
+    "from": "system",
+    "setting_id": "fasf6GTgWbhm1Oe5",
+    "instantiation": "true",
+    "layer_height": "0.24",
+    "initial_layer_print_height": "0.2",
+    "min_width_top_surface": "100%",
+    "top_solid_infill_flow_ratio": "1",
+    "inner_wall_speed": "230",
+    "internal_solid_infill_speed": "180",
+    "gap_infill_speed": "180",
+    "sparse_infill_speed": "230",
+    "overhang_1_4_speed": "0",
+    "overhang_2_4_speed": "50",
+    "overhang_3_4_speed": "30",
+    "overhang_4_4_speed": "10",
+    "seam_gap": "15%",
+    "slowdown_for_curled_perimeters": "0",
+    "prime_volume": "54",
+    "compatible_printers": [
+        "Sovol M1D 0.4 nozzle"
+    ]
+}

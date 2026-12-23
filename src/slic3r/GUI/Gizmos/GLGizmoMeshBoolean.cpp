@@ -496,6 +496,7 @@ void GLGizmoMeshBoolean::generate_new_volume(bool delete_input, const TriangleMe
         busy = std::make_unique<wxBusyCursor>();
 
     ModelVolume* new_volume = nullptr;
+    const bool was_sinking = curr_model_object->min_z() < SINKING_Z_THRESHOLD;
     {
         // One undo step for the boolean and the tool part's deletion: TakeSnapshot holds
         // back the "Delete part" snapshot the object list would take in between, which
@@ -513,12 +514,12 @@ void GLGizmoMeshBoolean::generate_new_volume(bool delete_input, const TriangleMe
             items.emplace_back(ItemType::itVolume, obj_idx, m_tool.volume_idx);
             wxGetApp().obj_list()->delete_from_model_and_list(items);
         }
-    }
 
-    //bool sinking = curr_model_object->bounding_box().min.z() < SINKING_Z_THRESHOLD;
-    //if (!sinking)
-    //    curr_model_object->ensure_on_bed();
-    //curr_model_object->sort_volumes(true);
+        // Put the object back on the bed, unless it was sinking and still is. The result may end
+        // above the bed, or just below it, since mcut nudges the tool by a few microns when the
+        // parts share a plane. ensure_on_bed() leaves an object with Auto-Drop off where it is.
+        curr_model_object->ensure_on_bed_after_boolean(was_sinking);
+    }
 
     wxGetApp().plater()->update();
     wxGetApp().obj_list()->select_item([this, new_volume]() {

@@ -1,4 +1,5 @@
 #include "MsgDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "RemoteAccess.hpp"
 #include <boost/log/trivial.hpp>
 
@@ -728,7 +729,7 @@ wxBoxSizer *Newer3mfVersionDialog::get_btn_sizer()
             EndModal(wxID_OK);
             if (wxGetApp().app_config->has("app", "cloud_software_url")) {
                 std::string download_url = wxGetApp().app_config->get("app", "cloud_software_url");
-                wxLaunchDefaultBrowser(download_url);
+                Slic3r::GUI::launch_default_browser(download_url);
             } else {
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "Bambu Studio conf has no cloud_software_url and file_version: " << m_file_version->to_string()
                                         << " and cloud_version: " << m_cloud_version->to_string();

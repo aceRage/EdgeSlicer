@@ -1,0 +1,14 @@
+{
+	"type": "filament",
+	"name": "Elegoo PLA-CF @base NEP",
+	"inherits": "Elegoo PLA @base NEP",
+	"from": "system",
+	"filament_id": "OFln72PT",
+	"instantiation": "false",
+	"filament_density": [
+		"1.24"
+	],
+	"nozzle_temperature_range_low": [
+		"210"
+	]
+}

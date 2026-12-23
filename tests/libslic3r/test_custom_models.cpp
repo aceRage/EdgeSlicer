@@ -21,17 +21,21 @@ namespace cm = Slic3r::custom_models;
 
 namespace {
 
-// A scratch folder per test case, removed at the end.
+// A scratch folder per test case, removed at the end. temporary_dir() is restored too: a case
+// may point it into this folder, and a later case in the same process (another file, when the
+// suite runs in shards) would otherwise write into the removed folder.
 struct ScratchDir
 {
-    fs::path path;
-    ScratchDir()
+    fs::path    path;
+    std::string previous_temporary_dir;
+    ScratchDir() : previous_temporary_dir(Slic3r::temporary_dir())
     {
         path = fs::temp_directory_path() / fs::unique_path("snorca_custom_models_%%%%-%%%%-%%%%");
         fs::create_directories(path);
     }
     ~ScratchDir()
     {
+        Slic3r::set_temporary_dir(previous_temporary_dir);
         boost::system::error_code ec;
         fs::remove_all(path, ec);
     }

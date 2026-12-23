@@ -2,6 +2,8 @@
 // transport. The sockets live in ElegooCc2Net.cpp.
 
 #include "ElegooCc2.hpp"
+#include <cstdlib>
+#include "libslic3r/AsciiCtype.hpp"
 #include "ElegooStartPrint.hpp"
 
 #include <algorithm>
@@ -136,6 +138,32 @@ bool parse_system_info(const std::string& body, std::string& serial, std::string
     return true;
 }
 
+int system_info_error_code(const std::string& body)
+{
+    const json j = parse_object(body);
+    if (j.is_null())
+        return 0;
+    const int code = int_at(j, "error_code", 0);
+    return code;
+}
+
+ConnectFailure classify_connect_failure(const std::string& transport_error, unsigned http_status, int api_error_code)
+{
+    if (http_status == 401 || http_status == 403 || api_error_code != 0)
+        return ConnectFailure::WrongCode;
+    // Http's curl errors end in "[Error <code>]".
+    const std::string tag = "[Error ";
+    const size_t      at  = transport_error.rfind(tag);
+    if (at != std::string::npos) {
+        const int code = std::atoi(transport_error.c_str() + at + tag.size());
+        if (code == 28 || code == 7)    // CURLE_OPERATION_TIMEDOUT, CURLE_COULDNT_CONNECT
+            return ConnectFailure::Unreachable;
+        if (code == 5 || code == 6)     // CURLE_COULDNT_RESOLVE_PROXY, CURLE_COULDNT_RESOLVE_HOST
+            return ConnectFailure::HostNotFound;
+    }
+    return ConnectFailure::BadResponse;
+}
+
 bool parse_upload_reply(const std::string& body, std::string& error)
 {
     const json j = parse_object(body);
@@ -165,7 +193,7 @@ std::string describe_upload_failure(const std::string& body, const std::string& 
         return std::string();
     std::string out = error_text(code);
     std::string md5 = str_at(j, "md5");
-    std::transform(md5.begin(), md5.end(), md5.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(md5.begin(), md5.end(), md5.begin(), [](unsigned char c) { return static_cast<char>(Slic3r::ascii_tolower(c)); });
     auto it = j.find("offset");
     const bool has_offset = it != j.end() && (it->is_number_integer() || it->is_number_unsigned());
     if (has_offset || !md5.empty()) {

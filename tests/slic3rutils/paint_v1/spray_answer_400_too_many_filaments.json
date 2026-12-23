@@ -1,0 +1,5 @@
+{
+  "code": "too_many_filaments",
+  "error": "The airbrush sprays at most 8 different filaments per part. Erase one of them first, or pick a filament this part already uses.",
+  "volume": 0
+}

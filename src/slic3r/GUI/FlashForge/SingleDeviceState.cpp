@@ -1,4 +1,5 @@
 #include "SingleDeviceState.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/BitmapCache.hpp"
@@ -1517,7 +1518,7 @@ void SingleDeviceState::lostFocusmodifyTemp()
 
 void SingleDeviceState::openPrintCheck() 
 { 
-    wxLaunchDefaultBrowser("https://www.obico.io/", wxBROWSER_NEW_WINDOW);
+    Slic3r::GUI::launch_default_browser("https://www.obico.io/", wxBROWSER_NEW_WINDOW);
 }
 
 void SingleDeviceState::setDisabledExtruderCtrl(bool b) 

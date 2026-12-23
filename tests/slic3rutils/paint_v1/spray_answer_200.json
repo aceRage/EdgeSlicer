@@ -1,0 +1,45 @@
+{
+  "cost": {
+    "layers": 100,
+    "ms": 0.141541,
+    "multi_tool_layers": 16,
+    "purge_g": 4.918666666666667,
+    "purge_mm3": 3966.666666666667,
+    "swap_seconds": 1020.0,
+    "swap_time_assumed": true,
+    "swaps": 17,
+    "warn_purge": false,
+    "warn_time": false
+  },
+  "ok": true,
+  "revision": "8be6921b5fa80b98",
+  "triangles": 0,
+  "undo_label": "Spray from tablet",
+  "volumes": [
+    {
+      "bake": {
+        "grain_top_mm": 1.0,
+        "grain_wall_mm": 1.0,
+        "leaves_airbrushed": 1560,
+        "leaves_evaluated": 49152,
+        "leaves_kept": 0,
+        "leaves_mix": 0,
+        "leaves_speck": 1560,
+        "ms": 12.626917,
+        "top_tone_fallback": false,
+        "triangles_owned": 4,
+        "triangles_touched_up": 0
+      },
+      "cells": 897,
+      "field_revision": "5a1bf9d472d7a43a",
+      "grain_mm": 1.0,
+      "index": 0,
+      "seed": 7,
+      "slots": [
+        2,
+        3
+      ],
+      "touchups": false
+    }
+  ]
+}

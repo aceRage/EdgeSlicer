@@ -1,4 +1,5 @@
 #include "common_func.hpp"
+#include "McpLaunchGuard.hpp"
 #include <boost/asio/ip/host_name.hpp>
 
 #ifdef _WIN32
@@ -30,6 +31,8 @@
 #include <filesystem>
 #include <fstream>
 #include <vector>
+#include <cstdio>
+#include <cstdlib>
 #include <nlohmann/json.hpp>
 
 #ifdef __linux__
@@ -48,6 +51,8 @@ static std::string get_linux_config_dir()
 // The --datadir given on the command line, UTF-8; empty when there was none. Set by
 // common::set_datadir_from_command_line() before initSentry() runs.
 static std::string g_datadir_override;
+// --mcp / --mcp-port as the command line gave them, read with --datadir.
+static Slic3r::McpLaunchGuard::Request g_mcp_request;
 
 #ifdef _WIN32
 static std::string wide_to_utf8(const wchar_t* w)
@@ -175,8 +180,26 @@ namespace common
                 ++i;
             } else if (a.rfind("--datadir=", 0) == 0) {
                 g_datadir_override = a.substr(10);
+            } else if (a == "--mcp" || a.rfind("--mcp=", 0) == 0) {
+                g_mcp_request.mcp = true;
+            } else if (a == "--mcp-port" || a.rfind("--mcp-port=", 0) == 0) {
+                // The port alone asks for the endpoint too, as upstream's does.
+                g_mcp_request.mcp      = true;
+                g_mcp_request.has_port = true;
+                std::string value;
+                if (a == "--mcp-port") {
+                    if (i + 1 < argc)
+                        value = args[size_t(i) + 1];
+                    ++i;
+                } else {
+                    value = a.substr(11);
+                }
+                g_mcp_request.port_ok = !value.empty() && value.size() <= 5 &&
+                                        value.find_first_not_of("0123456789") == std::string::npos;
+                g_mcp_request.port    = g_mcp_request.port_ok ? std::atoi(value.c_str()) : 0;
             }
         }
+        g_mcp_request.datadir = g_datadir_override;
     }
 
     void set_datadir_from_command_line(int argc, char** argv)
@@ -198,6 +221,46 @@ namespace common
 #endif
 
     std::string datadir_override() { return g_datadir_override; }
+
+    void read_mcp_from_command_line(int argc, char** argv)
+    {
+        const std::string keep = g_datadir_override;
+        set_datadir_from_command_line(argc, argv);
+        g_datadir_override = keep;
+    }
+
+    bool mcp_requested() { return g_mcp_request.mcp; }
+
+    int mcp_port() { return g_mcp_request.has_port && g_mcp_request.port_ok ? g_mcp_request.port : 0; }
+
+    std::string mcp_launch_refusal()
+    {
+        if (!g_mcp_request.mcp)
+            return {};
+        // The folders that hold real profiles: the per-user application data folder as a whole (EdgeSlicer's own
+        // folder, the ones it was renamed from and other slicers' all sit in it) and the portable data_dir.
+        std::vector<std::filesystem::path> roots;
+#ifdef _WIN32
+        PWSTR psz = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &psz)) && psz != nullptr)
+            roots.emplace_back(psz);
+        if (psz != nullptr)
+            CoTaskMemFree(psz);
+#elif __APPLE__
+        if (const char* home = getenv("HOME"); home != nullptr && home[0] != 0)
+            roots.emplace_back(std::filesystem::path(home) / "Library" / "Application Support");
+#else
+        if (const std::string dir = get_linux_config_dir(); !dir.empty())
+            roots.emplace_back(std::filesystem::path(dir).parent_path());
+#endif
+        std::filesystem::path app_folder = executable_dir();
+#ifdef __APPLE__
+        app_folder = app_folder.parent_path().parent_path().parent_path();
+#endif
+        if (!app_folder.empty())
+            roots.emplace_back(app_folder / "data_dir");
+        return Slic3r::McpLaunchGuard::refusal(g_mcp_request, path_from_utf8(g_mcp_request.datadir), roots);
+    }
 
     bool is_relaunch_after_arg(const char* arg) { return arg != nullptr && std::strcmp(arg, "--relaunch-after") == 0; }
 #ifdef _WIN32

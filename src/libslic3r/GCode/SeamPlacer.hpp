@@ -216,8 +216,13 @@ public:
                                                                   bool use_painted_seams,
                                                                   const std::function<void(void)> &throw_if_canceled_func);
 private:
+  // Makes the object's entry in m_seam_per_object and fills it (init_object_seams()).
   void init_object(const Print &print, const PrintObject *po, SeamPosition seam_position, bool prefer_part_joints,
                    bool use_painted_seams, const std::function<void(void)> &throw_if_canceled_func);
+  // Fills the object's entry, which must exist: it only looks the entry up, so that init() can fill the entries of
+  // several objects at once (OrcaSlicer #17335).
+  void init_object_seams(const Print &print, const PrintObject *po, SeamPosition seam_position, bool prefer_part_joints,
+                         bool use_painted_seams, const std::function<void(void)> &throw_if_canceled_func);
   void gather_seam_candidates(const PrintObject *po, const SeamPlacerImpl::GlobalModelInfo &global_model_info,
                               PreciseSeam::PreciseSeamWarnings *warnings = nullptr);
   void calculate_candidates_visibility(const PrintObject *po,

@@ -338,6 +338,11 @@ std::vector<UntrustedSetting> find_untrusted_settings(const DynamicPrintConfig &
 std::size_t neutralize_settings(DynamicPrintConfig &cfg, const std::vector<UntrustedSetting> &found,
                                 const DynamicPrintConfig *baseline);
 
+// Whether a file's untrusted settings may be offered for keeping. `someone_can_answer`: a person is at the PC (the
+// app is not hidden or phone-driven). In agent test mode the answer would come from the agent that opened the file,
+// so nothing is offered and the settings are removed, as when nobody can answer.
+bool may_ask_to_keep_untrusted(bool someone_can_answer);
+
 } // namespace untrusted
 } // namespace Slic3r
 

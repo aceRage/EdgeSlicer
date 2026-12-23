@@ -31,8 +31,9 @@ TEST_CASE("tab visibility: Prepare, Preview and Device are locked", "[TabVisibil
         CHECK(TabVisibility::is_locked(k));
         CHECK_FALSE(TabVisibility::can_hide(k));
     }
-    for (const char *k : {"home", "showcase", "stream", "printers", "project", "calibration", "layerling", "plugin:a/b"})
+    for (const char *k : {"home", "showcase", "stream", "printers", "project", "calibration", "layerling", "worklist", "plugin:a/b"})
         CHECK(TabVisibility::can_hide(k));
+    CHECK(std::string(TabVisibility::worklist_key()) == "worklist");
     CHECK_FALSE(TabVisibility::can_hide(""));
 
     std::set<std::string> hidden;

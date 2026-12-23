@@ -1,4 +1,5 @@
 #include "BlenderLauncher.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include <cctype>
 
@@ -205,6 +206,7 @@ bool launch(const std::vector<std::string> &argv) { return ExternalEditor::launc
 
 bool run_and_wait(const std::vector<std::string> &argv, std::string &output, int &exit_code)
 {
+    if (Slic3r::AgentTestMode::refuse("starting Blender")) return false;
     output.clear();
     exit_code = -1;
     if (argv.empty())

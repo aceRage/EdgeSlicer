@@ -1,4 +1,5 @@
 #include "MixedColorMatchHelpers.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "MixedGradientSelector.hpp"
 #include <unordered_map>
 #include <unordered_set>
@@ -1235,7 +1236,7 @@ static std::string normalize_filament_type(const std::string& type)
     // negative char (signed byte >= 0x80, e.g. a non-ASCII filament_type) is UB. The lambda
     // forces the unsigned char conversion the C API expects.
     std::transform(normalized.begin(), normalized.end(), normalized.begin(),
-                   [](unsigned char c) { return std::toupper(c); });
+                   [](unsigned char c) { return Slic3r::ascii_toupper(c); });
     return normalized;
 }
 

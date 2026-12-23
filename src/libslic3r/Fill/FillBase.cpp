@@ -48,6 +48,7 @@ Fill* Fill::new_from_type(const InfillPattern type)
 {
     switch (type) {
     case ipConcentric:          return new FillConcentric();
+    case ipContourConcentric:   return new FillContourConcentric();
     case ipSpiralInset:         return new FillSpiralInset();
     case ipHoneycomb:           return new FillHoneycomb();
     case ipLateralHoneycomb:         return new FillLateralHoneycomb();
@@ -185,7 +186,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
         // Orca: a forced surface fill order must survive the G-code path planner, which would
         // otherwise re-chain and possibly reverse the paths. The same applies to the flow rate
         // calibration's special toolpath order.
-        const bool keep_fill_order = params.fill_order != SurfaceFillOrder::Default;
+        const bool keep_fill_order = params.fill_order != SurfaceFillOrder::Default || params.global_fill;
         if (is_flow_calib || keep_fill_order) {
             eec->no_sort = true;
         }
@@ -669,10 +670,20 @@ static inline double take_ccw_limited(Polyline &pl, const Points &contour, const
 static void take(Polyline &pl1, const Polyline &pl2, const Points &contour, size_t idx_start, size_t idx_end, bool clockwise)
 {
 #ifndef NDEBUG
-	assert(idx_start != idx_end);
     assert(pl1.size() >= 2);
     assert(pl2.size() >= 2);
 #endif /* NDEBUG */
+
+    // Orca #18228 (Bambu b049b1e82b): both ends snapped to one contour point (a gyroid crest on the border):
+    // join them instead of looping the contour, which take_cw_full() / take_ccw_full() would walk all around.
+    // EdgeSlicer: our multiline_fill() shifts copies sideways, and a short copy may snap onto both ends of its twin.
+    // Joining those would print the line there and back; keep the old contour walk for that case.
+    if (idx_start == idx_end &&
+        !(pl1.size() == pl2.size() && std::equal(pl1.points.begin(), pl1.points.end(), pl2.points.rbegin()))) {
+        assert(pl1.points.back() == contour[idx_start] && pl2.points.front() == contour[idx_start]);
+        pl1.points.insert(pl1.points.end(), pl2.points.begin() + 1, pl2.points.end());
+        return;
+    }
 
 	{
 		// Reserve memory at pl1 for the connecting contour and pl2.
@@ -1841,6 +1852,87 @@ void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Po
             if (cp.contour_idx != boundary_idx_unconnected && cp.next_on_contour != &cp && cp.could_connect_next())
                 arches.push_back({ &cp, path_length_along_contour_ccw(&cp, cp.next_on_contour, graph.boundary_params[cp.contour_idx].back()) });
         std::sort(arches.begin(), arches.end(), [](const auto& l, const auto& r) { return l.arc_length < r.arc_length; });
+
+        // EdgeSlicer (as upstream Orca): the arcs are taken greedily, shortest first. Many arcs are about equally
+        // long (the joins between parallel lines along a straight wall), and their order then follows the rounding
+        // of the contour parameters (thus where the boundary starts) and the order of the lines, so a wall could be
+        // joined in two phases that meet out of step and split the infill into several paths. Also try taking equal
+        // arcs in their order along the contour, both ways, and keep the order that joins the most lines. This
+        // estimates the loops below on a copy of the end flags; it does not change the graph.
+        auto end_index   = [&graph](const ContourIntersectionPoint *cp) { return size_t(cp - graph.map_infill_end_point_to_boundary.data()); };
+        auto count_joins = [&](const std::vector<Arc> &order) {
+            std::vector<char> consumed(graph.map_infill_end_point_to_boundary.size());
+            for (size_t i = 0; i < consumed.size(); ++ i)
+                consumed[i] = graph.map_infill_end_point_to_boundary[i].consumed;
+            std::vector<size_t> parent(infill_ordered.size());
+            std::iota(parent.begin(), parent.end(), 0);
+            auto find = [&parent](size_t i) {
+                while (parent[i] != i)
+                    i = parent[i] = parent[parent[i]];
+                return i;
+            };
+            size_t joins = 0;
+            for (const Arc &arc : order) {
+                const size_t end1 = end_index(arc.intersection), end2 = end_index(arc.intersection->next_on_contour);
+                if (consumed[end1] || consumed[end2] || (params.multiline > 1 && arc.arc_length < scale_(spacing) * params.multiline))
+                    continue;
+                const size_t polyline1 = find(end1 / 2), polyline2 = find(end2 / 2);
+                if (polyline1 == polyline2)
+                    continue;
+                if (arc.arc_length < anchor_length_max) {
+                    parent[polyline2] = polyline1;
+                    ++ joins;
+                } else if (anchor_length <= SCALED_EPSILON)
+                    continue;
+                consumed[end1] = consumed[end2] = 1;
+            }
+            // The pass that joins the remaining open ends to a neighbour along the contour.
+            for (size_t end = 0; end < consumed.size(); ++ end) {
+                const ContourIntersectionPoint &cp = graph.map_infill_end_point_to_boundary[end];
+                if (consumed[end] || cp.contour_idx == boundary_idx_unconnected)
+                    continue;
+                const double length = graph.boundary_params[cp.contour_idx].back();
+                auto open = [&](const ContourIntersectionPoint *other, bool trimmed) {
+                    return other != &cp && ! consumed[end_index(other)] && ! trimmed;
+                };
+                const double lprev = open(cp.prev_on_contour, cp.prev_trimmed || cp.prev_on_contour->next_trimmed) ?
+                    path_length_along_contour_ccw(cp.prev_on_contour, &cp, length) : std::numeric_limits<double>::max();
+                const double lnext = open(cp.next_on_contour, cp.next_trimmed || cp.next_on_contour->prev_trimmed) ?
+                    path_length_along_contour_ccw(&cp, cp.next_on_contour, length) : std::numeric_limits<double>::max();
+                consumed[end] = anchor_length > SCALED_EPSILON;
+                for (const double l : { std::min(lprev, lnext), std::max(lprev, lnext) }) {
+                    if (l == std::numeric_limits<double>::max() || l > anchor_length_max)
+                        break;
+                    const size_t other = end_index(l == lprev ? cp.prev_on_contour : cp.next_on_contour);
+                    const size_t polyline1 = find(end / 2), polyline2 = find(other / 2);
+                    if (polyline1 == polyline2)
+                        continue;
+                    parent[polyline2] = polyline1;
+                    consumed[end] = consumed[other] = 1;
+                    ++ joins;
+                    break;
+                }
+            }
+            return joins;
+        };
+        size_t best_joins = count_joins(arches);
+        // Arcs within half a line spacing of each other count as equally long.
+        const double bucket = 0.5 * scale_(spacing);
+        for (const bool backwards : { false, true }) {
+            std::vector<Arc> along_contour = arches;
+            std::sort(along_contour.begin(), along_contour.end(), [bucket, backwards](const Arc &l, const Arc &r) {
+                const long long bucket_l = std::llround(l.arc_length / bucket), bucket_r = std::llround(r.arc_length / bucket);
+                if (bucket_l != bucket_r)
+                    return bucket_l < bucket_r;
+                if (l.intersection->contour_idx != r.intersection->contour_idx)
+                    return l.intersection->contour_idx < r.intersection->contour_idx;
+                return backwards ? l.intersection->param > r.intersection->param : l.intersection->param < r.intersection->param;
+            });
+            if (const size_t joins = count_joins(along_contour); joins > best_joins) {
+                best_joins = joins;
+                arches     = std::move(along_contour);
+            }
+        }
     }
 
     //FIXME improve the Traveling Salesman problem with 2-opt and 3-opt local optimization.
@@ -3087,7 +3179,7 @@ void multiline_outlines(Polylines &polylines, const FillParams &params, float sp
         }
         const float delta = float(scale_(t));
         // Mitered corners keep the lines parallel.
-        for (const Polygon &ring : offset(polylines, delta, ClipperLib::jtMiter, DefaultMiterLimit, ClipperLib::etOpenRound, 0.002 * delta))
+        for (const Polygon &ring : offset(polylines, delta, jtMiter, DefaultMiterLimit, etOpenRound, 0.002 * delta))
             if (ring.size() >= 3)
                 all_polylines.emplace_back(ring.split_at_first_point());
     }

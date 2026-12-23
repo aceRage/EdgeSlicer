@@ -1,6 +1,7 @@
 // The pure half of ElegooCc2Status.hpp: merging the CC2's status and turning it into a printer row.
 
 #include "ElegooCc2Status.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "ElegooCc2.hpp"
 #include "ElegooSdcp.hpp"
 
@@ -228,7 +229,7 @@ std::string phase_text(const Status& s)
     if (m == MS_IDLE || m < 0) return std::string();
     // Anything else the machine is doing, in the send dialog's words, capitalised.
     std::string t = state_name(m);
-    if (!t.empty()) t[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(t[0])));
+    if (!t.empty()) t[0] = static_cast<char>(Slic3r::ascii_toupper(static_cast<unsigned char>(t[0])));
     return t;
 }
 

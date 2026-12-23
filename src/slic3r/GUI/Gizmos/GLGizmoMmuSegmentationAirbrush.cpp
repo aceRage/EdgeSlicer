@@ -43,6 +43,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <future>
 #include <optional>
 #include <random>
@@ -179,9 +180,11 @@ struct GLGizmoMmuSegmentation::AirbrushState
         std::unordered_map<uint64_t, Chunk>        chunks;
         uint32_t serial       = 0;   // strokes (and parameter changes) so far
         uint32_t baked_serial = 0;   // ... of which the model's paint has these
-        bool     foreign        = false;   // the last bake stopped: paint edited elsewhere
+        // The last bake stopped: a legacy record (no BakeRecord::baked) whose paint was edited
+        // elsewhere and could not be told from the spray. Edits on a current record are kept.
+        bool     foreign        = false;
         bool     stale          = false;   // ... the record belongs to another mesh
-        bool     overwrite_next = false;   // the user said "re-bake over it"
+        bool     overwrite_next = false;   // the user said "Reset to spray"
 
         bool needs_bake(bool in_stroke) const { return field && !in_stroke && serial > baked_serial && !foreign && !stale; }
     };
@@ -258,6 +261,10 @@ struct GLGizmoMmuSegmentation::AirbrushState
 
     std::unique_ptr<wxTimer> timer;
 
+    // Does a part carry touch-ups made with other tools on airbrushed areas ("Reset to spray")?
+    // Per volume, for the paint timestamp it was worked out for.
+    std::map<size_t, std::pair<ObjectBase::Timestamp, bool>> touchups;
+
     bool baking() const { return bake.valid(); }
     // A part being sprayed or dragged on is not baked until the release.
     bool in_stroke(int idx) const { return idx == stroke_mesh || idx == fill_mesh; }
@@ -321,16 +328,7 @@ GLGizmoMmuSegmentation::AirbrushState &GLGizmoMmuSegmentation::airbrush()
 float GLGizmoMmuSegmentation::airbrush_printer_nozzle() const
 {
     const PresetBundle *bundle = wxGetApp().preset_bundle;
-    if (bundle == nullptr)
-        return 0.f;
-    const auto *opt = bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (opt == nullptr)
-        return 0.f;
-    float finest = 0.f;
-    for (double d : opt->values)
-        if (d > 0. && (finest == 0.f || float(d) < finest))
-            finest = float(d);
-    return finest;
+    return bundle == nullptr ? 0.f : Airbrush::finest_nozzle(bundle->printers.get_edited_preset().config);
 }
 
 bool GLGizmoMmuSegmentation::airbrush_owns_mouse() const
@@ -894,6 +892,15 @@ void GLGizmoMmuSegmentation::airbrush_flush_pending(bool commit)
     airbrush_finish_pending();
 }
 
+void GLGizmoMmuSegmentation::airbrush_on_tool_switch(wchar_t old_tool, wchar_t new_tool)
+{
+    if (old_tool != ImGui::AirbrushPaintIcon || new_tool == ImGui::AirbrushPaintIcon)
+        return;
+    // Bake what is waiting (and wait for a bake already running) before the other tool touches the
+    // paint; the next bake then keeps that tool's edits (TouchUps).
+    airbrush_flush_pending(true);
+}
+
 void GLGizmoMmuSegmentation::airbrush_after_remap(ModelObject *mo, const EnforcerBlockerStateMap &state_map)
 {
     if (mo == nullptr)
@@ -977,6 +984,11 @@ void GLGizmoMmuSegmentation::airbrush_start_bake()
         ab.bake_copy_ms      = ms_since(t0);
         job.mesh             = p.mesh;
         job.current          = mv->mmu_segmentation_facets.get_data();
+        // The field as last baked: for a legacy record it finds the touch-ups to keep.
+        job.committed        = mv->airbrush_field;
+        // Strokes since the last bake go on top of touch-ups where they change the spray; a
+        // parameter-only re-bake (grain, seed, nozzle) never lands specks on them.
+        job.new_strokes      = !p.pending.empty();
         Airbrush::AirbrushBakeParams params;
         if (!Airbrush::AirbrushBakeParams::from_string(p.field->bake_params(), params))
             params = part_params(ab.brush, *mv, airbrush_printer_nozzle());
@@ -1061,6 +1073,8 @@ void GLGizmoMmuSegmentation::airbrush_poll_bake(bool wait)
             Plater::TakeSnapshot snapshot(wxGetApp().plater(), into_u8(_L("Airbrush")), UndoRedo::SnapshotType::GizmoAction);
             Airbrush::commit_bake(*mv, out.result);
         }
+        // The panel's "Reset to spray" reads this instead of diffing the paint on the UI thread.
+        ab.touchups.insert_or_assign(mv->id().id, std::make_pair(mv->mmu_segmentation_facets.timestamp(), out.result.has_touchups));
         ModelObject *sel_mo = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
         if (sel_mo == mo && idx < int(m_triangle_selectors.size())) {
             if (out.selector) {
@@ -1128,87 +1142,9 @@ void GLGizmoMmuSegmentation::airbrush_start_cost()
 
     const DynamicPrintConfig cfg          = wxGetApp().preset_bundle->full_config();
     const size_t             num_physical = size_t(std::max(wxGetApp().filaments_cnt(), 0));
-    Airbrush::CostJob        job;
-    Airbrush::AirbrushCostParams &cp = job.params;
-    auto get_float = [&](const char *key, double fallback) {
-        const ConfigOption *o = mo->config.option(key);
-        if (o == nullptr)
-            o = cfg.option(key);
-        if (o == nullptr)
-            return fallback;
-        if (const auto *f = dynamic_cast<const ConfigOptionFloat *>(o))
-            return f->value;
-        if (const auto *fs = dynamic_cast<const ConfigOptionFloats *>(o))
-            return fs->values.empty() ? fallback : fs->values.front();
-        if (const auto *fl = dynamic_cast<const ConfigOptionFloatOrPercent *>(o))
-            return fl->value;
-        return fallback;
-    };
-    cp.layer_height       = get_float("layer_height", 0.2);
-    cp.first_layer_height = get_float("initial_layer_print_height", cp.layer_height);
-    cp.flush_multiplier   = get_float("flush_multiplier", 1.);
-
-    // The filaments involved: every part's own and every sprayed slot, as physical ids.
-    const MixedFilamentManager &mixed = wxGetApp().preset_bundle->mixed_filaments;
-    std::set<int>               involved;
-    auto add_physical = [&](int id) {
-        if (id >= 1 && size_t(id) <= num_physical)
-            involved.insert(id);
-        else if (const MixedFilament *mf = mixed.mixed_filament_from_id(unsigned(id), num_physical)) {
-            involved.insert(int(mf->component_a));
-            involved.insert(int(mf->component_b));
-        }
-    };
-    int part_idx = -1;
-    for (const ModelVolume *mv : mo->volumes) {
-        if (!mv->is_model_part())
-            continue;
-        ++part_idx;
-        Airbrush::CostJob::Part part;
-        part.mesh          = mv->mesh_ptr();
-        part.paint         = mv->mmu_segmentation_facets.get_data();
-        part.trafo         = mo->instances[size_t(instance_idx)]->get_transformation().get_matrix() * mv->get_matrix();
-        part.base_filament = base_filament_of(*mv);
-        add_physical(part.base_filament);
-        if (mv->airbrush_field)
-            for (int s : mv->airbrush_field->slots())
-                add_physical(s);
-        job.parts.push_back(std::move(part));
-    }
-    // Purge: the mean flush between the filaments involved (first nozzle's matrix).
-    cp.flush_mm3 = 280.;
-    if (const auto *m = cfg.option<ConfigOptionFloats>("flush_volumes_matrix"); m != nullptr && num_physical > 0 &&
-                                                                             m->values.size() >= num_physical * num_physical) {
-        double sum = 0.;
-        int    n   = 0;
-        for (int a : involved)
-            for (int b : involved)
-                if (a != b) {
-                    sum += m->values[size_t(a - 1) * num_physical + size_t(b - 1)];
-                    ++n;
-                }
-        if (n > 0)
-            cp.flush_mm3 = sum / double(n);
-    }
-    cp.density_g_cm3 = 1.24;
-    if (const auto *d = cfg.option<ConfigOptionFloats>("filament_density"); d != nullptr && !involved.empty()) {
-        double sum = 0.;
-        int    n   = 0;
-        for (int a : involved)
-            if (size_t(a - 1) < d->values.size() && d->values[size_t(a - 1)] > 0.) {
-                sum += d->values[size_t(a - 1)];
-                ++n;
-            }
-        if (n > 0)
-            cp.density_g_cm3 = sum / double(n);
-    }
-    const double swap        = get_float("machine_load_filament_time", 0.) + get_float("machine_unload_filament_time", 0.);
-    ab.cost_swap_assumed     = !(swap > 0.);
-    cp.swap_seconds          = swap > 0. ? swap : 60.;
-    auto mixed_copy          = std::make_shared<const MixedFilamentManager>(mixed);
-    cp.resolve = [mixed_copy, num_physical](int state, int layer) {
-        return int(mixed_copy->resolve(unsigned(std::max(state, 0)), num_physical, std::max(layer, 0)));
-    };
+    // The same job the hub's tablet spray estimates (Airbrush::make_cost_job).
+    Airbrush::CostJob job = Airbrush::make_cost_job(*mo, instance_idx, cfg, wxGetApp().preset_bundle->mixed_filaments, num_physical,
+                                                    &ab.cost_swap_assumed);
 
     ab.cost_dirty      = false;
     ab.cost_generation = ab.generation;
@@ -1327,6 +1263,9 @@ void GLGizmoMmuSegmentation::airbrush_finish_pending()
         airbrush_release();
     if (ab.baking() || ab.any_needs_bake()) {
         wxBusyCursor wait;
+        const auto   t0 = Clock::now();
+        // Everything still waiting goes in as one undo step (the commits below take none of their own).
+        Plater::TakeSnapshot snapshot(wxGetApp().plater(), into_u8(_L("Airbrush")), UndoRedo::SnapshotType::GizmoAction);
         // One bake per part at most; each pass waits for the running one and starts the next.
         for (size_t guard = 0; guard <= 2 * ab.parts.size() + 1; ++guard) {
             airbrush_poll_bake(true);
@@ -1334,6 +1273,7 @@ void GLGizmoMmuSegmentation::airbrush_finish_pending()
             if (!ab.baking())
                 break;
         }
+        BOOST_LOG_TRIVIAL(info) << "Airbrush: pending spray baked before leaving the tool in " << ms_since(t0) << " ms";
     }
     if (ab.timer)
         ab.timer->Stop();
@@ -1834,9 +1774,9 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
         const float                    design = b.nozzle_mm > 0.f ? b.nozzle_mm : nozzle;
         const Airbrush::AirbrushFloors f      = Airbrush::airbrush_floors_for_nozzle(design);
         if (ImGui::IsItemHovered() || grain_hovered) {
-            wxString tip = GUI::format_wxstr(_L("Speck size. A %1% mm nozzle prints specks of about %2% mm or more on walls and slopes, "
-                                                "and %3% mm or more on tops and bottoms; a finer grain there turns into a flat tone."),
-                                             wxString::Format("%.2g", design), wxString::Format("%.2f", f.wall_mm), wxString::Format("%.2f", f.top_mm));
+            wxString tip = GUI::format_wxstr(_L("Speck size, on every face. A %1% mm nozzle prints specks of about %2% mm or more cleanly; "
+                                                "finer specks may merge or pit the surface."),
+                                             wxString::Format("%.2g", design), wxString::Format("%.2f", f.wall_mm));
             if (b.nozzle_mm > 0.f && printer > 0.f && std::abs(b.nozzle_mm - printer) > 1e-3f)
                 tip += "\n" + GUI::format_wxstr(_L("Painted for a %1% mm nozzle; the selected printer has %2% mm."),
                                                 wxString::Format("%.2g", b.nozzle_mm), wxString::Format("%.2g", printer));
@@ -1878,27 +1818,67 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
     if (!ab.last_error.empty())
         warn(GUI::format_wxstr(_L("The bake failed: %1%"), ab.last_error));
 
-    // Paint edited elsewhere since the last bake (design 3.7): ask before replacing it.
+    // Paint edited with other tools since the last bake is kept by every bake (fix/airbrush-keep-
+    // touchups). Two cases still ask: a mesh that changed under the record, and a project saved
+    // before touch-ups were tracked whose paint was edited (its edits cannot be told from the spray).
     for (size_t idx = 0; idx < ab.parts.size(); ++idx) {
         auto &p = ab.parts[idx];
         if (!p.foreign && !p.stale)
             continue;
         ImGui::PushID(int(idx));
         warn(p.stale ? _L("This part's mesh changed since its last airbrush bake.") :
-                                        _L("This part's paint was changed by another tool since its last airbrush bake."));
-        hint(_L("Re-baking puts the airbrushed areas back to the spray and replaces those edits there. Discarding drops the "
-                "spray that has not been baked yet."));
-        if (m_imgui->button(_L("Re-bake"))) {
+                       _L("This part's paint was edited in an older version, so the bake cannot keep those edits."));
+        if (m_imgui->button(_L("Reset to spray"))) {
             p.foreign = p.stale = false;
             p.overwrite_next    = true;
             airbrush_schedule(1);
         }
+        if (ImGui::IsItemHovered())
+            m_imgui->tooltip(_L("Bake the spray again. Edits made with other tools where the spray reaches are replaced; "
+                                "edits elsewhere stay."),
+                             max_tooltip_width);
         ImGui::SameLine();
         if (m_imgui->button(_L("Discard spray"))) {
             p = AirbrushState::Part();
             m_parent.set_as_dirty();
         }
+        if (ImGui::IsItemHovered())
+            m_imgui->tooltip(_L("Drop the spray that has not been baked yet and leave the paint as it is."), max_tooltip_width);
         ImGui::PopID();
+    }
+    // "Reset to spray" for parts whose airbrushed areas carry touch-ups made with other tools.
+    if (ModelObject *mo = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr; mo != nullptr && !ab.baking()) {
+        std::vector<int> touched;
+        int              idx = -1;
+        for (ModelVolume *mv : mo->volumes) {
+            if (!mv->is_model_part())
+                continue;
+            ++idx;
+            if (!mv->airbrush_field)
+                continue;
+            const ObjectBase::Timestamp ts = mv->mmu_segmentation_facets.timestamp();
+            auto it = ab.touchups.find(mv->id().id);
+            if (it == ab.touchups.end() || it->second.first != ts)
+                it = ab.touchups.insert_or_assign(mv->id().id, std::make_pair(ts, Airbrush::airbrush_has_touchups(*mv))).first;
+            if (it->second.second && !(idx < int(ab.parts.size()) && (ab.parts[size_t(idx)].foreign || ab.parts[size_t(idx)].stale)))
+                touched.push_back(idx);
+        }
+        if (!touched.empty()) {
+            if (m_imgui->button(_L("Reset to spray"))) {
+                for (int i : touched)
+                    if (ModelVolume *mv = model_part(mo, i)) {
+                        auto &p = ensure_part(ab, i, *mv);
+                        p.overwrite_next = true;
+                        ++p.serial;
+                    }
+                airbrush_schedule(1);
+            }
+            if (ImGui::IsItemHovered())
+                m_imgui->tooltip(_L("Edits made with other tools (fill, brush, eraser...) where the spray reaches are kept when the "
+                                    "spray is baked; only new spray strokes go on top of them. This bakes the spray again and "
+                                    "replaces those edits; edits elsewhere stay."),
+                                 max_tooltip_width);
+        }
     }
 
     // The cost meter (D8): one line; the details are in its tooltip.

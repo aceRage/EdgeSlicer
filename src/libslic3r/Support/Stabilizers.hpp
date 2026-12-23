@@ -188,6 +188,19 @@ std::vector<PaintedSpot> painted_spots(const ModelObject &object, const Transfor
 // The same for a PrintObject (its model object, through trafo_centered()).
 std::vector<PaintedSpot> painted_spots(const PrintObject &object);
 
+// One painted triangle in the planner's frame: its corners, its outward unit normal and its area (mm2).
+struct PaintedTriangle
+{
+    Vec3d  a, b, c;
+    Vec3d  normal;
+    double area;
+};
+// A connected painted patch (triangles sharing a vertex position), triangles in mesh order.
+using PaintedPatch = std::vector<PaintedTriangle>;
+// The connected patches painted in `state` on the object's model parts (each part's patches apart), with `trafo` taking
+// the object's coordinates to the planner's frame. The support anchors read their whole patches (ANCHOR).
+std::vector<PaintedPatch> painted_patches(const ModelObject &object, const Transform3d &trafo, EnforcerBlockerType state);
+
 // One strut: from its tip on the wall it runs `run` mm outwards along `dir` while dropping the
 // same height (45 degrees) to the top of its pillar, which stands on the bed.
 struct Strut

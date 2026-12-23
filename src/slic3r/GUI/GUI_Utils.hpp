@@ -504,7 +504,9 @@ int get_dpi_for_window(const wxWindow *window);
 #ifdef __WXOSX__
 void dataview_remove_insets(wxDataViewCtrl* dv);
 void staticbox_remove_margin(wxStaticBox* sb);
-void textctrl_disable_text_replacement(wxTextCtrl* ctrl);
+// Orca #18094: sets macOS text rewriting on a multiline control: substitution, spell checking and
+// autocorrect off everywhere, and smart insert/delete off only in a code field.
+void textctrl_set_substitutions(wxTextCtrl* ctrl, bool is_code);
 #endif
 
 #if defined(__WXOSX__) || defined(__linux__)

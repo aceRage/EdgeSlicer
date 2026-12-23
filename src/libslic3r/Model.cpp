@@ -14,6 +14,7 @@
 #include "Airbrush/AirbrushBake.hpp"
 
 #include "Format/AMF.hpp"
+#include "Format/DRC.hpp"
 #include "Format/GLTF.hpp"
 #include "Format/svg.hpp"
 // BBS
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <float.h>
 #include <memory>
+#include <mutex>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
@@ -397,6 +399,8 @@ Model Model::read_from_file(const std::string&                                  
         delete_temp_file(temp_stl);
     }
 #endif
+    else if (boost::algorithm::iends_with(input_file, ".drc"))
+        result = load_drc(input_file.c_str(), &model);
     else if (boost::algorithm::iends_with(input_file, ".glb") || boost::algorithm::iends_with(input_file, ".gltf")) {
         GltfInfo gltf_info;
         result = load_gltf(input_file.c_str(), &model, gltf_info, message, nullptr, stlFn);
@@ -1435,7 +1439,8 @@ static void add_cut_volume(TriangleMesh& mesh, ModelObject* object, const ModelV
     vol->config.assign_config(src_volume->config);
     assert(vol->config.id().valid());
     assert(vol->config.id() != src_volume->config.id());
-    vol->set_material(src_volume->material_id(), *src_volume->material());
+    if (const ModelMaterial *material = src_volume->material())
+        vol->set_material(src_volume->material_id(), *material);
     vol->cut_info = src_volume->cut_info;
 }
 
@@ -2176,6 +2181,12 @@ void ModelObject::ensure_on_bed(bool allow_negative_z, bool force)
         translate_instances(z_offset * Vec3d::UnitZ());
 }
 
+void ModelObject::ensure_on_bed_after_boolean(bool was_sinking)
+{
+    if (!was_sinking || this->min_z() >= SINKING_Z_THRESHOLD)
+        this->ensure_on_bed();
+}
+
 void ModelObject::bake_instance_transformation_into_volumes(bool update_assembly)
 {
     if (this->instances.empty())
@@ -2320,7 +2331,8 @@ void ModelObject::convert_units(ModelObjectPtrs& new_objects, ConversionType con
             vol->config.assign_config(volume->config);
             assert(vol->config.id().valid());
             assert(vol->config.id() != volume->config.id());
-            vol->set_material(volume->material_id(), *volume->material());
+            if (const ModelMaterial *material = volume->material())
+                vol->set_material(volume->material_id(), *material);
             vol->source.input_file = volume->source.input_file;
             vol->source.object_idx = (int)new_objects.size();
             vol->source.volume_idx = vol_idx;
@@ -3228,13 +3240,25 @@ int ModelVolume::extruder_id() const
     return extruder_id;
 }
 
+// Guards the lazily filled caches of the ModelVolumes (is_splittable(), get_extruders()). The PrintObjects made from one
+// ModelObject, one per distinct instance transformation, share its ModelVolumes and run their slicing steps at the same
+// time, so they may ask the same volume at once.
+static std::mutex model_volume_cache_mutex;
+
 bool ModelVolume::is_splittable() const
 {
-    // the call mesh.is_splittable() is expensive, so cache the value to calculate it only once
-    if (m_is_splittable == -1)
-        m_is_splittable = its_is_splittable(this->mesh().its);
-
-    return m_is_splittable == 1;
+    // The call its_is_splittable() is expensive, so cache the value to calculate it only once. The PrintObjects made from
+    // one ModelObject ask at the same time while they prepare their infill, so the cache is read and written under a
+    // lock; the call itself runs outside it, and only callers that find the cache empty at the same time make it twice.
+    {
+        std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+        if (m_is_splittable != -1)
+            return m_is_splittable == 1;
+    }
+    const int splittable = its_is_splittable(this->mesh().its) ? 1 : 0;
+    std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+    m_is_splittable = splittable;
+    return splittable == 1;
 }
 
 // BBS
@@ -3247,21 +3271,33 @@ std::vector<int> ModelVolume::get_extruders() const
         || this->is_precise_seam()) // Precise Seam is non-printing helper geometry
         return std::vector<int>();
 
-    if (mmu_segmentation_facets.timestamp() != mmuseg_ts) {
+    // The painted filaments are cached by the timestamp of the paint. Several PrintObjects of one ModelObject ask while they
+    // slice at the same time, so the cache is read and written under a lock, as in is_splittable(); the facets are
+    // collected outside it.
+    std::vector<int> volume_extruders;
+    const Timestamp  paint_ts = mmu_segmentation_facets.timestamp();
+    bool             cached   = false;
+    {
+        std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+        if (paint_ts == mmuseg_ts) {
+            volume_extruders = mmuseg_extruders;
+            cached           = true;
+        }
+    }
+    if (! cached) {
         std::vector<indexed_triangle_set> its_per_type;
-        mmuseg_extruders.clear();
-        mmuseg_ts = mmu_segmentation_facets.timestamp();
         mmu_segmentation_facets.get_facets(*this, its_per_type);
         for (int idx = 1; idx < its_per_type.size(); idx++) {
             indexed_triangle_set& its = its_per_type[idx];
             if (its.indices.empty())
                 continue;
 
-            mmuseg_extruders.push_back(idx);
+            volume_extruders.push_back(idx);
         }
+        std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+        mmuseg_extruders = volume_extruders;
+        mmuseg_ts        = paint_ts;
     }
-
-    std::vector<int> volume_extruders = mmuseg_extruders;
 
     int volume_extruder_id = this->extruder_id();
     if (volume_extruder_id > 0)
@@ -3688,9 +3724,11 @@ void ModelVolume::mirror(Axis axis)
 void ModelVolume::scale_geometry_after_creation(const Vec3f& versor)
 {
     const auto field = this->airbrush_field;
-    TriangleSelector::TriangleSplittingData under;
-    if (field)
+    TriangleSelector::TriangleSplittingData under, paint;
+    if (field) {
         under = Airbrush::airbrush_paint_under(*field, mesh().its.indices.size(), mmu_segmentation_facets.get_data());
+        paint = mmu_segmentation_facets.get_data();   // touch-ups made with other tools come along
+    }
 	const_cast<TriangleMesh*>(m_mesh.get())->scale(versor);
     if (m_convex_hull->empty())
         //BBS: recompute the convex hull if it is null for previous too small
@@ -3701,16 +3739,18 @@ void ModelVolume::scale_geometry_after_creation(const Vec3f& versor)
     if (field) {
         Transform3d t = Transform3d::Identity();
         t.scale(versor.cast<double>());
-        Airbrush::airbrush_carry_field(*this, *field, mesh().its, {}, t, &under);
+        Airbrush::airbrush_carry_field(*this, *field, mesh().its, paint, t, &under);
     }
 }
 
 void ModelVolume::transform_this_mesh(const Transform3d &mesh_trafo, bool fix_left_handed)
 {
     const auto field = this->airbrush_field;
-    TriangleSelector::TriangleSplittingData under;
-    if (field)
+    TriangleSelector::TriangleSplittingData under, paint;
+    if (field) {
         under = Airbrush::airbrush_paint_under(*field, this->mesh().its.indices.size(), mmu_segmentation_facets.get_data());
+        paint = mmu_segmentation_facets.get_data();   // touch-ups made with other tools come along
+    }
 	TriangleMesh mesh = this->mesh();
 	mesh.transform(mesh_trafo, fix_left_handed);
 	this->set_mesh(std::move(mesh));
@@ -3721,15 +3761,17 @@ void ModelVolume::transform_this_mesh(const Transform3d &mesh_trafo, bool fix_le
     this->set_new_unique_id();
     // Airbrush P3 (A4): the field follows the mesh and is baked again.
     if (field)
-        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, {}, mesh_trafo, &under);
+        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, paint, mesh_trafo, &under);
 }
 
 void ModelVolume::transform_this_mesh(const Matrix3d &matrix, bool fix_left_handed)
 {
     const auto field = this->airbrush_field;
-    TriangleSelector::TriangleSplittingData under;
-    if (field)
+    TriangleSelector::TriangleSplittingData under, paint;
+    if (field) {
         under = Airbrush::airbrush_paint_under(*field, this->mesh().its.indices.size(), mmu_segmentation_facets.get_data());
+        paint = mmu_segmentation_facets.get_data();   // touch-ups made with other tools come along
+    }
 	TriangleMesh mesh = this->mesh();
 	mesh.transform(matrix, fix_left_handed);
 	this->set_mesh(std::move(mesh));
@@ -3741,7 +3783,7 @@ void ModelVolume::transform_this_mesh(const Matrix3d &matrix, bool fix_left_hand
     if (field) {
         Transform3d t = Transform3d::Identity();
         t.linear()    = matrix;
-        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, {}, t, &under);
+        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, paint, t, &under);
     }
 }
 
@@ -5015,6 +5057,35 @@ void check_model_ids_equal(const Model &model1, const Model &model2)
 }
 
 #endif /* NDEBUG */
+
+bool hoist_sole_part_feature_filaments(ModelObject &object, int max_physical_filament)
+{
+    if (object.volumes.size() != 1 || ! object.volumes.front()->is_model_part())
+        return false;
+    ModelVolume  &part           = *object.volumes.front();
+    const auto   *part_extruder  = part.config.get().option<ConfigOptionInt>("extruder");
+    const bool    sets_extruder  = part_extruder != nullptr && part_extruder->value != 0;
+    bool          changed        = false;
+    for (const char *key : { "wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
+                             "top_surface_filament", "bottom_surface_filament", "ironing_filament" }) {
+        const ConfigOption *opt = part.config.get().option(key);
+        if (opt == nullptr)
+            continue;
+        // A mixed or image row id stays: the image fill tool keeps its binding on the part.
+        if (opt->getInt() > max_physical_filament)
+            continue;
+        // Wall / sparse / solid infill filament 0 is "default": below a part "extruder" it drops the object's
+        // choice (keep_object_feature_filaments), otherwise slicing ignores it and the object's value prints.
+        const std::string k(key);
+        const bool ignored_default = opt->getInt() == 0 && ! sets_extruder &&
+            (k == "wall_filament" || k == "sparse_infill_filament" || k == "solid_infill_filament");
+        if (! ignored_default)
+            object.config.set_key_value(key, opt->clone());
+        part.config.erase(key);
+        changed = true;
+    }
+    return changed;
+}
 
 }
 

@@ -24,7 +24,7 @@
 // "the directory this fork started out in".
 #define SLIC3R_LEGACY_APP_KEY "Snapmaker_Orca"
 #define SLIC3R_VERSION "01.10.01.50"
-#define Snapmaker_VERSION "2.4.9.10" // the one version number; version.inc reads it back for CMake/CPack
+#define Snapmaker_VERSION "2.4.9.14" // the one version number; version.inc reads it back for CMake/CPack
 #define MIN_FIRM_VER "2.0.0"
 #ifndef GIT_COMMIT_HASH
 #define GIT_COMMIT_HASH "0000000" // 0000000 means uninitialized
@@ -46,6 +46,22 @@ namespace common
 
 	// That --datadir (UTF-8), or "" when the command line had none.
 	std::string datadir_override();
+
+	// MCP port: why a start with --mcp or --mcp-port may not go ahead, or "" when it may (and always "" without
+	// them). --mcp needs a --datadir outside the per-user application data folder and the portable data_dir, and
+	// a port EdgeSlicer does not use otherwise (McpLaunchGuard.hpp). Call it right after
+	// set_datadir_from_command_line() and before initSentry(), the first thing that reads a data folder; on a
+	// refusal print it and end the process.
+	std::string mcp_launch_refusal();
+	// Reads --mcp, --mcp-port and --datadir for the three functions here and changes nothing else (the --datadir
+	// that datadir_override() and app_data_dir() answer with stays as it was). For the application library on
+	// Windows, which is a module of its own with its own copy of this file: the executable's
+	// set_datadir_from_command_line() did not reach it.
+	void read_mcp_from_command_line(int argc, char** argv);
+	// --mcp or --mcp-port was on the command line.
+	bool mcp_requested();
+	// The --mcp-port value, 0 when it was not given.
+	int mcp_port();
 
 	// EdgeSlicer relaunching itself (GUI_App::request_relaunch) starts the new process with
 	// "--relaunch-after <pid of the old one>". Call this first thing in main(): it waits until

@@ -1,4 +1,5 @@
 #include "CustomModels.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "AppConfig.hpp"
 #include "Format/bbs_3mf.hpp"
@@ -30,7 +31,7 @@ fs::path library_dir(const std::string &data_dir) { return fs::path(data_dir) / 
 FileType file_type(const fs::path &path)
 {
     std::string ext = path.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     if (ext == ".3mf")
         return FileType::Project3mf;
     if (ext == ".stl" || ext == ".obj" || ext == ".step" || ext == ".stp")
@@ -44,7 +45,7 @@ namespace {
 
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
 
-char fold(char c) { return char(std::tolower(static_cast<unsigned char>(c))); }
+char fold(char c) { return char(Slic3r::ascii_tolower(static_cast<unsigned char>(c))); }
 
 // -1, 0, 1: case-insensitive, digit runs compared as numbers.
 int natural_compare(const std::string &a, const std::string &b)
@@ -171,7 +172,7 @@ void scan_into(const fs::path &dir, int depth, ScanState &state, Folder &out)
             clash = j != i && boost::algorithm::iequals(out.files[i].path.stem().string(), out.files[j].path.stem().string());
         if (clash) {
             std::string ext = out.files[i].path.extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
             out.files[i].label += " (" + ext + ")";
         }
     }
@@ -210,10 +211,10 @@ Folder scan_library(const fs::path &root, const ScanLimits &limits)
 std::string library_file_name(const std::string &typed_name)
 {
     std::string text = typed_name;
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+    while (!text.empty() && Slic3r::is_ascii_space(static_cast<unsigned char>(text.back())))
         text.pop_back();
     size_t lead = 0;
-    while (lead < text.size() && std::isspace(static_cast<unsigned char>(text[lead])))
+    while (lead < text.size() && Slic3r::is_ascii_space(static_cast<unsigned char>(text[lead])))
         ++lead;
     text = text.substr(lead);
     if (text.size() >= 4 && boost::algorithm::iends_with(text, ".3mf"))

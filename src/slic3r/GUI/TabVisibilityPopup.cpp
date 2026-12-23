@@ -18,7 +18,11 @@ TabVisibilityPopup::TabVisibilityPopup(wxWindow*                                
                                        std::function<void(const std::string&, bool)> on_toggle,
                                        std::function<void()>                         on_show_all,
                                        std::function<void()>                         on_dismissed)
-    : PopupWindow(parent, wxBORDER_NONE)
+#ifdef __WXMAC__
+    : TabVisibilityPopupBase(parent)
+#else
+    : TabVisibilityPopupBase(parent, wxBORDER_NONE)
+#endif
     , m_rows(rows)
     , m_on_toggle(std::move(on_toggle))
     , m_on_show_all(std::move(on_show_all))
@@ -60,9 +64,11 @@ TabVisibilityPopup::TabVisibilityPopup(wxWindow*                                
         sizer->AddSpacer(FromDIP(4));
         sizer->Add(line, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
         m_boxes.push_back(box);
+        m_names.push_back(name);
 
         if (row.locked)
             continue;
+#ifndef __WXMAC__ // macOS: the popup holds the mouse; see ProcessLeftUp
         box->Bind(wxEVT_TOGGLEBUTTON, [this, i](wxCommandEvent& e) {
             e.Skip();
             if (m_on_toggle)
@@ -70,12 +76,10 @@ TabVisibilityPopup::TabVisibilityPopup(wxWindow*                                
         });
         // A click on the name toggles too.
         name->Bind(wxEVT_LEFT_DOWN, [this, i](wxMouseEvent&) {
-            CheckBox* b = m_boxes[i];
-            b->SetValue(!b->GetValue());
-            b->SetFocus();
-            if (m_on_toggle)
-                m_on_toggle(m_rows[i].key, b->GetValue());
+            toggle(i);
+            m_boxes[i]->SetFocus();
         });
+#endif
     }
 
     m_show_all = new Button(m_panel, _L("Show all tabs"));
@@ -87,12 +91,7 @@ TabVisibilityPopup::TabVisibilityPopup(wxWindow*                                
     m_show_all->SetFont(Label::Body_14);
     m_show_all->SetCornerRadius(FromDIP(4));
     m_show_all->SetMinSize(wxSize(-1, FromDIP(28)));
-    m_show_all->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        if (m_on_show_all)
-            m_on_show_all();
-        for (size_t i = 0; i < m_boxes.size(); ++i)
-            m_boxes[i]->SetValue(true);
-    });
+    m_show_all->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_all(); });
     // Always usable: it also clears tabs hidden while they are not there (a plugin not loaded).
     sizer->Add(m_show_all, 0, wxEXPAND | wxALL, FromDIP(12));
 
@@ -107,7 +106,7 @@ TabVisibilityPopup::TabVisibilityPopup(wxWindow*                                
     // Esc closes; Tab / Shift+Tab move between the checkboxes and the button, Space toggles.
     Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& e) {
         if (e.GetKeyCode() == WXK_ESCAPE) {
-            DismissAndNotify();
+            close();
             return;
         }
         if (e.GetKeyCode() == WXK_TAB) {
@@ -126,6 +125,11 @@ TabVisibilityPopup::TabVisibilityPopup(wxWindow*                                
 void TabVisibilityPopup::popup_at(const wxPoint& pos)
 {
     Position(pos, wxSize(0, 0));
+#ifdef __WXMAC__
+    // Already placed: FFPopupWindow::Popup(nullptr) only shows it and takes the mouse. A checkbox
+    // cannot take the focus on macOS unless Full Keyboard Access is on, so none is given.
+    TabVisibilityPopupBase::Popup(nullptr);
+#else
     wxWindow* focus = nullptr;
     for (CheckBox* b : m_boxes)
         if (b->IsEnabled()) {
@@ -133,11 +137,70 @@ void TabVisibilityPopup::popup_at(const wxPoint& pos)
             break;
         }
     Popup(focus != nullptr ? focus : static_cast<wxWindow*>(m_show_all));
+#endif
 }
+
+void TabVisibilityPopup::toggle(size_t row)
+{
+    CheckBox* b = m_boxes[row];
+    b->SetValue(!b->GetValue());
+    if (m_on_toggle)
+        m_on_toggle(m_rows[row].key, b->GetValue());
+}
+
+void TabVisibilityPopup::show_all()
+{
+    if (m_on_show_all)
+        m_on_show_all();
+    for (CheckBox* b : m_boxes)
+        b->SetValue(true);
+}
+
+void TabVisibilityPopup::close()
+{
+#ifdef __WXMAC__
+    Dismiss(); // FFPopupWindow: the hide calls OnDismiss
+#else
+    DismissAndNotify();
+#endif
+}
+
+int TabVisibilityPopup::target_at(const wxPoint& pnt) const
+{
+    const wxPoint at = ClientToScreen(pnt);
+    if (m_show_all->GetScreenRect().Contains(at))
+        return SHOW_ALL;
+    for (size_t i = 0; i < m_boxes.size(); ++i) {
+        if (m_rows[i].locked)
+            continue;
+        // The checkbox and its name are one target, as they are elsewhere.
+        if (m_boxes[i]->GetScreenRect().Union(m_names[i]->GetScreenRect()).Contains(at))
+            return int(i);
+    }
+    return NO_TARGET;
+}
+
+#ifdef __WXMAC__
+// A press and a release on the same row (or on "Show all tabs") act, like a click on the control.
+// A press outside the popup never comes here: FFPopupWindow closes on it.
+void TabVisibilityPopup::ProcessLeftDown(const wxPoint& pnt) { m_pressed = target_at(pnt); }
+
+void TabVisibilityPopup::ProcessLeftUp(const wxPoint& pnt)
+{
+    const int pressed = m_pressed;
+    m_pressed         = NO_TARGET;
+    if (pressed == NO_TARGET || target_at(pnt) != pressed)
+        return;
+    if (pressed == SHOW_ALL)
+        show_all();
+    else
+        toggle(size_t(pressed));
+}
+#endif
 
 void TabVisibilityPopup::OnDismiss()
 {
-    PopupWindow::OnDismiss();
+    TabVisibilityPopupBase::OnDismiss();
     if (m_on_dismissed)
         m_on_dismissed();
     // Gone once the dismiss is handled (never from inside it).

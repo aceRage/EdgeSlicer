@@ -10,7 +10,8 @@
         "Prusa MK4S 0.25 nozzle",
         "Prusa MK4S 0.3 nozzle",
         "Prusa MK4S 0.4 nozzle",
-        "Prusa MK4S 0.5 nozzle"
+        "Prusa MK4S 0.5 nozzle",
+        "Prusa MK4S MMU3 0.4 nozzle"
     ],
     "fan_cooling_layer_time": "17",
     "fan_min_speed": "70",

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -8,6 +9,7 @@
 
 #include "slic3r/Utils/HubHomeLogic.hpp"
 #include "slic3r/Utils/TailscaleCli.hpp"
+#include "slic3r/Utils/HubMosaic.hpp" // HubMosaic::Cell (mosaic_cell_for_host)
 
 namespace Slic3r {
 namespace GUI {
@@ -83,6 +85,10 @@ Info new_link();                                        // replace the phone lin
                                                         // saved links, QR codes and home-screen
                                                         // icons made from the old one stop working
 bool post_state(const std::string& json); // full Stream-tab state; remembered for a hub started later
+// post_state with the hub's answer: {200, {ok, rev}}, {409, {error, code: "stale", rev}} when the
+// state names a revision the hub's list has moved on from, other statuses as they come; {0, ""}
+// when nothing was posted (no hub, or a --no-hub copy).
+std::pair<int, std::string> post_state_answer(const std::string& json);
 // Spike (opt-in "liveview_go2rtc"): make sure the hub's go2rtc has a stream for this Bambu camera
 // (see Testing::own_camera_stream) without touching the Stream tab's camera list. Returns the HTTP
 // status and the hub's JSON answer ({"name","mode"} on 200, {"error"} otherwise).
@@ -91,6 +97,13 @@ std::pair<int, std::string> register_own_camera(const std::string& kind, const s
 // posted, else <datadir>/hub/streams.json. Empty when there is none. Every window's Stream tab
 // opens with this rather than its own localStorage, which is per port and so per window.
 std::string saved_state();
+// The Stream tab's "+ Discovered" list (GET /hub/cameras/discover, Testing::discoverable_cameras_json):
+// {http status, body}; 503 with no hub running, 404 from a hub older than this build.
+std::pair<int, std::string> discover_cameras();
+// Put these printers' cameras on the Stream tab (POST /hub/cameras/keep, the hub page's "Keep in
+// Stream tab"): {http status, body {ok, results: [{id, ok, camera, added} | {id, ok: false, code, error}]}}.
+// Never with --no-hub / the marker (the camera list belongs to the hub owner's copy, as post_state).
+std::pair<int, std::string> keep_cameras(const std::vector<std::string>& printer_ids);
 // One printer event from this instance's watcher (RemoteEvents.hpp), handed to the hub's
 // POST /hub/event on the loopback control plane. Fire and forget: with no hub running it is a
 // failed connect and false, never an error anybody sees. The hub assigns the id and the time.
@@ -105,6 +118,10 @@ std::pair<int, std::string> hub_printers();
 // row even though its last configured list still names it (POST ...?removed=1), and takes the id
 // off that list.
 std::pair<int, std::string> forget_printer(const std::string& printer_id, bool removed = false);
+// The Work List's store on the hub (GET / POST /hub/worklist<sub>, WorkListStore.hpp). {http status,
+// JSON body}; 503 with no hub running; a copy with the edgeslicer_no_hub marker may only GET (409
+// read_only otherwise).
+std::pair<int, std::string> worklist_call(const std::string& method, const std::string& sub, const std::string& body = std::string());
 void quit();
 
 std::string hub_dir();
@@ -296,6 +313,21 @@ std::map<std::string, std::string> pick_job_thumbnails(const std::vector<Archive
 // The `?job=` value on a row's thumbnail URL: a short hash of the job name and the record behind
 // the picture, so a client caching by URL sees a new URL for every job.
 std::string thumbnail_version(const std::string& job, const std::string& record_id);
+// A row whose printer may be asked for its own picture of the job (HubMoonrakerThumb): a Snapmaker
+// LAN card ("sm:<id>") that is online, printing or paused, not stale, with a job name.
+bool wants_own_thumbnail(const std::string& kind, const std::string& id, bool online, bool printing, bool stale,
+                         const std::string& job);
+// The row's thumbnail: the archive record's picture when one matched the job (`own_ready` is then
+// never asked, so no fetch starts), else the printer's own once `own_ready()` says it is there.
+// `version` is the URL's ?job= ("" = no field); the printer's own picture hashes the job with
+// "printer:<id>", so it never shares a URL with an archive record's.
+struct RowThumbnail
+{
+    std::string version;
+    bool        own { false };
+};
+RowThumbnail pick_row_thumbnail(const std::string& printer, const std::string& job, const std::string& archive_record_id,
+                                const std::function<bool()>& own_ready);
 
 // ---- the Device tab's own live view (spike, opt-in "liveview_go2rtc") ----
 // The go2rtc stream a Bambu printer's camera plays through, for the desktop camera panel.
@@ -395,6 +427,7 @@ struct Go2rtcLiveStream
 {
     std::string url;
     bool        active { false };
+    int         consumers { 0 }; // viewers on it right now (its consumers[]): WebRTC, MSE, an ffmpeg variant, the mosaic
 };
 // Parse GET /api/streams (a JSON object, name -> {producers, consumers}). False on anything that
 // is not such an object, with `out` untouched.
@@ -442,6 +475,388 @@ std::map<std::string, std::string> merge_desired_streams(const std::map<std::str
 bool instance_api_allowed(const std::string& method, const std::string& sub);
 // The `features` list /pair answers with.
 std::vector<std::string> pair_features();
+
+// ---- derived cameras (tests/design_app_add_camera.md, PR 1) ----
+// POST /r/<token>/printers/<id>/camera: the app asks the hub for the camera of a printer the slicer
+// has set up, so the owner need not add it on the Stream tab first. The hub derives the camera from
+// its own printer row - never from an address, kind or URL the phone sends - and keeps it in memory
+// only, keyed by the printer id, beside the Stream tab's list and never in it (a Stream-tab save
+// replaces that list wholesale, and GET /hub/state must stay exactly what the Stream tab saved).
+// Every camera reader (lookup, /state, /summary, desired streams, the mosaic, the U1 relay) reads the
+// Stream tab's hosts plus these through one helper, state_with_derived().
+//
+// Deriving opens no connection to the printer: go2rtc and the hub's MJPEG relays connect only while
+// somebody watches.
+struct DerivedCamera
+{
+    std::string id;     // the printer id, which is also the camera id (the app's cameraFor joins on it)
+    std::string alias;  // the printer's name
+    std::string kind;   // which derivation made it: "u1" | "elegoo" | "bambu" | "moonraker" | "flashforge" (hub page, log)
+    std::string rkind;  // the Stream-tab descriptor it plays as: "url" (relayed U1 / camera-streamer) | "elegoo" |
+                        // "go2rtc" (Bambu RTSPS/RTSP, Moonraker / FlashForge, d_<id>) | "p1" (Bambu port 6000 via /bambu)
+    std::string proto;  // Bambu: the printer's LAN liveview, "rtsps" | "rtsp" | "local"; Moonraker /
+                        // FlashForge: what the printer said its camera is, "mjpeg" | "webrtc" | "rtsp"
+    std::string ip;     // the camera's LAN host; hub-side only, never in a phone answer or a log line
+    // Moonraker / FlashForge only (PR 4): the camera's own URL as the printer gave it (resolved) - the
+    // go2rtc source of an MJPEG / RTSP camera, the camera-streamer page of a WebRTC one. Hub-side only,
+    // like `ip`: never in a phone answer, a log line or the hub page's list.
+    std::string src;
+    std::string probed_from; // Moonraker / FlashForge: the address the printer was asked at (CameraProbeTarget::api_base)
+    // Bambu only: the LAN access code, read from the slicer's saved settings (D3). Hub memory only:
+    // never in a phone answer, a log line, streams.json or GET /hub/state. It goes where a Stream-tab
+    // code already goes - the loopback relay query and the go2rtc source.
+    std::string code;
+    long long   derived_at { 0 }; // unix ms
+    long long   last_used { 0 };  // unix ms of the last ask or viewer; expiry counts from here
+    long long   unconfigured_since { 0 }; // unix ms the printer was first missing from the configured rows (0: it is there)
+};
+
+// ---- derived cameras, PR 4: Moonraker print hosts and FlashForge ----
+// Where a print-host row's camera is asked for (`family` "moonraker" | "flashforge"; "" when the row
+// is neither). Built from the row's saved address alone:
+//   api_base - Moonraker: the address as the slicer's Moonraker / OctoPrint host uses it (scheme
+//              added, no trailing slash), so /server/webcams/list goes where uploads go;
+//              FlashForge: http://<host>:8898, the LAN detail API;
+//   web_base - Moonraker only: scheme://host[:port] that a webcam's relative stream_url is resolved
+//              against - the web UI's origin, so Moonraker's own API port 7125 is dropped (the
+//              webcam is served by the web front end's nginx, not by Moonraker);
+//   host     - the bare printer host (derived_host_ok), "" when the address has none.
+struct Ipv4Subnet;
+struct CameraProbeTarget
+{
+    std::string family;
+    std::string api_base;
+    std::string web_base;
+    std::string host;
+};
+CameraProbeTarget camera_probe_target(const std::string& row_json);
+
+// What a printer's answer says its camera is (moonraker_webcam_plan / flashforge_camera_plan). ok:
+// `proto` "mjpeg" | "webrtc" | "rtsp", `url` the camera's own URL (resolved, checked), `host` its
+// bare host. Not ok: `code` (no_camera) and `message`, the sentence the app shows.
+struct CameraPlan
+{
+    bool        ok { false };
+    std::string code;
+    std::string message;
+    std::string service; // Moonraker: the webcam's service; FlashForge: "flashforge"
+    std::string proto;
+    std::string url;
+    std::string host;
+};
+
+// Whether a camera URL a printer handed over may go into go2rtc's config or a relay: one of
+// `schemes` (lower case, compared case-insensitively), a host that derived_host_ok accepts, an
+// optional numeric port, and nothing that could smuggle a second source or option into go2rtc
+// (whitespace, control characters, '#', quotes, backslashes, '<' '>' '`' '|' '{' '}' '^'), at most
+// 1024 characters. The host is checked further by the plans (camera_host_allowed). `host_out`: the bare host.
+bool camera_url_ok(const std::string& url, const std::vector<std::string>& schemes, std::string& host_out);
+
+// A camera may be fetched from the printer's own host, or from a private / link-local IPv4 address
+// on one of the PC's own networks (lan_camera_address_ok) - a webcam on a second board beside the
+// printer. Never another host (a loopback address the printer names would be the PC itself).
+bool camera_host_allowed(const std::string& camera_host, const std::string& printer_host, const std::vector<Ipv4Subnet>& own);
+
+// GET /server/webcams/list's answer ({"result":{"webcams":[...]}}) to the camera to play. Only
+// enabled webcams (no "enabled" counts as enabled) with a playable service count; one flagged
+// "default": true wins, else the first in the list:
+//   mjpegstreamer, mjpegstreamer-adaptive - the stream_url (relative ones resolved against
+//       `web_base`) as an MJPEG source (proto mjpeg; go2rtc re-encodes it to H.264);
+//   webrtc-camerastreamer - camera-streamer's page; playable only at http://<host>[:port]/webcam/webrtc
+//       (the U1 relay, which reads /webcam/stream.h264 beside it) - proto webrtc;
+//   hlsstream, iframe, anything else, a snapshot-only webcam (no stream_url) - not playable.
+// No playable webcam (an empty list, all disabled, only unplayable ones, unparsable text): no_camera.
+CameraPlan moonraker_webcam_plan(const std::string& webcams_list_body, const std::string& web_base, const std::string& printer_host,
+                                 const std::vector<Ipv4Subnet>& own);
+
+// POST :8898/detail's answer ({"code":0,"detail":{"cameraStreamUrl":...}}) to the camera to play:
+// an rtsp:// / rtsps:// URL as an RTSP source (proto rtsp), an http:// one as MJPEG (proto mjpeg).
+// A refusal (code not 0), no URL, another scheme or unparsable text: no_camera.
+CameraPlan flashforge_camera_plan(const std::string& detail_body, const std::string& printer_host, const std::vector<Ipv4Subnet>& own);
+
+// The refusal codes, also what the app words its message by.
+struct DeriveResult
+{
+    int           status { 200 };
+    std::string   code;      // "" when ok; else no_printer | not_configured | no_camera | no_lan_address |
+                             // needs_slicer | lan_liveview_off | no_access_code | settings_unreadable (Bambu)
+    std::string   message;   // one plain-English sentence for the app to show
+    std::string   existing;  // ok and a Stream-tab camera already watches this printer: its id (nothing derived)
+    DerivedCamera cam;       // ok and existing empty: the camera to keep
+    // ok, a Bambu camera, and derive_camera was given no saved-code reader: everything but the access
+    // code has passed; the caller does its own checks (relay, rate) and then apply_saved_code().
+    bool          needs_code { false };
+    // ok, a Moonraker / FlashForge print host (PR 4): the camera is only known once the printer is
+    // asked (`probe`); the caller does its own checks (rate), asks, then apply_camera_plan().
+    bool              needs_probe { false };
+    CameraProbeTarget probe;
+};
+
+// The last step of a Moonraker / FlashForge derive (`res` ok with needs_probe): the printer's answer
+// goes into res.cam (kind, rkind, proto, src, ip), or `res` becomes a refusal (409 no_camera with the
+// plan's sentence). An MJPEG camera needs the PC's ffmpeg (`have_ffmpeg`) - go2rtc re-encodes it to
+// H.264 for the phones' players - and is refused as no_camera without one.
+void apply_camera_plan(DeriveResult& res, const CameraPlan& plan, bool have_ffmpeg);
+
+// A Bambu printer's saved LAN access code, as the slicer keeps it in its settings file
+// (<datadir>/EdgeSlicer.conf, JSON followed by a "# MD5 checksum" line): the user-typed code
+// (section user_access_code) when there is one, else the one the printer gave (access_code),
+// keyed by serial - MachineObject::get_access_code's order. `readable` is false when the text is
+// not such a file (missing, half-written, not JSON); `code` is then empty. Read-only, pure.
+struct SavedAccessCode
+{
+    bool        readable { false };
+    std::string code;
+};
+SavedAccessCode saved_access_code(const std::string& appconfig_text, const std::string& serial);
+
+// The last step of a Bambu derive (`res` ok with needs_code): the saved code goes into res.cam, or
+// `res` becomes a refusal - 503 settings_unreadable (the file could not be read; never cached, try
+// again) or 409 no_access_code (none saved for this serial, or one the relays would refuse).
+void apply_saved_code(DeriveResult& res, const SavedAccessCode& saved);
+
+// One of this PC's own IPv4 networks: an adapter address and its prefix length (192.168.1.20/24).
+struct Ipv4Subnet
+{
+    std::string addr;
+    int         prefix { 0 };
+};
+// Whether a Bambu camera may be offered the access code at `ip`: a dotted IPv4 address that is
+// private (10/8, 172.16/12, 192.168/16) or link-local (169.254/16) AND inside one of `own` (prefix
+// 8..32) - a printer on a network this PC is on. Anything else (a public address, a host name, a
+// network the PC is not on) is refused as no_lan_address, so a row can never send the code off the LAN.
+bool lan_camera_address_ok(const std::string& ip, const std::vector<Ipv4Subnet>& own);
+
+// What a slicer window puts on a Bambu printer's /api/printers row for the camera (RemoteAccess):
+//   ip           - the camera's address, BambuNetInfo::camera_address: the discovered / saved one,
+//                  else the one the printer reports itself (a cloud-bound printer on the LAN whose
+//                  discovery never arrived), as the Device tab's live view uses it; "" when none;
+//   camera_hint  - no secret: {vendor "bambu", liveview "rtsps"|"rtsp"|"local"|"off"|"none", rkind
+//                  "go2rtc"|"p1", available, why "lan_liveview_off"|"no_camera"}. `liveview` is
+//                  absent (and so is everything but vendor) while the printer has not reported its
+//                  camera to this window - only the window holding its MQTT session knows it.
+// `liveview_word` is MachineObject::liveview_local as "rtsps" | "rtsp" | "local" | "off", "none" (the
+// printer reported and offers no LAN stream) or "" (nothing reported to this window yet).
+struct BambuCameraRow
+{
+    std::string ip;
+    std::string camera_hint; // JSON object
+};
+BambuCameraRow bambu_camera_row(const std::string& dev_ip, const std::string& net_reported_ip, const std::string& liveview_word,
+                                bool has_camera);
+
+// Whether a printer row changed what its camera is derived from (camera_hint or ip): the route's
+// failure cache forgets the printer then, so a fixed setting is not refused from memory.
+bool camera_inputs_changed(const std::string& old_row_json, const std::string& new_row_json);
+
+// A derived camera's go2rtc stream name: u1_<id> for a U1 or a Moonraker camera-streamer (both through
+// /relay/h264), d_<id> for a Bambu RTSPS/RTSP camera and a Moonraker / FlashForge MJPEG or RTSP one
+// (printer-id based - nothing derived from the access code reaches the phone, D4); "" for one that
+// is not a go2rtc stream (a CC1, a Bambu P1/A1 played through /bambu).
+std::string derived_stream_name(const DerivedCamera& c);
+
+// The derived cameras a go2rtc consumer is on right now: those whose stream (or a quality variant
+// of it, <name>_<q>) lists consumers in go2rtc's /api/streams. A WebRTC viewer keeps playing after
+// its signalling WebSocket closes, so the /api/ws tunnel alone does not show it.
+std::set<std::string> derived_watched_in_go2rtc(const std::map<std::string, DerivedCamera>& derived,
+                                                const std::map<std::string, Go2rtcLiveStream>& live);
+
+// The one hub.log line for a derived camera's outcome: a 6-character id prefix, the kind and the
+// outcome - never the address, the access code or the whole id.
+std::string derived_camera_log(const DerivedCamera& c, const std::string& outcome);
+
+// A refusal as the route answers it: {error, code}. Nothing from the camera itself.
+std::string derive_refusal_json(const DeriveResult& r);
+
+// The hub page's list (GET /hub/cameras): id, alias, kind, derived_at, idle_s, expires_in_s - no
+// address, no code.
+std::string derived_cameras_json(const std::map<std::string, DerivedCamera>& derived, long long now_ms, long long idle_ms);
+
+// The cameras /summary joins its printer rows to (camera_for_printer): id, alias, ip and the host
+// inside rurl / rsrc, from a state_with_derived() state. Hub-side only.
+std::vector<CameraCandidate> camera_candidates(const std::string& state);
+
+// The route's 1-in-flight limit per printer: begin() is false while another ask for the same id is
+// being worked on (the route answers 429 rate_limited, retry_after 1).
+struct DeriveInFlight
+{
+    std::set<std::string> ids;
+    bool                  begin(const std::string& id) { return ids.insert(id).second; }
+    void                  end(const std::string& id) { ids.erase(id); }
+};
+
+// The route's failure cache: a printer refused for a setting on the printer or in the slicer
+// (lan_liveview_off, no_access_code, no_camera) is answered from here for `ttl_ms` (30 s), so a retry
+// loop does not make the hub read the settings file again. Nothing else is kept (a 429, a 503, an
+// unreadable settings file, a refusal that a window's next poll may change). At most `cap` entries
+// (expired ones go first, then the soonest to expire). forget() when the printer's row changes its
+// camera inputs; clear() when the Stream tab saves.
+struct DeriveFailureCache
+{
+    struct Entry
+    {
+        long long   until { 0 };
+        int         status { 0 };
+        std::string code;
+        std::string message;
+    };
+    std::map<std::string, Entry> m;
+    static bool cacheable(const std::string& code);
+    void put(const std::string& id, const DeriveResult& r, long long now_ms, long long ttl_ms, size_t cap = 64);
+    bool get(const std::string& id, long long now_ms, DeriveResult& out); // false: nothing cached (an expired entry goes)
+    void forget(const std::string& id) { m.erase(id); }
+    void clear() { m.clear(); }
+};
+
+// Derive the camera for `printer_id` from its hub row (`row_json` as printers_json gives it, with
+// `configured`; empty when the hub has no such row) and the Stream tab's saved state. Pure.
+//   - no row: 404 no_printer; `configured` not true: 409 not_configured (a leftover, or no window
+//     has said yet);
+//   - a Stream-tab camera that already watches the printer (camera_for_printer: by id, then by the
+//     row's address, then by the address the camera would be derived on - a CC1's camera_hint ip
+//     may differ from the row's) wins: ok, `existing` set, nothing derived;
+//   - a LAN Snapmaker (U1, kind snapmaker): the camera-streamer page, relayed into go2rtc as
+//     u1_<printer id>;
+//   - an Elegoo Centauri Carbon (a row with camera_hint vendor elegoo, and no cc2 block): the hub's
+//     Elegoo relay;
+//   - a Bambu printer (kind bambu; LAN mode or cloud-bound, as long as the PC knows a LAN address):
+//     the protocol the printer reported (camera_hint liveview) - RTSPS/RTSP (X1, H2, P2S) as the
+//     go2rtc stream d_<printer id>, port 6000 (P1, A1) through the hub's /bambu relay. Refused, in
+//     this order (all 409): needs_slicer (the liveview was never reported to a window),
+//     lan_liveview_off, no_camera (the printer offers no LAN stream, or says it has no camera),
+//     no_lan_address (none, or not a private address on one of `own_subnets`). Then the access code:
+//     with `saved_code`, it is asked and apply_saved_code() applied; without one, `needs_code` is set
+//     and the caller applies it after its own checks;
+//   - a print-host row (ph:<id>) whose host type speaks Moonraker, or a FlashForge one: ok with
+//     `needs_probe` (PR 4) - the camera is only known once the printer is asked; the caller asks
+//     (camera_probe_target) and applies the answer (apply_camera_plan);
+//   - anything else, and a CC1 whose camera_hint says it has none: 409 no_camera.
+//   - a supported printer with no usable LAN address: 409 no_lan_address.
+DeriveResult derive_camera(const std::string& printer_id, const std::string& row_json, const std::string& stream_tab_state,
+                           long long now_ms, const std::function<SavedAccessCode(const std::string& serial)>& saved_code = nullptr,
+                           const std::vector<Ipv4Subnet>& own_subnets = {});
+
+// The Stream tab's state with the derived cameras appended to its hosts[], as Stream-tab-shaped
+// hosts ({id, alias, rkind, rcam, rurl, ip, derived: true}), so every reader's per-host code applies
+// unchanged. A derived camera a Stream-tab camera now covers (camera_for_printer) is left out: the
+// Stream tab always wins. `stream_tab_state` itself is never changed; "" or unparsable state counts
+// as no hosts (and then only the derived ones are listed).
+std::string state_with_derived(const std::string& stream_tab_state, const std::map<std::string, DerivedCamera>& derived);
+
+// One host as /state gives it to the phone, from a host of state_with_derived(): id, alias, rkind,
+// rcam, rname, rurl, relay, qnames - never an address or a credential. A derived host's rurl is
+// blank (it would name the printer's address) and it carries derived: true. `variants` are the
+// quality suffixes the hub has (quality_variants()).
+std::string phone_host_json(const std::string& host_json, const std::vector<std::string>& variants);
+
+// One TV-wall cell (mosaic_cells) for a host of state_with_derived() that plays through go2rtc (a
+// go2rtc stream, a relayed U1: ffmpeg reads go2rtc's loopback RTSP, `rtsp_port`) or the Bambu
+// port-6000 relay (rkind p1: the loopback /bambu MJPEG on `relay_port`, at `fps`). The access code
+// is only ever in a p1 cell's loopback url; the label is the camera's name. False for any other
+// kind (a CC1 cell asks the Elegoo relay first, which the hub does itself); `c` is then untouched.
+bool mosaic_cell_for_host(const std::string& host_json, int relay_port, int rtsp_port, int fps, Slic3r::HubMosaic::Cell& c);
+
+// The derived cameras that must go now (the caller erases them):
+//   - idle for `ttl_ms` (12 h) - unless its id is in `in_use` (a relay is streaming it right now:
+//     a camera watched for longer than the ttl is never cut off mid-view);
+//   - the printer missing from `configured_rows` (its row gone, or no longer set up in the slicer)
+//     for `grace_ms` - the same grace the hub gives its printer rows, so one poll round that misses
+//     a window does not drop a camera. Updates each camera's unconfigured_since;
+//   - a Stream-tab camera now covering it.
+std::vector<std::string> derived_to_drop(std::map<std::string, DerivedCamera>& derived, const std::set<std::string>& configured_rows,
+                                         const std::set<std::string>& in_use, const std::string& stream_tab_state, long long now_ms,
+                                         long long ttl_ms, long long grace_ms);
+
+// Which derived cameras a relay is streaming right now (/relay/h264 for a U1 - go2rtc pulls it
+// while anybody watches - and the /elegoo tunnel for a CC1). enter() when a relay starts, leave()
+// when it ends; in_use() is what derived_to_drop() never expires.
+struct DerivedViewers
+{
+    std::map<std::string, int> n;
+    void                  enter(const std::string& id) { ++n[id]; }
+    void                  leave(const std::string& id) { auto it = n.find(id); if (it != n.end() && --it->second <= 0) n.erase(it); }
+    std::set<std::string> in_use() const;
+};
+
+// Ask `probe` until it says yes or `budget_ms` has passed (a steady_clock deadline), waiting
+// `step_ms` between asks; gives up early when `stopping` says so. Answers the last probe. The
+// route's wait for go2rtc to list a new U1 stream.
+bool poll_until(const std::function<bool()>& probe, long long budget_ms, long long step_ms, const std::function<bool()>& stopping);
+
+// Keep `cam` in `derived` (replacing the same id). At `cap` entries the least recently used other
+// one is dropped first; its id is returned ("" when none was).
+std::string keep_derived(std::map<std::string, DerivedCamera>& derived, const DerivedCamera& cam, size_t cap);
+
+// The route's rate limit: at most `per_minute` derives in any 60 s. take() records one and answers
+// 0, or answers how many ms until one is allowed (and records nothing). A repeat ask for a camera
+// that is already derived does not count.
+struct DeriveRateLimit
+{
+    std::vector<long long> at;
+    long long take(long long now_ms, size_t per_minute);
+};
+
+// ---- the Stream tab's list revision (GET / POST /hub/state) ----
+// GET /hub/state: the saved state with "rev" added ({"rev": n} when nothing is saved yet); a state
+// that is not a JSON object is answered as it is.
+std::string state_with_rev(const std::string& state, long long rev);
+// The state without "rev" (what a client keeps to replay to a hub started later); anything else as it is.
+std::string state_without_rev(const std::string& state);
+// POST /hub/state: a body with "rev" is taken only when it is the current revision (`state` is then
+// the body without "rev"); one without (an older page) or one that is not a JSON object is taken as
+// it is. ok false: stale, nothing changes.
+struct StatePost
+{
+    bool        ok { true };
+    std::string state;
+};
+StatePost state_post(const std::string& body, long long current_rev);
+
+// ---- derived cameras, PR 3: "Keep in Stream tab", and the Stream tab's "+ Discovered" ----
+// A derived camera as the Stream-tab host the "+ Add" dialog would have made for the same printer
+// (applyDialog's fields: id, ip, alias, kind, code, user, pass, profile, name), plus what the page's
+// remoteDescriptor() computes for the hub (rkind, rcam, and rname + rsrc or rurl), so the hub plays
+// it at once even with no Stream tab open. A U1 is kind "auto" (its camera-streamer page), a CC1
+// "elegoo", a Bambu port-6000 camera "p1" and a Bambu RTSPS camera "rtsps"; the Bambu two carry the
+// access code in `code` (and rsrc), exactly where a hand-added Bambu tile keeps it. "" when the
+// camera has no Stream-tab kind (a Bambu printer whose LAN liveview is plain RTSP).
+std::string stream_tab_host_json(const DerivedCamera& c, const std::string& new_id);
+
+// Put `c` on the Stream tab: `stream_tab_state` with stream_tab_host_json(c, new_id) appended to
+// hosts[] and its id to active[], as "+ Add" does. A Stream-tab camera that already covers the
+// printer (camera_for_printer on the camera's address) wins: ok, `camera` is its id, `added` false.
+// A camera with no Stream-tab kind: 409 cannot_keep. A saved state that is not a JSON object: 409
+// state_unreadable (never rebuilt from nothing, which would drop its cameras). Pure.
+struct KeepResult
+{
+    int         status { 200 };
+    std::string code;    // "" when ok; else cannot_keep | state_unreadable
+    std::string message; // one plain sentence when refused
+    std::string camera;  // ok: the Stream-tab camera's id (the new one, or the one already there)
+    bool        added { false };
+    std::string state;   // ok and added: the new Stream-tab state
+};
+KeepResult keep_in_stream_tab(const std::string& stream_tab_state, const DerivedCamera& c, const std::string& new_id);
+
+// The Stream tab's "+ Discovered" list (GET /hub/cameras/discover): every configured printer of a
+// kind the hub can derive a camera for (Snapmaker U1, Elegoo CC1, Bambu), with what the app's ask
+// would answer - derive_camera() on the hub's own rows, read-only: nothing is derived, cached,
+// counted or contacted - plus the cameras already derived. `rows_json` is a JSON array of rows as
+// printers_json gives them. One object per printer:
+//   {id, name, model, kind "u1"|"elegoo"|"bambu", kind_label, available, derived, in_stream_tab, why, reason}
+// `available` false comes with `why` (the refusal code, "in_stream_tab" or "cannot_keep") and
+// `reason` (the plain sentence the app would show). Printers of other kinds and rows that are not
+// configured are left out. Never an address or an access code: `saved_code` only decides whether a
+// code is saved.
+std::string discoverable_cameras_json(const std::string& rows_json, const std::string& stream_tab_state,
+                                      const std::map<std::string, DerivedCamera>& derived, long long now_ms,
+                                      const std::function<SavedAccessCode(const std::string& serial)>& saved_code,
+                                      const std::vector<Ipv4Subnet>& own_subnets);
+
+// The name for a derived camera's kind on the hub page and in the "+ Discovered" list: "U1", "CC1",
+// "Bambu RTSPS", "Bambu P1", "Bambu" (a Bambu camera whose protocol is not known), else `kind`.
+// `proto` is a Bambu camera's liveview ("rtsps" | "rtsp" | "local") or the hint's rkind ("go2rtc" | "p1").
+std::string derived_kind_label(const std::string& kind, const std::string& proto);
 
 } // namespace Testing
 

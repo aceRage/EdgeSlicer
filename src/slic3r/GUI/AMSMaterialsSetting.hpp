@@ -125,7 +125,10 @@ public:
     std::string    ams_filament_id;
     std::string    ams_setting_id;
 
-    bool           m_is_third;
+    bool           m_is_third { true }; // was left uninitialised until a tray was found
+    // Which button closed the dialog ("confirm", "reset", "close"); empty while open or when it went
+    // without one (logged by Popup).
+    std::string    m_close_reason;
     wxString       m_brand_filament;
     wxString       m_brand_sn;
     wxString       m_brand_tmp;

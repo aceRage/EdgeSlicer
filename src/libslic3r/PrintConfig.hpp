@@ -8,7 +8,9 @@
 //
 // FullPrintConfig
 //    PrintObjectConfig
+//        PrintObjectOverflowConfig
 //    PrintRegionConfig
+//        PrintRegionOverflowConfig
 //    PrintConfig
 //        GCodeConfig
 //
@@ -55,7 +57,7 @@ enum class FuzzySkinMode {
     Combined,
 };
 
-// ORCA: direction in which top_surface_expansion grows the top surfaces.
+// ORCA: direction in which top_surface_expansion and bottom_surface_expansion grow their surfaces.
 enum class TopSurfaceExpansionDirection {
     InwardAndOutward,
     Inward,
@@ -101,10 +103,17 @@ enum InfillPattern : int {
     ipCubic, ipAdaptiveCubic, ipQuarterCubic, ipSupportCubic, ipLightning,
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
-    ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
     ipSupportBase, ipConcentricInternal,
     ipCount,
 };
+
+// Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
+inline bool is_global_fill_pattern(InfillPattern pattern)
+{
+    return pattern == ipMonotonicLine || pattern == ipRectilinear || pattern == ipAlignedRectilinear ||
+           pattern == ipContourConcentric || pattern == ipArchimedeanChords || pattern == ipOctagramSpiral;
+}
 
 // Orca: Infill patterns that the "separated_infills" option can center on each connected body.
 inline bool is_separable_infill_pattern(InfillPattern pattern)
@@ -145,6 +154,8 @@ inline bool is_octree_infill_pattern(InfillPattern pattern) { return pattern == 
 
 // Orca: Infill patterns graded by the "adaptive_infill_mode" option.
 inline bool is_adaptive_infill_pattern(InfillPattern pattern) { return pattern == ipGyroid || pattern == ipTpmsD || pattern == ipTpmsFK; }
+
+enum class UnderTopInfillScope { AllExposed, TopmostOnly };
 
 // Orca: whether the sparse infill lines run across each other or turn back where they cross.
 enum class InfillStrategy {
@@ -286,6 +297,13 @@ enum class AdaptiveInfillMode {
     Count,
 };
 
+// These generators set spacing from an object-wide field or their own skin/skeleton densities.
+inline bool supports_under_top_infill(InfillPattern pattern, AdaptiveInfillMode mode)
+{
+    return !is_octree_infill_pattern(pattern) && pattern != ipLightning && pattern != ipLockedZag &&
+           !(is_adaptive_infill_pattern(pattern) && mode != AdaptiveInfillMode::Disabled);
+}
+
 // Orca: how the adaptive TPMS density changes from the object surface to its deepest point.
 enum class AdaptiveInfillGradient {
     Linear,
@@ -310,9 +328,9 @@ enum class PrintOrder
 
 enum class SlicingMode
 {
-    // Regular, applying ClipperLib::pftNonZero rule when creating ExPolygons.
+    // Regular, applying pftNonZero rule when creating ExPolygons.
     Regular,
-    // Compatible with 3DLabPrint models, applying ClipperLib::pftEvenOdd rule when creating ExPolygons.
+    // Compatible with 3DLabPrint models, applying pftEvenOdd rule when creating ExPolygons.
     EvenOdd,
     // Orienting all contours CCW, thus closing all holes.
     CloseHoles,
@@ -424,6 +442,13 @@ enum MinLayerTimePausePark {
     mltpAway        = 0,
     mltpPrimeTower  = 1,
     mltpCustom      = 2
+};
+
+// Edge (consistent layer time, PR 3): where a controlled layer waits for the time it still lacks.
+enum ConsistentLayerTimeWait {
+    cltwOff         = 0,
+    cltwPrimeTower  = 1,
+    cltwAway        = 2
 };
 
 enum LiftType {
@@ -580,6 +605,31 @@ enum SupportFinsMode {
 // reach) or Full (also walls standing on the part, short walls and fill rows under what Auto leaves bare).
 enum SupportFinWallsMode {
     sfwOff, sfwAuto, sfwFull
+};
+
+// Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md): off; automatic sites (the lowest
+// supported point of an object the bed does not hold) plus painted patches; or painted patches only (SA-2).
+enum SupportAnchorsMode {
+    samOff, samAuto, samPainted
+};
+
+// Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): off, or low cone-shaped wedges joined to the
+// part by full-height webs. Auto: one at every sharp corner of the first layer plus one at every Brim Ears point (BF-1,
+// BF-2). Painted: at the Brim Ears points only (BF-2).
+enum BrimFinsMode {
+    bfmOff, bfmAuto, bfmPainted
+};
+
+// Brim fins (BF-4): where a corner fin's webs join the part. Corner tip: one web into the corner's apex, along its
+// bisector. Side pair: two webs, each square to one side, brim_fin_web_offset back from the apex. Both: all three.
+enum BrimFinWebLayout {
+    bfwlCorner, bfwlSide, bfwlBoth
+};
+
+// Support anchors (SA-3): which tines are made. Vertical dots in the top Z gap, horizontal beads across the XY gap from
+// the support beside the part, or both. Painted points on a steep side ask for a horizontal tine whatever this says.
+enum SupportAnchorDirection {
+    sadVertical, sadHorizontal, sadBoth
 };
 
 // Cutouts through the overhang fin walls (Support/FinWalls.hpp, PR 4): none, or diamond windows.
@@ -744,6 +794,15 @@ enum PrimeVolumeMode {
     pvmDefault = 0,
     pvmSaving,
     pvmFast
+};
+
+// EdgeSlicer, print modes (Sovol M1D, two nozzles on one X axis): how the plate is printed. Used only on a printer
+// with print_mode_support; see PrintMode.hpp for the effective mode.
+enum PrintModeType {
+    pmMulti = 0, // every filament, with tool changes (the normal print)
+    pmSingle,    // one tool prints everything, colours ignored
+    pmCopy,      // the left nozzle prints with filament 1; the firmware makes the right nozzle print a copy
+    pmMirror     // as Copy, the copy mirrored
 };
 
 // Ultra (dual-nozzle): how a filament is used across the model (drives grouping cost).
@@ -1235,6 +1294,13 @@ enum TowerInterfaceTrigger {
     titMaterialFamilyChange,  // the material families differ (PLA and PLA-CF are one family)
 };
 
+// Edge (design_h2d_ooze_cooldown.md Rev 2): the tool changes wipe_tower_interface_run_in ("Run in from outside the
+// tower") acts on. trtInterface is the behaviour from before the option had a trigger of its own.
+enum TowerRunInTrigger {
+    trtInterface = 0,  // the tower interfaces (wipe_tower_interface_trigger); off while enable_tower_interface_features is on
+    trtNozzleChange,   // every change to another physical nozzle (Type 1 tower); also with enable_tower_interface_features
+};
+
 static std::string bed_type_to_gcode_string(const BedType type)
 {
     std::string type_str;
@@ -1343,6 +1409,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSpeedSmoothMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSlowdownScope)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(MinLayerTimePausePark)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ConsistentLayerTimeWait)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
@@ -1358,6 +1425,10 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(StabilizerMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallCutouts)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimFinsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimFinWebLayout)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorDirection)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FanDirection)
@@ -1370,6 +1441,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AuthorizationType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerWallType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SideScrapeFace)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TowerInterfaceTrigger)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TowerRunInTrigger)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FineDetailLevel)
 // Snapmaker: flow-variant
@@ -1379,9 +1451,11 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ToolChangeOrderingType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NozzleVolumeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillStrategy)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(UnderTopInfillScope)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintModeType)
 
 #undef CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS
 
@@ -1560,6 +1634,9 @@ public:
     void                normalize_fdm(int used_filaments = 0);
     void                normalize_fdm_1();
     //return the changed param set
+    // Edge (consistent layer time PR 4/5): when consistent_layer_time_tower_possible() (the rule of
+    // Print::consistent_layer_time_tower()), enable_prime_tower is kept on a single-filament plate, as smooth timelapse
+    // keeps it, on either tower type.
     t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0);
     // Per-object prime towers: normalize_fdm_2 keeps enable_prime_tower on a plate printed by object with more than one
     // copy (num_copies) and more than one filament when prime_tower_per_object is on, the printer builds a Type 1
@@ -1634,6 +1711,26 @@ std::vector<std::vector<float>> flush_matrix_for_changes(const std::vector<doubl
 // One entry of flush_matrix_for_changes() (0 for a pair outside it), without building the table, in double.
 double flush_volume_for_change(const std::vector<double> &values, size_t nozzle_nums, const std::vector<int> &filament_map,
                               size_t from, size_t to, size_t filaments = 0);
+
+// What the GUI does with a flush_volumes_matrix it loads (from a project or the per-printer app config), for a
+// project of `filaments` filaments on a printer of `nozzle_nums` nozzles. The GUI edits one filaments x filaments
+// matrix, so:
+// - Bambu Studio's per-nozzle list (nozzle_nums blocks of filaments x filaments, a length that is not a perfect
+//   square) becomes one matrix with the larger value of the blocks per pair, diagonal 0 (H2C design D3). It used to
+//   be read as one floor(sqrt(size)) square, which scrambled it (values on the wrong pairs, non-zero diagonal).
+// - A filaments x filaments matrix with a non-zero diagonal is damaged: no writer of this app, Orca or Bambu Studio
+//   puts anything but 0 there (the dialog's diagonal is read-only, Re-calculate and every resize write 0), and the
+//   scramble above always did. Its values are left as they are and the caller recalculates them (design D4).
+// Any other length is left alone for the resize in update_multi_material_filament_presets(), as before.
+enum class FlushMatrixLoad
+{
+    Clean,     // left as it was
+    Collapsed, // a clean per-nozzle list made one matrix
+    Damaged,   // to be recalculated from the colours: a non-zero diagonal (in the matrix or in a per-nozzle block)
+};
+FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments);
+// A diagonal entry above this (mm3) counts as non-zero; below it is float noise (Bambu files carry denormals).
+constexpr double FLUSH_MATRIX_DIAGONAL_EPSILON = 0.5;
 
 // Ultra (dual-nozzle): slice one nozzle's sub-matrix out of a packed multi-nozzle flush matrix.
 // extruder_id == size_t(-1) (or nozzle_nums == 1) returns the whole (single-nozzle) matrix unchanged.
@@ -1831,6 +1928,8 @@ public: \
     template<typename F> void for_each_option_pair(const CLASS_NAME &rhs, F &&f) const { visit_option_pairs(*this, rhs, f); } \
     /* Defined in PrintConfig.cpp. */ \
     bool apply_to(ConfigBase &target) const override; \
+    /* Writes every option onto dst, member by member (apply_to() for a target of this type). */ \
+    void apply_members_to(CLASS_NAME &dst) const; \
     PRINT_CONFIG_CLASS_COMMON_BODY(CLASS_NAME) \
 private: \
     /* The one expansion of the option list, for a const self and for apply_to()'s mutable target. */ \
@@ -1849,6 +1948,11 @@ private: \
 #define PRINT_CONFIG_CLASS_DERIVED_HASH(r, data, elem) boost::hash_combine(seed, static_cast<const elem*>(this)->hash());
 #define PRINT_CONFIG_CLASS_DERIVED_EQUAL(r, data, elem) \
     if (! (*static_cast<const elem*>(this) == static_cast<const elem&>(rhs))) return false;
+#define PRINT_CONFIG_CLASS_DERIVED_LESS(r, data, elem) \
+    if (*static_cast<const elem*>(this) < static_cast<const elem&>(rhs)) return true; \
+    if (static_cast<const elem&>(rhs) < *static_cast<const elem*>(this)) return false;
+#define PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS(r, data, elem) \
+    this->elem::apply_members_to(static_cast<elem&>(dst));
 
 // Generic version, with or without new parameters. Don't use this directly.
 #define PRINT_CONFIG_CLASS_DERIVED_DEFINE1(CLASS_NAME, CLASSES_PARENTS_TUPLE, PARAMETER_DEFINITION, PARAMETER_VISIT) \
@@ -1858,8 +1962,24 @@ class CLASS_NAME : PRINT_CONFIG_CLASS_DERIVED_CLASS_LIST(CLASSES_PARENTS_TUPLE) 
 public: \
     PARAMETER_DEFINITION \
     template<typename F> void for_each_option_pair(const CLASS_NAME &rhs, F &&f) const { PARAMETER_VISIT } \
-    /* Its parents each apply themselves to a target member by member, so this one keeps the lookup by name. */ \
-    bool apply_to(ConfigBase &/*target*/) const override { return false; } \
+    /* Onto a config of its own type member by member: each parent writes its options, then the own ones. */ \
+    /* Any other target returns false, and ConfigBase::apply() falls back to the lookup by name. */ \
+    bool apply_to(ConfigBase &target) const override \
+    { \
+        auto *dst = dynamic_cast<CLASS_NAME*>(&target); \
+        if (dst == nullptr) \
+            return false; \
+        this->apply_members_to(*dst); \
+        return true; \
+    } \
+    void apply_members_to(CLASS_NAME &dst) const \
+    { \
+        BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_PARENTS_TUPLE)) \
+        this->apply_own_members_to(dst); \
+    } \
+    /* The own options only. Defined in PrintConfig.cpp, so the option list is expanded there once. */ \
+    void apply_own_members_to(CLASS_NAME &dst) const; \
+    bool own_options_less(const CLASS_NAME &rhs) const; \
     size_t hash() const throw() \
     { \
         size_t seed = 0; \
@@ -1875,6 +1995,13 @@ public: \
         return eq; \
     } \
     bool operator!=(const CLASS_NAME &rhs) const throw() { return ! (*this == rhs); } \
+    /* Parents in their listed order, then the own options in declaration order (without this a parent's */ \
+    /* operator< would be inherited and order by that parent's options only). */ \
+    bool operator<(const CLASS_NAME &rhs) const throw() \
+    { \
+        BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_DERIVED_LESS, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_PARENTS_TUPLE)) \
+        return this->own_options_less(rhs); \
+    } \
 protected: \
     CLASS_NAME(int) : PRINT_CONFIG_CLASS_DERIVED_INITIALIZER(CLASSES_PARENTS_TUPLE, 1) {} \
     void initialize(StaticCacheBase &cache, const char* base_ptr) { \
@@ -1891,9 +2018,35 @@ protected: \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_ELEMENT_DEFINITION, _, PARAMETER_DEFINITION_SEQ), \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_ELEMENT_VISIT, _, PARAMETER_DEFINITION_SEQ))
 
-// This object is mapped to Perl as Slic3r::Config::PrintObject.
+// Brim fins (Support/BrimFins.hpp), a class of its own: PrintObjectConfig is at MSVC's limit of macro nesting
+// (fatal error C1009 with these options in it). PrintObjectConfig derives from it, so the keys are still
+// PrintObjectConfig keys. Also the overflow for later PrintObjectConfig options.
 PRINT_CONFIG_CLASS_DEFINE(
+    PrintObjectOverflowConfig,
+
+    ((ConfigOptionInt,                resin_rim_layers))
+    ((ConfigOptionInt,                resin_rim_wall_loops))
+    ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
+    ((ConfigOptionFloat,              brim_fin_radius))
+    ((ConfigOptionFloat,              brim_fin_height))
+    ((ConfigOptionFloat,              brim_fin_gap))
+    ((ConfigOptionFloat,              brim_fin_web_gap))
+    ((ConfigOptionFloat,              brim_fin_web_width))
+    ((ConfigOptionEnum<BrimFinWebLayout>, brim_fin_web_layout))
+    ((ConfigOptionFloat,              brim_fin_web_offset))
+    ((ConfigOptionFloat,              brim_fin_corner_angle))
+    ((ConfigOptionFloat,              brim_fin_corner_radius))
+    ((ConfigOptionInt,                brim_fin_count))
+    ((ConfigOptionInt,                       under_top_infill_layers))
+    ((ConfigOptionPercent,                   under_top_infill_density))
+    ((ConfigOptionEnum<UnderTopInfillScope>, under_top_infill_scope))
+    ((ConfigOptionFloat,                     under_top_infill_min_width))
+)
+
+// This object is mapped to Perl as Slic3r::Config::PrintObject.
+PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     PrintObjectConfig,
+    (PrintObjectOverflowConfig),
 
     ((ConfigOptionFloat,               brim_object_gap))
     ((ConfigOptionFloat,               brim_flow_ratio))
@@ -2134,6 +2287,13 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<SupportFinWallsMode>, support_fin_walls))
     ((ConfigOptionFloat,              support_fin_wall_spacing))
     ((ConfigOptionEnum<SupportFinWallCutouts>, support_fin_wall_cutouts))
+    // Support anchors (Support/SupportAnchors.hpp)
+    ((ConfigOptionEnum<SupportAnchorsMode>, support_anchors))
+    ((ConfigOptionEnum<SupportAnchorDirection>, support_anchor_direction))
+    ((ConfigOptionFloat,              support_anchor_tip_diameter))
+    ((ConfigOptionFloat,              support_anchor_gap))
+    ((ConfigOptionInt,                support_anchor_count))
+    ((ConfigOptionFloat,              support_anchor_spacing))
     ((ConfigOptionBool,               detect_narrow_internal_solid_infill))
     // ((ConfigOptionBool,               adaptive_layer_height))
     ((ConfigOptionFloat,              support_bottom_interface_spacing))
@@ -2200,9 +2360,20 @@ PRINT_CONFIG_CLASS_DEFINE(
 
 )
 
-// This object is mapped to Perl as Slic3r::Config::PrintRegion.
+// OrcaSlicer #18567: first_layer_infill_first, a class of its own. PrintRegionConfig is at MSVC's
+// limit of macro nesting (fatal error C1009 with one option more). PrintRegionConfig derives from
+// it, so the key is still a PrintRegionConfig key. Also the overflow for later PrintRegionConfig options.
 PRINT_CONFIG_CLASS_DEFINE(
+    PrintRegionOverflowConfig,
+
+    ((ConfigOptionBool,                first_layer_infill_first))
+)
+
+// This object is mapped to Perl as Slic3r::Config::PrintRegion.
+PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     PrintRegionConfig,
+    (PrintRegionOverflowConfig),
+
 
     ((ConfigOptionInt,                  bottom_shell_layers))
     ((ConfigOptionFloat,                bottom_shell_thickness))
@@ -2237,6 +2408,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<InfillPattern>,  bottom_surface_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, top_surface_fill_order))
     ((ConfigOptionEnum<SurfaceFillOrder>, bottom_surface_fill_order))
+    ((ConfigOptionBool,                 top_surface_global_fill))
+    ((ConfigOptionBool,                 bottom_surface_global_fill))
     ((ConfigOptionEnum<InfillPattern>, internal_solid_infill_pattern))
     ((ConfigOptionFloatOrPercent,       outer_wall_line_width))
     // Per-nozzle process P2: per FILAMENT (index filament - 1), the line width the per-nozzle process of the
@@ -2378,6 +2551,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, top_surface_expansion))
     ((ConfigOptionFloat, top_surface_expansion_margin))
     ((ConfigOptionEnum<TopSurfaceExpansionDirection>, top_surface_expansion_direction))
+    ((ConfigOptionFloat, bottom_surface_expansion))
+    ((ConfigOptionFloat, bottom_surface_expansion_margin))
+    ((ConfigOptionEnum<TopSurfaceExpansionDirection>, bottom_surface_expansion_direction))
     ((ConfigOptionInt, top_color_penetration_layers))
     ((ConfigOptionFloats, top_surface_speed))
     //BBS
@@ -2402,6 +2578,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     //SoftFever
     ((ConfigOptionFloatOrPercent,       min_width_top_surface))
     ((ConfigOptionBool,                 only_one_wall_first_layer))
+    ((ConfigOptionBool,                 only_one_wall_bottom))
     ((ConfigOptionFloat,                print_flow_ratio))
     ((ConfigOptionFloatOrPercent,       seam_gap))
     ((ConfigOptionBool,                 role_based_wipe_speed))
@@ -2860,6 +3037,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     // (see VolumetricSpeedFit). Here for the same macro nesting limit.
     ((ConfigOptionBoolsNullable,      filament_adaptive_volumetric_speed))
     ((ConfigOptionStrings,            volumetric_speed_coefficients))
+    // Edge (tower cool phase 3): printer, cap of the outgoing tool's computed cool-down dwell on the Type 2 tower (s).
+    // Here for the same macro nesting limit.
+    ((ConfigOptionFloat,              tower_precool_max_time))
 )
 
 // BBS 2.9.2 P3C idle-nozzle floor, a class of its own: GCodeConfig and PrintConfig are at
@@ -2880,6 +3060,14 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               printer_flush_multiplier))
     // BBS: the printer flushes in Fast purge mode (A2L 0.4; printer key, here for the same C1009 reason).
     ((ConfigOptionBool,                support_fast_purge_mode))
+    // EdgeSlicer print modes (Sovol M1D), here for the same C1009 reason. Printer keys: the printer offers the modes,
+    // and the bed areas Copy and Mirror cannot print on (bed_exclude_area format). Project keys (s_project_options):
+    // the mode and its tool. Read through resolve_print_mode() (PrintMode.hpp), never directly.
+    ((ConfigOptionBool,                print_mode_support))
+    ((ConfigOptionPoints,              print_mode_copy_exclude_area))
+    ((ConfigOptionPoints,              print_mode_mirror_exclude_area))
+    ((ConfigOptionEnum<PrintModeType>, print_mode))
+    ((ConfigOptionInt,                 print_mode_tool))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro
@@ -2901,6 +3089,26 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloats,              first_x_layer_optional_fan_speed))
     ((ConfigOptionInts,                optional_fan_full_speed_layer))
     ((ConfigOptionFloats,              pre_start_fan_time))
+    // EdgeSlicer, part fan per tool: the Klipper fan name of each tool's own part cooling fan
+    // (SET_FAN_SPEED FAN=<name>); "" = none (printer key, here for the same C1009 reason).
+    ((ConfigOptionStrings,             tool_part_fan_name))
+    // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2; process keys, G-code export only),
+    // here for the same C1009 reason.
+    ((ConfigOptionBool,                consistent_layer_time))
+    ((ConfigOptionFloat,               consistent_layer_time_target))
+    ((ConfigOptionFloat,               consistent_layer_time_tolerance))
+    ((ConfigOptionPercent,             consistent_layer_time_auto_percentile))
+    ((ConfigOptionPercent,             consistent_layer_time_max_time_increase))
+    ((ConfigOptionInt,                 consistent_layer_time_start_layer))
+    ((ConfigOptionPercent,             consistent_layer_time_max_speedup))
+    ((ConfigOptionPercent,             consistent_layer_time_max_slowdown))
+    // Edge: consistent layer time PR 3, the wait for the rest of the target.
+    ((ConfigOptionEnum<ConsistentLayerTimeWait>, consistent_layer_time_wait))
+    ((ConfigOptionFloat,               consistent_layer_time_wait_retract))
+    // Edge: consistent layer time PR 4, the single-filament time tower (Type 1 prime tower).
+    ((ConfigOptionBool,                consistent_layer_time_tower))
+    ((ConfigOptionInt,                 consistent_layer_time_tower_loops))
+    ((ConfigOptionFloat,               consistent_layer_time_tower_min_speed))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.
@@ -3096,11 +3304,14 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               wipe_tower_material_blocks))
     // Edge: flush into the Type 1 prime tower instead of the purge chute (tests/design_tower_only_flush.md).
     ((ConfigOptionBool,               flush_into_prime_tower))
+    // Edge: the shared tool pass for objects of different layer heights (tests/spike_shared_tool_pass.md).
+    ((ConfigOptionBool,               mixed_layering_shared_pass))
     // Tower interface options (GCode/WipeTowerInterface.hpp), each off by default.
     ((ConfigOptionBool,               wipe_tower_interface_temp))
     ((ConfigOptionBool,               wipe_tower_interface_run_in))
     ((ConfigOptionBool,               wipe_tower_interface_extra_prime))
     ((ConfigOptionEnum<TowerInterfaceTrigger>, wipe_tower_interface_trigger))
+    ((ConfigOptionEnum<TowerRunInTrigger>, wipe_tower_run_in_trigger))
     // Bambu Studio 2.9.1's switch for its tower interface features on contact layers: the Type 1 tower
     // (WipeTower) and change_filament_gcode (is_prime_tower_interface) read it. The options above stay
     // off on that tower while it is on; WipeTower2 ignores it.
@@ -3398,6 +3609,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE0(
 #undef PRINT_CONFIG_CLASS_DERIVED_DEFINE1
 #undef PRINT_CONFIG_CLASS_DERIVED_HASH
 #undef PRINT_CONFIG_CLASS_DERIVED_EQUAL
+#undef PRINT_CONFIG_CLASS_DERIVED_LESS
+#undef PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS
 #undef PRINT_CONFIG_CLASS_DERIVED_INITCACHE_ITEM
 #undef PRINT_CONFIG_CLASS_DERIVED_INITCACHE
 #undef PRINT_CONFIG_CLASS_DERIVED_INITIALIZER
@@ -3461,6 +3674,28 @@ size_t physical_extruder_for_filament(const PrintConfig &config, unsigned int fi
 // printer (a single-extruder multi-material printer, or a map no longer than the nozzle list, as on Bambu Lab printers).
 size_t virtual_tool_count(const ConfigBase &config);
 inline bool has_virtual_tools(const ConfigBase &config) { return virtual_tool_count(config) > 0; }
+// Edge (U1 pre-cool design, tests/design_u1_precool_preheat.md section 6): a printer whose Type 2 prime tower can pre-cool
+// the outgoing tool. Not a Bambu Lab printer, more than one extruder, not single-extruder multi-material, no virtual
+// tools (U1 multiACE, D12), wipe_tower_type Type 2. The other conditions (enable_pre_heating, ooze prevention, the tower,
+// a target) are checked where it is used.
+bool tower_precool_printer(const ConfigBase &config, bool is_bbl_printer);
+// Edge (D7): which filament precooling fields the slicer reads on this printer, for the filament Multimaterial page.
+struct PreCoolFieldUse
+{
+    // "Extruder change" precooling target: enable_pre_heating on a Bambu Lab multi-nozzle printer (two nozzles, or rack
+    // hotends driven as extruders) or on a tower_precool_printer().
+    bool extruder_change_target = false;
+    // "Extruder change" travel time after ramming: a Bambu Lab multi-nozzle printer always (its tower reads it without the
+    // switch), a tower_precool_printer() with enable_pre_heating.
+    bool extruder_change_travel = false;
+    // "Hotend change" target and travel time: a Bambu Lab rack not driven as separate extruders (H2C).
+    bool hotend_change = false;
+    // Edge (tower cool phase 3, tests/design_u1_tower_cool_phase3.md 5.3): the printer's hotend_cooling_rate and
+    // tower_precool_max_time, which size the outgoing tool's dwell on the tower: enable_pre_heating on a
+    // tower_precool_printer(). (Bambu Lab printers keep their per-variant rate hidden.)
+    bool tower_dwell = false;
+};
+PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer);
 // The same mapping from the raw values, for callers that only hold a DynamicPrintConfig or the
 // preset bundle (the support overhang highlight in the 3D view).
 // `assignment` is filament_nozzle_assignment (per-nozzle process P2): a filament with an entry 1..nozzle_count

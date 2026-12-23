@@ -1239,7 +1239,7 @@ static wxString get_full_label(std::string opt_key, const DynamicPrintConfig& co
     return opt->full_label.empty() ? opt->label : opt->full_label;
 }
 
-static wxString get_string_value(std::string opt_key, const DynamicPrintConfig& config)
+wxString get_string_value(std::string opt_key, const DynamicPrintConfig& config)
 {
     int orig_opt_idx = -1;
     int opt_idx = -1;
@@ -1350,6 +1350,12 @@ static wxString get_string_value(std::string opt_key, const DynamicPrintConfig& 
                 out.RemoveLast(1);
                 return out;
             }
+            if (orig_opt_idx < 0 && opt->gui_flags == "serialized") {
+                // Joins the entries as the settings tab shows them.
+                for (const std::string& value : strings->values)
+                    out += from_u8(value) + ";";
+                return out;
+            }
             if (!strings->empty() && opt_idx < strings->values.size())
                 return from_u8(strings->get_at(opt_idx));
         }
@@ -1397,7 +1403,11 @@ static wxString get_string_value(std::string opt_key, const DynamicPrintConfig& 
         else if (opt_key == "head_wrap_detect_zone") {
             return get_thumbnails_string(config.option<ConfigOptionPoints>(opt_key)->values);
         }
-        Vec2d val = config.opt<ConfigOptionPoints>(opt_key)->get_at(opt_idx);
+        // A preset comparison can request an offset that exists only on the other printer.
+        const auto* points = config.opt<ConfigOptionPoints>(opt_key);
+        if (!points || opt_idx >= (int) points->size())
+            return _L("Undef");
+        Vec2d val = points->get_at(opt_idx);
         return from_u8((boost::format("[%1%]") % ConfigOptionPoint(val).serialize()).str());
     }
     default:

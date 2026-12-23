@@ -1,4 +1,5 @@
 #include "CrealityPrint.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "CrealityPrintModel.hpp"
 
 #include <algorithm>
@@ -319,6 +320,11 @@ void CrealityWsClient::cancel()
 
 bool CrealityWsClient::open(const std::string &host_url, const std::string &port, std::string &error)
 {
+    // Agent test mode: no printer connection.
+    if (Slic3r::AgentTestMode::refuse_url(host_url, "Creality websocket connection")) {
+        error = Slic3r::AgentTestMode::refusal("Creality websocket connection");
+        return false;
+    }
     close();
     std::string host = CrealityPrintModel::ws_host(host_url);
     if (host.empty()) {

@@ -1,0 +1,11 @@
+{
+  "printer": {"id": "host", "name": "Voron", "kind": "printhost"},
+  "source": "moonraker",
+  "printing": true,
+  "bed": {"min": [0.0, 0.0], "max": [350.0, 350.0]},
+  "can_skip": true,
+  "objects": [
+    {"id": "PART_A_ID_0_COPY_0", "name": "Part A", "center": [100.0, 100.0], "polygon": [], "skipped": false, "current": false},
+    {"id": "PART_B_ID_1_COPY_0", "name": "Part B", "center": null, "polygon": [], "skipped": false, "current": true}
+  ]
+}

@@ -6,6 +6,7 @@
     "setting_id": "GM001",
     "instantiation": "true",
     "printer_model": "Creality K2 Plus",
+    "support_chamber_temp_control": "1",
     "gcode_flavor": "klipper",
     "host_type": "crealityprint",
     "printer_agent": "crealityprint",

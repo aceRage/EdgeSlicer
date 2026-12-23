@@ -1,4 +1,5 @@
 #include "ElegooSdcpFiles.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "ElegooCanvas.hpp"
 #include "ElegooSdcp.hpp"
@@ -154,9 +155,9 @@ json delete_request_data(const std::vector<std::string>& relative_paths)
 std::string relative_path(const std::string& printer_path)
 {
     std::string p = printer_path;
-    while (!p.empty() && std::isspace((unsigned char) p.back()))
+    while (!p.empty() && Slic3r::is_ascii_space((unsigned char) p.back()))
         p.pop_back();
-    while (!p.empty() && std::isspace((unsigned char) p.front()))
+    while (!p.empty() && Slic3r::is_ascii_space((unsigned char) p.front()))
         p.erase(p.begin());
     for (const char* prefix : { "/local/", "local/" }) {
         const std::string pre = prefix;

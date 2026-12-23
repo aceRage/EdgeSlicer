@@ -14,7 +14,7 @@
         "Snapmaker U1 (0.4 nozzle) multiACE"
     ],
     "prime_tower_width": "30",
-    "prime_volume": "63",
+    "prime_volume": "42",
     "slowdown_for_curled_perimeters": "0",
     "wipe_tower_filament": "0",
     "prime_tower_brim_width": "5",

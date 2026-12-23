@@ -1,4 +1,5 @@
 #include "RemoteTimelapse.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
@@ -169,6 +170,47 @@ MachineObject* find_machine(DeviceManager* dm, const std::string& id)
     return nullptr;
 }
 
+// What the storage routes (and P2 of skip objects) need of a Bambu printer, read on the GUI thread.
+struct BambuInfo
+{
+    bool        found { false }, connected { false }, sd { false }, internal { false }, busy { false }, lib { false };
+    int         local { 0 }, remote { 0 };
+    std::string ip, code, ver, name, uuid; // code: the access code, never logged
+};
+// False when the GUI thread did not answer.
+bool read_bambu(const std::string& printer, BambuInfo& out)
+{
+    auto info = std::make_shared<BambuInfo>();
+    if (!on_main([info, printer]() {
+            info->lib = PrinterFileSystem::HasTunnelLibrary();
+            DeviceManager* dm = wxGetApp().getDeviceManager();
+            MachineObject* m  = dm ? find_machine(dm, printer) : nullptr;
+            if (!m) return;
+            info->found     = true;
+            info->name      = m->dev_name;
+            info->connected = m->is_connected();
+            info->ip        = m->dev_ip;
+            info->code      = m->get_access_code();
+            info->ver       = m->get_ota_version();
+            info->local     = (int) m->file_local;
+            info->remote    = m->get_file_remote();
+            info->sd        = m->sdcard_state == MachineObject::HAS_SDCARD_NORMAL || m->sdcard_state == MachineObject::HAS_SDCARD_READONLY;
+            info->internal  = m->can_lan_print_from_internal_storage();
+            info->busy      = m->is_camera_busy_off();
+            if (wxGetApp().app_config) info->uuid = wxGetApp().app_config->get("slicer_uuid");
+        }))
+        return false;
+    out = *info;
+    return true;
+}
+// MediaFilePanel::fetchUrl's LAN branch, with the FTPS user named. Carries the access code: never logged.
+std::string bambu_url(const std::string& printer, const BambuInfo& info)
+{
+    return "bambu:///local/" + info.ip + ".?port=6000&user=bblp&passwd=" + info.code + "&device=" + printer +
+           "&net_ver=" + NetworkAgent::get_version() + "&dev_ver=" + info.ver + "&cli_id=" + info.uuid +
+           "&cli_ver=" + std::string(SLIC3R_VERSION);
+}
+
 // What resolving a printer id found: the target, or the answer that says why not.
 bool resolve(const std::string& printer, Target& t, Answer& why)
 {
@@ -215,30 +257,8 @@ bool resolve(const std::string& printer, Target& t, Answer& why)
     }
 
     // A Bambu printer, by its dev_id. Everything about it lives on the GUI thread.
-    struct Info
-    {
-        bool        found { false }, connected { false }, sd { false }, busy { false }, lib { false };
-        int         local { 0 }, remote { 0 };
-        std::string ip, code, ver, name, uuid;
-    };
-    auto info = std::make_shared<Info>();
-    if (!on_main([info, printer]() {
-            info->lib = PrinterFileSystem::HasTunnelLibrary();
-            DeviceManager* dm = wxGetApp().getDeviceManager();
-            MachineObject* m  = dm ? find_machine(dm, printer) : nullptr;
-            if (!m) return;
-            info->found     = true;
-            info->name      = m->dev_name;
-            info->connected = m->is_connected();
-            info->ip        = m->dev_ip;
-            info->code      = m->get_access_code();
-            info->ver       = m->get_ota_version();
-            info->local     = (int) m->file_local;
-            info->remote    = m->get_file_remote();
-            info->sd        = m->sdcard_state == MachineObject::HAS_SDCARD_NORMAL || m->sdcard_state == MachineObject::HAS_SDCARD_READONLY;
-            info->busy      = m->is_camera_busy_off();
-            if (wxGetApp().app_config) info->uuid = wxGetApp().app_config->get("slicer_uuid");
-        })) {
+    auto info = std::make_shared<BambuInfo>();
+    if (!read_bambu(printer, *info)) {
         why = fail(503, "busy", "the slicer is busy");
         return false;
     }
@@ -255,10 +275,7 @@ bool resolve(const std::string& printer, Target& t, Answer& why)
     if (!info->local && !info->remote) { why = fail(501, "unsupported", "The printer's firmware does not support browsing its storage; update the printer"); return false; }
     if (!info->sd) { why = fail(409, "no_storage", t.name + " reports no usable SD card"); return false; }
     if (info->busy) { why = fail(409, "busy", t.name + " is busy downloading; try again after it finishes"); return false; }
-    // MediaFilePanel::fetchUrl's LAN branch, with the FTPS user named.
-    t.url = "bambu:///local/" + info->ip + ".?port=6000&user=bblp&passwd=" + info->code + "&device=" + printer +
-            "&net_ver=" + NetworkAgent::get_version() + "&dev_ver=" + info->ver + "&cli_id=" + info->uuid +
-            "&cli_ver=" + std::string(SLIC3R_VERSION);
+    t.url = bambu_url(printer, *info);
     return true;
 }
 
@@ -662,7 +679,7 @@ fs::path cache_root()
 std::string safe_segment(const std::string& id)
 {
     std::string out;
-    for (unsigned char c : id) out += (std::isalnum(c) || c == '-' || c == '_') ? (char) c : '_';
+    for (unsigned char c : id) out += (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_') ? (char) c : '_';
     return out.empty() ? std::string("printer") : out;
 }
 
@@ -895,6 +912,33 @@ void video(tcp::socket& client, const std::string& printer, const std::string& n
     } catch (const std::exception& ex) {
         BOOST_LOG_TRIVIAL(warning) << "RemoteTimelapse: video request ended: " << ex.what();
     }
+}
+
+StorageAccess bambu_storage(const std::string& printer, BambuStorage& out)
+{
+    out = BambuStorage();
+    if (printer.empty() || printer.size() > 200) return StorageAccess::NoPrinter;
+    BambuInfo info;
+    if (!read_bambu(printer, info)) return StorageAccess::SlicerBusy;
+    if (!info.found) return StorageAccess::NoPrinter;
+    out.name = info.name.empty() ? std::string("the printer") : info.name;
+    // The same refusals, in the same order, as the timelapse routes give.
+    if (!info.lib) return StorageAccess::NoTunnel;
+    if (!info.connected) return StorageAccess::NotConnected;
+    if (info.ip.empty() || info.code.empty()) return StorageAccess::NoLan;
+    if (!info.local && !info.remote) return StorageAccess::NoBrowsing;
+    if (info.busy) return StorageAccess::Downloading;
+    if (info.sd) out.storages.push_back(std::string());
+    if (info.internal) out.storages.push_back("internal");
+    if (out.storages.empty()) return StorageAccess::NoStorage;
+    out.url = bambu_url(printer, info);
+    return StorageAccess::Ok;
+}
+
+std::shared_ptr<std::timed_mutex> bambu_session_lock(const std::string& printer)
+{
+    std::shared_ptr<BambuPrinter> p = bambu_printer(printer);
+    return std::shared_ptr<std::timed_mutex>(p, &p->session);
 }
 
 void shutdown()

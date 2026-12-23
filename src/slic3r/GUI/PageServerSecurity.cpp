@@ -1,4 +1,5 @@
 #include "PageServerSecurity.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -22,7 +23,7 @@ namespace {
 
 std::string to_lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -244,7 +245,7 @@ bool is_acceptable_request_path(const std::string& p)
 #ifdef _WIN32
     // Absolute drive path only: "X:/...". Rules out UNC (//server), device paths (//?/, //./),
     // rooted-without-drive (/foo) and drive-relative (C:foo).
-    if (s.size() < 3 || !std::isalpha((unsigned char) s[0]) || s[1] != ':' || s[2] != '/')
+    if (s.size() < 3 || !Slic3r::is_ascii_alpha((unsigned char) s[0]) || s[1] != ':' || s[2] != '/')
         return false;
     // Any further ':' is an alternate data stream ("file.gcode:secret", "::$DATA").
     if (s.find(':', 2) != std::string::npos)

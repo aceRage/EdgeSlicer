@@ -244,9 +244,35 @@ TEST_CASE("Mixed sublayer: components of a row", "[MixedSublayer]")
     CHECK(comps[1].extruder == 3);
     CHECK_THAT(comps[1].ratio, WithinAbs(0.3, 1e-12));
 
-    // A Z gradient overrides A's share on this layer.
+    // A Z gradient takes A's share at this layer's height t from its curve (linear 0.8 -> 0.2 here).
+    row.gradient_enabled = true;
+    row.gradient_start   = 0.8f;
+    row.gradient_end     = 0.2f;
     comps = mixed_ratio_components(row, 4, 0.25);
-    CHECK_THAT(comps[0].ratio, WithinAbs(0.25, 1e-12));
+    CHECK_THAT(comps[0].ratio, WithinAbs(0.65, 1e-6));
+    // A pure 100 % keeps the 0 % component in the list (aligned carry-over).
+    row.gradient_curve = { { 0.f, 1.f }, { 0.5f, 1.f }, { 1.f, 0.f } };
+    comps = mixed_ratio_components(row, 4, 0.25);
+    REQUIRE(comps.size() == 2);
+    CHECK_THAT(comps[0].ratio, WithinAbs(1.0, 1e-6));
+    CHECK_THAT(comps[1].ratio, WithinAbs(0.0, 1e-6));
+    row.gradient_curve.clear();
+    row.gradient_enabled = false;
+
+    // Colour stops: every stop is a component, two of them share the layer inside a transition.
+    MixedFilament stops;
+    stops.component_a          = 1;
+    stops.component_b          = 2;
+    stops.gradient_enabled     = true;
+    stops.gradient_stops       = { { 1, 0.f, 0.2f }, { 2, 0.4f, 0.6f }, { 3, 0.8f, 1.f } };
+    stops.gradient_stop_curves = { {}, {} };
+    comps = mixed_ratio_components(stops, 4);
+    REQUIRE(comps.size() == 3);
+    comps = mixed_ratio_components(stops, 4, 0.7); // halfway from stop 2 to stop 3
+    REQUIRE(comps.size() == 3);
+    CHECK_THAT(comps[0].ratio, WithinAbs(0.0, 1e-6));
+    CHECK_THAT(comps[1].ratio, WithinAbs(0.5, 1e-6));
+    CHECK_THAT(comps[2].ratio, WithinAbs(0.5, 1e-6));
 
     // 3+ gradient ids use their weights.
     row.gradient_component_ids     = "124";
@@ -381,7 +407,7 @@ TEST_CASE("Mixed sublayer: Bambu Studio mixed slots import", "[MixedSublayer][Ba
     CHECK(result.notices.empty());
 }
 
-TEST_CASE("Mixed sublayer: Bambu Studio import keeps the linear gradient, drops the curve", "[MixedSublayer][BambuImport]")
+TEST_CASE("Mixed sublayer: Bambu Studio import keeps the gradient curve and per-part flag", "[MixedSublayer][BambuImport]")
 {
     const MixsubAutoGenerateOff auto_generate_off;
     const std::string json = R"({
@@ -391,7 +417,7 @@ TEST_CASE("Mixed sublayer: Bambu Studio import keeps the linear gradient, drops 
         "filament_mixed_sublayer_ratios": ["", "", "0.5,0.5", ""],
         "filament_mixed_gradient": ["0", "0", "1", "0"],
         "filament_mixed_gradient_range": ["", "", "0.10,0.90", ""],
-        "filament_mixed_gradient_curve": ["", "", "0,0.15|0.5,0.50|1,0.85", ""],
+        "filament_mixed_gradient_curve": ["", "", "0,0.15|0.5,0.30|1,0.85", ""],
         "filament_mixed_gradient_per_part": ["0", "0", "1", "0"]
     })";
     BambuMixedSlots slots;
@@ -405,20 +431,58 @@ TEST_CASE("Mixed sublayer: Bambu Studio import keeps the linear gradient, drops 
     DynamicPrintConfig config = bambu_mixed_project_config();
     const auto         result = convert_bambu_mixed_slots(config, slots);
     REQUIRE(result.converted);
-    REQUIRE(result.notices.size() == 1);
-    CHECK(result.notices.front().find("custom gradient curve") != std::string::npos);
-    CHECK(result.notices.front().find("per-part gradient") != std::string::npos);
+    CHECK(result.notices.empty());
 
     MixedFilamentManager mgr;
     mgr.load_custom_entries(config.opt_string("mixed_filament_definitions"), config.option<ConfigOptionStrings>("filament_colour")->values);
     REQUIRE(mgr.mixed_filaments().size() == 1);
     const MixedFilament &row = mgr.mixed_filaments().front();
-    // Bambu Studio's first component is A, the gradient range is A's share from bottom to top.
+    // Bambu Studio's first component is A; the curve's y is A's share from bottom to top.
     CHECK(row.component_a == 2);
     CHECK(row.component_b == 1);
     CHECK(row.gradient_enabled);
-    CHECK_THAT(double(row.gradient_start), WithinAbs(0.10, 1e-4));
-    CHECK_THAT(double(row.gradient_end), WithinAbs(0.90, 1e-4));
+    CHECK(row.gradient_per_part);
+    REQUIRE(row.gradient_curve.size() == 3);
+    CHECK_THAT(double(row.gradient_curve[1].x), WithinAbs(0.5, 1e-4));
+    CHECK_THAT(double(row.gradient_curve[1].y), WithinAbs(0.3, 1e-4));
+    // The start/end pair mirrors the curve's end points (the range "0.10,0.90" is superseded).
+    CHECK_THAT(double(row.gradient_start), WithinAbs(0.15, 1e-4));
+    CHECK_THAT(double(row.gradient_end), WithinAbs(0.85, 1e-4));
+}
+
+TEST_CASE("Mixed sublayer: Bambu Studio export writes the gradient curve back", "[MixedSublayer][BambuExport]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const std::string json = R"({
+        "filament_is_mixed": ["0", "0", "1", "0"],
+        "filament_mixed_components": ["", "", "1,2", ""],
+        "filament_mixed_sublayer_ratios": ["", "", "0.5,0.5", ""],
+        "filament_mixed_gradient": ["0", "0", "1", "0"],
+        "filament_mixed_gradient_range": ["", "", "0.8,0.2", ""],
+        "filament_mixed_gradient_curve": ["", "", "0,0.2|0.5,0.9|1,0.2", ""],
+        "filament_mixed_gradient_per_part": ["0", "0", "1", "0"]
+    })";
+    BambuMixedSlots slots;
+    REQUIRE(parse_bambu_mixed_slots_json(json, slots));
+    DynamicPrintConfig config = bambu_mixed_project_config();
+    REQUIRE(convert_bambu_mixed_slots(config, slots).converted);
+
+    // Equal end points: still a gradient because the curve rises and falls.
+    {
+        MixedFilamentManager mgr;
+        mgr.load_custom_entries(config.opt_string("mixed_filament_definitions"),
+                                config.option<ConfigOptionStrings>("filament_colour")->values);
+        REQUIRE(mgr.mixed_filaments().size() == 1);
+        CHECK(mgr.mixed_filaments().front().gradient_enabled);
+        CHECK(mgr.mixed_filaments().front().gradient_curve.size() == 3);
+    }
+
+    const BambuMixedExport out = expand_bambu_mixed_slots(config, 4);
+    REQUIRE(out.any);
+    REQUIRE(out.slots.gradient_curve.size() == 4);
+    CHECK(out.slots.gradient[3]);
+    CHECK(out.slots.gradient_curve[3] == "0,0.2|0.5,0.9|1,0.2");
+    CHECK(out.slots.gradient_per_part[3]);
 }
 
 TEST_CASE("Mixed sublayer: Bambu Studio import edge cases", "[MixedSublayer][BambuImport]")

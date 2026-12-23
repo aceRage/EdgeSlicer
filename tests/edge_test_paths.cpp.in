@@ -7,4 +7,5 @@ const char *test_data_dir() { return R"__edge__(@EDGE_TEST_DATA_DIR@)__edge__"; 
 const char *resources_dir() { return R"__edge__(@EDGE_TEST_RESOURCES_DIR@)__edge__"; }
 const char *slice_v1_fixtures_dir() { return R"__edge__(@EDGE_TEST_SLICE_V1_DIR@)__edge__"; }
 const char *paint_v1_fixtures_dir() { return R"__edge__(@EDGE_TEST_PAINT_V1_DIR@)__edge__"; }
+const char *skip_objects_v1_fixtures_dir() { return R"__edge__(@EDGE_TEST_SKIP_OBJECTS_V1_DIR@)__edge__"; }
 } // namespace edge_test

@@ -23,7 +23,6 @@ Work through the sections that match what you need:
 ### Presets
 
 - **Prefer Last Used Print Profile**
-- **Seamless System Filament Edits**
 - **Import Bambu Studio user presets** (plus **Sync now**)
 
 ### Bambu Network

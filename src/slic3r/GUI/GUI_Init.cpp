@@ -6,6 +6,14 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/RemoteAccess.hpp"
 #include "slic3r/GUI/RemoteHub.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "slic3r/Utils/WebView2Args.hpp"
+#ifdef __APPLE__
+#include "slic3r/GUI/Mcp/MacAgentApp.hpp"
+#endif
+#include <boost/nowide/cstdlib.hpp>
+#include "common_func/common_func.hpp"
+#include <boost/log/trivial.hpp>
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/InstanceCheck.hpp"
 #include "slic3r/Utils/InstanceRouting.hpp"
@@ -58,6 +66,27 @@ int GUI_Run(GUI_InitParams &params)
         // ...and starts no hub / go2rtc from any panel (they would outlive the job).
         if (params.showcase_render)
             GUI::RemoteHub::disable_spawn();
+        // MCP port: agent test mode is a mode of the process, set before the app exists so that nothing in
+        // its start reaches a printer, the network or another program. It starts no hub or camera relay either.
+        if (params.mcp) {
+            if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+                BOOST_LOG_TRIVIAL(fatal) << refused;
+                return 2;
+            }
+            Slic3r::AgentTestMode::enable();
+            GUI::RemoteHub::disable_spawn();
+#ifdef __APPLE__
+            // macOS has no private desktop: never the active app, no Dock tile, every window see-through (Mcp/MacAgentApp.mm).
+            GUI::Mcp::mac_agent_app_start();
+#endif
+#ifdef _WIN32
+            // Before the first web view: its helper processes reach this computer only (WebView2Args.hpp).
+            {
+                const char* current = boost::nowide::getenv(WebView2Args::ENV_NAME);
+                boost::nowide::setenv(WebView2Args::ENV_NAME, WebView2Args::with_agent_test_proxy(current).c_str(), /* replace */ true);
+            }
+#endif
+        }
         GUI::GUI_App* gui = new GUI::GUI_App();
         //if (gui->get_app_mode() != GUI::GUI_App::EAppMode::GCodeViewer) {
             // G-code viewer is currently not performing instance check, a new G-code viewer is started every time.

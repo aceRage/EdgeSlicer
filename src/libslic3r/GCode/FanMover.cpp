@@ -1,4 +1,5 @@
 #include "FanMover.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "GCodeReader.hpp"
 #include "../Geometry/ArcWelder.hpp"
@@ -321,7 +322,7 @@ void FanMover::_process_gcode_line(GCodeReader& reader, const GCodeReader::GCode
     if (cmd.length() > 1) {
         if (line.has_f())
             m_current_speed = line.f() / 60.0f;
-        switch (::toupper(cmd[0])) {
+        switch (Slic3r::ascii_toupper(cmd[0])) {
         case 'T':
         case 't':
             _process_T(cmd);

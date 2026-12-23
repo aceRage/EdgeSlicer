@@ -1,4 +1,5 @@
 #include "SelectMachine.hpp"
+#include "WorkListAddPlate.hpp"
 #include "PopupDeviceSort.hpp"
 #include "DeviceModelCode.hpp"
 #include "I18N.hpp"
@@ -539,9 +540,19 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_button_ensure->SetCornerRadius(FromDIP(5));
     m_button_ensure->Bind(wxEVT_BUTTON, &SelectMachineDialog::on_ok_btn, this);
 
+    // Work List (PR 4): a secondary button beside Send. Not tied to Send's enabled state: a busy or
+    // offline printer can still be given a job for later. Shown by set_default() in Developer mode.
+    m_button_worklist = new Button(m_panel_prepare, _L("Add to Work List"));
+    m_button_worklist->SetToolTip(_L("Queue this plate in the Work List for the selected printer instead of sending it now. Nothing is sent or started."));
+    m_button_worklist->SetMinSize(SELECT_MACHINE_DIALOG_SEND_BUTTON_SIZE);
+    m_button_worklist->SetCornerRadius(FromDIP(5));
+    m_button_worklist->Bind(wxEVT_BUTTON, &SelectMachineDialog::on_worklist_btn, this);
+    m_button_worklist->Hide();
+
     // Centre the Send button in its row: a stretchy spacer on either side.
     m_sizer_pcont->Add(0, 0, 1, wxEXPAND, 0);
     m_sizer_pcont->Add(m_button_ensure, 0, wxALIGN_CENTER_VERTICAL, 0);
+    m_sizer_pcont->Add(m_button_worklist, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(10));
     m_sizer_pcont->Add(0, 0, 1, wxEXPAND, 0);
 
 
@@ -2176,6 +2187,45 @@ void SelectMachineDialog::show_errors(wxString &info)
     confirm_dlg.on_show();
 }
 
+void SelectMachineDialog::on_worklist_btn(wxCommandEvent&)
+{
+    if (m_print_type != PrintFromType::FROM_NORMAL || m_print_plate_idx == PLATE_ALL_IDX || !WorkListPlate::offered())
+        return;
+    DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
+    MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+    if (obj == nullptr || obj->dev_id.empty()) {
+        MessageDialog msg(this, _L("Pick a printer first: the job is queued for one printer."), _L("Add to Work List"), wxOK | wxICON_INFORMATION);
+        msg.ShowModal();
+        return;
+    }
+    WorkListPlate::Options wl;
+    wl.choice.printer_id = obj->dev_id;
+    wl.printer_name      = obj->dev_name;
+    // The options as the dialog shows them, to be used when the job is started.
+    nlohmann::json opts = nlohmann::json::object();
+    for (const auto& kv : m_checkbox_list)
+        if (kv.second != nullptr && kv.second->IsShown()) opts[kv.first] = kv.second->GetValue();
+    wl.choice.options = opts;
+    // The AMS slot per filament the dialog had matched ("<filament>:<ams_id>-<slot_id>"); empty when
+    // the AMS is not used, which leaves the mapping automatic.
+    const bool use_ams = m_checkbox_list.count("use_ams") && m_checkbox_list["use_ams"] && m_checkbox_list["use_ams"]->GetValue();
+    std::string wire;
+    if (use_ams)
+        for (const FilamentInfo& f : m_ams_mapping_result) {
+            if (f.id < 0 || f.ams_id.empty() || f.slot_id.empty()) continue;
+            if (!wire.empty()) wire += ",";
+            wire += std::to_string(f.id) + ":" + f.ams_id + "-" + f.slot_id;
+        }
+    wl.choice.mapping_kind = "ams";
+    wl.choice.mapping_wire = wire;
+    wl.format              = WorkListPlate::Format::Gcode3mf;
+    wl.file_name           = m_current_project_name.utf8_string();
+    const int plate        = m_print_plate_idx;
+    BOOST_LOG_TRIVIAL(warning) << "WorkList add: from the Bambu send dialog, plate " << (plate + 1);
+    WorkListPlate::add_plate(plate, wl);
+    EndModal(wxID_CANCEL);
+}
+
 void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
 {
 
@@ -3655,6 +3705,10 @@ void SelectMachineDialog::on_dpi_changed(const wxRect &suggested_rect)
     m_button_ensure->SetSize(SELECT_MACHINE_DIALOG_SEND_BUTTON_SIZE);
     m_button_ensure->SetMinSize(SELECT_MACHINE_DIALOG_SEND_BUTTON_SIZE);
     m_button_ensure->SetCornerRadius(FromDIP(12));
+    if (m_button_worklist != nullptr) {
+        m_button_worklist->SetMinSize(SELECT_MACHINE_DIALOG_SEND_BUTTON_SIZE);
+        m_button_worklist->SetCornerRadius(FromDIP(12));
+    }
     m_status_bar->msw_rescale();
 
     for (auto checkpire : m_checkbox_list) {
@@ -3719,6 +3773,8 @@ void SelectMachineDialog::set_flow_calibration_state(bool state, bool show_tips)
 
 void SelectMachineDialog::set_default()
 {
+    if (m_button_worklist != nullptr)
+        m_button_worklist->Show(m_print_type == PrintFromType::FROM_NORMAL && m_print_plate_idx != PLATE_ALL_IDX && WorkListPlate::offered());
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         m_stext_printer_title->Show(true);
         m_comboBox_printer->Show(true);

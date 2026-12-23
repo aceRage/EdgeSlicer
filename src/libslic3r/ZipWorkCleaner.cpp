@@ -1,4 +1,5 @@
 #include "ZipWorkCleaner.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "ZipWorkDir.hpp"
 
@@ -61,7 +62,7 @@ std::string lower_generic(const fs::path& p)
         s.pop_back();
 #if defined(_WIN32) || defined(__APPLE__)
     for (char& c : s)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        c = static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
 #endif
     return s;
 }

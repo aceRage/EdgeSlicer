@@ -1,6 +1,7 @@
 #include "Preferences.hpp"
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
+#include "SelectionHighlightStyle.hpp"
 #include "CostsDialog.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
@@ -14,6 +15,13 @@
 #include "GUI.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/MemoryMode.hpp"
+#include "libslic3r/RealisticEnvMaps.hpp"
+#include "libslic3r/Utils.hpp"
+#include <wx/bitmap.h>
+#include <wx/image.h>
+#include <wx/log.h>
+#include <boost/filesystem/path.hpp>
+#include <cmath>
 #include <wx/language.h>
 #include <wx/notebook.h>
 #include "Notebook.hpp"
@@ -45,6 +53,7 @@
 #include "libslic3r/ZipWorkCleaner.hpp"
 #include "ModelBrowserPanel.hpp"
 #include "LayerlingPanel.hpp"
+#include "WebViewDialog.hpp"
 #include "slic3r/Utils/DiscordPresence.hpp"
 
 #ifdef __WINDOWS__
@@ -310,13 +319,16 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
 
             m_current_language_selected = combobox->GetSelection();
             if (m_current_language_selected >= 0 && m_current_language_selected < vlist.size()) {
-                app_config->set(param, vlist[m_current_language_selected]->CanonicalName.ToUTF8().data());
+                m_pending_language = vlist[m_current_language_selected]->CanonicalName.ToUTF8().data();
+                m_recreate_GUI = true;
 
-                wxGetApp().load_language(vlist[m_current_language_selected]->CanonicalName, false);
-                Close();
-                // Reparent(nullptr);
-                GetParent()->RemoveChild(this);
-                wxGetApp().recreate_GUI(_L("Changing application language"));
+                // The custom dropdown is still unwinding its selection event when this
+                // handler runs. Ending the modal dialog now can destroy the dialog and
+                // dropdown before their event handlers finish. GUI_App::open_preferences()
+                // applies the language change after this stack dialog is destroyed.
+                CallAfter([this]() {
+                    EndModal(wxID_OK);
+                });
             }
         }
 
@@ -376,15 +388,9 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
                 return;
-            } else {
-                wxGetApp().sm_request_user_logout();
-                config->set("region", region.ToStdString());
-                EndModal(wxID_CANCEL);
             }
-
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
+            wxGetApp().sm_request_user_logout();
+            config->set("region", region.ToStdString());
         } else {
             MessageDialog msg_wingow(nullptr,
                                      _L("Switching the region requires application restart.\n") + "\n" + _L("Do you want to continue?"),
@@ -394,12 +400,15 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
                 return;
             }
             config->set("region", region.ToStdString());
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
         }
 
-        wxGetApp().update_publish_status();
+        // Same shape as the language combobox (Snapmaker #1331): do not recreate while
+        // this modal PreferencesDialog and its dropdown are still on the stack.
+        // GUI_App::open_preferences() recreates after EndModal returns and dlg is destroyed.
+        m_recreate_GUI = true;
+        CallAfter([this]() {
+            EndModal(wxID_OK);
+        });
         e.Skip();
     });
 
@@ -1268,7 +1277,8 @@ wxBoxSizer *PreferencesDialog::create_item_gizmo_panel_opacity(wxWindow *parent,
 }
 
 // Selected-object highlight. "selection_highlight_style": "glow" (default: white/yellow edge with
-// a soft halo that stays off neighbouring parts) or "thin" (a crisp 1-2 px outline, no halo).
+// a soft halo that stays off neighbouring parts), "thin" (a crisp 1-2 px outline, no halo) or
+// "none" (no outline and no halo; only the faint fill over the selection). Unknown = glow.
 // "selection_glow_strength": 0-200 % of the default halo. Both are read by GLCanvas3D every
 // highlighted frame, so redrawing the 3D views is all a change needs.
 wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
@@ -1299,21 +1309,22 @@ wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
         return title;
     };
 
-    const bool thin = app_config->get(style_param) == "thin";
-    const wxString style_tooltip = _L("How selected objects and parts are outlined in the 3D view.\nGlow: a white edge (yellow in the assembly view) with a soft halo over the background; the halo never covers neighbouring parts.\nThin outline: a crisp thin line around the selection, no halo - best for assemblies with touching parts.");
+    const SelectionHighlightKind kind = parse_selection_highlight_kind(app_config->get(style_param));
+    const wxString style_tooltip = _L("How selected objects and parts are outlined in the 3D view.\nGlow: a white edge (yellow in the assembly view) with a soft halo over the background; the halo never covers neighbouring parts.\nThin outline: a crisp thin line around the selection, no halo - best for assemblies with touching parts.\nNo outline: no line and no halo at all, only a faint grey tint over the selection - best for colour views where an outline would cover touching parts.");
     wxBoxSizer *style_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto style_combo = new ::ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, DESIGN_LARGE_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     style_combo->SetFont(::Label::Body_13);
     style_combo->GetDropDown().SetFont(::Label::Body_13);
     style_combo->Append(_L("Glow"));
     style_combo->Append(_L("Thin outline"));
-    style_combo->SetSelection(thin ? 1 : 0);
+    style_combo->Append(_L("No outline"));
+    style_combo->SetSelection(kind == SelectionHighlightKind::None ? 2 : (kind == SelectionHighlightKind::Thin ? 1 : 0));
     style_combo->SetToolTip(style_tooltip);
     style_sizer->Add(0, 0, 0, wxEXPAND | wxLEFT, 23);
     style_sizer->Add(make_title(_L("Selection highlight"), style_tooltip), 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     style_sizer->Add(style_combo, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
 
-    const wxString strength_tooltip = _L("Strength of the Glow halo around the selection, in percent of the default. 0 % leaves only the edge line. Only used by the Glow style.");
+    const wxString strength_tooltip = _L("Strength of the Glow halo around the selection, in percent of the default. 0 % leaves only the edge line. Only used by the Glow style (the box stays editable for the other styles; the value is kept).");
     float strength = 100.0f;
     try {
         strength = std::clamp(std::stof(app_config->get(strength_param)), 0.0f, 200.0f);
@@ -1356,8 +1367,10 @@ wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
 
     // Bound on the combo itself: it re-sends both a drop-down pick and an arrow-key change there.
     style_combo->Bind(wxEVT_COMBOBOX, [this, style_param, style_combo, redraw_3d_views](wxCommandEvent &e) {
-        const bool thin_selected = style_combo->GetSelection() == 1;
-        app_config->set(style_param, thin_selected ? "thin" : "glow");
+        const int  selected = style_combo->GetSelection();
+        const auto picked   = selected == 2 ? SelectionHighlightKind::None :
+                              (selected == 1 ? SelectionHighlightKind::Thin : SelectionHighlightKind::Glow);
+        app_config->set(style_param, selection_highlight_kind_value(picked));
         app_config->save();
         redraw_3d_views();
         e.Skip();
@@ -1575,6 +1588,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             }
         }
 
+        if (param == SETTING_OPENGL_REALISTIC_PHONG)
+            update_env_map_rows();
+
         // Opt-in crash reports: takes effect at once, through Sentry's consent switch.
         if (param == "send_crash_reports") {
             setSentryUserConsent(checkbox->GetValue());
@@ -1660,6 +1676,12 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
                 mf->m_home->refresh_models_entry();
         }
 
+        // Recent-project timestamps on the start page follow the clock format.
+        if (param == "use_12h_time_format") {
+            if (MainFrame* mf = wxGetApp().mainframe; mf != nullptr && mf->m_webview != nullptr)
+                mf->m_webview->SendRecentList(-1);
+        }
+
         #ifdef __WXMSW__
         if (param == "associate_3mf") {
              bool pbool = app_config->get("associate_3mf") == "true" ? true : false;
@@ -1707,6 +1729,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             // (Basic / Advanced / Bambu); toggling it no longer writes user_mode. update_mode() re-reads
             // the level (Advanced and Bambu reach comDevelop) and the curved tops developer gate.
             Slic3r::GUI::wxGetApp().update_mode();
+            // The Work List tab comes and goes with Developer mode (D22, until PR 5).
+            if (MainFrame* mf = Slic3r::GUI::wxGetApp().mainframe)
+                mf->update_worklist_tab();
         }
 
         // webview  dump_vedio
@@ -2138,7 +2163,9 @@ void PreferencesDialog::finish_row(PrefSection *sec, wxSizer *content, bool inde
     auto *outer = new wxBoxSizer(wxVERTICAL);
     outer->Add(line, 1, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(3));
     panel->SetSizer(outer);
-    panel->SetMinSize(wxSize(-1, FromDIP(36)));
+    // At least 36 DIP, but never less than the content: a row with two lines (selection highlight)
+    // needs both, and a fixed minimum height hides everything below the first line.
+    panel->SetMinSize(wxSize(-1, std::max(FromDIP(36), outer->CalcMin().y)));
 
     pref_paint_row(panel, panel->GetBackgroundColour());
 
@@ -2395,7 +2422,11 @@ PreferencesDialog::~PreferencesDialog()
     m_hash_selector.clear();
 }
 
-void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) { this->Refresh(); }
+void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect)
+{
+    this->Refresh();
+    update_env_map_thumbnails();
+}
 
 void PreferencesDialog::Split(const std::string &src, const std::string &separator, std::vector<wxString> &dest)
 {
@@ -2478,6 +2509,10 @@ wxWindow* PreferencesDialog::create_page_general()
     std::vector<wxString> DefaultPage = {_L("Home"), _L("Prepare")};
     add_row(sec, create_item_combobox(_L("Default Page"), row(sec), _L("Set the page opened on startup."), "default_page", DefaultPage));
     add_row(sec, create_item_checkbox(_L("Show splash screen"), row(sec), _L("Show the splash screen during startup."), 50, "show_splash_screen"));
+    add_row(sec, create_item_checkbox(_L("Use 12-hour time format"), row(sec),
+        _L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+           "24-hour format."),
+        50, "use_12h_time_format"));
     add_row(sec, create_item_checkbox(_L("Show \"Tip of the day\" notification after start"), row(sec), _L("If enabled, useful hints are displayed at startup."), 50, "show_hints"));
     add_row(sec, create_item_checkbox(_L("Allow only one EdgeSlicer instance"), row(sec),
     #if __APPLE__
@@ -2595,6 +2630,8 @@ wxWindow* PreferencesDialog::create_page_view()
         _L("Background opacity of the tool panels on the 3D view. Lower values let you see the model behind a docked panel. Applies immediately.")));
     add_row(sec, create_item_checkbox(_L("Bottom-referenced Z position"), row(sec),
         _L("Show and edit the Move panel's Z as the height of the object's bottom above the bed (world coordinates), instead of the object center."), 50, "bottom_referenced_z"));
+    add_row(sec, create_item_checkbox(_L("Move arrows follow the view"), row(sec),
+        _L("When a part bigger than the view is seen up close and its center is near or off the edge of the 3D view, the Move arrows start from a point of the part that is on screen, with a grey line back to the center. Moving works the same; the position shown is still the center's."), 50, "move_arrows_follow_view"));
     add_row(sec, create_item_checkbox(_L("Hide other plates while moving"), row(sec),
         _L("While the Move tool is open, show only the plate you are working on. The other plates and their objects come back when the Move tool closes, and a plate you drag onto reappears when you release."), 50, "hide_other_plates_on_move"));
 
@@ -2673,12 +2710,107 @@ wxWindow* PreferencesDialog::create_page_view()
         50, SETTING_OPENGL_REALISTIC_MODE));
     add_row(sec, create_item_checkbox(_L("Phong shading"), row(sec),
         _L("Uses Phong shading inside realistic view."), 50, SETTING_OPENGL_REALISTIC_PHONG), true);
+    {
+        const std::vector<boost::filesystem::path> files =
+            realistic_env_map_files(boost::filesystem::path(resources_dir()), boost::filesystem::path(data_dir()));
+        std::vector<wxString>     labels{ _L("Disabled") };
+        std::vector<std::string>  ids{ SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED };
+        for (const boost::filesystem::path &file : files) {
+            ids.push_back(file.filename().string());
+            labels.push_back(wxString::FromUTF8(file.stem().string()));
+        }
+        m_env_map_choice_ids = ids;
+        unsigned int current_index = 0;
+        const std::string stored   = app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
+        if (!stored.empty()) {
+            auto it = std::find(ids.begin(), ids.end(), stored);
+            if (it != ids.end())
+                current_index = static_cast<unsigned int>(it - ids.begin());
+            else if (ids.size() > 1)
+                current_index = 1; // a map no longer there draws the first one
+        }
+        auto [sizer, combobox] = create_item_combobox_base(_L("Environment map"), row(sec),
+            _L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
+               "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
+               "Requires Phong shading, and looks best with Smooth normals on.\n"
+               "To add your own images, copy them to the env_maps folder inside the configuration folder (Help > Show "
+               "Configuration Folder) and reopen Preferences. Use equirectangular PNG or JPG images, ideally about twice as wide "
+               "as they are high, with the sky at the top and left and right edges that meet."),
+            SETTING_OPENGL_REALISTIC_ENV_MAP, labels, current_index);
+        m_env_map_combobox = combobox;
+        combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, ids](wxCommandEvent &e) {
+            const int sel = e.GetSelection();
+            if (sel >= 0 && size_t(sel) < ids.size())
+                app_config->set(SETTING_OPENGL_REALISTIC_ENV_MAP, ids[size_t(sel)]);
+            if (Plater *plater = wxGetApp().plater())
+                if (GLCanvas3D *canvas = plater->get_current_canvas3D()) {
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+            e.Skip();
+        });
+        add_row(sec, sizer, true);
+        update_env_map_thumbnails();
+        update_env_map_rows();
+    }
     add_row(sec, create_item_checkbox(_L("SSAO ambient occlusion"), row(sec),
         _L("Applies SSAO in realistic view."), 50, SETTING_OPENGL_PHONG_SSAO), true);
     add_row(sec, create_item_checkbox(_L("Shadows"), row(sec),
         _L("Renders cast shadows on the plate, other objects, and each object onto itself in realistic view."), 50, SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS), true);
 
     return page;
+}
+
+void PreferencesDialog::update_env_map_rows()
+{
+    if (m_env_map_combobox)
+        m_env_map_combobox->Enable(app_config->get_bool(SETTING_OPENGL_REALISTIC_PHONG));
+}
+
+static constexpr int ENV_MAP_THUMBNAIL_HEIGHT = 40;
+
+void PreferencesDialog::update_env_map_thumbnails()
+{
+    if (!m_env_map_combobox)
+        return;
+#ifdef __APPLE__
+    const double scale = m_env_map_combobox->GetDPIScaleFactor();
+#else
+    const double scale = 1.0;
+#endif
+    const int height = std::max(1, int(std::lround(m_env_map_combobox->FromDIP(ENV_MAP_THUMBNAIL_HEIGHT) * scale)));
+    const int width  = 2 * height;
+    const int frame  = std::max(1, height / ENV_MAP_THUMBNAIL_HEIGHT);
+    static std::map<std::pair<std::string, int>, wxImage> thumbnails;
+
+    const std::vector<boost::filesystem::path> files =
+        realistic_env_map_files(boost::filesystem::path(resources_dir()), boost::filesystem::path(data_dir()));
+    for (unsigned int i = 0; i < m_env_map_combobox->GetCount(); ++i) {
+        if (i >= m_env_map_choice_ids.size())
+            break;
+        const std::string &id = m_env_map_choice_ids[i];
+        const auto file = std::find_if(files.begin(), files.end(),
+                                       [&](const boost::filesystem::path &f) { return f.filename().string() == id; });
+        if (file == files.end()) {
+            m_env_map_combobox->SetItemBitmap(i, wxNullBitmap);
+            continue;
+        }
+        wxImage &image = thumbnails[{ file->string(), height }];
+        if (!image.IsOk()) {
+            wxLogNull no_error_dialog;
+            if (image.LoadFile(from_path(*file))) {
+                image.ClearAlpha();
+                image.Rescale(width, height, wxIMAGE_QUALITY_HIGH);
+                const unsigned char gray = 128;
+                image.SetRGB(wxRect(0, 0, width, frame), gray, gray, gray);
+                image.SetRGB(wxRect(0, height - frame, width, frame), gray, gray, gray);
+                image.SetRGB(wxRect(0, 0, frame, height), gray, gray, gray);
+                image.SetRGB(wxRect(width - frame, 0, frame, height), gray, gray, gray);
+            }
+        }
+        m_env_map_combobox->SetItemBitmap(i, image.IsOk() ? wxBitmap(image, -1, scale) : wxNullBitmap);
+    }
+    m_env_map_combobox->GetDropDown().SetAlignIcon(true);
 }
 
 wxWindow* PreferencesDialog::create_page_projects()
@@ -2852,6 +2984,8 @@ wxWindow* PreferencesDialog::create_page_slicing()
         update_auto_reslice_for_memory_mode(app_config->get("memory_mode"));
     }
     add_row(sec, create_item_checkbox(_L("Auto arrange plate after cloning"), row(sec), _L("Auto arrange plate after object cloning"), 50, "auto_arrange"));
+    add_row(sec, create_item_checkbox(_L("Show options when adding a primitive"), row(sec),
+        _L("If enabled, a dialog asks for the dimensions of a primitive shape before it is added."), 50, "enable_primitive_size_dialog"));
     add_row(sec, create_item_checkbox(_L("Show print-by-object caution notices"), row(sec),
         _L("Show the advisory notices suggesting auto-arrange, and the pre-slice caution, when Print sequence is set to \"By object\". Turn off here or via \"Do not show again\" on the notice itself."), 50, "show_print_by_object_caution"));
     add_row(sec, create_item_checkbox(_L("Allow high/low temperature filament mixing"), row(sec), _L("If enabled, allows printing with both high-temperature and low-temperature filaments simultaneously."), 50, "allow_filament_temp_mixing",
@@ -2885,8 +3019,6 @@ wxWindow* PreferencesDialog::create_page_slicing()
         50, "hide_generic_filament_dupes"));
     add_row(sec, create_item_checkbox(_L("Prefer Last Used Print Profile"), row(sec),
         _L("When a project's print profile is not available, pick the profile you last used at the same layer height instead of the first compatible one."), 50, "prefer_last_print_profile"));
-    add_row(sec, create_item_checkbox(_L("Seamless System Filament Edits"), row(sec),
-        _L("Saving a modified system preset silently saves and selects \"<name> - Custom\" instead of asking for a new name every time."), 50, "auto_shadow_system_presets"));
     add_row(sec, create_item_checkbox(_L("Apply clean G-code updates to copied printers and filaments automatically"), row(sec),
         _L("When EdgeSlicer updates a system printer's machine G-code (or a system filament's filament G-code) and your copy has its "
            "own edited G-code, the update is merged into your G-code at startup when the two do not overlap. The preset file keeps "
