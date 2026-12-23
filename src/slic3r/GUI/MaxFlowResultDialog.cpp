@@ -48,7 +48,14 @@ bool read_number(const TextInput* field, double& value)
 
 wxString flow_text(double flow) { return number(flow, 1) + " " + from_u8(u8"mm³/s"); }
 
-std::string calibrated_name(const Preset& stock) { return (stock.alias.empty() ? stock.name : stock.alias) + " Max Flow Calibrated"; }
+// "Generic PLA @U1" -> "Generic PLA Max Flow Calibrated @U1": the same filament on another printer needs a preset of its own.
+std::string calibrated_name(const Preset& stock)
+{
+    const size_t at = stock.name.find('@');
+    if (at == std::string::npos || at == 0)
+        return stock.name + " Max Flow Calibrated";
+    return stock.name.substr(0, at) + "Max Flow Calibrated " + stock.name.substr(at);
+}
 
 } // namespace
 
