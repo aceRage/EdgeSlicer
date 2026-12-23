@@ -3761,11 +3761,6 @@ void GLCanvas3D::render(bool only_init)
     if (only_init)
         return;
 
-#if ENABLE_ENVIRONMENT_MAP
-    if (wxGetApp().is_editor())
-        wxGetApp().plater()->init_environment_texture();
-#endif // ENABLE_ENVIRONMENT_MAP
-
     // Showcase: its own frame (backdrop, floor, world-fixed light, safe frame). None of the editing
     // passes below run on this canvas.
     if (m_canvas_type == ECanvasType::CanvasShowcase) {
@@ -10651,6 +10646,8 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
 // drawn field, and two sampler types on one unit invalidate the program on macOS. Parked on 5 in
 // GLShadersManager::init for gouraud and phong.
 static constexpr int SHADOW_MAP_TEXTURE_UNIT = 5;
+// Realistic view environment map. Units 3 and 4 are the cut gizmo, 5 the shadow map.
+static constexpr int REALISTIC_ENV_MAP_TEXTURE_UNIT = 6;
 
 RealisticRenderSettings GLCanvas3D::_render_settings() const
 {
@@ -11417,6 +11414,27 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         // so the editing views get the built-in headlight whatever drew last.
         _set_key_light_uniforms(*shader, render_settings, wxGetApp().plater()->get_camera().get_view_matrix());
 
+        // Realistic view's environment map, reflected in world space so it stays fixed in the scene.
+        // Set on every use, as the program is shared. Preview toolpaths and gouraud leave it off.
+        const bool env_canvas = m_canvas_type == ECanvasType::CanvasView3D || m_canvas_type == ECanvasType::CanvasAssembleView;
+        const unsigned int env_map_id = (realistic_phong && env_canvas && shader->get_name() == "phong") ?
+                                            wxGetApp().plater()->get_realistic_env_map_id() : 0;
+        if (shader->get_name() == "phong")
+            shader->set_uniform("use_env_map", env_map_id != 0);
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE0 + REALISTIC_ENV_MAP_TEXTURE_UNIT));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, env_map_id));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+            shader->set_uniform("env_map", REALISTIC_ENV_MAP_TEXTURE_UNIT);
+            const Camera & camera   = wxGetApp().plater()->get_camera();
+            const Matrix3d view_rot = camera.get_view_matrix().matrix().block<3, 3>(0, 0);
+            shader->set_uniform("env_view_to_world", Matrix3d(view_rot.transpose()));
+            shader->set_uniform("env_ortho", camera.get_type() == Camera::EType::Ortho);
+        }
+        // GLVolumeCollection::render() restarts the shader per volume, which binds the parked units' fallback
+        // textures again; it binds the map again after that, as it does the shadow map.
+        m_volumes.set_env_map_texture(env_map_id);
+
         const Size&   cvn_size = get_canvas_size();
         switch (type)
         {
@@ -11513,6 +11531,14 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         }
         if (render_settings.world_light)
             shader->set_uniform("use_custom_key_light", false);
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE0 + REALISTIC_ENV_MAP_TEXTURE_UNIT));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+            m_volumes.set_env_map_texture(0);
+        }
+        if (shader->get_name() == "phong")
+            shader->set_uniform("use_env_map", false);
 
         shader->stop_using();
     }
