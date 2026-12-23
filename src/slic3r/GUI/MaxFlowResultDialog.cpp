@@ -13,6 +13,7 @@
 #include "Widgets/TextInput.hpp"
 #include "format.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PresetFlowVariant.hpp"
 #include "slic3r/Utils/CalibUtils.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 

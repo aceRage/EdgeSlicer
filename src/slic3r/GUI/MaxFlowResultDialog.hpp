@@ -13,7 +13,11 @@ class ComboBox;
 class Label;
 class TextInput;
 
-namespace Slic3r { namespace GUI {
+namespace Slic3r {
+
+class Preset;
+
+namespace GUI {
 
 // Edge: Calibration > Max flowrate > Save result, and "From a test" next to the table on the filament page. Turns the
 // height where the printed wall starts to fail into a row of a filament's adaptive flow table. The tests come from the list
