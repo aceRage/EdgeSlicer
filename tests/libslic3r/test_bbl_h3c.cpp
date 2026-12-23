@@ -651,9 +651,13 @@ RackPrint slice_rack_plate(const RackPlate &plate)
         cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionInts{ 1 });
     cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(plate.tower));
     cfg.set_deserialize_strict("print_sequence", plate.by_object ? "by object" : "by layer");
-    if (plate.second_toolchange > 0.)
-        cfg.set_key_value("filament_retract_length_toolchange",
-                          new ConfigOptionFloatsNullable{ ConfigOptionFloatsNullable::nil_value(), plate.second_toolchange });
+    if (plate.second_toolchange > 0.) {
+        // A filament may carry a value for each flow type.
+        const size_t        at = get_config_idx(cfg, ConfigFlowDomain::Filament, 1u);
+        std::vector<double> own(at + 1, ConfigOptionFloatsNullable::nil_value());
+        own[at] = plate.second_toolchange;
+        cfg.set_key_value("filament_retract_length_toolchange", new ConfigOptionFloatsNullable(own));
+    }
     if (plate.old_template) {
         std::string      &gcode = cfg.option<ConfigOptionString>("change_filament_gcode")->value;
         const std::string placeholder = "new_extruder_retracted_length";
