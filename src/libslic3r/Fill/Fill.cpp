@@ -123,6 +123,7 @@ double calculate_infill_rotation_angle(const PrintObject* object,
                     limit_fill_z = object->get_layer(i)->print_z;
                     // Solid handling removed: this function only computes rotation.
                     fill_form    = std::string::npos;
+                    size_t visited = 0; // tokens looked at for this layer
                     do {
                         if (!stop[t]) {
                             _noop     = false;
@@ -206,6 +207,10 @@ double calculate_infill_rotation_angle(const PrintObject* object,
                         }
                         if (++t >= tk.size())
                             t = 0;
+                        // EdgeSlicer: a whole round that met nothing but set-up instructions ends here. With the first token
+                        // spent ("90!, +30*") the condition below never lets go of them.
+                        if (++visited >= tk.size() && _noop)
+                            break;
                     } while (std::all_of(stop.begin(), stop.end(), [](bool v) { return v; }) ?
                                  false :
                                  (t ? _noop : false) || stop[t]); // if this is a dumb instruction which never reaprated twice
