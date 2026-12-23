@@ -57,6 +57,7 @@ DynamicPrintConfig three_filaments()
         { "skirt_loops", "0" },
         { "brim_type", "no_brim" },
         { "gcode_comments", "1" },
+        { "layer_change_gcode", "G92 E0" },
     });
     return config;
 }
