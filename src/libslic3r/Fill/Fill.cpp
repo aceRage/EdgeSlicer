@@ -1896,6 +1896,33 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		[](const SurfaceFill &fill) { return fill.expolygons.empty(); }),
 		surface_fills.end());
 
+    // Only split the final sparse polygons: bridge discovery may have changed their outlines
+    // since the mask was built. Keep the same flow, pattern, filament and sparse extrusion role
+    // in both halves. Both bridge prediction and actual printing go through group_fills().
+    if (!layer.under_top_infill_mask.empty()) {
+        const float target = float(object_config.under_top_infill_density.value);
+        for (size_t i = 0, count = surface_fills.size(); i < count; ++i) {
+            SurfaceFill &fill = surface_fills[i];
+            if (fill.surface.surface_type != stInternal || fill.params.density >= target ||
+                !supports_under_top_infill(fill.params.pattern, fill.params.adaptive_infill_mode))
+                continue;
+            ExPolygons dense = intersection_ex(fill.expolygons, layer.under_top_infill_mask);
+            if (dense.empty())
+                continue;
+            ExPolygons normal = diff_ex(fill.expolygons, layer.under_top_infill_mask);
+            if (normal.empty()) {
+                fill.params.density = target;
+            } else {
+                fill.expolygons.clear();
+                SurfaceFill band    = fill;
+                band.params.density = target;
+                band.expolygons     = std::move(dense);
+                fill.expolygons     = std::move(normal);
+                surface_fills.emplace_back(std::move(band));
+            }
+        }
+    }
+
 	return surface_fills;
 }
 
@@ -1988,7 +2015,8 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
 {
 	for (LayerRegion *layerm : m_regions)
 		layerm->fills.clear();
-
+    if (resin_rim)
+        return;
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
 //	this->export_region_fill_surfaces_to_svg_debug("10_fill-initial");
@@ -2443,6 +2471,10 @@ static constexpr uint8_t IRON_SOLID  = 4;
 // Create ironing extrusions over top surfaces.
 void Layer::make_ironing()
 {
+    // AllSolid can iron the entire slice even when there are no fill surfaces.
+    if (resin_rim)
+        return;
+
 	// LayerRegion::slices contains surfaces marked with SurfaceType.
 	// Here we want to collect top surfaces extruded with the same extruder.
 	// A surface will be ironed with the same extruder to not contaminate the print with another material leaking from the nozzle.
@@ -2548,7 +2580,7 @@ void Layer::make_ironing()
 			    (config.ironing_type == IroningType::AllSolid ||
 				    ((config.top_shell_layers > 0 || (this->object()->print()->config().spiral_mode && config.bottom_shell_layers > 1)) &&
 					    (config.ironing_type == IroningType::TopSurfaces ||
-					        (config.ironing_type == IroningType::TopmostOnly && layerm->layer()->upper_layer == nullptr))))) {
+					        (config.ironing_type == IroningType::TopmostOnly && is_top_fill_layer()))))) {
 				// EdgeSlicer: ironing follows the filament of the surface it irons (ironing_filament_1based(): the
 				// ironing filament when one is set, else the top surface filament on top surfaces, the bottom
 				// surface filament on bottom surfaces and the solid infill's on internal solid infill). One entry

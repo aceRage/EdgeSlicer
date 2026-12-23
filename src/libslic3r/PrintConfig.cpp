@@ -221,6 +221,12 @@ static t_config_enum_values s_keys_map_InfillStrategy{
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillStrategy)
 
+static t_config_enum_values s_keys_map_UnderTopInfillScope{
+    {"all_exposed", int(UnderTopInfillScope::AllExposed)},
+    {"topmost", int(UnderTopInfillScope::TopmostOnly)},
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(UnderTopInfillScope)
+
 static t_config_enum_values s_keys_map_AdaptiveInfillMode{
     { "disabled",       int(AdaptiveInfillMode::Disabled) },
     { "distance_warp",  int(AdaptiveInfillMode::DistanceWarp) },
@@ -3354,7 +3360,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("small_perimeter_threshold", coFloats);
     def->label = L("Small perimeters threshold");
     def->category = L("Speed");
-    def->tooltip = L("This sets the threshold for small perimeter length. Default threshold is 0mm.");
+    def->tooltip = L("Sets which walls count as small perimeters. A closed wall loop is printed at the "
+                     "\"Small perimeters\" speed when it is no longer than the circumference of a circle of this "
+                     "radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. "
+                     "Set to 0 to disable.");
     def->sidetext = "mm";	// milimeters, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -4559,7 +4568,52 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->max = 100;
     def->set_default_value(new ConfigOptionPercent(20));
-        
+
+    def           = this->add("under_top_infill_layers", coInt);
+    def->label    = L("Denser infill below top shells");
+    def->category = L("Strength");
+    def->tooltip  = L("Number of consecutive sparse infill layers to reinforce directly beneath each selected top shell. "
+                       "Zero disables reinforcement. Layers in the band are not combined. "
+                       "Does not apply to Lightning, Adaptive Cubic, Support Cubic, Locked Zag, adaptive density or merged nozzle layers. "
+                       "To grade the infill from every surface instead of only below tops, use Adaptive density (Gyroid and TPMS).");
+    def->sidetext = L("layers");
+    def->min      = 0;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def           = this->add("under_top_infill_density", coPercent);
+    def->label    = L("Infill density below top shells");
+    def->category = L("Strength");
+    def->tooltip  = L("Target sparse infill density below the shell. Never reduces the existing density or fills empty regions. "
+                       "For solid layers, increase Top shell layers instead.");
+    def->sidetext = "%";
+    def->min      = 1;
+    def->max      = 99;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(40));
+
+    def                = this->add("under_top_infill_scope", coEnum);
+    def->label         = L("Top shells to reinforce");
+    def->category      = L("Strength");
+    def->tooltip       = L("Choose All exposed tops to follow steps and recesses, or Topmost only to reinforce "
+                           "just the highest top surface of each object.");
+    def->enum_keys_map = &ConfigOptionEnum<UnderTopInfillScope>::get_enum_values();
+    def->enum_values   = {"all_exposed", "topmost"};
+    def->enum_labels   = {L("All exposed tops"), L("Topmost only")};
+    def->mode          = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<UnderTopInfillScope>(UnderTopInfillScope::AllExposed));
+
+    def           = this->add("under_top_infill_min_width", coFloat);
+    def->label    = L("Skip tops narrower than");
+    def->category = L("Strength");
+    def->tooltip  = L("Top surfaces narrower than this get no denser infill below them, for example the thin rings of a sloped "
+                       "or curved top. Measured on the exposed top, so a wide top keeps its denser infill where the infill area "
+                       "below it narrows. 0 reinforces every top, also small ones such as the floors of debossed text.");
+    def->sidetext = "mm"; // milimeters, don't need translation
+    def->min      = 0;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
     def           = this->add("align_infill_direction_to_model", coBool);
     def->label    = L("Align infill direction to model");
     def->category = L("Strength");
@@ -11275,6 +11329,31 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->set_default_value(new ConfigOptionInt(4));
 
+    def = this->add("resin_rim_layers", coInt);
+    def->label = L("Resin rim height");
+    def->category = L("Strength");
+    def->sidetext = L("layers");
+    def->tooltip = L("Lower the solid top shell by this many layers and print only walls above it. The object height stays the same. "
+                     "Unlike Top surface density 0%, which leaves only the last layer as walls over ordinary solid infill, "
+                     "the rim can be several layers deep and the layer below it is printed as a real top surface "
+                     "(top pattern, ironing and shell thickness move down with it). "
+                     "Use a flat, uniform top with 100% top surface density. Rim walls use zero seam gap. "
+                     "Check the preview and test for leaks before pouring resin. "
+                     "Set to 0 to disable.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("resin_rim_wall_loops", coInt);
+    def->label = L("Resin rim wall loops");
+    def->category = L("Strength");
+    def->tooltip = L("Number of wall loops on the rim only. Set to 0 to use Wall loops. One wall on top surfaces and "
+                     "alternating extra walls do not change the rim.");
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("top_shell_thickness", coFloat);
     def->label = L("Top shell thickness");
     def->category = L("Strength");
@@ -11311,6 +11390,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Density of top surface layer. A value of 100% creates a fully solid, smooth top layer. "
                      "Reducing this value results in a textured top surface, according to the chosen top surface pattern. "
                      "A value of 0% will result in only the walls on the top layer being created. "
+                     "For walls-only layers more than one layer deep, with a real top surface below them, use Resin rim height. "
                      "Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.");
     def->sidetext = ("%");
     def->min = 0;

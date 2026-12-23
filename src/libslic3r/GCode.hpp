@@ -35,6 +35,7 @@
 
 #include <memory>
 #include <map>
+#include <limits>
 #include <optional>
 #include <unordered_map>
 #include <set>
@@ -1028,6 +1029,11 @@ private:
         VecOfPoints              objects_instances_shift;
     } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
+    // Neutral object blocks (Bambu label blocks, GCodeWriter::set_neutral_object_blocks()): the tool changes above this
+    // print Z are written outside the blocks, the others stay in the block of the object that is printing.
+    double m_tool_changes_outside_blocks_above_z { std::numeric_limits<double>::lowest() };
+    void plan_sequential_object_blocks(const Print &print, const PrintObject &object, bool has_own_tower, const ToolOrdering &tool_ordering,
+                                       const std::vector<LayerToPrint> &layers);
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction
     // state on its (single-extruder-multi-material) H2C / H2D profiles. Tracked here for the change_filament
