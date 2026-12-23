@@ -26,7 +26,7 @@ struct LockRegionParam;
 namespace sla { class IndexedMesh; }
 
 namespace FillAdaptive {
-    struct Octrees;
+    struct RegionOctrees;
 };
 
 namespace FillLightning {
@@ -245,16 +245,15 @@ public:
     bool                    is_top_fill_layer() const { return !resin_rim && (!upper_layer || upper_layer->resin_rim); }
     void                    make_perimeters();
     // Phony version of make_fills() without parameters for Perl integration only.
-    void                    make_fills() { this->make_fills(nullptr, nullptr); }
-    void                    make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const FillAdaptive::Octrees* support_fill_octrees, FillLightning::Generator* lightning_generator = nullptr);
+    void                    make_fills() { this->make_fills(nullptr); }
+    void                    make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator = nullptr);
     // Locked Zag phase 2b: collect this layer's non-internal fill surfaces into lock_param.outlook
     // and hand them to the sparse infill, so the skin band hugs the model contour. Only does
     // anything for a region whose sparse pattern is Locked Zag with
     // infill_instead_top_bottom_surfaces on. Defined in Fill/Fill.cpp (friend to Layer), ported
     // from BambuStudio's Layer::set_outlook_range.
     void                    set_outlook_range(LockRegionParam &lock_param);
-    Polylines               generate_sparse_infill_polylines_for_anchoring(const FillAdaptive::Octrees *adaptive_fill_octrees,
-                                                                           const FillAdaptive::Octrees *support_fill_octrees,
+    Polylines               generate_sparse_infill_polylines_for_anchoring(const FillAdaptive::RegionOctrees *fill_octrees,
                                                                            FillLightning::Generator* lightning_generator) const;
     void 					make_ironing();
     // ZAA (Z contouring): raycast the eligible extrusions of this layer into the object's mesh and
