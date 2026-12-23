@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode/MinLayerTimePause.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 
@@ -302,6 +303,55 @@ TEST_CASE("Extra infill lines count the filament's own print speed limit", "[Con
     }
     INFO("lines summed: limited " << lines_on << ", unlimited " << lines_fast);
     CHECK(lines_on <= lines_fast);
+}
+
+TEST_CASE("Extra infill lines and the nozzle temperature dip together", "[ConsistentLayerTime][Infill][Dip][GCode][slow]")
+{
+    // PR 8 cools the nozzle in long waits. The infill is chosen before and does not know of it; what it adds shortens the
+    // waits, so fewer of them are long enough to dip.
+    const auto config = [](int lines, int dip) {
+        DynamicPrintConfig c = infill_config(30, lines);
+        c.set_deserialize_strict({
+            { "nozzle_temperature", "220" },
+            { "nozzle_temperature_initial_layer", "220" },
+            { "nozzle_temperature_range_low", "190" },
+            { "hotend_cooling_rate", "2" },
+            { "hotend_heating_rate", "4" },
+            { "consistent_layer_time_dip", std::to_string(dip) },
+            { "consistent_layer_time_dip_min_wait", "15" },
+        });
+        return c;
+    };
+    const auto count = [](const std::string &gcode, const char *text) {
+        int n = 0;
+        for (size_t at = gcode.find(text); at != std::string::npos; at = gcode.find(text, at + 1))
+            ++n;
+        return n;
+    };
+    const auto cut = [](const DynamicPrintConfig &c) { return without_config(slice(c, TestMesh::pyramid, 0.75f)); };
+    const std::string dip_only = cut(config(1, 20)), infill_only = cut(config(3, 0)), both = cut(config(3, 20));
+
+    // The dip changes neither the infill, the walls nor the times.
+    const std::vector<LayerStats> a = parse(infill_only), b = parse(both);
+    REQUIRE(a.size() == b.size());
+    int raised = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        INFO("layer " << i);
+        raised += b[i].clt_lines > 1;
+        CHECK(a[i].clt_lines == b[i].clt_lines);
+        CHECK(a[i].status == b[i].status);
+        CHECK(std::abs(a[i].wait - b[i].wait) < 0.011);
+        CHECK(std::abs(a[i].sparse_e - b[i].sparse_e) < 1e-6);
+        CHECK(a[i].outer == b[i].outer);
+    }
+    CHECK(raised > 0);
+    // Every dip heats back up, and there are no more of them than without the infill.
+    const int dips_alone = count(dip_only, MinLayerTimePause::DIP_DOWN_COMMENT), dips = count(both, MinLayerTimePause::DIP_DOWN_COMMENT);
+    INFO("dips: alone " << dips_alone << ", with the infill " << dips);
+    CHECK(dips_alone > 0);
+    CHECK(dips <= dips_alone);
+    CHECK(dips == count(both, MinLayerTimePause::DIP_UP_COMMENT));
+    CHECK(count(infill_only, MinLayerTimePause::DIP_DOWN_COMMENT) == 0);
 }
 
 TEST_CASE("Extra infill lines say why they do nothing", "[ConsistentLayerTime][Infill][slow]")

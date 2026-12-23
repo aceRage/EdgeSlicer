@@ -1075,7 +1075,9 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_c
                                 consistent_layer_time_infill_requested(new_config, nullptr);
         for (const t_config_option_key &opt_key : opt_keys)
             if ((opt_key.rfind("consistent_layer_time_infill_", 0) == 0) ||
-                (clt_infill && ((opt_key.rfind("consistent_layer_time", 0) == 0) || opt_key.find("speed") != std::string::npos ||
+                (clt_infill && ((opt_key.rfind("consistent_layer_time", 0) == 0 &&
+                                 opt_key.rfind("consistent_layer_time_dip", 0) != 0) || // the dip takes no time
+                                opt_key.find("speed") != std::string::npos ||
                                 opt_key.find("acceleration") != std::string::npos || opt_key.find("retraction") != std::string::npos ||
                                 opt_key.find("prime_tower") != std::string::npos || opt_key.find("wipe_tower") != std::string::npos ||
                                 (opt_key.rfind("slow_down", 0) == 0) || opt_key == "enable_prime_tower" ||
