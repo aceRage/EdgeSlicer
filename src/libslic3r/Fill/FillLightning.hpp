@@ -25,6 +25,8 @@ public:
     Generator   *generator { nullptr };
     // EdgeSlicer: index of the layer in the generator, which has no raft layers. layer_id counts them when printing.
     size_t       tree_layer_id { 0 };
+    // EdgeSlicer: the region that is filled; it has its own trees when its lightning settings differ.
+    int          print_object_region_id { -1 };
 protected:
     Fill* clone() const override { return new Filler(*this); }
 

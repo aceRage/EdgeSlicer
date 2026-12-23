@@ -63,22 +63,48 @@ Slic3r::SVG draw_two_overhangs_to_svg(size_t ts_layer, const ExPolygons& overhan
 
 namespace Slic3r::FillLightning {
 
-// EdgeSlicer: the first region that prints lightning infill. The first region of the object may have another pattern, or
-// no infill at all, and its density divides the supporting radius.
-static const PrintRegionConfig &lightning_region_config(const PrintObject &print_object)
+// EdgeSlicer: whether two regions get the same trees.
+static bool same_lightning_settings(const PrintRegionConfig &a, const PrintRegionConfig &b)
 {
-    for (size_t region_id = 0; region_id < print_object.num_printing_regions(); ++region_id)
-        if (const PrintRegionConfig &config = print_object.printing_region(region_id).config();
-            config.sparse_infill_pattern == ipLightning && config.sparse_infill_density > 0)
-            return config;
-    return print_object.printing_region(0).config();
+    return a.sparse_infill_density == b.sparse_infill_density && a.sparse_infill_line_width == b.sparse_infill_line_width &&
+           a.fill_multiline == b.fill_multiline && a.lightning_overhang_angle == b.lightning_overhang_angle &&
+           a.lightning_prune_angle == b.lightning_prune_angle &&
+           a.lightning_straightening_angle == b.lightning_straightening_angle;
 }
 
-Generator::Generator(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback)
+std::unique_ptr<Generator> Generator::for_regions(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback)
+{
+    std::unique_ptr<Generator>                                  first;
+    std::vector<std::pair<const PrintRegionConfig*, Generator*>> built;
+    for (size_t region_id = 0; region_id < print_object.num_printing_regions(); ++region_id) {
+        const PrintRegionConfig &config = print_object.printing_region(region_id).config();
+        if (config.sparse_infill_pattern != ipLightning || config.sparse_infill_density <= 0)
+            continue;
+        auto it = std::find_if(built.begin(), built.end(), [&config](const auto &b) { return same_lightning_settings(*b.first, config); });
+        if (it == built.end()) {
+            auto generator = std::make_unique<Generator>(print_object, config, throw_on_cancel_callback);
+            it = built.emplace(built.end(), &config, generator.get());
+            if (first)
+                first->m_other_generators.emplace_back(std::move(generator));
+            else
+                first = std::move(generator);
+        }
+        first->m_generator_of_region.resize(region_id + 1, nullptr);
+        first->m_generator_of_region[region_id] = it->second;
+    }
+    return first;
+}
+
+const Generator& Generator::for_region(int print_object_region_id) const
+{
+    const size_t idx = size_t(print_object_region_id);
+    return idx < m_generator_of_region.size() && m_generator_of_region[idx] ? *m_generator_of_region[idx] : *this;
+}
+
+Generator::Generator(const PrintObject &print_object, const PrintRegionConfig &region_config, const std::function<void()> &throw_on_cancel_callback)
 {
     const PrintConfig         &print_config         = print_object.print()->config();
     const PrintObjectConfig   &object_config        = print_object.config();
-    const PrintRegionConfig   &region_config        = lightning_region_config(print_object);
     const std::vector<double> &nozzle_diameters     = print_config.nozzle_diameter.values;
     double                     max_nozzle_diameter  = *std::max_element(nozzle_diameters.begin(), nozzle_diameters.end());
     const int                  n_multiline          = region_config.fill_multiline.value;

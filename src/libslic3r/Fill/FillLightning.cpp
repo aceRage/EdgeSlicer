@@ -15,7 +15,7 @@ void Filler::_fill_surface_single(
     ExPolygon                      expolygon,
     Polylines                     &polylines_out)
 {
-    const Layer &layer      = generator->getTreesForLayer(this->tree_layer_id);
+    const Layer &layer      = generator->for_region(this->print_object_region_id).getTreesForLayer(this->tree_layer_id);
     Polylines    fill_lines = layer.convertToLines(to_polygons(expolygon), scaled<coord_t>(0.5 * this->spacing - this->overlap));
 
     // Orca: round the turns of the branches. Hairpins are left sharp, as they cannot be rounded, and
@@ -49,7 +49,7 @@ void GeneratorDeleter::operator()(Generator *p) {
 
 GeneratorPtr build_generator(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback)
 {
-    return GeneratorPtr(new Generator(print_object, throw_on_cancel_callback));
+    return GeneratorPtr(Generator::for_regions(print_object, throw_on_cancel_callback).release());
 }
 
 } // namespace Slic3r::FillAdaptive
