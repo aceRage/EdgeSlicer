@@ -308,7 +308,9 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
 {
     // Two roofed frames side by side in one object: "left" over model X 0..40 (its bridge centred at X 15) and
     // "right" over X 50..90 (its bridge centred at X 65).
-    auto slice_two_parts = [](Model &model, Print &print, bool override_right) {
+    // What the right part overrides: nothing, the external bridge pattern, or a key that leaves the bridges alone.
+    enum class RightOverride { None, BridgePattern, SparseInfillDensity };
+    auto slice_two_parts = [](Model &model, Print &print, RightOverride override_right) {
         ModelObject *object = model.add_object();
         object->name = "two-bridges";
         object->add_volume(roofed_frame_mesh())->name = "left";
@@ -316,8 +318,10 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
         right.translate(50.f, 0.f, 0.f);
         ModelVolume *right_part = object->add_volume(std::move(right));
         right_part->name = "right";
-        if (override_right)
+        if (override_right == RightOverride::BridgePattern)
             right_part->config.set_key_value("bridge_pattern", new ConfigOptionEnum<InfillPattern>(ipContourConcentric));
+        else if (override_right == RightOverride::SparseInfillDensity)
+            right_part->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(25));
         object->add_instance();
         object->ensure_on_bed();
         print.apply(model, roofed_frame_config(bridge_fill_config("rectilinear")));
@@ -359,7 +363,7 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
     Model  plain_model;
     Print  plain_print;
     size_t plain_regions = 0;
-    slice_two_parts(plain_model, plain_print, false);
+    slice_two_parts(plain_model, plain_print, RightOverride::None);
     const std::vector<RoofBridge> plain = roof_bridges(plain_print, plain_regions);
     CHECK(plain_regions == 1);
     REQUIRE(plain.size() == 2);
@@ -375,7 +379,7 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
     Model  model;
     Print  print;
     size_t roof_regions = 0;
-    slice_two_parts(model, print, true);
+    slice_two_parts(model, print, RightOverride::BridgePattern);
     const std::vector<RoofBridge> bridges = roof_bridges(print, roof_regions);
     REQUIRE(roof_regions == 2);
     REQUIRE(bridges.size() == 2);
@@ -396,8 +400,22 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
     CHECK(right_lines.length > 10.);
     CHECK(right_lines.loops);
 
-    // The left part's bridge runs the way it ran without the override. Its length is not exactly the same: job 3768
-    // measured 1131.3 mm against 1152.45 mm (1.8 %) once the parts no longer share a region, so allow 5 %.
-    CHECK(std::abs(cross2(left_lines.direction, plain_left.direction)) < 0.01);
-    CHECK_THAT(left_lines.length, Catch::Matchers::WithinRel(plain_left.length, 0.05));
+    // The left part's bridge is the one it has when the right part overrides a key that has nothing to do with bridges.
+    // (It is not compared with the single-region slice above: the opening is square, so the bridge direction is a tie
+    // between 0 and 90 degrees, and job 3787 saw it turn a quarter once the parts had regions of their own. The control
+    // below shows that any override of the right part does that: it is the bridge detector's tie, not the pattern.)
+    Model  other_model;
+    Print  other_print;
+    size_t other_regions = 0;
+    slice_two_parts(other_model, other_print, RightOverride::SparseInfillDensity);
+    const std::vector<RoofBridge> other = roof_bridges(other_print, other_regions);
+    REQUIRE(other_regions == 2);
+    REQUIRE(other.size() == 2);
+    REQUIRE(other.front().region != other.back().region);
+    const BridgeLines other_left  = bridge_lines(other.front().region);
+    const BridgeLines other_right = bridge_lines(other.back().region);
+    CHECK_FALSE(other_left.loops);
+    CHECK_FALSE(other_right.loops);
+    CHECK(std::abs(cross2(left_lines.direction, other_left.direction)) < 0.01);
+    CHECK_THAT(left_lines.length, Catch::Matchers::WithinRel(other_left.length, 0.001));
 }
