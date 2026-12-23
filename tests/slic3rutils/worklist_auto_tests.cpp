@@ -407,6 +407,59 @@ TEST_CASE("work list auto: the verified mapping is all or nothing", "[WorkList]"
     CHECK(verified_mapping(check_job_row(auto_job("b"), row, NOW), ams).empty());
 }
 
+// Filament 1 (red) prints on the G-code's tool 2 at 0.6 mm, filament 2 (blue) on tool 1 at 0.4 mm.
+TEST_CASE("work list auto: moved filaments start only on toolheads with their nozzle", "[WorkList]")
+{
+    Job      j = auto_job("a");
+    Filament red{ 0, "PLA", "#FF0000", 5, 1 }, blue{ 1, "PLA", "#0000FF", 2, 0 };
+    red.nozzle  = 0.6;
+    blue.nozzle = 0.4;
+    red.flow = blue.flow = "standard";
+    j.nozzles            = { 0.4, 0.6, 0.4, 0.4 };
+    j.filaments          = { red, blue };
+    auto row = [](const json& heads) {
+        json r         = u1_row();
+        r["toolheads"] = heads;
+        return r;
+    };
+    auto plan = [&](const json& r, const Job& job) { return plan_auto(armed({ job }, r), views({ r }), running()); };
+
+    // The project's filament numbers, each on the toolhead with its colour and its nozzle.
+    AutoPlan p = plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000", true, 0.6), toolhead("PETG", "#FFFFFF") }), j);
+    REQUIRE(p.has_pick);
+    CHECK(p.pick.overrides["mapping"] == "0:1,1:0");
+    // Both colours are there twice: only the ones that fit are used.
+    p = plan(row({ toolhead("PLA", "#FF0000"), toolhead("PLA", "#0000FF", true, 0.6), toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000", true, 0.6) }), j);
+    REQUIRE(p.has_pick);
+    CHECK(p.pick.overrides["mapping"] == "0:3,1:2");
+    // Red only on a 0.4 toolhead: blocked, and said.
+    p = plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000") }), j);
+    CHECK_FALSE(p.has_pick);
+    CHECK(p.waits["a"].reason == Block::NozzleMismatch);
+    // One toolhead does not report its size, or the job does not say what red was sliced for: not checked.
+    p = plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000", true, 0.6), toolhead("PLA", "#FFFFFF", true, 0) }), j);
+    CHECK_FALSE(p.has_pick);
+    CHECK(p.waits["a"].reason == Block::NozzleNotChecked);
+    Job unsaid                 = j;
+    unsaid.filaments[0].nozzle = 0;
+    p = plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000", true, 0.6) }), unsaid);
+    CHECK_FALSE(p.has_pick);
+    CHECK(p.waits["a"].reason == Block::NozzleNotChecked);
+    // A High Flow slice waits while the printer does not say it has a High Flow nozzle.
+    Job high               = j;
+    high.filaments[0].flow = "high_flow";
+    p = plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000", true, 0.6) }), high);
+    CHECK_FALSE(p.has_pick);
+    CHECK(p.waits["a"].reason == Block::NozzleNotChecked);
+    // A mapping the person fixed: used while it fits, held when a toolhead has another nozzle.
+    Job fixed     = j;
+    fixed.mapping = json{ { "kind", "slots" }, { "wire", "0:1,1:0" } };
+    CHECK(plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000", true, 0.6) }), fixed).has_pick);
+    p = plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000"), toolhead("PLA", "#FF0000", true, 0.6) }), fixed);
+    CHECK_FALSE(p.has_pick);
+    CHECK(p.waits["a"].reason == Block::FilamentMismatch);
+}
+
 TEST_CASE("work list auto: notifications once per job and reason", "[WorkList]")
 {
     CHECK(reason_notifies(Block::PlateNotCleared));
