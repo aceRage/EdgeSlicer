@@ -87,6 +87,10 @@ AdaptivePAProcessor::AdaptivePAProcessor(GCode &gcodegen, const std::vector<unsi
             auto interpolator = std::make_unique<AdaptivePAInterpolator>();
             // Get calibration values from extruder
             std::string pa_calibration_values = m_config.adaptive_pressure_advance_model.get_at(tool);
+            // EdgeSlicer: zeros (the default) and invalid values are not measurements. Without a model the filament's own
+            // pressure advance is used; Print::validate() says so.
+            if (!validate_adaptive_pa_model(pa_calibration_values).empty())
+                pa_calibration_values.clear();
             // Setup the model and store it in the tool-interpolation model map
             interpolator->parseAndSetData(pa_calibration_values);
             m_AdaptivePAInterpolators[tool] = std::move(interpolator);

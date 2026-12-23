@@ -884,6 +884,9 @@ public:
     /// effective print sequence is by-object. Re-evaluated on global/per-plate
     /// print-sequence edits and on plate switch.
     void sync_print_seq_warning_notification();
+    /// The infill vibration preference was toggled: close the notice, or show it again for the
+    /// current plate when its finished slice raised the warning.
+    void sync_infill_vibration_notification();
     /// Single pre-slice check point: show an advisory, non-blocking Warning-level
     /// notification when the effective print sequence is by-object on a
     /// Snapmaker U1 (print head collision risk during tool switches). This is

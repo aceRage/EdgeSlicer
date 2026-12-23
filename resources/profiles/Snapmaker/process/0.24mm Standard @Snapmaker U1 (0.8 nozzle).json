@@ -6,7 +6,7 @@
     "from": "system",
     "setting_id": "GP029",
     "instantiation": "true",
-    "description": "Compared with the default profile of a 0.6 mm nozzle, it has a smaller layer height, and results in less apparent layer lines and slight higher printing quality, but longer printing time.",
+    "description": "Compared with the default profile of a 0.8 mm nozzle, it has a smaller layer height, and results in less but still apparent layer lines and slightly higher printing quality, but longer printing time in some printing cases.",
     "elefant_foot_compensation": "0.15",
     "smooth_coefficient": "150",
     "overhang_totally_speed": "50",

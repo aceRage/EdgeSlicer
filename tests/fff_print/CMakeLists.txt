@@ -7,9 +7,11 @@ add_executable(${_TEST_NAME}_tests
 	test_extrusion_processor.cpp
 	test_height_slowdown.cpp
 	test_infill_retraction_mode.cpp
+	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
 	test_fill.cpp
 	test_lightning_regions.cpp
+	test_octree_regions.cpp
 	test_narrow_solid_infill.cpp
 	test_flow.cpp
 	test_small_area_infill_flow_compensation.cpp
@@ -52,6 +54,7 @@ add_executable(${_TEST_NAME}_tests
 	test_gcode_file_header.cpp
 	test_tower_labels_and_order.cpp
 	test_tool_change_skip_block.cpp
+	test_toolchange_restart_extra.cpp
 	test_small_print_options.cpp
 	test_locked_zag_width_validation.cpp
 	test_preload_validate.cpp
