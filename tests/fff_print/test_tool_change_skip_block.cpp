@@ -703,7 +703,10 @@ void check_own_temperatures(const std::string &gcode, const std::string &plain, 
     for (size_t i = 0; i < own.size(); ++i) {
         const size_t part = size_t(std::find(std::begin(PART_NAMES), std::end(PART_NAMES), own[i].part) - std::begin(PART_NAMES));
         REQUIRE(part < deltas.size());
-        wrong += own[i].tool != base[i].tool || own[i].printing != base[i].printing + deltas[part] ? 1 : 0;
+        if (own[i].tool != base[i].tool || own[i].printing != base[i].printing + deltas[part]) {
+            if (++wrong == 1)
+                UNSCOPED_INFO("extrusion " << i << " of " << own.size() << ", " << own[i].part << ", tool " << own[i].tool << ": " << own[i].printing << ", without overrides " << base[i].printing);
+        }
     }
     CHECK(wrong == 0);
     if (!pre_heats)
