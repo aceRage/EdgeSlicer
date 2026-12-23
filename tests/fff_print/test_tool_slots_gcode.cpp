@@ -233,6 +233,8 @@ TEST_CASE("The per-filament amounts and header lists are by the tools the G-code
     // Two equal cubes, filament 2 five times as dense and as dear per kg.
     DynamicPrintConfig config = two_tools("0.4,0.4,0.4");
     config.set_deserialize_strict({ { "filament_density", "1,5" }, { "filament_diameter", "1.75,2.85" }, { "filament_cost", "10,50" } });
+    config.option<ConfigOptionStrings>("filament_settings_id", true)->values = { "one", "two" };
+    config.option<ConfigOptionStrings>("filament_ids", true)->values         = { "ID1", "ID2" };
     auto text = [](const std::string &gcode, const std::string &key) {
         const size_t at = gcode.find("\n; " + key);
         REQUIRE(at != std::string::npos);
@@ -262,6 +264,10 @@ TEST_CASE("The per-filament amounts and header lists are by the tools the G-code
     // Filaments 1 and 2 swapped: every list trades places, as the config block's do.
     config.option<ConfigOptionInts>("filament_nozzle_assignment", true)->values = { 2, 1 };
     const std::string swapped = slice(config);
+    CHECK(text(plain, "filament_settings_id =") == "one;two");
+    CHECK(text(plain, "filament_ids =") == "ID1;ID2");
+    CHECK(text(swapped, "filament_settings_id =") == "two;one");
+    CHECK(text(swapped, "filament_ids =") == "ID2;ID1");
     CHECK(text(swapped, "filament_density =") == "5,1");
     CHECK(text(swapped, "filament_density:") == "5,1");
     CHECK(text(swapped, "filament_diameter:") == "2.85,1.75");
