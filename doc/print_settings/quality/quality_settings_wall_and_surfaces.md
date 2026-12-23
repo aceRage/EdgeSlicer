@@ -5,6 +5,7 @@
   - [Inner/Outer/Inner](#innerouterinner)
   - [Outer/Inner](#outerinner)
   - [Print infill first](#print-infill-first)
+  - [Print infill first on first layer](#print-infill-first-on-first-layer)
 - [Wall loop direction](#wall-loop-direction)
 - [Surface flow ratio](#surface-flow-ratio)
 - [Only one wall](#only-one-wall)
@@ -47,6 +48,12 @@ When this option is enabled, the [infill](strength_settings_infill) and [top/bot
 ![infill-ghosting](https://github.com/SoftFever/OrcaSlicer/blob/main/doc/images/Wall-Order/infill-ghosting.png?raw=true)
 
 When using this option is recommended to use the [Precise Wall](quality_settings_precision#precise-wall), [Inner/Outer/Inner](#innerouterinner) wall printing order or reduce [Infill/Wall Overlap](strength_settings_infill#infill-wall-overlap) to avoid the infill pushing out the external wall.
+
+The first layer still prints its walls first, for bed adhesion, unless [Print infill first on first layer](#print-infill-first-on-first-layer) is enabled.
+
+### Print infill first on first layer
+
+Also print the infill before the walls on the first layer. When unchecked, the first layer always prints its walls first, which helps them stick to the bed. This option is shown only while Print infill first is on, and it is off by default.
 
 ## Wall loop direction
 
