@@ -789,6 +789,8 @@ static void slice_contoured(const TriangleMesh &mesh, const std::string &raft_la
         { "independent_support_layer_height", "1" }, // or the gap is rounded to whole layers
         { "raft_layers", raft_layers },
         { "raft_contact_distance", raft_gap },
+        // The raft layers count when the solid infill alternates its direction; here it keeps one direction.
+        { "solid_infill_rotate_template", "45" },
     });
     ModelObject *object = model.add_object();
     object->add_volume(mesh);
