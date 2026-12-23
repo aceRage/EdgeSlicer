@@ -173,7 +173,7 @@
         "100%",
         "100%"
     ],
-    "sparse_infill_pattern": "gyroid",
+    "sparse_infill_pattern": "crosshatch",
     "sparse_infill_speed": [
         "180",
         "180",

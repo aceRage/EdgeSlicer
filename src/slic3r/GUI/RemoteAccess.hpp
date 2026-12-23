@@ -185,6 +185,8 @@ private:
     ApiResponse api_plate_add();
     ApiResponse api_plate_delete(int plate, const std::string& objects, bool confirm);
     ApiResponse api_plate_rename(int plate, const std::string& name);
+    // Work List (PR 4): POST /api/plates/{i}/worklist - the plate to the hub's Work List store.
+    ApiResponse api_plate_worklist(int plate, const std::string& form);
     ApiResponse api_plate_bed_type(int plate, const std::string& bed_type);
     ApiResponse api_object_delete(const std::string& form_body);
     ApiResponse api_object_duplicate(const std::string& form_body);

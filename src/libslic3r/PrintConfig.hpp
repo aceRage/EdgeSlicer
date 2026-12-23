@@ -8,7 +8,9 @@
 //
 // FullPrintConfig
 //    PrintObjectConfig
+//        PrintObjectOverflowConfig
 //    PrintRegionConfig
+//        PrintRegionOverflowConfig
 //    PrintConfig
 //        GCodeConfig
 //
@@ -55,7 +57,7 @@ enum class FuzzySkinMode {
     Combined,
 };
 
-// ORCA: direction in which top_surface_expansion grows the top surfaces.
+// ORCA: direction in which top_surface_expansion and bottom_surface_expansion grow their surfaces.
 enum class TopSurfaceExpansionDirection {
     InwardAndOutward,
     Inward,
@@ -101,10 +103,17 @@ enum InfillPattern : int {
     ipCubic, ipAdaptiveCubic, ipQuarterCubic, ipSupportCubic, ipLightning,
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
-    ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
     ipSupportBase, ipConcentricInternal,
     ipCount,
 };
+
+// Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
+inline bool is_global_fill_pattern(InfillPattern pattern)
+{
+    return pattern == ipMonotonicLine || pattern == ipRectilinear || pattern == ipAlignedRectilinear ||
+           pattern == ipContourConcentric || pattern == ipArchimedeanChords || pattern == ipOctagramSpiral;
+}
 
 // Orca: Infill patterns that the "separated_infills" option can center on each connected body.
 inline bool is_separable_infill_pattern(InfillPattern pattern)
@@ -145,6 +154,8 @@ inline bool is_octree_infill_pattern(InfillPattern pattern) { return pattern == 
 
 // Orca: Infill patterns graded by the "adaptive_infill_mode" option.
 inline bool is_adaptive_infill_pattern(InfillPattern pattern) { return pattern == ipGyroid || pattern == ipTpmsD || pattern == ipTpmsFK; }
+
+enum class UnderTopInfillScope { AllExposed, TopmostOnly };
 
 // Orca: whether the sparse infill lines run across each other or turn back where they cross.
 enum class InfillStrategy {
@@ -286,6 +297,13 @@ enum class AdaptiveInfillMode {
     Count,
 };
 
+// These generators set spacing from an object-wide field or their own skin/skeleton densities.
+inline bool supports_under_top_infill(InfillPattern pattern, AdaptiveInfillMode mode)
+{
+    return !is_octree_infill_pattern(pattern) && pattern != ipLightning && pattern != ipLockedZag &&
+           !(is_adaptive_infill_pattern(pattern) && mode != AdaptiveInfillMode::Disabled);
+}
+
 // Orca: how the adaptive TPMS density changes from the object surface to its deepest point.
 enum class AdaptiveInfillGradient {
     Linear,
@@ -310,9 +328,9 @@ enum class PrintOrder
 
 enum class SlicingMode
 {
-    // Regular, applying ClipperLib::pftNonZero rule when creating ExPolygons.
+    // Regular, applying pftNonZero rule when creating ExPolygons.
     Regular,
-    // Compatible with 3DLabPrint models, applying ClipperLib::pftEvenOdd rule when creating ExPolygons.
+    // Compatible with 3DLabPrint models, applying pftEvenOdd rule when creating ExPolygons.
     EvenOdd,
     // Orienting all contours CCW, thus closing all holes.
     CloseHoles,
@@ -424,6 +442,13 @@ enum MinLayerTimePausePark {
     mltpAway        = 0,
     mltpPrimeTower  = 1,
     mltpCustom      = 2
+};
+
+// Edge (consistent layer time, PR 3): where a controlled layer waits for the time it still lacks.
+enum ConsistentLayerTimeWait {
+    cltwOff         = 0,
+    cltwPrimeTower  = 1,
+    cltwAway        = 2
 };
 
 enum LiftType {
@@ -1384,6 +1409,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSpeedSmoothMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSlowdownScope)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(MinLayerTimePausePark)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ConsistentLayerTimeWait)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
@@ -1425,6 +1451,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ToolChangeOrderingType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NozzleVolumeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillStrategy)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(UnderTopInfillScope)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
@@ -1607,6 +1634,9 @@ public:
     void                normalize_fdm(int used_filaments = 0);
     void                normalize_fdm_1();
     //return the changed param set
+    // Edge (consistent layer time PR 4/5): when consistent_layer_time_tower_possible() (the rule of
+    // Print::consistent_layer_time_tower()), enable_prime_tower is kept on a single-filament plate, as smooth timelapse
+    // keeps it, on either tower type.
     t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0);
     // Per-object prime towers: normalize_fdm_2 keeps enable_prime_tower on a plate printed by object with more than one
     // copy (num_copies) and more than one filament when prime_tower_per_object is on, the printer builds a Type 1
@@ -1994,6 +2024,8 @@ protected: \
 PRINT_CONFIG_CLASS_DEFINE(
     PrintObjectOverflowConfig,
 
+    ((ConfigOptionInt,                resin_rim_layers))
+    ((ConfigOptionInt,                resin_rim_wall_loops))
     ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
     ((ConfigOptionFloat,              brim_fin_radius))
     ((ConfigOptionFloat,              brim_fin_height))
@@ -2005,6 +2037,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              brim_fin_corner_angle))
     ((ConfigOptionFloat,              brim_fin_corner_radius))
     ((ConfigOptionInt,                brim_fin_count))
+    ((ConfigOptionInt,                       under_top_infill_layers))
+    ((ConfigOptionPercent,                   under_top_infill_density))
+    ((ConfigOptionEnum<UnderTopInfillScope>, under_top_infill_scope))
+    ((ConfigOptionFloat,                     under_top_infill_min_width))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.
@@ -2324,9 +2360,25 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
 
 )
 
-// This object is mapped to Perl as Slic3r::Config::PrintRegion.
+// OrcaSlicer #18567 first_layer_infill_first and Orca #18462 external bridge fill, a class of
+// their own: PrintRegionConfig is at MSVC's limit of macro nesting (fatal error C1009 with one
+// option more). PrintRegionConfig derives from it, so the keys are still PrintRegionConfig keys and
+// a part can carry them. Also the overflow for later PrintRegionConfig options, including the
+// Orca #18468 wave-bridge keys that extend this list.
 PRINT_CONFIG_CLASS_DEFINE(
+    PrintRegionOverflowConfig,
+
+    ((ConfigOptionBool,                 first_layer_infill_first))
+    ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
+    ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
+    ((ConfigOptionBool,                 bridge_global_fill))
+)
+
+// This object is mapped to Perl as Slic3r::Config::PrintRegion.
+PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     PrintRegionConfig,
+    (PrintRegionOverflowConfig),
+
 
     ((ConfigOptionInt,                  bottom_shell_layers))
     ((ConfigOptionFloat,                bottom_shell_thickness))
@@ -2361,6 +2413,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<InfillPattern>,  bottom_surface_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, top_surface_fill_order))
     ((ConfigOptionEnum<SurfaceFillOrder>, bottom_surface_fill_order))
+    ((ConfigOptionBool,                 top_surface_global_fill))
+    ((ConfigOptionBool,                 bottom_surface_global_fill))
     ((ConfigOptionEnum<InfillPattern>, internal_solid_infill_pattern))
     ((ConfigOptionFloatOrPercent,       outer_wall_line_width))
     // Per-nozzle process P2: per FILAMENT (index filament - 1), the line width the per-nozzle process of the
@@ -2502,6 +2556,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, top_surface_expansion))
     ((ConfigOptionFloat, top_surface_expansion_margin))
     ((ConfigOptionEnum<TopSurfaceExpansionDirection>, top_surface_expansion_direction))
+    ((ConfigOptionFloat, bottom_surface_expansion))
+    ((ConfigOptionFloat, bottom_surface_expansion_margin))
+    ((ConfigOptionEnum<TopSurfaceExpansionDirection>, bottom_surface_expansion_direction))
     ((ConfigOptionInt, top_color_penetration_layers))
     ((ConfigOptionFloats, top_surface_speed))
     //BBS
@@ -2526,6 +2583,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     //SoftFever
     ((ConfigOptionFloatOrPercent,       min_width_top_surface))
     ((ConfigOptionBool,                 only_one_wall_first_layer))
+    ((ConfigOptionBool,                 only_one_wall_bottom))
     ((ConfigOptionFloat,                print_flow_ratio))
     ((ConfigOptionFloatOrPercent,       seam_gap))
     ((ConfigOptionBool,                 role_based_wipe_speed))
@@ -2984,6 +3042,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     // (see VolumetricSpeedFit). Here for the same macro nesting limit.
     ((ConfigOptionBoolsNullable,      filament_adaptive_volumetric_speed))
     ((ConfigOptionStrings,            volumetric_speed_coefficients))
+    // Edge (tower cool phase 3): printer, cap of the outgoing tool's computed cool-down dwell on the Type 2 tower (s).
+    // Here for the same macro nesting limit.
+    ((ConfigOptionFloat,              tower_precool_max_time))
 )
 
 // BBS 2.9.2 P3C idle-nozzle floor, a class of its own: GCodeConfig and PrintConfig are at
@@ -3036,6 +3097,23 @@ PRINT_CONFIG_CLASS_DEFINE(
     // EdgeSlicer, part fan per tool: the Klipper fan name of each tool's own part cooling fan
     // (SET_FAN_SPEED FAN=<name>); "" = none (printer key, here for the same C1009 reason).
     ((ConfigOptionStrings,             tool_part_fan_name))
+    // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2; process keys, G-code export only),
+    // here for the same C1009 reason.
+    ((ConfigOptionBool,                consistent_layer_time))
+    ((ConfigOptionFloat,               consistent_layer_time_target))
+    ((ConfigOptionFloat,               consistent_layer_time_tolerance))
+    ((ConfigOptionPercent,             consistent_layer_time_auto_percentile))
+    ((ConfigOptionPercent,             consistent_layer_time_max_time_increase))
+    ((ConfigOptionInt,                 consistent_layer_time_start_layer))
+    ((ConfigOptionPercent,             consistent_layer_time_max_speedup))
+    ((ConfigOptionPercent,             consistent_layer_time_max_slowdown))
+    // Edge: consistent layer time PR 3, the wait for the rest of the target.
+    ((ConfigOptionEnum<ConsistentLayerTimeWait>, consistent_layer_time_wait))
+    ((ConfigOptionFloat,               consistent_layer_time_wait_retract))
+    // Edge: consistent layer time PR 4, the single-filament time tower (Type 1 prime tower).
+    ((ConfigOptionBool,                consistent_layer_time_tower))
+    ((ConfigOptionInt,                 consistent_layer_time_tower_loops))
+    ((ConfigOptionFloat,               consistent_layer_time_tower_min_speed))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.
@@ -3617,6 +3695,10 @@ struct PreCoolFieldUse
     bool extruder_change_travel = false;
     // "Hotend change" target and travel time: a Bambu Lab rack not driven as separate extruders (H2C).
     bool hotend_change = false;
+    // Edge (tower cool phase 3, tests/design_u1_tower_cool_phase3.md 5.3): the printer's hotend_cooling_rate and
+    // tower_precool_max_time, which size the outgoing tool's dwell on the tower: enable_pre_heating on a
+    // tower_precool_printer(). (Bambu Lab printers keep their per-variant rate hidden.)
+    bool tower_dwell = false;
 };
 PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer);
 // The same mapping from the raw values, for callers that only hold a DynamicPrintConfig or the

@@ -57,6 +57,7 @@
 #include "WebViewDialog.hpp"
 #include "HomePanel.hpp"
 #include "LayerlingPanel.hpp"
+#include "WorkListPanel.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginPageTabs.hpp"
 #endif
@@ -486,7 +487,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     //BBS
     Bind(EVT_SELECT_TAB, [this](wxCommandEvent&evt) {
         TabPosition pos = (TabPosition)evt.GetInt();
-        if (m_layerling != nullptr && pos >= 0 && pos < (int) m_tabpanel->GetPageCount() && m_tabpanel->GetPage(pos) == m_layerling)
+        if (pos >= 0 && pos < (int) m_tabpanel->GetPageCount() &&
+            ((m_layerling != nullptr && m_tabpanel->GetPage(pos) == m_layerling) || (m_worklist != nullptr && m_tabpanel->GetPage(pos) == m_worklist)))
             return;
         m_tabpanel->SetSelection(pos);
     });
@@ -881,9 +883,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         if (evt.CmdDown() && evt.GetKeyCode() == 'P')
 #endif
         {
-            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit
+            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit.
+            // Do not touch plater() afterward: a language change may have recreated the GUI.
             wxGetApp().open_preferences();
-            plater()->get_current_canvas3D()->force_set_focus();
             return;
         }
 
@@ -2149,6 +2151,11 @@ void MainFrame::init_tabpanel() {
         m_tabpanel->AddPage(m_calibration_holder, _L("Calibration"), std::string("tab_calibration_active"), std::string("tab_calibration_active"), false);
     }
 
+    // Work List: after Calibration while Developer mode is on (PR 3; the page is built now, it only
+    // reads the hub while shown).
+    if (wxGetApp().is_editor())
+        update_worklist_tab();
+
     // Layerling: the last page, when Preferences shows it. Nothing is built or started before the
     // tab is first opened.
     if (wxGetApp().is_editor())
@@ -2190,7 +2197,10 @@ int MainFrame::device_page_position() const
 
 int MainFrame::calibration_page_position() const
 {
-    const int idx = m_layerling != nullptr ? m_tabpanel->FindPage(m_layerling) : wxNOT_FOUND;
+    // Before the Work List page, then before Layerling, else the end of the built-in tabs.
+    int idx = m_worklist != nullptr ? m_tabpanel->FindPage(m_worklist) : wxNOT_FOUND;
+    if (idx == wxNOT_FOUND)
+        idx = m_layerling != nullptr ? m_tabpanel->FindPage(m_layerling) : wxNOT_FOUND;
     return idx != wxNOT_FOUND ? idx : builtin_pages_end();
 }
 
@@ -2213,6 +2223,8 @@ std::string MainFrame::tab_key_at(size_t idx) const
     // Pages found by window first: Calibration and Layerling move, the Device page is one of three windows.
     if (page == m_layerling)
         return TabVisibility::layerling_key();
+    if (page == m_worklist)
+        return TabVisibility::worklist_key();
     if (page == m_calibration_holder)
         return TabVisibility::calibration_key();
     if (page == m_monitor_holder || page == m_printer_view || page == m_ff_device)
@@ -2352,6 +2364,42 @@ void MainFrame::update_layerling_tab()
         m_layerling->set_active(false);
         m_layerling->shutdown(); // the local server stops; the panel is kept for a later show
         m_layerling->Show(false);
+        m_tabpanel->RemovePage(idx);
+    }
+}
+
+void MainFrame::show_worklist_tab()
+{
+    if (m_tabpanel == nullptr || m_worklist == nullptr || m_tabpanel->FindPage(m_worklist) == wxNOT_FOUND)
+        return;
+    select_tab(m_worklist);
+}
+
+void MainFrame::update_worklist_tab()
+{
+    if (m_tabpanel == nullptr)
+        return;
+    const bool want = wxGetApp().developer_mode_on();
+    const int  idx  = m_worklist != nullptr ? m_tabpanel->FindPage(m_worklist) : wxNOT_FOUND;
+    if (want && idx == wxNOT_FOUND) {
+        if (m_worklist == nullptr)
+            m_worklist = new WorkListPanel(m_tabpanel);
+        m_worklist->Show(false);
+        // After Calibration (when it is in), before Layerling and the plugin page tabs.
+        int at = m_layerling != nullptr ? m_tabpanel->FindPage(m_layerling) : wxNOT_FOUND;
+        if (at == wxNOT_FOUND)
+            at = builtin_pages_end();
+        if (at >= int(m_tabpanel->GetPageCount()))
+            m_tabpanel->AddPage(m_worklist, _L("Work List"), std::string("tab_monitor_active"), std::string("tab_monitor_active"), false);
+        else
+            m_tabpanel->InsertPage(at, m_worklist, _L("Work List"), std::string("tab_monitor_active"), std::string("tab_monitor_active"), false);
+#ifdef _MSW_DARK_MODE
+        wxGetApp().UpdateDarkUIWin(this);
+#endif
+    } else if (!want && idx != wxNOT_FOUND) {
+        if (m_tabpanel->GetSelection() == idx)
+            m_tabpanel->SetSelection(m_plater != nullptr && m_tabpanel->FindPage(m_plater) != wxNOT_FOUND ? int(tp3DEditor) : 0);
+        m_worklist->Show(false);
         m_tabpanel->RemovePage(idx);
     }
 }
@@ -3546,6 +3594,8 @@ void MainFrame::on_sys_color_changed()
         m_printers->sys_color_changed();
     if (m_layerling)
         m_layerling->sys_color_changed();
+    if (m_worklist)
+        m_worklist->sys_color_changed();
 #ifdef EDGE_PYTHON_PLUGINS
     if (m_plugin_pages)
         m_plugin_pages->sys_color_changed();
@@ -4418,15 +4468,9 @@ void MainFrame::init_menubar_as_editor()
     append_menu_item(
         parent_menu, wxID_ANY, _L("Preferences") + "\t" + ctrl + ",", "",
         [this](wxCommandEvent &) {
-            PreferencesDialog dlg(this);
-            dlg.ShowModal();
-            plater()->get_current_canvas3D()->force_set_focus();
-#if ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-            if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
-#else
-            if (dlg.seq_top_layer_only_changed())
-#endif
-                plater()->refresh_print();
+            // Use GUI_App::open_preferences so language changes are applied only
+            // after the stack PreferencesDialog has been destroyed.
+            wxGetApp().open_preferences();
         },
         "", nullptr, []() { return true; }, this, 1);
     append_menu_item(
@@ -4453,9 +4497,9 @@ void MainFrame::init_menubar_as_editor()
     append_menu_item(
         m_topbar->GetTopMenu(), wxID_ANY, _L("Preferences") + "\t" + ctrl + "P", "",
         [this](wxCommandEvent &) {
-            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit
+            // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit.
+            // Do not touch plater() afterward: a language change may have recreated the GUI.
             wxGetApp().open_preferences();
-            plater()->get_current_canvas3D()->force_set_focus();
         },
         "", nullptr, []() { return true; }, this);
     // Themes live in a window of their own so Preferences stays quick to open. No shortcut: the

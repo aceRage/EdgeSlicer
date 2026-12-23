@@ -2057,6 +2057,8 @@ public:
         plugin_picker,
         // Plugin capability config JSON, edited through a dialog rather than typed.
         plugin_config,
+        // A complete numeric curve edited through a dialog, independent of extruder count.
+        curve,
     };
 
 	// Identifier of this option. It is stored here so that it is accessible through the by_serialization_key_ordinal map.
@@ -2080,6 +2082,7 @@ public:
     void                                bind_enum_keys_map(ConfigOption *opt) const;
 
     bool                                is_scalar()     const { return (int(this->type) & int(coVectorType)) == 0; }
+    bool                                is_curve()      const { return gui_type == GUIType::curve; }
 
     template<class Archive> ConfigOption* load_option_from_archive(Archive &archive) const {
     	if (this->nullable) {

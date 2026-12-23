@@ -1106,6 +1106,29 @@ TEST_CASE("slice bake: the slice contour bakes a rounder cylinder than the extru
             worst = std::max(worst, std::abs((p - c).norm() - nominal));
         return worst;
     };
+    // The same, about a given centre; and the centroid of a ring, to give it one.
+    auto ring_centroid = [](const indexed_triangle_set &mesh, double z) {
+        Vec2d  c(0., 0.);
+        size_t n = 0;
+        for (const Vec3f &v : mesh.vertices)
+            if (std::abs(double(v.z()) - z) < 0.15) {
+                c += Vec2d(double(v.x()), double(v.y()));
+                ++n;
+            }
+        REQUIRE(n > 20);
+        return Vec2d(c / double(n));
+    };
+    auto radial_error_about = [](const indexed_triangle_set &mesh, double z, double nominal, const Vec2d &c) {
+        double worst = 0.;
+        size_t n     = 0;
+        for (const Vec3f &v : mesh.vertices)
+            if (std::abs(double(v.z()) - z) < 0.15) {
+                worst = std::max(worst, std::abs((Vec2d(double(v.x()), double(v.y())) - c).norm() - nominal));
+                ++n;
+            }
+        REQUIRE(n > 20);
+        return worst;
+    };
 
     SliceBakeOptions ext = extrusion_source_opts();
     ext.resolution = 0.1;
@@ -1201,8 +1224,18 @@ TEST_CASE("slice bake: the slice contour bakes a rounder cylinder than the extru
     // off-circle points that a slicing plane makes where it crosses the diagonal of a planar quad, so
     // the coarse path started from a worse error; since Orca #15366 those points are no longer in
     // the contour and the coarse path's vertices lie on the circle.)
-    CHECK(radial_error(ext_fine_mesh, z_mid, r) <= 0.1);
-    CHECK(radial_error(ext_coarse_mesh, z_mid, r) <= 0.1);
+    //
+    // Measured about the circle's own centre, not about each ring's centroid as radial_error does. The
+    // extrusion ring has only 32 vertices, unevenly spaced (the simplifier keeps them where its chords
+    // happen to fall), so its centroid sits off the axis - 0.062 mm on this cylinder, which is all of
+    // the 0.062 mm "extrusion" error above: about the axis its vertices are on the circle within 1e-5
+    // mm. Added to the densified ring, that offset made a 0.049 mm sagitta read 0.111 mm, and it moves
+    // with whichever vertices the simplifier keeps, which changed with the move to Clipper2. The slice
+    // contour ring's ~180 evenly spaced points put its centroid on the axis (its vertices are within
+    // 1e-5 mm of the circle about it), so that is the centre.
+    const Vec2d axis = ring_centroid(sli_mesh, z_mid);
+    CHECK(radial_error_about(ext_fine_mesh, z_mid, r, axis) <= 0.1);
+    CHECK(radial_error_about(ext_coarse_mesh, z_mid, r, axis) <= 0.1);
 
     // The estimator the dialog shows moves the same way, which is what makes the live figure worth
     // showing at all.

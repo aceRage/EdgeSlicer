@@ -1153,7 +1153,7 @@ static std::vector<Vec2d> dilate_profile(const std::vector<Vec2d> &prof, double 
     if (src.area() < 0)
         src.reverse();
 
-    Polygons out = offset(src, float(scale_(delta)), ClipperLib::jtMiter, 3.);
+    Polygons out = offset(src, float(scale_(delta)), jtMiter, 3.);
     if (out.empty())
         return prof;
 

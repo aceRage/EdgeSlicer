@@ -199,7 +199,7 @@ SupportOverhangRule support_overhang_rule(const PrintObject &object)
 }
 
 // Same as SupportMaterial.cpp / TreeSupport.cpp (SUPPORT_SURFACES_OFFSET_PARAMETERS).
-#define SUPPORT_OVERHANG_HL_OFFSET_PARAMETERS ClipperLib::jtSquare, 0.
+#define SUPPORT_OVERHANG_HL_OFFSET_PARAMETERS jtSquare, 0.
 
 std::vector<ExPolygons> support_overhangs_from_slices(const std::vector<ExPolygons> &lslices,
                                                       const std::vector<double>     &heights,

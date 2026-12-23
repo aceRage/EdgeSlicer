@@ -377,7 +377,7 @@ bool mixed_layering_hulls_clear(const Polygons &a, const Polygons &b, double cle
         return true;
     // Each hull grown by the clearance (round joins: the Minkowski sum of a convex hull and a disc) must not reach the
     // other's hulls. Just under the clearance, so hulls exactly that far apart are clear.
-    const Polygons grown = offset(a, float(scale_(clearance) - SCALED_EPSILON), ClipperLib::jtRound, scale_(0.01));
+    const Polygons grown = offset(a, float(scale_(clearance) - SCALED_EPSILON), jtRound, scale_(0.01));
     return intersection(grown, b).empty();
 }
 

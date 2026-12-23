@@ -47,9 +47,9 @@ void register_gui_tools(CommandCatalog& catalog)
         "holds a secret shows no value. A 3D canvas and a web page are each one element here: what is inside them is not "
         "listed yet, and a dialog the system draws (a file or message box) cannot be read. `max_nodes` (default 400, max "
         "2000) bounds the reply; `omitted` says how much was left out. `widget_click` and `widget_set` take a ref. A "
-        "combo box or choice shows its picked row as its value and names its rows after `options:`, in order (a row's "
-        "place is its index from 0); a long list is cut after 12 rows and says how many more there are (a widget_set "
-        "with a value that is no row answers with up to 200 of them). An element a person "
+        "combo box or choice shows its picked row as its value, `selected=N` (0-based index, for duplicate labels), and "
+        "names its rows after `options:`, in order; a long list is cut after 12 rows and says how many more there are "
+        "(a widget_set with a value that is no row answers with up to 200 of them); `row tooltip:` is the picked row's hover text. An element a person "
         "could not see where it is carries a mark: `[scrolled out]` (out of its scrolling panel: widget_click scrolls it "
         "into view first) or `[off-screen]` (no room for it in the window, or past the window's edge: widget_click "
         "refuses it). The buttons of the title bar (File, Account, Calibration, save, undo...) are listed under "
@@ -189,8 +189,9 @@ void register_gui_tools(CommandCatalog& catalog)
         });
     NativeCommand click = inspect_tool(
         "widget_click", L("Click an element"),
-        "Clicks one element by its `ref` from widget_list: a menu item, a button, a checkbox, switch or toggle, or a "
-        "notebook tab. The click happens inside the app: the element's own click event is handed to its handler. No "
+        "Clicks one element by its `ref` from widget_list: a menu item, a button, a checkbox, switch or toggle, a "
+        "notebook tab, or a static text / Label that listens for a mouse click (e.g. the Nozzles row's \"Settings ›\"). "
+        "The click happens inside the app: the element's own click event is handed to its handler. No "
         "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "
         "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
         "stale ref (call widget_list again), an element that is not shown, disabled or hidden from automation, any "
@@ -201,6 +202,11 @@ void register_gui_tools(CommandCatalog& catalog)
         "An element a person could not see is not clicked: one scrolled out of its panel is first scrolled into view by "
         "the panel's own scrolling (the reply then has `scrolled: true`); one with no room in its window or past its "
         "edge is refused with `not_shown` (widget_list marks it `[off-screen]`). "
+        "A checkbox or switch bound to a setting settings_set refuses (bbl_use_printhost ...) is refused with "
+        "refused_key, as widget_set refuses it. A static text gets only a mouse press and release: one that listens "
+        "for none does nothing (the reply still says queued), and a link label cannot open a page, since every "
+        "browser launch goes through the app's one launcher, which refuses in this mode (link controls are not "
+        "clicked at all). "
         "What a click leads to is still under the test copy's cuts: sends to printers, printer control, cloud "
         "sign-in, downloads and browser launches are refused, and a file or folder picker is cancelled as it opens.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")}}, {"ref"}),
@@ -233,8 +239,10 @@ void register_gui_tools(CommandCatalog& catalog)
         "kind: a text field takes a string (or a number, written as text); a number field (spin) and a slider a "
         "whole number; a checkbox, switch, toggle or radio button true or false; a combo box, choice, list box or "
         "radio group one of its rows, by its label as widget_list shows it or by its index from 0 (a label that "
-        "several rows carry needs the index; headings and the rows of a preset list that start the setup wizard "
-        "are no choice). `commit`, for a text or number field: focus (default: the field is left, which is when a "
+        "several rows carry needs the index — widget_list shows `selected=N` for the current row; headings and the "
+        "rows of a preset list that start the setup wizard are no choice). An editable combo also takes free text "
+        "that is not a row (`typed: true` in the reply); secret fields stay refused. `commit`, for a text or number "
+        "field: focus (default: the field is left, which is when a "
         "setting field stores what was typed), enter (Enter first, then left) or none (the text only, nothing "
         "stored). It is queued and runs right after the reply, because a change may open a dialog (a preset "
         "switch asks about unsaved changes, a field refuses a value): the reply says what was asked "
@@ -244,11 +252,14 @@ void register_gui_tools(CommandCatalog& catalog)
         "an element that is not shown, disabled (`disabled`), hidden from automation, with no room in its window "
         "(`not_shown`; one scrolled out of its panel is scrolled into view first, `scrolled: true`), outside the "
         "open modal dialog, or, with no dialog open, while a slice or another operation holds the project. Also "
-        "refused: a value the control cannot take (`invalid_arguments`, with the rows of a list in `options`), a "
+        "refused: a value the control cannot take (`invalid_arguments`, with the rows of a list in `options`; so is text that is not a row of a read-only combo), a "
         "read-only field (`read_only`), and with `unsupported` and the control's `class`: a field that holds a "
-        "secret (a password, an access code, a key), a checkbox with three states, text of one's own in a combo "
-        "box, and every other kind of element (menu items, tabs, list and table rows, toolbar buttons, colour "
-        "pickers, the 3D canvas, web pages).",
+        "secret (a password, an access code, a key), a checkbox with three states, "
+        "and every other kind of element (menu items, tabs, list and table rows, toolbar buttons, colour "
+        "pickers, the 3D canvas, web pages). A field bound to a setting settings_set refuses (where a printer is "
+        "reached, a program to run, a file to load: print_host, host_type, post_process, bed_custom_texture ...) is "
+        "refused before anything is queued, with code refused_key, its `key` and `class`, whatever kind of field it "
+        "is (text, combo, number, slider, checkbox).",
         object_schema({{"ref", prop("string", "The control's ref from widget_list, for example w12")},
                        {"value", json{{"type", json::array({"string", "number", "boolean"})},
                                       {"description", "The text, the number, true or false, or a row's label or index"}}},

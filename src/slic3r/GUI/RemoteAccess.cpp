@@ -1,4 +1,6 @@
 #include "RemoteAccess.hpp"
+#include "libslic3r/ConsistentLayerTime.hpp"
+#include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
@@ -23,6 +25,7 @@
 #include "PrinterRowsBridge.hpp"            // the removal executors
 #include "RemotePaintV1.hpp"
 #include "RemoteSend.hpp"
+#include "WorkListAddPlate.hpp"
 #include "RemoteSliceV1.hpp"
 #include "LibVGCode/LibVGCodeWrapper.hpp"
 #include <boost/format.hpp>
@@ -1327,7 +1330,10 @@ static bool plate_prime_tower(Plater* plater, int plate, SliceV1::PrimeTower& ou
     const bool  by_object = p->get_print_seq() == PrintSequence::ByObject ||
                            (p->get_print_seq() == PrintSequence::ByDefault && seq != nullptr && seq->value == PrintSequence::ByObject);
     auto has = [&](double depth) {
-        return SliceV1::plate_has_prime_tower(enabled != nullptr && enabled->value, tl != nullptr && tl->value == TimelapseType::tlSmooth,
+        // Edge (consistent layer time PR 4): a single-filament time tower is on every layer, as smooth timelapse's.
+        const bool every_layer = (tl != nullptr && tl->value == TimelapseType::tlSmooth) ||
+                                 consistent_layer_time_tower_possible(full, 1);
+        return SliceV1::plate_has_prime_tower(enabled != nullptr && enabled->value, every_layer,
                                               colours != nullptr ? (int) colours->values.size() : 0, by_object,
                                               p->printable_instance_size(), !p->get_objects_on_this_plate().empty(), depth);
     };
@@ -1934,6 +1940,31 @@ RemoteAccess::ApiResponse RemoteAccess::api_plate_delete(int plate, const std::s
 
 // Plate Settings' name (PartPlate::set_plate_name). The PC takes no undo step for it; the project
 // becomes dirty so a save keeps it.
+// Work List (design tests/design_work_list_queue.md, PR 4): "plate -> store". The plate's file is
+// exported the way its send would upload it and handed to the hub's Work List as a manual job;
+// nothing is sent to a printer and nothing starts. Form: [printer={id}] (a Bambu dev_id, sm:<id>,
+// ph:<id>; empty, "host" or "connect" = the pool of the plate's model), [name=] (the file's name),
+// [notify=0] (no notification on the PC). PC only: the hub's phone allow-list does not carry it.
+RemoteAccess::ApiResponse RemoteAccess::api_plate_worklist(int plate, const std::string& form)
+{
+    WorkListPlate::Options o;
+    o.choice.printer_id = query_param(form, "printer");
+    o.file_name         = query_param(form, "name");
+    o.notify            = query_param(form, "notify") != "0";
+    ApiResponse r;
+    if (plate < 0) { r.status = 404; r.body = json_error("no such plate"); return r; }
+    const WorkListPlate::Result res = WorkListPlate::add_plate_blocking(plate, o);
+    nlohmann::json j;
+    j["ok"]      = res.status == 200;
+    j["message"] = res.message;
+    j["target"]  = res.where;
+    if (!res.job_id.empty()) j["id"] = res.job_id;
+    if (res.status != 200) j["error"] = res.message;
+    r.status = res.status == 200 ? 200 : (res.status > 0 ? res.status : 502);
+    r.body   = j.dump();
+    return r;
+}
+
 RemoteAccess::ApiResponse RemoteAccess::api_plate_rename(int plate, const std::string& name)
 {
     const std::string clean  = SliceV1::clean_plate_name(name);
@@ -2227,6 +2258,10 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
                                          (long long) std::chrono::duration_cast<std::chrono::seconds>(
                                              std::chrono::system_clock::now() - m->last_push_time).count() :
                                          (long long) -1;
+                // The Work List (design 4.2 rule 3): only the printer's own push over a live
+                // session is a watched fact, dated when it arrived.
+                p["watched"]   = m->is_connected() && rs.source == "report";
+                p["status_at"] = m->m_push_count > 0 ? (long long) std::chrono::system_clock::to_time_t(m->last_push_time) : 0LL;
             }
             p["percent"]      = m->mc_print_percent;
             p["left_time_s"]  = m->mc_left_time;
@@ -2355,6 +2390,10 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
             (*out)["configured"] = std::move(kept);
         }
     } catch (...) {}
+    // Every row says whether its state is a watched fact (the Work List, design 4.2 rule 3). A
+    // source that did not say is not watched: unknown is never idle.
+    for (nlohmann::json& p : (*out)["printers"])
+        if (p.is_object() && !p.contains("watched")) p["watched"] = false;
     // Every row is a printer set up here (see `configured` above).
     if ((*out).contains("configured") && (*out)["configured"].is_array())
         for (const nlohmann::json& p : (*out)["printers"])
@@ -4798,6 +4837,7 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "POST"}, {"path", "/api/plates/add"},             {"description", "the toolbar's Add plate: a new plate at the end, selected (undoable); answers {index, plates, undo_label}; 409 at the PC's plate limit, while slicing or while another task runs on the PC"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/delete[?objects=keep|delete][&confirm=1]"}, {"description", "the plate's Delete (undoable): keep (default, the PC's way) leaves its objects off every plate (loose_count; arrange?loose=1 puts them back), delete deletes them first (a second undo step); a plate with objects needs confirm=1, the last plate cannot go, objects=delete refuses a part of a cut object; answers {plates, loose_count, undo_label, undo_labels (newest first)}"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/rename"},  {"description", "form name= (control characters dropped, trimmed, at most 250 characters; empty clears it): Plate Settings' name; no undo step; answers {index, name}"} },
+            { {"method", "POST"}, {"path", "/api/plates/{index}/worklist"}, {"description", "form [printer={id}][&name=][&notify=0] (Developer mode; PC only, not on the phone): the sliced plate to the Work List as a manual job, exported as its send would upload it (a .gcode.3mf for a Bambu printer or preset, else the G-code); printer = a Bambu dev_id, sm:<id> or ph:<id>, empty / host / connect = the pool of the plate's model; nothing is sent or started; answers {ok, id, target, message}; 409 when the plate is not sliced, the slicer is slicing or this copy does not own the hub, 403 outside Developer mode"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/bed_type"}, {"description", "form bed_type={an id of bed_types on /api/plates}|default (follow the project's): Plate Settings' bed type; a change of the bed type in use invalidates that plate's slice; 409 when the printer has a single bed type; answers {index, bed_type {id, label, own}}"} },
             { {"method", "POST"}, {"path", "/api/objects/delete"},          {"description", "form obj=[&inst=]: Delete in the 3D view - the whole object, or with inst that one instance (undoable); a part of a cut object is refused (409: the PC asks first); answers {objects (count left), plate, undo_label}"} },
             { {"method", "POST"}, {"path", "/api/objects/duplicate"},       {"description", "form obj=&inst=[&count=1..50]: Clone (Ctrl+K) - count copies of that instance as new objects in the nearest free space on its plate (undoable; it uses the PC's object clipboard as Clone does); arrange afterwards with /api/plates/{index}/arrange; answers {added [object indices], plate, undo_label}"} },
@@ -4810,8 +4850,8 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses/thumbnail?name={file}"}, {"description", "one video's preview picture (image/jpeg or image/png); 404 no_thumbnail when it has none"} },
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses/video?name={file}[&download=1]"}, {"description", "the video itself. A single-range Range header is honoured (206 + Content-Range; 416 when it is not in the file), Accept-Ranges: bytes is always sent, Content-Type follows the extension, download=1 adds Content-Disposition: attachment. A Moonraker printer's file is proxied with the Range passed on; a Bambu printer's is copied to this PC's temp folder on the first request (that request is answered from the part that has arrived, so playback starts at once) and every later request for it is answered from that copy. Errors before the first byte are JSON as for the list"} },
             { {"method", "POST"}, {"path", "/api/slice?plate={index}|all"}, {"description", "start slicing one plate (selects it) or all; returns a job id; 409 while slicing"} },
-            { {"method", "POST"}, {"path", "/api/plates/{index}/send"},    {"description", "form printer={id}&mode=upload|print[&confirm=1][&force=1][&dry_run=1][&bed_leveling=0|1&flow_cali=0|1&timelapse=0|1&vibration_cali=0|1&use_ams=0|1][&name=][&mapping=0:1,1:2]: send the sliced plate to a printer exactly like the desktop's Send / Print dialogs (upload = to the printer's storage, print = start it; print needs confirm=1). A Snapmaker over the LAN (printer sm:{id}) takes `mapping` = which toolhead prints each of the file's filaments, defaulting to the colour match its own app makes; an Elegoo CANVAS takes `mapping` = filament:tray position (or as_sliced); a Bambu print takes `ams_mapping` = the AMS slot per filament (<filament>:<ams_id>-<slot_id>, what /send/preview proposes; empty = the automatic mapping) and is then refused (409) when a picked tray cannot print that filament; returns a job id; 409 unless the plate is sliced and no other send is running"} },
-            { {"method", "POST"}, {"path", "/api/plates/{index}/send/preview"}, {"description", "form printer={id}[&mode=print|upload][&live=1][&ams_mapping=][&mapping=][&use_ams=&bed_leveling=&flow_cali=&timelapse=&nozzle_offset_cali=][&force=1]: the send's mapping sheet, nothing sent: {plate, mode, printer {id, name, kind, ...}, mapping_kind ams|toolheads|canvas|none, editable, filaments [{index, type, color, grams, target (a targets id or null), auto, problems []}], targets [{id (the label, A1 / T1 / 1A), label, type|null, color|null, ready, side, wire (the target in the mapping's wire form: <ams>-<slot>, or the toolhead / tray position)}], mapping (the wire form to send back: ams_mapping for ams, mapping for toolheads / canvas), policy (the slot send policy for a CANVAS or a QIDI Box; a QIDI Box is mapping_kind none, editable false: the send always maps it material-first), problems [{filament, code, text}], options, unload_at_end {supported, value} | null, warnings [], can_send}. Every sheet has source live|cached|none, needs_live and ams_age_s (seconds since the printer's last push, null unknown). A Bambu printer adds the reprint sheet's fields (job, trays, colour / tray / side per filament; nozzle_mapping with live=1). Without live=1 a Bambu printer is never selected or connected: the sheet comes from what the PC already holds for it (source cached, when it is online, connected and pushed within 120 s), or is source none with needs_live true, editable false, no targets, can_send false and a plate-level problem printer_unknown|printer_offline|printer_not_connected|printer_state_stale; live=1 selects (connects) it on the PC as a send does. The plate's file is exported either way; a CANVAS or QIDI Box printer is read (never written). 4xx with the reason when the printer cannot take the plate at all"} },
+            { {"method", "POST"}, {"path", "/api/plates/{index}/send"},    {"description", "form printer={id}&mode=upload|print[&confirm=1][&force=1][&dry_run=1][&bed_leveling=0|1&flow_cali=0|1&timelapse=0|1&vibration_cali=0|1&use_ams=0|1][&name=][&mapping=0:1,1:2]: send the sliced plate to a printer exactly like the desktop's Send / Print dialogs (upload = to the printer's storage, print = start it; print needs confirm=1). A Snapmaker over the LAN (printer sm:{id}) takes `mapping` = which toolhead prints each of the file's filaments, defaulting to the colour match its own app makes among the toolheads whose nozzle fits; a toolhead with another nozzle than the filament was sliced for is refused (409, also with force=1); an Elegoo CANVAS takes `mapping` = filament:tray position (or as_sliced); a Bambu print takes `ams_mapping` = the AMS slot per filament (<filament>:<ams_id>-<slot_id>, what /send/preview proposes; empty = the automatic mapping) and is then refused (409) when a picked tray cannot print that filament; returns a job id; 409 unless the plate is sliced and no other send is running"} },
+            { {"method", "POST"}, {"path", "/api/plates/{index}/send/preview"}, {"description", "form printer={id}[&mode=print|upload][&live=1][&ams_mapping=][&mapping=][&use_ams=&bed_leveling=&flow_cali=&timelapse=&nozzle_offset_cali=][&force=1]: the send's mapping sheet, nothing sent: {plate, mode, printer {id, name, kind, ...}, mapping_kind ams|toolheads|canvas|none, editable, filaments [{index, type, color, grams, target (a targets id or null), auto, problems []}], targets [{id (the label, A1 / T1 / 1A), label, type|null, color|null, ready, side, wire (the target in the mapping's wire form: <ams>-<slot>, or the toolhead / tray position)}] (a U1's filaments and targets add nozzle, the diameter in mm, when known), mapping (the wire form to send back: ams_mapping for ams, mapping for toolheads / canvas), policy (the slot send policy for a CANVAS or a QIDI Box; a QIDI Box is mapping_kind none, editable false: the send always maps it material-first), problems [{filament, code, text}], options, unload_at_end {supported, value} | null, warnings [], can_send}. Every sheet has source live|cached|none, needs_live and ams_age_s (seconds since the printer's last push, null unknown). A Bambu printer adds the reprint sheet's fields (job, trays, colour / tray / side per filament; nozzle_mapping with live=1). Without live=1 a Bambu printer is never selected or connected: the sheet comes from what the PC already holds for it (source cached, when it is online, connected and pushed within 120 s), or is source none with needs_live true, editable false, no targets, can_send false and a plate-level problem printer_unknown|printer_offline|printer_not_connected|printer_state_stale; live=1 selects (connects) it on the PC as a send does. The plate's file is exported either way; a CANVAS or QIDI Box printer is read (never written). 4xx with the reason when the printer cannot take the plate at all"} },
             { {"method", "GET"},  {"path", "/api/events?since={id}"},      {"description", "what this instance's printer watcher has seen, newest last: {events, last_id, watcher}. Each event is {local_id, time, instance, printer {id, name, kind}, kind started|finished|failed|cancelled|paused|resumed|runout|error, severity info|warning|error, title, text, code?, job?}. The hub keeps the merged history of every instance at /events on the phone link. `watcher` says what the live poll has seen: {poll_ms, last_poll, last_poll_ms, printers[{id, kind, online, watched, state, seen_at?}]}, where seen_at is the poll that seeded that printer - until it has one, and until last_poll has moved past it, a change on that printer seeds the watcher instead of making an event"} },
             { {"method", "GET"},  {"path", "/api/jobs"},                   {"description", "recent jobs"} },
             { {"method", "GET"},  {"path", "/api/jobs/{id}"},              {"description", "job state: kind slice|send, running | done | error | cancelled, percent, text; send jobs add printer, mode and result (what was sent, or the composed parameters of a dry run)"} },
@@ -4962,6 +5002,8 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             return api_plate_delete(num(rest.substr(0, slash), -1), form("objects"), form("confirm") == "1");
         if (slash != std::string::npos && rest.substr(slash) == "/rename")
             return api_plate_rename(num(rest.substr(0, slash), -1), form("name"));
+        if (slash != std::string::npos && rest.substr(slash) == "/worklist") // Work List PR 4
+            return api_plate_worklist(num(rest.substr(0, slash), -1), body.empty() ? query : body);
         if (slash != std::string::npos && rest.substr(slash) == "/bed_type")
             return api_plate_bed_type(num(rest.substr(0, slash), -1), form("bed_type"));
         if (slash != std::string::npos && rest.substr(slash) == "/send")

@@ -32,7 +32,11 @@ const CommandCatalog& edge_commands()
         register_view_tools(*built);
         register_project_tools(*built);
         register_object_tools(*built);
+        register_scene_tools(*built);
+        register_height_range_tools(*built);
         register_plate_tools(*built);
+        register_export_tools(*built);
+        register_painting_tools(*built);
         register_preset_tools(*built);
         register_reach_tools(*built);
         register_sample_tools(*built);

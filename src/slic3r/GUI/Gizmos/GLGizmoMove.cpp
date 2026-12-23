@@ -172,8 +172,30 @@ void GLGizmoMove3D::on_render()
     if (m_object_manipulation) {
         m_object_manipulation->cs_center = box_trafo.translation();
     }
-    const Transform3d base_matrix   = box_trafo;
     float space_size = 20.f *INV_ZOOM;
+
+    // Edge: an arrow reaches space_size beyond the box as before, but at most GizmoMoveMaxLengthFraction of the
+    // smaller side of the 3D view, so the arrows of a big part seen up close stay on screen. Recomputed every frame,
+    // so a wheel zoom or any other camera change resizes the arrows at once.
+    const std::array<double, 3> natural = {m_bounding_box.max.x() + double(space_size), m_bounding_box.max.y() + double(space_size),
+                                           m_bounding_box.max.z() + double(space_size)};
+    std::array<double, 3> lengths;
+    for (int i = 0; i < 3; ++i)
+        lengths[i] = view_clamped_length(natural[i], m_center, GizmoMoveMaxLengthFraction);
+
+    // Edge: a big part seen up close has its centre near or past the edge of the view; the arrows then start from a
+    // point of its box that is on screen (view_anchor()). A drag keeps the anchor it started with, so the arrows
+    // follow the part. The move itself is a translation and does not depend on where the arrows start.
+    if (!m_dragging)
+        m_anchor_offset = view_anchor(m_center, box_trafo, m_bounding_box, lengths,
+                                      *std::max_element(natural.begin(), natural.end())) - m_center;
+    const Vec3d anchor = m_center + m_anchor_offset;
+    // The anchor may lie at another depth than the centre: size the arrows there.
+    if (!m_anchor_offset.isZero())
+        for (int i = 0; i < 3; ++i)
+            lengths[i] = view_clamped_length(natural[i], anchor, GizmoMoveMaxLengthFraction);
+    Transform3d base_matrix = box_trafo;
+    base_matrix.translation() = anchor;
 
     for (int i = 0; i < 3; ++i) {
         m_grabbers[i].matrix = base_matrix;
@@ -181,17 +203,12 @@ void GLGizmoMove3D::on_render()
 
     const Vec3d zero = Vec3d::Zero();
 
-    // Edge: an arrow reaches space_size beyond the box as before, but at most GizmoMoveMaxLengthFraction of the
-    // smaller side of the 3D view, so the arrows of a big part seen up close stay on screen.
-    auto arrow_length = [this, space_size](double half_size) {
-        return view_clamped_length(half_size + double(space_size), m_center, GizmoMoveMaxLengthFraction);
-    };
     // x axis
-    m_grabbers[0].center = {arrow_length(m_bounding_box.max.x()), 0, 0};
+    m_grabbers[0].center = {lengths[0], 0, 0};
     // y axis
-    m_grabbers[1].center = {0, arrow_length(m_bounding_box.max.y()), 0};
+    m_grabbers[1].center = {0, lengths[1], 0};
     // z axis
-    m_grabbers[2].center = {0, 0, arrow_length(m_bounding_box.max.z())};
+    m_grabbers[2].center = {0, 0, lengths[2]};
 
     for (int i = 0; i < 3; ++i) {
         m_grabbers[i].color       = AXES_COLOR[i];
@@ -269,6 +286,11 @@ void GLGizmoMove3D::on_render()
         shader->stop_using();
     }
 	
+    // Edge: arrows moved off the true centre (see view_anchor()) get a grey leader back to it (dashed on the legacy
+    // profile), so it is clear they start elsewhere; the part's position and the Move panel still refer to the centre.
+    if (m_anchor_offset.squaredNorm() > EPSILON * EPSILON)
+        render_view_follow_leader(m_anchor_leader, anchor, m_center);
+
 	// draw grabbers
     render_grabbers(box);
 
@@ -327,6 +349,37 @@ void GLGizmoMove3D::on_render_input_window(float x, float y, float bottom_limit)
         m_object_manipulation->do_render_move_window(m_imgui, "Move", x, y, bottom_limit, this);
 }
 
+
+Vec3d GLGizmoMove3D::view_anchor(const Vec3d& center, const Transform3d& box_trafo, const BoundingBoxf3& box,
+                                  const std::array<double, 3>& lengths, double max_natural) const
+{
+    // Off with the view cap (EDGE_GIZMO_VIEW_CAP=0) or the preference.
+    if (!view_follow_enabled())
+        return center;
+    const Camera&             camera   = wxGetApp().plater()->get_camera();
+    const std::array<int, 4>& viewport = camera.get_viewport();
+    const double              mm_px    = view_mm_per_pixel(center);
+    if (!(mm_px > 0.0))
+        return center;
+    // Only a part bigger than the view (its arrows capped) follows; ramped in, so nothing jumps.
+    const double weight = gizmo_follow_weight(max_natural, GizmoMoveMaxLengthFraction * std::min(viewport[2], viewport[3]) * mm_px);
+    if (weight <= 0.0)
+        return center;
+    // The arrow tips on screen, from the anchor, plus a grabber's size.
+    const double grabber = 1.5 * double(Grabber::FixedGrabberSize);
+    double off_min_x = 0.0, off_max_x = 0.0, off_min_y = 0.0, off_max_y = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        if (!m_grabbers[i].enabled)
+            continue;
+        const Vec3d  dir = box_trafo.linear().col(i).normalized();
+        const double len = lengths[i] / mm_px + grabber;
+        off_min_x = std::min(off_min_x, len * dir.dot(camera.get_dir_right()));
+        off_max_x = std::max(off_max_x, len * dir.dot(camera.get_dir_right()));
+        off_min_y = std::min(off_min_y, len * dir.dot(camera.get_dir_up()));
+        off_max_y = std::max(off_max_y, len * dir.dot(camera.get_dir_up()));
+    }
+    return view_follow_anchor(center, box_trafo, box, weight, off_min_x, off_max_x, off_min_y, off_max_y);
+}
 
 double GLGizmoMove3D::calc_projection(const UpdateData& data) const
 {

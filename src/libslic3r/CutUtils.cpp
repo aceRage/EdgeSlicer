@@ -517,7 +517,8 @@ static ModelVolume* add_cut_volume(TriangleMesh& mesh, ModelObject* object, cons
     vol->config.assign_config(src_volume->config);
     assert(vol->config.id().valid());
     assert(vol->config.id() != src_volume->config.id());
-    vol->set_material(src_volume->material_id(), *src_volume->material());
+    if (const ModelMaterial *material = src_volume->material())
+        vol->set_material(src_volume->material_id(), *material);
     vol->cut_info = src_volume->cut_info;
     // ImageMap phase 5c: the half's mesh is the source mesh carried into the cut's frame
     // (pre_transform), back out of it (cut_matrix), and re-centred by add_volume() - which moved it

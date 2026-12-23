@@ -237,6 +237,9 @@ inline void arrange(ArrangePolygons &items, const CircleBed &bed, const ArrangeP
 inline void arrange(ArrangePolygons &items, const Polygon &bed, const ArrangeParams &params = {}) { arrange(items, {}, bed, params); }
 inline void arrange(ArrangePolygons &items, const InfiniteBed &bed, const ArrangeParams &params = {}) { arrange(items, {}, bed, params); }
 
+// A bounding box turned by an angle is the same box half a turn further: the angle in (-PI/2, PI/2] that gives it.
+double least_turn_of_box_rotation(double angle);
+
 }} // namespace Slic3r::arrangement
 
 #endif // MODELARRANGE_HPP

@@ -306,7 +306,7 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
                                                   const DynamicPrintConfig *layer_range_config,
                                                   const ModelVolume        &volume,
                                                   size_t                    num_extruders);
-// The volume's own config sets a filament (extruder, wall, sparse or solid infill filament > 0).
+// The volume's own config sets a filament (extruder, or any feature filament the paint replaces, > 0).
 bool model_volume_sets_filament(const ModelVolume &volume);
 // A modifier with "Override paint" on that sets a filament: inside it its filament wins over colour painting.
 bool model_volume_overrides_paint(const ModelVolume &volume);
@@ -1073,10 +1073,15 @@ private:
     void build_over_support_below();
     void clear_over_support_below();
 
+    // Omit the walls-only band from surface classification and top-shell projection.
+    size_t shell_layer_count() const;
+    void   validate_resin_rim() const;
+
     // Has any support (not counting the raft).
     void detect_surfaces_type();
     void process_external_surfaces();
     void discover_vertical_shells();
+    void prepare_under_top_infill();
     void bridge_over_infill();
     void clip_fill_surfaces();
     void discover_horizontal_shells();
@@ -1986,6 +1991,14 @@ public:
     std::vector<unsigned int>   get_slice_used_filaments(bool first_layer) const { return first_layer ? m_slice_used_filaments_first_layer : m_slice_used_filaments; }
 
     bool                        enable_timelapse_print() const;
+    // Edge (consistent layer time PR 4): the single-filament time tower is on: the mode asks for it
+    // (consistent_layer_time_tower_requested()), the prime tower is enabled, one filament (either tower type, PR 5).
+    bool                        consistent_layer_time_tower() const;
+    // The filaments the print uses (Print::extruders(true) without the tower filament), for the rule above.
+    size_t                      consistent_layer_time_filament_count() const;
+    // (print_z, mm3/s) of the part's outer walls: the time tower's conditioning loop rate (WipeTower and WipeTower2
+    // set_time_tower()).
+    std::vector<std::pair<float, float>> consistent_layer_time_conditioning() const;
 
 	std::string                 output_filename(const std::string &filename_base = std::string()) const override;
 

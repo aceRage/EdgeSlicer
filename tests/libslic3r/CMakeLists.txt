@@ -61,6 +61,7 @@ add_executable(${_TEST_NAME}_tests
 	test_arachne.cpp
 	test_arachne_walls.cpp
 	test_skirt_distance.cpp
+	test_small_area_infill_flow_compensation.cpp
 	test_ams_lookup.cpp
 	test_assembly_face_pick.cpp
 	test_assembly_exact_footprint.cpp
@@ -99,6 +100,7 @@ add_executable(${_TEST_NAME}_tests
 	test_clipper_offset.cpp
 	test_clipper_utils.cpp
 	test_config.cpp
+	test_small_perimeter_threshold_tooltip.cpp
 	test_config_range.cpp
 	test_support_interface_settings.cpp
 	test_contour_z.cpp
@@ -135,6 +137,7 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_locale.cpp
 	test_ec_retraction.cpp
 	test_bed_exclude_area.cpp
+	test_bed_origin_axis_scale.cpp
 	test_cut_retraction_range.cpp
 	test_wipe_tower_no_sparse_gcode.cpp
 	test_gcodewriter_feedrate_guard.cpp
@@ -157,6 +160,8 @@ add_executable(${_TEST_NAME}_tests
 	test_fill_plane_path.cpp
 	test_fill_corner_smoothing.cpp
 	test_adaptive_infill_field.cpp
+	test_under_top_infill.cpp
+	test_under_top_infill_print.cpp
 	test_elegoo_cc2_profiles.cpp
 	test_elegoo_cc2_toolchange.cpp
 	test_bed_leveling_tool.cpp
@@ -238,6 +243,7 @@ add_executable(${_TEST_NAME}_tests
 	test_process_preset_export.cpp
 	test_preset_import_order.cpp
 	test_generic_filament_dupes.cpp
+	test_agent_test_mode_hosts.cpp
 	test_filament_switch_variant.cpp
 	test_preset_manager_model.cpp
 	test_preset_rename.cpp
@@ -298,6 +304,7 @@ add_executable(${_TEST_NAME}_tests
     test_cost_pricing.cpp
     test_showcase_scene.cpp
     test_showcase_materials.cpp
+    test_realistic_env_maps.cpp
     test_showcase_callouts.cpp
     test_showcase_video.cpp
     test_showcase_path.cpp
@@ -314,6 +321,8 @@ add_executable(${_TEST_NAME}_tests
     test_connected_bodies.cpp
     test_texture_displacement.cpp
     test_texture_displacement_edge.cpp
+    test_layer_time_spread.cpp
+    test_consistent_layer_time.cpp
     ../libnest2d/printer_parts.cpp
 	)
 

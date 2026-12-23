@@ -22,6 +22,7 @@
 #endif /* WIN32 */
 
 #include <cstdio>
+#include "libslic3r/ConsistentLayerTime.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include <string>
 #include <cstring>
@@ -4333,7 +4334,13 @@ int CLI::run(int argc, char **argv)
         }
     }
     if (disable_wipe_tower_after_mapping) {
-        if (is_smooth_timelapse)
+        // Edge (consistent layer time PR 4): the single-filament time tower keeps the prime tower, as smooth timelapse.
+        // Every filament is mapped to one here; the same rule as Print::consistent_layer_time_tower() and normalize_fdm_2.
+        if (consistent_layer_time_tower_possible(m_print_config, 1)) {
+            disable_wipe_tower_after_mapping = false;
+            BOOST_LOG_TRIVIAL(info) << boost::format("%1%: disable_wipe_tower_after_mapping: set back to false for the consistent layer time tower")%__LINE__;
+        }
+        else if (is_smooth_timelapse)
         {
             disable_wipe_tower_after_mapping = false;
             BOOST_LOG_TRIVIAL(warning) << boost::format("%1%: disable_wipe_tower_after_mapping: set back to false due to smooth timelapse!")%__LINE__;

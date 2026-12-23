@@ -187,6 +187,12 @@ void ProjectStrip::refresh_max_open()
         m_sessions.set_max_open(ProjectSessions::parse_max_open(cfg->get(CFG_MAX_OPEN)));
 }
 
+bool ProjectStrip::at_open_cap()
+{
+    refresh_max_open();
+    return !m_sessions.can_add();
+}
+
 std::string ProjectStrip::slot_dir(int id) const { return (fs::path(m_root) / ("slot-" + std::to_string(id))).string(); }
 
 void ProjectStrip::toast(const wxString &text) const
@@ -488,13 +494,17 @@ bool ProjectStrip::make_room()
     return close_project(ids[size_t(dlg.GetSelection())]) && m_sessions.can_add();
 }
 
-void ProjectStrip::new_project()
+void ProjectStrip::new_project(bool force_new_slot)
 {
     Plater *p = plater();
     if (p == nullptr || m_frame == nullptr)
         return;
-    // An empty Untitled project is simply started again, as before the strip.
-    if (active_is_blank() || m_sessions.size() == 0) {
+    // An empty Untitled project is simply started again, as before the strip — unless MCP asked for another tile.
+    if (!force_new_slot && (active_is_blank() || m_sessions.size() == 0)) {
+        p->new_project();
+        return;
+    }
+    if (m_sessions.size() == 0) {
         p->new_project();
         return;
     }
@@ -620,6 +630,56 @@ void ProjectStrip::remove_slot_files(int id)
     }
 }
 
+bool ProjectStrip::finish_close(int id)
+{
+    ProjectSlot *slot = m_sessions.find(id);
+    Plater      *pl   = plater_of(id);
+    if (slot == nullptr || pl == nullptr || m_frame == nullptr)
+        return false;
+
+    if (id != m_sessions.active_id()) {
+        // Hidden: its Plater goes, nothing on screen changes.
+        m_frame->destroy_project_plater(pl);
+        remove_slot_files(id);
+        m_sessions.close(id);
+        m_extra.erase(id);
+        Refresh();
+        return true;
+    }
+
+    const int successor = m_sessions.successor_on_close(id);
+    if (successor < 0) {
+        // The last project: an empty one takes its place in the same Plater, the strip always has one.
+        remember_tab();
+        pl->new_project(true);
+        remove_slot_files(id);
+        m_sessions.close(id);
+        m_extra.erase(id);
+        const int fresh       = m_sessions.add("", into_u8(_L("Untitled")));
+        m_extra[fresh].plater = pl;
+        m_sessions.select(fresh);
+        sync_active();
+        // A new project goes to Prepare; the tab the user was on stays.
+        restore_tab();
+        Refresh();
+        return true;
+    }
+    const auto started    = std::chrono::steady_clock::now();
+    long long  presets_ms = 0;
+    remember_tab();
+    {
+        SwitchScope scope(*this, true);
+        presets_ms = show_slot(successor);
+        m_frame->destroy_project_plater(pl);
+        remove_slot_files(id);
+        m_sessions.close(id);
+        m_extra.erase(id);
+        m_sessions.select(successor);
+    }
+    after_switch(successor, started, presets_ms, "close");
+    return true;
+}
+
 bool ProjectStrip::close_project(int id)
 {
     ProjectSlot *slot = m_sessions.find(id);
@@ -655,48 +715,60 @@ bool ProjectStrip::close_project(int id)
             return false;
         pl->cancel_slicing_for_project_close();
     }
+    return finish_close(id);
+}
 
-    if (id != m_sessions.active_id()) {
-        // Hidden: its Plater goes, nothing on screen changes.
-        m_frame->destroy_project_plater(pl);
-        remove_slot_files(id);
-        m_sessions.close(id);
-        m_extra.erase(id);
-        Refresh();
-        return true;
-    }
-
-    const int successor = m_sessions.successor_on_close(id);
-    if (successor < 0) {
-        // The last project: an empty one takes its place in the same Plater, the strip always has one.
-        remember_tab();
-        pl->new_project(true);
-        remove_slot_files(id);
-        m_sessions.close(id);
-        m_extra.erase(id);
-        const int fresh        = m_sessions.add("", into_u8(_L("Untitled")));
-        m_extra[fresh].plater  = pl;
-        m_sessions.select(fresh);
+bool ProjectStrip::close_project_no_ask(int id, bool discard)
+{
+    ProjectSlot *slot = m_sessions.find(id);
+    Plater      *pl   = plater_of(id);
+    if (slot == nullptr || pl == nullptr || m_switching || m_frame == nullptr)
+        return false;
+    const bool is_active = id == m_sessions.active_id();
+    if (is_active) {
         sync_active();
-        // A new project goes to Prepare; the tab the user was on stays.
-        restore_tab();
-        Refresh();
-        return true;
+        if (!pl->project_swap_blocker().empty())
+            return false;
     }
-    const auto started    = std::chrono::steady_clock::now();
-    long long  presets_ms = 0;
-    remember_tab();
-    {
-        SwitchScope scope(*this, true);
-        presets_ms = show_slot(successor);
-        m_frame->destroy_project_plater(pl);
-        remove_slot_files(id);
-        m_sessions.close(id);
-        m_extra.erase(id);
-        m_sessions.select(successor);
+    const bool dirty = slot->dirty || (is_active && pl->is_project_dirty());
+    if (dirty && !discard)
+        return false;
+    if (pl->is_background_process_slicing() || pl->is_slicing_in_background()) {
+        if (!discard)
+            return false;
+        pl->cancel_slicing_for_project_close();
     }
-    after_switch(successor, started, presets_ms, "close");
-    return true;
+    return finish_close(id);
+}
+
+std::vector<ProjectStrip::ProjectTile> ProjectStrip::project_tiles()
+{
+    sync_active();
+    std::vector<ProjectTile> out;
+    out.reserve(m_sessions.slots().size());
+    for (const ProjectSlot &s : m_sessions.slots()) {
+        ProjectTile t;
+        t.id                  = s.id;
+        t.name                = s.name;
+        t.path                = s.origin_path;
+        t.active              = s.id == m_sessions.active_id();
+        t.dirty               = s.dirty;
+        t.empty               = s.empty;
+        t.slicing             = s.slicing;
+        t.plates_with_objects = s.plates_with_objects;
+        t.plates_sliced       = s.plates_sliced;
+        if (Plater *pl = plater_of(s.id); pl != nullptr) {
+            t.slicing = pl->is_background_process_slicing() || pl->is_slicing_in_background();
+            if (t.active) {
+                t.name  = into_u8(pl->get_project_name());
+                t.path  = into_u8(pl->get_project_filename(".3mf"));
+                t.dirty = pl->is_project_dirty();
+                t.empty = pl->model().objects.empty();
+            }
+        }
+        out.push_back(std::move(t));
+    }
+    return out;
 }
 
 void ProjectStrip::close_others(int id)

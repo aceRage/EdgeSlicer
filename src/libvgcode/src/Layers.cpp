@@ -76,6 +76,17 @@ void Layers::reset()
     m_tool_changed = false;
 }
 
+std::vector<float> Layers::get_print_times(ETimeMode mode) const
+{
+    std::vector<float> ret;
+    if (mode < ETimeMode::COUNT) {
+        ret.reserve(m_items.size());
+        for (size_t i = 0; i < m_items.size(); ++i)
+            ret.emplace_back(get_layer_print_time(mode, i));
+    }
+    return ret;
+}
+
 std::vector<float> Layers::get_times(ETimeMode mode) const
 {
     std::vector<float> ret;

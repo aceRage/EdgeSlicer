@@ -7,6 +7,7 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/CustomGCode.hpp"
+#include "LayerTimeSpread.hpp"
 
 #include <cstdint>
 #include <array>
@@ -321,6 +322,13 @@ inline bool is_bbl_special_tool_command(int tool_number)
         std::vector<CustomGCode::Item> custom_gcode_per_print_z;
         bool spiral_vase_mode{ false };
         float z_offset{ 0.0f };
+        // EDGE (consistent layer time PR 6): the "; CONSISTENT_LAYER_TIME" records, one per layer (index = the moves'
+        // layer_id; state None where the layer has no record), empty when the G-code has none (mode off). The
+        // tolerance comes from the config (consistent_layer_time_tolerance), -1 when the G-code does not carry it.
+        std::vector<ConsistentLayerTimeRecord> consistent_layer_time_records;
+        float consistent_layer_time_tolerance{ -1.f };
+        // EDGE (consistent layer time PR 7): the summary line after the layers (time added against the mode off).
+        ConsistentLayerTimeExportSummary consistent_layer_time_summary;
         //BBS
         std::vector<SliceWarning> warnings;
         int nozzle_hrc;
@@ -379,6 +387,9 @@ inline bool is_bbl_special_tool_command(int tool_number)
             custom_gcode_per_print_z = std::forward<Other>(other).custom_gcode_per_print_z;
             spiral_vase_mode = other.spiral_vase_mode;
             z_offset = other.z_offset;
+            consistent_layer_time_records = std::forward<Other>(other).consistent_layer_time_records;
+            consistent_layer_time_tolerance = other.consistent_layer_time_tolerance;
+            consistent_layer_time_summary = std::forward<Other>(other).consistent_layer_time_summary;
             warnings = std::forward<Other>(other).warnings;
             nozzle_hrc = std::forward<Other>(other).nozzle_hrc;
             nozzle_type = std::forward<Other>(other).nozzle_type;
@@ -436,6 +447,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
             Total_Cost_Placeholder,
             Total_Wipe_Tower_Cost_Placeholder,
             Total_Wipe_Tower_Filament_Placeholder,
+            // EDGE (consistent layer time PR 1): the "; layer time spread:" summary line, filled by run_post_process().
+            Layer_Time_Spread_Placeholder,
         };
 
         static const std::string& reserved_tag(ETags tag) { return s_IsBBLPrinter ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }
@@ -450,6 +463,9 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // Tracks G90 (absolute) / G91 (relative) positioning: a relative Z move is a
         // delta added to the running Z, not an absolute position (Snapmaker #1083 / #1191).
         static bool get_last_z_from_gcode(const std::string& gcode_str, double& z, double start_z);
+        // True when the block commands a toolhead move. Inert custom g-code (comments, M-codes,
+        // E-only G1) cannot invalidate the writer position; G28, Bambu M9711 and macro calls can.
+        static bool gcode_moves_toolhead(const std::string &gcode_str);
 
         static const float Wipe_Width;
         static const float Wipe_Height;
@@ -1026,6 +1042,11 @@ inline bool is_bbl_special_tool_command(int tool_number)
         bool m_processing_start_custom_gcode;
         unsigned int m_g1_line_id;
         unsigned int m_layer_id;
+        // EDGE (consistent layer time PR 6): a "; CONSISTENT_LAYER_TIME" record read but not yet bound to a layer. The
+        // comment is written either just ahead of its layer's change tag or after it, so it belongs to the next layer
+        // change or to the layer of the next extruding move, whichever comes first.
+        std::optional<ConsistentLayerTimeRecord> m_clt_pending;
+        void bind_consistent_layer_time_record(size_t layer);
         CpColor m_cp_color;
         SeamsDetector m_seams_detector;
         OptionsZCorrector m_options_z_corrector;

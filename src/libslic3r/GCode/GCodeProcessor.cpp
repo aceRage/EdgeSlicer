@@ -7,7 +7,9 @@
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/format.hpp"
 #include "GCodeProcessor.hpp"
+#include "ObjectBlockFans.hpp"
 #include "PreCoolingInjector.hpp"
+#include "LayerTimeSpread.hpp"
 #include "libslic3r/CostEstimate.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -91,7 +93,8 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags = {
     "@TOTAL_WEIGHT@",
     "@TOTAL_COST@",
     "@TOTAL_WIPE_TOWER_COST@",
-    "@TOTAL_WIPE_TOWER_FILAMENT@"
+    "@TOTAL_WIPE_TOWER_FILAMENT@",
+    "_GP_LAYER_TIME_SPREAD_PLACEHOLDER"
 };
 
 const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
@@ -124,7 +127,8 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
     "@TOTAL_WEIGHT@",
     "@TOTAL_COST@",
     "@TOTAL_WIPE_TOWER_COST@",
-    "@TOTAL_WIPE_TOWER_FILAMENT@"
+    "@TOTAL_WIPE_TOWER_FILAMENT@",
+    "_GP_LAYER_TIME_SPREAD_PLACEHOLDER"
 };
 
 
@@ -802,6 +806,9 @@ void GCodeProcessorResult::reset() {
     filament_diameters = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_DIAMETER);
     filament_densities = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_DENSITY);
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
+    consistent_layer_time_records.clear();
+    consistent_layer_time_tolerance = -1.f;
+    consistent_layer_time_summary = ConsistentLayerTimeExportSummary();
     time = 0;
 
     //BBS: add mutex for protection of gcode result
@@ -844,6 +851,10 @@ void GCodeProcessorResult::reset() {
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     spiral_vase_mode = false;
     z_offset = 0.0f;
+    // EDGE (consistent layer time PR 6)
+    clear_and_shrink(consistent_layer_time_records);
+    consistent_layer_time_tolerance = -1.f;
+    consistent_layer_time_summary = ConsistentLayerTimeExportSummary();
     bed_match_result = BedMatchResult(true);
     warnings.clear();
     output_tool_filaments.clear();
@@ -1081,6 +1092,9 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_first_layer_height = std::abs(initial_layer_print_height->value);
 
     m_result.printable_height = config.printable_height;
+
+    // EDGE (consistent layer time PR 6): the band's half width for the preview legend (not in the per-layer comment).
+    m_result.consistent_layer_time_tolerance = float(config.consistent_layer_time_tolerance.value);
 
     const ConfigOptionBool* spiral_vase = config.option<ConfigOptionBool>("spiral_mode");
     if (spiral_vase != nullptr) {
@@ -1441,6 +1455,11 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (printable_height != nullptr)
         m_result.printable_height = printable_height->value;
 
+    // EDGE (consistent layer time PR 6): the band's half width for the preview legend; a G-code without the key
+    // (another slicer, an older EdgeSlicer) leaves it unknown and the legend shows the target alone.
+    if (const ConfigOptionFloat *clt_tolerance = config.option<ConfigOptionFloat>("consistent_layer_time_tolerance"); clt_tolerance != nullptr)
+        m_result.consistent_layer_time_tolerance = float(clt_tolerance->value);
+
     const ConfigOptionBool* spiral_vase = config.option<ConfigOptionBool>("spiral_mode");
     if (spiral_vase != nullptr) {
         m_detect_layer_based_on_tag = spiral_vase->value;
@@ -1541,6 +1560,7 @@ void GCodeProcessor::reset()
     m_processing_start_custom_gcode = false;
     m_g1_line_id = 0;
     m_layer_id = 0;
+    m_clt_pending.reset();
     m_cp_color.reset();
 
     m_producer = EProducer::Unknown;
@@ -2359,8 +2379,124 @@ bool GCodeProcessor::get_last_z_from_gcode(const std::string& gcode_str, double&
     return is_z_changed;
 }
 
+// Custom g-code is often inert (a timelapse block compiled out by its conditionals, a marker).
+// G0-G3 with an axis word move the head; G28 homes; Bambu M9711 / G150 / G387 relocate in firmware.
+// A line that is not a numbered G or M command (a macro call) is taken as a move.
+bool GCodeProcessor::gcode_moves_toolhead(const std::string &gcode_str)
+{
+    auto line_moves = [](std::string_view line) {
+        size_t first = line.find_first_not_of(" \t\r");
+        if (first == std::string_view::npos)
+            return false;
+        line.remove_prefix(first);
+        const size_t comment = line.find(';');
+        if (comment != std::string_view::npos)
+            line = line.substr(0, comment);
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r'))
+            line.remove_suffix(1);
+        if (line.empty())
+            return false;
+
+        const char letter = line[0];
+        const bool is_g   = letter == 'G' || letter == 'g';
+        const bool is_m   = letter == 'M' || letter == 'm';
+        // Edge: anything that is not a numbered G or M command (a Klipper macro such as
+        // TIMELAPSE_TAKE_FRAME, a T command) may move the head in the firmware: count it as a move.
+        if (!is_g && !is_m)
+            return true;
+
+        size_t i = 1;
+        if (i >= line.size() || line[i] < '0' || line[i] > '9')
+            return true;
+        int cmd = 0;
+        while (i < line.size() && line[i] >= '0' && line[i] <= '9') {
+            // G/M numbers in this helper stay well below this; the cap is MSVC-safe overflow guard.
+            if (cmd > 100000)
+                return false;
+            cmd = cmd * 10 + (line[i] - '0');
+            ++i;
+        }
+        if (i < line.size() && line[i] == '.') {
+            ++i;
+            while (i < line.size() && line[i] >= '0' && line[i] <= '9')
+                ++i;
+        }
+
+        if (is_m)
+            // M9711: Bambu firmware photo that can park the head at U/V (and Z). M971 is shutter-only.
+            return cmd == 9711;
+
+        switch (cmd) {
+        case 28:  // home
+        case 29:  // bed leveling
+        case 38:  // probe
+        case 39:  // Bambu nozzle-clog detect
+        case 150: // Bambu garbage-can park (G150.3)
+        case 387: // Bambu coordinated move
+            return true;
+        case 0:
+        case 1:
+        case 2:
+        case 3:
+            break;
+        default:
+            return false;
+        }
+
+        // G0-G3: an X/Y/Z word, or an arc centre I/J/K. G1 E only, G10, and a bare G0 do not count.
+        // Axis letters may be spaced ("G1 X10") or attached ("G1X10").
+        while (i < line.size()) {
+            const char c = line[i];
+            if (c == ' ' || c == '\t') {
+                ++i;
+                continue;
+            }
+            if (c == 'X' || c == 'Y' || c == 'Z' || c == 'I' || c == 'J' || c == 'K' ||
+                c == 'x' || c == 'y' || c == 'z' || c == 'i' || c == 'j' || c == 'k')
+                return true;
+            ++i;
+            while (i < line.size() && line[i] != ' ' && line[i] != '\t')
+                ++i;
+        }
+        return false;
+    };
+
+    size_t start = 0;
+    const size_t n = gcode_str.size();
+    while (start <= n) {
+        size_t end = gcode_str.find('\n', start);
+        if (end == std::string::npos)
+            end = n;
+        if (end > start && line_moves(std::string_view(gcode_str.data() + start, end - start)))
+            return true;
+        if (end == n)
+            break;
+        start = end + 1;
+    }
+    return false;
+}
+
 void GCodeProcessor::process_tags(const std::string_view comment, bool producers_enabled)
 {
+    // EDGE (consistent layer time PR 6): " CONSISTENT_LAYER_TIME t_raw=..." records, bound to a layer later (see
+    // m_clt_pending). Read ahead of the producer tags so a file of any producer keeps them.
+    if (boost::starts_with(comment, " CONSISTENT_LAYER_TIME t_raw=")) {
+        ConsistentLayerTimeRecord record;
+        if (parse_consistent_layer_time_comment(comment, record)) {
+            // Two records with no layer change or extrusion between them: the first one keeps the current layer.
+            if (m_clt_pending)
+                bind_consistent_layer_time_record(std::max<unsigned int>(1, m_layer_id) - 1);
+            m_clt_pending = record;
+        }
+        return;
+    }
+
+    // EDGE (consistent layer time PR 7): the summary after the layers.
+    if (boost::starts_with(comment, " CONSISTENT_LAYER_TIME_SUMMARY ")) {
+        parse_consistent_layer_time_summary(comment, m_result.consistent_layer_time_summary);
+        return;
+    }
+
     // producers tags
     if (producers_enabled && process_producers_tags(comment))
         return;
@@ -2585,6 +2721,9 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     // layer change tag
     if (comment == reserved_tag(ETags::Layer_Change)) {
         ++m_layer_id;
+        // EDGE (consistent layer time PR 6): a record written just ahead of the change belongs to the new layer.
+        if (m_clt_pending)
+            bind_consistent_layer_time_record(m_layer_id - 1);
         return;
     }
 
@@ -5139,6 +5278,14 @@ void GCodeProcessor::run_post_process()
                     }
                 }
             }
+            // EDGE (consistent layer time PR 1): the layer time spread of the print, from the Normal mode's
+            // per-layer estimate (the table the preview's Layer Time view colours by).
+            else if (line == reserved_tag(ETags::Layer_Time_Spread_Placeholder)) {
+                const std::vector<float> &layer_times =
+                    m_result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].layers_times;
+                export_lines.append_line(format_layer_time_spread_comment(compute_layer_time_spread(layer_times)));
+                processed = true;
+            }
             // Orca: write total layer number, this is used by Bambu printers only as of now
             else if (line == reserved_tag(ETags::Total_Layer_Number_Placeholder)) {
                 char buf[128];
@@ -5157,6 +5304,19 @@ void GCodeProcessor::run_post_process()
             return false;
         if (const char c = gcode_line[2]; c != 'f' && c != 't')
             return false;
+        // Per-nozzle process P4: the amounts are by filament here. When the G-code names assigned tools, the lists are by
+        // those tools, as the config block is (and as GCode wrote them): a printer pairs entry t with the T<t> of the file.
+        auto by_tool = [this](const std::vector<double>& by_filament) {
+            if (m_output_tool_filaments.empty())
+                return by_filament;
+            std::vector<double> out = by_filament;
+            out.resize(std::max(by_filament.size(), m_output_tool_filaments.size()), 0.);
+            for (size_t t = 0; t < m_output_tool_filaments.size(); ++t) {
+                const int f = m_output_tool_filaments[t];
+                out[t]      = f >= 0 && size_t(f) < by_filament.size() ? by_filament[size_t(f)] : 0.;
+            }
+            return out;
+        };
         auto process_tag = [](std::string& gcode_line, const std::string_view tag, const std::vector<double>& values) {
             if (boost::algorithm::starts_with(gcode_line, tag)) {
                 gcode_line = tag;
@@ -5171,11 +5331,11 @@ void GCodeProcessor::run_post_process()
         };
 
         bool ret = false;
-        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedMmMask, filament_mm);
-        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedGMask, filament_g);
+        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedMmMask, by_tool(filament_mm));
+        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedGMask, by_tool(filament_g));
         ret |= process_tag(gcode_line, PrintStatistics::TotalFilamentUsedGMask, { filament_total_g });
-        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedCm3Mask, filament_cm3);
-        ret |= process_tag(gcode_line, PrintStatistics::FilamentCostMask, filament_cost);
+        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedCm3Mask, by_tool(filament_cm3));
+        ret |= process_tag(gcode_line, PrintStatistics::FilamentCostMask, by_tool(filament_cost));
         ret |= process_tag(gcode_line, PrintStatistics::TotalFilamentCostMask, { filament_total_cost });
         return ret;
     };
@@ -5440,8 +5600,13 @@ void GCodeProcessor::run_post_process()
     const std::map<unsigned int, std::string> filament_change_lines = remaining_filament_change_lines(m_filament_selections);
     auto filament_change_it = filament_change_lines.cbegin();
     auto pre_cooling_it = pre_cooling_lines.cbegin();
+    // EDGE: the fans after an object's label block, for a printer that skips the object. Only on Bambu plates with more than
+    // one object. This is the last pass over the G-code: the cooling buffer and the fan mover are done.
+    std::optional<ObjectBlockFans> object_block_fans;
+    if (m_print != nullptr && m_print->is_BBL_printer() && m_print->num_object_instances() > 1)
+        object_block_fans.emplace();
     auto append_pre_cooling_lines = [&pre_cooling_lines, &pre_cooling_it, &export_lines, &filament_change_lines,
-                                     &filament_change_it](unsigned int id) {
+                                     &filament_change_it, &object_block_fans](unsigned int id) {
         while (filament_change_it != filament_change_lines.cend() && filament_change_it->first < id)
             ++filament_change_it;
         if (filament_change_it != filament_change_lines.cend() && filament_change_it->first == id) {
@@ -5452,8 +5617,11 @@ void GCodeProcessor::run_post_process()
             ++pre_cooling_it;
         if (pre_cooling_it == pre_cooling_lines.cend() || pre_cooling_it->first != id)
             return;
-        for (const std::string &line : pre_cooling_it->second)
+        for (const std::string &line : pre_cooling_it->second) {
             export_lines.append_line(line, true);
+            if (object_block_fans)
+                object_block_fans->lines_before(line);
+        }
         ++pre_cooling_it;
     };
 
@@ -5515,6 +5683,9 @@ void GCodeProcessor::run_post_process()
                         processed = process_used_filament(gcode_line);
                     if (!gcode_line.empty())
                         process_inline_placeholders(gcode_line);
+                    if (object_block_fans)
+                        for (const std::string &line : object_block_fans->lines_before(gcode_line))
+                            export_lines.append_line(line, true);
                     if (!processed && !is_temporary_decoration(gcode_line)) {
                         if (GCodeReader::GCodeLine::cmd_is(gcode_line, "G0") || GCodeReader::GCodeLine::cmd_is(gcode_line, "G1")) {
                             export_lines.append_line(gcode_line);
@@ -5760,9 +5931,23 @@ std::map<unsigned int, std::vector<std::string>> GCodeProcessor::plan_pre_coolin
                                             builder.machine_end_gcode_start_id);
     injector.build_extruder_free_blocks(builder.filament_blocks, builder.extruder_blocks);
     injector.process_pre_cooling_and_heating(out);
+    // The rack hotends of an H3C / P3C too: with a prime tower the pre-heat is the only line that sets their temperature.
+    // Without one GCode::set_extruder() sets it after the change, but the hotend would start to heat only there.
+    PreCooling::repeat_pre_heats_after_object_blocks(builder, out);
     BOOST_LOG_TRIVIAL(info) << "pre-cooling: " << builder.filament_blocks.size() << " filament blocks, " << builder.extruder_blocks.size()
                             << " extruder blocks, " << injector.free_blocks().size() << " idle windows, " << out.size() << " insertion points";
     return out;
+}
+
+void GCodeProcessor::bind_consistent_layer_time_record(size_t layer)
+{
+    if (!m_clt_pending)
+        return;
+    std::vector<ConsistentLayerTimeRecord> &records = m_result.consistent_layer_time_records;
+    if (records.size() <= layer)
+        records.resize(layer + 1);
+    records[layer] = *m_clt_pending;
+    m_clt_pending.reset();
 }
 
 void GCodeProcessor::store_move_vertex(EMoveType type, bool internal_only)
@@ -5820,6 +6005,10 @@ void GCodeProcessor::store_move_vertex(EMoveType type, bool internal_only)
                                                                         std::min(jerk_x, jerk_y);
     }
     move.layer_id       = std::max<unsigned int>(1, m_layer_id) - 1;
+    // EDGE (consistent layer time PR 6): a record written after its layer change belongs to the layer of the first
+    // extruding move after it.
+    if (m_clt_pending && type == EMoveType::Extrude)
+        bind_consistent_layer_time_record(move.layer_id);
     move.internal_only  = internal_only;
     move.prepare_stage  = m_processing_start_custom_gcode;
     m_result.moves.push_back(move);

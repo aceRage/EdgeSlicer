@@ -15,9 +15,12 @@
 #include "../Polygon.hpp"
 #include "../PrintConfig.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Slic3r {
@@ -54,9 +57,54 @@ struct Sites
 std::optional<Vec2d> park_point(const Sites &sites, MinLayerTimePausePark mode, const Vec2d &custom, const Vec2d &from,
                                 const BoundingBoxf *current_object, const std::function<bool(const Vec2d &)> &reachable);
 
+// Edge (consistent layer time PR 3, wait "over the prime tower"): the middle of the prime tower's footprint, so
+// what oozes during the wait falls on the tower. Empty without a tower, or when the middle is off the bed or out of
+// the active extruder's reach (the caller then parks away from the print).
+std::optional<Vec2d> tower_wait_point(const Sites &sites, const std::function<bool(const Vec2d &)> &reachable);
+
+// Edge (consistent layer time PR 3): the comment written before the G4 of a consistent layer time wait.
+inline constexpr const char *WAIT_COMMENT_TAG = ";CONSISTENT_LAYER_TIME_WAIT";
+
+// The G-code that stands for DWELL_TAG in a consistent layer time wait of `seconds`: the comment and the G4.
+// The comment alone when the wait rounds to 0 ms (the park and return moves alone bring the layer to its target).
+std::string wait_gcode(float seconds);
+
 // The G-code that stands for DWELL_TAG when the layer took `layer_time` seconds of `target`: the comment
 // and G4 for the shortfall, or empty when there is none worth stopping for (the caller drops the block).
 std::string dwell_gcode(float target, float layer_time);
+
+// Edge (consistent layer time PR 5, design D10): a wait spent as a slow travel back and forth with no extrusion (the
+// U1 tower pre-cool's travel, WipeTower2::precool_travel_moves(), whose maths this is). `passes` (even, 2 to
+// max_passes) runs of `length` mm take `seconds` at `feedrate` (mm/min), at most max_speed (mm/s) unless two runs
+// need more.
+struct Shuttle
+{
+    int   passes;
+    float feedrate;
+};
+inline Shuttle shuttle(float seconds, float length, float max_speed_mm_s, int max_passes = 20)
+{
+    const float max_speed = std::max(1.f, max_speed_mm_s); // mm/s
+    int         passes    = 2 * int(std::floor(seconds * max_speed / (2.f * length)));
+    passes                = std::clamp(passes, 2, max_passes);
+    return { passes, float(passes) * length / seconds * 60.f }; // mm/min, total time = seconds
+}
+
+// The DWELL_TAG line of a wait over the time tower that may shuttle: "<DWELL_TAG> <SHUTTLE_ARG> x0 y0 x1 y1 v", the
+// head at (x0, y0) (bed coordinates, mm), the far end (x1, y1) at most, v the top speed (mm/s).
+inline constexpr const char *SHUTTLE_ARG = "SHUTTLE";
+struct ShuttleSpan
+{
+    Vec2d from;
+    Vec2d to;
+    float max_speed;
+};
+// The span of a DWELL_TAG line (the whole line, with or without its newline); empty for a plain one.
+std::optional<ShuttleSpan> parse_shuttle_span(std::string_view dwell_line);
+// What stands for the DWELL_TAG line of `span` in a wait of `seconds`: the comment and the shuttle's travel moves (no
+// E, no temperature command), ending at span.from. Empty when the span is too short to shuttle (under 1 mm for the
+// time): the caller then writes wait_gcode() instead.
+std::string shuttle_wait_gcode(const ShuttleSpan &span, float seconds);
 
 } // namespace MinLayerTimePause
 } // namespace Slic3r

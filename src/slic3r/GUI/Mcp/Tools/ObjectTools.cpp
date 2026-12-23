@@ -1,8 +1,9 @@
 // The objects of the project: what there is and what is selected.
 // Edge, the MCP port (OrcaSlicer #17819): object_list and object_select, under upstream's names. Upstream's
 // versions sit on its Operations layer (ObjectOps), which EdgeSlicer does not have: these read the model and select
-// through the object list, as a click in the list does, so the list, the 3D view and the gizmos agree. Not ported:
-// every command that changes an object (move, rotate, scale, delete, clone, split, cut, settings, ...).
+// through the object list, as a click in the list does, so the list, the 3D view and the gizmos agree.
+// Scene mutations (add_shape, transform_objects, ...) are in SceneTools.cpp (mcp gaps PR-04). Not ported: clone,
+// split, cut, and the rest of object ops.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -56,6 +57,15 @@ json objects_json(Plater& plater)
             plate = plates.find_instance(int(i), 0);
         const BoundingBoxf3 box = object->bounding_box_exact();
         json size = box.defined ? json{box.size().x(), box.size().y(), box.size().z()} : json(nullptr);
+        bool supports = false, seam = false, mm = false, fuzzy = false;
+        for (const ModelVolume* volume : object->volumes) {
+            if (volume == nullptr || !volume->is_model_part())
+                continue;
+            supports = supports || volume->is_fdm_support_painted();
+            seam     = seam || volume->is_seam_painted();
+            mm       = mm || volume->is_mm_painted();
+            fuzzy    = fuzzy || volume->is_fuzzy_skin_painted();
+        }
         list.push_back({{"index", i},
                         {"name", object->name},
                         {"instances", object->instances.size()},
@@ -63,7 +73,12 @@ json objects_json(Plater& plater)
                         {"printable", printable},
                         {"plate", plate},
                         {"size_mm", std::move(size)},
-                        {"selected", selected.count(int(i)) != 0}});
+                        {"selected", selected.count(int(i)) != 0},
+                        {"painting",
+                         {{"supports", supports},
+                          {"seam", seam},
+                          {"multi_material", mm},
+                          {"fuzzy_skin", fuzzy}}}});
     }
     return list;
 }
@@ -75,8 +90,8 @@ void register_object_tools(CommandCatalog& catalog)
     NativeCommand list = inspect_tool(
         "object_list", L("List objects"),
         "The project's objects in the order of the object list: index (what object_select takes), name, instances, "
-        "parts, printable, plate (the plate its first instance stands on, -1 for none), size_mm [x, y, z] and whether it "
-        "is selected.",
+        "parts, printable, plate (the plate its first instance stands on, -1 for none), size_mm [x, y, z], selected, "
+        "and painting {supports, seam, multi_material, fuzzy_skin} booleans (any model part painted).",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {

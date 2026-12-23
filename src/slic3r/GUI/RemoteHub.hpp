@@ -118,6 +118,10 @@ std::pair<int, std::string> hub_printers();
 // row even though its last configured list still names it (POST ...?removed=1), and takes the id
 // off that list.
 std::pair<int, std::string> forget_printer(const std::string& printer_id, bool removed = false);
+// The Work List's store on the hub (GET / POST /hub/worklist<sub>, WorkListStore.hpp). {http status,
+// JSON body}; 503 with no hub running; a copy with the edgeslicer_no_hub marker may only GET (409
+// read_only otherwise).
+std::pair<int, std::string> worklist_call(const std::string& method, const std::string& sub, const std::string& body = std::string());
 void quit();
 
 std::string hub_dir();

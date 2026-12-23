@@ -21,6 +21,13 @@ std::string refused_write_class(const std::string& key)
     return {};
 }
 
+std::string refused_write_class_of_field(const std::string& field_key)
+{
+    if (field_key.empty())
+        return {};
+    return refused_write_class(field_key.substr(0, field_key.find('[')));
+}
+
 bool refused_read(const std::string& key)
 {
     static const char* const secret[] = {"printhost_apikey", "printhost_user", "printhost_password", "hub_token",

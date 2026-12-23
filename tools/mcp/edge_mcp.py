@@ -1845,6 +1845,17 @@ SEND_MODEL_PRESET = "Snapmaker J1 (0.4 nozzle)"
 # any connection is tried, so nothing is sent there either way.
 SEND_HOST = "192.0.2.1"
 
+# Tools whose names say they move files or jobs out (export, send, print, upload). None may exist, except the ones the
+# owner allowed by name: export_gcode (D1, 2026-12-18) writes .gcode / .gcode.3mf into <datadir>/mcp/out only. Sending
+# to a printer stays forbidden.
+OUTBOUND_TOOL_PATTERN = re.compile(r"export|send|print|upload", re.IGNORECASE)
+ALLOWED_OUTBOUND_TOOLS = frozenset({"export_gcode"})
+
+
+def outbound_tools(names):
+    """The tool names that look like an export, send, print or upload and are not allowed by name."""
+    return [n for n in names if OUTBOUND_TOOL_PATTERN.search(n) and n not in ALLOWED_OUTBOUND_TOOLS]
+
 
 def _code(err):
     """The refusal's code from a tool error's text, or ''."""
@@ -1938,10 +1949,13 @@ def check_commands(copy, client, report, out, with_printer=False):
     datadir = Path(copy.datadir).resolve()
     benchy = resources_dir(copy.exe) / "handy_models" / "3DBenchy.3mf"
     names = [tool["name"] for tool in client.tools()]
-    wanted = ["project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list", "plate_select",
-              "plate_slice", "job_cancel", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"]
+    wanted = ["project_new", "project_open", "project_import", "project_save", "project_list", "project_select", "project_close",
+              "object_list", "object_select", "plate_list", "plate_select",
+              "plate_slice", "job_cancel", "view_set", "window_set", "vendor_list", "preset_add_system",
+              "preset_list", "preset_select", "settings_get", "settings_set",
+              "get_layer_height_profile", "set_layer_height_profile"]
     need("tools_listed", all(name in names for name in wanted))
-    need("no_export_or_send_tool", not [n for n in names if re.search(r"export|send|print|upload", n)])
+    need("no_export_or_send_tool", not outbound_tools(names))
     need("benchy_there", benchy.is_file())
 
     # ---- refusals that touch nothing --------------------------------------------------------------
@@ -1963,6 +1977,10 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("save_path", "project_save", {"name": str(out / "never.3mf")}, "invalid_name"),
             ("save_up", "project_save", {"name": "..\\never"}, "invalid_name"),
             ("save_empty_project", "project_save", {"name": "empty"}, "empty_project"),
+            ("export_path", "export_gcode", {"name": str(out / "never.gcode")}, "invalid_name"),
+            ("export_up", "export_gcode", {"name": "..\\never"}, "invalid_name"),
+            ("export_device", "export_gcode", {"name": "nul"}, "invalid_name"),
+            ("export_empty_project", "export_gcode", {"name": "empty"}, "empty_project"),
             ("slice_empty", "plate_slice", {}, "plate_empty"),
             ("slice_negative", "plate_slice", {"plates": -1}, "no_such_plate"),
             ("slice_huge", "plate_slice", {"plates": 4000000000}, "no_such_plate"),
@@ -1978,6 +1996,8 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("set_preference", "settings_set", {"values": {"auto_generate_gradients": "true"}}, "unknown_key"),
             ("set_bad_value", "settings_set", {"values": {"wall_loops": "many"}}, "invalid_value"),
             ("select_missing", "preset_select", {"type": "printer", "name": "No such printer"}, "no_such_preset"),
+            ("vendor_up", "preset_add_system", {"vendor": "../../resources/profiles/BBL"}, "no_such_vendor"),
+            ("vendor_case", "preset_add_system", {"vendor": "bbl"}, "no_such_vendor"),
             ("object_missing", "object_select", {"objects": [99]}, "no_such_object"),
             ("plate_missing", "plate_select", {"plate": 99}, "no_such_plate")):
         passed, detail = refused(name, arguments, code)

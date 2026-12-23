@@ -13,6 +13,7 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/WipeTowerInterface.hpp"
 #include "WipeTowerDialog.hpp"
+#include "SmallAreaInfillFlowCompensationDialog.hpp"
 
 #include "Search.hpp"
 #include "OG_CustomCtrl.hpp"
@@ -844,16 +845,11 @@ void Tab::update_label_colours()
             else
                 color = &m_modified_label_clr;
         }
-        if (opt.first == "printable_area"            ||
-            opt.first == "compatible_prints"    || opt.first == "compatible_printers"           ) {
-            if (Line* line = get_line(opt.first))
-                line->set_label_colour(color);
-            continue;
-        }
-
-        Field* field = get_field(opt.first);
-        if (field == nullptr) continue;
-        field->set_label_colour(color);
+        if (Field* field = get_field(opt.first))
+            field->set_label_colour(color);
+        // A widget row has no Field, its Line holds the label colour.
+        else if (Line* line = get_line(opt.first); line && line->widget)
+            line->set_label_colour(color);
     }
 
     auto cur_item = m_tabctrl->GetFirstVisibleItem();
@@ -885,18 +881,11 @@ void Tab::decorate()
 {
     for (const auto& opt : m_options_list)
     {
-        Field*      field = nullptr;
-        bool        option_without_field = false;
-
-        if (opt.first == "printable_area" ||
-            opt.first == "compatible_prints" || opt.first == "compatible_printers")
-            option_without_field = true;
-
-        if (!option_without_field) {
-            field = get_field(opt.first);
-            if (!field)
-                continue;
-        }
+        Field*      field = get_field(opt.first);
+        // A widget row has no Field, its Line holds the label colour and the undo icons.
+        Line*       widget_line = field ? nullptr : get_line(opt.first);
+        if (!field && !(widget_line && widget_line->widget))
+            continue;
 
         bool is_nonsys_value = false;
         bool is_modified_value = true;
@@ -927,14 +916,12 @@ void Tab::decorate()
             tt = &m_tt_white_bullet;
         }
 
-        if (option_without_field) {
-            if (Line* line = get_line(opt.first)) {
-                line->set_undo_bitmap(icon);
-                line->set_undo_to_sys_bitmap(sys_icon);
-                line->set_undo_tooltip(tt);
-                line->set_undo_to_sys_tooltip(sys_tt);
-                line->set_label_colour(color);
-            }
+        if (!field) {
+            widget_line->set_undo_bitmap(icon);
+            widget_line->set_undo_to_sys_bitmap(sys_icon);
+            widget_line->set_undo_tooltip(tt);
+            widget_line->set_undo_to_sys_tooltip(sys_tt);
+            widget_line->set_label_colour(color);
             continue;
         }
 
@@ -3291,15 +3278,32 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
 #endif // WIN32
     };
 
+    // Focusing a window makes the page scroll to it; ask for the scroll when the focus did not get there.
+    auto scroll_to_unfocused = [this](wxWindow* win) {
+        if (!win->HasFocus()) {
+            wxScrollEvent evt(wxEVT_SCROLL_CHANGED);
+            evt.SetEventObject(win);
+            wxPostEvent(m_page_view, evt);
+        }
+    };
+
     Field* field = get_field(opt_key);
 
     // focused selected field
     if (field) {
         set_focus(field->getWindow());
-        if (!field->getWindow()->HasFocus()) {
-            wxScrollEvent evt(wxEVT_SCROLL_CHANGED);
-            evt.SetEventObject(field->getWindow());
-            wxPostEvent(m_page_view, evt);
+        scroll_to_unfocused(field->getWindow());
+    }
+    else if (Line* line = get_line(opt_key); line && line->widget_sizer) {
+        // A widget row has no Field: use its first shown control instead.
+        for (auto* child : line->widget_sizer->GetChildren()) {
+            wxWindow* win = child->IsWindow() ? child->GetWindow() : nullptr;
+            if (win == nullptr || !win->IsShown())
+                continue;
+            if (win->IsEnabled())
+                set_focus(win);
+            scroll_to_unfocused(win);
+            break;
         }
     }
     else if (category == "Single extruder MM setup") {
@@ -3720,6 +3724,7 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Walls and surfaces"), L"param_wall_surface");
         optgroup->append_single_option_line("wall_sequence", "quality_settings_wall_and_surfaces#walls-printing-order");
         optgroup->append_single_option_line("is_infill_first", "quality_settings_wall_and_surfaces#print-infill-first");
+        optgroup->append_single_option_line("first_layer_infill_first", "quality_settings_wall_and_surfaces#print-infill-first-on-first-layer");
         optgroup->append_single_option_line("wall_direction", "quality_settings_wall_and_surfaces#wall-loop-direction");
         optgroup->append_single_option_line("print_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio");
         optgroup->append_single_option_line("top_solid_infill_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio");
@@ -3727,21 +3732,37 @@ void TabPrint::build()
         optgroup->append_single_option_line("only_one_wall_top", "quality_settings_wall_and_surfaces#only-one-wall");
         optgroup->append_single_option_line("min_width_top_surface", "quality_settings_wall_and_surfaces#threshold");
         optgroup->append_single_option_line("only_one_wall_first_layer", "quality_settings_wall_and_surfaces#only-one-wall");
+        optgroup->append_single_option_line("only_one_wall_bottom", "quality_settings_wall_and_surfaces#only-one-wall");
         optgroup->append_single_option_line("reduce_crossing_wall", "quality_settings_wall_and_surfaces#avoid-crossing-walls");
         optgroup->append_single_option_line("max_travel_detour_distance", "quality_settings_wall_and_surfaces#max-detour-length");
 
         optgroup->append_single_option_line("small_area_infill_flow_compensation", "quality_settings_wall_and_surfaces#small-area-flow-compensation");
-        Option option = optgroup->get_option("small_area_infill_flow_compensation_model");
-        option.opt.full_width = true;
-        option.opt.is_code = true;
-        option.opt.height = 15;
-        optgroup->append_single_option_line(option, "quality_settings_wall_and_surfaces#small-area-flow-compensation");
+        create_line_with_widget(optgroup.get(), "small_area_infill_flow_compensation_model", "quality_settings_wall_and_surfaces#flow-compensation-model", [this](wxWindow* parent) {
+
+            Button* btn = new Button(parent, _(L("Set")) + " " + dots);
+            btn->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+
+            auto sizer = new wxBoxSizer(wxHORIZONTAL);
+            sizer->Add(btn);
+
+            btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                SmallAreaInfillFlowCompensationDialog dlg(this, m_config->option<ConfigOptionStrings>("small_area_infill_flow_compensation_model")->values);
+                if (dlg.ShowModal() == wxID_OK && dlg.is_modified()) {
+                    load_key_value("small_area_infill_flow_compensation_model", dlg.get_parameters());
+                    update_changed_ui();
+                }
+            });
+            return sizer;
+        });
 
         optgroup = page->new_optgroup(L("Bridging"), L"param_bridge");
         optgroup->append_single_option_line("bridge_flow", "quality_settings_bridging#flow-ratio");
 	    optgroup->append_single_option_line("internal_bridge_flow", "quality_settings_bridging#flow-ratio");
         optgroup->append_single_option_line("bridge_density", "quality_settings_bridging#bridge-density");
         optgroup->append_single_option_line("internal_bridge_density", "quality_settings_bridging#bridge-density");
+        optgroup->append_single_option_line("bridge_pattern", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("bridge_fill_order", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("bridge_global_fill", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("bridge_expansion_extra");
         optgroup->append_single_option_line("thick_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("thick_internal_bridges", "quality_settings_bridging#thick-bridges");
@@ -3770,11 +3791,14 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Top/bottom shells"), L"param_shell");
         optgroup->append_single_option_line("top_surface_pattern", "fill-patterns#Infill of the top surface and bottom surface");
         optgroup->append_single_option_line("top_surface_fill_order", "strength_settings_top_bottom_shells#fill-order");
+        optgroup->append_single_option_line("top_surface_global_fill", "strength_settings_top_bottom_shells#global-fill");
         optgroup->append_single_option_line("top_surface_density", "fill-patterns#Top and bottom surface density");
         // Shown only while top_surface_density < 100% (see ConfigManipulation::toggle_print_fff_options)
         optgroup->append_single_option_line("undertop_surface_pattern", "fill-patterns#Infill of the top surface and bottom surface");
         optgroup->append_single_option_line("top_shell_layers");
         optgroup->append_single_option_line("top_shell_thickness");
+        optgroup->append_single_option_line("resin_rim_layers");
+        optgroup->append_single_option_line("resin_rim_wall_loops");
         optgroup->append_single_option_line("top_layer_direction", "strength_settings_infill#top-direction");
         optgroup->append_single_option_line("top_surface_expansion", "strength_settings_top_bottom_shells#surface-expansion");
         optgroup->append_single_option_line("top_surface_expansion_margin", "strength_settings_top_bottom_shells#surface-expansion-margin");
@@ -3782,10 +3806,14 @@ void TabPrint::build()
         optgroup->append_single_option_line("top_color_penetration_layers");
         optgroup->append_single_option_line("bottom_surface_pattern", "fill-patterns#Infill of the top surface and bottom surface");
         optgroup->append_single_option_line("bottom_surface_fill_order", "strength_settings_top_bottom_shells#fill-order");
+        optgroup->append_single_option_line("bottom_surface_global_fill", "strength_settings_top_bottom_shells#global-fill");
         optgroup->append_single_option_line("bottom_surface_density", "fill-patterns#Top and bottom surface density");
         optgroup->append_single_option_line("bottom_shell_layers");
         optgroup->append_single_option_line("bottom_shell_thickness");
         optgroup->append_single_option_line("bottom_layer_direction", "strength_settings_infill#direction");
+        optgroup->append_single_option_line("bottom_surface_expansion", "strength_settings_top_bottom_shells#surface-expansion");
+        optgroup->append_single_option_line("bottom_surface_expansion_margin", "strength_settings_top_bottom_shells#surface-expansion-margin");
+        optgroup->append_single_option_line("bottom_surface_expansion_direction", "strength_settings_top_bottom_shells#surface-expansion-direction");
         optgroup->append_single_option_line("center_of_surface_pattern", "strength_settings_top_bottom_shells#center-surface-pattern-on");
         optgroup->append_single_option_line("bottom_color_penetration_layers");
         optgroup->append_single_option_line("top_bottom_infill_wall_overlap");
@@ -3804,6 +3832,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("adaptive_infill_interior_density", "strength_settings_patterns#interior-density");
         optgroup->append_single_option_line("adaptive_infill_gradient", "strength_settings_patterns#adaptive-gradient");
         optgroup->append_single_option_line("gyroid_optimized", "strength_settings_patterns#gyroid-optimized");
+        optgroup->append_single_option_line("under_top_infill_layers");
+        optgroup->append_single_option_line("under_top_infill_density");
+        optgroup->append_single_option_line("under_top_infill_scope");
+        optgroup->append_single_option_line("under_top_infill_min_width");
         optgroup->append_single_option_line("sparse_infill_smooth_factor", "strength_settings_infill#sparse-infill-smooth-factor");
         optgroup->append_single_option_line("infill_direction", "strength_settings_infill#direction");
         optgroup->append_single_option_line("sparse_infill_rotate_template", "strength_settings_infill_rotation_template_metalanguage");
@@ -3914,6 +3946,21 @@ void TabPrint::build()
         optgroup->append_single_option_line("layer_time_speed_max_slowdown");
         optgroup->append_single_option_line("layer_time_speed_max_time_increase");
         optgroup->append_single_option_line("layer_time_speed_slowdown_scope");
+        // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2).
+        optgroup->append_single_option_line("consistent_layer_time");
+        optgroup->append_single_option_line("consistent_layer_time_target");
+        optgroup->append_single_option_line("consistent_layer_time_auto_percentile");
+        optgroup->append_single_option_line("consistent_layer_time_max_time_increase");
+        optgroup->append_single_option_line("consistent_layer_time_tolerance");
+        optgroup->append_single_option_line("consistent_layer_time_start_layer");
+        optgroup->append_single_option_line("consistent_layer_time_max_speedup");
+        optgroup->append_single_option_line("consistent_layer_time_max_slowdown");
+        optgroup->append_single_option_line("consistent_layer_time_wait");
+        optgroup->append_single_option_line("consistent_layer_time_wait_retract");
+        // Edge (consistent layer time PR 4): the time tower.
+        optgroup->append_single_option_line("consistent_layer_time_tower");
+        optgroup->append_single_option_line("consistent_layer_time_tower_loops");
+        optgroup->append_single_option_line("consistent_layer_time_tower_min_speed");
         optgroup->append_single_option_line("min_layer_time_pause");
         optgroup->append_single_option_line("min_layer_time_pause_park");
         optgroup->append_single_option_line("min_layer_time_pause_park_x");
@@ -4351,7 +4398,7 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup->append_single_option_line("gcode_label_objects", "others_settings_g_code_output#label-objects");
         optgroup->append_single_option_line("exclude_object", "others_settings_g_code_output#exclude-objects");
         optgroup->append_single_option_line("exclude_object_tolerance", "others_settings_g_code_output#outline-tolerance");
-        option = optgroup->get_option("filename_format");
+        Option option = optgroup->get_option("filename_format");
         // option.opt.full_width = true;
         option.opt.is_code = true;
         option.opt.multiline = true;
@@ -5863,8 +5910,14 @@ void TabPrintModel::on_value_change(const std::string& opt_key, const boost::any
             for (auto config : m_object_configs)
                 config.second->erase(k);
             m_all_keys.erase(std::remove(m_all_keys.begin(), m_all_keys.end(), k), m_all_keys.end());
+            // The arrow put back the shown slot only; the edit had written every one (below).
+            if (is_process_flow_variant_option(k))
+                m_config->apply_only(m_prints.get_selected_preset().config, {k});
         }
     } else if (set) {
+        // The field wrote slot 0 (Standard). There is no flow type to choose here, so the typed value is the
+        // object's on a High Flow nozzle as well.
+        fill_process_flow_slots(*m_config, k);
         for (auto config : m_object_configs)
             config.second->apply_only(*m_config, {k});
         m_all_keys = concat(m_all_keys, {k});
@@ -8603,6 +8656,11 @@ if (is_marlin_flavor)
         // Edge (U1 pre-cool design, D2): Bambu multi-nozzle pre-cooling / pre-heating, and on other tool changers the
         // prime tower pre-cool of the outgoing tool. The filament Multimaterial page greys its fields by this switch.
         optgroup->append_single_option_line("enable_pre_heating");
+        // Edge (tower cool phase 3, D2/D3): how long the outgoing tool cools on the tower. hotend_cooling_rate shows its
+        // first value, which the tower reads for every tool unless the profile lists one per tool or extruder variant
+        // (Bambu Lab printers keep one per extruder variant: hidden there).
+        optgroup->append_single_option_line("hotend_cooling_rate", "", 0);
+        optgroup->append_single_option_line("tower_precool_max_time");
 
         m_pages.insert(m_pages.end() - n_after_single_extruder_MM, page);
     }
@@ -9717,6 +9775,14 @@ void TabPrinter::toggle_options()
         toggle_option("tool_change_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1);
         // Orca #15144: same scope as the option above.
         toggle_option("wait_for_temp_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1);
+
+        // Edge (tower cool phase 3, 5.3): the tower dwell's rate and cap are shown on other printers and live where the
+        // tower reads them (precool_field_use(): Enable pre-heating on a tool changer with the Type 2 tower).
+        const bool dwell = precool_field_use(*m_config, is_BBL_printer).tower_dwell;
+        toggle_line("hotend_cooling_rate#0", !is_BBL_printer);
+        toggle_line("tower_precool_max_time", !is_BBL_printer);
+        toggle_option("hotend_cooling_rate", dwell, 0);
+        toggle_option("tower_precool_max_time", dwell);
     }
     wxString extruder_number;
     long val = 1;

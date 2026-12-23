@@ -14,7 +14,8 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 // the text only; McpLocalFile.hpp walks the path and repeats them on what each link leads to and on the file the
 // path ends at (a link, a mapped drive or a mounted share can lead to another machine).
 //
-// Writing (project_save): the caller gives a name, never a place. The file goes to <datadir>/mcp/out/<name>.3mf.
+// Writing (project_save, export_gcode): the caller gives a name, never a place. project_save writes
+// <datadir>/mcp/out/<name>.3mf; export_gcode writes <datadir>/mcp/out/<name>.gcode or .gcode.3mf.
 
 struct FileRefusal
 {
@@ -51,8 +52,20 @@ FileRefusal check_read_path(const std::string& path, FileUse use, bool windows =
 // `file_name` gets the name with ".3mf". Codes: empty_name, invalid_name.
 FileRefusal check_save_name(const std::string& name, std::string& file_name);
 
+// A name for export_gcode: same character rules as check_save_name. With or without ".gcode" or ".gcode.3mf";
+// a bare stem becomes "<stem>.gcode". Codes: empty_name, invalid_name.
+FileRefusal check_export_gcode_name(const std::string& name, std::string& file_name);
+
 // True when `name` (one path component, without its directory) is a Windows device name such as NUL, CON or COM1,
 // with or without an extension.
 bool is_device_name(const std::string& name);
+
+// A vendor id for preset_add_system, which uses it as a file and folder name under the app's resources and the data
+// folder's system folder. Taken only when it is, byte for byte, one of `known` (the ids vendor_list enumerates: the
+// vendors loaded into the data folder and the stems of resources/profiles/*.json) AND a plain name: letters, digits,
+// space, '-', '_', '.' and '+', no leading dot or space, no "..", no device name, at most 80 bytes. The second rule
+// keeps a hostile id out even if one ever got into the list. Nothing here asks the file system. Codes: empty_name,
+// no_such_vendor.
+FileRefusal check_vendor_id(const std::string& vendor, const std::vector<std::string>& known);
 
 }}} // namespace Slic3r::GUI::Mcp

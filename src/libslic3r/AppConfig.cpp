@@ -192,11 +192,6 @@ void AppConfig::set_defaults()
         if (get("toolkit_size").empty())
             set("toolkit_size", "100");
 
-#if ENABLE_ENVIRONMENT_MAP
-        if (get("use_environment_map").empty())
-            set("use_environment_map", false);
-#endif // ENABLE_ENVIRONMENT_MAP
-
         if (get("use_inches").empty())
             set("use_inches", "0");
 
@@ -264,6 +259,8 @@ void AppConfig::set_defaults()
         set_bool(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS, false);
     if (get(SETTING_OPENGL_PHONG_SSAO).empty())
         set_bool(SETTING_OPENGL_PHONG_SSAO, false);
+    if (get(SETTING_OPENGL_REALISTIC_ENV_MAP).empty())
+        set(SETTING_OPENGL_REALISTIC_ENV_MAP, SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
     // Orca #14080
     if (get(SETTING_OPENGL_PHONG_SMOOTH_NORMALS).empty())
         set_bool(SETTING_OPENGL_PHONG_SMOOTH_NORMALS, false);
@@ -277,6 +274,10 @@ void AppConfig::set_defaults()
 
     if (get("zoom_to_mouse").empty())
         set_bool("zoom_to_mouse", false);
+    // Edge: the Move arrows of a big part seen up close start from a point of the part on screen when its centre is
+    // near or off the edge of the 3D view (GLGizmoMove3D::view_anchor()).
+    if (get("move_arrows_follow_view").empty())
+        set_bool("move_arrows_follow_view", true);
 
 //#ifdef SUPPORT_SHOW_HINTS
     if (get("show_hints").empty())

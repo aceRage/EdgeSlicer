@@ -33,6 +33,22 @@ TEST_CASE("settings_set writes ordinary settings", "[McpSettingRules]")
         CHECK(refused_write_class(key).empty());
 }
 
+TEST_CASE("widget_set and widget_click refuse a field bound to a refused key, as settings_set does", "[McpSettingRules]")
+{
+    // The key as a field's tooltip names it, with the list index a per-extruder field carries.
+    CHECK(refused_write_class_of_field("print_host") == "connection");
+    CHECK(refused_write_class_of_field("printhost_apikey") == "connection");
+    CHECK(refused_write_class_of_field("host_type") == "connection");
+    CHECK(refused_write_class_of_field("bbl_use_printhost") == "connection");
+    CHECK(refused_write_class_of_field("print_host_webui") == "connection");
+    CHECK(refused_write_class_of_field("post_process") == "program");
+    CHECK(refused_write_class_of_field("post_process[0]") == "program");
+    CHECK(refused_write_class_of_field("bed_custom_texture") == "file");
+    CHECK(refused_write_class_of_field("layer_height").empty());
+    CHECK(refused_write_class_of_field("nozzle_diameter[1]").empty());
+    CHECK(refused_write_class_of_field("").empty());
+}
+
 TEST_CASE("every refused class says why", "[McpSettingRules]")
 {
     for (const char* cls : {"connection", "program", "file"})

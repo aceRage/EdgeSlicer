@@ -21,7 +21,10 @@
         "Elegoo"
     ],
     "filament_density": [
-        "1.21"
+        "1.24"
+    ],
+    "nozzle_temperature_range_low": [
+        "210"
     ],
     "required_nozzle_HRC": [
         "40"

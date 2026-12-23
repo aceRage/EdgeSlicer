@@ -1,4 +1,5 @@
 #include "LayerTimeSpeedSmoothingFilter.hpp"
+#include "GCodeProcessor.hpp"
 
 #include "../Circle.hpp"
 #include "../ExtrusionEntity.hpp"
@@ -36,7 +37,9 @@ struct ParsedLine
     bool          is_motion     = false;
     bool          has_f         = false;
     bool          extruding     = false;
+    bool          moves_xy      = false;
     bool          wipe          = false;
+    bool          custom_gcode  = false;
     float         length        = 0.f;
     float         feedrate_mm_min = 0.f;
     float         mm3_per_mm    = 0.f;
@@ -102,11 +105,15 @@ static float g4_seconds(const std::string &raw)
     return p >= 0.f ? p * 0.001f : 0.f;
 }
 
-static bool parse_toolchange(const std::string &raw, unsigned &extruder)
+static bool parse_toolchange(const std::string &raw, bool manual_filament_change, unsigned &extruder)
 {
     const char *c = raw.c_str();
     while (*c == ' ' || *c == '\t')
         ++c;
+    // With manual filament change the tool is only named in a comment (GCodeWriter::toolchange_prefix()).
+    if (manual_filament_change && *c == ';')
+        if (const std::string &tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Manual_Tool_Change); boost::starts_with(c + 1, tag))
+            c += 1 + tag.size();
     if (*c == 'T' && c[1] >= '0' && c[1] <= '9') {
         extruder = unsigned(std::atoi(c + 1));
         return true;
@@ -201,7 +208,8 @@ static bool already_at_min_print_speed(const ParsedLine &line, const PrintConfig
 
 static bool line_eligible(LayerTimeSpeedSmoothMode mode, LayerTimeSlowdownScope scope, const ParsedLine &line, const PrintConfig &config)
 {
-    if (!line.is_motion || !line.extruding || line.wipe)
+    // Without XY it is an unretraction, or a purge or prime in custom G-code; custom G-code sets its own speeds.
+    if (!line.is_motion || !line.extruding || !line.moves_xy || line.wipe || line.custom_gcode)
         return false;
     if (is_tower_role(line.role))
         return false;
@@ -250,6 +258,7 @@ struct ParseState
     unsigned      extruder = 0;
     ExtrusionRole role     = erNone;
     bool          wipe     = false;
+    bool          custom_gcode = false;
     bool          relative_e = false;
     // Per-nozzle process P4: G-code tool -> filament, when the G-code names assigned tools.
     const std::vector<int> *output_tool_filaments = nullptr;
@@ -266,6 +275,13 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
     state.reader.parse_buffer(gcode, [&](GCodeReader &reader, const GCodeReader::GCodeLine &gline) {
         ParsedLine line;
         line.raw     = gline.raw();
+        if (const bool start = line.raw == LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_START_TAG;
+            start || line.raw == LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_END_TAG) {
+            // The tag line itself is dropped.
+            state.custom_gcode = start;
+            return;
+        }
+        line.custom_gcode = state.custom_gcode;
         line.role    = state.role;
         line.wipe    = state.wipe;
         line.extruder = state.extruder;
@@ -283,7 +299,7 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
         line.wipe = state.wipe;
 
         unsigned tool = state.extruder;
-        if (parse_toolchange(line.raw, tool)) {
+        if (parse_toolchange(line.raw, config.manual_filament_change.value, tool)) {
             if (state.output_tool_filaments != nullptr && tool < state.output_tool_filaments->size() && (*state.output_tool_filaments)[tool] >= 0)
                 tool = unsigned((*state.output_tool_filaments)[tool]);
             state.extruder = tool;
@@ -312,8 +328,10 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
             Vec3f center(reader.x() + (gline.has_i() ? gline.i() : 0.f), reader.y() + (gline.has_j() ? gline.j() : 0.f), 0.f);
             const float dxy = ArcSegment::calc_arc_length(start, end, center, gline.cmd_is("G3"));
             line.length     = std::sqrt(dxy * dxy + dz * dz);
+            line.moves_xy   = dxy > 0.f;
         } else {
-            line.length = std::sqrt(dx * dx + dy * dy + dz * dz);
+            line.length   = std::sqrt(dx * dx + dy * dy + dz * dz);
+            line.moves_xy = dx != 0.f || dy != 0.f;
         }
 
         float e_mm = 0.f;
@@ -398,8 +416,9 @@ static std::string apply_factor_to_lines(const std::vector<ParsedLine> &lines,
             } else if (eligible && new_i != emit_i) {
                 raw       = rewrite_f(raw, new_i);
                 emitted_f = float(new_i);
-            } else if (!eligible && orig_i != emit_i) {
-                // Restore the unscaled modal F so a following ineligible move does not inherit it.
+            } else if (!eligible && !line.has_f && orig_i != emit_i) {
+                // Restore the unscaled modal F so a following ineligible move does not inherit it. A line with an F word
+                // of its own keeps it as written.
                 raw       = rewrite_f(raw, orig_i);
                 emitted_f = float(orig_i);
             } else if (line.has_f)
@@ -566,7 +585,11 @@ std::string LayerTimeSpeedSmoothingFilter::flush()
         return {};
 
     auto init_parse_state = [this](ParseState &state) {
+        // The reader has to know absolute E, or it forgets the E position after every line and each move seems to
+        // extrude the whole running count.
+        state.reader.apply_config(m_config);
         state.reader.f() = float(m_config.travel_speed.values.front()) * 60.f;
+        state.extruder   = m_current_extruder;
         state.relative_e = m_relative_e;
         state.output_tool_filaments = &m_output_tool_filaments;
     };

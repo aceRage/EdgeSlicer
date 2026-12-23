@@ -27,6 +27,10 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 
 // The class ("connection", "program", "file") settings_set refuses `key` for, or "" when it may be written.
 std::string refused_write_class(const std::string& key);
+// The same for a setting field as widget_set and widget_click see it (review fix 2026-12-18, owner D3): `field_key`
+// is the key a field's tooltip names ("parameter name: print_host", or "nozzle_diameter[1]" for one value of a
+// list); the index is dropped before the check. "" for a field bound to no key.
+std::string refused_write_class_of_field(const std::string& field_key);
 // True when settings_get does not give `key`'s value.
 bool refused_read(const std::string& key);
 // True when settings_get does not give this value of `key`, which it gives otherwise: a printer address that

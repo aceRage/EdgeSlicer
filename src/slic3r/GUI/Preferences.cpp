@@ -15,6 +15,13 @@
 #include "GUI.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/MemoryMode.hpp"
+#include "libslic3r/RealisticEnvMaps.hpp"
+#include "libslic3r/Utils.hpp"
+#include <wx/bitmap.h>
+#include <wx/image.h>
+#include <wx/log.h>
+#include <boost/filesystem/path.hpp>
+#include <cmath>
 #include <wx/language.h>
 #include <wx/notebook.h>
 #include "Notebook.hpp"
@@ -312,13 +319,16 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
 
             m_current_language_selected = combobox->GetSelection();
             if (m_current_language_selected >= 0 && m_current_language_selected < vlist.size()) {
-                app_config->set(param, vlist[m_current_language_selected]->CanonicalName.ToUTF8().data());
+                m_pending_language = vlist[m_current_language_selected]->CanonicalName.ToUTF8().data();
+                m_recreate_GUI = true;
 
-                wxGetApp().load_language(vlist[m_current_language_selected]->CanonicalName, false);
-                Close();
-                // Reparent(nullptr);
-                GetParent()->RemoveChild(this);
-                wxGetApp().recreate_GUI(_L("Changing application language"));
+                // The custom dropdown is still unwinding its selection event when this
+                // handler runs. Ending the modal dialog now can destroy the dialog and
+                // dropdown before their event handlers finish. GUI_App::open_preferences()
+                // applies the language change after this stack dialog is destroyed.
+                CallAfter([this]() {
+                    EndModal(wxID_OK);
+                });
             }
         }
 
@@ -378,15 +388,9 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
                 return;
-            } else {
-                wxGetApp().sm_request_user_logout();
-                config->set("region", region.ToStdString());
-                EndModal(wxID_CANCEL);
             }
-
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
+            wxGetApp().sm_request_user_logout();
+            config->set("region", region.ToStdString());
         } else {
             MessageDialog msg_wingow(nullptr,
                                      _L("Switching the region requires application restart.\n") + "\n" + _L("Do you want to continue?"),
@@ -396,12 +400,15 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
                 return;
             }
             config->set("region", region.ToStdString());
-            Close();
-            GetParent()->RemoveChild(this);
-            wxGetApp().recreate_GUI(_L("Change Region"));
         }
 
-        wxGetApp().update_publish_status();
+        // Same shape as the language combobox (Snapmaker #1331): do not recreate while
+        // this modal PreferencesDialog and its dropdown are still on the stack.
+        // GUI_App::open_preferences() recreates after EndModal returns and dlg is destroyed.
+        m_recreate_GUI = true;
+        CallAfter([this]() {
+            EndModal(wxID_OK);
+        });
         e.Skip();
     });
 
@@ -1581,6 +1588,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             }
         }
 
+        if (param == SETTING_OPENGL_REALISTIC_PHONG)
+            update_env_map_rows();
+
         // Opt-in crash reports: takes effect at once, through Sentry's consent switch.
         if (param == "send_crash_reports") {
             setSentryUserConsent(checkbox->GetValue());
@@ -1719,6 +1729,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             // (Basic / Advanced / Bambu); toggling it no longer writes user_mode. update_mode() re-reads
             // the level (Advanced and Bambu reach comDevelop) and the curved tops developer gate.
             Slic3r::GUI::wxGetApp().update_mode();
+            // The Work List tab comes and goes with Developer mode (D22, until PR 5).
+            if (MainFrame* mf = Slic3r::GUI::wxGetApp().mainframe)
+                mf->update_worklist_tab();
         }
 
         // webview  dump_vedio
@@ -2409,7 +2422,11 @@ PreferencesDialog::~PreferencesDialog()
     m_hash_selector.clear();
 }
 
-void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) { this->Refresh(); }
+void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect)
+{
+    this->Refresh();
+    update_env_map_thumbnails();
+}
 
 void PreferencesDialog::Split(const std::string &src, const std::string &separator, std::vector<wxString> &dest)
 {
@@ -2613,6 +2630,8 @@ wxWindow* PreferencesDialog::create_page_view()
         _L("Background opacity of the tool panels on the 3D view. Lower values let you see the model behind a docked panel. Applies immediately.")));
     add_row(sec, create_item_checkbox(_L("Bottom-referenced Z position"), row(sec),
         _L("Show and edit the Move panel's Z as the height of the object's bottom above the bed (world coordinates), instead of the object center."), 50, "bottom_referenced_z"));
+    add_row(sec, create_item_checkbox(_L("Move arrows follow the view"), row(sec),
+        _L("When a part bigger than the view is seen up close and its center is near or off the edge of the 3D view, the Move arrows start from a point of the part that is on screen, with a grey line back to the center. Moving works the same; the position shown is still the center's."), 50, "move_arrows_follow_view"));
     add_row(sec, create_item_checkbox(_L("Hide other plates while moving"), row(sec),
         _L("While the Move tool is open, show only the plate you are working on. The other plates and their objects come back when the Move tool closes, and a plate you drag onto reappears when you release."), 50, "hide_other_plates_on_move"));
 
@@ -2691,12 +2710,107 @@ wxWindow* PreferencesDialog::create_page_view()
         50, SETTING_OPENGL_REALISTIC_MODE));
     add_row(sec, create_item_checkbox(_L("Phong shading"), row(sec),
         _L("Uses Phong shading inside realistic view."), 50, SETTING_OPENGL_REALISTIC_PHONG), true);
+    {
+        const std::vector<boost::filesystem::path> files =
+            realistic_env_map_files(boost::filesystem::path(resources_dir()), boost::filesystem::path(data_dir()));
+        std::vector<wxString>     labels{ _L("Disabled") };
+        std::vector<std::string>  ids{ SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED };
+        for (const boost::filesystem::path &file : files) {
+            ids.push_back(file.filename().string());
+            labels.push_back(wxString::FromUTF8(file.stem().string()));
+        }
+        m_env_map_choice_ids = ids;
+        unsigned int current_index = 0;
+        const std::string stored   = app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
+        if (!stored.empty()) {
+            auto it = std::find(ids.begin(), ids.end(), stored);
+            if (it != ids.end())
+                current_index = static_cast<unsigned int>(it - ids.begin());
+            else if (ids.size() > 1)
+                current_index = 1; // a map no longer there draws the first one
+        }
+        auto [sizer, combobox] = create_item_combobox_base(_L("Environment map"), row(sec),
+            _L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
+               "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
+               "Requires Phong shading, and looks best with Smooth normals on.\n"
+               "To add your own images, copy them to the env_maps folder inside the configuration folder (Help > Show "
+               "Configuration Folder) and reopen Preferences. Use equirectangular PNG or JPG images, ideally about twice as wide "
+               "as they are high, with the sky at the top and left and right edges that meet."),
+            SETTING_OPENGL_REALISTIC_ENV_MAP, labels, current_index);
+        m_env_map_combobox = combobox;
+        combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, ids](wxCommandEvent &e) {
+            const int sel = e.GetSelection();
+            if (sel >= 0 && size_t(sel) < ids.size())
+                app_config->set(SETTING_OPENGL_REALISTIC_ENV_MAP, ids[size_t(sel)]);
+            if (Plater *plater = wxGetApp().plater())
+                if (GLCanvas3D *canvas = plater->get_current_canvas3D()) {
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+            e.Skip();
+        });
+        add_row(sec, sizer, true);
+        update_env_map_thumbnails();
+        update_env_map_rows();
+    }
     add_row(sec, create_item_checkbox(_L("SSAO ambient occlusion"), row(sec),
         _L("Applies SSAO in realistic view."), 50, SETTING_OPENGL_PHONG_SSAO), true);
     add_row(sec, create_item_checkbox(_L("Shadows"), row(sec),
         _L("Renders cast shadows on the plate, other objects, and each object onto itself in realistic view."), 50, SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS), true);
 
     return page;
+}
+
+void PreferencesDialog::update_env_map_rows()
+{
+    if (m_env_map_combobox)
+        m_env_map_combobox->Enable(app_config->get_bool(SETTING_OPENGL_REALISTIC_PHONG));
+}
+
+static constexpr int ENV_MAP_THUMBNAIL_HEIGHT = 40;
+
+void PreferencesDialog::update_env_map_thumbnails()
+{
+    if (!m_env_map_combobox)
+        return;
+#ifdef __APPLE__
+    const double scale = m_env_map_combobox->GetDPIScaleFactor();
+#else
+    const double scale = 1.0;
+#endif
+    const int height = std::max(1, int(std::lround(m_env_map_combobox->FromDIP(ENV_MAP_THUMBNAIL_HEIGHT) * scale)));
+    const int width  = 2 * height;
+    const int frame  = std::max(1, height / ENV_MAP_THUMBNAIL_HEIGHT);
+    static std::map<std::pair<std::string, int>, wxImage> thumbnails;
+
+    const std::vector<boost::filesystem::path> files =
+        realistic_env_map_files(boost::filesystem::path(resources_dir()), boost::filesystem::path(data_dir()));
+    for (unsigned int i = 0; i < m_env_map_combobox->GetCount(); ++i) {
+        if (i >= m_env_map_choice_ids.size())
+            break;
+        const std::string &id = m_env_map_choice_ids[i];
+        const auto file = std::find_if(files.begin(), files.end(),
+                                       [&](const boost::filesystem::path &f) { return f.filename().string() == id; });
+        if (file == files.end()) {
+            m_env_map_combobox->SetItemBitmap(i, wxNullBitmap);
+            continue;
+        }
+        wxImage &image = thumbnails[{ file->string(), height }];
+        if (!image.IsOk()) {
+            wxLogNull no_error_dialog;
+            if (image.LoadFile(from_path(*file))) {
+                image.ClearAlpha();
+                image.Rescale(width, height, wxIMAGE_QUALITY_HIGH);
+                const unsigned char gray = 128;
+                image.SetRGB(wxRect(0, 0, width, frame), gray, gray, gray);
+                image.SetRGB(wxRect(0, height - frame, width, frame), gray, gray, gray);
+                image.SetRGB(wxRect(0, 0, frame, height), gray, gray, gray);
+                image.SetRGB(wxRect(width - frame, 0, frame, height), gray, gray, gray);
+            }
+        }
+        m_env_map_combobox->SetItemBitmap(i, image.IsOk() ? wxBitmap(image, -1, scale) : wxNullBitmap);
+    }
+    m_env_map_combobox->GetDropDown().SetAlignIcon(true);
 }
 
 wxWindow* PreferencesDialog::create_page_projects()

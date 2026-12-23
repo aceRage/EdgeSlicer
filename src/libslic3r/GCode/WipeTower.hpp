@@ -333,6 +333,22 @@ public:
     // Bambu tags) for Bambu Lab printers; false for a non-Bambu printer set to wipe_tower_type
     // Type 1, whose export reads the compatible tags.
     void set_bbl_gcode_tags(bool bbl) { m_bbl_gcode_tags = bbl; }
+    // Edge (consistent layer time PR 4, tests/design_consistent_layer_time.md 6.4): the time tower. The tower is printed
+    // on every layer at its full depth; a layer with no tool change prints the wall and `loops` loops inside it, all but
+    // the last between CLT_PACE tags (the G-code stage slows them down to spend the time a layer lacks), the last at
+    // conditioning_mm3_per_s (the part's outer-wall flow rate; 0 = the tower's wall speed). On a layer with tool changes
+    // only the outer wall is paced; the purges never are.
+    // conditioning: (print_z, mm3/s) of the part's outer walls, the slowest of the objects and regions printing an
+    // outer wall at that height (review #1528 (f)); a tower layer takes the slowest entry it covers, else the slowest
+    // of all (empty = the tower's wall speed).
+    void set_time_tower(int loops, std::vector<std::pair<float, float>> conditioning)
+    {
+        m_time_tower              = true;
+        m_time_tower_loops        = std::max(0, loops);
+        m_time_tower_conditioning = std::move(conditioning);
+        std::sort(m_time_tower_conditioning.begin(), m_time_tower_conditioning.end());
+    }
+    bool time_tower() const { return m_time_tower; }
     // Bambu Studio 2.9.1 (Print.cpp:4220, set_first_layer_flow_ratio): the process' initial_layer_flow_ratio, which
     // is bottom_solid_infill_flow_ratio here (Format/BambuKeyAliases.cpp), scales the tower's first-layer purge.
     void set_first_layer_flow_ratio(float flow_ratio) { m_first_layer_flow_ratio = flow_ratio; }
@@ -419,7 +435,16 @@ public:
 	// Iterates through prepared m_plan, generates ToolChangeResults and appends them to "result"
 	void generate(std::vector<std::vector<ToolChangeResult>> &result);
 
-	WipeTower::ToolChangeResult only_generate_out_wall();
+	// Edge (consistent layer time PR 4): pace = the wall between CLT_PACE tags.
+	WipeTower::ToolChangeResult only_generate_out_wall(bool pace = false);
+	// Edge (consistent layer time PR 4): the time tower's visit on a layer with no tool change: the wall (with_wall,
+	// paced) and the loops inside it (with_loops: all paced but the last, which conditions the nozzle at the
+	// outer wall's flow rate; with no loop that fits, the wall itself is that last loop).
+	WipeTower::ToolChangeResult time_tower_visit(bool with_wall, bool with_loops);
+	// The time tower's loops inside `wall` (tower-local, scaled), outermost first; fewer when the tower is too small.
+	Polygons time_tower_loops(const Polygon &wall) const;
+	// The time tower's wall at the tower's full depth (tower-local, scaled).
+	Polygon time_tower_wall();
 
     float get_depth() const { return m_wipe_tower_depth; }
     // The brim, or the room tower interface and nozzle-change run-ins need when that is wider: what the plate has to
@@ -665,6 +690,12 @@ private:
     }
 
 	bool   m_enable_timelapse_print = false;
+	// Edge (consistent layer time PR 4): see set_time_tower().
+	bool   m_time_tower              = false;
+	int    m_time_tower_loops        = 0;
+	std::vector<std::pair<float, float>> m_time_tower_conditioning;
+	// The conditioning rate (mm3/s) for the tower layer at m_z_pos, 0 when unknown.
+	float  time_tower_conditioning_rate() const;
 	bool   m_semm               = true; // Are we using a single extruder multimaterial printer?
 	bool   m_purge_in_prime_tower = false; // Do we purge in the prime tower?
     Vec2f  m_wipe_tower_pos; 			// Left front corner of the wipe tower in mm.
@@ -1102,7 +1133,10 @@ private:
     // The current layer's outer wall (rectangle or rib) around wt_box, cut open at its wall gaps (the tool
     // changes' start points and interface run-ins) when it has any. Returns the wall polygon (the brim
     // grows from it); extrude false only builds it.
-    Polygon print_outer_wall(WipeTowerWriter &writer, const box_coordinates &wt_box, float feedrate, bool extrude);
+    // Edge (consistent layer time PR 4): pace = between CLT_PACE tags (see set_time_tower()).
+    Polygon print_outer_wall(WipeTowerWriter &writer, const box_coordinates &wt_box, float feedrate, bool extrude, bool pace = false);
+    // The moves of print_outer_wall() (extrude true), without the pace tags.
+    void    print_outer_wall_moves(WipeTowerWriter &writer, const box_coordinates &wt_box, const Polygon &wall, float feedrate);
     // Tower interface steps around a purge; the writer stands at the start of the purge.
     void    interface_before_wipe(WipeTowerWriter &writer, const WipeTowerInfo::ToolChange &tool_change);
     void    interface_after_wipe(WipeTowerWriter &writer, const WipeTowerInfo::ToolChange &tool_change);
@@ -1142,7 +1176,8 @@ private:
     // Bambu Studio 2.9.1 wipe_line_spacing(): the row pitch of a purge, the line width on a contact (solid) change and on
     // the first layer, the block's gap otherwise.
     float              wipe_line_spacing(size_t tool, bool solid_toolchange) const;
-    ToolChangeResult   tool_change_new(size_t new_tool, bool solid_toolchange = false, bool solid_nozzlechange = false);
+    ToolChangeResult   tool_change_new(size_t new_tool, const WipeTowerInfo::ToolChange *planned, bool solid_toolchange = false,
+                                       bool solid_nozzlechange = false);
     ToolChangeResult   finish_layer_new(bool extrude_perimeter = true, bool extrude_fill = true, bool extrude_fill_wall = true)
     {
         return finish_layer_new(extrude_perimeter, extrude_fill, extrude_fill_wall, -1.f, false);

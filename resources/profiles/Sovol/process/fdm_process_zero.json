@@ -20,7 +20,7 @@
 	"exclude_object": "1",
 	"wall_infill_order": "inner wall/outer wall/infill",
 	"infill_direction": "45",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"internal_solid_infill_acceleration": "50%",
 	"initial_layer_acceleration": "1000",
 	"travel_acceleration": "40000",

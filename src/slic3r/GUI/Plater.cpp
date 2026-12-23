@@ -173,6 +173,9 @@
 #include "GLToolbar.hpp"
 #include "GUI_Preview.hpp"
 #include "Showcase/ShowcaseView.hpp"
+#include "Showcase/ShowcaseTextures.hpp"
+#include "libslic3r/RealisticEnvMaps.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "UVEditorCanvas.hpp"
 #include "3DBed.hpp"
 #include "PartPlate.hpp"
@@ -251,6 +254,9 @@
 #include "Gizmos/GLGizmoPaintSplit.hpp"
 
 #include <libslic3r/CutUtils.hpp>
+// glad must come before any header that pulls in the platform's GL/gl.h (wx/glcanvas.h does on Windows):
+// glad/gl.h stops with an error if gl.h was seen first. UVEditorCanvas.hpp above already includes it.
+#include <glad/gl.h>
 #include <wx/glcanvas.h>    // Needs to be last because reasons :-/
 #include <libslic3r/miniz_extension.hpp>
 #include <libslic3r/ZipWorkDir.hpp>
@@ -274,6 +280,7 @@
 #include "MultiAceSendDialog.hpp"
 #include "MultiAceSyncDialog.hpp"
 #include "SnapmakerLan.hpp"
+#include "WorkListAddPlate.hpp"
 #include "../Utils/MultiAceSend.hpp"
 #include "../Utils/MultiAceLoadout.hpp"
 #include "../Utils/MultiAceDevice.hpp"
@@ -13400,9 +13407,11 @@ struct Plater::priv
     //BBS: add popup object table logic
     //ObjectTableDialog* m_popup_table{ nullptr };
 
-#if ENABLE_ENVIRONMENT_MAP
-    GLTexture environment_texture;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // Realistic view's environment map, shared by every canvas; see Plater::get_realistic_env_map_id().
+    unsigned int realistic_env_map_id{ 0 };
+    std::string  realistic_env_map_setting; // the stored choice the texture was last resolved for
+    std::string  realistic_env_map_file;    // the path of the file the texture holds, or failed to load
+    bool         realistic_env_map_failed{ false };
     Mouse3DController mouse3d_controller;
     View3D* view3D;
     // BBS
@@ -14637,6 +14646,10 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
 Plater::priv::~priv()
 {
+    if (realistic_env_map_id != 0) {
+        glsafe(::glDeleteTextures(1, &realistic_env_map_id));
+        realistic_env_map_id = 0;
+    }
     if (config != nullptr)
         delete config;
     // Saves the database of visited (already shown) hints into hints.ini.
@@ -24065,6 +24078,7 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
         // afterwards deliberately overrides the special order.
         _obj->config.set_key_value("calib_flowrate_topinfill_special_order", new ConfigOptionBool(true));
         _obj->config.set_key_value("top_surface_fill_order", new ConfigOptionEnum<SurfaceFillOrder>(SurfaceFillOrder::Default));
+        _obj->config.set_key_value("top_surface_global_fill", new ConfigOptionBool(false));
 
         // extract flowrate from name, filename format: flowrate_xxx
         std::string obj_name = _obj->name;
@@ -27130,9 +27144,12 @@ static void show_bambu_connect_unavailable(wxWindow *parent, bool installed_but_
 
 void Plater::send_to_bambu_connect(bool all_plates)
 {
-    // Agent test mode: the hand-off opens bambu-connect:// in another program, past every other cut.
-    if (Slic3r::AgentTestMode::refuse("Bambu Connect hand-off"))
-        return;
+    // Agent test mode (--mcp), owner decision 2026-12-18: a stub, under the test copy's rules. The file is
+    // exported to <datadir>/mcp/out/bambu-connect (never the system temp folder, which is neither written
+    // nor pruned), Bambu Connect is never opened (the refusal is counted), no lifecycle event fires, and
+    // the plate history entry says stub (BambuConnect::HISTORY_CONNECTION_STUB). Outside agent mode
+    // everything runs as before.
+    const bool agent_stub = Slic3r::AgentTestMode::enabled();
     if (p->model.objects.empty())
         return;
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
@@ -27150,8 +27167,9 @@ void Plater::send_to_bambu_connect(bool all_plates)
         return;
     }
 
-    // Check first, so a missing Bambu Connect costs no export.
-    if (BambuConnect::detect_installed() == BambuConnect::Installed::No) {
+    // Check first, so a missing Bambu Connect costs no export. Agent stub skips install detection
+    // so history/toast can be exercised without Bambu Connect on the machine.
+    if (!agent_stub && BambuConnect::detect_installed() == BambuConnect::Installed::No) {
         show_bambu_connect_unavailable(this, false);
         return;
     }
@@ -27169,7 +27187,7 @@ void Plater::send_to_bambu_connect(bool all_plates)
         return;
     }
 
-    const std::string dir = BambuConnect::prepare_temp_dir();
+    const std::string dir = agent_stub ? BambuConnect::prepare_agent_stub_dir(data_dir()) : BambuConnect::prepare_temp_dir();
     if (dir.empty()) {
         show_error(this, _L("Could not create a temporary folder for the file to send to Bambu Connect."));
         return;
@@ -27182,12 +27200,13 @@ void Plater::send_to_bambu_connect(bool all_plates)
     // Plugin lifecycle events (flag ON only): the hand-off to Bambu Connect is a send whose printer
     // is chosen in Bambu Connect, so there is no device id. The name is the display name, never
     // the temporary path.
-    EDGE_LIFECYCLE_FIRE(LifecycleEvent::SendJobStarted,
+    // The agent stub is no send: no event.
+    EDGE_LIFECYCLE_FIRE_IF(!agent_stub, LifecycleEvent::SendJobStarted,
         ctx.name   = display_name;
         ctx.source = "bambu_connect";
         ctx.index  = plate_idx;);
-    EDGE_LIFECYCLE_ONLY(const auto bambu_connect_finished = [&display_name, plate_idx](bool ok, const char* why) {
-        EDGE_LIFECYCLE_FIRE(LifecycleEvent::SendJobFinished,
+    EDGE_LIFECYCLE_ONLY(const auto bambu_connect_finished = [&display_name, plate_idx, agent_stub](bool ok, const char* why) {
+        EDGE_LIFECYCLE_FIRE_IF(!agent_stub, LifecycleEvent::SendJobFinished,
             ctx.name   = display_name;
             ctx.source = "bambu_connect";
             ctx.index  = plate_idx;
@@ -27207,17 +27226,55 @@ void Plater::send_to_bambu_connect(bool all_plates)
     const std::string url = BambuConnect::build_import_url(output_u8, display_name);
     // The path holds the user's temp folder; log the leaf and the size only.
     BOOST_LOG_TRIVIAL(info) << "Send to Bambu Connect: " << (all_plates ? "all plates" : "plate") << ", file "
-                            << into_u8(from_path(output_path.filename())) << ", url length " << url.size();
-    if (!Slic3r::GUI::launch_default_browser(from_u8(url), wxBROWSER_NOBUSYCURSOR)) {
+                            << into_u8(from_path(output_path.filename())) << ", url length " << url.size()
+                            << (agent_stub ? " (agent test mode stub: file in the data folder, nothing launched)" : "");
+    bool url_opened = false;
+    if (agent_stub) {
+        // Stub: never open Bambu Connect or another program. In agent mode this answers false and counts
+        // and logs the refusal (AgentTestMode::refuse). History (as a stub) and the toast still run.
+        (void) BambuConnect::may_open_bambu_connect();
+    } else if (!Slic3r::GUI::launch_default_browser(from_u8(url), wxBROWSER_NOBUSYCURSOR)) {
         BOOST_LOG_TRIVIAL(warning) << "Send to Bambu Connect: the bambu-connect:// URL could not be opened";
         EDGE_LIFECYCLE_ONLY(bambu_connect_finished(false, "Bambu Connect could not be opened");)
         show_bambu_connect_unavailable(this, true);
         return;
+    } else {
+        url_opened = true;
     }
     EDGE_LIFECYCLE_ONLY(bambu_connect_finished(true, "");)
+
+    // Plate print history, like a plain upload: the file reached Bambu Connect, which picks the
+    // printer and may or may not start it, so the entry is "uploaded only" with no printer name.
+    // The agent stub opened nothing: it records a stub entry (connection bambu_connect_stub).
+    {
+        BambuConnect::Handoff handoff;
+        handoff.all_plates     = all_plates;
+        handoff.current_plate  = plates.get_curr_plate_index();
+        handoff.file_written   = true;
+        handoff.url_opened     = url_opened;
+        handoff.stub           = agent_stub;
+        handoff.file_path_utf8 = output_u8;
+        if (all_plates)
+            // The plates "Export all plate sliced file" puts in the file: sliced, with something printable.
+            for (int i = 0; i < plates.get_plate_count(); ++i) {
+                PartPlate *plate = plates.get_plate(i);
+                handoff.plate_in_file.push_back(plate != nullptr && plate->is_slice_result_ready_for_export());
+            }
+        const BambuConnect::HistoryRecord rec = BambuConnect::history_record_for(handoff);
+        if (rec.record) {
+            PlateHistoryRecorder::Send h;
+            h.plates     = rec.plates;
+            h.connection = rec.connection;
+            h.file_name  = rec.file_name;
+            h.action     = PlateHistory::Action::UploadedOnly;
+            PlateHistoryRecorder::record(h);
+        }
+    }
+
     p->notification_manager->push_notification(
         NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
-        format(_u8L("Sent \"%1%\" to Bambu Connect. Choose the printer and start the print there."), display_name));
+        agent_stub ? format(_u8L("Test copy: \"%1%\" was written to the data folder; Bambu Connect was not opened."), display_name) :
+                     format(_u8L("Sent \"%1%\" to Bambu Connect. Choose the printer and start the print there."), display_name));
 }
 
 void Plater::export_and_open_in_bambu_studio()
@@ -29302,8 +29359,35 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
             pDlg->offer_unload_at_end(unload_at_end_default);
     }
     PrintHostSendDialog& dlg = *pDlg;
+    // Work List (PR 4): "Add to Work List" next to Upload, for one plate (not a "send all" 3mf).
+    dlg.offer_work_list(plate_idx != PLATE_ALL_IDX && WorkListPlate::offered());
     dlg.init();
-    if (dlg.ShowModal() == wxID_OK) {
+    const int send_answer = dlg.ShowModal();
+    if (send_answer == PrintHostSendDialog::ID_ADD_TO_WORK_LIST) {
+        // Queue the plate with what the dialog shows; nothing is uploaded and nothing starts.
+        WorkListPlate::Options wl;
+        const std::string chosen = dlg.device_id();
+        // A device of this model is a Work List target (ph:<id>); the preset's own address is not
+        // (D21): that job goes to the model's pool.
+        wl.choice.printer_id = chosen.empty() ? std::string("host") : "ph:" + chosen;
+        for (const PrintHostDevices::Device& d : ph_devices)
+            if (!chosen.empty() && d.id == chosen)
+                wl.printer_name = d.display_name();
+        wl.choice.mapping_kind = "slots";
+        wl.choice.mapping_wire = dlg.filament_mapping();
+        nlohmann::json opts    = nlohmann::json::object();
+        if (!dlg.group().empty())   opts["group"] = dlg.group();
+        if (!dlg.storage().empty()) opts["storage"] = dlg.storage();
+        if (offer_unload_at_end)    opts["unload_at_end"] = dlg.unload_at_end();
+        if (dlg.qidi_timelapse() >= 0) opts["qidi_timelapse"] = dlg.qidi_timelapse();
+        for (const auto& kv : dlg.extendedInfo()) opts["extended"][kv.first] = kv.second;
+        wl.choice.options = opts;
+        wl.format         = use_3mf ? WorkListPlate::Format::Gcode3mf : WorkListPlate::Format::Gcode;
+        wl.file_name      = into_u8(dlg.filename().filename().wstring());
+        WorkListPlate::add_plate(plate_idx == PLATE_CURRENT_IDX ? get_partplate_list().get_curr_plate_index() : plate_idx, wl);
+        return;
+    }
+    if (send_answer == wxID_OK) {
         config->set_bool("open_device_tab_post_upload", dlg.switch_to_device_tab());
         // The device the dialog settled on: the job is rebuilt against it, so the upload goes to
         // that address whatever the preset holds.
@@ -32656,18 +32740,77 @@ void Plater::post_process_string_object_exception(StringObjectException &err)
     return;
 }
 
-#if ENABLE_ENVIRONMENT_MAP
-void Plater::init_environment_texture()
+unsigned int Plater::get_realistic_env_map_id()
 {
-    if (p->environment_texture.get_id() == 0)
-        p->environment_texture.load_from_file(resources_dir() + "/images/Pmetal_001.png", false, GLTexture::SingleThreaded, false);
+    // Loaded on first use and again once another map is picked, with the GL context current. A failed load is not
+    // retried every frame, but is once the choice changes. Disabling it is such a change, which frees the texture.
+    const std::string setting = wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
+    const bool        changed = setting != p->realistic_env_map_setting;
+    if (changed) {
+        if (p->realistic_env_map_id != 0) {
+            glsafe(::glDeleteTextures(1, &p->realistic_env_map_id));
+            p->realistic_env_map_id = 0;
+        }
+        p->realistic_env_map_setting = setting;
+        p->realistic_env_map_failed  = false;
+    }
+    if (setting.empty() || setting == SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED)
+        return 0;
+    if (changed) {
+        const std::vector<boost::filesystem::path> files =
+            realistic_env_map_files(boost::filesystem::path(resources_dir()), boost::filesystem::path(data_dir()));
+        const boost::filesystem::path file = resolve_realistic_env_map(setting, files);
+        p->realistic_env_map_file          = file.string();
+        const bool missing                 = std::find_if(files.begin(), files.end(), [&setting](const boost::filesystem::path &f) {
+                                 return f.filename().string() == setting;
+                             }) == files.end();
+        if (missing && !file.empty())
+            BOOST_LOG_TRIVIAL(warning) << "The realistic view environment map \"" << setting << "\" is not in env_maps, drawing \""
+                                       << p->realistic_env_map_file << "\" instead";
+    }
+    if (p->realistic_env_map_id == 0 && !p->realistic_env_map_failed) {
+        const std::string &file = p->realistic_env_map_file;
+        // Showcase already decodes PNG and JPEG and uploads a mipmapped 2D texture; reuse that path.
+        ShowcaseImage image;
+        GLint         max_size = 0;
+        glsafe(::glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size));
+        max_size = std::min(max_size, 4096);
+        bool loaded = !file.empty() && showcase_load_rgba_file(file, image);
+        if (loaded) {
+            const int longer = std::max(image.width, image.height);
+            if (max_size > 0 && longer > max_size) {
+                const int nw = std::max(1, int(std::lround(double(image.width) * max_size / longer)));
+                const int nh = std::max(1, int(std::lround(double(image.height) * max_size / longer)));
+                std::vector<uint8_t> scaled(size_t(nw) * size_t(nh) * 4);
+                for (int y = 0; y < nh; ++y) {
+                    const int sy = std::min(image.height - 1, y * image.height / nh);
+                    for (int x = 0; x < nw; ++x) {
+                        const int sx = std::min(image.width - 1, x * image.width / nw);
+                        std::copy_n(image.rgba.data() + (size_t(sy) * size_t(image.width) + size_t(sx)) * 4, 4,
+                                    scaled.data() + (size_t(y) * size_t(nw) + size_t(x)) * 4);
+                    }
+                }
+                image.width  = nw;
+                image.height = nh;
+                image.rgba.swap(scaled);
+            }
+            p->realistic_env_map_id = showcase_upload_texture(image, true);
+            loaded                  = p->realistic_env_map_id != 0;
+        }
+        if (!loaded) {
+            p->realistic_env_map_failed = true;
+            BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map \"" << file << "\"";
+        } else {
+            // The longitude wraps around; the latitude stops at the poles, where repeating would blend the top row
+            // into the bottom one. showcase_upload_texture(repeat=true) repeats both axes, so clamp T here.
+            glsafe(::glBindTexture(GL_TEXTURE_2D, p->realistic_env_map_id));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+        }
+    }
+    return p->realistic_env_map_id;
 }
-
-unsigned int Plater::get_environment_texture_id() const
-{
-    return p->environment_texture.get_id();
-}
-#endif // ENABLE_ENVIRONMENT_MAP
 
 const BuildVolume& Plater::build_volume() const
 {

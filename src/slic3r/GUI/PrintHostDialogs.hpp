@@ -2,6 +2,7 @@
 #define slic3r_PrintHostSendDialog_hpp_
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -103,6 +104,15 @@ public:
     // is no print to end.
     bool unload_at_end() const;
 
+    // ---- "Add to Work List" (design tests/design_work_list_queue.md, PR 4) ----
+    //
+    // Call before init() to offer the button (Developer mode, and only on the plain print-host
+    // send: the Snapmaker connect flow goes on to its pre-print page whatever the dialog answers).
+    // The dialog then ends with ID_ADD_TO_WORK_LIST and the caller queues the plate with what the
+    // dialog shows (device, file name, mapping, options) instead of uploading anything.
+    static constexpr int ID_ADD_TO_WORK_LIST = wxID_ADD;
+    void offer_work_list(bool on) { m_offer_work_list = on; }
+
     const boost::filesystem::path origin_path() { return m_ori_file_path; }
 
     virtual void EndModal(int ret) override;
@@ -131,6 +141,9 @@ protected:
     void update_creality_mapping_enabled();
     // Upload / Upload and Print, both off while a Creality probe is still on its worker.
     void set_send_enabled(bool on);
+    // The "Add to Work List" button when offered (offer_work_list): every init() adds it before
+    // Cancel. It ends the dialog with ID_ADD_TO_WORK_LIST once `validate` accepts the file name.
+    void add_work_list_button(const std::function<bool(const wxString&)>& validate);
     // Creality K3 holders: show the two colours, no popup.
     // Happy Hare / AFC: the tiles show the gates or lanes and what is in them, nothing more. The
     // probe reads them, but no gate or lane mapping is sent at start (the printer's own tool-to-gate
@@ -228,6 +241,7 @@ protected:
     std::shared_ptr<ProbeToken>           m_probe_token;
     std::thread                           m_probe_thread;
     bool                                  m_probe_pending { false };
+    bool                                  m_offer_work_list { false };
     // The end-of-print unload, when this printer is a Snapmaker tool changer.
     bool                                  m_offer_unload { false };
     bool                                  m_unload_default { false };

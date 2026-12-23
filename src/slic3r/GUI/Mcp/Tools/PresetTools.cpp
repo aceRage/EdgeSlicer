@@ -11,10 +11,15 @@
 // Edge, settings reach (2026-12-12): settings_get / settings_set also reach an object's, a part's and a height range's
 // own settings (upstream's `target`), as the object list's settings rows do.
 //
-// Not ported: preset_save / rename / delete / install, the filament slot commands, the Preferences commands
+// Edge, vendor seed (mcp/gaps-01): vendor_list and preset_add_system enable system printer models in the
+// scratch datadir (AppConfig models / variants) so preset_list / preset_select can reach BBL, Elegoo, etc.
+// Without a restart. Default materials of newly enabled models are marked installed.
+//
+// Not ported: preset_save / rename / delete, the filament slot commands, the Preferences commands
 // (preferences_get / preferences_set), plate settings.
 
 #include "libslic3r/AsciiCtype.hpp"
+#include "slic3r/GUI/Mcp/McpFileRules.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
@@ -35,7 +40,11 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Utils.hpp"
+#include "slic3r/Utils/PresetUpdater.hpp"
 
+#include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -388,6 +397,32 @@ json target_settings_set(const TargetArgs& t, const std::vector<std::pair<std::s
     return out;
 }
 
+// Edge (mcp gaps PR-01 review fix): the vendor ids vendor_list enumerates, the only ones preset_add_system takes (it
+// uses the id as a file and folder name). The vendors loaded into the data folder, and the stems of the app's
+// resources/profiles/*.json except the filament library, "blacklist" and "Custom".
+std::vector<std::string> system_vendor_ids(PresetBundle& bundle)
+{
+    namespace fs = boost::filesystem;
+    std::vector<std::string> ids;
+    for (const auto& [vendor_id, profile] : bundle.vendors)
+        if (profile.valid() && vendor_id != PresetBundle::ORCA_FILAMENT_LIBRARY)
+            ids.push_back(vendor_id);
+    const fs::path            rsrc = fs::path(resources_dir()) / "profiles";
+    boost::system::error_code ec;
+    if (!fs::is_directory(rsrc, ec))
+        return ids;
+    for (fs::directory_iterator it(rsrc, ec), end; !ec && it != end; it.increment(ec)) {
+        boost::system::error_code ig;
+        if (!fs::is_regular_file(it->path(), ig) || it->path().extension() != ".json")
+            continue;
+        const std::string stem = it->path().stem().string();
+        if (stem == PresetBundle::ORCA_FILAMENT_LIBRARY || stem == "blacklist" || stem == "Custom")
+            continue;
+        ids.push_back(stem);
+    }
+    return ids;
+}
+
 } // namespace
 
 json preset_selection_json()
@@ -405,6 +440,232 @@ json preset_selection_json()
 
 void register_preset_tools(CommandCatalog& catalog)
 {
+    NativeCommand vendors = inspect_tool(
+        "vendor_list", L("List system vendors"),
+        "System printer vendors: those already loaded into this scratch datadir (`installed: true`, with models and "
+        "enabled nozzle variants) and those still only in the app's resources (`installed: false`; call "
+        "`preset_add_system` to copy them into the datadir and enable models). The filament library is omitted. "
+        "`query` keeps vendors or models whose id or name contains the text, case ignored.",
+        object_schema({{"query", prop("string", "Keep vendors or models containing this text.")}}),
+        [](const json& args, ToolContext& ctx) {
+            std::string query = arg_string(args, "query");
+            std::transform(query.begin(), query.end(), query.begin(), [](char c) { return Slic3r::ascii_tolower(c); });
+            return ToolResult::ok(ctx.run_ui([query] {
+                PresetBundle& bundle = ui_bundle();
+                AppConfig*    conf   = wxGetApp().app_config;
+                if (conf == nullptr)
+                    fail("not_ready", "The app config is not up yet");
+                json               vendors = json::array();
+                std::set<std::string> listed;
+                auto matches_query = [&query](std::string a, std::string b = {}) {
+                    if (query.empty())
+                        return true;
+                    std::transform(a.begin(), a.end(), a.begin(), [](char c) { return Slic3r::ascii_tolower(c); });
+                    std::transform(b.begin(), b.end(), b.begin(), [](char c) { return Slic3r::ascii_tolower(c); });
+                    return a.find(query) != std::string::npos || (!b.empty() && b.find(query) != std::string::npos);
+                };
+                for (const auto& [vendor_id, profile] : bundle.vendors) {
+                    if (!profile.valid() || vendor_id == PresetBundle::ORCA_FILAMENT_LIBRARY)
+                        continue;
+                    json models = json::array();
+                    for (const auto& m : profile.models) {
+                        if (m.technology != ptFFF)
+                            continue;
+                        if (!matches_query(m.id, m.name) && !matches_query(vendor_id, profile.name))
+                            continue;
+                        json variants = json::array();
+                        int  enabled  = 0;
+                        for (const auto& v : m.variants) {
+                            const bool on = conf->get_variant(vendor_id, m.id, v.name);
+                            if (on)
+                                ++enabled;
+                            variants.push_back({{"nozzle", v.name}, {"enabled", on}});
+                        }
+                        models.push_back({{"id", m.id},
+                                          {"name", m.name},
+                                          {"variants", std::move(variants)},
+                                          {"enabled_count", enabled}});
+                    }
+                    if (!matches_query(vendor_id, profile.name) && models.empty())
+                        continue;
+                    vendors.push_back({{"id", vendor_id},
+                                       {"name", profile.name},
+                                       {"installed", true},
+                                       {"models", std::move(models)}});
+                    listed.insert(vendor_id);
+                }
+                // Vendors shipped in resources but not yet copied into this scratch system/ folder.
+                namespace fs = boost::filesystem;
+                const fs::path rsrc = fs::path(resources_dir()) / "profiles";
+                if (fs::is_directory(rsrc)) {
+                    for (fs::directory_iterator it(rsrc), end; it != end; ++it) {
+                        if (!fs::is_regular_file(it->path()) || it->path().extension() != ".json")
+                            continue;
+                        const std::string vendor_id = it->path().stem().string();
+                        if (vendor_id == PresetBundle::ORCA_FILAMENT_LIBRARY || vendor_id == "blacklist" ||
+                            vendor_id == "Custom" || listed.count(vendor_id))
+                            continue;
+                        std::string display = vendor_id;
+                        try {
+                            boost::nowide::ifstream ifs(it->path().string());
+                            json                    root;
+                            ifs >> root;
+                            if (root.contains("name") && root["name"].is_string())
+                                display = root["name"].get<std::string>();
+                        } catch (...) {}
+                        if (!matches_query(vendor_id, display))
+                            continue;
+                        vendors.push_back({{"id", vendor_id},
+                                           {"name", display},
+                                           {"installed", false},
+                                           {"models", json::array()}});
+                    }
+                }
+                return json{{"vendors", std::move(vendors)}};
+            }));
+        });
+    vendors.group = "Presets";
+    catalog.add(vendors);
+
+    NativeCommand add_system = change_tool(
+        "preset_add_system", L("Enable system printer"), "Presets",
+        "Enable one or more system printer models in this scratch datadir (what the Printer Selection wizard writes "
+        "into EdgeSlicer.conf's models list), so their presets become visible to `preset_list` / `preset_select` "
+        "without a restart. If the vendor is not yet in the datadir's system folder (`vendor_list` shows "
+        "`installed: false`), it is copied from the app's resources first (same as the wizard). `vendor` is the "
+        "bundle id (\"BBL\", \"Elegoo\", \"Snapmaker\", …). With only `vendor`, every FFF model is enabled. With "
+        "`model`, that model alone (id or display name). `nozzle` limits to one diameter (default: every nozzle). "
+        "Default materials of newly enabled models are marked installed. Does not select a printer; call "
+        "`preset_select` afterwards. Refused while a slice runs. `vendor` must be an id `vendor_list` gives, spelled "
+        "exactly (no_such_vendor otherwise). Copying in a new vendor reloads every preset, so with unsaved preset "
+        "edits it is refused (unsaved_changes) unless `unsaved` is \"discard\". Not undoable. In a test copy every "
+        "system printer's address, URL, credential, certificate, port name and serial number keys are emptied when "
+        "presets load (host_type stays), so an installed printer points nowhere.",
+        object_schema({{"vendor", prop("string", "Vendor bundle id from vendor_list (BBL, Elegoo, …).")},
+                       {"model", prop("string", "One printer model id or name; omit to enable every FFF model of the vendor.")},
+                       {"nozzle", prop("string", "One nozzle diameter such as \"0.4\"; omit to enable every nozzle of the model(s).")},
+                       {"unsaved", enum_prop({"refuse", "discard"}, "Unsaved preset edits when a new vendor is loaded: refuse (default) or discard them.")}},
+                      {"vendor"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string vendor  = arg_string(args, "vendor");
+            const std::string model   = arg_string(args, "model");
+            const std::string nozzle  = arg_string(args, "nozzle");
+            const std::string unsaved = arg_string(args, "unsaved", "refuse");
+            return ToolResult::ok(ctx.run_ui([vendor, model, nozzle, unsaved] {
+                namespace fs = boost::filesystem;
+                Plater&       plater = ui_plater();
+                PresetBundle& bundle = ui_bundle();
+                AppConfig*    conf   = wxGetApp().app_config;
+                if (conf == nullptr)
+                    fail("not_ready", "The app config is not up yet");
+                if (plater.is_background_process_slicing())
+                    fail("slicing", "A slice is running: wait for it (app_wait) first");
+                if (vendor.empty())
+                    fail("invalid_argument", "vendor is required");
+                if (vendor == PresetBundle::ORCA_FILAMENT_LIBRARY)
+                    fail("invalid_argument", "ORCA filament library is not a printer vendor");
+                // Review fix: the id becomes a file and folder name below (resources/profiles/<id>.json,
+                // <datadir>/system/<id>, removed and re-created by install_bundles_rsrc). Only an id vendor_list
+                // enumerates, spelled exactly, gets past this line; nothing before it asks the file system.
+                if (const FileRefusal refusal = check_vendor_id(vendor, system_vendor_ids(bundle)))
+                    fail(refusal.code, refusal.message);
+
+                bool installed_bundle = false;
+                if (bundle.vendors.find(vendor) == bundle.vendors.end() || !bundle.vendors.find(vendor)->second.valid()) {
+                    // Loading the new vendor rebuilds every preset collection, which drops unsaved preset edits:
+                    // refuse as preset_select does, unless the caller said to drop them.
+                    if (unsaved != "discard" &&
+                        (bundle.printers.current_is_dirty() || bundle.prints.current_is_dirty() || bundle.filaments.current_is_dirty()))
+                        throw ToolFailure("The presets have unsaved edits that loading a new vendor would drop. Pass unsaved: "
+                                          "\"discard\" to drop them.",
+                                          {{"code", "unsaved_changes"}, {"dirty", dirty_json(bundle)}});
+                    const fs::path rsrc_json = fs::path(resources_dir()) / "profiles" / (vendor + ".json");
+                    if (!fs::exists(rsrc_json))
+                        fail("no_such_vendor", "No system vendor \"" + vendor + "\" in resources: see vendor_list");
+                    PresetUpdater* updater = wxGetApp().get_preset_updater();
+                    if (updater == nullptr)
+                        fail("not_ready", "The preset updater is not up yet");
+                    if (!updater->install_bundles_rsrc(std::vector<std::string>{vendor}, false))
+                        fail("install_failed", "Could not copy vendor \"" + vendor + "\" from resources into this datadir");
+                    // Reload system+user presets so the new vendor is in the bundle; selection follows app_config.
+                    bundle.load_presets(*conf, ForwardCompatibilitySubstitutionRule::Enable);
+                    wxGetApp().load_current_presets(false, false);
+                    installed_bundle = true;
+                }
+
+                const auto vit = bundle.vendors.find(vendor);
+                if (vit == bundle.vendors.end() || !vit->second.valid())
+                    fail("no_such_vendor", "Vendor \"" + vendor + "\" did not load after install: see vendor_list");
+                const VendorProfile& profile = vit->second;
+
+                std::vector<const VendorProfile::PrinterModel*> targets;
+                for (const auto& m : profile.models) {
+                    if (m.technology != ptFFF)
+                        continue;
+                    if (!model.empty() && m.id != model && m.name != model)
+                        continue;
+                    targets.push_back(&m);
+                }
+                if (targets.empty()) {
+                    if (!model.empty())
+                        fail("no_such_model",
+                             "Vendor \"" + vendor + "\" has no FFF model \"" + model + "\": see vendor_list");
+                    fail("no_such_model", "Vendor \"" + vendor + "\" has no FFF models");
+                }
+
+                json enabled = json::array();
+                int  newly   = 0;
+                for (const VendorProfile::PrinterModel* m : targets) {
+                    std::vector<std::string> nozzles;
+                    for (const auto& v : m->variants) {
+                        if (!nozzle.empty() && v.name != nozzle)
+                            continue;
+                        nozzles.push_back(v.name);
+                    }
+                    if (nozzles.empty()) {
+                        if (!nozzle.empty() && !model.empty())
+                            fail("no_such_nozzle",
+                                 "Model \"" + m->id + "\" has no nozzle \"" + nozzle + "\": see vendor_list");
+                        continue;
+                    }
+                    json model_nozzles = json::array();
+                    for (const std::string& n : nozzles) {
+                        const bool was = conf->get_variant(vendor, m->id, n);
+                        conf->set_variant(vendor, m->id, n, true);
+                        if (!was)
+                            ++newly;
+                        model_nozzles.push_back(n);
+                    }
+                    enabled.push_back({{"vendor", vendor}, {"model", m->id}, {"name", m->name}, {"nozzles", std::move(model_nozzles)}});
+                }
+                if (enabled.empty())
+                    fail("no_such_nozzle", "No matching nozzle variants to enable");
+
+                bundle.load_installed_printers(*conf);
+                bundle.refresh_enabled_presets(*conf);
+                conf->save();
+
+                Sidebar& sidebar = wxGetApp().sidebar();
+                sidebar.update_presets(Preset::TYPE_PRINTER);
+                sidebar.update_presets(Preset::TYPE_FILAMENT);
+                sidebar.update_presets(Preset::TYPE_PRINT);
+                if (installed_bundle)
+                    wxGetApp().load_current_presets(false, false);
+
+                int visible_printers = 0;
+                for (const Preset& p : bundle.printers)
+                    if (p.is_visible && p.is_system)
+                        ++visible_printers;
+
+                return json{{"enabled", std::move(enabled)},
+                            {"newly_enabled_variants", newly},
+                            {"installed_bundle", installed_bundle},
+                            {"system_printers_visible", visible_printers},
+                            {"selection", selection_json(bundle)}};
+            }));
+        });
+    catalog.add(add_system);
+
     NativeCommand list = inspect_tool(
         "preset_list", L("List presets"),
         "The presets of one type the selectors offer (shown, and fitting the selected printer for process and "
@@ -586,8 +847,8 @@ void register_preset_tools(CommandCatalog& catalog)
         "`values` (its own value, null where it has none), `effective` (what it prints with: its own, else the object's, "
         "else the process preset's) and `overrides` (every key it sets). Without `keys`, `values` holds its overrides, and "
         "an object's reply lists its `parts` (index, name, kind, overrides) and `height_ranges` (min_z, max_z, "
-        "overrides). A key the target does not take goes to `unknown`. The prime tower's place on a plate "
-        "(wipe_tower_x / wipe_tower_y) is read with project_get_settings.",
+        "overrides). A key the target does not take goes to `unknown`. The project's own keys (wipe_tower_x / "
+        "wipe_tower_y, flush_volumes_matrix, flush_multiplier, filament_map*) are read with project_get_settings.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"keys", {{"type", "array"}, {"items", {{"type", "string"}}}, {"maxItems", 200}, {"description", "Setting names; default: the modified ones."}}},
                        {"target", target_prop},
@@ -645,20 +906,23 @@ void register_preset_tools(CommandCatalog& catalog)
         "settings_set", L("Change settings"), "Presets",
         "Change settings of the selected printer, process (default) or filament preset, as edits in its settings tab "
         "do: they stay unsaved edits of that preset (settings_get lists them as `modified`), and nothing is saved as a "
-        "preset. `values` maps setting names to values: text in the form a preset file has, or a number, a boolean, or a "
-        "list for a per-filament or per-extruder setting. All are checked before any is applied. Refused, with code "
-        "refused_key and the key's class: where a printer is reached (print_host, host_type, printhost_*, ...), what "
-        "runs a program (post_process*, plugin keys) and files the app opens by itself (bed_custom_model, "
-        "bed_custom_texture). The app's own preferences are not settings of a preset and cannot be reached. If a "
-        "value makes the app ask something (a setting that conflicts with another), the reply is blocked_by_dialog: "
-        "answer with dialog_answer, then app_wait the job. A slice made earlier is no longer current afterwards.\n"
+        "preset. An undo does not revert a preset-scoped change (same as the app: preset edits are outside the project "
+        "undo stack). `values` maps setting names to values: text in the form a preset file has, or a number, a "
+        "boolean, or a list for a per-filament or per-extruder setting. All are checked before any is applied. "
+        "Refused, with code refused_key and the key's class: where a printer is reached (print_host, host_type, "
+        "printhost_*, ...), what runs a program (post_process*, plugin keys) and files the app opens by itself "
+        "(bed_custom_model, bed_custom_texture). The app's own preferences are not settings of a preset and cannot be "
+        "reached. If a value makes the app ask something (a setting that conflicts with another), the reply is "
+        "blocked_by_dialog: answer with dialog_answer, then app_wait the job. A slice made earlier is no longer "
+        "current afterwards.\n"
         "With `target` object, part or height_range it sets what that object, part or height range carries itself, as "
         "its settings in Prepare's object list do: the keys it takes (process settings: an object's object and region "
         "settings, a part's region and part support settings, a height range's layer_height and region settings; and "
         "extruder, its filament from 1, 0 for the default). null removes an override (a height range keeps its "
-        "layer_height). One undo step; the object list shows the object's settings row. Refused with unknown_key: a key "
-        "the target does not take. The prime tower's place on a plate (wipe_tower_x / wipe_tower_y) is set with "
-        "project_set_settings, and refused here with code project_key.",
+        "layer_height). One undo step (undo reverts it); the object list shows the object's settings row. Refused "
+        "with unknown_key: a key the target does not take. The project's own keys (wipe_tower_x / wipe_tower_y, "
+        "flush_volumes_matrix, flush_multiplier, filament_map*) are set with project_set_settings, and refused here "
+        "with code project_key.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"values", {{"type", "object"}, {"minProperties", 1}, {"maxProperties", 100}, {"description", "Setting name to value; null removes an object's override."}}},
                        {"target", target_prop},
@@ -679,8 +943,8 @@ void register_preset_tools(CommandCatalog& catalog)
                 if (!cls.empty())
                     throw ToolFailure("settings_set does not change " + it.key() + ": " + refused_class_reason(cls),
                                       {{"code", "refused_key"}, {"key", it.key()}, {"class", cls}});
-                if (is_plate_position_key(it.key()))
-                    throw ToolFailure(it.key() + " is a plate's prime tower position: use project_set_settings {plate, values}",
+                if (is_project_setting_key(it.key()))
+                    throw ToolFailure(it.key() + " is a project setting: use project_set_settings {values}",
                                       {{"code", "project_key"}, {"key", it.key()}});
                 if (it.value().is_null()) {
                     if (t.target == OverrideTarget::Global)

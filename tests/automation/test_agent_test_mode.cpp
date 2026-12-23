@@ -199,15 +199,21 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
 {
     const std::string text = GUI::Mcp::server_info().instructions;
     CHECK(text.size() < 4096);
-    for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list", "dialog_answer", "widget_click", "widget_set {", "window_screenshot",
-                               "project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list",
-                               "plate_select", "plate_slice", "job_cancel", "view_set", "preset_list", "preset_select", "settings_get", "settings_set",
+    for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list", "window_set", "dialog_answer", "widget_click", "widget_set {", "window_screenshot",
+                               "project_new", "project_open", "project_import", "project_save", "project_list", "project_select",
+                               "project_close", "undo", "redo", "object_list", "object_select",
+                               "add_shape", "add_volume", "transform_objects", "set_instance_count", "delete_objects",
+                               "add_height_range", "move_height_range", "delete_height_ranges", "get_layer_height_profile",
+                               "set_layer_height_profile", "paint_facets", "clear_painting",
+                               "get_painting", "plate_arrange", "plate_list",
+                               "plate_select", "plate_slice", "get_gcode_layers", "export_gcode", "job_cancel", "view_set", "vendor_list", "preset_add_system",
+                               "preset_list", "preset_select", "settings_get", "settings_set",
                                "settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings",
                                "skip_objects_sample"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.
     for (const char* absent : {"dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_save_screenshot", "recording_",
-                               "widget_set_value", "keyboard_press", "mouse_gesture", "page_buttons", "script_run", "replay_", "action_run", "preset_save", "preset_delete", "preferences_", "object_settings", "project_export", "plate_export"})
+                               "widget_set_value", "keyboard_press", "mouse_gesture", "page_buttons", "script_run", "replay_", "action_run", "preset_save", "preset_delete", "preferences_", "object_settings", "project_export", "plate_export", "export_sla"})
         CHECK(text.find(absent) == std::string::npos);
 }
 

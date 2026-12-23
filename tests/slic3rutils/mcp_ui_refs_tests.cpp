@@ -4,6 +4,8 @@
 
 #include <catch2/catch.hpp>
 
+#include "plain_wx_app.hpp"
+
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/Mcp/UiRefs.hpp"
@@ -206,7 +208,19 @@ TEST_CASE("Mcp: a combo box names its rows on its line, a long list cut short an
     UiNode combo = node("w9", "combo", "Sparse infill pattern", 1);
     combo.value  = "Grid";
     combo.note   = options_note({"Grid", "Gyroid", "Honeycomb"}, 2);
-    CHECK(format_snapshot({combo}, 0).find("options: Grid | Gyroid (+1 more)") != std::string::npos);
+    combo.selection = 0;
+    const std::string line = format_snapshot({combo}, 0);
+    CHECK(line.find("options: Grid | Gyroid (+1 more)") != std::string::npos);
+    CHECK(line.find("selected=0") != std::string::npos);
+
+    // Duplicate labels: agents need the index, not only the value string.
+    UiNode filament = node("w20", "combo", "Feature filament", 1);
+    filament.value  = "PLA";
+    filament.selection = 2;
+    filament.note   = options_note({"PLA", "PLA", "PLA"}, 12);
+    const std::string fil = format_snapshot({filament}, 0);
+    CHECK(fil.find("= \"PLA\"") != std::string::npos);
+    CHECK(fil.find("selected=2") != std::string::npos);
 }
 
 // ---- Edge: what a person can see (off-screen controls) ------------------------------------------
@@ -411,13 +425,7 @@ TEST_CASE("Mcp: a field that holds a secret shows no value", "[Mcp][Edge]")
         }
         ~LocaleGuard() { std::setlocale(LC_ALL, saved.c_str()); }
     } locale_guard;
-    if (wxApp::GetInstance() == nullptr) {
-        wxApp::SetInstance(new wxApp());
-        static wxChar  arg0[] = wxT("slic3rutils_tests");
-        static wxChar* argv[] = {arg0, nullptr};
-        static int     argc   = 1;
-        REQUIRE(wxEntryStart(argc, argv));
-    }
+    PlainWxApp wx_app;
     auto* frame    = new wxFrame(nullptr, wxID_ANY, "t");
     auto* plain    = new wxTextCtrl(frame, wxID_ANY, "0.2", wxPoint(200, 0), wxSize(80, 24));
     auto* password = new wxTextCtrl(frame, wxID_ANY, "hunter2", wxPoint(200, 40), wxSize(80, 24), wxTE_PASSWORD);
@@ -440,17 +448,6 @@ TEST_CASE("Mcp: a field that holds a secret shows no value", "[Mcp][Edge]")
 
 namespace {
 
-void ensure_wx_for_mcp_tests()
-{
-    if (wxApp::GetInstance() != nullptr)
-        return;
-    wxApp::SetInstance(new wxApp());
-    static wxChar  arg0[] = wxT("slic3rutils_tests");
-    static wxChar* argv[] = {arg0, nullptr};
-    static int     argc   = 1;
-    REQUIRE(wxEntryStart(argc, argv));
-}
-
 struct McpLocaleGuard
 {
     std::string saved;
@@ -463,6 +460,19 @@ struct McpLocaleGuard
 };
 
 } // namespace
+
+TEST_CASE("A window test case leaves no wx app behind", "[PlainWxApp]")
+{
+    McpLocaleGuard   locale_guard;
+    const auto* const before = wxApp::GetInstance();
+    {
+        PlainWxApp wx_app;
+        REQUIRE(wxApp::GetInstance() != nullptr);
+        CHECK(wxApp::GetInstance() != before);
+    }
+    CHECK(wxApp::GetInstance() == before);
+    CHECK(before == nullptr); // nor did a case before this one
+}
 
 TEST_CASE("Mcp: a button name stands for its standard id", "[Mcp][Edge]")
 {
@@ -483,7 +493,7 @@ TEST_CASE("Mcp: a button name stands for its standard id", "[Mcp][Edge]")
 TEST_CASE("Mcp: a toolbar's buttons are listed with label and state; its spacers and labels are not", "[Mcp][Edge]")
 {
     McpLocaleGuard locale_guard;
-    ensure_wx_for_mcp_tests();
+    PlainWxApp wx_app;
     // The frame is made and never shown, and the bar is not laid out: only what the items hold is read.
     auto* frame = new wxFrame(nullptr, wxID_ANY, "t");
     auto* bar   = new wxAuiToolBar(frame, wxID_ANY);
@@ -525,7 +535,7 @@ TEST_CASE("Mcp: a toolbar's buttons are listed with label and state; its spacers
 TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; other dialogs are not", "[Mcp][Edge]")
 {
     McpLocaleGuard locale_guard;
-    ensure_wx_for_mcp_tests();
+    PlainWxApp wx_app;
     // The dialogs are made and never shown: nothing here calls ShowModal().
     wxFileDialog file(nullptr, "Save as");
     wxDirDialog  folder(nullptr, "Choose a folder");
@@ -545,7 +555,7 @@ TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; othe
 TEST_CASE("Mcp: a dialog's button is pressed through its own handler, and a disabled one is not", "[Mcp][Edge]")
 {
     McpLocaleGuard locale_guard;
-    ensure_wx_for_mcp_tests();
+    PlainWxApp wx_app;
     wxDialog dialog(nullptr, wxID_ANY, "Unsaved changes");
     auto*    save    = new wxButton(&dialog, wxID_SAVE, "&Save");
     auto*    discard = new wxButton(&dialog, 15100, "Do&n't save");
@@ -583,7 +593,7 @@ TEST_CASE("Mcp: a dialog's button is pressed through its own handler, and a disa
 TEST_CASE("Mcp: a dialog asked to close gets its own close handler, which may refuse", "[Mcp][Edge]")
 {
     McpLocaleGuard locale_guard;
-    ensure_wx_for_mcp_tests();
+    PlainWxApp wx_app;
     // Never shown: closing only hands the close event to the dialog.
     wxDialog dialog(nullptr, wxID_ANY, "Keeps its size");
     int      asked  = 0;

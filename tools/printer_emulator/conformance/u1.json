@@ -57,6 +57,7 @@
   "name": {"status": "not_in_protocol", "note": "hub/snapmaker_lan.json"},
   "nozzle<n>": {"status": "not_in_protocol", "note": "the controls' heater ids"},
   "nozzle_diameter": {"status": "provided"},
+  "nozzle_volume_type": {"status": "provided"},
   "nozzles": {"status": "not_in_protocol", "note": "EdgeSlicer's own printer rows"},
   "online": {"status": "not_in_protocol", "note": "EdgeSlicer's own printer rows"},
   "port": {"status": "not_in_protocol", "note": "hub/snapmaker_lan.json"},

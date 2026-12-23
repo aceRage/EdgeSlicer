@@ -69,9 +69,12 @@
 #include <string_view>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include <boost/format.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/log/trivial.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/nowide/convert.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -3857,6 +3860,12 @@ bool GUI_App::on_init_inner()
     // supplied as argument to --datadir; in that case we should still run the wizard
     preset_bundle->setup_directories();
     profiler.mark("preset_bundle->setup_directories");
+
+    // The folder the user copies environment maps to. The app runs without it.
+    boost::system::error_code env_maps_ec;
+    boost::filesystem::create_directory(boost::filesystem::path(data_dir()) / "env_maps", env_maps_ec);
+    if (env_maps_ec)
+        BOOST_LOG_TRIVIAL(warning) << "Unable to create the env_maps folder: " << env_maps_ec.message();
 
     copy_web_resources();
     profiler.mark("copy_web_resources");
@@ -9023,36 +9032,44 @@ void GUI_App::open_themes()
 void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_option)
 {
     bool app_layout_changed = false;
+    bool need_recreate_gui = false;
+    std::string pending_language;
     // Orca #13538: FXAA, the FPS cap and the FPS overlay take effect at once; redraw when they change.
     const std::string previous_opengl_fxaa             = app_config->get(SETTING_OPENGL_FXAA_ENABLED);
     const std::string previous_opengl_fps_cap          = app_config->get(SETTING_OPENGL_FPS_CAP);
     const std::string previous_opengl_show_fps_overlay = app_config->get(SETTING_OPENGL_SHOW_FPS_OVERLAY);
     // Orca #13704: the realistic view options apply at once too.
     const std::string previous_realistic = app_config->get(SETTING_OPENGL_REALISTIC_MODE) + app_config->get(SETTING_OPENGL_REALISTIC_PHONG) +
-                                           app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS);
+                                           app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS) +
+                                           app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
     {
-        // the dialog needs to be destroyed before the call to recreate_GUI()
-        // or sometimes the application crashes into wxDialogBase() destructor
-        // so we put it into an inner scope
+        // Keep PreferencesDialog in an inner scope. It must be destroyed before
+        // recreate_GUI() destroys the old MainFrame and its child windows.
         PreferencesDialog dlg(mainframe, open_on_tab, highlight_option);
         dlg.ShowModal();
-        GLCanvas3D* canvas = this->plater_->get_current_canvas3D();
-        if (canvas)
-            canvas->force_set_focus();
-        if (app_config->get(SETTING_OPENGL_FXAA_ENABLED) != previous_opengl_fxaa ||
-            app_config->get(SETTING_OPENGL_FPS_CAP) != previous_opengl_fps_cap ||
-            app_config->get(SETTING_OPENGL_SHOW_FPS_OVERLAY) != previous_opengl_show_fps_overlay ||
-            app_config->get(SETTING_OPENGL_REALISTIC_MODE) + app_config->get(SETTING_OPENGL_REALISTIC_PHONG) +
-                app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS) != previous_realistic)
-            this->plater_->set_current_canvas_as_dirty();
-        // BBS
-        //app_layout_changed = dlg.settings_layout_changed();
+        need_recreate_gui = dlg.recreate_GUI();
+        pending_language = dlg.pending_language();
+
+        if (!need_recreate_gui) {
+            GLCanvas3D* canvas = this->plater_->get_current_canvas3D();
+            if (canvas)
+                canvas->force_set_focus();
+            if (app_config->get(SETTING_OPENGL_FXAA_ENABLED) != previous_opengl_fxaa ||
+                app_config->get(SETTING_OPENGL_FPS_CAP) != previous_opengl_fps_cap ||
+                app_config->get(SETTING_OPENGL_SHOW_FPS_OVERLAY) != previous_opengl_show_fps_overlay ||
+                app_config->get(SETTING_OPENGL_REALISTIC_MODE) + app_config->get(SETTING_OPENGL_REALISTIC_PHONG) +
+                    app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS) +
+                    app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP) != previous_realistic)
+                this->plater_->set_current_canvas_as_dirty();
+            // BBS
+            //app_layout_changed = dlg.settings_layout_changed();
 #if ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-        if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
+            if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
 #else
-        if (dlg.seq_top_layer_only_changed())
+            if (dlg.seq_top_layer_only_changed())
 #endif // ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-            this->plater_->refresh_print();
+                this->plater_->refresh_print();
+        }
 #ifdef _WIN32
         if (is_editor()) {
             if (app_config->get("associate_3mf") == "true")
@@ -9072,14 +9089,23 @@ void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_
 #endif // _WIN32
     }
 
-    // BBS
-    /*
-    if (app_layout_changed) {
-        // hide full main_sizer for mainFrame
-        mainframe->GetSizer()->Show(false);
-        mainframe->update_layout();
-        mainframe->select_tab(size_t(0));
-    }*/
+    if (!pending_language.empty()) {
+        const std::string previous_language = app_config->get("language");
+        app_config->set("language", pending_language);
+        if (!load_language(wxString::FromUTF8(pending_language), false)) {
+            app_config->set("language", previous_language);
+            return;
+        }
+    }
+
+    if (need_recreate_gui) {
+        // Language sets pending_language; region switch only sets recreate_GUI (Edge-only).
+        const wxString recreate_msg = pending_language.empty() ? _L("Change Region")
+                                                               : _L("Changing application language");
+        recreate_GUI(recreate_msg);
+        if (pending_language.empty())
+            update_publish_status();
+    }
 }
 
 bool GUI_App::has_unsaved_preset_changes() const

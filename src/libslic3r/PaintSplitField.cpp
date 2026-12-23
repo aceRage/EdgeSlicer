@@ -2170,7 +2170,7 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
     Polygon      gpoly;
     for (const Vec2d& q : G)
         gpoly.points.emplace_back(coord_t(scale_(q.x())), coord_t(scale_(q.y())));
-    const Polygons outs = offset(gpoly, float(scale_(E)), ClipperLib::jtRound, scale_(0.02));
+    const Polygons outs = offset(gpoly, float(scale_(E)), jtRound, scale_(0.02));
     if (outs.empty())
         return done("the skirt's offset failed");
     const Polygon* outer = &outs.front();

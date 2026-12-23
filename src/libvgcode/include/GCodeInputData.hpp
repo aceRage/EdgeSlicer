@@ -44,6 +44,13 @@ struct GCodeInputData
     // Ascending; empty when nothing was left out.
     //
     std::vector<uint32_t> path_breaks;
+    //
+    // EDGE: time of the start G-code moves (heating, homing, leveling, purge line) per layer and time mode, in
+    // practice all on the first layer. The layer times keep it (the layer slider shows the time since the print
+    // started), but the Layer Time view leaves it out, so the first layer reads as long as printing it takes.
+    // Empty when the G-code has no start G-code moves.
+    //
+    std::vector<std::array<float, TIME_MODES_COUNT>> prepare_layer_times;
 };
 
 } // namespace libvgcode

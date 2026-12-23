@@ -1,9 +1,11 @@
 // The wx-free rules of the "settings reach" commands (McpReach.hpp). A unit of libslic3r_automation: no wx header,
-// and nothing of libslic3r's print config (override_target_takes is in McpReachKeys.cpp, part of libslic3r_gui).
+// and nothing of libslic3r's print config (override_target_takes is in McpReachKeys.cpp, part of libslic3r_gui). The
+// layer height profile check reads SlicingParameters, a plain struct of libslic3r.
 
 #include "McpReach.hpp"
 
 #include "libslic3r/AsciiCtype.hpp"
+#include "libslic3r/Slicing.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -94,6 +96,71 @@ bool is_plate_position_key(const std::string& key)
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
+const std::vector<std::string>& project_config_keys()
+{
+    // Keep aligned with PresetBundle::s_project_options for the flush / filament-map family.
+    static const std::vector<std::string> keys{"flush_volumes_matrix", "flush_multiplier", "filament_map",
+                                               "filament_map_2",       "filament_volume_map", "filament_nozzle_map",
+                                               "filament_map_mode"};
+    return keys;
+}
+
+bool is_project_config_key(const std::string& key)
+{
+    const auto& keys = project_config_keys();
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
+
+bool is_project_setting_key(const std::string& key) { return is_plate_position_key(key) || is_project_config_key(key); }
+
+std::string check_project_config_value(const std::string& key, const std::vector<double>& values, std::size_t filaments,
+                                       std::size_t extruders)
+{
+    const std::string count = std::to_string(filaments);
+    for (const double v : values)
+        if (!std::isfinite(v))
+            return key + ": every value must be a finite number";
+    if (key == "flush_volumes_matrix") {
+        const std::size_t block = filaments * filaments;
+        if (filaments == 0 || values.empty())
+            return key + ": the project has no filament to flush between";
+        const bool one_block = values.size() == block, per_extruder = extruders > 1 && values.size() == block * extruders;
+        if (!one_block && !per_extruder)
+            return key + ": " + std::to_string(values.size()) + " values; the project's " + count + " filaments take " +
+                   std::to_string(block) + (extruders > 1 ? " (or " + std::to_string(block * extruders) + ", one block per extruder)" : "");
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            if (values[i] < 0. || values[i] > kMaxFlushVolume)
+                return key + ": each volume is 0.." + std::to_string(int(kMaxFlushVolume)) + " mm3";
+            const std::size_t in_block = i % block;
+            if (in_block / filaments == in_block % filaments && values[i] > kFlushDiagonalEpsilon)
+                return key + ": a filament flushes nothing into itself (the diagonal is 0, at most 0.5)";
+        }
+        return {};
+    }
+    if (key == "flush_multiplier") {
+        if (values.size() != 1 || values.front() < 0. || values.front() > kMaxFlushMultiplier)
+            return key + ": one number 0..3, as the Flushing volumes dialog takes";
+        return {};
+    }
+    const bool map     = key == "filament_map";
+    const bool map_any = map || key == "filament_map_2" || key == "filament_volume_map" || key == "filament_nozzle_map";
+    if (!map_any)
+        return {};
+    // Not one entry per filament exactly: the app itself keeps a shorter map (a new project holds filament_map "1"
+    // with two filaments; the slicer fills the rest), so writing the project's own value back must pass.
+    if (values.empty() || values.size() > std::size_t(kMaxFilamentMapEntry))
+        return key + ": 1.." + std::to_string(kMaxFilamentMapEntry) + " entries (one per filament; the project has " + count + ")";
+    for (const double v : values) {
+        if (v != std::floor(v))
+            return key + ": every entry is a whole number";
+        if (map && (v < 1. || v > double(extruders)))
+            return key + ": every entry is an extruder 1.." + std::to_string(extruders);
+        if (!map && (v < 0. || v > double(kMaxFilamentMapEntry)))
+            return key + ": every entry is 0.." + std::to_string(kMaxFilamentMapEntry);
+    }
+    return {};
+}
+
 int match_settings_page(const std::vector<PageName>& pages, const std::string& wanted)
 {
     const std::string want = page_key(wanted);
@@ -181,6 +248,53 @@ LayerPick resolve_layer_request(const json& args, const std::vector<double>& zs,
     pick.ok   = true;
     pick.span = {first, last};
     return pick;
+}
+
+// ---- variable layer height profile --------------------------------------------------------------
+
+LayerProfileLimits layer_profile_limits(const Slic3r::SlicingParameters& params, const std::vector<double>& extra_heights)
+{
+    LayerProfileLimits limits;
+    limits.object_height = params.object_print_z_uncompensated_height();
+    limits.min_height    = params.min_layer_height;
+    limits.max_height    = params.max_layer_height;
+    std::vector<double> heights = extra_heights;
+    heights.push_back(params.first_object_layer_height);
+    for (double h : heights)
+        if (std::isfinite(h) && h > 0.) {
+            limits.min_height = std::min(limits.min_height, h);
+            limits.max_height = std::max(limits.max_height, h);
+        }
+    return limits;
+}
+
+LayerProfileCheck check_layer_height_profile(const std::vector<double>& profile, const LayerProfileLimits& limits)
+{
+    const std::size_t pairs = profile.size() / 2;
+    if (profile.size() % 2 != 0 || pairs < 2 || pairs > kMaxLayerProfilePairs)
+        return {"pair_count", "A profile needs 2 to " + std::to_string(kMaxLayerProfilePairs) + " [z, height] pairs; it has " +
+                                  std::to_string(pairs)};
+    for (std::size_t i = 0; i < profile.size(); ++i)
+        if (!std::isfinite(profile[i]))
+            return {"finite", "Pair " + std::to_string(i / 2) + " holds a number that is not finite"};
+    if (std::abs(profile[0]) > kLayerProfileZTolerance)
+        return {"first_z", "The first pair must start at z 0 (the object's bottom); it starts at " + mm(profile[0]) + " mm"};
+    for (std::size_t i = 2; i < profile.size(); i += 2)
+        if (profile[i] < profile[i - 2])
+            return {"ascending", "z must not go down: pair " + std::to_string(i / 2) + " (z " + mm(profile[i]) +
+                                     ") is below pair " + std::to_string(i / 2 - 1) + " (z " + mm(profile[i - 2]) + ")"};
+    const double last_z = profile[profile.size() - 2];
+    if (std::abs(last_z - limits.object_height) > kLayerProfileZTolerance)
+        return {"last_z", "The last pair must end at the object's top, z " + mm(limits.object_height) + " mm (within " +
+                              mm(kLayerProfileZTolerance) + "); it ends at " + mm(last_z) +
+                              " mm. The slicer ignores a profile that does not"};
+    for (std::size_t i = 1; i < profile.size(); i += 2)
+        if (profile[i] < limits.min_height - kLayerProfileHeightTolerance ||
+            profile[i] > limits.max_height + kLayerProfileHeightTolerance)
+            return {"height", "Every height must be " + mm(limits.min_height) + " to " + mm(limits.max_height) +
+                                  " mm (the printer's min/max layer height); pair " + std::to_string(i / 2) + " has " +
+                                  mm(profile[i]) + " mm"};
+    return {};
 }
 
 }}} // namespace Slic3r::GUI::Mcp

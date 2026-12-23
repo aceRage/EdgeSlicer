@@ -23,7 +23,7 @@
     "resolution": "0.005",
     "seam_gap": "5%",
     "skirt_loops": "0",
-    "sparse_infill_pattern": "grid",
+    "sparse_infill_pattern": "crosshatch",
     "sparse_infill_speed": "600",
     "support_base_pattern_spacing": "2.5",
     "support_bottom_interface_spacing": "0.5",

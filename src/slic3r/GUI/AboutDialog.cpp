@@ -92,7 +92,7 @@ void CopyrightsDialog::fill_entries()
         { "Boost",                                          "",      "http://www.boost.org" },
         { "Cereal",                                         "",      "http://uscilab.github.io/cereal" },
         { "CGAL",                                           "",      "https://www.cgal.org" },
-        { "Clipper",                                        "",      "http://www.angusj.co" },
+        { "Clipper2",                                       "",      "https://github.com/PolyClipping/Clipper2" },
         { "libcurl",                                        "",      "https://curl.se/libcurl" },
         { "Eigen3",                                         "",      "http://eigen.tuxfamily.org" },
         { "Draco",                                          "",      "https://google.github.io/draco/" },

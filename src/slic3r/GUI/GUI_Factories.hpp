@@ -243,6 +243,9 @@ private:
     void        append_menu_item_locked(wxMenu* menu);
     void        append_menu_item_fill_bed(wxMenu *menu);
     void        append_menu_item_plate_name(wxMenu *menu);
+    // Work List (PR 4): "Add to Work List" / "Add all sliced plates to Work List", rebuilt on every
+    // open so they follow Developer mode (D22).
+    void        append_menu_items_worklist(wxMenu *menu);
 };
 
 }}

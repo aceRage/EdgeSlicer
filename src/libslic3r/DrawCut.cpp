@@ -997,7 +997,7 @@ static CorePlate build_core_plate(const std::vector<Vec3d>& inner, const Vec3d& 
     // the crossings and hands back the regions the winding number says are inside,
     // which is exactly the region the core is. (Even-odd would punch the overlap of a
     // self-crossing loop OUT, which is the opposite of what a drawn core means.)
-    ExPolygons simple = union_ex(Polygons{ proj }, ClipperLib::pftNonZero);
+    ExPolygons simple = union_ex(Polygons{ proj }, pftNonZero);
     if (simple.empty())
         return plate;
 

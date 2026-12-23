@@ -74,10 +74,15 @@ protected:
     // bool								m_settings_layout_changed {false};
     bool m_seq_top_layer_only_changed{false};
     bool m_recreate_GUI{false};
+    // Set by the language combobox (region switch only sets m_recreate_GUI).
+    // GUI_App::open_preferences() applies it after this stack-allocated dialog is
+    // destroyed and before it recreates the GUI.
+    std::string m_pending_language;
 
 public:
     bool seq_top_layer_only_changed() const { return m_seq_top_layer_only_changed; }
     bool recreate_GUI() const { return m_recreate_GUI; }
+    const std::string& pending_language() const { return m_pending_language; }
     void on_dpi_changed(const wxRect &suggested_rect) override;
 
 public:
@@ -110,8 +115,15 @@ public:
     ::CheckBox *  m_auto_reslice_checkbox = {nullptr};
     ::TextInput * m_auto_reslice_delay    = {nullptr};
     wxStaticText *m_auto_reslice_title    = {nullptr};
+    // Disabled while Phong shading is off.
+    ::ComboBox * m_env_map_combobox = {nullptr};
+    std::vector<std::string> m_env_map_choice_ids;
     wxString      m_auto_reslice_tooltip;
     void          update_auto_reslice_for_memory_mode(const std::string &memory_mode_value);
+    // Enables the environment map choice as Phong shading is on.
+    void update_env_map_rows();
+    // Shows each environment map's image in its entry of the drop-down list, at the dialog's scale.
+    void update_env_map_thumbnails();
 
     wxString m_developer_mode_def;
     wxString m_internal_developer_mode_def;

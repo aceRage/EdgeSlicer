@@ -1081,7 +1081,7 @@ template<class It> MultiPolygon merged_pile(It from, It to, int bin_id)
 
 TEST_CASE("Test for bed center distance optimization", "[Nesting][NestKernels][NotWorking]")
 {
-    static const constexpr Slic3r::ClipperLib::cInt W = 10000000;
+    static const constexpr coord_t W = 10000000;
     
     // Get the input items and define the bin.
     std::vector<RectangleItem> input(9, {W, W});
@@ -1116,7 +1116,7 @@ TEST_CASE("Test for bed center distance optimization", "[Nesting][NestKernels][N
 
 TEST_CASE("Test for biggest bounding box area", "[Nesting][NestKernels][NotWorking]")
 {
-    static const constexpr Slic3r::ClipperLib::cInt W = 10000000;
+    static const constexpr coord_t W = 10000000;
     static const constexpr size_t N = 100;
     
     // Get the input items and define the bin.

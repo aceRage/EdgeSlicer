@@ -49,7 +49,9 @@ public:
     ~ProjectStrip() override;
 
     // File > New project, Ctrl+N and the strip's "+": a new Untitled project next to the active one.
-    void new_project();
+    // When the active tile is already blank Untitled, the UI path reuses it; pass force_new_slot for MCP
+    // project_new {slot:"new"} so agents always get another tile.
+    void new_project(bool force_new_slot = false);
     // File > Open project, Ctrl+O and the strip's folder button: the file in a new slot (its own slot when it is open already).
     // An empty name asks for the file.
     void open_project(const wxString &file = wxEmptyString);
@@ -59,6 +61,26 @@ public:
     void cycle(int step);
     // Closes a project, asking about its unsaved changes first. False when cancelled or refused.
     bool close_project(int id);
+    // MCP / automation (gaps PR-10): close without a dialog. When the project is dirty and discard is false,
+    // returns false (caller refuses with unsaved_changes). When it is slicing and discard is true, stops the slice
+    // and closes; when slicing and discard is false, returns false.
+    bool close_project_no_ask(int id, bool discard);
+
+    // One strip tile as agents list it (mcp gaps PR-10).
+    struct ProjectTile
+    {
+        int         id{0};
+        std::string name;
+        std::string path; // origin .3mf; empty = Untitled
+        bool        active{false};
+        bool        dirty{false};
+        bool        empty{true};
+        bool        slicing{false};
+        int         plates_with_objects{0};
+        int         plates_sliced{0};
+    };
+    // Syncs the active slot's dirty/name/path, then returns every open project in strip order.
+    std::vector<ProjectTile> project_tiles();
 
     // App exit with several projects open: one dialog lists every unsaved one. False when the close was cancelled.
     bool   confirm_close_all();
@@ -66,6 +88,9 @@ public:
     void   remove_all_slot_files();
     size_t project_count() const { return m_sessions.size(); }
     bool   switching() const { return m_switching; }
+    // True when as many projects are open as Preferences > Project allows (reads the setting again first), so a new
+    // tile would ask which project to close (make_room). MCP's project_new {slot:"new"} refuses instead of asking.
+    bool   at_open_cap();
 
     // The active project's name, file or unsaved state changed (Plater title updates call this).
     void on_active_project_changed();
@@ -134,6 +159,8 @@ private:
     void        restore_tab();
     // At the limit (D3): asks which project to close to make room. False when none was closed.
     bool        make_room();
+    // Shared close body after unsaved / slicing checks: destroys the Plater and updates the strip.
+    bool        finish_close(int id);
     void        restore_session();
     std::string session_manifest_path() const;
     std::string slot_dir(int id) const;
