@@ -303,6 +303,8 @@ def main():
         emu = Emulator(emu_p.control)
         inst.start()
         L.row("setup", "open and slice")
+        st, a = inst.call("/plates/0/worklist", "POST", "printer=selected&notify=0", timeout=60)
+        L.check(st == 409 and "not sliced" in a.get("error", ""), "an unsliced plate is not queued, and said in one line (%s %s)" % (st, a.get("error")))
         inst.open_and_slice(L, opened, u1.PRESET)
         if not L.fails:
             rows(Bench(inst, emu))
