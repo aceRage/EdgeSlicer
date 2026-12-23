@@ -146,6 +146,37 @@ TEST_CASE("The PA tower steps pressure advance in equal bands from start to end"
     CHECK(advance_of(lines.front()) == Approx(0.0));
     CHECK(advance_of(lines.back()) == Approx(0.02));
     CHECK(values.size() == 11);
+    // Orca #18413: a ';' glued to ADVANCE= is parsed as 0 on Anycubic Klipper.
+    for (const std::string &line : lines) {
+        const size_t semi = line.find(';');
+        REQUIRE(semi != std::string::npos);
+        REQUIRE(semi > 0);
+        CHECK(line[semi - 1] == ' ');
+        CHECK(line.find(" ; Override pressure advance value") != std::string::npos);
+    }
+}
+
+TEST_CASE("Klipper PA line calibration keeps a space before the SET_PRESSURE_ADVANCE comment", "[Calib][PressureAdvance][Slice]")
+{
+    // Orca #18413. The PA line test is where the glued comment first showed up as a silent PA of 0.
+    Calib_Params params;
+    params.mode  = CalibMode::Calib_PA_Line;
+    params.start = 0.0;
+    params.end   = 0.04;
+    params.step  = 0.002;
+    const std::vector<std::string> lines = lines_starting_with(slice_cube(klipper_config(), &params), "SET_PRESSURE_ADVANCE");
+    REQUIRE_FALSE(lines.empty());
+    bool saw_004 = false;
+    for (const std::string &line : lines) {
+        const size_t semi = line.find(';');
+        REQUIRE(semi != std::string::npos);
+        REQUIRE(semi > 0);
+        CHECK(line[semi - 1] == ' ');
+        CHECK(line.find("0.04;") == std::string::npos);
+        if (line.find("SET_PRESSURE_ADVANCE ADVANCE=0.04 ; Override pressure advance value") != std::string::npos)
+            saw_004 = true;
+    }
+    CHECK(saw_004);
 }
 
 TEST_CASE("The PA line calibration defines no exclude-object area", "[Calib][PressureAdvance][Slice]")

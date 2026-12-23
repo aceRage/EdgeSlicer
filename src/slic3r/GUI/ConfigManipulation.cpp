@@ -874,6 +874,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("adaptive_infill_interior_density", have_adaptive_infill);
     toggle_line("adaptive_infill_gradient", have_adaptive_infill);
 
+    const bool can_reinforce = have_infill && config->option<ConfigOptionPercent>("sparse_infill_density")->value < 100 &&
+                               config->opt_int("top_shell_layers") > 0 &&
+                               config->option<ConfigOptionPercent>("top_surface_density")->value > 0 &&
+                               supports_under_top_infill(pattern, config->opt_enum<AdaptiveInfillMode>("adaptive_infill_mode"));
+    toggle_field("under_top_infill_layers", can_reinforce);
+    const bool reinforce = can_reinforce && config->opt_int("under_top_infill_layers") > 0;
+    toggle_line("under_top_infill_density", reinforce);
+    toggle_line("under_top_infill_scope", reinforce);
+    toggle_line("under_top_infill_min_width", reinforce);
+
     // gyroid_optimized only applies when the sparse infill pattern is gyroid without adaptive density;
     // hide the whole line otherwise.
     toggle_line("gyroid_optimized", have_infill && pattern == ipGyroid && !have_adaptive_infill);
@@ -942,6 +952,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                 config->option<ConfigOptionPercent>("top_surface_density")->value < 100 && config->opt_int("top_shell_layers") > 2);
     toggle_field("bottom_surface_pattern", has_bottom_shell);
     toggle_field("top_surface_density", has_top_shell_layers);
+    toggle_line("resin_rim_wall_loops", config->opt_int("resin_rim_layers") > 0);
     toggle_field("bottom_surface_density", has_bottom_shell);
     toggle_field("top_layer_direction", has_top_shell);
     toggle_field("bottom_layer_direction", has_bottom_shell);
