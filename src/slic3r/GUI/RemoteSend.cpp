@@ -1804,7 +1804,7 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
                     return { 400, p->printer_name + " has " + std::to_string(p->toolheads.size()) +
                                       " toolheads, so there is no toolhead " + std::to_string(p->mapping[f.index] + 1) };
             }
-            if (const std::string why = nozzle_refusal(*p); !why.empty())
+            if (const std::string why = nozzle_refusal(*p); !why.empty() && !req.preview)
                 return { 409, why };
             if (!p->toolheads.empty() && !req.force)
                 for (const SnapmakerLan::FileFilament& f : p->file_filaments) {

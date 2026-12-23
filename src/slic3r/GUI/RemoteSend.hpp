@@ -182,9 +182,6 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
 // prepare(), plus 409 when the record's file is gone or the target printer is of another kind.
 std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_ptr<Prepared>& out);
 
-// The filaments of an archive record's sidecar, as a Snapmaker send maps them.
-std::vector<SnapmakerLan::FileFilament> file_filaments_of_record(const nlohmann::json& sidecar);
-
 // A Bambu reprint's mapping sheet, before anything is sent: the record's job read back from its
 // .gcode.3mf, the target printer selected (and so connected, as picking it in the send dialog
 // does) and matched the way prepare_from_record() would send it - the proposed AMS slot per
@@ -206,6 +203,8 @@ std::pair<int, std::string> preview_plate(const Request& req, nlohmann::json& ou
 // Which send path a printer id names, without asking anything: "sm:<id>" snapmaker, "host" and
 // "ph:<device>" printhost, "connect" connect, anything else a Bambu serial.
 std::string printer_kind_of(const std::string& id);
+// The filaments of an archive record's sidecar, as a Snapmaker send maps them.
+std::vector<SnapmakerLan::FileFilament> file_filaments_of_record(const nlohmann::json& sidecar);
 
 // Worker thread. The upload / print start (or the dry run); reports through the sink and always
 // ends with sink.done.
