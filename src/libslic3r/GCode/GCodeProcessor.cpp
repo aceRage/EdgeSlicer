@@ -5931,9 +5931,9 @@ std::map<unsigned int, std::vector<std::string>> GCodeProcessor::plan_pre_coolin
                                             builder.machine_end_gcode_start_id);
     injector.build_extruder_free_blocks(builder.filament_blocks, builder.extruder_blocks);
     injector.process_pre_cooling_and_heating(out);
-    // Not the rack hotends of an H3C: their change G-code sets the temperature itself (M104).
-    if (!plan.params.handle_hotend_as_extruder)
-        PreCooling::repeat_pre_heats_after_object_blocks(builder, out);
+    // The rack hotends of an H3C / P3C too: with a prime tower the pre-heat is the only line that sets their temperature.
+    // Without one GCode::set_extruder() sets it after the change, but the hotend would start to heat only there.
+    PreCooling::repeat_pre_heats_after_object_blocks(builder, out);
     BOOST_LOG_TRIVIAL(info) << "pre-cooling: " << builder.filament_blocks.size() << " filament blocks, " << builder.extruder_blocks.size()
                             << " extruder blocks, " << injector.free_blocks().size() << " idle windows, " << out.size() << " insertion points";
     return out;
