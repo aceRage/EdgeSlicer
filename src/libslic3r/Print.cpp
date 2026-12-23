@@ -971,6 +971,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "required_nozzle_HRC",
         "upward_compatible_machine",
         "is_infill_first",
+        "first_layer_infill_first",
         // Orca
         "chamber_temperature",
         "chamber_minimal_temperature",
@@ -1480,9 +1481,8 @@ void Print::append_model_object_extruders(const ModelObject &mo, std::vector<uns
 }
 
 // Edge: whether the colour paint takes over every feature filament of the object's regions. The painted regions
-// (generate_print_object_regions(), PrintApply.cpp) take the paint for the walls, the solid infill and the surfaces,
-// and for the sparse infill when the paint depth is unlimited, but keep:
-// - an outer wall filament of its own (outer_wall_filament > 0),
+// (generate_print_object_regions(), PrintApply.cpp) take the paint for the walls, the outer one included, the solid
+// infill and the surfaces, and for the sparse infill when the paint depth is unlimited, but keep:
 // - an ironing filament of its own,
 // - an explicit sparse infill filament (Orca #17314); any sparse_infill_filament set on the object, a volume, a
 //   material or a height range counts here, which may also catch one that a later "extruder" clears,
@@ -1509,11 +1509,9 @@ static bool paint_replaces_every_feature_filament(const PrintRegionConfig &defau
     const auto paint_replaces = [&](const PrintRegionConfig &config) {
         if (config.override_paint.value)
             return false;
-        if (config.wall_loops.value > 0 && config.outer_wall_filament.value > 0)
-            return false;
         if (config.ironing_type.value != IroningType::NoIroning && config.ironing_filament.value > 0)
             return false;
-        for (int id : { config.wall_filament.value, config.solid_infill_filament.value })
+        for (int id : { config.wall_filament.value, config.outer_wall_filament.value, config.solid_infill_filament.value })
             if (id > 0 && mixed_mgr.is_mixed(unsigned(id), num_physical))
                 return false;
         return ! (config.sparse_infill_density.value > 0 && explicit_sparse_infill);
@@ -4989,11 +4987,14 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     const std::string &pa_model = m_config.adaptive_pressure_advance_model.get_at(extruder_id);
                     const std::string  pa_error = AdaptivePAProcessor::validate_adaptive_pa_model(pa_model);
                     if (!pa_error.empty()) {
-                        // TRN %1% is the filament number as shown in the filament list, starting from 1; %2% names the invalid line.
+                        // TRN %1% is the filament number as shown in the filament list, starting from 1.
                         // one warning per filament, the notifications stack
-                        warn(Slic3r::format(L("The Adaptive Pressure Advance model of filament %1% contains invalid values.\n%2%"),
-                                            extruder_id + 1, pa_error),
-                             "adaptive_pressure_advance_model");
+                        std::string msg = Slic3r::format(L("Adaptive pressure advance of filament %1% is not set up, so its normal pressure advance is used."),
+                                                         extruder_id + 1);
+                        // Name the invalid line, unless the measurements are still the default zeros.
+                        if (pa_model.find_first_not_of("0., \t\r\n") != std::string::npos)
+                            msg += "\n" + pa_error;
+                        warn(msg, "adaptive_pressure_advance_model");
                     }
                 }
             }

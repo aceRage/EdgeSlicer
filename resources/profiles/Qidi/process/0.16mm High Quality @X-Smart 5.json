@@ -59,7 +59,7 @@
 	"slowdown_start_speed": [
 		"350"
 	],
-	"sparse_infill_pattern": "gyroid",
+	"sparse_infill_pattern": "crosshatch",
 	"sparse_infill_speed": [
 		"200"
 	],

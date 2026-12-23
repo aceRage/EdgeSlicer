@@ -35,6 +35,6 @@
   "overhang_2_4_speed": "20",
   "overhang_3_4_speed": "10",
   "slowdown_for_curled_perimeters": "0",
-  "sparse_infill_pattern": "grid",
+  "sparse_infill_pattern": "crosshatch",
   "wall_generator": "classic"
 }

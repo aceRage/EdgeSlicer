@@ -7,15 +7,21 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
+#include "slic3r/GUI/Mcp/McpProtocol.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 
 #include "libslic3r/FlushVolCalc.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Slicing.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <limits>
 #include <string>
 #include <vector>
@@ -214,6 +220,31 @@ TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")
     CHECK_FALSE(check("window_set", R"({"x": 0, "y": -32769})").empty());
     CHECK(kWindowMinSize == 320);
     CHECK(kWindowMaxSize == 16384);
+}
+
+TEST_CASE("layer height profile get/set takes object, profile or action", "[Mcp][McpReach]")
+{
+    CHECK(tool("get_layer_height_profile").read_only);
+    CHECK_FALSE(tool("set_layer_height_profile").read_only);
+    CHECK(check("get_layer_height_profile", R"({"object": 0})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "reset"})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "quality": 0.5})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "smooth", "radius": 5, "keep_min": true})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "profile": [[0, 0.2], [20, 0.2]]})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "profile": []})").empty());
+    // Neither / both, and quality / radius / keep_min with another action, are refused by the handler, not by the
+    // JSON schema; the profile's values are checked against the object (check_layer_height_profile, automation_tests).
+    CHECK(check("set_layer_height_profile", R"({"object": 0})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "profile": []})").empty());
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "action": "reset", "quality": 0.5})").empty());
+    CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "action": "smooth", "radius": 11})").empty());
+    // The argument check does not look inside nested items: a pair of three numbers is refused by the handler.
+    CHECK(check("set_layer_height_profile", R"({"object": 0, "profile": [[0, 0.2, 1]]})").empty());
+    // The description's example is the one shape the check takes for a 20 mm object.
+    CHECK(tool("set_layer_height_profile").description.find("[[0, 0.2], [20, 0.2]] for a 20 mm object") != std::string::npos);
+    CHECK_FALSE(check("get_layer_height_profile", "{}").empty());
+    CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "action": "bounce"})").empty());
+    CHECK_FALSE(check("set_layer_height_profile", R"({"object": 0, "action": "adaptive", "quality": 2})").empty());
 }
 
 TEST_CASE("project_open takes whose presets the project opens on", "[Mcp][McpReach]")
@@ -473,4 +504,192 @@ TEST_CASE("clearing paint is never refused for paint depth, painting is", "[Mcp]
                                           "direction": [1e308, 1e308, 0]})").empty());
     CHECK(check("paint_facets", R"({"object": 0, "kind": "seam", "state": "enforcer", "select": "normal_direction", "max_angle": 10,
                                     "direction": [0, 0, -1]})").empty());
+}
+
+// ---- set_layer_height_profile: profiles the app makes itself pass check_layer_height_profile (McpReach) ----
+
+namespace {
+
+// The profile as get_layer_height_profile's client reads it: [[z, h], ...] through the reply's number rounding.
+std::vector<double> as_client_reads(const std::vector<double>& profile)
+{
+    json pairs = json::array();
+    for (std::size_t i = 0; i + 1 < profile.size(); i += 2)
+        pairs.push_back(json::array({profile[i], profile[i + 1]}));
+    const std::string text =
+        McpProtocol::result_to_json(Slic3r::GUI::ToolResult::ok(json{{"profile", pairs}}))["content"][0]["text"];
+    std::vector<double> out;
+    const json read = json::parse(text); // kept: a range-for over .at() of a temporary would dangle
+    for (const json& pair : read.at("profile")) {
+        out.push_back(pair.at(0).get<double>());
+        out.push_back(pair.at(1).get<double>());
+    }
+    return out;
+}
+
+// A 20 mm cube standing on the bed, and the slicing parameters the Prepare editor would use for it.
+struct CubeObject
+{
+    Slic3r::Model              model;
+    Slic3r::ModelObject*       object = nullptr;
+    Slic3r::SlicingParameters  params;
+
+    explicit CubeObject(const Slic3r::DynamicPrintConfig& config, const Slic3r::Vec3d& shrinkage = Slic3r::Vec3d::Ones(),
+                        double height = 20.)
+    {
+        object = model.add_object();
+        // Not centred: the box spans z 0..height and stands on the bed.
+        object->add_volume(Slic3r::make_cube(20., 20., height), Slic3r::ModelVolumeType::MODEL_PART, false);
+        object->add_instance();
+        params = Slic3r::PrintObject::slicing_parameters(config, *object, float(object->max_z()), shrinkage);
+    }
+};
+
+} // namespace
+
+TEST_CASE("an accepted profile at the edges of the rules slices to a bounded layer series", "[Mcp][McpReach][VLH]")
+{
+    // The finding behind the check: a height of 0 (or a tiny one) made generate_object_layers loop without end.
+    // Whatever passes the check gives at most about height / min height layers, all finite.
+    CubeObject cube(Slic3r::DynamicPrintConfig::full_print_config());
+    const LayerProfileLimits limits = layer_profile_limits(cube.params, {});
+    const double             top    = limits.object_height;
+    const double             lo     = limits.min_height;
+    const double             hi     = limits.max_height;
+    REQUIRE(lo > 0.);
+    REQUIRE(top == Approx(20.));
+    const double tol = kLayerProfileHeightTolerance;
+
+    const std::vector<std::vector<double>> profiles = {
+        // three equal z in a row, and the top twice
+        {0, lo, top / 2, lo, top / 2, hi, top / 2, lo, top, hi, top, lo},
+        // every height at the minimum, and just under it within the tolerance
+        {0, lo, top, lo},
+        {0, lo - 0.9 * tol, top, lo - 0.9 * tol},
+        // first and last z at the edge of the z tolerance
+        {kLayerProfileZTolerance * 0.9, hi, top - kLayerProfileZTolerance * 0.9, hi},
+        {0, hi, top + kLayerProfileZTolerance * 0.9, lo},
+    };
+    for (const std::vector<double>& profile : profiles) {
+        const LayerProfileCheck check = check_layer_height_profile(profile, limits);
+        INFO(check.message);
+        REQUIRE(check.ok());
+        const std::vector<double> series = Slic3r::generate_object_layers(cube.params, profile, false);
+        REQUIRE(series.size() % 2 == 0);
+        CHECK(series.size() / 2 <= std::size_t(top / (lo - tol)) + 2);
+        CHECK(series.size() / 2 + 2 >= std::size_t(top / (hi + tol)));
+        for (double z : series)
+            CHECK(std::isfinite(z));
+        REQUIRE_FALSE(series.empty());
+        CHECK(series.back() <= top + hi + tol);
+    }
+}
+
+TEST_CASE("profiles the app makes itself pass the check (get then set round trip)", "[Mcp][McpReach][VLH]")
+{
+    Slic3r::DynamicPrintConfig config = Slic3r::DynamicPrintConfig::full_print_config();
+
+    // Both the stored numbers and what a client reads back (4 decimals) pass.
+    auto passes = [](const std::vector<double>& profile, const LayerProfileLimits& limits) {
+        const LayerProfileCheck check = check_layer_height_profile(profile, limits);
+        INFO(check.message);
+        CHECK(check.ok());
+        const std::vector<double> read = as_client_reads(profile);
+        REQUIRE(read.size() == profile.size());
+        const LayerProfileCheck read_check = check_layer_height_profile(read, limits);
+        INFO(read_check.message);
+        CHECK(read_check.ok());
+    };
+
+    SECTION("plain cube")
+    {
+        CubeObject cube(config);
+        REQUIRE(cube.params.valid);
+        const LayerProfileLimits limits = layer_profile_limits(cube.params, {});
+        CHECK(limits.object_height == Approx(20.));
+        CHECK(limits.min_height <= cube.params.min_layer_height);
+        CHECK(limits.max_height >= cube.params.max_layer_height);
+
+        for (float quality : {0.f, 0.5f, 1.f}) {
+            const std::vector<double> adaptive = Slic3r::layer_height_profile_adaptive(cube.params, *cube.object, quality);
+            passes(adaptive, limits);
+            for (bool keep_min : {false, true}) {
+                const std::vector<double> smoothed =
+                    Slic3r::smooth_height_profile(adaptive, cube.params, Slic3r::HeightProfileSmoothingParams{5, keep_min});
+                passes(smoothed, limits);
+            }
+        }
+
+        // What the editor starts from (no stored profile, no ranges), and an editor stroke on it.
+        std::vector<double> flat = Slic3r::layer_height_profile_from_ranges(cube.params, cube.object->layer_config_ranges);
+        passes(flat, limits);
+        Slic3r::adjust_layer_height_profile(*cube.object, cube.params, flat, 10., 0.05, 4.,
+                                            Slic3r::LAYER_HEIGHT_EDIT_ACTION_INCREASE);
+        passes(flat, limits);
+        Slic3r::adjust_layer_height_profile(*cube.object, cube.params, flat, 5., 0.05, 4.,
+                                            Slic3r::LAYER_HEIGHT_EDIT_ACTION_DECREASE);
+        passes(flat, limits);
+    }
+
+    SECTION("a height range whose layer height is outside the printer's min / max")
+    {
+        CubeObject cube(config);
+        Slic3r::ModelConfig range_config;
+        range_config.set_key_value("layer_height", new Slic3r::ConfigOptionFloat(0.04));
+        cube.object->layer_config_ranges[{5., 10.}].assign_config(range_config);
+        const LayerProfileLimits limits = layer_profile_limits(cube.params, {0.04});
+        CHECK(limits.min_height == Approx(0.04));
+        passes(Slic3r::layer_height_profile_from_ranges(cube.params, cube.object->layer_config_ranges), limits);
+        passes(Slic3r::layer_height_profile_adaptive(cube.params, *cube.object, 0.5f), limits);
+    }
+
+    SECTION("a first layer height above the printer's max layer height")
+    {
+        config.set_deserialize_strict({{"max_layer_height", "0.28"}, {"initial_layer_print_height", "0.35"}});
+        CubeObject cube(config);
+        REQUIRE(cube.params.first_object_layer_height > cube.params.max_layer_height);
+        const LayerProfileLimits limits = layer_profile_limits(cube.params, {});
+        CHECK(limits.max_height == Approx(0.35));
+        const std::vector<double> adaptive = Slic3r::layer_height_profile_adaptive(cube.params, *cube.object, 0.5f);
+        passes(adaptive, limits);
+        passes(Slic3r::smooth_height_profile(adaptive, cube.params, Slic3r::HeightProfileSmoothingParams{5, true}), limits);
+    }
+
+    SECTION("a raft and Z shrinkage compensation")
+    {
+        config.set_deserialize_strict({{"raft_layers", "3"}});
+        CubeObject cube(config, Slic3r::Vec3d(1., 1., 1.1));
+        REQUIRE(cube.params.object_print_z_min > 0.);
+        const LayerProfileLimits limits = layer_profile_limits(cube.params, {});
+        // The profile is measured without the raft and without the compensation.
+        CHECK(limits.object_height == Approx(20.));
+        const std::vector<double> adaptive = Slic3r::layer_height_profile_adaptive(cube.params, *cube.object, 0.5f);
+        passes(adaptive, limits);
+        passes(Slic3r::smooth_height_profile(adaptive, cube.params, Slic3r::HeightProfileSmoothingParams{5, false}), limits);
+    }
+}
+
+TEST_CASE("Adaptive on an object shorter than its first layer gives a profile the check refuses", "[Mcp][McpReach][VLH]")
+{
+    // set_layer_height_profile runs Adaptive / Smooth results through the same check and refuses this one (no_height):
+    // it ends above the object's top, so the slicer would drop it while the reply said it was set.
+    Slic3r::DynamicPrintConfig config = Slic3r::DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}});
+    CubeObject thin(config, Slic3r::Vec3d::Ones(), 0.1);
+    REQUIRE(thin.params.first_object_layer_height_fixed());
+    const LayerProfileLimits  limits   = layer_profile_limits(thin.params, {});
+    CHECK(limits.object_height == Approx(0.1));
+    const std::vector<double> adaptive = Slic3r::layer_height_profile_adaptive(thin.params, *thin.object, 0.5f);
+    REQUIRE(adaptive.size() >= 4);
+    CHECK(adaptive[adaptive.size() - 2] == Approx(0.2)); // [[0, 0.2], [0.2, 0.2]]
+    CHECK(check_layer_height_profile(adaptive, limits).rule == "last_z");
+    std::vector<double> stored;
+    Slic3r::PrintObject::update_layer_height_profile(*thin.object, thin.params, stored);
+    CHECK(check_layer_height_profile(Slic3r::smooth_height_profile(stored, thin.params, Slic3r::HeightProfileSmoothingParams{5, false}),
+                                     limits).rule == "last_z");
+
+    // A normal object just above the first layer still passes.
+    CubeObject low(config, Slic3r::Vec3d::Ones(), 1.);
+    const LayerProfileLimits low_limits = layer_profile_limits(low.params, {});
+    CHECK(check_layer_height_profile(Slic3r::layer_height_profile_adaptive(low.params, *low.object, 0.5f), low_limits).ok());
 }

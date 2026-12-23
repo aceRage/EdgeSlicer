@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import argparse
 from pathlib import Path
 
@@ -576,6 +577,64 @@ def check_asset_files(profiles_dir, vendor_name):
     return error_count, warning_count
 
 
+# The preset lists translate a stock process preset's description, which works only while its text is, letter for
+# letter, a source string of ProfileDescription.hpp that the translation files know (between April 2025 and
+# December 2026 none was). These vendors' descriptions are ours to translate, all of them. Another vendor may
+# write texts of its own, shown as they are; but the standard sentences it shares with Bambu must match too.
+DESCRIPTION_VENDORS = {"BBL", "Snapmaker"}
+STANDARD_DESCRIPTION = re.compile(r"Compared with the default profile of |It has (a|the) ")
+
+
+def load_description_sources(repo_dir):
+    """The source strings of ProfileDescription.hpp"""
+    text = (repo_dir / "src" / "slic3r" / "Utils" / "ProfileDescription.hpp").read_text(encoding="utf-8")
+    return set(re.findall(r'^\s*L\("(.+)"\),\s*$', text, re.MULTILINE))
+
+
+def check_description_catalogs(repo_dir, sources):
+    """Every source string has to be in the .pot and in every .po file, translated or not. Returns the errors."""
+    if not sources:
+        print_error("ProfileDescription.hpp: no source strings found")
+        return 1
+    errors = 0
+    i18n_dir = repo_dir / "localization" / "i18n"
+    for path in sorted(i18n_dir.glob("*.pot")) + sorted(i18n_dir.glob("*/*.po")):
+        # read_text() gives "\n" line ends; a wrapped string is joined again before the search.
+        text = path.read_text(encoding="utf-8").replace('"\n"', "")
+        for source in sorted(sources):
+            if f'\nmsgid "{source}"\n' not in text:
+                print_error(f"{path.name} does not have the preset description \"{source}\"")
+                errors += 1
+    return errors
+
+
+def check_process_descriptions(profiles_dir, vendor_name, sources):
+    """
+    Check that the descriptions of a vendor's process presets can be translated.
+
+    Returns:
+        int: Number of errors found
+        int: Number of warnings found
+    """
+    errors = 0
+    warnings = 0
+    for path in sorted((profiles_dir / vendor_name / "process").rglob("*.json")):
+        try:
+            description = json.loads(path.read_text(encoding="utf-8-sig")).get("description", "").strip()
+        except ValueError:
+            continue  # the other checks report a broken file
+        if not description or description in sources:
+            continue
+        message = f"{vendor_name}: the description of {path.name} is not in src/slic3r/Utils/ProfileDescription.hpp: \"{description}\""
+        if vendor_name in DESCRIPTION_VENDORS or STANDARD_DESCRIPTION.match(description):
+            print_error(message)
+            errors += 1
+        else:
+            print_warning(message)
+            warnings += 1
+    return errors, warnings
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Check 3D printer profiles for common issues",
@@ -598,6 +657,9 @@ def main():
     checked_vendor_count = 0
     errors_found = 0
     warnings_found = 0
+
+    description_sources = load_description_sources(script_dir.parent)
+    errors_found += check_description_catalogs(script_dir.parent, description_sources)
 
     def run_checks(vendor_name):
         nonlocal errors_found, warnings_found, checked_vendor_count
@@ -625,6 +687,10 @@ def main():
 
         errors_found += check_filament_id(vendor_name, vendor_path / "filament")
         errors_found += check_wipe_tower_type(profiles_dir, vendor_name)
+
+        new_errors, new_warnings = check_process_descriptions(profiles_dir, vendor_name, description_sources)
+        errors_found += new_errors
+        warnings_found += new_warnings
         checked_vendor_count += 1
 
     if args.vendor:
