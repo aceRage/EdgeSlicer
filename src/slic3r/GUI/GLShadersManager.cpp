@@ -99,11 +99,7 @@ std::pair<bool, std::string> GLShadersManager::init()
     }
 
     // used to render objects in 3d editor
-    valid &= append_shader("gouraud", { prefix + "gouraud.vs", prefix + "gouraud.fs" }
-#if ENABLE_ENVIRONMENT_MAP
-        , { "ENABLE_ENVIRONMENT_MAP"sv }
-#endif // ENABLE_ENVIRONMENT_MAP
-        );
+    valid &= append_shader("gouraud", { prefix + "gouraud.vs", prefix + "gouraud.fs" });
     // gouraud.fs declares a sampler2D (curved_sheet_tex) AND a sampler3D (draw_field_tex). Both
     // default to texture unit 0, and two samplers of different types on one unit make the program
     // invalid at draw time (GL_INVALID_OPERATION). Windows drivers let it through; macOS drops
@@ -121,7 +117,7 @@ std::pair<bool, std::string> GLShadersManager::init()
     // it the realistic view keeps gouraud.
     appendOptionalShader("phong", { prefix + "phong.vs", prefix + "phong.fs" });
     if (GLShaderProgram* phong = get_shader("phong"); phong != nullptr)
-        phong->set_sampler_units({ { "curved_sheet_tex", 3 }, { "draw_field_tex", 4 }, { "shadow_map", 5 } });
+        phong->set_sampler_units({ { "curved_sheet_tex", 3 }, { "draw_field_tex", 4 }, { "shadow_map", 5 }, { "env_map", 6 } });
     // Orca #14702: casts the object shadow map onto the build plate (realistic view).
     appendOptionalShader("printbed_shadow", { prefix + "printbed_shadow.vs", prefix + "printbed_shadow.fs" });
     // Showcase tab: the backdrop and the floor. Core profile (GLSL 1.40) only, and optional: if one

@@ -306,7 +306,7 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
                                                   const DynamicPrintConfig *layer_range_config,
                                                   const ModelVolume        &volume,
                                                   size_t                    num_extruders);
-// The volume's own config sets a filament (extruder, wall, sparse or solid infill filament > 0).
+// The volume's own config sets a filament (extruder, or any feature filament the paint replaces, > 0).
 bool model_volume_sets_filament(const ModelVolume &volume);
 // A modifier with "Override paint" on that sets a filament: inside it its filament wins over colour painting.
 bool model_volume_overrides_paint(const ModelVolume &volume);
@@ -1073,16 +1073,21 @@ private:
     void build_over_support_below();
     void clear_over_support_below();
 
+    // Omit the walls-only band from surface classification and top-shell projection.
+    size_t shell_layer_count() const;
+    void   validate_resin_rim() const;
+
     // Has any support (not counting the raft).
     void detect_surfaces_type();
     void process_external_surfaces();
     void discover_vertical_shells();
+    void prepare_under_top_infill();
     void bridge_over_infill();
     void clip_fill_surfaces();
     void discover_horizontal_shells();
     void combine_infill();
     void _generate_support_material();
-    std::pair<FillAdaptive::Octrees, FillAdaptive::Octrees> prepare_adaptive_infill_data(
+    FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
     FillLightning::GeneratorPtr prepare_lightning_infill_data();
     AdaptiveInfillFields prepare_adaptive_infill_fields() const;
@@ -1131,7 +1136,7 @@ private:
     std::vector<Polygons>                   m_over_support_below;
     coord_t                                 m_over_support_bridgeable = 0;
 
-    std::pair<FillAdaptive::Octrees, FillAdaptive::Octrees> m_adaptive_fill_octrees;
+    FillAdaptive::RegionOctrees             m_adaptive_fill_octrees;
     std::vector<BoundingBox>                m_separated_body_bboxes;
     FillLightning::GeneratorPtr m_lightning_generator;
     AdaptiveInfillFields m_adaptive_infill_fields;
