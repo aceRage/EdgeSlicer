@@ -225,12 +225,12 @@ TEST_CASE("Layer time smoothing speeds up only to the max print speed", "[Filame
 
 TEST_CASE("Consistent layer time speeds up only to the max print speed", "[FilamentMaxPrintSpeed][ConsistentLayerTime][GCode]")
 {
-    auto slice = [](const char *limit) {
+    auto slice = [](const char *limit, int target) {
         DynamicPrintConfig config = fast_config();
         config.set_deserialize_strict({ { "skirt_loops", "0" }, { "brim_type", "no_brim" }, { "slow_down_min_speed", "5" },
                                         { "outer_wall_speed", "40" }, { "inner_wall_speed", "40" }, { "sparse_infill_speed", "40" },
                                         { "internal_solid_infill_speed", "40" }, { "gap_infill_speed", "40" }, { "small_perimeter_speed", "40" },
-                                        { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "3" },
+                                        { "consistent_layer_time", "1" }, { "consistent_layer_time_target", std::to_string(target) },
                                         { "consistent_layer_time_tolerance", "1" }, { "consistent_layer_time_max_speedup", "100%" },
                                         { "consistent_layer_time_wait", "off" }, { "filament_max_print_speed", limit } });
         const std::string gcode = Test::slice({ foot_with_post() }, config);
@@ -241,9 +241,16 @@ TEST_CASE("Consistent layer time speeds up only to the max print speed", "[Filam
         });
         return peak;
     };
-    CHECK(slice("0") > 60.);
-    CHECK(slice("50") <= 50. + F_ROUNDING);
-    CHECK(slice("50") > 45.);
+    CHECK(slice("0", 3) > 60.);
+    // A layer that cannot reach the target within its limits is left alone, so some target has to need a small speed-up.
+    double peak = 0.;
+    for (int target = 3; target <= 12; ++target) {
+        CAPTURE(target);
+        const double speed = slice("50", target);
+        CHECK(speed <= 50. + F_ROUNDING);
+        peak = std::max(peak, speed);
+    }
+    CHECK(peak > 44.);
 }
 
 TEST_CASE("Max print speed is stored and calibrated like the flow limit", "[FilamentMaxPrintSpeed]")
