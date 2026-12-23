@@ -163,6 +163,7 @@
 #include "ExtruderSettingsDialog.hpp"
 #include "Widgets/NozzleStrip.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
+#include "libslic3r/MaxFlowTest.hpp"
 // Ultra: needed to stop the LAN camera around the modal send flow (see ultra_pause_device_camera).
 #include "Monitor.hpp"
 #include "MediaPlayCtrl.h"
@@ -24261,40 +24262,13 @@ void Plater::calib_max_vol_speed(const Calib_Params& params)
     if (scale_obj < 1.0)
         obj->scale(scale_obj, 1, 1);
 
-    const ConfigOptionFloats* nozzle_diameter_config = printer_config->option<ConfigOptionFloats>("nozzle_diameter");
-    assert(nozzle_diameter_config->values.size() > 0);
-    double nozzle_diameter = nozzle_diameter_config->values[0];
-    double line_width = nozzle_diameter * 1.75;
-    double layer_height = nozzle_diameter * 0.8;
-
-    auto max_lh = printer_config->option<ConfigOptionFloats>("max_layer_height");
-    if (max_lh->values[0] < layer_height)
-        max_lh->values[0] = { layer_height };
-
-    // Orca #13658: never lower the filament's own limit.
-    const double filament_max_volumetric_speed = calib_filament_flow_values(*filament_config, plater_calib_filament_volume_type()).max_volumetric_speed;
-    filament_config->set_key_value("filament_max_volumetric_speed", new ConfigOptionFloats { std::max(filament_max_volumetric_speed, 200.0) });
-    calib_lift_filament_speed_limits(*filament_config);
-    calib_lift_filament_flow_limits(*filament_config);
-    filament_config->set_key_value("slow_down_layer_time", new ConfigOptionFloats{0.0});
-    printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
-    obj_cfg.set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
-    obj_cfg.set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
-    obj_cfg.set_key_value("wall_loops", new ConfigOptionInt(1));
-    obj_cfg.set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
-    obj_cfg.set_key_value("top_shell_layers", new ConfigOptionInt(0));
-    obj_cfg.set_key_value("bottom_shell_layers", new ConfigOptionInt(0));
-    obj_cfg.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
-    obj_cfg.set_key_value("overhang_reverse", new ConfigOptionBool(false));
-    obj_cfg.set_key_value("outer_wall_line_width", new ConfigOptionFloatOrPercent(line_width, false));
-    obj_cfg.set_key_value("layer_height", new ConfigOptionFloat(layer_height));
-    obj_cfg.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterAndInner));
-    obj_cfg.set_key_value("brim_width", new ConfigOptionFloat(5.0));
-    obj_cfg.set_key_value("brim_object_gap", new ConfigOptionFloat(0.0));
-    print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
-    print_config->set_key_value("spiral_mode", new ConfigOptionBool(true));
-    apply_max_vol_speed_spiral_starting_flow(*print_config);
-    print_config->set_key_value("max_volumetric_extrusion_rate_slope", new ConfigOptionFloats { 0 });
+    // Edge: the numbers and settings of the test are in MaxFlowTest, which the dialog and "Save result" read too.
+    const FilamentVolumeType flow_type = plater_calib_filament_volume_type();
+    const MaxFlowTest        test      = plan_max_flow_test(*printer_config, *print_config, *filament_config, flow_type, params.start, params.end,
+                                                            params.step, params.max_flow_layer_height);
+    DynamicPrintConfig       object_settings;
+    apply_max_flow_test_config(test, *print_config, *filament_config, *printer_config, object_settings, flow_type);
+    obj_cfg.apply(object_settings);
 
     changed_objects({ 0 });
     wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
@@ -24306,20 +24280,26 @@ void Plater::calib_max_vol_speed(const Calib_Params& params)
 
     //  cut upper
     auto obj_bb = obj->bounding_box_exact();
-    auto height = (params.end - params.start + 1) / params.step;
-    if (height < obj_bb.size().z()) {
-        cut_horizontal(0, 0, height, ModelObjectCutAttribute::KeepLower);
+    if (test.height < obj_bb.size().z()) {
+        cut_horizontal(0, 0, test.height, ModelObjectCutAttribute::KeepLower);
     }
 
     auto new_params = params;
-    auto mm3_per_mm = Flow(line_width, layer_height, nozzle_diameter).mm3_per_mm() *
-                      calib_filament_flow_values(*filament_config, plater_calib_filament_volume_type()).flow_ratio;
-    new_params.end = params.end / mm3_per_mm;
-    new_params.start = params.start / mm3_per_mm;
-    new_params.step = params.step / mm3_per_mm;
+    new_params.end = params.end / test.mm3_per_mm;
+    new_params.start = params.start / test.mm3_per_mm;
+    new_params.step = params.step / test.mm3_per_mm;
 
 
     p->background_process.fff_print()->set_calib_params(new_params);
+
+    // Remembered, so the result can be saved after the print (Calibration > Max flowrate > Save result).
+    MaxFlowTestRecord record;
+    record.test            = test;
+    record.time            = std::int64_t(std::time(nullptr));
+    record.filament_preset = wxGetApp().preset_bundle->filaments.get_edited_preset().name;
+    record.printer_preset  = wxGetApp().preset_bundle->printers.get_edited_preset().name;
+    record.flow_type       = flow_type;
+    add_max_flow_test_record(max_flow_test_records_file(), record);
 }
 
 void Plater::calib_retraction(const Calib_Params& params)

@@ -21,6 +21,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_parity_infill_retraction.cpp
 	test_bambu_parity_orca_package5.cpp
 	test_adaptive_flow_table.cpp
+	test_max_flow_test.cpp
 	test_bambu_parity_overhang_overrides.cpp
 	test_bambu_ui_keys.cpp
 	test_settings_view.cpp

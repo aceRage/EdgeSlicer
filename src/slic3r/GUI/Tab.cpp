@@ -95,7 +95,8 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "libslic3r/NozzleStripModel.hpp"
 #include "FlowVariantEdit.hpp"
 #include "FlowTableField.hpp"
-#include "libslic3r/Flow.hpp"
+#include "MaxFlowResultDialog.hpp"
+#include "libslic3r/MaxFlowTest.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
@@ -7197,11 +7198,7 @@ void TabFilament::update_adaptive_flow_table()
     const auto*               nozzles = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
     const double              nozzle  = nozzles != nullptr && !nozzles->values.empty() ? nozzles->values.front() : 0.4;
     FlowTableField::Context   context;
-    for (const char* key : { "outer_wall_line_width", "line_width" })
-        if (context.line_width <= 0. && print.has(key))
-            context.line_width = print.get_abs_value(key, nozzle);
-    if (context.line_width <= 0.)
-        context.line_width = Flow::auto_extrusion_width(frExternalPerimeter, float(nozzle));
+    context.line_width = process_outer_wall_line_width(print, nozzle);
     if (const auto* ratio = m_config->option<ConfigOptionFloats>("filament_flow_ratio"); ratio != nullptr && !ratio->values.empty())
         context.flow_ratio = ratio->get_at(variant);
     if (!(context.flow_ratio > 0.))
@@ -7212,6 +7209,10 @@ void TabFilament::update_adaptive_flow_table()
                                                   max_flow != nullptr && !max_flow->values.empty() ? max_flow->get_at(variant) : 0.,
                                                   print.has("layer_height") ? print.opt_float("layer_height") : 0.2, context.line_width, nozzle);
     field->set_context(context);
+    field->on_from_test = [this]() {
+        // A row measured with Calibration > Max flowrate goes into the preset that is open here.
+        MaxFlowResultDialog::show(this, m_preset_bundle->filaments.get_edited_preset().name);
+    };
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
