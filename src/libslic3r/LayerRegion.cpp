@@ -5,6 +5,7 @@
 #include "Geometry.hpp"
 #include "PerimeterGenerator.hpp"
 #include "Print.hpp"
+#include "ResinWells.hpp"
 #include "Surface.hpp"
 #include "BoundingBox.hpp"
 #include "SVG.hpp"
@@ -302,6 +303,24 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         this->perimeters.clear();
         this->thin_fills.clear();
     }
+    if (const ExPolygons &wells = this->layer()->resin_wells; !wells.empty()) {
+        const Polygons    near_wells = offset(wells, scaled<float>(ResinWells::TOLERANCE_MM));
+        SurfaceCollection along, apart;
+        for (const Surface &surface : slices.surfaces)
+            (intersection_ex(surface.expolygon, near_wells).empty() ? apart : along).surfaces.push_back(surface);
+        if (!along.empty()) {
+            this->generate_perimeters(along, compatible_regions, fill_surfaces, fill_no_overlap, merged_height, lower_slices_override, true);
+            if (!apart.empty())
+                this->generate_perimeters(apart, compatible_regions, fill_surfaces, fill_no_overlap, merged_height, lower_slices_override, false);
+            return;
+        }
+    }
+    this->generate_perimeters(slices, compatible_regions, fill_surfaces, fill_no_overlap, merged_height, lower_slices_override, false);
+}
+
+void LayerRegion::generate_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap,
+                                      double merged_height, const ExPolygons *lower_slices_override, bool resin_well)
+{
     // Mixed nozzle diameters: the height every wall, gap fill and solid flow of this pass is sized for.
     const double flow_height = merged_height > EPSILON ? merged_height : this->layer()->height;
 
@@ -309,17 +328,14 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     const PrintRegionConfig &region_config = this->region().config();
     const PrintObjectConfig& object_config = this->layer()->object()->config();
     PrintRegionConfig        perimeter_config = region_config;
-    if (this->layer()->resin_rim) {
-        // Both Classic and Arachne must see the same loop budget, including on the final layer.
-        if (object_config.resin_rim_wall_loops.value > 0)
-            perimeter_config.wall_loops.value = object_config.resin_rim_wall_loops.value;
-        perimeter_config.only_one_wall_top.value             = false;
-        perimeter_config.only_one_wall_bottom.value          = false;
-        perimeter_config.alternate_extra_wall.value          = false;
-        perimeter_config.extra_perimeters_on_overhangs.value = false;
-        perimeter_config.counterbore_hole_bridging.value     = chbNone;
-        perimeter_config.gap_infill_speed.values.front()     = 0.;
+    if (resin_well) {
+        // The walls keep the resin out of the infill, so none is dropped on a top layer.
+        perimeter_config.wall_loops.value           = ResinWells::wall_loops(region_config);
+        perimeter_config.only_one_wall_top.value    = false;
+        perimeter_config.only_one_wall_bottom.value = false;
     }
+    if (this->layer()->object()->resin_wells().made > 0)
+        perimeter_config.offset_layers.value = false;
     perimeter_config.wall_filament.value = int(effective_layer_filament_id(*this->layer(), unsigned(std::max(0, region_config.wall_filament.value))));
     if (region_config.outer_wall_filament.value > 0)
         perimeter_config.outer_wall_filament.value = int(effective_layer_filament_id(*this->layer(), unsigned(region_config.outer_wall_filament.value)));

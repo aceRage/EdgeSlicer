@@ -10352,7 +10352,8 @@ LayerResult GCode::process_layer(const Print& print,
                                         if (e == nullptr)
                                             continue;
                                         std::vector<std::unique_ptr<ExtrusionEntityCollection>> split;
-                                        if (image_row_wall_entity_is_claimed(*e, wall_ctx->split_first_inner)) {
+                                        // A wall along a resin well is not cut into runs (ToolOrdering does the same).
+                                        if (image_row_wall_entity_is_claimed(*e, wall_ctx->split_first_inner) && ! layer.borders_resin_well(*e)) {
                                             const ExtrusionEntity* to_split = e;
                                             ExtrusionLoop          seam_loop;
                                             if (const auto* loop = dynamic_cast<const ExtrusionLoop*>(e)) {
@@ -10384,7 +10385,7 @@ LayerResult GCode::process_layer(const Print& print,
                                 untouched->no_sort = filtered_extrusions->no_sort;
                                 for (const ExtrusionEntity* e : filtered_extrusions->entities) {
                                     std::vector<std::unique_ptr<ExtrusionEntityCollection>> split;
-                                    if (e != nullptr && image_row_wall_entity_is_claimed(*e, wall_ctx->split_first_inner)) {
+                                    if (e != nullptr && image_row_wall_entity_is_claimed(*e, wall_ctx->split_first_inner) && ! layer.borders_resin_well(*e)) {
                                         const ExtrusionEntity* to_split = e;
                                         ExtrusionLoop          seam_loop;
                                         if (const auto* loop = dynamic_cast<const ExtrusionLoop*>(e)) {
@@ -12430,9 +12431,9 @@ std::string GCode::extrude_loop(
     // clip the path to avoid the extruder to get exactly on the first point of the loop;
     // if polyline was shorter than the clipping distance we'd get a null polyline, so
     // we discard it in that case
-    // Keep the validated wall closed. The same gap also trims both ends of a scarf joint.
-    const bool   rim_wall    = m_layer && m_layer->resin_rim && description == "perimeter";
-    const double seam_gap    = rim_wall ? 0. : scale_(m_config.seam_gap.get_abs_value(nozzle_diameter));
+    // A wall along a resin well is closed, so the seam is no leak. The same gap also trims both ends of a scarf joint.
+    const bool   well_wall   = m_layer && ! m_layer->resin_well_band.empty() && description == "perimeter" && m_layer->borders_resin_well(loop);
+    const double seam_gap    = well_wall ? 0. : scale_(m_config.seam_gap.get_abs_value(nozzle_diameter));
     const double clip_length = m_enable_loop_clipping && !enable_seam_slope ? seam_gap : 0;
 
     // get paths

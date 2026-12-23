@@ -622,6 +622,8 @@ set(lisbslic3r_sources
     PrimeTowerDefaults.hpp
     FineDetail.cpp
     FineDetail.hpp
+    ResinWells.cpp
+    ResinWells.hpp
     ThinFeatures.cpp
     ThinFeatures.hpp
     NSVGUtils.cpp

@@ -158,6 +158,9 @@ inline bool is_adaptive_infill_pattern(InfillPattern pattern) { return pattern =
 
 enum class UnderTopInfillScope { AllExposed, TopmostOnly };
 
+// EdgeSlicer, resin wells (ResinWells.hpp): which flat areas of a part are made to hold poured resin.
+enum class ResinWellMode { Off, Seal, LowerHighest, LowerBackdrop, LowerAll, Border };
+
 // Orca: whether the sparse infill lines run across each other or turn back where they cross.
 enum class InfillStrategy {
     Default,
@@ -1068,6 +1071,19 @@ void resolve_printer_extruder_variants(DynamicPrintConfig &config);
 // Returns true when it set the value.
 bool upgrade_missing_power_loss_recovery(DynamicPrintConfig &config);
 
+// Resin wells: before resin_well_mode existed, a rim height above 0 lowered the top of the whole object. A project that
+// stores the height and no mode keeps that as "Lower the highest tops". `overwrite`: set the mode even when present (a
+// project config read on top of a filled-in config). Works on DynamicPrintConfig and ModelConfig. Returns true when it set it.
+template<class ConfigT> bool keep_legacy_resin_rim(ConfigT &config, bool overwrite = false)
+{
+    const ConfigOption *height = config.option("resin_rim_layers");
+    if (height == nullptr || (!overwrite && config.option("resin_well_mode") != nullptr))
+        return false;
+    config.set_key_value("resin_well_mode",
+                         new ConfigOptionEnum<ResinWellMode>(height->getInt() > 0 ? ResinWellMode::LowerHighest : ResinWellMode::Off));
+    return true;
+}
+
 // EdgeSlicer surface filaments: before top_surface_filament / bottom_surface_filament existed, the top and bottom
 // skins printed with the solid infill filament - in EdgeSlicer projects saved before them and in every slicer whose
 // projects we import (Bambu Studio, OrcaSlicer, Snapmaker Orca, PrusaSlicer). A project config that does not name
@@ -1473,6 +1489,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NozzleVolumeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillStrategy)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(UnderTopInfillScope)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ResinWellMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
@@ -2045,8 +2062,6 @@ protected: \
 PRINT_CONFIG_CLASS_DEFINE(
     PrintObjectOverflowConfig,
 
-    ((ConfigOptionInt,                resin_rim_layers))
-    ((ConfigOptionInt,                resin_rim_wall_loops))
     ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
     ((ConfigOptionFloat,              brim_fin_radius))
     ((ConfigOptionFloat,              brim_fin_height))
@@ -2393,6 +2408,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
     ((ConfigOptionBool,                 bridge_global_fill))
+    // Resin wells (ResinWells.hpp): region keys, so a part or modifier can carry them.
+    ((ConfigOptionEnum<ResinWellMode>,  resin_well_mode))
+    ((ConfigOptionInt,                  resin_rim_layers))
+    ((ConfigOptionInt,                  resin_rim_wall_loops))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintRegion.

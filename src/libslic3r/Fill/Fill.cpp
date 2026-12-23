@@ -1462,7 +1462,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     if (surface.is_external() && !is_bridge) {
                         if (surface.is_top()) {
                             params.pattern = region_config.top_surface_pattern.value;
-                            params.density = float(region_config.top_surface_density);
+                            // The floor of a resin well is always closed.
+                            params.density = ! layer.resin_well_floors.empty() && ! intersection_ex(surface.expolygon, layer.resin_well_floors).empty() ?
+                                100.f : float(region_config.top_surface_density);
                         } else { // Surface is bottom
                             params.pattern = region_config.bottom_surface_pattern.value;
                             params.density = float(region_config.bottom_surface_density);
@@ -1994,9 +1996,14 @@ void Layer::set_outlook_range(LockRegionParam &lock_param)
         // solid infill under them, bridges - becomes skin, and is re-typed to stInternal so the
         // sparse infill (rather than the solid fills) is what draws it.
         ExPolygons non_internal;
+        Surfaces   well_floors; // the solid floors of resin wells stay solid
         for (const Surface &surface : layerm.fill_surfaces.surfaces)
-            if (surface.surface_type != stInternal)
-                non_internal.push_back(surface.expolygon);
+            if (surface.surface_type != stInternal) {
+                if (! this->resin_well_solid.empty() && ! intersection_ex(surface.expolygon, this->resin_well_solid).empty())
+                    well_floors.push_back(surface);
+                else
+                    non_internal.push_back(surface.expolygon);
+            }
         if (non_internal.empty())
             continue;
 
@@ -2005,6 +2012,8 @@ void Layer::set_outlook_range(LockRegionParam &lock_param)
 
         layerm.fill_surfaces.keep_type(stInternal);
         layerm.fill_surfaces.append(std::move(non_internal), stInternal);
+        for (Surface &surface : well_floors)
+            layerm.fill_surfaces.surfaces.push_back(std::move(surface));
     }
 }
 
@@ -2041,8 +2050,6 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 {
 	for (LayerRegion *layerm : m_regions)
 		layerm->fills.clear();
-    if (resin_rim)
-        return;
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
 //	this->export_region_fill_surfaces_to_svg_debug("10_fill-initial");
@@ -2505,10 +2512,6 @@ static constexpr uint8_t IRON_SOLID  = 4;
 // Create ironing extrusions over top surfaces.
 void Layer::make_ironing()
 {
-    // AllSolid can iron the entire slice even when there are no fill surfaces.
-    if (resin_rim)
-        return;
-
 	// LayerRegion::slices contains surfaces marked with SurfaceType.
 	// Here we want to collect top surfaces extruded with the same extruder.
 	// A surface will be ironed with the same extruder to not contaminate the print with another material leaking from the nozzle.
@@ -2614,7 +2617,7 @@ void Layer::make_ironing()
 			    (config.ironing_type == IroningType::AllSolid ||
 				    ((config.top_shell_layers > 0 || (this->object()->print()->config().spiral_mode && config.bottom_shell_layers > 1)) &&
 					    (config.ironing_type == IroningType::TopSurfaces ||
-					        (config.ironing_type == IroningType::TopmostOnly && is_top_fill_layer()))))) {
+					        (config.ironing_type == IroningType::TopmostOnly && (layerm->layer()->upper_layer == nullptr || ! layerm->layer()->resin_well_floors.empty())))))) {
 				// EdgeSlicer: ironing follows the filament of the surface it irons (ironing_filament_1based(): the
 				// ironing filament when one is set, else the top surface filament on top surfaces, the bottom
 				// surface filament on bottom surfaces and the solid infill's on internal solid infill). One entry
@@ -2720,6 +2723,7 @@ void Layer::make_ironing()
 				const PrintRegionConfig  &region_config   = ironing_params.layerm->region().config();
 				bool					  iron_everything = region_config.ironing_type == IroningType::AllSolid;
 				bool					  iron_completely = iron_everything;
+				const size_t			  polys_before    = polys.size();
 				// EdgeSlicer: this entry irons only the surfaces whose filament it is. All of them (one filament
 				// for the whole region, always the case outside "All solid layers"): exactly as before.
 				const uint8_t             surfaces        = ironing_params.surfaces;
@@ -2751,6 +2755,12 @@ void Layer::make_ironing()
 						     (all_surfaces || (surfaces & IRON_BOTTOM) != 0)))
 							// stBottomBridge is not being ironed on purpose, as it would likely destroy the bridges.
 							polygons_append(polys, surface.expolygon);
+				}
+				// Topmost only: below the last layer, only the floors of resin wells.
+				if (region_config.ironing_type == IroningType::TopmostOnly && this->upper_layer != nullptr) {
+					const Polygons tops(polys.begin() + polys_before, polys.end());
+					polys.erase(polys.begin() + polys_before, polys.end());
+					polygons_append(polys, intersection(tops, to_polygons(this->resin_well_floors)));
 				}
 				if (iron_everything && ! iron_completely && (all_surfaces || (surfaces & IRON_SOLID) != 0)) {
 					// Add solid fill surfaces. This may not be ideal, as one will not iron perimeters touching these
