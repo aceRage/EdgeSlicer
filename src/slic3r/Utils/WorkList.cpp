@@ -648,8 +648,10 @@ json job_to_json(const Job& j)
     o["payload"]       = { { "name", j.payload_name }, { "size", j.payload_size }, { "sha256", j.payload_sha256 },
                            { "thumbnail", j.has_thumbnail } };
     json fil = json::array();
-    for (const Filament& f : j.filaments)
+    for (const Filament& f : j.filaments) {
         fil.push_back({ { "index", f.index }, { "type", f.type }, { "colour", f.colour }, { "grams", f.grams } });
+        if (f.tool >= 0) fil.back()["tool"] = f.tool;
+    }
     o["sliced_for"]       = { { "printer_model", j.model }, { "nozzles", nozzles_json(j.nozzles) }, { "bed_type", j.bed_type } };
     o["filaments"]        = fil;
     o["estimated_time_s"] = j.estimated_time_s;
@@ -705,6 +707,8 @@ bool job_from_json(const json& in, Job& j)
             fl.type   = str_of(f, "type");
             fl.colour = str_of(f, "colour");
             fl.grams  = num_of(f, "grams", 0);
+            const long long tool = int_of(f, "tool", -1);
+            fl.tool   = tool >= 0 && tool < 64 ? (int) tool : -1;
             j.filaments.push_back(fl);
         }
     j.estimated_time_s = int_of(in, "estimated_time_s", 0);

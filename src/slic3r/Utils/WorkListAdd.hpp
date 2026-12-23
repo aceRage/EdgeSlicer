@@ -28,6 +28,7 @@ struct Filament
     int         index { 0 };
     std::string type, colour;
     double      grams { 0.0 };
+    int         tool { -1 }; // the G-code's tool number when it is not `index` (GcodeArchive::Filament)
 };
 
 // What the sliced plate says about the job (GcodeArchive::meta_for_plate + the plate's fingerprint).
