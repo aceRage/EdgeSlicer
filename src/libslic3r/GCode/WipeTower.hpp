@@ -1176,7 +1176,8 @@ private:
     // Bambu Studio 2.9.1 wipe_line_spacing(): the row pitch of a purge, the line width on a contact (solid) change and on
     // the first layer, the block's gap otherwise.
     float              wipe_line_spacing(size_t tool, bool solid_toolchange) const;
-    ToolChangeResult   tool_change_new(size_t new_tool, bool solid_toolchange = false, bool solid_nozzlechange = false);
+    ToolChangeResult   tool_change_new(size_t new_tool, const WipeTowerInfo::ToolChange *planned, bool solid_toolchange = false,
+                                       bool solid_nozzlechange = false);
     ToolChangeResult   finish_layer_new(bool extrude_perimeter = true, bool extrude_fill = true, bool extrude_fill_wall = true)
     {
         return finish_layer_new(extrude_perimeter, extrude_fill, extrude_fill_wall, -1.f, false);
