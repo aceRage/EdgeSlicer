@@ -19,5 +19,5 @@
 	"seam_slope_inner_walls": "1",
 	"slowdown_for_curled_perimeters": "0",
 	"small_perimeter_speed": "25",
-	"sparse_infill_pattern": "grid"
+	"sparse_infill_pattern": "crosshatch"
 }

@@ -309,6 +309,17 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     const PrintRegionConfig &region_config = this->region().config();
     const PrintObjectConfig& object_config = this->layer()->object()->config();
     PrintRegionConfig        perimeter_config = region_config;
+    if (this->layer()->resin_rim) {
+        // Both Classic and Arachne must see the same loop budget, including on the final layer.
+        if (object_config.resin_rim_wall_loops.value > 0)
+            perimeter_config.wall_loops.value = object_config.resin_rim_wall_loops.value;
+        perimeter_config.only_one_wall_top.value             = false;
+        perimeter_config.only_one_wall_bottom.value          = false;
+        perimeter_config.alternate_extra_wall.value          = false;
+        perimeter_config.extra_perimeters_on_overhangs.value = false;
+        perimeter_config.counterbore_hole_bridging.value     = chbNone;
+        perimeter_config.gap_infill_speed.values.front()     = 0.;
+    }
     perimeter_config.wall_filament.value = int(effective_layer_filament_id(*this->layer(), unsigned(std::max(0, region_config.wall_filament.value))));
     if (region_config.outer_wall_filament.value > 0)
         perimeter_config.outer_wall_filament.value = int(effective_layer_filament_id(*this->layer(), unsigned(region_config.outer_wall_filament.value)));

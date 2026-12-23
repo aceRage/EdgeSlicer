@@ -126,7 +126,7 @@
 	"sparse_infill_density": "15%",
 	"sparse_infill_filament_id": "0",
 	"sparse_infill_line_width": "0.45",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"spiral_mode": "0",
 	"staggered_inner_seams": "0",
 	"standby_temperature_delta": "-5",

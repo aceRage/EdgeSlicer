@@ -157,6 +157,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"zaa_speed_scaling", "",15}, {"zaa_max_segment_rate", "",15}
 
                     }},
+    { L("Strength"), {{"resin_rim_layers", "",1}, {"resin_rim_wall_loops", "",2}, {"under_top_infill_layers", "",3}, {"under_top_infill_density", "",3}, {"under_top_infill_scope", "",3}, {"under_top_infill_min_width", "",3}}},
     { L("Support"), {{"brim_type", "",1},{"brim_width", "",2},{"brim_object_gap", "",3},{"brim_flow_ratio", "",3},{"brim_use_efc_outline", "",3},
                     {"brim_filament_id", "",3}, // Orca #17655: per-object brim filament
                     {"enable_support", "",4},{"support_type", "",5},{"support_threshold_angle", "",6}, {"support_threshold_overlap", "",6}, {"support_on_build_plate_only", "",7},
@@ -192,6 +193,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
 std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CATEGORY_SETTINGS=
 {
     { L("Quality"), {{"ironing_type", "",8},{"ironing_flow", "",9},{"ironing_spacing", "",10},{"ironing_inset", "", 11},{"bridge_flow", "",11},{"make_overhang_printable", "",11},{"bridge_density", "", 1},
+                     {"bridge_pattern", "", 1},{"bridge_fill_order", "", 1},{"bridge_global_fill", "", 1},
                      {"zaa_enabled", "",12}, {"zaa_minimize_perimeter_height", "",13},
                      {"zaa_dont_alternate_fill_direction", "",14}, {"zaa_min_z", "",15},
                      {"zaa_speed_scaling", "",16}, {"zaa_max_segment_rate", "",16}
