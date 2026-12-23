@@ -39,7 +39,8 @@ constexpr double DECK_Z = 8.;
 ModelVolume* add_box(ModelObject &object, double x0, double y0, double z0, double dx, double dy, double dz)
 {
     TriangleMesh box = make_cube(dx, dy, dz);
-    box.translate(float(x0), float(y0), float(z0));
+    // Around the middle of the default 200 x 200 mm bed: organic support is cut at the bed's edge.
+    box.translate(float(x0 + 100.), float(y0 + 100.), float(z0));
     return object.add_volume(box);
 }
 
@@ -105,7 +106,7 @@ void collect_paths(const ExtrusionEntity &ee, std::vector<const ExtrusionPath*> 
 }
 
 struct Outcome {
-    // Interface length by print_z under A (x < 0) and B (x > 0), up to the underside of the two decks.
+    // Interface length by print_z left of the pillar (A) and right of it (B), up to the underside of the two decks.
     std::map<double, double> a, b;
     // The same for what a group sends to its own filament.
     double                   own_filament { 0. };
@@ -120,7 +121,7 @@ Outcome measure(const Print &print)
     REQUIRE(! print.objects().empty());
     const PrintObject &object = *print.objects().front();
     REQUIRE(! object.support_layers().empty());
-    // The pillar is centred on x = 0 in the model; find it in the coordinates the slices live in.
+    // The pillar stands midway between A and B.
     const BoundingBox pillar = get_extents(object.layers()[object.layers().size() / 3]->lslices);
     const coord_t     split  = pillar.center().x();
 
@@ -265,6 +266,7 @@ TEST_CASE("Organic support groups: bottom interfaces and the woven interface are
         CHECK(out.doubled == 0.);
         // Roof layers near the decks, bottom layers near the slab, on both sides.
         for (const std::map<double, double> *side : { &out.a, &out.b }) {
+            REQUIRE(! side->empty());
             CHECK(side->rbegin()->first > DECK_Z - 0.5);
             CHECK(side->begin()->first < 2.);
         }
