@@ -97,6 +97,8 @@ TEST_CASE("realistic env maps ship the six studio images", "[RealisticEnvMap]")
     std::vector<std::string> names;
     for (const fs::path &file : files)
         names.push_back(file.filename().string());
-    CHECK(names == std::vector<std::string>{ "Studio A Dark.jpg", "Studio A Light.jpg", "Studio B Dark.jpg",
-                                             "Studio B Light.jpg", "Studio C Dark.jpg", "Studio C Light.jpg" });
+    // Baked by scripts/bake_realistic_env_maps.py from the Showcase HDRIs; see resources/env_maps/README.md.
+    CHECK(names == std::vector<std::string>{ "Loft Studio Dark.jpg", "Loft Studio Light.jpg", "Softbox Studio Dark.jpg",
+                                             "Softbox Studio Light.jpg", "Workshop Window Dark.jpg",
+                                             "Workshop Window Light.jpg" });
 }

@@ -254,8 +254,10 @@
 #include "Gizmos/GLGizmoPaintSplit.hpp"
 
 #include <libslic3r/CutUtils.hpp>
-#include <wx/glcanvas.h>    // Needs to be last because reasons :-/
+// glad must come before any header that pulls in the platform's GL/gl.h (wx/glcanvas.h does on Windows):
+// glad/gl.h stops with an error if gl.h was seen first. UVEditorCanvas.hpp above already includes it.
 #include <glad/gl.h>
+#include <wx/glcanvas.h>    // Needs to be last because reasons :-/
 #include <libslic3r/miniz_extension.hpp>
 #include <libslic3r/ZipWorkDir.hpp>
 #include <libslic3r/ZipOpen.hpp>

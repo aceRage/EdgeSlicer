@@ -27,6 +27,13 @@ startup. A user's map with the file name of a shipped one takes its place in the
 file name and shown without its extension. The Preferences dialog rebuilds the list each time it opens, so a
 file copied into the folder appears the next time Preferences is opened.
 
+EdgeSlicer ships six maps, 2048 x 1024 baseline JPEGs: Loft Studio, Softbox Studio and Workshop Window, each
+Light (a pale floor) and Dark (a dark floor). `scripts/bake_realistic_env_maps.py` bakes them from three of the
+CC0 Poly Haven panoramas the Showcase tab already ships in `resources/showcase/hdri`; Light and Dark differ only
+in how the floor below the horizon is tone mapped. `resources/env_maps/README.md` lists each file's source,
+licence, size and SHA-256 and the command that regenerates it. The baker flips each panorama left to right,
+since the shader's longitude runs the other way from the Poly Haven convention (see "Rendering").
+
 A stored file name that is no longer in the folder resolves to the first map, as the Preferences drop-down also
 shows. If there are no maps at all, nothing is reflected. `Plater::get_realistic_env_map_id()` logs a warning
 when it substitutes the first map and an error when loading fails.
@@ -57,7 +64,9 @@ samplers on units 3 and 4 and the shadow map on unit 5, so the environment map b
 shader receives `env_view_to_world` (the transpose of the camera view rotation) and `env_ortho`.
 
 The Phong fragment shaders map the reflected world direction to the equirectangular image with world `+Z` at
-the top row, handle the longitude seam with explicit gradients, and weight the sample with a Fresnel share.
+the top row (u = 0.5 + atan2(y, x) / 2 pi, v = acos(z) / pi), handle the longitude seam with explicit gradients,
+and weight the sample with a Fresnel share. A Poly Haven panorama (u = 0.5 - atan2(y, x) / 2 pi) shows mirrored
+unless it is flipped left to right first, as the shipped maps are.
 
 ## Diagnostics and limits
 
