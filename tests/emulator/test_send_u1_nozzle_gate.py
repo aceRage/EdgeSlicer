@@ -13,6 +13,7 @@ project's filaments; SET_PRINT_EXTRUDER_MAP must name the G-code's tools.
   N5  the only 0.6 toolhead is empty            refused: load it
   N6  the printer reports no nozzle sizes       the printer preset's sizes (0.4,0.6,0.4,0.4) are used
   N7  a reprint of N1's archived file           mapped by tool as well; refused once the nozzles are 0.4
+  N8  the same, the record without the tools    mapped by tool all the same (read from the archived G-code)
 
 The instance is asked directly on its loopback API: no hub is needed (a test copy with the
 edgeslicer_no_hub marker works), and nothing asks for the printer list, so no mDNS search runs.
@@ -186,11 +187,21 @@ def run_matrix(inst, emu):
 
     L.row("N7", "a reprint of the archived file")
     L.check(bool(record), "N1's file was archived (%s)" % record)
+    side = json.load(open(os.path.join(DD, "gcode_archive", "%s.json" % record), encoding="utf-8"))
+    L.check(side.get("nozzle_diameters") == [0.4, 0.6, 0.4, 0.4], "the record has the project's nozzle sizes (%s)" % side.get("nozzle_diameters"))
     mark = setup(emu, FITTING)
     mapped(emu, mark, inst.reprint(record), 0, 1)
     mark = setup(emu, [slot(WHITE, 0.4), slot(RED, 0.4), slot(YELLOW, 0.4), slot(BLUE, 0.4)])
     refused(inst.reprint(record), "filament 1", "toolhead 2", "0.6 mm", "0.4 mm")
     nothing_sent(emu, mark)
+
+    L.row("N8", "a reprint of a record made before it named the tools")
+    for f in side["filaments"]:
+        f.pop("tool", None)
+    with open(os.path.join(DD, "gcode_archive", "%s.json" % record), "w", encoding="utf-8") as out:
+        json.dump(side, out, indent=2)
+    mark = setup(emu, FITTING)
+    mapped(emu, mark, inst.reprint(record), 0, 1)
 
 
 def main():

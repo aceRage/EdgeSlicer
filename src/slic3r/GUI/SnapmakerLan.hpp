@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -245,6 +246,11 @@ struct FileFilament
 // the size the file's printer preset gives that toolhead.
 void apply_sliced_nozzles(std::vector<FileFilament>& filaments, std::vector<Toolhead>& heads, const WorkListPage::FileMeta& meta);
 
+// The tools of a file archived before its record named them (FileFilament::tool): each used filament is
+// the one of the G-code's `used_tools` whose colour and material in the file are the filament's. Changes
+// nothing when every filament is on its own number, or when they do not pair up one to one.
+void restore_gcode_tools(std::vector<FileFilament>& filaments, const WorkListPage::FileMeta& meta, const std::set<int>& used_tools);
+
 // Why `filament` cannot print from `head`: another nozzle diameter, or a High Flow slice on a Standard
 // nozzle (a Standard slice prints on a High Flow one; the firmware's own rule). "" when it fits, or
 // when either side is unknown.
@@ -269,6 +275,16 @@ bool run_script(const std::string& base_url, const std::string& apikey, const st
 // A mapping by the project's filaments (mapping[i] = the toolhead for filaments[i]) as the printer
 // needs it: by the tools the G-code names. The same mapping unless the project moved filaments.
 std::vector<int> gcode_mapping(const std::vector<FileFilament>& filaments, const std::vector<int>& mapping);
+
+// The Device page's answer about the sliced file (sw_GetFileFilamentMapping), which lists the project's
+// filaments, by the tools the G-code names: the page shows entry t as the file's filament t and sends its
+// row number as CONFIG_EXTRUDER. `tool_filaments` is GCodeProcessorResult::output_tool_filaments; empty
+// (no filament moved) leaves the answer as it is. The nozzle lists are by tool already.
+void filament_answer_by_tool(nlohmann::json& answer, const std::vector<int>& tool_filaments);
+// The same answer when the project puts two filaments on one tool: the G-code then keeps the filaments'
+// numbers, so row f needs the nozzle of the tool filament f was sliced for. `filament_nozzles[f]` is that
+// tool (0-based); empty (nothing assigned) leaves the nozzle lists as they are.
+void nozzle_answer_by_filament(nlohmann::json& answer, const std::vector<int>& filament_nozzles);
 
 // The macros for one mapping (gcode_mapping), without the start (what a dry run reports).
 // `unload_at_end` adds END_UNLOAD_FILAMENT=[..] to SET_PRINT_PREFERENCES: a 1 for every toolhead

@@ -566,6 +566,9 @@ std::string LayerTimeSpeedSmoothingFilter::flush()
         return {};
 
     auto init_parse_state = [this](ParseState &state) {
+        // The reader has to know absolute E, or it forgets the E position after every line and each move seems to
+        // extrude the whole running count.
+        state.reader.apply_config(m_config);
         state.reader.f() = float(m_config.travel_speed.values.front()) * 60.f;
         state.relative_e = m_relative_e;
         state.output_tool_filaments = &m_output_tool_filaments;
