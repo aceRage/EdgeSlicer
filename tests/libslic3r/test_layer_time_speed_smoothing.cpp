@@ -1234,3 +1234,78 @@ TEST_CASE("Layer time speed smoothing: absolute E gives the same speeds as relat
     else
         CHECK(untouched < 6);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Custom G-code and moves without XY keep their own speeds.
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("Layer time speed smoothing: purges in custom G-code and unretractions keep their speed",
+          "[LayerTimeSpeedSmoothing][GCode][CustomGCode]")
+{
+    const LayerTimeSpeedSmoothMode mode       = GENERATE(ltssmSpeedUpExcludeOuter, ltssmSpeedUpAll, ltssmSlowDown);
+    const bool                     relative_e = GENERATE(true, false);
+    CAPTURE(int(mode), relative_e);
+
+    PrintConfig cfg;
+    cfg.layer_time_speed_smoothing.value         = mode;
+    cfg.layer_time_speed_max_variation.value     = 25.;
+    cfg.layer_time_speed_max_speedup.value       = 100.;
+    cfg.layer_time_speed_max_slowdown.value      = 100.;
+    cfg.layer_time_speed_max_time_increase.value = 100.;
+    cfg.layer_time_speed_slowdown_scope.value    = ltssAll;
+    cfg.filament_diameter.values                 = { 1.75 };
+    cfg.filament_max_volumetric_speed.values     = { 1000. };
+    cfg.use_relative_e_distances.value           = relative_e;
+    cfg.slow_down_for_layer_cooling.values       = { false };
+    cfg.slow_down_layer_time.values              = { 0. };
+    cfg.slow_down_min_speed.values               = { 0. };
+
+    const std::string start  = std::string(LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_START_TAG) + "\n";
+    const std::string end    = std::string(LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_END_TAG) + "\n";
+    const std::string custom = "G92 E0\nG1 E60 F2000\nG92 E0\nG1 X5 E10 F1234.5\nG92 E0\nG1 X3 E10\nG92 E0\n";
+
+    // Two blocks in a row, and plain extrusion before and after them.
+    LayerTimeSpeedSmoothingFilter filter(cfg);
+    const int                     repeats[] = { 20, 20, 40, 10, 20, 20 };
+    std::string                   out;
+    for (size_t i = 0; i < std::size(repeats); ++i) {
+        const std::string layer = layer_with_e(relative_e, repeats[i], "Sparse infill");
+        out += filter.process_layer(layer + start + custom + end + start + "G1 X4 E1 F4321\n" + end + "G92 E0\n" + layer, i,
+                                    i + 1 == std::size(repeats));
+    }
+
+    REQUIRE(count_of(out, "factor=1.000") < 6);
+    CHECK(count_of(out, "_LTSS_") == 0);
+    CHECK(count_of(out, custom) == 6);
+    CHECK(count_of(out, "G1 X4 E1 F4321\n") == 6);
+    // Each layer_with_e() has one retraction and one unretraction, both at F1800.
+    CHECK(count_of(out, "G1 E0.5 F1800\n") == 12);
+    CHECK(count_of(out, "F1800\n") == 24);
+}
+
+TEST_CASE("Layer time speed smoothing: arcs are still retimed", "[LayerTimeSpeedSmoothing][GCode][CustomGCode]")
+{
+    PrintConfig cfg;
+    cfg.layer_time_speed_smoothing.value     = ltssmSpeedUpAll;
+    cfg.layer_time_speed_max_variation.value = 25.;
+    cfg.layer_time_speed_max_speedup.value   = 100.;
+    cfg.filament_max_volumetric_speed.values = { 1000. };
+    cfg.use_relative_e_distances.value       = true;
+    cfg.slow_down_for_layer_cooling.values   = { false };
+    cfg.slow_down_layer_time.values          = { 0. };
+    cfg.slow_down_min_speed.values           = { 0. };
+
+    // Half circles of 10 mm across, there and back.
+    auto arcs = [](int repeats) {
+        std::string g = "G1 X0 Y0 F9000\n;TYPE:Sparse infill\n";
+        for (int i = 0; i < repeats; ++i)
+            g += "G2 X10 Y0 I5 J0 E0.5 F1800\nG2 X0 Y0 I-5 J0 E0.5 F1800\n";
+        return g;
+    };
+    LayerTimeSpeedSmoothingFilter filter(cfg);
+    REQUIRE(filter.process_layer(arcs(2), 0, false).empty());
+    REQUIRE(filter.process_layer(arcs(2), 1, false).empty());
+    const std::vector<std::string> bodies = smoothed_layer_bodies(filter.process_layer(arcs(20), 2, true));
+    REQUIRE(bodies.size() == 3);
+    CHECK(count_of(bodies[2], "F3600") == 40);
+}
