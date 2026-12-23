@@ -234,6 +234,113 @@ TEST_CASE("work list compat: keys and used filaments", "[WorkList]")
     CHECK(known);
 }
 
+// A U1 with mixed nozzles, and a project that prints filament 1 (red) on tool 2 at 0.6 mm and filament 2
+// (white) on tool 1 at 0.4 mm: the size counts on the toolhead that holds the filament, not by position.
+TEST_CASE("work list compat: a U1's nozzles are checked toolhead by toolhead", "[WorkList]")
+{
+    auto heads = [](std::vector<json> t) {
+        json r         = u1_row();
+        r["toolheads"] = t;
+        return r;
+    };
+    auto moved = []() {
+        Filament red{ 0, "PLA", "#FF0000", 5, 1 }, white{ 1, "PLA", "#FFFFFF", 5, 0 };
+        red.nozzle   = 0.6;
+        white.nozzle = 0.4;
+        red.flow = white.flow = "standard";
+        Job j                 = u1_job({ red, white });
+        j.nozzles             = { 0.4, 0.6, 0.4, 0.4 };
+        return j;
+    };
+    SECTION("the colours sit on the nozzles they were sliced for, whatever the position")
+    {
+        const Report a = check_job_row(moved(), heads({ toolhead("PLA", "#FFFFFF"), toolhead("PLA", "#FF0000", true, 0.6), toolhead("PLA", "#FFFF00") }), NOW);
+        CHECK(a.state == "ok");
+        REQUIRE(a.needs.size() == 2);
+        CHECK(a.needs[0].slot == "T2");
+        CHECK(a.needs[1].slot == "T1");
+        const Report b = check_job_row(moved(), heads({ toolhead("PLA", "#FF0000", true, 0.6), toolhead("PLA", "#00FF00"), toolhead("PLA", "#FFFFFF") }), NOW);
+        CHECK(b.state == "ok"); // 0.6, 0.4, 0.4 against the file's 0.4, 0.6, 0.4, 0.4
+        CHECK(b.needs[0].slot == "T1");
+        CHECK(b.needs[1].slot == "T3");
+    }
+    SECTION("the right colour on the wrong nozzle does not count")
+    {
+        // Red is on a 0.4 toolhead; the only 0.6 one holds blue: another colour, never the red spool.
+        Report r = check_job_row(moved(), heads({ toolhead("PLA", "#FF0000"), toolhead("PLA", "#FFFFFF"), toolhead("PLA", "#0000FF", true, 0.6) }), NOW);
+        CHECK(r.state == "warning");
+        CHECK(r.colour == Check::Mismatch);
+        CHECK(r.needs[0].slot == "T3");
+        // The same colour on both sizes: the one that fits.
+        r = check_job_row(moved(), heads({ toolhead("PLA", "#FF0000"), toolhead("PLA", "#FFFFFF"), toolhead("PLA", "#FF0000", true, 0.6) }), NOW);
+        CHECK(r.state == "ok");
+        CHECK(r.needs[0].slot == "T3");
+    }
+    SECTION("no toolhead with the size: a nozzle block that names it")
+    {
+        const Report r = check_job_row(moved(), heads({ toolhead("PLA", "#FF0000"), toolhead("PLA", "#FFFFFF") }), NOW);
+        CHECK(r.block == Block::NozzleMismatch);
+        CHECK(r.text.find("0.6 mm nozzle") != std::string::npos);
+        CHECK(r.text.find("filament 1") != std::string::npos);
+        // The only 0.6 toolhead is empty: the same.
+        CHECK(check_job_row(moved(), heads({ toolhead("PLA", "#FF0000"), toolhead("PLA", "#FFFFFF"), toolhead("", "", false, 0.6) }), NOW).block ==
+              Block::NozzleMismatch);
+    }
+    SECTION("a fixed mapping is held against its toolhead's nozzle")
+    {
+        Job        j   = moved();
+        const json row = heads({ toolhead("PLA", "#FF0000", true, 0.6), toolhead("PLA", "#FFFFFF"), toolhead("PLA", "#FF0000") });
+        j.mapping      = json{ { "kind", "slots" }, { "wire", "0:2,1:1" } };
+        const Report r = check_job_row(j, row, NOW);
+        CHECK(r.needs[0].verdict == "slot_nozzle");
+        CHECK(r.block == Block::FilamentMismatch);
+        CHECK(r.text.find("T3") != std::string::npos);
+        j.mapping["wire"] = "0:0,1:1";
+        CHECK(check_job_row(j, row, NOW).state == "ok");
+    }
+    SECTION("the flow type")
+    {
+        auto high = [](json t, const char* flow) {
+            t["flow"] = flow;
+            return t;
+        };
+        Job j               = moved();
+        j.filaments[0].flow = "high_flow";
+        json row = heads({ high(toolhead("PLA", "#FFFFFF"), "standard"), high(toolhead("PLA", "#FF0000", true, 0.6), "standard") });
+        Report r = check_job_row(j, row, NOW);
+        CHECK(r.block == Block::NozzleMismatch);
+        CHECK(r.text.find("High Flow") != std::string::npos);
+        row["toolheads"][1]["flow"] = "high_flow";
+        CHECK(check_job_row(j, row, NOW).state == "ok");
+        // A Standard slice prints on either; a file that does not say never passes on a Standard nozzle.
+        j.filaments[0].flow = "standard";
+        CHECK(check_job_row(j, row, NOW).state == "ok");
+        row["toolheads"][1]["flow"] = "standard";
+        j.filaments[0].flow         = "";
+        CHECK(check_job_row(j, row, NOW).nozzle == Check::NotChecked);
+        // The printer does not report the flow type: a High Flow slice is not checked.
+        j.filaments[0].flow = "high_flow";
+        row["toolheads"][1].erase("flow");
+        CHECK(check_job_row(j, row, NOW).nozzle == Check::NotChecked);
+    }
+    SECTION("a job that does not say which nozzle a filament needs is not checked, never passed")
+    {
+        Job j                 = moved();
+        j.filaments[0].nozzle = j.filaments[1].nozzle = 0;
+        const Report r = check_job_row(j, heads({ toolhead("PLA", "#FFFFFF"), toolhead("PLA", "#FF0000", true, 0.6) }), NOW);
+        CHECK(r.nozzle == Check::NotChecked);
+        CHECK(r.state == "not_checked");
+        // decide() goes by the toolhead check: sizes in another order are no mismatch by themselves.
+        Printer p     = printer_from_row(heads({ toolhead("PLA", "#FF0000", true, 0.6), toolhead("PLA", "#FFFFFF") }), NOW);
+        CHECK(p.nozzles_by_toolhead);
+        const PlateToken token = make_token(p, "desktop", NOW);
+        Context          ctx;
+        ctx.now = NOW;
+        CHECK(decide(moved(), p, Rule(), &token, Compat{ Check::Ok, Check::Ok, Check::Ok }, ctx, Trigger::Manual).start);
+        CHECK(decide(moved(), p, Rule(), &token, Compat{ Check::Mismatch, Check::Ok, Check::Ok }, ctx, Trigger::Manual).reason == Block::NozzleMismatch);
+    }
+}
+
 TEST_CASE("work list compat: one job on one printer", "[WorkList]")
 {
     const json row = u1_row();
@@ -494,4 +601,37 @@ TEST_CASE("work list compat: the grams a file uses", "[WorkList]")
     const json b = WorkListPage::add_body("C:/x/Bracket.gcode.3mf", m, "", 0);
     CHECK(b["job"]["filaments"][1]["grams"] == 3.5);
     CHECK(b["job"]["filaments"][0]["grams"] == 0.0);
+}
+
+TEST_CASE("work list compat: a file's nozzle, flow type and amounts per tool", "[WorkList]")
+{
+    // Filaments put on other tools: the header lists everything by the G-code's tools.
+    const std::string head = "; printer_model = Snapmaker U1\n; nozzle_diameter = 0.4,0.6,0.4,0.4\n; filament_type = PLA;PLA\n"
+                             "; filament_colour = #F5F5F5;#D93A2B\n; filament_volume_type = standard,high_flow\n";
+    TempDir                t;
+    const std::string      now = t.write("now.gcode", head + "; filament used [g] = 3.10, 2.50\nT0\nG1 X1\nT1\nG1 X2\n");
+    WorkListPage::FileMeta m   = WorkListPage::read_file_meta(now);
+    WorkListPage::check_amounts(m, now);
+    CHECK(m.filament_grams.size() == 2);
+    const json job = WorkListPage::add_body(now, m, "sm:U1-0001", 0)["job"];
+    CHECK(job["filaments"][0]["nozzle"] == 0.4);
+    CHECK(job["filaments"][0]["flow"] == "standard");
+    CHECK(job["filaments"][1]["nozzle"] == 0.6);
+    CHECK(job["filaments"][1]["flow"] == "high_flow");
+    CHECK_FALSE(job["filaments"][1].contains("tool")); // listed by tool already
+    // Kept by the store's job.
+    json in  = job;
+    in["id"] = "j1";
+    Job back;
+    REQUIRE(job_from_json(in, back));
+    REQUIRE(back.filaments.size() == 2);
+    CHECK(back.filaments[1].flow == "high_flow");
+    CHECK(wanted_nozzle(back, back.filaments[1]) == back.filaments[1].nozzle);
+
+    // An older file lists the amounts by filament: tool 2 prints and says 0 g. Which ones print is not known.
+    const std::string old = t.write("old.gcode", head + "; filament used [g] = 3.10, 0.00\nT1\nG1 X2\n");
+    m                     = WorkListPage::read_file_meta(old);
+    CHECK(m.filament_grams.size() == 2);
+    WorkListPage::check_amounts(m, old);
+    CHECK(m.filament_grams.empty());
 }

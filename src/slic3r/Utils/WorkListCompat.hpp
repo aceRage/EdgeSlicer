@@ -33,6 +33,10 @@ struct Slot
     std::string type;   // as the printer names it ("PLA", "PETG"); "" = not identified
     std::string colour; // "#RRGGBB" or ""
     bool        loaded { false };
+    // A U1 toolhead's own nozzle: diameter (0 = not reported) and flow type (standard | high_flow, "" =
+    // not reported). Other slots feed a nozzle the whole printer shares: Report::nozzle covers it.
+    double      nozzle { 0 };
+    std::string flow;
 };
 
 struct Loaded
@@ -51,6 +55,11 @@ Loaded loaded_from_row(const nlohmann::json& row);
 // D9: per job, options.colour_match = "exact" (default) | "closest" | "ignore".
 enum class ColourPolicy { Exact, Closest, Ignore };
 ColourPolicy colour_policy(const Job& j);
+
+// The nozzle filament `f` was sliced for, 0 = not known: its own (Filament::nozzle: the G-code's tool, read
+// from the file), else the job's when every extruder has the same one. Never the size at the filament's
+// position in the job's list: a project that moved filaments prints them from other tools.
+double wanted_nozzle(const Job& j, const Filament& f);
 
 // "PLA", "pla", "PLA " are one type; so are "PLA-CF" and "PLA CF".
 std::string type_key(const std::string& type);
@@ -72,9 +81,12 @@ struct Need
 {
     int         index { 0 };
     std::string type, colour;
-    // ok | colour_differs | colour_unknown | no_type | type_unknown | slot_empty | slot_changed | slot_missing
+    // ok | colour_differs | colour_unknown | no_type | type_unknown | slot_empty | slot_changed | slot_missing |
+    // no_nozzle (no loaded toolhead with its type has the nozzle it was sliced for) | slot_nozzle (the fixed
+    // mapping's toolhead has another nozzle)
     std::string verdict;
     std::string slot; // the slot it goes to (ok, colour_*), or the fixed mapping's slot
+    Check       nozzle { Check::Ok }; // a U1: that toolhead's nozzle against the one the filament was sliced for
 };
 
 struct Report
