@@ -12162,6 +12162,10 @@ void GCode::append_full_config(const Print& print, std::string& str)
         // nothing selected) G-code headers stay byte-identical to main. Empty is not nil.
         if (ConfigBase::plugin_option_is_empty(key, cfg.option(key)))
             continue;
+        // OrcaSlicer #18567: off is the default and keeps first-layer walls first, so a job that
+        // never turns it on keeps the config block it had before the key existed.
+        if (key == "first_layer_infill_first" && !cfg.opt_bool(key))
+            continue;
         if (!is_gcode_full_config_banned(key) && !cfg.option(key)->is_nil()) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
                 ss << std::fixed << std::setprecision(3) << "; " << key << " = "
@@ -12745,9 +12749,8 @@ std::string GCode::extrude_perimeters(const Print&                              
     for (const ObjectByExtruder::Island::Region& region : by_region)
         if (!region.perimeters.empty()) {
             m_config.apply(print.get_print_region(&region - &by_region.front()).config());
-            // BBS: for first layer, we always print wall firstly to get better bed adhesive force
-            // This behaviour is same with cura
-            const bool should_print = is_first_layer ? !is_infill_first : (m_config.is_infill_first == is_infill_first);
+            // BBS: walls first on the first layer for bed adhesion, unless the user asks otherwise
+            const bool should_print = is_first_layer && !m_config.first_layer_infill_first ? !is_infill_first : (m_config.is_infill_first == is_infill_first);
             if (!should_print)
                 continue;
 
