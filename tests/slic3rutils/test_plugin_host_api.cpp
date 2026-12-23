@@ -22,6 +22,8 @@
 
 #include <string>
 
+#include <wx/app.h>
+
 namespace py = pybind11;
 using namespace Slic3r;
 
