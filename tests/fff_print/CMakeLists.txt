@@ -102,6 +102,7 @@ add_executable(${_TEST_NAME}_tests
 	test_feature_filament_parts.cpp
 	test_overlap_carving.cpp
 	test_perimeters.cpp
+	test_first_layer_infill_first.cpp
 	test_resin_rim.cpp
 	test_counterbore_bridging.cpp
 	test_extra_perimeters.cpp
@@ -121,6 +122,7 @@ add_executable(${_TEST_NAME}_tests
 	test_tree_support.cpp
 	test_tree_support_path_anchors.cpp
 	test_organic_foot_gap.cpp
+	test_organic_group_interface.cpp
 	test_ooze_prevention_bambu.cpp
 	test_support_overlap_check.cpp
 	test_support_interface.cpp
