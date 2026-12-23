@@ -550,6 +550,23 @@ bool OG_CustomCtrl::update_visibility(const ViewFilter& filter)
     return has_visible_lines;
 }
 
+void OG_CustomCtrl::refit_lines()
+{
+    wxCoord v_pos = 0;
+    for (CtrlLine& line : ctrl_lines) {
+        line.reset_height();
+        line.correct_items_positions();
+        if (line.is_visible)
+            v_pos += line.height;
+    }
+    const wxSize size(GetMinSize().x, v_pos);
+    if (GetMinSize() == size)
+        return;
+    SetMinSize(size);
+    GetParent()->Layout();
+    Refresh();
+}
+
 // BBS: call by Tab/Page
 void OG_CustomCtrl::fixup_items_positions()
 {
@@ -727,6 +744,13 @@ void OG_CustomCtrl::CtrlLine::msw_rescale()
     if (draw_just_act_buttons)
         height = get_bitmap_size(create_scaled_bitmap("empty")).GetHeight();
 
+    reset_height();
+    correct_items_positions();
+}
+
+// The height of the line's label alone; correct_items_positions() grows it to the line's controls.
+void OG_CustomCtrl::CtrlLine::reset_height()
+{
     if (ctrl->opt_group->label_width != 0 && !og_line.label.IsEmpty()) {
         wxSize label_sz = ctrl->GetTextExtent(og_line.label);
         if (ctrl->opt_group->split_multi_line) { // BBS
@@ -739,8 +763,6 @@ void OG_CustomCtrl::CtrlLine::msw_rescale()
             height = label_sz.y * (label_sz.GetWidth() > int(ctrl->opt_group->label_width * ctrl->m_em_unit) ? 2 : 1) + ctrl->m_v_gap;
         }
     }
-
-    correct_items_positions();
 }
 
 void OG_CustomCtrl::CtrlLine::update_visibility(LineShow show)

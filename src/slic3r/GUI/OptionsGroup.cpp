@@ -1,4 +1,5 @@
 #include "OptionsGroup.hpp"
+#include "FlowTableField.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "ConfigExceptions.hpp"
 #include "Plater.hpp"
@@ -54,6 +55,9 @@ const t_field& OptionsGroup::build_field(const t_config_option_key& id, const Co
         break;
     case ConfigOptionDef::GUIType::legend: // StaticText
         m_fields.emplace(id, StaticText::Create<StaticText>(this->ctrl_parent(), opt, id));
+        break;
+    case ConfigOptionDef::GUIType::flow_table: // Edge
+        m_fields.emplace(id, FlowTableField::Create<FlowTableField>(this->ctrl_parent(), opt, id));
         break;
     case ConfigOptionDef::GUIType::one_string:
         m_fields.emplace(id, TextCtrl::Create<TextCtrl>(this->ctrl_parent(), opt, id));
