@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <memory>
@@ -126,6 +127,7 @@ double calculate_infill_rotation_angle(const PrintObject* object,
                     limit_fill_z = object->get_layer(i)->print_z;
                     // Solid handling removed: this function only computes rotation.
                     fill_form    = std::string::npos;
+                    size_t visited = 0; // tokens looked at for this layer
                     do {
                         if (!stop[t]) {
                             _noop     = false;
@@ -209,6 +211,10 @@ double calculate_infill_rotation_angle(const PrintObject* object,
                         }
                         if (++t >= tk.size())
                             t = 0;
+                        // EdgeSlicer: a whole round that met nothing but set-up instructions ends here. With the first token
+                        // spent ("90!, +30*") the condition below never lets go of them.
+                        if (++visited >= tk.size() && _noop)
+                            break;
                     } while (std::all_of(stop.begin(), stop.end(), [](bool v) { return v; }) ?
                                  false :
                                  (t ? _noop : false) || stop[t]); // if this is a dumb instruction which never reaprated twice
@@ -223,7 +229,8 @@ double calculate_infill_rotation_angle(const PrintObject* object,
             case 2: negvalue -= sin(negvalue * PI * 2.) / (PI * 4.); break; // n-joint, sinus, vertical start, lazy
             case 3: negvalue += sin(negvalue * PI * 2.) / (PI * 2.); break; // Z-joint, sinus, horizontal start
             case 4: negvalue += sin(negvalue * PI * 2.) / (PI * 4.); break; // z-joint, sinus, horizontal start, lazy
-            case 5: negvalue = asin(negvalue * 2. - 1.) / PI + 0.5; break;  // $-joint, arcsin
+            // EdgeSlicer: the last layer of a range can end past it (negvalue above 1), where asin() is not a number.
+            case 5: negvalue = asin(std::clamp(negvalue * 2. - 1., -1., 1.)) / PI + 0.5; break; // $-joint, arcsin
             case 6: negvalue = sin(negvalue * PI / 2.); break;              // L-joint, quarter of circle, horizontal start
             case 7: negvalue = 1. - cos(negvalue * PI / 2.); break;         // l-joint, quarter of circle, vertical start
             case 8: negvalue = 1. - pow(1. - negvalue, 2); break;           // U-joint, squared, x2
@@ -239,6 +246,8 @@ double calculate_infill_rotation_angle(const PrintObject* object,
         }
     } else {
         rotate_angles.deserialize(template_string);
+        if (rotate_angles.empty()) // EdgeSlicer: no angle in it ("B", or only blanks)
+            return Geometry::deg2rad(fixed_infill_angle);
         auto rotate_angle_idx = layer_id % rotate_angles.size();
         angle                 = Geometry::deg2rad(rotate_angles.values[rotate_angle_idx]);
     }
@@ -338,6 +347,10 @@ struct SurfaceFillParams
     float                adaptive_infill_interior_density  = 0.f;
     AdaptiveInfillGradient adaptive_infill_gradient = AdaptiveInfillGradient::Linear;
 
+    // EdgeSlicer: overhang, prune and straightening angle of lightning infill, so that regions with their own trees are
+    // not merged. Zero for every other pattern.
+    std::array<float, 3> lightning_angles {};
+
     // Orca: corner smoothing factor in the range [0, 1].
     double      smooth_factor { 0. };
 
@@ -407,6 +420,7 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_mode);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_interior_density);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_gradient);
+		RETURN_COMPARE_NON_EQUAL(lightning_angles);
         RETURN_COMPARE_NON_EQUAL(smooth_factor);
         RETURN_COMPARE_NON_EQUAL(center_of_surface_pattern);
         RETURN_COMPARE_NON_EQUAL(separated_infills);
@@ -449,6 +463,7 @@ struct SurfaceFillParams
                 this->adaptive_infill_mode         == rhs.adaptive_infill_mode           &&
                 this->adaptive_infill_interior_density == rhs.adaptive_infill_interior_density   &&
                 this->adaptive_infill_gradient == rhs.adaptive_infill_gradient &&
+                this->lightning_angles      == rhs.lightning_angles &&
                 this->smooth_factor         == rhs.smooth_factor &&
                 this->center_of_surface_pattern == rhs.center_of_surface_pattern &&
                 this->separated_infills     == rhs.separated_infills &&
@@ -1542,6 +1557,11 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.density = 100.f;
                     }
                 }
+                // Always set: params is reused from one surface to the next.
+                params.lightning_angles = {};
+                if (params.pattern == ipLightning)
+                    params.lightning_angles = {float(region_config.lightning_overhang_angle), float(region_config.lightning_prune_angle),
+                                               float(region_config.lightning_straightening_angle)};
                 // A 0% top surface density means "walls only" on the top layer: drop the surface here,
                 // as the fillers divide their line spacing by the density.
                 if (params.density <= 0)
@@ -2155,8 +2175,12 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
             assert(fill_concentric != nullptr);
             fill_concentric->print_config = &this->object()->print()->config();
             fill_concentric->print_object_config = &this->object()->config();
-        } else if (surface_fill.params.pattern == ipLightning)
-            dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
+        } else if (surface_fill.params.pattern == ipLightning) {
+            auto *lightning          = dynamic_cast<FillLightning::Filler*>(f.get());
+            lightning->generator     = lightning_generator;
+            lightning->print_object_region_id = m_regions[surface_fill.region_id]->region().print_object_region_id();
+            lightning->tree_layer_id = this->id() - this->object()->get_layer(0)->id(); // We need to subtract raft layers.
+        }
         // calculate flow spacing for infill pattern generation
         // Orca: the lines of a wave overlap, so their flow does not follow from their spacing either.
         bool using_internal_flow = (! surface_fill.surface.is_solid() && ! surface_fill.params.bridge) || is_wave_pattern(surface_fill.params.pattern);
@@ -2457,8 +2481,12 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         f->print_config        = &this->object()->print()->config();
         f->print_object_config = &this->object()->config();
 
-        if (surface_fill.params.pattern == ipLightning)
-            dynamic_cast<FillLightning::Filler *>(f.get())->generator = lightning_generator;
+        if (surface_fill.params.pattern == ipLightning) {
+            auto *lightning          = dynamic_cast<FillLightning::Filler *>(f.get());
+            lightning->generator     = lightning_generator;
+            lightning->print_object_region_id = m_regions[surface_fill.region_id]->region().print_object_region_id();
+            lightning->tree_layer_id = f->layer_id;
+        }
 
         // calculate flow spacing for infill pattern generation
         double link_max_length = 0.;

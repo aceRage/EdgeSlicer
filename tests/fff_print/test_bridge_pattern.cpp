@@ -129,6 +129,49 @@ std::string strip_volatile_gcode(const std::string &gcode)
     return cfg == std::string::npos ? out : out.substr(0, cfg);
 }
 
+// Length of the external bridge lines in the fills of `region` (mm), and whether a quarter or more of that length
+// crosses the longest segment at more than 45 degrees. Rectilinear lines all run one way (the links between them are
+// short); the loops of Contour Concentric and Spiral Inset around a square opening run both ways, about half each.
+// Weighed by length, so loops split into short pieces of varying width count the same. `side` < 0 takes only the
+// paths that start left of the object's centre (slice X below 0), `side` > 0 only those that start right of it.
+struct BridgeLines
+{
+    double length    = 0.;
+    bool   loops     = false;
+    Vec2d  direction = Vec2d::Zero(); // of the longest segment
+};
+
+BridgeLines bridge_lines(const LayerRegion *region, int side = 0)
+{
+    std::vector<std::pair<Vec2d, double>> segments; // unit direction, length
+    Vec2d                                 longest        = Vec2d::Zero();
+    double                                longest_length = 0.;
+    for_each_extrusion_path(region->fills, [&](const ExtrusionPath &path) {
+        if (path.role() != erBridgeInfill || path.polyline.points.empty() ||
+            (side < 0 && path.polyline.points.front().x() >= 0) || (side > 0 && path.polyline.points.front().x() < 0))
+            return;
+        for (const Line &line : path.polyline.lines())
+            if (const double length = line.length(); length > 0.) {
+                segments.emplace_back((line.b - line.a).cast<double>() / length, length);
+                if (length > longest_length) {
+                    longest_length = length;
+                    longest        = segments.back().first;
+                }
+            }
+    });
+    double total = 0., crossing = 0.;
+    for (const auto &[direction, length] : segments) {
+        total += length;
+        if (std::abs(cross2(longest, direction)) > std::sin(PI / 4.))
+            crossing += length;
+    }
+    BridgeLines out;
+    out.length = unscale<double>(total);
+    out.loops     = total > 0. && 4. * crossing >= total;
+    out.direction = longest;
+    return out;
+}
+
 // A 30x20x2mm deck on a 10x20x5mm block at one of its ends, so that it reaches 20mm out into the air.
 TriangleMesh cantilever_mesh()
 {
@@ -185,28 +228,6 @@ double other_bridge_length(const LayerRegion &region)
     }
     return length;
 }
-
-bool roof_has_bridge_loops(const LayerRegion *roof)
-{
-    bool loops = false;
-    for_each_extrusion_path(roof->fills, [&](const ExtrusionPath &path) {
-        if (path.role() != erBridgeInfill)
-            return;
-        const Polyline line = path.polyline;
-        if (line.points.size() < 3)
-            return;
-        const Point &a = line.points.front();
-        const Point &b = line.points[line.points.size() / 2];
-        const Point &c = line.points.back();
-        // A contour/spiral loop is a closed bridge path. A rectilinear bridge is one open zigzag, whose
-        // midpoint and endpoints can still differ in both x and y, so do not judge loops by that.
-        // Loops close to within a small seam gap (measured about 0.04 mm); the open zigzag ends about 20 mm apart.
-        if ((a - c).cast<double>().norm() < scale_(0.1))
-            loops = true;
-    });
-    return loops;
-}
-
 } // namespace
 
 TEST_CASE("Default external bridge settings give identical G-code", "[Bridge][GCode]")
@@ -220,9 +241,9 @@ TEST_CASE("Default external bridge settings give identical G-code", "[Bridge][GC
     DynamicPrintConfig explicit_defaults = defaults;
     explicit_defaults.set_deserialize_strict({
         { "bridge_pattern", "rectilinear" },
-        { "cantilever_bridge_pattern", "same" },
         { "bridge_fill_order", "default" },
         { "bridge_global_fill", false },
+        { "cantilever_bridge_pattern", "same" },
         { "thick_wave_bridges", true },
         { "wave_bridge_speed", "7" },
     });
@@ -250,7 +271,7 @@ TEST_CASE("Default external bridge settings give identical G-code", "[Bridge][GC
     CHECK(loops != unset);
 }
 
-TEST_CASE("The loops of a bridge print in order each beside the one before it", "[Bridge]")
+TEST_CASE("The loops of a bridge print in order each beside the one before it", "[Bridge][slow]")
 {
     const char  *pattern       = GENERATE("contourconcentric", "spiralinset");
     const char  *order         = GENERATE("default", "inward", "outward");
@@ -349,53 +370,118 @@ TEST_CASE("The bridge fill settings change only the external bridges", "[Bridge]
 
 TEST_CASE("A part override of the external bridge pattern slices only that part", "[Bridge]")
 {
-    Model model;
-    ModelObject *object = model.add_object();
-    object->name = "two-bridges";
-    TriangleMesh left = roofed_frame_mesh();
-    TriangleMesh right = roofed_frame_mesh();
-    right.translate(50.f, 0.f, 0.f);
-    ModelVolume *left_part = object->add_volume(std::move(left));
-    left_part->name = "left";
-    ModelVolume *right_part = object->add_volume(std::move(right));
-    right_part->name = "right";
-    right_part->config.set_key_value("bridge_pattern", new ConfigOptionEnum<InfillPattern>(ipContourConcentric));
-    object->add_instance();
-    object->ensure_on_bed();
-
-    Print print;
-    print.apply(model, roofed_frame_config(bridge_fill_config("rectilinear")));
-    print.set_status_silent();
-    print.process();
-
-    REQUIRE(print.objects().size() == 1);
-    const Layer *roof = nullptr;
-    for (const Layer *layer : print.objects().front()->layers())
-        if (std::abs(layer->print_z - 5.2) < EPSILON)
-            roof = layer;
-    REQUIRE(roof != nullptr);
-    REQUIRE(roof->regions().size() == 2);
-
-    auto region_with_bridge_near = [&](double x_mm) -> const LayerRegion * {
-        for (const LayerRegion *region : roof->regions()) {
-            for (const Surface &surface : region->fill_surfaces.surfaces)
-                if (surface.surface_type == stBottomBridge &&
-                    std::abs(unscale<double>(get_extents(surface.expolygon).center().x()) - x_mm) < 20.)
-                    return region;
-        }
-        return nullptr;
+    // Two roofed frames side by side in one object: "left" over model X 0..40 (its bridge centred at X 15) and
+    // "right" over X 50..90 (its bridge centred at X 65).
+    // What the right part overrides: nothing, the external bridge pattern, or a key that leaves the bridges alone.
+    enum class RightOverride { None, BridgePattern, SparseInfillDensity };
+    auto slice_two_parts = [](Model &model, Print &print, RightOverride override_right) {
+        ModelObject *object = model.add_object();
+        object->name = "two-bridges";
+        object->add_volume(roofed_frame_mesh())->name = "left";
+        TriangleMesh right = roofed_frame_mesh();
+        right.translate(50.f, 0.f, 0.f);
+        ModelVolume *right_part = object->add_volume(std::move(right));
+        right_part->name = "right";
+        if (override_right == RightOverride::BridgePattern)
+            right_part->config.set_key_value("bridge_pattern", new ConfigOptionEnum<InfillPattern>(ipContourConcentric));
+        else if (override_right == RightOverride::SparseInfillDensity)
+            right_part->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(25));
+        object->add_instance();
+        object->ensure_on_bed();
+        print.apply(model, roofed_frame_config(bridge_fill_config("rectilinear")));
+        print.set_status_silent();
+        print.process();
     };
 
-    // Print coordinates are centred on the object bounding box (x 0..90 in model space), so the two
-    // bridge centres at model x 15 and 65 land at -30 and 20.
-    const LayerRegion *left_roof  = region_with_bridge_near(-30.);
-    const LayerRegion *right_roof = region_with_bridge_near(20.);
-    REQUIRE(left_roof != nullptr);
-    REQUIRE(right_roof != nullptr);
-    CHECK(left_roof->region().config().bridge_pattern == ipRectilinear);
-    CHECK(right_roof->region().config().bridge_pattern == ipContourConcentric);
-    CHECK_FALSE(roof_has_bridge_loops(left_roof));
-    CHECK(roof_has_bridge_loops(right_roof));
+    struct RoofBridge
+    {
+        double             model_x; // X of the bridge's centre in model coordinates
+        const LayerRegion *region;
+    };
+    // The layers hold the object's slices centred on its bounding box (PrintObject::center_offset()), so the X of a
+    // slice is the model X less the centre of the object: here -30 for the left bridge and +20 for the right one.
+    auto roof_bridges = [](const Print &print, size_t &roof_regions) {
+        std::vector<RoofBridge> out;
+        const PrintObject      *object   = print.objects().front();
+        const double            centre_x = unscale<double>(object->center_offset().x());
+        INFO("object centre X " << centre_x);
+        CHECK_THAT(centre_x, Catch::Matchers::WithinAbs(45., 0.01));
+        roof_regions = 0;
+        for (const Layer *layer : object->layers())
+            if (std::abs(layer->print_z - 5.2) < EPSILON) {
+                roof_regions = layer->regions().size();
+                for (const LayerRegion *region : layer->regions())
+                    for (const Surface &surface : region->fill_surfaces.surfaces)
+                        if (surface.surface_type == stBottomBridge) {
+                            const double slice_x = unscale<double>(get_extents(surface.expolygon).center().x());
+                            WARN("roof bridge: region " << region->region().print_object_region_id() << ", slice X " << slice_x
+                                 << ", object centre X " << centre_x << ", model X " << slice_x + centre_x);
+                            out.push_back({ slice_x + centre_x, region });
+                        }
+            }
+        std::sort(out.begin(), out.end(), [](const RoofBridge &a, const RoofBridge &b) { return a.model_x < b.model_x; });
+        return out;
+    };
+
+    // Without the override both parts share a region, and both bridges are straight lines.
+    Model  plain_model;
+    Print  plain_print;
+    size_t plain_regions = 0;
+    slice_two_parts(plain_model, plain_print, RightOverride::None);
+    const std::vector<RoofBridge> plain = roof_bridges(plain_print, plain_regions);
+    CHECK(plain_regions == 1);
+    REQUIRE(plain.size() == 2);
+    CHECK(plain.front().region == plain.back().region);
+    const BridgeLines plain_left  = bridge_lines(plain.front().region, -1);
+    const BridgeLines plain_right = bridge_lines(plain.back().region, +1);
+    CHECK(plain_left.length > 10.);
+    CHECK_FALSE(plain_left.loops);
+    CHECK(plain_right.length > 10.);
+    CHECK_FALSE(plain_right.loops);
+
+    // With the override on the right part, only the right part's bridge turns into loops.
+    Model  model;
+    Print  print;
+    size_t roof_regions = 0;
+    slice_two_parts(model, print, RightOverride::BridgePattern);
+    const std::vector<RoofBridge> bridges = roof_bridges(print, roof_regions);
+    REQUIRE(roof_regions == 2);
+    REQUIRE(bridges.size() == 2);
+    const RoofBridge &left  = bridges.front();
+    const RoofBridge &right = bridges.back();
+    CHECK_THAT(left.model_x, Catch::Matchers::WithinAbs(15., 5.));
+    CHECK_THAT(right.model_x, Catch::Matchers::WithinAbs(65., 5.));
+    REQUIRE(left.region != right.region);
+    CHECK(left.region->region().config().bridge_pattern == ipRectilinear);
+    CHECK(right.region->region().config().bridge_pattern == ipContourConcentric);
+
+    // Each region holds only its own part's bridge.
+    CHECK(bridge_lines(left.region, +1).length == 0.);
+    CHECK(bridge_lines(right.region, -1).length == 0.);
+    const BridgeLines left_lines  = bridge_lines(left.region);
+    const BridgeLines right_lines = bridge_lines(right.region);
+    CHECK_FALSE(left_lines.loops);
+    CHECK(right_lines.length > 10.);
+    CHECK(right_lines.loops);
+
+    // The left part's bridge is the one it has when the right part overrides a key that has nothing to do with bridges.
+    // (It is not compared with the single-region slice above: the opening is square, so the bridge direction is a tie
+    // between 0 and 90 degrees, and job 3787 saw it turn a quarter once the parts had regions of their own. The control
+    // below shows that any override of the right part does that: it is the bridge detector's tie, not the pattern.)
+    Model  other_model;
+    Print  other_print;
+    size_t other_regions = 0;
+    slice_two_parts(other_model, other_print, RightOverride::SparseInfillDensity);
+    const std::vector<RoofBridge> other = roof_bridges(other_print, other_regions);
+    REQUIRE(other_regions == 2);
+    REQUIRE(other.size() == 2);
+    REQUIRE(other.front().region != other.back().region);
+    const BridgeLines other_left  = bridge_lines(other.front().region);
+    const BridgeLines other_right = bridge_lines(other.back().region);
+    CHECK_FALSE(other_left.loops);
+    CHECK_FALSE(other_right.loops);
+    CHECK(std::abs(cross2(left_lines.direction, other_left.direction)) < 0.01);
+    CHECK_THAT(left_lines.length, Catch::Matchers::WithinRel(other_left.length, 0.001));
 }
 
 TEST_CASE("A cantilever ledge prints as waves with Wave", "[Bridge]")

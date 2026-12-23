@@ -8,7 +8,9 @@
 //
 // FullPrintConfig
 //    PrintObjectConfig
+//        PrintObjectOverflowConfig
 //    PrintRegionConfig
+//        PrintRegionOverflowConfig
 //    PrintConfig
 //        GCodeConfig
 //
@@ -2364,13 +2366,15 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
 
 )
 
-// Orca #18462 external bridge fill, a class of its own: PrintRegionConfig is at MSVC's limit of
-// macro nesting (fatal error C1009 with one option more). PrintRegionConfig derives from it, so
-// the keys are still PrintRegionConfig keys and a part can carry them. Also the overflow for later
-// PrintRegionConfig options, including the Orca #18468 wave-bridge keys that extend this list.
+// OrcaSlicer #18567 first_layer_infill_first and Orca #18462 external bridge fill, a class of
+// their own: PrintRegionConfig is at MSVC's limit of macro nesting (fatal error C1009 with one
+// option more). PrintRegionConfig derives from it, so the keys are still PrintRegionConfig keys and
+// a part can carry them. Also the overflow for later PrintRegionConfig options, including the
+// Orca #18468 wave-bridge keys that extend this list.
 PRINT_CONFIG_CLASS_DEFINE(
     PrintRegionOverflowConfig,
 
+    ((ConfigOptionBool,                 first_layer_infill_first))
     ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
     ((ConfigOptionEnum<InfillPattern>,  cantilever_bridge_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
@@ -2383,7 +2387,6 @@ PRINT_CONFIG_CLASS_DEFINE(
 PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     PrintRegionConfig,
     (PrintRegionOverflowConfig),
-
 
 
     ((ConfigOptionInt,                  bottom_shell_layers))
