@@ -88,6 +88,7 @@ add_executable(${_TEST_NAME}_tests
     vendor_connector_tests.cpp
     ascii_ctype_tests.cpp
     test_small_area_infill_flow_compensation.cpp
+    test_hint_notification.cpp
     vault_provider_tests.cpp
     vendor_csv_split_tests.cpp
     step_mesh_tests.cpp
@@ -202,6 +203,7 @@ add_executable(${_TEST_NAME}_tests
     gizmo_selection_object_tests.cpp
     right_up_select_tests.cpp
     selected_single_instance_tests.cpp
+    gizmo_clipper_radius_tests.cpp
     emboss_picking_tests.cpp
     svg_import_routing_tests.cpp
     emboss_free_transform_tests.cpp
