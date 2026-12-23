@@ -1,5 +1,7 @@
 #include <catch2/catch.hpp>
 
+#include "plain_wx_app.hpp"
+
 // Ported from OrcaSlicer #18008. Windows only: the group-box painting over its child controls is an
 // MSW artefact (LabeledStaticBox::PickDC replaces wxStaticBox::OnPaint there).
 #ifdef _WIN32 // not __WXMSW__: no wx header is included yet, so that would compile the test out
@@ -21,21 +23,6 @@
 
 namespace {
 
-// A plain wxApp, not GUI_App: only window creation is needed, not the slicer.
-void ensure_wx_gui()
-{
-    static bool started = false;
-    // Another test file may have started the app already (theme_live_tests.cpp).
-    if (started || wxApp::GetInstance() != nullptr)
-        return;
-    started = true;
-    wxApp::SetInstance(new wxApp());
-    static wxChar  arg0[] = wxT("slic3rutils_tests");
-    static wxChar *argv[] = {arg0, nullptr};
-    static int     argc   = 1;
-    REQUIRE(wxEntryStart(argc, argv));
-}
-
 // A process running as a service (the self-hosted release runner) sits on a window station that is
 // not visible: windows are created but never get a WM_PAINT, so the paint DC can't be inspected.
 bool window_station_is_visible()
@@ -54,7 +41,7 @@ TEST_CASE("Group-box repainting preserves visible controls and repaints hidden-c
         WARN("No visible window station (running as a service): windows never paint here, test skipped");
         return;
     }
-    ensure_wx_gui();
+    PlainWxApp wx_app;
 
     wxDialog dialog(nullptr, wxID_ANY, "Group-box painting", wxPoint(150, 180), wxSize(320, 280));
     auto* box     = new LabeledStaticBox(&dialog, "Settings", wxPoint(20, 20), wxSize(260, 200));

@@ -671,6 +671,67 @@ TEST_CASE("Layer time speed smoothing: the first filament's limits hold before a
     CHECK(print() == std::make_pair(2000, 2000));
 }
 
+TEST_CASE("Layer time speed smoothing: a manual filament change switches the limits", "[LayerTimeSpeedSmoothing][GCode][ManualFilamentChange]")
+{
+    PrintConfig cfg;
+    cfg.layer_time_speed_smoothing.value     = ltssmSpeedUpAll;
+    cfg.layer_time_speed_max_variation.value = 25.;
+    cfg.layer_time_speed_max_speedup.value   = 100.;
+    cfg.filament_diameter.values             = { 1.75, 1.75 };
+    // As above: the limits are at 624000 and 1247 mm/min.
+    cfg.filament_max_volumetric_speed.values = { 1000., 2. };
+    cfg.use_relative_e_distances.value       = true;
+    cfg.slow_down_for_layer_cooling.values   = { false, false };
+    cfg.slow_down_layer_time.values          = { 0., 0. };
+    cfg.slow_down_min_speed.values           = { 0., 0. };
+
+    // The speeds before and after the change, for a print that starts with filament `first`.
+    auto print = [&cfg](const std::string &change, unsigned int first = 0, const std::vector<int> &output_tool_filaments = {}) {
+        LayerTimeSpeedSmoothingFilter filter(cfg);
+        filter.set_current_extruder(first);
+        filter.set_output_tool_filaments(output_tool_filaments);
+        auto lines = [](int repeats) {
+            std::string g = "G92 X0\n;TYPE:Sparse infill\n";
+            for (int i = 0; i < repeats; ++i)
+                g += g1_x(10. * (i + 1), 0.4, 1000);
+            return g;
+        };
+        REQUIRE(filter.process_layer(lines(2), 0, false).empty());
+        REQUIRE(filter.process_layer(lines(2), 1, false).empty());
+        const std::string out  = filter.process_layer(lines(20) + change + "; CHANGED\n" + lines(20), 2, true);
+        const std::string last = out.substr(out.rfind("LAYER_TIME_SPEED_SMOOTH"));
+        return std::make_pair(feedrate_of(last, "G1 X10"), feedrate_of(last, "; CHANGED"));
+    };
+    const auto        to_2      = std::make_pair(2000, 1247);
+    const auto        to_1      = std::make_pair(1247, 2000);
+    const auto        stays_1   = std::make_pair(2000, 2000);
+    const std::string tag_start = std::string(LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_START_TAG) + "\n";
+    const std::string tag_end   = std::string(LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_END_TAG) + "\n";
+
+    cfg.manual_filament_change.value = true;
+    CHECK(print("; MANUAL_TOOL_CHANGE T1\n") == to_2);
+    CHECK(print("; MANUAL_TOOL_CHANGE T0\n", 1) == to_1);
+    // As written with verbose G-code.
+    CHECK(print("; MANUAL_TOOL_CHANGE T1 ; change extruder\n") == to_2);
+    // After the change filament G-code, or in it.
+    CHECK(print(tag_start + "M600\n" + tag_end + "; MANUAL_TOOL_CHANGE T1\n") == to_2);
+    CHECK(print(tag_start + "M600\n; MANUAL_TOOL_CHANGE T1\n" + tag_end) == to_2);
+    // Next to a tool command of the change filament G-code's own.
+    CHECK(print("T1\n; MANUAL_TOOL_CHANGE T1\n") == to_2);
+    // The comment names the G-code's tool: with the filaments swapped, tool 0 prints filament 2.
+    CHECK(print("; MANUAL_TOOL_CHANGE T0\n", 0, { 1, 0 }) == to_2);
+    CHECK(print("; MANUAL_TOOL_CHANGE T1\n", 0, { 1, 0 }) == stays_1);
+    // Not a change to filament 2.
+    CHECK(print("; MANUAL_TOOL_CHANGE T0\n") == stays_1);
+    CHECK(print("; MANUAL_TOOL_CHANGE\n") == stays_1);
+    CHECK(print("; T1\n") == stays_1);
+
+    // Without the option it is a comment like any other.
+    cfg.manual_filament_change.value = false;
+    CHECK(print("; MANUAL_TOOL_CHANGE T1\n") == stays_1);
+    CHECK(print("T1\n") == to_2);
+}
+
 TEST_CASE("Layer time speed smoothing: cooling floor stops a speed-up", "[LayerTimeSpeedSmoothing][GCode]")
 {
     PrintConfig cfg;

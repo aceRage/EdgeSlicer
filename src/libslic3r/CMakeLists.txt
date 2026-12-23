@@ -784,6 +784,7 @@ set(lisbslic3r_sources
     Support/SupportLayer.hpp
     Support/SupportMaterial.cpp
     Support/SupportMaterial.hpp
+    Support/SupportGridInternal.hpp
     Support/SupportMergePlan.cpp
     Support/SupportMergePlan.hpp
     Support/SupportOverhangDetect.cpp
