@@ -1091,6 +1091,24 @@ private:
     int get_bed_temperature_max(const Print& print, const bool is_first_layer) const;
 
     std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
+    // The speeds and the flow a path prints with (path_speed()), as _extrude_moves() writes them.
+    struct PathSpeed
+    {
+        double                      speed { 0. };                 // mm/s, the path's own speed after every cap
+        const char                 *setting { nullptr };          // the option it was read from, for the feedrate guard
+        bool                        was_invalid { false };        // that option held no usable speed
+        double                      mm3_per_mm { 0. };
+        double                      e_per_mm { 0. };
+        double                      filament_max_volumetric_speed { 0. };
+        bool                        variable { false };           // laid point by point, at the speeds of `points`
+        bool                        overhang_fan_active { false };
+        std::vector<ProcessedPoint> points;                       // a point's speed is that of the move leaving it
+    };
+    PathSpeed   path_speed(const ExtrusionPath &path, double speed, const HeightSlowdown &height_slowdown);
+    std::string _extrude_moves(std::string gcode, const ExtrusionPath &path, const std::string &description, const PathSpeed &path_speed,
+                               unsigned int acceleration_i);
+    // The Z of a scarf joint's path where it has risen by z_ratio of the layer height.
+    double      sloped_path_z(const ExtrusionPathSloped &path, double z_ratio) const;
     bool _needSAFC(const ExtrusionPath &path);
 
     // The acceleration of first-layer travels: Bambu Studio 2.9.1's initial_layer_travel_acceleration when it is set

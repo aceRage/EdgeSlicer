@@ -13180,6 +13180,16 @@ HeightSlowdown GCode::height_slowdown_for(const ExtrusionPath &path)
                                   this->process_flow_value(m_config.slowdown_end_acc), m_layer->print_z);
 }
 
+double GCode::sloped_path_z(const ExtrusionPathSloped &path, double z_ratio) const
+{
+    const auto height = path.height;
+    // Ultra: offset-layers shift (fraction of the layer height)
+    const auto z_offset = path.z_offset;
+    return lerp(m_nominal_z + z_offset * height - height, m_nominal_z + z_offset * height, z_ratio);
+}
+
+// Writes a path in three steps: this function travels to it and sets the acceleration, path_speed() decides its speeds,
+// _extrude_moves() writes the extrusion.
 std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_description, double speed)
 {
     std::string gcode;
@@ -13189,12 +13199,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
 
     const ExtrusionPathSloped* sloped = dynamic_cast<const ExtrusionPathSloped*>(&path);
 
-    const auto get_sloped_z = [&sloped, this](double z_ratio) {
-        const auto height = sloped->height;
-        // Ultra: offset-layers shift (fraction of the layer height)
-        const auto z_offset = sloped->z_offset;
-        return lerp(m_nominal_z + z_offset * height - height, m_nominal_z + z_offset * height, z_ratio);
-    };
+    const auto get_sloped_z = [&sloped, this](double z_ratio) { return this->sloped_path_z(*sloped, z_ratio); };
 
     // ZAA (Z contouring). The path's BASE Z is the nominal layer Z plus the offset-layers shift;
     // the contour deltas stored on the path are relative to exactly that base, so the two compose
@@ -13378,6 +13383,15 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             gcode += m_writer.set_jerk_xy(jerk);
         }
     }
+
+    return this->_extrude_moves(std::move(gcode), path, description, this->path_speed(path, speed, height_slowdown), acceleration_i);
+}
+
+// The speeds and the flow a path prints with: its own speed after every cap, and the points where an overhang changes it.
+// Writes no G-code. `speed` is the caller's, -1 for the speed of the path's role.
+GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, const HeightSlowdown &height_slowdown)
+{
+    const ExtrusionPathSloped *sloped = dynamic_cast<const ExtrusionPathSloped *>(&path);
 
     // calculate effective extrusion length per distance unit (e_per_mm)
     // Historical get_at(0) is wrong for any multi-filament printer with different
@@ -13810,6 +13824,39 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
                                    }) != new_points.end();
         }
     }
+
+    PathSpeed out;
+    out.speed                         = speed;
+    out.setting                       = speed_setting;
+    out.was_invalid                   = speed_was_invalid;
+    out.mm3_per_mm                    = _mm3_per_mm;
+    out.e_per_mm                      = e_per_mm;
+    out.filament_max_volumetric_speed = filament_max_volumetric_speed;
+    out.variable                      = variable_speed;
+    out.overhang_fan_active           = path_overhang_fan_active;
+    out.points                        = std::move(new_points);
+    return out;
+}
+
+// Appends the extrusion of a path to `gcode`: the head is at its first point, the acceleration is set.
+std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, const std::string &description, const PathSpeed &path_speed,
+                                  unsigned int acceleration_i)
+{
+    const ExtrusionPathSloped *sloped       = dynamic_cast<const ExtrusionPathSloped *>(&path);
+    const auto                 get_sloped_z = [&sloped, this](double z_ratio) { return this->sloped_path_z(*sloped, z_ratio); };
+    const bool                 zaa_contoured = path.z_contoured();
+    const double               zaa_base_z    = m_nominal_z + double(path.z_offset) * double(path.height);
+    const bool                 curved_top    = zaa_contoured && path.z_contour->curved_top;
+
+    const double                       speed                         = path_speed.speed;
+    const char                        *speed_setting                 = path_speed.setting;
+    const bool                         speed_was_invalid             = path_speed.was_invalid;
+    const double                       _mm3_per_mm                   = path_speed.mm3_per_mm;
+    const double                       e_per_mm                      = path_speed.e_per_mm;
+    const double                       filament_max_volumetric_speed = path_speed.filament_max_volumetric_speed;
+    const bool                         variable_speed                = path_speed.variable;
+    const bool                         path_overhang_fan_active      = path_speed.overhang_fan_active;
+    const std::vector<ProcessedPoint> &new_points                    = path_speed.points;
 
     double F = speed * 60; // convert mm/sec to mm/min
     // EdgeSlicer, curved tops: every conformal move also moves Z, and a printer's Z axis is far
