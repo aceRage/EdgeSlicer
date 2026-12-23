@@ -1117,6 +1117,7 @@ private:
         PathSpeed         speed;
         unsigned int      acceleration { 0 }; // mm/s^2, in the zones; a path with a lower one keeps its own
         std::vector<char> in_zone;            // per move; a single entry is for the whole path
+        std::vector<double> cut_off;          // per move, mm from its end to the end of the move it was cut from
         Points            points;             // a constant-speed path the zones cut: laid as straight moves over these
         bool              restate { false };  // write the acceleration even if the writer thinks it is in force
         bool              last { false };     // the wall ends here: back to the path's own acceleration

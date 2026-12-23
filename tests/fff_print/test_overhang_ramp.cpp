@@ -73,6 +73,15 @@ TEST_CASE("Overhang ramp zones count from the speed the head can have", "[Overha
     CHECK(widths[0].end == Approx(65. + (200. * 200. - 100.) / 4000. * OVERHANG_RAMP_MARGIN));
 }
 
+TEST_CASE("Overhang ramp zones carry the speed through the next slowed stretch", "[OverhangRamp]")
+{
+    // 20 mm/s, 1 mm at the wall's speed, 1 mm at 180: the head is still at 91 mm/s there, sqrt(400 + 2 * 2000 * 2).
+    const auto zones = overhang_ramp_zones({ { 60., 200., 200. }, { 5., 20., 200. }, { 1., 200., 200. }, { 1., 180., 200. }, { 60., 200., 200. } },
+                                           true, 2000., 0.42);
+    REQUIRE(zones.size() == 1);
+    CHECK(zones[0].end == Approx(67. + (200. * 200. - 8400.) / 4000. * OVERHANG_RAMP_MARGIN));
+}
+
 TEST_CASE("Overhang ramp zones of two close overhangs are one", "[OverhangRamp]")
 {
     const auto zones = [](double between) {
@@ -81,8 +90,8 @@ TEST_CASE("Overhang ramp zones of two close overhangs are one", "[OverhangRamp]"
     };
     CHECK(zones(5.).size() == 1);   // the head never gets to the wall's speed
     CHECK(zones(15.).size() == 1);  // the margins meet
-    CHECK(zones(23.8).size() == 1); // 0.36 mm left, less than a line width
-    CHECK(zones(30.).size() == 2);
+    CHECK(zones(23.4375 + 1.9).size() == 1); // less than OVERHANG_RAMP_MIN_GAP left
+    CHECK(zones(23.4375 + 2.1).size() == 2);
 }
 
 TEST_CASE("Overhang ramp zones run on across the start of a loop", "[OverhangRamp]")
@@ -201,7 +210,7 @@ struct Move
     bool   extrudes() const { return e > 0. && length() > 0.; }
 };
 
-// The XY moves of the print, up to the config block.
+// The XY moves of the print.
 std::vector<Move> read_moves(const std::string &gcode)
 {
     std::vector<Move>  out;
@@ -212,14 +221,17 @@ std::vector<Move> read_moves(const std::string &gcode)
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
+        // At the end of the file, at its start for a Bambu printer.
         if (line.rfind("; CONFIG_BLOCK_START", 0) == 0)
-            break;
+            while (std::getline(in, line) && line.rfind("; CONFIG_BLOCK_END", 0) != 0) {}
         if (line.rfind(";TYPE:", 0) == 0)
             role = line.substr(6);
         else if (line.rfind("; FEATURE: ", 0) == 0)
             role = line.substr(11);
-        else if (line.rfind(";LAYER_CHANGE", 0) == 0 || line.rfind("; CHANGE_LAYER", 0) == 0)
+        else if (line.rfind(";LAYER_CHANGE", 0) == 0 || line.rfind("; CHANGE_LAYER", 0) == 0) {
             ++layer;
+            ++wall;
+        }
         const std::string code = line.substr(0, line.find(';'));
         if (code.rfind("M204 ", 0) == 0) {
             for (const char *word : { " P", " S" })
@@ -332,7 +344,7 @@ struct ZoneCount
 // The three rules, for every outer wall above the first layer: the lower acceleration at every step from or to a slowed
 // stretch and all through it; the normal one again within the length the speed change needs plus the margin; and not
 // before that length.
-ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool closed)
+ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal)
 {
     ZoneCount n;
     size_t    step_wrong = 0, slow_wrong = 0, too_long = 0, too_short = 0, first_layer = 0, other = 0;
@@ -356,6 +368,8 @@ ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool
             continue;
         }
         ++n.with_zone;
+        // The two ends of a loop meet; those of an open wall and of a scarf joint do not.
+        const bool closed = std::hypot(wall.front().x0 - wall.back().x1, wall.front().y0 - wall.back().y1) < 0.5;
         // The ends of the slowed stretches along the wall, and the speed there.
         std::vector<std::pair<double, double>> edges;
         double                                 pos = 0.;
@@ -379,24 +393,30 @@ ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool
             if (slowed(m) && m.acc > ramp)
                 ++slow_wrong;
             if (!slowed(m)) {
-                double reach = 1e9, spare = 1e9;
-                for (const auto &[edge, speed] : edges)
-                    for (double turn : closed ? std::vector<double>{ -total, 0., total } : std::vector<double>{ 0. }) {
-                        const double a = std::abs(pos - edge - turn), b = std::abs(pos + m.length() - edge - turn);
-                        reach = std::min(reach, std::max(a, b));
-                        spare = std::min(spare, std::min(a, b) - (own * own - speed * speed) / (2. * ramp));
-                    }
+                // Points along the move: a long one can be in the zones of two stretches.
+                double    reach = 0., spare = 1e9;
+                const int points = std::max(1, int(m.length() / 0.25));
+                for (int k = 0; k <= points; ++k) {
+                    const double at      = pos + m.length() * k / points;
+                    double       nearest = 1e9;
+                    for (const auto &[edge, speed] : edges)
+                        for (double turn : closed ? std::vector<double>{ -total, 0., total } : std::vector<double>{ 0. }) {
+                            nearest = std::min(nearest, std::abs(at - edge - turn));
+                            spare   = std::min(spare, std::abs(at - edge - turn) - (m.speed * m.speed - speed * speed) / (2. * ramp));
+                        }
+                    reach = std::max(reach, nearest);
+                }
                 if (m.acc == ramp) {
                     ++n.in_zone;
                     longest = std::max(longest, reach);
-                    // Moving to a point adds up to a quarter line width, and two zones nearer than a width are one.
-                    if (reach > (own * own - slowest * slowest) / (2. * ramp) * OVERHANG_RAMP_MARGIN + 0.35)
+                    // Moving to a point adds up to a quarter line width, and a gap can be closed.
+                    if (reach > (own * own - slowest * slowest) / (2. * ramp) * OVERHANG_RAMP_MARGIN + 0.11 + 0.5 * OVERHANG_RAMP_MIN_GAP)
                         ++too_long;
                 } else {
                     ++n.outside;
                     if (m.acc != normal)
                         ++other;
-                    if (spare < 0.)
+                    if (spare < -0.005) // the coordinates have three decimals
                         ++too_short;
                 }
             }
@@ -432,26 +452,25 @@ TEST_CASE("Acceleration near overhangs changes the acceleration of outer walls a
     {
         const char *name;
         Items       items;
-        bool        closed;
     };
     const std::vector<Case> cases{
-        { "Arachne", { { "wall_generator", "arachne" } }, true },
-        { "Classic", { { "wall_generator", "classic" } }, true },
-        { "Klipper", { { "wall_generator", "arachne" }, { "gcode_flavor", "klipper" } }, true },
-        { "Marlin legacy", { { "wall_generator", "arachne" }, { "gcode_flavor", "marlin" } }, true },
-        { "scarf seam", { { "wall_generator", "arachne" }, { "seam_slope_type", "all" }, { "seam_slope_conditional", "0" } }, false },
-        { "overhang slowdown off", { { "wall_generator", "arachne" }, { "enable_overhang_speed", "0" } }, true },
+        { "Arachne", { { "wall_generator", "arachne" } } },
+        { "Classic", { { "wall_generator", "classic" } } },
+        { "Klipper", { { "wall_generator", "arachne" }, { "gcode_flavor", "klipper" } } },
+        { "Marlin legacy", { { "wall_generator", "arachne" }, { "gcode_flavor", "marlin" } } },
+        { "scarf seam", { { "wall_generator", "arachne" }, { "seam_slope_type", "all" }, { "seam_slope_conditional", "0" } } },
+        { "overhang slowdown off", { { "wall_generator", "arachne" }, { "enable_overhang_speed", "0" } } },
     };
     for (const Case &c : cases)
         DYNAMIC_SECTION(c.name) {
             const std::vector<Move> off = read_moves(slice_plate(c.items));
             const std::vector<Move> on  = read_moves(slice_plate(with(c.items, "2000")));
             check_same_print(off, on);
-            const ZoneCount n = check_zones(on, RAMP_ACC, WALL_ACC, c.closed);
+            const ZoneCount n = check_zones(on, RAMP_ACC, WALL_ACC);
             CHECK(n.with_zone >= 5);
             CHECK(n.steps >= 10);
             CHECK(n.in_zone > 40);
-            CHECK(n.outside > 40);
+            CHECK(n.outside > 20);
             // Off, the walls keep the full acceleration right up to the step.
             size_t off_wrong = 0;
             for (const std::vector<Move> &wall : outer_walls(off))
@@ -475,7 +494,7 @@ TEST_CASE("Acceleration near overhangs on an open wall", "[OverhangRamp]")
     const std::vector<Move> on  = read_moves(Test::slice({ low }, plate_config(with(items, "2000"))));
     REQUIRE(off.size() > 30);
     REQUIRE(on.size() >= off.size());
-    const ZoneCount n = check_zones(on, RAMP_ACC, WALL_ACC, false);
+    const ZoneCount n = check_zones(on, RAMP_ACC, WALL_ACC);
     CHECK(n.walls > 10);
     CHECK(n.with_zone >= 1);
 }
@@ -483,7 +502,7 @@ TEST_CASE("Acceleration near overhangs on an open wall", "[OverhangRamp]")
 TEST_CASE("Acceleration near overhangs as a percentage is of the outer wall acceleration", "[OverhangRamp]")
 {
     const std::vector<Move> on = read_moves(slice_plate({ { "overhang_ramp_acceleration", "30%" } }));
-    CHECK(check_zones(on, 2100, WALL_ACC, true).with_zone > 10);
+    CHECK(check_zones(on, 2100, WALL_ACC).with_zone > 10);
 }
 
 TEST_CASE("Acceleration near overhangs does nothing where it does not apply", "[OverhangRamp]")

@@ -13489,12 +13489,18 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
             const double length = unscale<double>((b - a).cast<double>().norm());
             moves.push_back({ length, length < EPSILON ? wall_speed : mm_s, wall_speed });
         };
-        if (speed.variable)
+        if (speed.variable) {
+            // A change of 1 mm/s or less is not written there.
+            double last = std::min(double(speed.points.front().speed), cap);
             for (size_t k = 1; k < speed.points.size(); ++k) {
-                const double mm_s = speed.points[k - 1].speed;
-                add_move(speed.points[k - 1].p, speed.points[k].p, std::min(std::abs(mm_s - speed.speed) <= 1. ? speed.speed : mm_s, cap));
+                const double mm_s = std::min(double(speed.points[k - 1].speed), cap);
+                if (std::abs(mm_s - std::min(speed.speed, cap)) <= 1.)
+                    last = std::min(speed.speed, cap);
+                else if (std::abs(mm_s - last) > 1.)
+                    last = mm_s;
+                add_move(speed.points[k - 1].p, speed.points[k].p, last);
             }
-        else
+        } else
             for (size_t k = 1; k < path.polyline.points.size(); ++k)
                 add_move(path.polyline.points[k - 1], path.polyline.points[k], std::min(speed.speed, cap));
     }
@@ -13516,6 +13522,7 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
         const Points                     &line       = paths[i]->polyline.points;
         std::vector<ProcessedPoint>       new_points;
         std::vector<char>                 in_zone;
+        std::vector<double>               cut_off;
         if (variable)
             new_points.push_back(old_points.front());
         else
@@ -13544,12 +13551,14 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
                 if (edge >= pos + length - EPSILON)
                     break;
                 in_zone.push_back(inside);
+                cut_off.push_back(pos + length - edge);
                 add_point(a + ((b - a).cast<double>() * ((edge - pos) / length)).cast<coord_t>(), true);
                 if (inside)
                     ++z;
                 inside = !inside;
             }
             in_zone.push_back(inside);
+            cut_off.push_back(0.);
             add_point(b, false);
             pos += length;
         }
@@ -13560,6 +13569,7 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
             out[i].points.clear();
         }
         out[i].in_zone = std::move(in_zone);
+        out[i].cut_off = std::move(cut_off);
     }
     return out;
 }
@@ -14318,6 +14328,14 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
         }
     };
     const bool ramp_cuts_path = ramp != nullptr && ramp->in_zone.size() > 1;
+    // The height and the flow of a scarf joint at the end of a move. The flow of a move is that of its end: a piece cut off
+    // it keeps it.
+    const auto sloped_ratios = [&sloped](double path_length, double cut_off, double total_length) {
+        ExtrusionPathSloped::Slope ratios = sloped->interpolate(path_length / total_length);
+        if (cut_off > 0.)
+            ratios.e_ratio = sloped->interpolate((path_length + cut_off) / total_length).e_ratio;
+        return ratios;
+    };
 
     if (!variable_speed) {
         // F is mm per minute.
@@ -14389,9 +14407,12 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
                 double path_length  = 0.;
                 double total_length = sloped == nullptr ? 0. : path.polyline.length() * SCALING_FACTOR;
                 size_t ramp_move    = 0;
+                double cut_off      = 0.;
                 for (const Line& line : ramp_cuts_path ? Polyline(ramp->points).lines() : path.polyline.lines()) {
-                    if (ramp_cuts_path)
+                    if (ramp_cuts_path) {
+                        cut_off = ramp->cut_off[ramp_move];
                         set_ramp_acceleration(ramp->in_zone[ramp_move++], true);
+                    }
                     std::string  flow_description;
                     const double line_length     = line.length() * SCALING_FACTOR;
                     if (line_length < EPSILON)
@@ -14460,7 +14481,7 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
                                                path.is_force_no_extrusion());
                     } else {
                         // Sloped extrusion
-                        const auto [z_ratio, e_ratio] = sloped->interpolate(path_length / total_length);
+                        const auto [z_ratio, e_ratio] = sloped_ratios(path_length, cut_off, total_length);
                         Vec2d dest2d                  = this->point_to_gcode(line.b);
                         Vec3d dest3d(dest2d(0), dest2d(1), get_sloped_z(z_ratio));
                         m_writer.extrude_to_xyz(gcode, dest3d, dE * e_ratio,
@@ -14683,7 +14704,7 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
                 m_writer.extrude_to_xy(gcode, p, dE, GCodeWriter::full_gcode_comment ? (flow_description.empty() ? description : flow_description) : "");
             } else {
                 // Sloped extrusion
-                const auto [z_ratio, e_ratio] = sloped->interpolate(path_length / total_length);
+                const auto [z_ratio, e_ratio] = sloped_ratios(path_length, ramp_cuts_path ? ramp->cut_off[i - 1] : 0., total_length);
                 Vec3d dest3d(p(0), p(1), get_sloped_z(z_ratio));
                 m_writer.extrude_to_xyz(gcode, dest3d, dE * e_ratio,
                                         GCodeWriter::full_gcode_comment ? (flow_description.empty() ? description : flow_description) : "");

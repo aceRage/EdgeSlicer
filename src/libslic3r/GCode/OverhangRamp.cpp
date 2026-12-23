@@ -57,6 +57,19 @@ std::vector<OverhangRampZone> overhang_ramp_zones(const std::vector<OverhangRamp
             return { { 0., total } };
     }
 
+    // The squared speed the head can have, at `acceleration`, where it leaves a move and (backwards) where it enters one: a
+    // short, faster move after a slow stretch is not printed at its full speed. Twice round a loop.
+    std::vector<double> out2(n), in2(n);
+    for (size_t i = 0; i < (closed ? 2 * n : n); ++i) {
+        const auto pass = [&moves, acceleration, i, n](std::vector<double> &speed2, size_t move, size_t from) {
+            const double own2 = moves[move].speed * moves[move].speed;
+            speed2[move]      = i == 0 ? own2 : std::min(own2, speed2[from] + 2. * acceleration * moves[move].length);
+        };
+        const size_t back = n - 1 - i % n;
+        pass(out2, i % n, (i + n - 1) % n);
+        pass(in2, back, (back + 1) % n);
+    }
+
     const double snap = 0.25 * width;
     const auto   add  = [&zones, &ends, total, snap](double start, double end) {
         const auto to_move_end = [&ends, snap](double pos) {
@@ -86,17 +99,8 @@ std::vector<OverhangRampZone> overhang_ramp_zones(const std::vector<OverhangRamp
             to = first + k;
             length += moves[to % n].length;
         }
-        // The speed the head can have at either end of the stretch: a last short, faster move of it may not be reached
-        // at its full speed.
-        double out2 = moves[from % n].speed * moves[from % n].speed;
-        for (size_t i = from + 1; i <= to; ++i)
-            out2 = std::min(moves[i % n].speed * moves[i % n].speed, out2 + 2. * acceleration * moves[i % n].length);
-        double in2 = moves[to % n].speed * moves[to % n].speed;
-        for (size_t i = to; i-- > from;)
-            in2 = std::min(moves[i % n].speed * moves[i % n].speed, in2 + 2. * acceleration * moves[i % n].length);
-
-        const double start = ends[from % n] - OVERHANG_RAMP_MARGIN * lead_length(moves, closed, from % n, -1, in2, acceleration);
-        const double end   = ends[from % n] + length + OVERHANG_RAMP_MARGIN * lead_length(moves, closed, to % n, 1, out2, acceleration);
+        const double start = ends[from % n] - OVERHANG_RAMP_MARGIN * lead_length(moves, closed, from % n, -1, in2[from % n], acceleration);
+        const double end   = ends[from % n] + length + OVERHANG_RAMP_MARGIN * lead_length(moves, closed, to % n, 1, out2[to % n], acceleration);
         if (!closed)
             add(start, end);
         else if (end - start >= total)
@@ -113,12 +117,12 @@ std::vector<OverhangRampZone> overhang_ramp_zones(const std::vector<OverhangRamp
     std::sort(zones.begin(), zones.end(), [](const OverhangRampZone &a, const OverhangRampZone &b) { return a.start < b.start; });
     std::vector<OverhangRampZone> merged;
     for (const OverhangRampZone &zone : zones)
-        if (!merged.empty() && zone.start - merged.back().end < width)
+        if (!merged.empty() && zone.start - merged.back().end < OVERHANG_RAMP_MIN_GAP)
             merged.back().end = std::max(merged.back().end, zone.end);
         else
             merged.push_back(zone);
     // The same across the first point of a loop.
-    if (closed && !merged.empty() && merged.front().start + (total - merged.back().end) < width) {
+    if (closed && !merged.empty() && merged.front().start + (total - merged.back().end) < OVERHANG_RAMP_MIN_GAP) {
         merged.front().start = 0.;
         merged.back().end    = total;
     }

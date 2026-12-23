@@ -25,6 +25,7 @@ import sys
 
 MARGIN = 1.25
 STEP = 10.0
+MIN_GAP = 2.0  # two zones nearer to each other are one
 OUTER = 'Outer wall'
 WALLS = (OUTER, 'Overhang wall')
 WORD = re.compile(r'([XYZEFIJ])([-+]?(?:\d+\.?\d*|\.\d+))')
@@ -73,6 +74,7 @@ def parse(lines):
                 role = line[11:]
             elif line.startswith(';LAYER_CHANGE') or line.startswith('; CHANGE_LAYER'):
                 layer += 1
+                wall += 1
             elif line.startswith('; start printing object, unique label id: '):
                 obj = line.rsplit(' ', 1)[1]
             continue
@@ -136,7 +138,7 @@ def setting(config):
     return int(math.floor(float(value) + 0.5))
 
 
-def check_walls(moves, ramp):
+def check_walls(moves, ramp, wall_speed=0.0):
     count = dict(walls=0, zoned=0, steps=0, in_zone_mm=0.0, outer_mm=0.0, longest=0.0)
     bad = []
     for wall in outer_walls(moves):
@@ -146,6 +148,8 @@ def check_walls(moves, ramp):
         count['walls'] += 1
         own = max(m.speed for m in wall if m.role == OUTER)
         slowest = min(m.speed for m in wall)
+        # Slowed all along: the wall's own speed is not in the file, so how far a zone may reach is not known.
+        never_own = own < wall_speed - STEP
         total = sum(m.length for m in wall)
         count['outer_mm'] += total
         slowed = [own - m.speed >= STEP - 0.02 for m in wall]
@@ -174,21 +178,20 @@ def check_walls(moves, ramp):
                 if m.acc > ramp:
                     bad.append(('slowed stretch', m))
             else:
-                reach, spare, across = 1e9, 1e9, 1e9
-                for edge, speed in edges:
-                    for turn in (-total, 0.0, total) if closed else (0.0,):
-                        a, b = abs(pos - edge - turn), abs(pos + m.length - edge - turn)
-                        reach = min(reach, max(a, b))
-                        s = min(a, b) - (own * own - speed * speed) / (2 * ramp)
-                        if turn:
-                            across = min(across, s)
-                        else:
-                            spare = min(spare, s)
-                if m.acc == ramp:
+                # Points along the move: a long one can be in the zones of two stretches.
+                n = max(1, int(m.length / 0.25))
+                reach, spare = 0.0, 1e9
+                for k in range(n + 1):
+                    p = pos + m.length * k / n
+                    near = [abs(p - edge - turn) for edge, _ in edges for turn in ((-total, 0.0, total) if closed else (0.0,))]
+                    reach = max(reach, min(near))
+                    for edge, speed in edges:
+                        spare = min(spare, abs(p - edge) - (m.speed ** 2 - speed ** 2) / (2 * ramp))
+                if m.acc <= ramp:
                     count['longest'] = max(count['longest'], reach)
-                    if reach > (own * own - slowest * slowest) / (2 * ramp) * MARGIN + 0.35:
+                    if m.acc == ramp and not never_own and reach > max((own * own - slowest * slowest) / (2 * ramp) * MARGIN + 0.35, MIN_GAP / 2):
                         bad.append(('long', m))
-                elif m.acc > ramp and spare < -0.005:
+                elif spare < -0.005:
                     bad.append(('short', m))
             pos += m.length
     return count, bad
@@ -248,7 +251,7 @@ def run(name, on_lines, off_lines, accel, max_report):
     if not on or not ramp:
         print('RAMP %s OFF' % name)
         return 2
-    count, bad = check_walls(on, ramp)
+    count, bad = check_walls(on, ramp, float(config.get('outer_wall_speed', '0').split(',')[0]))
     text = ''
     diffs = []
     if off_lines is not None:
