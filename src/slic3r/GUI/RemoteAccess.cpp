@@ -1,4 +1,8 @@
 #include "RemoteAccess.hpp"
+#include "libslic3r/ConsistentLayerTime.hpp"
+#include "libslic3r/GCode/WipeTowerEstimate.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GcodeArchive.hpp"
@@ -21,6 +25,7 @@
 #include "PrinterRowsBridge.hpp"            // the removal executors
 #include "RemotePaintV1.hpp"
 #include "RemoteSend.hpp"
+#include "WorkListAddPlate.hpp"
 #include "RemoteSliceV1.hpp"
 #include "LibVGCode/LibVGCodeWrapper.hpp"
 #include <boost/format.hpp>
@@ -137,6 +142,8 @@ static std::string query_param(const std::string& query, const std::string& key)
     return "";
 }
 
+std::string RemoteAccessForm::value(const std::string& form, const std::string& key) { return query_param(form, key); }
+
 // Whether `key` is in the query at all ("options=" names none, a missing key names the default).
 static bool query_has_param(const std::string& query, const std::string& key)
 {
@@ -183,6 +190,11 @@ RemoteAccess::AutoConfirmScope::~AutoConfirmScope() { --s_auto_confirm_depth; }
 
 RemoteAccess::Mode RemoteAccess::dialog_mode()
 {
+    // MCP port: in agent test mode nothing answers a dialog on its own, not even one a phone-style
+    // request opens. The dialog stays open, the MCP modal tracker lists it (app_state.dialogs) and the
+    // agent decides. An answered dialog would also get no Exit on the tracker's hook, which would then
+    // keep it for ever (tests/design_orca_mcp_port.md, section 11.3).
+    if (Slic3r::AgentTestMode::enabled()) return Mode::Interactive;
     if (s_auto_confirm_depth > 0) return Mode::Request;
     if (RemoteAccess::get().hidden()) return Mode::Background;
     return Mode::Interactive;
@@ -241,8 +253,8 @@ static std::string dialog_class_name(wxDialog* dlg)
     if (colons != std::string::npos) name = name.substr(colons + 2);
     for (const char* prefix : { "class ", "struct " })
         if (name.compare(0, std::strlen(prefix), prefix) == 0) name = name.substr(std::strlen(prefix));
-    while (!name.empty() && !(std::isalnum((unsigned char) name.back()) || name.back() == '_')) name.pop_back();
-    if (name.empty() || !(std::isalpha((unsigned char) name[0]) || name[0] == '_'))
+    while (!name.empty() && !(Slic3r::is_ascii_alnum((unsigned char) name.back()) || name.back() == '_')) name.pop_back();
+    if (name.empty() || !(Slic3r::is_ascii_alpha((unsigned char) name[0]) || name[0] == '_'))
         name = dlg->GetClassInfo() ? std::string(wxString(dlg->GetClassInfo()->GetClassName()).ToUTF8().data()) : std::string("wxDialog");
     return name;
 }
@@ -375,6 +387,10 @@ void RemoteAccess::show_window(const std::string& reason)
         BOOST_LOG_TRIVIAL(warning) << "showcase-render: a window was asked for (" << reason << "), not shown";
         return;
     }
+    // MCP port: a test copy never raises itself or takes the focus; the launcher keeps it on a desktop of
+    // its own, and this holds for a copy started any other way too.
+    if (Slic3r::AgentTestMode::refuse("showing and raising the main window"))
+        return;
     auto show = [reason]() {
         MainFrame* mf = wxGetApp().mainframe;
         if (mf == nullptr) return;
@@ -1314,7 +1330,10 @@ static bool plate_prime_tower(Plater* plater, int plate, SliceV1::PrimeTower& ou
     const bool  by_object = p->get_print_seq() == PrintSequence::ByObject ||
                            (p->get_print_seq() == PrintSequence::ByDefault && seq != nullptr && seq->value == PrintSequence::ByObject);
     auto has = [&](double depth) {
-        return SliceV1::plate_has_prime_tower(enabled != nullptr && enabled->value, tl != nullptr && tl->value == TimelapseType::tlSmooth,
+        // Edge (consistent layer time PR 4): a single-filament time tower is on every layer, as smooth timelapse's.
+        const bool every_layer = (tl != nullptr && tl->value == TimelapseType::tlSmooth) ||
+                                 consistent_layer_time_tower_possible(full, 1);
+        return SliceV1::plate_has_prime_tower(enabled != nullptr && enabled->value, every_layer,
                                               colours != nullptr ? (int) colours->values.size() : 0, by_object,
                                               p->printable_instance_size(), !p->get_objects_on_this_plate().empty(), depth);
     };
@@ -1921,6 +1940,31 @@ RemoteAccess::ApiResponse RemoteAccess::api_plate_delete(int plate, const std::s
 
 // Plate Settings' name (PartPlate::set_plate_name). The PC takes no undo step for it; the project
 // becomes dirty so a save keeps it.
+// Work List (design tests/design_work_list_queue.md, PR 4): "plate -> store". The plate's file is
+// exported the way its send would upload it and handed to the hub's Work List as a manual job;
+// nothing is sent to a printer and nothing starts. Form: [printer={id}] (a Bambu dev_id, sm:<id>,
+// ph:<id>; empty, "host" or "connect" = the pool of the plate's model), [name=] (the file's name),
+// [notify=0] (no notification on the PC). PC only: the hub's phone allow-list does not carry it.
+RemoteAccess::ApiResponse RemoteAccess::api_plate_worklist(int plate, const std::string& form)
+{
+    WorkListPlate::Options o;
+    o.choice.printer_id = query_param(form, "printer");
+    o.file_name         = query_param(form, "name");
+    o.notify            = query_param(form, "notify") != "0";
+    ApiResponse r;
+    if (plate < 0) { r.status = 404; r.body = json_error("no such plate"); return r; }
+    const WorkListPlate::Result res = WorkListPlate::add_plate_blocking(plate, o);
+    nlohmann::json j;
+    j["ok"]      = res.status == 200;
+    j["message"] = res.message;
+    j["target"]  = res.where;
+    if (!res.job_id.empty()) j["id"] = res.job_id;
+    if (res.status != 200) j["error"] = res.message;
+    r.status = res.status == 200 ? 200 : (res.status > 0 ? res.status : 502);
+    r.body   = j.dump();
+    return r;
+}
+
 RemoteAccess::ApiResponse RemoteAccess::api_plate_rename(int plate, const std::string& name)
 {
     const std::string clean  = SliceV1::clean_plate_name(name);
@@ -2214,6 +2258,10 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
                                          (long long) std::chrono::duration_cast<std::chrono::seconds>(
                                              std::chrono::system_clock::now() - m->last_push_time).count() :
                                          (long long) -1;
+                // The Work List (design 4.2 rule 3): only the printer's own push over a live
+                // session is a watched fact, dated when it arrived.
+                p["watched"]   = m->is_connected() && rs.source == "report";
+                p["status_at"] = m->m_push_count > 0 ? (long long) std::chrono::system_clock::to_time_t(m->last_push_time) : 0LL;
             }
             p["percent"]      = m->mc_print_percent;
             p["left_time_s"]  = m->mc_left_time;
@@ -2226,7 +2274,28 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
             // cloud-bound one usually does too once discovery or a previous LAN session has seen it.
             // This is what lets the hub join a Bambu printer to the camera streams.json added for
             // its address (RemoteHub::summary_json); never invented when the printer object has none.
-            if (!m->dev_ip.empty()) p["ip"] = m->dev_ip;
+            // Like the Device tab's live view (MediaPlayCtrl::SetMachineObject), a cloud-bound printer
+            // whose discovery never arrived falls back to the address it reports itself. The row also
+            // says which LAN liveview the printer reported (no secret): what the hub derives the app's
+            // camera from (RemoteHub::Testing::derive_camera, tests/design_app_add_camera.md).
+            {
+                std::string lv;
+                switch (m->liveview_local) {
+                case MachineObject::LVL_Rtsps: lv = "rtsps"; break;
+                case MachineObject::LVL_Rtsp: lv = "rtsp"; break;
+                case MachineObject::LVL_Local: lv = "local"; break;
+                case MachineObject::LVL_Disable: lv = "off"; break;
+                default:
+                    // LVL_None: "none" once the printer has reported to this window (it offers no LAN
+                    // stream), "" while nothing has arrived yet (the hub then keeps what it knew).
+                    if (m->m_push_count > 0) lv = "none";
+                    break;
+                }
+                const RemoteHub::Testing::BambuCameraRow cam =
+                    RemoteHub::Testing::bambu_camera_row(m->dev_ip, m->net_reported_ip, lv, m->has_ipcam);
+                if (!cam.ip.empty()) p["ip"] = cam.ip;
+                p["camera_hint"] = nlohmann::json::parse(cam.camera_hint);
+            }
             p["nozzles"]      = nlohmann::json::array();
             for (const Extder& e : m->m_extder_data.extders) {
                 nlohmann::json n;
@@ -2271,6 +2340,38 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
     // One card per printer: the Device tab's connect (often through the Snapmaker cloud) gives way
     // to the same printer's LAN card while that one answers.
     try { SnapmakerLan::prefer_lan((*out)["printers"]); } catch (...) {}
+    // Skip objects v1: every row carries skip_objects. The Moonraker rows have theirs by now; a
+    // Bambu row left the push it was read with (P1), answered here because it may read the skip
+    // index or the G-code archive; what is left (a print host that is not a Klipper one, the Device tab's connect
+    // through the Snapmaker cloud) cannot skip objects from here.
+    try {
+        for (nlohmann::json& p : (*out)["printers"]) {
+            if (!p.is_object()) continue;
+            if (p.contains(RemoteControl::BAMBU_SKIP_PUSH)) {
+                const nlohmann::json push = p[RemoteControl::BAMBU_SKIP_PUSH];
+                p.erase(RemoteControl::BAMBU_SKIP_PUSH);
+                try {
+                    p["skip_objects"] = RemoteControl::bambu_skip_row(push);
+                } catch (...) {
+                    p["skip_objects"] = SkipObjects::unavailable_json("not_from_edgeslicer", SkipObjects::Bambu::Msg::JOB_UNREADABLE);
+                }
+            }
+            // A ph:<id> device, whatever it speaks and whether it answered: read-only here.
+            if (SkipObjects::read_only_target(p.value("id", std::string()))) {
+                p["skip_objects"] = SkipObjects::unavailable_json("unsupported", SkipObjects::Msg::READ_ONLY);
+                continue;
+            }
+            if (p.contains("skip_objects")) continue;
+            const std::string kind = p.value("kind", std::string());
+            if (kind == "bambu") // a row no live printer object stands behind: nothing to send through
+                p["skip_objects"] = SkipObjects::unavailable_json("offline", SkipObjects::Msg::OFFLINE);
+            else if (p.contains("online") && p["online"].is_boolean() && !p["online"].get<bool>())
+                p["skip_objects"] = SkipObjects::unavailable_json("offline", SkipObjects::Msg::OFFLINE);
+            else
+                p["skip_objects"] = SkipObjects::unavailable_json("unsupported", kind == "connect" ? SkipObjects::Msg::NOT_ON_LAN
+                                                                                                  : SkipObjects::Msg::NOT_KLIPPER);
+        }
+    } catch (...) {}
     // The person's own names (Printers tab "Rename"): on every row, so the tab, the hub's /summary
     // and the app all show them; the printer's own name stays as reported_name.
     try {
@@ -2289,6 +2390,10 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
             (*out)["configured"] = std::move(kept);
         }
     } catch (...) {}
+    // Every row says whether its state is a watched fact (the Work List, design 4.2 rule 3). A
+    // source that did not say is not watched: unknown is never idle.
+    for (nlohmann::json& p : (*out)["printers"])
+        if (p.is_object() && !p.contains("watched")) p["watched"] = false;
     // Every row is a printer set up here (see `configured` above).
     if ((*out).contains("configured") && (*out)["configured"].is_array())
         for (const nlohmann::json& p : (*out)["printers"])
@@ -2504,6 +2609,13 @@ std::pair<int, std::string> RemoteAccess::monitor_control(const std::string& pri
         return { 400, json_error("unknown action") };
     QuietRequests quiet;
     const ApiResponse r = api_printer_control(printer, "action=" + action + (confirm ? "&confirm=1" : ""));
+    return { r.status, r.body };
+}
+
+std::pair<int, std::string> RemoteAccess::monitor_skip_objects(const std::string& printer, const std::vector<std::string>& ids)
+{
+    QuietRequests quiet;
+    const ApiResponse r = api_printer_control(printer, SkipObjects::control_form(ids));
     return { r.status, r.body };
 }
 
@@ -2830,6 +2942,13 @@ RemoteAccess::ApiResponse RemoteAccess::api_send_preview(int plate, const std::s
 // transfer runs on its own thread and /api/jobs/{id} follows it (kind send).
 RemoteAccess::ApiResponse RemoteAccess::api_send(int plate, const std::string& form_body)
 {
+    // Agent test mode: refused before prepare(), which can already connect to a Bambu printer.
+    if (Slic3r::AgentTestMode::refuse("send to a printer")) {
+        ApiResponse refused;
+        refused.status = 403;
+        refused.body   = nlohmann::json{{"error", Slic3r::AgentTestMode::refusal("send to a printer")}}.dump();
+        return refused;
+    }
     ApiResponse r;
     auto get = [&](const char* k) { return query_param(form_body, k); };
     auto tri = [&](const char* k) { const std::string v = get(k); return v.empty() ? -1 : ((v == "1" || v == "true") ? 1 : 0); };
@@ -2934,6 +3053,13 @@ RemoteAccess::ApiResponse RemoteAccess::api_send(int plate, const std::string& f
 // `controls` on GET /api/printers; anything else is refused before it is sent.
 RemoteAccess::ApiResponse RemoteAccess::api_printer_control(const std::string& printer, const std::string& form_body)
 {
+    // Agent test mode: no command reaches a printer.
+    if (Slic3r::AgentTestMode::refuse("printer control")) {
+        ApiResponse refused;
+        refused.status = 403;
+        refused.body   = nlohmann::json{{"error", Slic3r::AgentTestMode::refusal("printer control")}}.dump();
+        return refused;
+    }
     ApiResponse r;
     auto get = [&](const char* k) { return query_param(form_body, k); };
     RemoteControl::Request req;
@@ -2956,22 +3082,52 @@ RemoteAccess::ApiResponse RemoteAccess::api_printer_control(const std::string& p
     // load_filament / unload_filament: which AMS / spool and slot (Bambu), or which toolhead (U1).
     req.ams     = get("ams");
     req.slot    = get("slot");
+    // skip_objects: ids=<id>,<id>,... (skip objects v1). Its refusals are {error, code, message}.
+    const bool skip = req.action == "skip_objects";
+    req.ids         = get("ids");
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_control_running) { r.status = 409; r.body = json_error("another pause / resume / stop is still running"); return r; }
+        if (m_control_running) {
+            r.status = 409;
+            r.body   = skip ? SkipObjects::error_json(SkipObjects::refuse(409, "busy", "another printer command is still running")).dump()
+                            : json_error("another pause / resume / stop is still running");
+            return r;
+        }
         m_control_running = true; // reserved until the job ends, or preparing fails below
     }
-    auto prepared = std::make_shared<std::shared_ptr<RemoteControl::Prepared>>();
-    auto result   = std::make_shared<std::pair<int, std::string>>(500, "not run");
-    take_error();
-    const bool ok = run_on_main([prepared, result, req]() { *result = RemoteControl::prepare(req, *prepared); }, 20000, "a printer control command");
-    if (!ok || result->first != 200 || !*prepared) {
-        { std::lock_guard<std::mutex> lock(m_mutex); m_control_running = false; }
-        if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
-        const std::string shown = take_error();
-        r.status = result->first == 200 ? 500 : result->first;
-        r.body   = json_error(result->second + (shown.empty() ? "" : ": " + shown));
-        return r;
+    std::shared_ptr<RemoteControl::Prepared> p;
+    if (skip) {
+        // Not on the GUI thread: the checks read the printer's objects fresh over HTTP, and
+        // prepare_skip_objects asks the GUI thread itself for the lists that live there.
+        SkipObjects::Refusal refusal;
+        try {
+            refusal = RemoteControl::prepare_skip_objects(req, p);
+        } catch (const std::exception& e) {
+            refusal = SkipObjects::refuse(502, "printer_error", std::string("reading the printer failed: ") + e.what());
+        } catch (...) {
+            refusal = SkipObjects::refuse(502, "printer_error", "reading the printer failed");
+        }
+        if (refusal.refused() || !p) {
+            { std::lock_guard<std::mutex> lock(m_mutex); m_control_running = false; }
+            if (!refusal.refused()) refusal = SkipObjects::refuse(500, "printer_error", "nothing was prepared");
+            r.status = refusal.status;
+            r.body   = SkipObjects::error_json(refusal).dump();
+            return r;
+        }
+    } else {
+        auto prepared = std::make_shared<std::shared_ptr<RemoteControl::Prepared>>();
+        auto result   = std::make_shared<std::pair<int, std::string>>(500, "not run");
+        take_error();
+        const bool ok = run_on_main([prepared, result, req]() { *result = RemoteControl::prepare(req, *prepared); }, 20000, "a printer control command");
+        if (!ok || result->first != 200 || !*prepared) {
+            { std::lock_guard<std::mutex> lock(m_mutex); m_control_running = false; }
+            if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
+            const std::string shown = take_error();
+            r.status = result->first == 200 ? 500 : result->first;
+            r.body   = json_error(result->second + (shown.empty() ? "" : ": " + shown));
+            return r;
+        }
+        p = *prepared;
     }
     Job job;
     {
@@ -2990,7 +3146,6 @@ RemoteAccess::ApiResponse RemoteAccess::api_printer_control(const std::string& p
     RemoteControl::Sink sink;
     sink.progress = [this, id](int pct, const std::string& text) { update_job(id, pct, text); };
     sink.done     = [this, id](bool ok2, const std::string& error, const nlohmann::json& res) { finish_job(id, ok2, error, res); };
-    std::shared_ptr<RemoteControl::Prepared> p = *prepared;
     std::thread([p, sink]() { RemoteControl::run(p, sink); }).detach();
     nlohmann::json j;
     j["job"]     = id;
@@ -3192,13 +3347,13 @@ RemoteAccess::ApiResponse RemoteAccess::api_presets()
         if (Tab* ftab = wxGetApp().get_tab(Preset::TYPE_FILAMENT); ftab && ftab->get_combo_box())
             j["filament_editing"] = std::max(0, ftab->get_combo_box()->get_filament_idx()); // PR F: the slot the Filament tab edits
         // The sidebar's nozzle notebook: the visible variants of this printer model, and the
-        // one in use (Sidebar::update_nozzle_settings reads printer_variant, not nozzle_diameter).
+        // one in use (Sidebar::update_nozzle_settings, OrcaSlicer #17659: the variant the preset
+        // stands for, which is the nozzle when a user profile changed it).
         nlohmann::json nozzles;
         nozzles["choices"] = nlohmann::json::array();
         for (const std::string& d : bundle->printers.diameters_of_selected_printer())
             nozzles["choices"].push_back(d);
-        const ConfigOptionString* variant = bundle->printers.get_edited_preset().config.option<ConfigOptionString>("printer_variant");
-        nozzles["current"] = variant ? variant->value : "";
+        nozzles["current"] = PresetBundle::printer_preset_variant(bundle->printers.get_edited_preset());
         j["nozzles"]       = nozzles;
         j["dirty"]["printer"]  = bundle->printers.current_is_dirty();
         j["dirty"]["process"]  = bundle->prints.current_is_dirty();
@@ -3272,14 +3427,15 @@ RemoteAccess::ApiResponse RemoteAccess::api_select_preset(const std::string& typ
             // The sidebar's nozzle combo: the same printer preset with another variant. force so a
             // phone selection never raises the transfer/discard dialog, then the two refreshes the
             // desktop's own device-driven nozzle sync performs (Plater.cpp ~2252).
-            // get_similar_printer_preset falls back to *some* preset of the model when nothing
-            // matches, so the choice is checked against the list the combo offers first.
+            // get_printer_preset_of_variant (OrcaSlicer #17659) prefers a user preset of the picked
+            // variant; the old lookup is kept for device sync and printer-model switch. The choice is
+            // still checked against the list the combo offers first, so a size no variant has is refused.
             const std::vector<std::string> choices = bundle->printers.diameters_of_selected_printer();
             if (std::find(choices.begin(), choices.end(), name) == choices.end()) {
                 *result = { 404, "this printer has no " + name + " nozzle (see /api/presets nozzles.choices)" };
                 return;
             }
-            Preset* preset = bundle->get_similar_printer_preset({}, name);
+            Preset* preset = bundle->get_printer_preset_of_variant(name);
             if (!preset) { *result = { 404, "no printer preset with nozzle " + name }; return; }
             preset->is_visible = true;
             if (preset->name == bundle->printers.get_selected_preset_name()) { *result = { 200, "" }; return; }
@@ -3603,8 +3759,8 @@ RemoteAccess::ApiResponse RemoteAccess::api_process_revert()
     return r;
 }
 
-// Save under the same name; a system preset saves to its "<name> - Custom" shadow (the fork's
-// own no-prompt rule in Tab::save_preset), which then becomes the selected preset.
+// Save under the same name; a system preset saves to its "<name> - Custom" copy, which then
+// becomes the selected preset. The desktop asks for a name instead; the phone API cannot show a dialog.
 RemoteAccess::ApiResponse RemoteAccess::api_process_save()
 {
     auto state = std::make_shared<nlohmann::json>();
@@ -3614,8 +3770,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_process_save()
         if (!tab) return;
         const Preset& edited = bundle->prints.get_edited_preset();
         if (edited.is_dirty)
-            // An explicit name: SavePresetDialog (a text field nobody can fill) is never constructed,
-            // whatever the auto_shadow_system_presets preference says.
+            // An explicit name: SavePresetDialog (a text field nobody can fill) is never constructed.
             tab->save_preset(edited.is_system ? edited.name + " - Custom" : edited.name);
         *state = process_state_json();
     }, 30000);
@@ -3740,7 +3895,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_filament_revert(int slot)
 }
 
 // POST settings/filament/save?index=[&name=]: under the same name (a system preset to its
-// "<name> - Custom" shadow, as the process save; every slot using the preset follows, as on the
+// "<name> - Custom" copy, as the process save; every slot using the preset follows, as on the
 // desktop), or with `name` as a new preset for this slot only (Save as).
 RemoteAccess::ApiResponse RemoteAccess::api_filament_save(int slot, const std::string& name)
 {
@@ -3864,8 +4019,8 @@ void paint_state_of(const std::string& key, PaintState& s)
 }
 
 // GUI thread. What the revision is made of, cheaply: per model part its ObjectID, type, mesh (an edit
-// replaces the shared pointer) and paint timestamp (every change to the paint gives a new one, undo
-// included), then the palette. Empty when no object has that key.
+// replaces the shared pointer), paint timestamp (every change to the paint gives a new one, undo
+// included) and Airbrush field (likewise a new pointer per change), then the palette. Empty when no object has that key.
 std::string paint_fingerprint_of(const std::string& key)
 {
     PresetBundle* bundle = wxGetApp().preset_bundle;
@@ -3875,9 +4030,11 @@ std::string paint_fingerprint_of(const std::string& key)
             continue;
         std::ostringstream fp;
         fp << key << '\n';
+        // The Airbrush field too (paint_v1_spray): a spray commits a new field pointer. The cached
+        // snapshot holds the fields, so a freed field's address cannot come back as a new one.
         for (const ModelVolume* mv : o->volumes)
             fp << mv->id().id << ' ' << int(mv->type()) << ' ' << (const void*) mv->mesh_ptr().get() << ' '
-               << mv->mmu_segmentation_facets.timestamp() << '\n';
+               << mv->mmu_segmentation_facets.timestamp() << ' ' << (const void*) mv->airbrush_field.get() << '\n';
         fp << PaintV1::palette_hash(paint_palette(*bundle));
         return fp.str();
     }
@@ -3927,6 +4084,30 @@ const PaintV1::VolumeSnapshot* paint_volume(const PaintV1::ObjectSnapshot& o, in
         if (int(v.index) == index && v.paintable())
             return &v;
     return nullptr;
+}
+
+// GUI thread. The PC's Airbrush tool settings (what a new spray on the PC starts with), as the colour
+// painting gizmo loads them (GLGizmoMmuSegmentation::airbrush()).
+Airbrush::BrushSettings paint_airbrush_brush()
+{
+    Airbrush::BrushSettings brush;
+    if (const AppConfig* cfg = wxGetApp().app_config; cfg != nullptr && cfg->has("airbrush_brush"))
+        brush = Airbrush::BrushSettings::from_string(cfg->get("airbrush_brush"));
+    brush.sanitize();
+    return brush;
+}
+
+// GUI thread. Is the colour painting tool open on object `oi` (it would write its own working copy back
+// over a tablet's change)?
+bool paint_gizmo_open_on(Plater* plater, int oi)
+{
+    for (GLCanvas3D* canvas : { plater->get_view3D_canvas3D(), plater->get_assmeble_canvas3D() }) {
+        if (canvas == nullptr) continue;
+        if (canvas->get_gizmos_manager().get_current_type() == GLGizmosManager::EType::MmSegmentation &&
+            canvas->get_selection().get_object_idx() == oi)
+            return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -3986,6 +4167,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_session_open(const std::string
 // GET /api/paint/sessions/{id}            the session: revision, volumes, transforms, palette, paint depth
 // GET /api/paint/sessions/{id}/mesh?volume={index}[&rev=]   that volume's mesh (psmesh1)
 // GET /api/paint/sessions/{id}/paint?volume={index}[&rev=]  the PC's painting of it (pspaint1)
+// GET /api/paint/sessions/{id}/spray?volume={index}[&rev=]  its Airbrush field (psspray1, paint_v1_spray)
 // 404: an unknown (or dropped) session, an object no longer in the project, a volume that is not a
 // model part. 409 with the current revision: rev= is not what the PC has now.
 RemoteAccess::ApiResponse RemoteAccess::api_paint_session(const std::string& id, const std::string& what, const std::string& query)
@@ -4003,11 +4185,15 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_session(const std::string& id,
         std::shared_ptr<const PaintState> state;
         std::string                       revision, fingerprint;
         bool                              fresh { true };
+        Airbrush::BrushSettings           brush;
     };
     auto read = std::make_shared<Read>();
     const bool reuse = !what.empty();
-    bool       ok    = run_on_main([read, key, reuse]() { paint_state_cached(key, reuse, read->state, read->revision, read->fingerprint, read->fresh); },
-                                   30000, "reading a paint session");
+    const bool spray = what == "/spray";
+    bool       ok    = run_on_main([read, key, reuse, spray]() {
+        paint_state_cached(key, reuse, read->state, read->revision, read->fingerprint, read->fresh);
+        if (spray) read->brush = paint_airbrush_brush();
+    }, 30000, "reading a paint session");
     if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
     const std::shared_ptr<const PaintState> s = read->state;
     if (!s || !s->found) { r.status = 404; r.body = json_error("the object is no longer in the project"); return r; }
@@ -4038,6 +4224,11 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_session(const std::string& id,
     if (what == "/mesh") {
         r.type = "application/x-edgeslicer-psmesh";
         r.body = PaintV1::encode_mesh(v->mesh->its);
+    } else if (spray) {
+        // paint_v1_spray: the part's Airbrush field on the tablet's grid (an empty one without a spray).
+        r.headers += "X-Spray-Revision: " + PaintV1::spray_revision(v->field) + "\r\n";
+        r.type = "application/x-edgeslicer-psspray";
+        r.body = PaintV1::encode_spray(v->field.get(), read->brush);
     } else {
         r.type = "application/x-edgeslicer-pspaint";
         r.body = PaintV1::encode_paint(*v->mesh, v->paint);
@@ -4064,7 +4255,8 @@ void RemoteAccess::paint_remember(const std::string& id, const std::string& revi
 // POST /r/<token>/i/<pid>/paint/{id}/apply (H2; the body is MBs, so it never goes through the proxy).
 // The body is read once and its folder deleted. Everything is checked before anything changes
 // (PaintV1::plan_apply); then one undo step, "Paint from tablet", writes each touched model part's
-// paint and drops its Airbrush record (the spray's bake no longer matches what is painted). 409 while
+// paint (PaintV1::commit_apply). A part's Airbrush spray is kept, as the PC's own brush keeps it: the
+// tablet's paint counts as touch-ups that the next PC spray keeps (/pair paint_v1_keeps_airbrush). 409 while
 // slicing or busy, while the colour painting tool is open on that object (it would write its own
 // selectors back over the tablet's paint), for a changed mesh, or for triangles the PC painted too.
 RemoteAccess::ApiResponse RemoteAccess::api_paint_apply(const std::string& id, const std::string& path_in)
@@ -4116,13 +4308,9 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_apply(const std::string& id, c
         paint_state_of(key, now);
         if (!now.found) { *result = { 404, { { "error", "the object is no longer in the project" } } }; return; }
         const int oi = now.object.index;
-        for (GLCanvas3D* canvas : { plater->get_view3D_canvas3D(), plater->get_assmeble_canvas3D() }) {
-            if (canvas == nullptr) continue;
-            if (canvas->get_gizmos_manager().get_current_type() == GLGizmosManager::EType::MmSegmentation &&
-                canvas->get_selection().get_object_idx() == oi) {
-                *result = { 409, { { "error", "the colour painting tool is open on this object on the PC; close it and send again" } } };
-                return;
-            }
+        if (paint_gizmo_open_on(plater, oi)) {
+            *result = { 409, { { "error", "the colour painting tool is open on this object on the PC; close it and send again" } } };
+            return;
         }
         const std::string    rev  = PaintV1::revision(now.object, now.palette);
         PaintV1::ApplyPlan   plan = PaintV1::plan_apply(*req, now.object, rev, known ? base.get() : nullptr, now.palette.size());
@@ -4130,14 +4318,8 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_apply(const std::string& id, c
         ModelObject* o = plater->model().objects[size_t(oi)];
         plater->select_view_3D("3D");
         plater->take_snapshot(PaintV1::APPLY_UNDO_LABEL);
-        nlohmann::json volumes = nlohmann::json::array();
-        for (auto& [vi, paint] : plan.paint) {
-            ModelVolume* mv = o->volumes[size_t(vi)];
-            mv->mmu_segmentation_facets.set_data(std::move(paint));
-            const bool had_airbrush = mv->airbrush_field != nullptr;
-            mv->airbrush_field.reset();
-            volumes.push_back({ { "index", vi }, { "airbrush_dropped", had_airbrush } });
-        }
+        const size_t   triangles = plan.triangles;
+        nlohmann::json volumes   = PaintV1::commit_apply(*o, plan);
         // As the PC's own colour gizmo does after a stroke (GLGizmoMmuSegmentation::notify_paint_changed).
         wxGetApp().obj_list()->update_info_items(size_t(oi));
         plater->get_partplate_list().notify_instance_update(oi, 0);
@@ -4146,13 +4328,201 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_apply(const std::string& id, c
         paint_state_of(key, *after);
         const std::string new_rev = PaintV1::revision(after->object, after->palette);
         *result = { 200, { { "ok", true }, { "revision", new_rev }, { "undo_label", topmost_undo_label(plater) },
-                           { "triangles", plan.triangles }, { "volumes", volumes } } };
+                           { "triangles", triangles }, { "volumes", volumes } } };
     }, 120000, "applying tablet paint");
     if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
     if (result->first == 200 && after->found)
         paint_remember(id, result->second["revision"].get<std::string>(), after->object);
     r.status = result->first;
     r.body   = result->second.dump();
+    return r;
+}
+
+// POST /api/paint/sessions/{id}/spray, form path={the hub's spooled body}: the hub's own call for POST
+// /r/<token>/i/<pid>/paint/{id}/spray (Airbrush P1, H1; paint_v1_spray). Read once and deleted, like an
+// apply. The GUI thread only takes a snapshot (a few ms); the checks, the merge into the PC's field and the
+// PC's own bake run on this request's thread, as the gizmo bakes on a worker; then the GUI thread checks the
+// object did not change meanwhile (else the whole thing is planned again, twice at most) and commits field
+// and paint - with the tablet's brush edits from an embedded PSA1 - as one undo step, "Spray from tablet".
+// The cost meter's estimate runs here afterwards.
+RemoteAccess::ApiResponse RemoteAccess::api_paint_spray(const std::string& id, const std::string& path_in)
+{
+    ApiResponse               r;
+    boost::system::error_code ec;
+    const fs::path            path    = fs::weakly_canonical(fs::path(path_in), ec);
+    const fs::path            uploads = fs::weakly_canonical(fs::path(RemoteHub::uploads_dir()), ec);
+    if (path_in.empty() || !fs::is_regular_file(path, ec)) { r.status = 404; r.body = json_error("no such file"); return r; }
+    if (path.parent_path().parent_path() != uploads) { r.status = 400; r.body = json_error("only a body the hub spooled can be applied"); return r; }
+    std::string body;
+    {
+        const auto size = fs::file_size(path, ec);
+        if (!ec && size <= PaintV1::MAX_SPRAY_BYTES) {
+            boost::nowide::ifstream f(path.string(), std::ios::binary);
+            body.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        fs::remove_all(path.parent_path(), ec); // read once: the body is not kept on the PC
+    }
+    auto        req = std::make_shared<PaintV1::SprayRequest>();
+    std::string error;
+    if (body.empty() || !PaintV1::decode_spray_request(body, *req, error)) {
+        r.status = 400;
+        r.body   = json_error(error.empty() ? "the spray body could not be read" : error);
+        return r;
+    }
+    body.clear();
+    body.shrink_to_fit();
+    std::string key;
+    auto        base  = std::make_shared<PaintV1::PaintByVolume>();
+    bool        known = false;
+    {
+        std::lock_guard<std::mutex> lock(m_paint_mutex);
+        auto                        it = m_paint_sessions.find(id);
+        if (it != m_paint_sessions.end()) {
+            key = it->second.object_key;
+            if (req->has_apply)
+                for (const auto& e : it->second.seen)
+                    if (e.first == req->apply.revision) { *base = e.second; known = true; }
+        }
+    }
+    if (key.empty()) { r.status = 404; r.body = json_error("no such paint session"); return r; }
+
+    // What the GUI thread hands over: the object (meshes and fields shared, paint copied), its
+    // fingerprint, and what the plan needs from the PC's settings.
+    struct Prep
+    {
+        int                     status { 200 };
+        nlohmann::json          answer;
+        PaintState              state;
+        std::string             fingerprint;
+        PaintV1::SprayContext   context;
+    };
+    struct Commit
+    {
+        int                                 status { 200 };
+        nlohmann::json                      answer;
+        bool                                changed { false };
+        nlohmann::json                      volumes;
+        std::string                         undo_label;
+        std::shared_ptr<PaintState>         after;
+        std::shared_ptr<Airbrush::CostJob>  cost;
+        bool                                swap_assumed { false };
+    };
+    auto blocked_answer = [](const std::pair<int, std::string>& b) {
+        return nlohmann::json { { "error", b.second }, { "code", "busy" } };
+    };
+    auto plan = std::make_shared<PaintV1::SprayPlan>();
+    auto done = std::make_shared<Commit>();
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        auto prep = std::make_shared<Prep>();
+        bool ok   = run_on_main([prep, key, blocked_answer]() {
+            Plater* plater = wxGetApp().plater();
+            if (auto blocked = edit_blocked(plater); blocked.first != 200) {
+                prep->status = blocked.first;
+                prep->answer = blocked_answer(blocked);
+                return;
+            }
+            paint_state_of(key, prep->state);
+            if (!prep->state.found) { prep->status = 404; prep->answer = { { "error", "the object is no longer in the project" } }; return; }
+            if (paint_gizmo_open_on(plater, prep->state.object.index)) {
+                prep->status = 409;
+                prep->answer = { { "error", "the colour painting tool is open on this object on the PC; close it and send again" }, { "code", "gizmo_open" } };
+                return;
+            }
+            prep->fingerprint = paint_fingerprint_of(key);
+            PaintV1::SprayContext& c = prep->context;
+            c.filaments = prep->state.palette.size();
+            c.brush     = paint_airbrush_brush();
+            if (PresetBundle* bundle = wxGetApp().preset_bundle) {
+                c.printer_nozzle          = Airbrush::finest_nozzle(bundle->printers.get_edited_preset().config);
+                const size_t num_physical = size_t(std::max(wxGetApp().filaments_cnt(), 0));
+                c.ladder                  = Airbrush::ladder_from_mixed(bundle->mixed_filaments, num_physical);
+            }
+        }, 30000, "reading an object to spray");
+        if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
+        const std::string rev = PaintV1::revision(prep->state.object, prep->state.palette);
+        if (prep->status != 200) {
+            if (prep->status == 409) prep->answer["revision"] = rev;
+            r.status = prep->status;
+            r.body   = prep->answer.dump();
+            return r;
+        }
+        // Off the GUI thread: the checks, the merge and the PC's own bake.
+        *plan = PaintV1::plan_spray(*req, prep->state.object, rev, known ? base.get() : nullptr, prep->context);
+        if (plan->status == 200)
+            PaintV1::run_spray(*plan);
+        if (plan->status != 200) {
+            r.status = plan->status;
+            r.body   = plan->answer.dump();
+            return r;
+        }
+        *done = Commit();
+        const std::string fingerprint = prep->fingerprint;
+        const int         oi          = prep->state.object.index;
+        ok = run_on_main([plan, done, key, fingerprint, oi, blocked_answer]() {
+            Plater* plater = wxGetApp().plater();
+            if (auto blocked = edit_blocked(plater); blocked.first != 200) {
+                done->status = blocked.first;
+                done->answer = blocked_answer(blocked);
+                return;
+            }
+            if (paint_gizmo_open_on(plater, oi)) {
+                done->status = 409;
+                done->answer = { { "error", "the colour painting tool is open on this object on the PC; close it and send again" }, { "code", "gizmo_open" } };
+                return;
+            }
+            // Anything the plan was made from that changed while it baked (paint, a field, a mesh, the
+            // palette, undo): plan it again.
+            if (paint_fingerprint_of(key) != fingerprint) { done->changed = true; return; }
+            Model& model = plater->model();
+            if (oi < 0 || size_t(oi) >= model.objects.size()) { done->changed = true; return; }
+            ModelObject* o = model.objects[size_t(oi)];
+            if (!plan->jobs.empty() || !plan->apply.paint.empty()) {
+                plater->select_view_3D("3D");
+                // One undo step: the tablet's brush edits, each sprayed part's field and its baked paint.
+                plater->take_snapshot(PaintV1::SPRAY_UNDO_LABEL);
+                done->volumes = PaintV1::commit_spray(*o, *plan);
+                // As the PC's own colour gizmo does after a bake (GLGizmoMmuSegmentation::notify_paint_changed).
+                wxGetApp().obj_list()->update_info_items(size_t(oi));
+                plater->get_partplate_list().notify_instance_update(oi, 0);
+                plater->get_view3D_canvas3D()->post_event(SimpleEvent(EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS));
+                plater->notify_filament_usage_changed();
+            } else
+                done->volumes = nlohmann::json::array();
+            done->undo_label = topmost_undo_label(plater);
+            done->after      = std::make_shared<PaintState>();
+            paint_state_of(key, *done->after);
+            // The cost meter's job, estimated off this thread below.
+            if (PresetBundle* bundle = wxGetApp().preset_bundle; bundle != nullptr && !o->instances.empty()) {
+                const size_t num_physical = size_t(std::max(wxGetApp().filaments_cnt(), 0));
+                done->cost = std::make_shared<Airbrush::CostJob>(
+                    Airbrush::make_cost_job(*o, 0, bundle->full_config(), bundle->mixed_filaments, num_physical, &done->swap_assumed));
+            }
+        }, 120000, "committing a tablet spray");
+        if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
+        if (!done->changed)
+            break;
+    }
+    if (done->changed) {
+        r.status = 409;
+        r.body   = nlohmann::json { { "error", "the object kept changing on the PC while the spray baked; send again" }, { "code", "busy" } }.dump();
+        return r;
+    }
+    if (done->status != 200) {
+        r.status = done->status;
+        r.body   = done->answer.dump();
+        return r;
+    }
+    std::string new_rev;
+    if (done->after && done->after->found) {
+        new_rev = PaintV1::revision(done->after->object, done->after->palette);
+        paint_remember(id, new_rev, done->after->object);
+    }
+    std::unique_ptr<Airbrush::CostJobResult> cost;
+    if (done->cost && !done->cost->parts.empty())
+        cost = std::make_unique<Airbrush::CostJobResult>(Airbrush::run_cost_job(*done->cost));
+    r.body = PaintV1::spray_answer(new_rev, done->undo_label, plan->apply.triangles, done->volumes,
+                                   PaintV1::spray_cost_json(cost.get(), done->swap_assumed))
+                 .dump();
     return r;
 }
 
@@ -4235,7 +4605,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_debug(const std::string& what, const
         // language is not the one asked for.
         const std::string dev  = query_param(query, "dev");
         std::string       code = query_param(query, "code");
-        for (char& c : code) c = (char) ::toupper((unsigned char) c);
+        for (char& c : code) c = (char) Slic3r::ascii_toupper((unsigned char) c);
         std::string lang = query_param(query, "lang");
         if (lang.empty()) lang = HMSQuery::hms_language_code();
         const std::string   series = HMSQuery::get_dev_id_type(dev);
@@ -4371,7 +4741,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_project_open(const std::string& path
     if (path_in.empty() || !fs::is_regular_file(path, ec)) { r.status = 404; r.body = json_error("no such file"); return r; }
     if (path.parent_path().parent_path() != uploads) { r.status = 400; r.body = json_error("only files uploaded through the hub can be opened"); return r; }
     std::string ext = path.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     const std::string mode = mode_in.empty() ? (ext == ".3mf" ? "load" : "import") : mode_in;
     if (mode != "load" && mode != "import") { r.status = 400; r.body = json_error("mode must be load or import"); return r; }
     if (mode == "load" && ext != ".3mf") { r.status = 400; r.body = json_error("only a .3mf can be loaded as a project; use mode=import"); return r; }
@@ -4437,7 +4807,8 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
         // 3: slice_v1 (plates/{index}/result, jobs/{id}/cancel, presets type, image ETags);
         // 4: PR D, arrange (layout lists overhanging instances, plates/loose, blocked, arrange /
         //    orient, objects/printable, transform plate=, undo); 5: PR F; 6: PR E; 7: PR G (plates,
-        //    objects and save); 8: paint_v1 (H1, paint objects and read sessions); 9: paint_v1 apply (H2)
+        //    objects and save); 8: paint_v1 (H1, paint objects and read sessions); 9: paint_v1 apply (H2);
+        //    10: paint_v1_spray (Airbrush P1 H1, GET and POST paint/sessions/{id}/spray)
         j["version"] = SliceV1::INSTANCE_API_VERSION;
         j["routes"]  = nlohmann::json::array({
             { {"method", "GET"},  {"path", "/api"},                        {"description", "this manifest"} },
@@ -4466,19 +4837,21 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "POST"}, {"path", "/api/plates/add"},             {"description", "the toolbar's Add plate: a new plate at the end, selected (undoable); answers {index, plates, undo_label}; 409 at the PC's plate limit, while slicing or while another task runs on the PC"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/delete[?objects=keep|delete][&confirm=1]"}, {"description", "the plate's Delete (undoable): keep (default, the PC's way) leaves its objects off every plate (loose_count; arrange?loose=1 puts them back), delete deletes them first (a second undo step); a plate with objects needs confirm=1, the last plate cannot go, objects=delete refuses a part of a cut object; answers {plates, loose_count, undo_label, undo_labels (newest first)}"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/rename"},  {"description", "form name= (control characters dropped, trimmed, at most 250 characters; empty clears it): Plate Settings' name; no undo step; answers {index, name}"} },
+            { {"method", "POST"}, {"path", "/api/plates/{index}/worklist"}, {"description", "form [printer={id}][&name=][&notify=0] (Developer mode; PC only, not on the phone): the sliced plate to the Work List as a manual job, exported as its send would upload it (a .gcode.3mf for a Bambu printer or preset, else the G-code); printer = a Bambu dev_id, sm:<id> or ph:<id>, empty / host / connect = the pool of the plate's model; nothing is sent or started; answers {ok, id, target, message}; 409 when the plate is not sliced, the slicer is slicing or this copy does not own the hub, 403 outside Developer mode"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/bed_type"}, {"description", "form bed_type={an id of bed_types on /api/plates}|default (follow the project's): Plate Settings' bed type; a change of the bed type in use invalidates that plate's slice; 409 when the printer has a single bed type; answers {index, bed_type {id, label, own}}"} },
             { {"method", "POST"}, {"path", "/api/objects/delete"},          {"description", "form obj=[&inst=]: Delete in the 3D view - the whole object, or with inst that one instance (undoable); a part of a cut object is refused (409: the PC asks first); answers {objects (count left), plate, undo_label}"} },
             { {"method", "POST"}, {"path", "/api/objects/duplicate"},       {"description", "form obj=&inst=[&count=1..50]: Clone (Ctrl+K) - count copies of that instance as new objects in the nearest free space on its plate (undoable; it uses the PC's object clipboard as Clone does); arrange afterwards with /api/plates/{index}/arrange; answers {added [object indices], plate, undo_label}"} },
             { {"method", "POST"}, {"path", "/api/project/save"},            {"description", "Save project (Ctrl+S): to its own file, or a project never saved to <datadir>/hub/saves/Untitled_<stamp>.3mf (new_file true); 409 for an empty project; answers {project, new_file, dirty}"} },
             { {"method", "POST"}, {"path", "/api/undo[?expect={label}]"},   {"description", "one undo step, as Ctrl+Z in the 3D view; with expect (the undo_label arrange, orient or transform answered) nothing is undone unless that is still the last change (409 with its label); answers {ok, label}"} },
             { {"method", "GET"},  {"path", "/api/printers[?plate={index}]"}, {"description", "known printers with live status, plus configured [every printer id set up in this slicer, offline ones included - what the hub prunes its remembered rows by] and configured_unsure_kinds [bambu_cloud without a Bambu sign-in], and what a send needs:kind bambu|printhost|connect|snapmaker, online, lan_mode, access_code_set, sdcard, has_ams, model_matches, can_upload, can_print, options (the desktop's remembered defaults), upload_name (the file name the desktop's export would give plate {index}, the current plate without it - print hosts, the connected Snapmaker and a Snapmaker over the LAN); a Snapmaker over the LAN adds ip, port, added_by, toolheads, layer, total_layers and left_time_s, so one card can show everything /api/snapmaker/devices reports; and what a control needs: can_pause, can_resume, can_stop, print_status, stage, print_error {code, message, job_id, actions[]} (null when there is none; each action is {id, verb, label, needs_job_id, remote_safe} - the same buttons the desktop error dialog draws for that code) and the hms summary; a print host or connected Snapmaker that answers as a Moonraker printer adds bed_temp, bed_target and nozzles too (absent when it does not); and what the phone's native printer screen draws: controls {heaters[] {id bed|chamber|nozzle{N}, label, temp, target, min, max, settable, active}, speed {kind level|factor, value, min, max, settable, levels[]}, light {on} (absent without one), fans[] {id, label, percent}} on a Bambu printer, a LAN Snapmaker and a Moonraker print host, and ams[] {id, nozzle, side L|R|'', humidity_level, humidity_pct, temp, trays[] {id, exists, type, sub_type, color, remain, can_load, can_unload, filament_why}} plus ext_spools[] {ams_id 254|255, side, exists, type, color, can_load, can_unload} on a Bambu printer; controls.filament {load, unload, assumed} where load / unload is offered, and can_load / can_unload on each U1 toolhead; an Elegoo Centauri Carbon (a ph: device on elegoolink, listed whatever preset is selected) fills the same fields from the hub's own SDCP connection (print_status printing|paused|complete|cancelled|error|standby, offline while it does not answer), with the chamber in controls.heaters and chamber_temp, its light and part / aux / chamber fans settable, temperatures and speed read-only, the CANVAS as ams[] {id, type canvas, name, trays[] {..., active}}, camera_hint {available, max_streams, rkind elegoo, route /elegoo?id= (the Stream tab tile, #599), ip} and sdcp {live, age_s, firmware, machine_status, print_status, phase, canvas_attached}; the printer's connection is on demand: a request (this route unless ?watching=0, a control, a CANVAS read, an upload) opens it for 60 s, nobody asking means a check-in every 5 min, and a print is held to its end while ?notify=1 (the hub: somebody is subscribed); between connections the row shows the last status with sdcp.live false and no buttons"} },
-            { {"method", "POST"}, {"path", "/api/printers/{id}/control"},  {"description", "form action=pause|resume|stop[&confirm=1][&dry_run=1]: pause, resume or stop the print on that printer, exactly as the desktop's own buttons do (stop = cancel the print and needs confirm=1; pause and resume do not). Returns a job id; the job's result says what the printer then reported. 409 when the printer's own state does not allow it (see can_pause / can_resume / can_stop). {id} is any id /api/printers lists, sm:{id} for a Snapmaker over the LAN included. The same route answers a Bambu printer error with the buttons its own dialog would draw: action=resume_error|stop_error|ignore_error|idle_ignore_error|ack_close&err={code} (stop_error needs confirm=1). Which of them a given error offers is print_error.actions on GET /api/printers, where each entry is {id, verb, label, needs_job_id, remote_safe}; a verb the error does not offer, one whose code is no longer the one the printer reports, or one that needs a job_id the printer has not got, is 409, and a verb this phase keeps desktop-only (the AMS controls, drying, nozzle recheck, buzzer, purification) is 403. The same route also changes the settings the desktop Device tab changes, as that printer's `controls` on GET /api/printers lists them: action=set_temp&heater=bed|chamber|nozzle{N}&target={C} (0 = off; confirm=1 is required above 50 C while the printer is not printing; 400 above the heater's max, 409 for a read-only heater), action=set_speed&value={level 1..4 on a Bambu, only while printing | speed factor % on a Klipper printer}, action=set_light&on=1|0, action=set_fan&fan={id}&percent=0..100 - a Bambu printer through the same MachineObject calls the Device tab makes, a Moonraker printer as one /printer/gcode/script. And filament: action=load_filament|unload_filament&ams={AMS id, 128+ AMS HT, 254/255 external spool}&slot={0..3} on a Bambu printer (command_ams_change_filament, as the Device tab's Load / Unload), slot={toolhead 0..3} on a Snapmaker U1 whose G-code help lists the macros (controls.filament.assumed: INNER_FILAMENT_UNLOAD / SM_PRINT_AUTO_FEED, unverified); 409 while printing or paused, or when that slot's can_load / can_unload is false"} },
+            { {"method", "POST"}, {"path", "/api/printers/{id}/control"},  {"description", "form action=pause|resume|stop[&confirm=1][&dry_run=1]: pause, resume or stop the print on that printer, exactly as the desktop's own buttons do (stop = cancel the print and needs confirm=1; pause and resume do not). Returns a job id; the job's result says what the printer then reported. 409 when the printer's own state does not allow it (see can_pause / can_resume / can_stop). {id} is any id /api/printers lists, sm:{id} for a Snapmaker over the LAN included. The same route answers a Bambu printer error with the buttons its own dialog would draw: action=resume_error|stop_error|ignore_error|idle_ignore_error|ack_close&err={code} (stop_error needs confirm=1). Which of them a given error offers is print_error.actions on GET /api/printers, where each entry is {id, verb, label, needs_job_id, remote_safe}; a verb the error does not offer, one whose code is no longer the one the printer reports, or one that needs a job_id the printer has not got, is 409, and a verb this phase keeps desktop-only (the AMS controls, drying, nozzle recheck, buzzer, purification) is 403. The same route also changes the settings the desktop Device tab changes, as that printer's `controls` on GET /api/printers lists them: action=set_temp&heater=bed|chamber|nozzle{N}&target={C} (0 = off; confirm=1 is required above 50 C while the printer is not printing; 400 above the heater's max, 409 for a read-only heater), action=set_speed&value={level 1..4 on a Bambu, only while printing | speed factor % on a Klipper printer}, action=set_light&on=1|0, action=set_fan&fan={id}&percent=0..100 - a Bambu printer through the same MachineObject calls the Device tab makes, a Moonraker printer as one /printer/gcode/script. And filament: action=load_filament|unload_filament&ams={AMS id, 128+ AMS HT, 254/255 external spool}&slot={0..3} on a Bambu printer (command_ams_change_filament, as the Device tab's Load / Unload), slot={toolhead 0..3} on a Snapmaker U1 whose G-code help lists the macros (controls.filament.assumed: INNER_FILAMENT_UNLOAD / SM_PRINT_AUTO_FEED, unverified); 409 while printing or paused, or when that slot's can_load / can_unload is false. And skipping objects (skip objects v1: Moonraker printers sm:{id}, host, connect - a ph:{id} device is read-only, 501 unsupported - and Bambu printers, for prints EdgeSlicer sent): action=skip_objects&ids={id},{id}..&confirm=1[&dry_run=1], ids as GET /api/printers/{id}/objects lists them (compared case-insensitively, sent in the printer's own spelling). A Moonraker printer's ids are checked against a fresh read of its exclude_object status and sent as one /printer/gcode/script of EXCLUDE_OBJECT NAME={id} lines; a Bambu printer's (identify_ids as decimal strings) against the job EdgeSlicer sent and the printer's s_obj, and sent as the skip_objects MQTT command Bambu Studio's Part Skip sends; returns a job id like pause. Refusals are {error, code, message}: bad_ids 400 (none, or one that is not a printer id), confirm 400 (no confirm=1: a skip cannot be undone), not_printing 409, labels_off 409, not_from_edgeslicer 409 (Bambu: the running print is not one EdgeSlicer sent), unknown_object 409, already_skipped 409, would_skip_all 400 (every object left: use stop), busy 409, offline 409, unsupported 501 (no exclude_object, not a Klipper printer, a read-only ph:{id} device, a Bambu firmware without Part Skip, or a Bambu plate of more than 64 objects), no_printer 404, printer_error 502"} },
+            { {"method", "GET"},  {"path", "/api/printers/{id}/objects"}, {"description", "skip objects v1: the running print's objects, read fresh from a Moonraker printer's exclude_object status (source moonraker), or for a Bambu printer from the skip index EdgeSlicer keeps of every .gcode.3mf it sends (else the G-code archive) and the printer's push (source bambu: ids are identify_ids as decimal strings, names the file's with later copies \"Name (2)\"..., outlines the convex hull of each object's extrusions in the plate's G-code, bed the job's printer preset, current always false): {printer {id, name, kind}, source, printing (printing or paused), bed {min [x, y], max [x, y]} (toolhead axis limits; the printer preset's bed for host / connect when it reports none; else null), can_skip, reason / message (when can_skip is false), objects [{id (the printer's own name), name (derived from <object>_ID_<n>_COPY_<m>: title-cased, later copies \"Name (2)\"..; the id when it does not parse), center [x, y] or null, polygon [[x, y]..] (may be empty), skipped, current}]}. Failures are {error, code, message}: no_printer 404, offline 409, labels_off 409 (printing, no objects: sliced without labels), not_from_edgeslicer 409 (Bambu: the running print is not one EdgeSlicer sent), unsupported 501 (no exclude_object module, not a Klipper printer, a read-only ph:{id} device, a Bambu firmware without Part Skip, a Bambu plate of more than 64 objects), printer_error 502. GET /api/printers rows carry skip_objects {available true, total, skipped} or {available false, reason not_printing|labels_off|unsupported|not_from_edgeslicer|offline, message}"} },
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses"}, {"description", "the timelapse videos on that printer, newest first: {printer {id, name, kind}, source bambu_storage|moonraker, files [{name, size, time (unix s, 0 = unknown), duration_s (null = unknown), mime, has_thumbnail}], note?, stale}. A Snapmaker over the LAN (sm:{id}) or a Moonraker print host (host, ph:{id}, connect) is read through Moonraker's `timelapse` file root; a Bambu printer through the storage tunnel the Device tab uses, over the LAN (it needs the printer's IP and access code on this PC, an SD card, and the network plug-in's storage component). stale = the printer's storage was busy (a video being copied) and this is the last list. Failures are {error, code}: no_printer 404, offline 409, no_storage 409, no_lan 409, busy 409, unsupported 501, no_tunnel 501, printer_error 502/504"} },
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses/thumbnail?name={file}"}, {"description", "one video's preview picture (image/jpeg or image/png); 404 no_thumbnail when it has none"} },
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses/video?name={file}[&download=1]"}, {"description", "the video itself. A single-range Range header is honoured (206 + Content-Range; 416 when it is not in the file), Accept-Ranges: bytes is always sent, Content-Type follows the extension, download=1 adds Content-Disposition: attachment. A Moonraker printer's file is proxied with the Range passed on; a Bambu printer's is copied to this PC's temp folder on the first request (that request is answered from the part that has arrived, so playback starts at once) and every later request for it is answered from that copy. Errors before the first byte are JSON as for the list"} },
             { {"method", "POST"}, {"path", "/api/slice?plate={index}|all"}, {"description", "start slicing one plate (selects it) or all; returns a job id; 409 while slicing"} },
-            { {"method", "POST"}, {"path", "/api/plates/{index}/send"},    {"description", "form printer={id}&mode=upload|print[&confirm=1][&force=1][&dry_run=1][&bed_leveling=0|1&flow_cali=0|1&timelapse=0|1&vibration_cali=0|1&use_ams=0|1][&name=][&mapping=0:1,1:2]: send the sliced plate to a printer exactly like the desktop's Send / Print dialogs (upload = to the printer's storage, print = start it; print needs confirm=1). A Snapmaker over the LAN (printer sm:{id}) takes `mapping` = which toolhead prints each of the file's filaments, defaulting to the colour match its own app makes; an Elegoo CANVAS takes `mapping` = filament:tray position (or as_sliced); a Bambu print takes `ams_mapping` = the AMS slot per filament (<filament>:<ams_id>-<slot_id>, what /send/preview proposes; empty = the automatic mapping) and is then refused (409) when a picked tray cannot print that filament; returns a job id; 409 unless the plate is sliced and no other send is running"} },
-            { {"method", "POST"}, {"path", "/api/plates/{index}/send/preview"}, {"description", "form printer={id}[&mode=print|upload][&live=1][&ams_mapping=][&mapping=][&use_ams=&bed_leveling=&flow_cali=&timelapse=&nozzle_offset_cali=][&force=1]: the send's mapping sheet, nothing sent: {plate, mode, printer {id, name, kind, ...}, mapping_kind ams|toolheads|canvas|none, editable, filaments [{index, type, color, grams, target (a targets id or null), auto, problems []}], targets [{id (the label, A1 / T1 / 1A), label, type|null, color|null, ready, side, wire (the target in the mapping's wire form: <ams>-<slot>, or the toolhead / tray position)}], mapping (the wire form to send back: ams_mapping for ams, mapping for toolheads / canvas), policy (the slot send policy for a CANVAS or a QIDI Box; a QIDI Box is mapping_kind none, editable false: the send always maps it material-first), problems [{filament, code, text}], options, unload_at_end {supported, value} | null, warnings [], can_send}. Every sheet has source live|cached|none, needs_live and ams_age_s (seconds since the printer's last push, null unknown). A Bambu printer adds the reprint sheet's fields (job, trays, colour / tray / side per filament; nozzle_mapping with live=1). Without live=1 a Bambu printer is never selected or connected: the sheet comes from what the PC already holds for it (source cached, when it is online, connected and pushed within 120 s), or is source none with needs_live true, editable false, no targets, can_send false and a plate-level problem printer_unknown|printer_offline|printer_not_connected|printer_state_stale; live=1 selects (connects) it on the PC as a send does. The plate's file is exported either way; a CANVAS or QIDI Box printer is read (never written). 4xx with the reason when the printer cannot take the plate at all"} },
+            { {"method", "POST"}, {"path", "/api/plates/{index}/send"},    {"description", "form printer={id}&mode=upload|print[&confirm=1][&force=1][&dry_run=1][&bed_leveling=0|1&flow_cali=0|1&timelapse=0|1&vibration_cali=0|1&use_ams=0|1][&name=][&mapping=0:1,1:2]: send the sliced plate to a printer exactly like the desktop's Send / Print dialogs (upload = to the printer's storage, print = start it; print needs confirm=1). A Snapmaker over the LAN (printer sm:{id}) takes `mapping` = which toolhead prints each of the file's filaments, defaulting to the colour match its own app makes among the toolheads whose nozzle fits; a toolhead with another nozzle than the filament was sliced for is refused (409, also with force=1); an Elegoo CANVAS takes `mapping` = filament:tray position (or as_sliced); a Bambu print takes `ams_mapping` = the AMS slot per filament (<filament>:<ams_id>-<slot_id>, what /send/preview proposes; empty = the automatic mapping) and is then refused (409) when a picked tray cannot print that filament; returns a job id; 409 unless the plate is sliced and no other send is running"} },
+            { {"method", "POST"}, {"path", "/api/plates/{index}/send/preview"}, {"description", "form printer={id}[&mode=print|upload][&live=1][&ams_mapping=][&mapping=][&use_ams=&bed_leveling=&flow_cali=&timelapse=&nozzle_offset_cali=][&force=1]: the send's mapping sheet, nothing sent: {plate, mode, printer {id, name, kind, ...}, mapping_kind ams|toolheads|canvas|none, editable, filaments [{index, type, color, grams, target (a targets id or null), auto, problems []}], targets [{id (the label, A1 / T1 / 1A), label, type|null, color|null, ready, side, wire (the target in the mapping's wire form: <ams>-<slot>, or the toolhead / tray position)}] (a U1's filaments and targets add nozzle, the diameter in mm, when known), mapping (the wire form to send back: ams_mapping for ams, mapping for toolheads / canvas), policy (the slot send policy for a CANVAS or a QIDI Box; a QIDI Box is mapping_kind none, editable false: the send always maps it material-first), problems [{filament, code, text}], options, unload_at_end {supported, value} | null, warnings [], can_send}. Every sheet has source live|cached|none, needs_live and ams_age_s (seconds since the printer's last push, null unknown). A Bambu printer adds the reprint sheet's fields (job, trays, colour / tray / side per filament; nozzle_mapping with live=1). Without live=1 a Bambu printer is never selected or connected: the sheet comes from what the PC already holds for it (source cached, when it is online, connected and pushed within 120 s), or is source none with needs_live true, editable false, no targets, can_send false and a plate-level problem printer_unknown|printer_offline|printer_not_connected|printer_state_stale; live=1 selects (connects) it on the PC as a send does. The plate's file is exported either way; a CANVAS or QIDI Box printer is read (never written). 4xx with the reason when the printer cannot take the plate at all"} },
             { {"method", "GET"},  {"path", "/api/events?since={id}"},      {"description", "what this instance's printer watcher has seen, newest last: {events, last_id, watcher}. Each event is {local_id, time, instance, printer {id, name, kind}, kind started|finished|failed|cancelled|paused|resumed|runout|error, severity info|warning|error, title, text, code?, job?}. The hub keeps the merged history of every instance at /events on the phone link. `watcher` says what the live poll has seen: {poll_ms, last_poll, last_poll_ms, printers[{id, kind, online, watched, state, seen_at?}]}, where seen_at is the poll that seeded that printer - until it has one, and until last_poll has moved past it, a change on that printer seeds the watcher instead of making an event"} },
             { {"method", "GET"},  {"path", "/api/jobs"},                   {"description", "recent jobs"} },
             { {"method", "GET"},  {"path", "/api/jobs/{id}"},              {"description", "job state: kind slice|send, running | done | error | cancelled, percent, text; send jobs add printer, mode and result (what was sent, or the composed parameters of a dry run)"} },
@@ -4508,7 +4881,9 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "GET"},  {"path", "/api/paint/sessions/{id}"},    {"description", "{session, revision (changes with any volume's mesh or paint, the volume set or the palette), object {key, obj, name, plate, extruder}, volumes [model parts: {index, name, triangles, vertices, mesh_hash, mesh_bytes, painted, airbrushed, image_fill, extruder, matrix (volume in object space, 16 numbers column-major)}], instances [matrix (world)], palette [{id (1-based filament), color, type, preset}], paint_depth {definitions [{key, type, label, tooltip, unit?, min?, max?, enum_values?, enum_labels?}], values {key: value}} (the object's own, else the print preset's), caps {triangles, leaves}, formats {mesh psmesh1, paint pspaint1}}; 404 for an unknown session or an object no longer in the project"} },
             { {"method", "GET"},  {"path", "/api/paint/sessions/{id}/mesh?volume={index}[&rev=]"}, {"description", "that model part's mesh, application/x-edgeslicer-psmesh: \"PSM1\", uint32 vertex count, uint32 triangle count, float32 x,y,z per vertex (volume mesh space, mm), uint32 a,b,c per triangle, little-endian; mesh_hash = SHA-256 of everything after the 12-byte header. X-Mesh-Hash and X-Paint-Revision headers; 409 {error, revision} when rev= is not the current revision"} },
             { {"method", "GET"},  {"path", "/api/paint/sessions/{id}/paint?volume={index}[&rev=]"}, {"description", "the PC's painting of that model part, application/x-edgeslicer-pspaint: \"PSP1\", uint32 state count, then per state uint32 state (1-based filament), uint32 count n, n x 9 float32 (three corners, mesh space), n x uint32 original triangle; unpainted is not listed. 409 as for /mesh"} },
-            { {"method", "POST"}, {"path", "/api/paint/sessions/{id}/apply"}, {"description", "H2 (the hub's own call for POST /r/<token>/i/<pid>/paint/{id}/apply, which spools the tablet's body - not proxied): form path={that file}. The body is application/x-edgeslicer-psapply: \"PSA1\", the 16-hex revision it painted on, uint32 volume count; per volume uint32 index, uint32 triangle count, 64-hex mesh hash, uint32 tree count, then per tree (ascending) uint32 triangle, uint32 n, n bytes of paint wire tree (EdgeSlicerApp docs/paint_wire_v0.md). The touched triangles take the trees, every other triangle keeps the PC's paint (per-triangle merge); one undo step \"Paint from tablet\" that also drops those parts' Airbrush record. Answers {ok, revision, undo_label, triangles, volumes [{index, airbrush_dropped}]}; 400 a bad body (tree, triangle, volume, a filament the project lacks); 404 unknown session or object; 409 slicing or busy, the colour painting tool open on that object, a changed mesh, or {error, revision, conflicts [{volume, triangles}]} when the PC painted some of the same triangles since that revision"} },
+            { {"method", "POST"}, {"path", "/api/paint/sessions/{id}/apply"}, {"description", "H2 (the hub's own call for POST /r/<token>/i/<pid>/paint/{id}/apply, which spools the tablet's body - not proxied): form path={that file}. The body is application/x-edgeslicer-psapply: \"PSA1\", the 16-hex revision it painted on, uint32 volume count; per volume uint32 index, uint32 triangle count, 64-hex mesh hash, uint32 tree count, then per tree (ascending) uint32 triangle, uint32 n, n bytes of paint wire tree (EdgeSlicerApp docs/paint_wire_v0.md). The touched triangles take the trees, every other triangle keeps the PC's paint (per-triangle merge); one undo step \"Paint from tablet\". A part's Airbrush spray is kept: the tablet's paint counts as touch-ups that the PC's next spray keeps (/pair lists paint_v1_keeps_airbrush; older PCs dropped the spray). Answers {ok, revision, undo_label, triangles, volumes [{index, airbrush_kept, airbrush_dropped}]}, airbrush_kept true for a part that has a spray and airbrush_dropped always false; 400 a bad body (tree, triangle, volume, a filament the project lacks); 404 unknown session or object; 409 slicing or busy, the colour painting tool open on that object, a changed mesh, or {error, revision, conflicts [{volume, triangles}]} when the PC painted some of the same triangles since that revision"} },
+            { {"method", "GET"},  {"path", "/api/paint/sessions/{id}/spray?volume={index}[&rev=]"}, {"description", "paint_v1_spray (Airbrush P1): that model part's Airbrush field on the tablet's grid, application/x-edgeslicer-psspray: \"PSF1\", 16-hex field revision (all 0 = no field), float32 cell size (0.15 mm), 3 x float64 origin (mesh space), uint32 slot count, 8 x uint32 slot filament ids, float32 grain mm, uint32 seed, float32 nozzle mm (0 = Auto), uint32 mix steps (0 = off), uint32 cell count, then per cell int32 i, j, k, uint8 surface class (0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z), 8 x uint8 weights by slot; sorted by (i, j, k, class), little-endian. A part without a spray answers an empty field with the settings a new PC spray starts with. X-Paint-Revision, X-Mesh-Hash and X-Spray-Revision headers; 409 as for /mesh"} },
+            { {"method", "POST"}, {"path", "/api/paint/sessions/{id}/spray"}, {"description", "paint_v1_spray (the hub's own call for POST /r/<token>/i/<pid>/paint/{id}/spray, which spools the tablet's body - not proxied): form path={that file}. The body is \"PSS1\", the 16-hex session revision, uint32 L and L bytes of an optional PSA1 apply body (applied first: the tablet's brush edits become touch-ups), uint32 volume count; per volume uint32 index, uint32 triangle count, 64-hex mesh hash, 16-hex field revision it read, float32 cell size, 3 x float64 origin, float32 grain, uint32 seed, uint32 slot count, 8 x uint32 slot filament ids, uint32 cell count, cells as in GET .../spray with absolute weights (by this volume's slots). The cells are merged into the part's field by cell centre (a field is created on a part without one) and baked with the PC's own bake off the UI thread; one undo step \"Spray from tablet\". Answers {ok, revision, undo_label, triangles, volumes [{index, field_revision, cells, slots, grain_mm, seed, touchups, bake {...}}], cost {swaps, layers, multi_tool_layers, purge_mm3, purge_g, swap_seconds, swap_time_assumed, warn_purge, warn_time, ms} | null}; 400 {error, code?} a bad body, a filament the project lacks, or a 9th filament on a part (code too_many_filaments); 404 unknown session or object; 409 {error, code, revision}: spray_changed (the part's field changed since it was read: field_revision), mesh_changed, gizmo_open, busy, paint_conflict / paint_changed (the PSA1, as apply), spray_needs_pc (an old spray the PC must reset first)"} },
             { {"method", "GET"},  {"path", "/api/archive[?printer={id}]"}, {"description", "the G-code archive (Preferences > Ultra > Store G-Code Files): every file this PC has sent to a printer while it was on, newest first, as {enabled, max, records}. Each record is {id, time, file, sent_name, size, sha256, printer {id, kind bambu|snapmaker|printhost|connect, name, model}, plate, plate_name, project_title, filaments [{index, type, colour, grams}], estimated_time_s, estimated_weight_g, source desktop|phone, mode upload|print, has_thumbnail, exists (its file is still on disk), mapping (the toolhead mapping a Snapmaker send used, in the wire form /send takes) and spoolman_deduct (a Spoolman deduction was asked for)} - names and sizes only, never a path on the PC. `printer` filters by the printer id a send used"} },
             { {"method", "GET"},  {"path", "/api/archive/{id}"},        {"description", "one record, the same fields a row of /api/archive carries plus `exists` (its file is still on disk)"} },
             { {"method", "GET"},  {"path", "/api/archive/{id}/thumbnail.png"}, {"description", "the plate preview stored with that record"} },
@@ -4627,6 +5002,8 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             return api_plate_delete(num(rest.substr(0, slash), -1), form("objects"), form("confirm") == "1");
         if (slash != std::string::npos && rest.substr(slash) == "/rename")
             return api_plate_rename(num(rest.substr(0, slash), -1), form("name"));
+        if (slash != std::string::npos && rest.substr(slash) == "/worklist") // Work List PR 4
+            return api_plate_worklist(num(rest.substr(0, slash), -1), body.empty() ? query : body);
         if (slash != std::string::npos && rest.substr(slash) == "/bed_type")
             return api_plate_bed_type(num(rest.substr(0, slash), -1), form("bed_type"));
         if (slash != std::string::npos && rest.substr(slash) == "/send")
@@ -4679,6 +5056,13 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             r.type    = a.type;
             r.body    = a.body;
             r.headers = a.headers;
+            return r;
+        }
+        // Skip objects v1: the running print's objects, read fresh from the printer (request thread).
+        if (SkipObjects::match_route(path, printer)) {
+            const RemoteControl::ObjectsAnswer a = RemoteControl::objects(percent_decode(printer));
+            r.status = a.status;
+            r.body   = a.body;
             return r;
         }
     }
@@ -4740,13 +5124,17 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             const std::string form = body.empty() ? query : body;
             return api_paint_apply(rest.substr(0, slash), query_param(form, "path"));
         }
+        if (slash != std::string::npos && rest.substr(slash) == "/spray" && PaintV1::is_session_id(rest.substr(0, slash))) {
+            const std::string form = body.empty() ? query : body;
+            return api_paint_spray(rest.substr(0, slash), query_param(form, "path"));
+        }
     }
     if (path.compare(0, 16, "/paint/sessions/") == 0 && method == "GET") {
         const std::string rest  = path.substr(16);
         const size_t      slash = rest.find('/');
         const std::string id    = slash == std::string::npos ? rest : rest.substr(0, slash);
         const std::string what  = slash == std::string::npos ? std::string() : rest.substr(slash);
-        if (PaintV1::is_session_id(id) && (what.empty() || what == "/mesh" || what == "/paint"))
+        if (PaintV1::is_session_id(id) && (what.empty() || what == "/mesh" || what == "/paint" || what == "/spray"))
             return api_paint_session(id, what, query);
     }
     // The G-code archive. The id is a name this PC made (letters, digits, . - _), so it needs no
@@ -4812,7 +5200,7 @@ void RemoteAccess::serve(void* socket_ptr)
                 size_t nl = head.find("\r\n", pos);
                 std::string line = head.substr(pos, nl - pos);
                 std::string key  = line.substr(0, std::min<size_t>(15, line.size()));
-                std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+                std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
                 if (key == "content-length:")
                     content_length = (size_t) std::max(0, std::atoi(line.c_str() + 15));
                 else if (key.compare(0, 6, "range:") == 0)

@@ -50,6 +50,7 @@ const std::vector<std::string>& bambu_default_tower_keys()
         "wipe_tower_interface_run_in",
         "wipe_tower_interface_extra_prime",
         "wipe_tower_interface_trigger",
+        "wipe_tower_run_in_trigger",
         "single_extruder_multi_material_priming",
         "preload_all_filaments",
     };
@@ -74,6 +75,10 @@ const std::vector<std::string>& excluded_tower_keys()
         "flush_into_prime_tower",
         // The purge mode: a choice per print (Bambu Studio keeps it in the project), not a tower default.
         "prime_volume_mode",
+        // Edge (consistent layer time PR 4): the time tower belongs to the layer-time mode, not a tower default.
+        "consistent_layer_time_tower",
+        "consistent_layer_time_tower_loops",
+        "consistent_layer_time_tower_min_speed",
     };
     return keys;
 }

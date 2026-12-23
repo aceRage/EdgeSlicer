@@ -1,4 +1,5 @@
 #include "ShowcaseLens.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -252,7 +253,7 @@ bool weak_gpu_renderer(const std::string &renderer)
     std::string r;
     r.reserve(renderer.size());
     for (char c : renderer)
-        r.push_back(char(std::tolower((unsigned char) c)));
+        r.push_back(char(Slic3r::ascii_tolower((unsigned char) c)));
     auto has = [&r](const char *w) { return r.find(w) != std::string::npos; };
     if (has("llvmpipe") || has("softpipe") || has("swiftshader") || has("basic render") || has("software"))
         return true;

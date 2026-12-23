@@ -2,6 +2,7 @@
 // own. See LayerlingBrowser.hpp for what every implementation does.
 
 #include "LayerlingBrowser.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #ifdef _WIN32
 
@@ -336,7 +337,7 @@ private:
     {
         if (!untrusted::is_safe_to_open_externally(url))
             return;
-        wxGetApp().CallAfter([url]() { wxLaunchDefaultBrowser(wxString::FromUTF8(url)); });
+        wxGetApp().CallAfter([url]() { Slic3r::GUI::launch_default_browser(wxString::FromUTF8(url)); });
     }
 
     void attach_handlers()

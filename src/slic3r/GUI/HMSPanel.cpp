@@ -1,4 +1,5 @@
 #include "HMS.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "HMSPanel.hpp"
 #include <slic3r/GUI/Widgets/SideTools.hpp>
 #include <slic3r/GUI/Widgets/Label.hpp>
@@ -28,7 +29,7 @@ void open_hms_wiki_later(const std::string& url)
 {
     if (url.empty())
         return;
-    wxGetApp().CallAfter([url]() { wxLaunchDefaultBrowser(url); });
+    wxGetApp().CallAfter([url]() { Slic3r::GUI::launch_default_browser(url); });
 }
 
 // Tells the monitor panel the row's error was looked at. Takes the code by value for the same

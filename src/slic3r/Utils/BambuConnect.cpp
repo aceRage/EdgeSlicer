@@ -1,4 +1,6 @@
 #include "BambuConnect.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -35,7 +37,7 @@ bool is_uri_component_unreserved(unsigned char c)
 
 std::string to_lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -215,7 +217,7 @@ Installed detect_linux(bool query_ran, const std::string &xdg_mime_output)
     if (!query_ran)
         return Installed::Unknown;
     std::string out = xdg_mime_output;
-    out.erase(std::remove_if(out.begin(), out.end(), [](unsigned char c) { return std::isspace(c) != 0; }), out.end());
+    out.erase(std::remove_if(out.begin(), out.end(), [](unsigned char c) { return Slic3r::is_ascii_space(c) != 0; }), out.end());
     return out.empty() ? Installed::No : Installed::Yes;
 }
 
@@ -273,6 +275,37 @@ Installed detect_installed()
 }
 
 // -------------------------------------------------------------------------------------------
+// Plate print history
+// -------------------------------------------------------------------------------------------
+
+const char *const HISTORY_CONNECTION      = "bambu_connect";
+const char *const HISTORY_CONNECTION_STUB = "bambu_connect_stub";
+
+HistoryRecord history_record_for(const Handoff &handoff)
+{
+    HistoryRecord r;
+    // Only a hand-off that reached Bambu Connect counts: a failed export or a URL the OS refused
+    // put nothing anywhere. The agent test mode stub never opens Connect; it records its file as a stub.
+    if (!handoff.file_written || (!handoff.url_opened && !handoff.stub))
+        return r;
+    if (handoff.all_plates) {
+        for (size_t i = 0; i < handoff.plate_in_file.size(); ++i)
+            if (handoff.plate_in_file[i])
+                r.plates.push_back(int(i));
+    } else if (handoff.current_plate >= 0) {
+        r.plates.push_back(handoff.current_plate);
+    }
+    if (r.plates.empty())
+        return r;
+    // Leaf name only, either separator (the temp path holds the user's profile folder).
+    const size_t slash = handoff.file_path_utf8.find_last_of("/\\");
+    r.file_name  = slash == std::string::npos ? handoff.file_path_utf8 : handoff.file_path_utf8.substr(slash + 1);
+    r.connection = handoff.stub ? HISTORY_CONNECTION_STUB : HISTORY_CONNECTION;
+    r.record     = true;
+    return r;
+}
+
+// -------------------------------------------------------------------------------------------
 // Temp folder housekeeping
 // -------------------------------------------------------------------------------------------
 
@@ -288,13 +321,13 @@ std::vector<std::string> stale_temp_files(const std::vector<TempEntry> &entries,
     return out;
 }
 
-std::string prepare_temp_dir()
+namespace {
+
+// Creates `dir` and removes the stale hand-off files in it (only there); its UTF-8 path, or empty on failure.
+std::string prepare_dir(const boost::filesystem::path &dir)
 {
     namespace fs = boost::filesystem;
     boost::system::error_code ec;
-    const fs::path            dir = fs::temp_directory_path(ec) / "EdgeSlicer" / "bambu-connect";
-    if (ec)
-        return {};
     fs::create_directories(dir, ec);
     if (ec || !fs::is_directory(dir, ec))
         return {};
@@ -330,6 +363,35 @@ std::string prepare_temp_dir()
 #else
     return dir.string();
 #endif
+}
+
+} // namespace
+
+std::string prepare_temp_dir()
+{
+    boost::system::error_code     ec;
+    const boost::filesystem::path temp = boost::filesystem::temp_directory_path(ec);
+    if (ec)
+        return {};
+    return prepare_dir(temp / "EdgeSlicer" / "bambu-connect");
+}
+
+std::string prepare_agent_stub_dir(const std::string &datadir_utf8)
+{
+    if (datadir_utf8.empty())
+        return {};
+#ifdef _WIN32
+    const boost::filesystem::path datadir(boost::nowide::widen(datadir_utf8));
+#else
+    const boost::filesystem::path datadir(datadir_utf8);
+#endif
+    return prepare_dir(datadir / "mcp" / "out" / "bambu-connect");
+}
+
+bool may_open_bambu_connect()
+{
+    // Counted as a refusal in agent test mode, like every other launch the test copy does not make.
+    return !AgentTestMode::refuse("opening Bambu Connect (bambu-connect://)");
 }
 
 } // namespace BambuConnect

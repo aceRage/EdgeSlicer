@@ -29,6 +29,7 @@
 #include "PrintConfig.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "Triangulation.hpp"
+#include "../ConsistentLayerTime.hpp"
 
 
 namespace Slic3r
@@ -536,6 +537,8 @@ public:
 	}
 
     WipeTowerWriter&				 set_initial_tool(size_t tool) { m_current_tool = tool; return *this; }
+    // Edge (nozzle-change run-in): G-code that GCode::append_tcr fills in moved the head to `pos`; no output.
+    WipeTowerWriter&				 set_position_silently(const Vec2f &pos) { m_current_pos = pos; return *this; }
 
     // Rib wall: shift of the whole output (Bambu Studio's rib_offset), set before the initial position.
     WipeTowerWriter&            set_origin_offset(const Vec2f &offset) { m_origin_offset = offset; return *this; }
@@ -587,6 +590,10 @@ public:
     WipeTowerWriter& 			 suppress_preview() { m_preview_suppressed = true; return *this; }
 	WipeTowerWriter& 			 resume_preview()   { m_preview_suppressed = false; return *this; }
 #endif // ENABLE_GCODE_VIEWER_DATA_CHECKING
+
+	// Edge (consistent layer time PR 4): the next move given a feed rate writes it even when it is the current one,
+	// so a paced stretch of the time tower starts, and the move after it restarts, from an explicit F.
+	WipeTowerWriter&             force_feedrate_once() { m_force_f = true; return *this; }
 
 	WipeTowerWriter& 			 feedrate(float f)
 	{
@@ -679,7 +686,8 @@ public:
 		if (e != 0.f)
 			m_gcode += set_format_E(e);
 
-		if (f != 0.f && f != m_current_feedrate) {
+		if (f != 0.f && (f != m_current_feedrate || m_force_f)) {
+            m_force_f = false;
             if (limit_volumetric_flow) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
                 // Bambu Studio LimitFlow::LimitRammingFlow(NC): the ramming lines are capped by the ramming speed.
@@ -749,7 +757,8 @@ public:
         m_gcode += " J" + Slic3r::float_to_string_decimal_point(center_offset.y(), 3);
         if (e != 0.f)
             m_gcode += set_format_E(e);
-        if (f != 0.f && f != m_current_feedrate) {
+        if (f != 0.f && (f != m_current_feedrate || m_force_f)) {
+            m_force_f = false;
             float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
             f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed);
             m_gcode += set_format_F(f);
@@ -1248,6 +1257,7 @@ private:
     std::vector<Vec2f>  m_wipe_path;
 	float    	  m_current_z;
 	float 	  	  m_current_feedrate;
+    bool          m_force_f = false;
     size_t        m_current_tool;
 	float 		  m_layer_height;
 	float 	  	  m_extrusion_flow;
@@ -1902,7 +1912,8 @@ void WipeTower::record_outer_wall(const Polygon &wall)
 
 void WipeTower::record_scrape_wall(const Polygon &wall)
 {
-    if (! m_enable_side_scrape)
+    // Edge: the entry run-in reads the side wall too (entry_run_in_start()).
+    if (! m_enable_side_scrape && ! m_entry_run_in)
         return;
     // Bambu Studio finish_layer_new(): the footprint frame is the writer frame with the layer's y shift applied.
     Polyline pl = to_polyline(wall);
@@ -1987,6 +1998,17 @@ WipeTower::WipeTower(const PrintConfig& config, const Vec2d &wipe_tower_pos, Vec
     m_side_scrape_wall_gap      = float(config.prime_tower_side_scrape_wall_gap.value);
     m_side_scrape_point_spacing = float(config.prime_tower_side_scrape_point_spacing.value);
     m_side_scrape_along_length  = float(config.prime_tower_side_scrape_along_length.value);
+    // Edge (wipe_tower_run_in_trigger = nozzle_change): "Run in from outside the tower" after every physical nozzle
+    // change. Its own option, not one of the interface options, so Bambu's enable_tower_interface_features does not
+    // switch it off. Like the interface run-in it enters through the purge start's wall gap, so it needs the wall gaps.
+    // Its length is the filament's full run-in distance, and reserve_entry_run_in() grows the reserved area by it. The
+    // reserve below (two nozzle widths, compacted_tower_footprint_padding(), and the side scrape's reach; the brim is
+    // added once it is resolved) is only the fallback when that length would not clear the wall.
+    m_entry_run_in          = config.wipe_tower_interface_run_in.value && config.wipe_tower_wall_gap.value &&
+                     config.wipe_tower_run_in_trigger.value == trtNozzleChange;
+    m_entry_run_in_reserve  = float(2. * config.nozzle_diameter.get_at(0) + prime_tower_side_scrape_margin(config));
+    // Edge (R2-1): the entry corner turns per block visit on every plate, not only on merged slabs.
+    m_stagger_entry         = config.wipe_tower_stagger_toolchange_start.value;
     {
         const float max_x   = config.machine_max_speed_x.values.empty() ? 500.f : float(config.machine_max_speed_x.values.front());
         const float max_y   = config.machine_max_speed_y.values.empty() ? 500.f : float(config.machine_max_speed_y.values.front());
@@ -2270,8 +2292,12 @@ std::vector<WipeTower::ToolChangeResult> WipeTower::prime(
 // The final unload (Print::_make_wipe_tower's final purge) or a planned tool change (tool_change_new()).
 WipeTower::ToolChangeResult WipeTower::tool_change(size_t tool, bool /*extrude_perimeter*/, bool /*first_toolchange_to_nonsoluble*/)
 {
-    if (tool != (unsigned int) (-1))
-        return tool_change_new(tool);
+    if (tool != (unsigned int) (-1)) {
+        // Only the tool is known here: the layer's first change to it. generate() passes the change it makes.
+        const std::vector<WipeTowerInfo::ToolChange> &changes = m_layer_info->tool_changes;
+        const auto planned = std::find_if(changes.begin(), changes.end(), [tool](const WipeTowerInfo::ToolChange &tc) { return tc.new_tool == tool; });
+        return tool_change_new(tool, planned == changes.end() ? nullptr : &*planned);
+    }
 
     // Unload only: change_filament_gcode unloads on the printers this tower serves, so this is an empty change.
     const size_t    old_tool = m_current_tool;
@@ -2307,15 +2333,13 @@ WipeTower::ToolChangeResult WipeTower::tool_change(size_t tool, bool /*extrude_p
 // Orca #10780 / #15035 (Bambu Studio tool_change_new()): the outgoing filament's nozzle change (ramming in its own
 // block), then the new filament's purge in its own category's block, starting on the corner the layer number
 // picks (get_next_pos()).
-WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool solid_toolchange, bool solid_nozzlechange)
+// Edge: planned is the change's own entry of the layer's plan (nullptr: not planned), never looked up by new_tool here.
+// Print layers that join one tower layer (ToolOrdering::fill_wipe_tower_partitions()) can change to a filament twice on
+// it, each time with its own purge, ramming and depth.
+WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, const WipeTowerInfo::ToolChange *planned, bool solid_toolchange,
+                                                       bool solid_nozzlechange)
 {
-    const size_t                     old_tool = m_current_tool;
-    const WipeTowerInfo::ToolChange *planned  = nullptr;
-    for (const auto &b : m_layer_info->tool_changes)
-        if (b.new_tool == new_tool) {
-            planned = &b;
-            break;
-        }
+    const size_t old_tool = m_current_tool;
     const float wipe_length  = planned != nullptr ? planned->wipe_length : 0.f;
     const float wipe_depth   = planned != nullptr ? planned->required_depth - planned->nozzle_change_depth : 0.f;
     float       purge_volume = planned != nullptr ? planned->purge_volume : 0.f;
@@ -2384,6 +2408,8 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     // Bambu Studio 2.9.1 get_next_pos(): with the interface features a contact change starts its purge outside the tower
     // (filament_tower_interface_pre_extrusion_dist), where GCode::append_tcr unretracts the extra pre-extrusion length; the
     // first row runs in through the wall gap get_wall_skip_points() cut on this layer and the three below.
+    // Edge (R2-1): the corner get_wall_skip_points() cut the notch for; -1 (no plan or no merged slabs): layer % 4.
+    m_cur_entry_phase      = planned != nullptr ? planned->entry_phase : -1;
     Vec2f initial_position = get_next_pos(cleaning_box, wipe_length, new_tool, solid_toolchange);
     if (m_enable_tower_interface_features && solid_toolchange)
         initial_position = contact_run_in_start(initial_position, new_tool);
@@ -2397,12 +2423,24 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
 
     // Bambu Studio 2.9.1 (tool_change_new(), WipeTower.cpp:3677-3686): the side scrape, not on the first layer. The
     // unretract moves behind it ([wipe_tower_deretract_gcode], filled in by GCode::append_tcr).
+    // Edge (nozzle-change run-in, design_h2d_ooze_cooldown.md Rev 2): after a change to another nozzle the head
+    // comes down outside the side wall the purge starts at, restores the filament there and runs in extruding a thin
+    // line, instead of plunging onto the purge start and un-retracting standing still. GCode::append_tcr writes it.
+    // Not on the first layer, an interface or a contact change (those have their own entry).
+    Vec2f      run_in_from = Vec2f::Zero();
+    const bool run_in      = m_entry_run_in && !first_layer && !solid_toolchange && !(planned != nullptr && planned->is_interface) &&
+                        physical_nozzle_change(planned, old_tool, new_tool) &&
+                        entry_run_in_start(initial_position, m_filpar[new_tool].run_in_distance, run_in_from);
+
     bool        did_side_scrape    = false;
     Vec2f       scrape_start_local = Vec2f::Zero();
     SideScrapeZ scrape_z;
+    // With the run-in the scrape ends at the run-in start, and the filled-in deretract runs in to the purge start.
     if (m_enable_side_scrape && !first_layer &&
-        toolchange_side_scrape(writer, initial_position, &scrape_start_local, &scrape_z)) {
+        toolchange_side_scrape(writer, run_in ? run_in_from : initial_position, &scrape_start_local, &scrape_z)) {
         writer.append("[wipe_tower_deretract_gcode]\n");
+        if (run_in)
+            writer.set_position_silently(initial_position);
         did_side_scrape = true;
     }
 
@@ -2417,6 +2455,7 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     const float filament_before_wipe = writer.used_filament_length();
     toolchange_wipe_new(writer, cleaning_box, wipe_length, solid_toolchange, reheats_after_cooling,
                         !nozzle_change_result.gcode.empty());
+    m_cur_entry_phase = -1;
     // Edge (flush into the tower): what the purge really laid (the rows stop where the box ends), and the part of the
     // flush it did not lay goes back to the chute.
     if (flush_on_tower) {
@@ -2447,6 +2486,13 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     ToolChangeResult result      = construct_tcr(writer, false, old_tool, false, true, purge_volume, solid_toolchange);
     result.reheats_after_cooling = reheats_after_cooling;
     result.layer_height          = slab_height;
+    if (run_in) {
+        // A thin line: half the purge's own flow over the run-in.
+        result.entry_run_in = true;
+        result.run_in_start = writer.point_rotated(run_in_from);
+        result.run_in_end   = writer.point_rotated(initial_position);
+        result.run_in_e     = 0.5f * (initial_position - run_in_from).norm() * tool_extrusion_flow(new_tool, slab_height);
+    }
     m_extrusion_flow             = saved_extrusion_flow;
     result.nozzle_change_result  = std::move(nozzle_change_result);
     if (did_side_scrape) {
@@ -2486,7 +2532,8 @@ Vec2f WipeTower::get_next_pos(const box_coordinates &cleaning_box, float wipe_le
         const int line_count = std::max(1, int(std::ceil(wipe_length / (xr - xl))));
         y_offset             = std::min(float(line_count - 1) * dy, y_offset);
     }
-    switch (m_cur_layer_id % 4) {
+    // Edge (R2-1): the corner of the change being generated; layer % 4 unless merged slabs planned its own.
+    switch (entry_phase()) {
     case 0: return cleaning_box.ld;
     case 1: return cleaning_box.rd + Vec2f(0.f, y_offset);
     case 2: return cleaning_box.rd;
@@ -3076,8 +3123,10 @@ void WipeTower::toolchange_wipe_new(WipeTowerWriter &writer, const box_coordinat
                            std::min(target_speed, 0.875f * target_speed + 50.f) };
     float wipe_speed = wipe_speed_map[0];
 
-    m_left_to_right       = ((m_cur_layer_id + 3) % 4 >= 2);
-    const bool is_from_up = (m_cur_layer_id % 2 == 1);
+    // In step with get_next_pos(): the corner's phase (layer % 4 unless merged slabs planned one, R2-1).
+    const int  phase      = entry_phase();
+    m_left_to_right       = ((phase + 3) % 4 >= 2);
+    const bool is_from_up = (phase % 2 == 1);
 
     // Bambu Studio 2.9.1 add_M104_by_requirement() (WipeTower.cpp:5087): format_line_M104(..., is_heating = true), i.e.
     // "M104 T<physical extruder> S<t> N0 W" (H3C: "M104 I<filament> ..."), no M400 before a heating line. Never on
@@ -3374,7 +3423,12 @@ bool WipeTower::toolchange_side_scrape(WipeTowerWriter &writer, const Vec2f &ini
         return false;
 
     // Starts alternate between the two walls of the pair: positive@slot0, negative@slot0, positive@slot1, ...
-    const bool  positive_side = (slot % 2u) == 0u;
+    bool        positive_side = (slot % 2u) == 0u;
+    // Edge (R2-1): on merged slabs the purge start turns per slab visit (plan_entry_phases()), no longer in step with
+    // the slot parity; scrape the left/right wall the purge starts at, so the nozzle never crosses the tower top after
+    // the scrape. Without a planned phase: the slot parity, as in Bambu Studio.
+    if (across_is_x && m_cur_entry_phase >= 0)
+        positive_side = initial_position.x() > 0.5f * m_wipe_tower_width;
     const float outward       = positive_side ? 1.f : -1.f;
 
     const float y_shift   = writer.y_shift();
@@ -3394,7 +3448,10 @@ bool WipeTower::toolchange_side_scrape(WipeTowerWriter &writer, const Vec2f &ini
     const float span            = along_hi - along_lo;
     const float spacing         = std::max(0.1f, m_side_scrape_point_spacing);
     const int   points_per_side = std::clamp(int(std::lround(double(span) / double(spacing))), 1, 64);
-    const int   along_slot      = int((slot / 2u) % unsigned(points_per_side));
+    // R2-1b: with a planned phase the wall follows the purge start, not the slot parity, so each wall counts its own
+    // scrapes; the shared slot would visit only every second point of a wall.
+    const unsigned int wall_slot = (across_is_x && m_cur_entry_phase >= 0) ? m_side_scrape_wall_seq[positive_side ? 1 : 0]++ : slot / 2u;
+    const int   along_slot      = int(wall_slot % unsigned(points_per_side));
 
     float along0       = along_lo + (float(along_slot) + 0.5f) * span / float(points_per_side);
     float scrape_speed = m_side_scrape_speed;
@@ -3735,6 +3792,8 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
     if (wall_narrowed)
         narrow(wall_height);
     // Bambu Studio finish_layer_new(): the rib wall is needed for the brim loops even when not printed here.
+    // Edge (consistent layer time): the normal tower visit is never paced (owner 2026-12-17: stage 1 is single-filament
+    // only; the time tower's own visit is time_tower_visit()).
     Polygon outer_wall = print_outer_wall(writer, wt_box, feedrate, extrude_perimeter);
     if (wall_narrowed)
         widen(flow_for(wall_height, pw));
@@ -4630,7 +4689,8 @@ void WipeTower::update_all_layer_depth(float idle_depth)
 
     // Smooth timelapse prints the tower on every layer; the side scrape (Bambu Studio 2.9.1) needs every wall at the full
     // depth so the scrape can descend outside it.
-    if (m_enable_timelapse_print || keeps_outer_walls_unshrunk()) {
+    // Edge (consistent layer time PR 4): the time tower keeps its full depth too, so its loops never change.
+    if (m_enable_timelapse_print || m_time_tower || keeps_outer_walls_unshrunk()) {
         if (is_approx(m_wipe_tower_depth, 0.f))
             m_wipe_tower_depth = idle_depth;
         for (WipeTowerInfo &plan_info : m_plan)
@@ -4716,7 +4776,7 @@ bool WipeTower::merged_fill_active() const
 {
     // Bambu Studio 2.9.1 merged_fill_active() (6083): skipping sparse layers collapses the tower's Z after the fact and smooth
     // timelapse needs the tower on every layer, so neither can take the ladder. (Edge has no wrapping detection.)
-    return !m_plan.empty() && m_multi_diameter_print && !m_sparse_layers_skipped && !m_enable_timelapse_print;
+    return !m_plan.empty() && m_multi_diameter_print && !m_sparse_layers_skipped && !m_enable_timelapse_print && !m_time_tower;
 }
 
 bool WipeTower::can_print_base_layers(int filament) const
@@ -6290,7 +6350,7 @@ void WipeTower::plan_tower_new()
         max_depth += block.depth;
     const float min_wipe_tower_depth = get_limit_depth_by_height(m_wipe_tower_height);
 
-    if (m_enable_timelapse_print && max_depth < EPSILON) {
+    if ((m_enable_timelapse_print || m_time_tower) && max_depth < EPSILON) {
         max_depth = min_wipe_tower_depth;
         // Bambu Studio: an idle rib tower is a square of the minimum depth.
         if (m_use_rib_wall)
@@ -6344,6 +6404,7 @@ void WipeTower::plan_tower_new()
     plan_merged_block_fill();
     plan_merged_outer_wall();
     audit_merged_slabs();
+    plan_entry_phases();
     get_all_wall_skip_points();
 
     if (m_use_rib_wall) {
@@ -6372,6 +6433,39 @@ std::vector<float> WipeTower::layer_y_shifts() const
 // Orca #15035 (Bambu Studio get_wall_skip_points()): every tool change's purge starts on the outer wall, where the
 // wall gets a gap (prime_tower_skip_points, here wipe_tower_wall_gap). Edge: also the tower interface run-ins'
 // gaps, on their layer and the GAP_LAYERS - 1 below (m_interface_gaps), at the same bed position.
+// Edge (R2-1, design_h2d_ooze_cooldown.md Rev 2): the purge start, its wall-gap notch and the row direction turn with
+// layer % 4 so the start blobs do not stack. On merged slabs a coarse nozzle visits its block every N base layers (0.8 over
+// 0.2 at 0.12 mm: N = 4), so its returns all landed on one corner and one notch, which no later wall covered; the restarts
+// piled up as tall as the nozzle tip. Here each block's slab visits take the four corners in turn instead: all changes into
+// a block on one layer share a phase, as they share layer % 4, and the phase moves on at the block's next visit. Without
+// merged slabs, and with wipe_tower_stagger_toolchange_start off, nothing is set and every change keeps layer % 4
+// (identical G-code on single-diameter plates, D19). With the stagger on, every plate turns the same way.
+void WipeTower::plan_entry_phases()
+{
+    for (WipeTowerInfo &layer : m_plan)
+        for (WipeTowerInfo::ToolChange &tc : layer.tool_changes)
+            tc.entry_phase = -1;
+    if (!m_merged_slabs_active && !m_stagger_entry)
+        return;
+    // Review 2026-12-05 (d3): left-bottom, right-bottom, left-top, right-top. The wall changes at every visit, so the
+    // next slab's wall covers the notch, and the neighbouring corner on the same wall (one row apart on a shallow box)
+    // comes two visits later.
+    static constexpr int order[4] = { 0, 2, 3, 1 };
+    std::unordered_map<int, int> visits; // block key -> slab visits so far
+    for (size_t i = 0; i < m_plan.size(); ++i) {
+        if (layer_is_skipped(int(i)))
+            continue;
+        std::unordered_map<int, int> phase_on_layer;
+        for (WipeTowerInfo::ToolChange &tc : m_plan[i].tool_changes) {
+            const int key = get_block_key(tc.new_tool, int(i));
+            auto      it  = phase_on_layer.find(key);
+            if (it == phase_on_layer.end())
+                it = phase_on_layer.emplace(key, order[visits[key]++ % 4]).first;
+            tc.entry_phase = it->second;
+        }
+    }
+}
+
 void WipeTower::get_all_wall_skip_points()
 {
     m_wall_skip_points.assign(m_plan.size(), {});
@@ -6453,7 +6547,8 @@ void WipeTower::get_wall_skip_points(WipeTowerInfo &layer, int layer_id, const s
 
         const float infill_gap_width = get_block_gap_width(new_filament, false);
         Vec2f       res;
-        switch (layer_id % 4) {
+        // Edge (R2-1): the change's planned phase on merged slabs, in step with get_next_pos(); else layer % 4.
+        switch (tc.entry_phase >= 0 ? tc.entry_phase : layer_id % 4) {
         case 0: res = Vec2f(0.f, process_depth); break;
         case 1: res = Vec2f(m_wipe_tower_width, process_depth + wipe_depth - layer.extra_spacing * infill_gap_width); break;
         case 2: res = Vec2f(m_wipe_tower_width, process_depth); break;
@@ -6587,6 +6682,13 @@ WipeTower::ToolChangeResult WipeTower::merge_tcr(ToolChangeResult &first, ToolCh
         out.reheats_after_cooling = second.reheats_after_cooling;
     } else
         out.is_tool_change = false;
+    // Edge (nozzle-change run-in): the run-in travels with the tool change part (a visit holds at most one).
+    if (!first.entry_run_in && second.entry_run_in) {
+        out.entry_run_in = true;
+        out.run_in_start = second.run_in_start;
+        out.run_in_end   = second.run_in_end;
+        out.run_in_e     = second.run_in_e;
+    }
 
     // BBS
     out.purge_volume += second.purge_volume;
@@ -6820,10 +6922,12 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
     // Orca #10780: the real tower height (stability minimum, auto brim, rib taper).
     m_wipe_tower_height = m_plan.back().z;
     mark_interfaces();
+    reserve_entry_run_in();
 	plan_tower_new();
     m_outer_wall.clear();
     m_scrape_walls.clear();
     m_side_scrape_seq = 0;
+    m_side_scrape_wall_seq[0] = m_side_scrape_wall_seq[1] = 0;
     if (m_use_rib_wall)
         set_rib_offset();
 
@@ -6919,6 +7023,8 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
 
         ToolChangeResult finish_layer_tcr;
         ToolChangeResult timelapse_wall;
+        // Edge (consistent layer time PR 4): this layer's visit is the time tower's wall and loops.
+        bool             time_tower_layer = false;
         if (wall_idx == -1) {
             // No tool change: one filament prints the whole layer, solid where a block needs it.
             const bool need_insert_solid_infill = std::any_of(m_wipe_tower_blocks.begin(), m_wipe_tower_blocks.end(),
@@ -6926,9 +7032,18 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
             if (need_insert_solid_infill) {
                 wall_idx = int(m_current_tool);
             } else {
+                // Edge (consistent layer time PR 4): above the first layer the time tower prints its wall and loops
+                // (with smooth timelapse the wall stays the visit the photo is taken before, and the loops follow it).
+                // With no loop at all next to a timelapse wall, the layer is printed as smooth timelapse prints it.
+                const bool time_tower_here = m_time_tower && !is_first_layer() && !merged &&
+                                             (!only_generate_wall || !time_tower_loops(time_tower_wall()).empty());
                 if (only_generate_wall)
-                    timelapse_wall = only_generate_out_wall();
-                finish_layer_tcr = finish_layer_new(extrude_outer_wall, layer.extruder_fill, true, wall_height, wall_reserved);
+                    timelapse_wall = only_generate_out_wall(time_tower_here);
+                if (time_tower_here) {
+                    finish_layer_tcr = time_tower_visit(!only_generate_wall, true);
+                    time_tower_layer = true;
+                } else
+                    finish_layer_tcr = finish_layer_new(extrude_outer_wall, layer.extruder_fill, true, wall_height, wall_reserved);
                 if (merged) {
                     // Only a dense fill supports the layer above; a sparse grid has to be bridged (WipeTower.cpp:7840-7845).
                     const bool dense_fill = m_merged_slabs_active && layer.extruder_fill && m_adhesion && is_first_layer();
@@ -6956,7 +7071,7 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
                 solid_toolchange = block->layers_type[m_cur_layer_id] == WipeTowerLayerType::Contact;
             if (const WipeTowerBlock *block = get_block_by_category(get_block_key(tc.old_tool, int(m_cur_layer_id)), false))
                 solid_nozzlechange = block->layers_type[m_cur_layer_id] == WipeTowerLayerType::Contact;
-            layer_result.emplace_back(tool_change_new(tc.new_tool, solid_toolchange, solid_nozzlechange));
+            layer_result.emplace_back(tool_change_new(tc.new_tool, &tc, solid_toolchange, solid_nozzlechange));
             if (!wall_by_first && int(tc.new_tool) == wall_idx) {
                 finish_layer_tcr        = finish_layer_new(extrude_outer_wall, false, false, wall_height, wall_reserved);
                 insert_finish_layer_idx = i;
@@ -7043,7 +7158,9 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
         // hotend_as_extruder printers, whatever comes last (wall, purge or fill), never on an extrusion that sits on the
         // bed. PR-C: on a mixed-diameter plate that is the visit's own nozzle slab (a merged slab can reach the bed while
         // the layer does not).
-        if (! has_multiple_nozzle_diameters()) {
+        // Edge (consistent layer time PR 4): not on a time tower layer, whose last loop keeps the outer wall's flow rate.
+        if (time_tower_layer) {
+        } else if (! has_multiple_nozzle_diameters()) {
             if (tail_slowdown_applies())
                 for (ToolChangeResult &tcr : layer_result)
                     apply_tail_slowdown(tcr);
@@ -7064,7 +7181,7 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
 	}
 }
 
-WipeTower::ToolChangeResult WipeTower::only_generate_out_wall()
+WipeTower::ToolChangeResult WipeTower::only_generate_out_wall(bool pace)
 {
     size_t old_tool = m_current_tool;
 
@@ -7089,11 +7206,11 @@ WipeTower::ToolChangeResult WipeTower::only_generate_out_wall()
 
     writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start) + "\n");
     // outer perimeter (always): a smooth timelapse tower keeps its full depth (Orca #15035).
-    const float     wipe_tower_depth = m_enable_timelapse_print || keeps_outer_walls_unshrunk() ? m_wipe_tower_depth :
+    const float     wipe_tower_depth = m_enable_timelapse_print || m_time_tower || keeps_outer_walls_unshrunk() ? m_wipe_tower_depth :
                                                                                                 m_layer_info->depth + m_perimeter_width;
     box_coordinates wt_box(Vec2f(0.f, 0.f), m_wipe_tower_width, wipe_tower_depth);
     wt_box = align_perimeter(wt_box);
-    const Polygon wall = print_outer_wall(writer, wt_box, feedrate, true);
+    const Polygon wall = print_outer_wall(writer, wt_box, feedrate, true, pace);
     record_scrape_wall(wall);
     if (m_use_rib_wall) {
         writer.add_wipe_path(wall, m_filpar[m_current_tool].wipe_dist);
@@ -7109,6 +7226,102 @@ WipeTower::ToolChangeResult WipeTower::only_generate_out_wall()
     // Skip this in case the layer is sparse and config option to not print sparse layers is enabled.
     if (layer_is_printed(toolchanges_on_layer))
         if (m_current_tool < m_used_filament_length.size()) m_used_filament_length[m_current_tool] += writer.get_and_reset_used_filament_length();
+
+    return construct_tcr(writer, false, old_tool, true, false, 0.f, false);
+}
+
+// Edge (consistent layer time PR 4): the time tower's wall, at the tower's full depth as only_generate_out_wall() lays it.
+Polygon WipeTower::time_tower_wall()
+{
+    box_coordinates wt_box(Vec2f(0.f, 0.f), m_wipe_tower_width, m_wipe_tower_depth);
+    wt_box = align_perimeter(wt_box);
+    return m_use_rib_wall ? rib_wall_polygon(wt_box) : generate_rectange_polygon(wt_box.ld, wt_box.ru);
+}
+
+Polygons WipeTower::time_tower_loops(const Polygon &wall) const
+{
+    Polygons loops;
+    if (!m_time_tower || wall.points.size() < 3)
+        return loops;
+    // A loop every line width inward, as the tower's own fill rectangle sits one line width inside its wall. A loop
+    // that would be shorter than a few lines (the tower is too small for it) ends the list.
+    for (int k = 1; k <= m_time_tower_loops; ++k) {
+        Polygons inner = offset(wall, -float(scale_(double(k) * m_perimeter_width)), jtMiter, 3.);
+        if (inner.empty())
+            break;
+        auto biggest = std::max_element(inner.begin(), inner.end(), [](const Polygon &a, const Polygon &b) { return a.area() < b.area(); });
+        if (biggest->area() <= 0. || biggest->length() < scale_(4. * m_perimeter_width))
+            break;
+        loops.emplace_back(std::move(*biggest));
+    }
+    return loops;
+}
+
+WipeTower::ToolChangeResult WipeTower::time_tower_visit(bool with_wall, bool with_loops)
+{
+    const size_t old_tool = m_current_tool;
+
+    WipeTowerWriter writer(m_layer_height, m_perimeter_width, m_gcode_flavor, m_filpar, m_has_nozzle_rack, m_bbl_gcode_tags);
+    writer.set_extrusion_flow(m_extrusion_flow)
+        .set_z(m_z_pos)
+        .set_initial_tool(m_current_tool)
+        .set_origin_offset(m_rib_offset)
+        .set_arc_fitting(m_enable_arc_fitting)
+        .set_accelerations(writer_tower_acceleration(), m_tower_travel_acceleration)
+        .set_y_shift(m_y_shift);
+
+    const float     feedrate   = wall_feedrate(m_current_tool);
+    const float     fill_box_y = m_layer_info->toolchanges_depth() + m_perimeter_width;
+    box_coordinates fill_box(Vec2f(m_perimeter_width, fill_box_y), m_wipe_tower_width - 2 * m_perimeter_width, m_layer_info->depth - fill_box_y);
+    writer.set_initial_position((m_left_to_right ? fill_box.ru : fill_box.lu), m_wipe_tower_width, m_wipe_tower_depth, m_internal_rotation);
+    const bool toolchanges_on_layer = m_layer_info->toolchanges_depth() > WT_EPSILON;
+
+    writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start) + "\n");
+    box_coordinates wt_box(Vec2f(0.f, 0.f), m_wipe_tower_width, m_wipe_tower_depth);
+    wt_box = align_perimeter(wt_box);
+    const Polygon  wall  = m_use_rib_wall ? rib_wall_polygon(wt_box) : generate_rectange_polygon(wt_box.ld, wt_box.ru);
+    const Polygons loops = with_loops ? time_tower_loops(wall) : Polygons();
+
+    // The last loop of the visit conditions the nozzle at the part's outer-wall flow rate (fixed time); every loop
+    // before it is paced. A visit of the wall alone that is not followed by loops (with_loops false) is all paced.
+    // The writer caps the speed at the filament's maximum volumetric speed.
+    const float mm3_per_mm   = m_extrusion_flow * filament_area();
+    const float rate         = time_tower_conditioning_rate();
+    const float conditioning = rate > 0.f && mm3_per_mm > 0.f ? std::max(60.f, 60.f * rate / mm3_per_mm) : feedrate;
+    const bool  wall_is_last = with_wall && with_loops && loops.empty();
+    const size_t paced_loops = loops.empty() ? 0 : loops.size() - 1;
+
+    Polygon last_path;
+    if ((with_wall && !wall_is_last) || paced_loops > 0) {
+        writer.append(std::string(CLT_PACE_START_TAG) + "\n").force_feedrate_once();
+        if (with_wall && !wall_is_last) {
+            print_outer_wall_moves(writer, wt_box, wall, feedrate);
+            record_scrape_wall(wall);
+            last_path = wall;
+        }
+        for (size_t i = 0; i < paced_loops; ++i) {
+            writer.polygon(loops[i], feedrate, false);
+            last_path = loops[i];
+        }
+        writer.append(std::string(CLT_PACE_END_TAG) + "\n").force_feedrate_once();
+    }
+    if (wall_is_last) {
+        print_outer_wall_moves(writer, wt_box, wall, conditioning);
+        record_scrape_wall(wall);
+        last_path = wall;
+    } else if (!loops.empty()) {
+        writer.append(";CLT_CONDITIONING_LOOP\n");
+        writer.polygon(loops.back(), conditioning, false);
+        last_path = loops.back();
+    }
+    if (!last_path.points.empty())
+        writer.add_wipe_path(last_path, m_filpar[m_current_tool].wipe_dist);
+
+    writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n");
+
+    if (layer_is_printed(toolchanges_on_layer))
+        if (m_current_tool < m_used_filament_length.size())
+            m_used_filament_length[m_current_tool] += writer.get_and_reset_used_filament_length();
 
     return construct_tcr(writer, false, old_tool, true, false, 0.f, false);
 }
@@ -7143,11 +7356,53 @@ void WipeTower::mark_interfaces()
     }
 }
 
-Polygon WipeTower::print_outer_wall(WipeTowerWriter &writer, const box_coordinates &wt_box, float feedrate, bool extrude)
+// Edge (nozzle-change run-in): the run-in starts the incoming filament's full run-in distance from the purge start,
+// outside the tower, so the tower keeps that much room free around it, as the interface run-in does
+// (TowerInterface::run_in_reserve()): the longest distance of a filament some physical nozzle change switches to, plus
+// half a line. Reported through get_brim_width(); TowerInterface::entry_run_in_reserve() estimates it before slicing.
+void WipeTower::reserve_entry_run_in()
+{
+    if (!m_entry_run_in)
+        return;
+    float longest = 0.f;
+    for (const WipeTowerInfo &layer : m_plan)
+        for (const WipeTowerInfo::ToolChange &tc : layer.tool_changes)
+            if (tc.new_tool < m_filpar.size() && tc.old_tool != tc.new_tool && physical_nozzle_change(&tc, tc.old_tool, tc.new_tool))
+                longest = std::max(longest, m_filpar[tc.new_tool].run_in_distance);
+    if (longest > EPSILON)
+        m_run_in_reserve = std::max(m_run_in_reserve, longest + m_perimeter_width / 2.f);
+}
+
+float WipeTower::time_tower_conditioning_rate() const
+{
+    // The part layers this tower layer covers: print_z in (m_z_pos - layer height, m_z_pos].
+    float covered = 0.f, slowest = 0.f;
+    for (const auto &[z, rate] : m_time_tower_conditioning) {
+        if (rate <= 0.f)
+            continue;
+        slowest = slowest > 0.f ? std::min(slowest, rate) : rate;
+        if (z > m_z_pos - m_layer_height + WT_EPSILON && z <= m_z_pos + WT_EPSILON)
+            covered = covered > 0.f ? std::min(covered, rate) : rate;
+    }
+    return covered > 0.f ? covered : slowest;
+}
+
+Polygon WipeTower::print_outer_wall(WipeTowerWriter &writer, const box_coordinates &wt_box, float feedrate, bool extrude, bool pace)
 {
     const Polygon wall = m_use_rib_wall ? rib_wall_polygon(wt_box) : generate_rectange_polygon(wt_box.ld, wt_box.ru);
     if (!extrude)
         return wall;
+    // Edge (consistent layer time PR 4): the paced stretch starts, and the move after it restarts, from an explicit F.
+    if (pace)
+        writer.append(std::string(CLT_PACE_START_TAG) + "\n").force_feedrate_once();
+    print_outer_wall_moves(writer, wt_box, wall, feedrate);
+    if (pace)
+        writer.append(std::string(CLT_PACE_END_TAG) + "\n").force_feedrate_once();
+    return wall;
+}
+
+void WipeTower::print_outer_wall_moves(WipeTowerWriter &writer, const box_coordinates &wt_box, const Polygon &wall, float feedrate)
+{
     // The wall gaps: the tool changes' start points (Orca #15035 skip points) and the interface run-ins.
     const size_t                          layer_id = size_t(m_layer_info - m_plan.begin());
     std::vector<TowerInterface::GapPoint> gaps;
@@ -7171,7 +7426,6 @@ Polygon WipeTower::print_outer_wall(WipeTowerWriter &writer, const box_coordinat
         if (m_use_rib_wall)
             record_outer_wall(wall);
     }
-    return wall;
 }
 
 void WipeTower::interface_before_wipe(WipeTowerWriter &writer, const WipeTowerInfo::ToolChange &tool_change)
@@ -7240,6 +7494,62 @@ Vec2f WipeTower::contact_run_in_start(const Vec2f &start, size_t tool) const
     auto        to_bed = [alpha, shift, this](const Vec2f &p) -> Vec2f { return Vec2f(Eigen::Rotation2Df(alpha) * (p + shift)) + m_wipe_tower_pos; };
     const float dist  = TowerInterface::clamp_to_bed(start, dir, tool < m_filpar.size() ? m_filpar[tool].run_in_distance : 0.f, to_bed, m_shared_bed);
     return start + dir * dist;
+}
+
+// Edge (nozzle-change run-in): another extruder, or another nozzle of the same extruder (a rack), so the incoming
+// nozzle comes from outside the tower with its filament retracted. Bambu printers plan it (need_ramming); on other
+// multi-extruder printers the filaments' physical extruders tell.
+bool WipeTower::physical_nozzle_change(const WipeTowerInfo::ToolChange *planned, size_t old_tool, size_t new_tool) const
+{
+    if (planned != nullptr && planned->nozzle_change.need_ramming)
+        return true;
+    if (old_tool >= m_filpar.size() || new_tool >= m_filpar.size())
+        return false;
+    const int from = m_filpar[old_tool].physical_extruder;
+    const int to   = m_filpar[new_tool].physical_extruder;
+    return from >= 0 && to >= 0 && from != to;
+}
+
+// Edge (nozzle-change run-in): outwards across the side wall the purge starts at, along the horizontal line the wall
+// gap is cut on (TowerInterface::cut_wall_gaps()), as contact_run_in_start() does. It starts outside the tower's outer
+// wall where that line leaves it (on a rib wall near a corner that is the rib, further out than the side wall).
+// Its length is the incoming filament's full run-in distance (filament_tower_interface_pre_extrusion_dist), measured
+// from the purge start as the interface run-in does; reserve_entry_run_in() grows the tower's reserved area by it, so it
+// stays off parts and the skirt. Only where that would not even clear the outer wall (a rib near a corner, a short
+// setting) does it start the room the tower always keeps beyond its wall (the brim, two nozzle widths, the side
+// scrape's reach) out instead. Always inside the shared bed.
+bool WipeTower::entry_run_in_start(const Vec2f &start, float length, Vec2f &out) const
+{
+    static constexpr float WT_RUN_IN_MIN = 0.3f;
+    if (!m_entry_run_in || length < WT_RUN_IN_MIN)
+        return false;
+    const bool  left    = start.x() < m_wipe_tower_width / 2.f;
+    const float reserve = m_entry_run_in_reserve + std::max(0.f, m_wipe_tower_brim_width);
+    // The outer wall on this line: this layer's or the one below (recorded by record_scrape_wall()), else the side
+    // wall's centre line.
+    float       wall_x = left ? 0.f : m_wipe_tower_width;
+    bool        found  = false;
+    const float along  = start.y() + m_y_shift;
+    for (float z : { m_z_pos - m_layer_height, m_z_pos }) {
+        float q = 0.f;
+        if (!outer_wall_extreme_at(z, true, !left, along, q))
+            continue;
+        wall_x = !found ? q : (left ? std::min(wall_x, q) : std::max(wall_x, q));
+        found  = true;
+    }
+    if (left ? wall_x > start.x() : wall_x < start.x())
+        wall_x = left ? std::min(start.x(), 0.f) : std::max(start.x(), m_wipe_tower_width);
+    const float wall_dist = std::abs(start.x() - wall_x);
+    float       dist      = length >= wall_dist + m_perimeter_width ? length : wall_dist + reserve;
+    const Vec2f dir(left ? -1.f : 1.f, 0.f);
+    const float alpha = m_wipe_tower_rotation_angle * float(M_PI / 180.);
+    const Vec2f shift = Vec2f(0.f, m_y_shift) + m_rib_offset;
+    auto        to_bed = [alpha, shift, this](const Vec2f &p) -> Vec2f { return Vec2f(Eigen::Rotation2Df(alpha) * (p + shift)) + m_wipe_tower_pos; };
+    dist = TowerInterface::clamp_to_bed(start, dir, std::max(0.f, dist), to_bed, m_shared_bed);
+    if (dist < WT_RUN_IN_MIN)
+        return false;
+    out = start + dir * dist;
+    return true;
 }
 
 std::string WipeTower::bbs_format_M109(size_t tool, int temperature, const std::string &comment) const

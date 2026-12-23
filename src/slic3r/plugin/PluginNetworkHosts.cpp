@@ -11,6 +11,7 @@
 #endif
 
 #include "PluginNetworkHosts.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/ipc/PluginLocalhostRelay.hpp>
@@ -39,9 +40,9 @@ std::string lower_ascii(std::string value)
 std::string trim(const std::string& value)
 {
     size_t b = 0, e = value.size();
-    while (b < e && std::isspace(static_cast<unsigned char>(value[b])))
+    while (b < e && Slic3r::is_ascii_space(static_cast<unsigned char>(value[b])))
         ++b;
-    while (e > b && std::isspace(static_cast<unsigned char>(value[e - 1])))
+    while (e > b && Slic3r::is_ascii_space(static_cast<unsigned char>(value[e - 1])))
         --e;
     return value.substr(b, e - b);
 }

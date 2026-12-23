@@ -1,4 +1,5 @@
 #include "LoginDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "slic3r/GUI/I18N.hpp"
 
@@ -617,7 +618,7 @@ void LoginDialog::setupLayoutPage1(wxBoxSizer* page1Sizer,wxPanel* parent)
     m_service_link_page1->Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& event){
         event.Skip();
         wxString url = FFUtils::userAgreement();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
     m_service_link_page1->Show(true);
 
@@ -626,7 +627,7 @@ void LoginDialog::setupLayoutPage1(wxBoxSizer* page1Sizer,wxPanel* parent)
     m_server_link_of->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
         event.Skip();
         wxString url = FFUtils::userAgreement();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
     m_server_link_of->Show(true);
 
@@ -635,7 +636,7 @@ void LoginDialog::setupLayoutPage1(wxBoxSizer* page1Sizer,wxPanel* parent)
     m_server_link_service->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
         event.Skip();
         wxString url = FFUtils::userAgreement();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
     m_server_link_service->Show(true);
 #endif
@@ -645,7 +646,7 @@ void LoginDialog::setupLayoutPage1(wxBoxSizer* page1Sizer,wxPanel* parent)
     m_service_link_page1->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
         event.Skip();
         wxString url = FFUtils::userAgreement();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
     m_service_link_page1->Show(true);
 #endif
@@ -655,7 +656,7 @@ void LoginDialog::setupLayoutPage1(wxBoxSizer* page1Sizer,wxPanel* parent)
     m_privacy_policy_page1->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& e){
         e.Skip();
         wxString url = FFUtils::privacyPolicy();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
     m_privacy_policy_page1->Show(true);
 
@@ -742,7 +743,7 @@ void LoginDialog::setupLayoutPage2(wxBoxSizer *page2Sizer, wxPanel *parent, bool
     register_link->Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& event){
         event.Skip();
         wxString url = FFUtils::userRegister();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
 
     auto forget_password_link = new wxStaticText(parent, wxID_ANY,  _L("Forget Password"));
@@ -750,7 +751,7 @@ void LoginDialog::setupLayoutPage2(wxBoxSizer *page2Sizer, wxPanel *parent, bool
     forget_password_link->Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& event){
         event.Skip();
         wxString url = FFUtils::passwordForget();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
 
     wxBoxSizer *regist_forget_hor_sizer = new wxBoxSizer(wxHORIZONTAL);
@@ -838,7 +839,7 @@ void LoginDialog::setupLayoutPage2(wxBoxSizer *page2Sizer, wxPanel *parent, bool
     m_service_link_page2->Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& event){
         event.Skip();
         wxString url = FFUtils::userAgreement();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
 
     auto m_server_link_of = new wxStaticText(m_panel_checkbox_page2, wxID_ANY, _L("of "));
@@ -846,7 +847,7 @@ void LoginDialog::setupLayoutPage2(wxBoxSizer *page2Sizer, wxPanel *parent, bool
     m_server_link_of->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
         event.Skip();
         wxString url = FFUtils::userAgreement();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
     m_server_link_of->Show(true);
 
@@ -855,7 +856,7 @@ void LoginDialog::setupLayoutPage2(wxBoxSizer *page2Sizer, wxPanel *parent, bool
     m_server_link_service->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
         event.Skip();
         wxString url = FFUtils::userAgreement();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
     m_server_link_service->Show(true);
 #endif
@@ -865,7 +866,7 @@ void LoginDialog::setupLayoutPage2(wxBoxSizer *page2Sizer, wxPanel *parent, bool
     m_service_link_page2->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
         event.Skip();
         wxString url = FFUtils::userAgreement();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
 #endif
     //privacy Policy
@@ -874,7 +875,7 @@ void LoginDialog::setupLayoutPage2(wxBoxSizer *page2Sizer, wxPanel *parent, bool
     m_privacy_policy_page2->Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& event){
         event.Skip();
         wxString url = FFUtils::privacyPolicy();
-        wxLaunchDefaultBrowser(url);
+        Slic3r::GUI::launch_default_browser(url);
     });
 
     m_st_and_title2 = new wxStaticText(m_panel_checkbox_page2, wxID_ANY, _L("and"));

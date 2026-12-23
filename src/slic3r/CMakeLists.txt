@@ -23,6 +23,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/AMSMaterialsSetting.cpp
     GUI/AMSMaterialsSetting.hpp
     GUI/AmsFilamentOrder.hpp
+    GUI/AmsDialogPlacement.hpp
     GUI/FavoriteFilaments.hpp
     GUI/FavoritePresets.hpp
     GUI/FavoriteFilamentsUI.hpp
@@ -231,6 +232,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoMeasure.hpp
     GUI/Gizmos/GizmoVolumeRefs.hpp
     GUI/Gizmos/GizmoRectangleSelection.hpp
+    GUI/Gizmos/GizmoViewSize.hpp
     GUI/Gizmos/GLGizmoMeshBoolean.cpp
     GUI/Gizmos/GLGizmoMeshBoolean.hpp
     GUI/Gizmos/GLGizmoMmuSegmentation.cpp
@@ -281,6 +283,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/RightUpSelect.hpp
     GUI/SequentialPrintClearance.hpp
     GUI/GLModel.cpp
+    GUI/SurfaceCollisionView.cpp
+    GUI/SurfaceCollisionView.hpp
     GUI/GLModel.hpp
     GUI/GLSelectionRectangle.cpp
     GUI/GLSelectionRectangle.hpp
@@ -516,6 +520,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/MixedFilamentBatchDialog.hpp
     GUI/MixedGradientSelector.hpp
     GUI/MixedGradientSelector.cpp
+    GUI/MixedGradientCurveEditor.hpp
+    GUI/MixedGradientCurveEditor.cpp
+    GUI/MixedGradientStopsEditor.hpp
+    GUI/MixedGradientStopsEditor.cpp
     GUI/MixedColorMatchPanel.cpp
     GUI/MixedColorMatchPanel.hpp
     GUI/MixedColorMatchHelpers.hpp
@@ -548,6 +556,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/ParamsPanel.hpp
     GUI/PartPlate.cpp
     GUI/PartPlate.hpp
+    GUI/PrintModePanel.cpp
+    GUI/PrintModePanel.hpp
     GUI/BedTexturePool.hpp
     GUI/PlateRecentre.hpp
     GUI/PhysicalPrinterDialog.cpp
@@ -570,6 +580,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PresetComboBoxes.hpp
     GUI/PresetHints.cpp
     GUI/PresetHints.hpp
+    GUI/PrimitiveSizeDialog.cpp
+    GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp
     GUI/PrinterCloudAuthDialog.hpp
     GUI/Printer/PrinterFileSystem.cpp
@@ -587,6 +599,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrinterRowsBridge.cpp
     GUI/PrinterRowsBridge.hpp
     GUI/PrintersPanel.hpp
+    GUI/WorkListPanel.cpp
+    GUI/WorkListPanel.hpp
     GUI/HomePanel.cpp
     GUI/ModelBrowserPanel.cpp
     GUI/Theme.cpp
@@ -608,6 +622,35 @@ set(SLIC3R_GUI_SOURCES
     GUI/ElegooCamRelay.cpp
     GUI/ElegooCamRelay.hpp
     GUI/RemoteAccess.cpp
+    GUI/Mcp/AutomationRuntime.cpp
+    GUI/Mcp/AutomationRuntime.hpp
+    GUI/Mcp/AutomationRuntimePtr.hpp
+    GUI/Mcp/McpEndpoint.cpp
+    GUI/Mcp/McpEndpoint.hpp
+    GUI/Mcp/McpTools.hpp
+    GUI/Mcp/ModalTracker.cpp
+    GUI/Mcp/ModalTracker.hpp
+    GUI/Mcp/Tools/AppTools.cpp
+    GUI/Mcp/Tools/GuiTools.cpp
+    GUI/Mcp/Tools/ObjectTools.cpp
+    GUI/Mcp/Tools/PlateTools.cpp
+    GUI/Mcp/Tools/PresetTools.cpp
+    GUI/Mcp/Tools/ProjectTools.cpp
+    GUI/Mcp/Tools/ReachTools.cpp
+    GUI/Mcp/Tools/SampleTools.cpp
+    GUI/Mcp/Tools/SceneTools.cpp
+    GUI/Mcp/Tools/HeightRangeTools.cpp
+    GUI/Mcp/Tools/ExportTools.cpp
+    GUI/Mcp/Tools/PaintingTools.cpp
+    GUI/Mcp/McpReachKeys.cpp
+    GUI/Mcp/Tools/ViewTools.cpp
+    GUI/Mcp/UiInspector.cpp
+    GUI/Mcp/UiInspector.hpp
+    GUI/Mcp/UiRefs.cpp
+    GUI/Mcp/UiRefs.hpp
+    GUI/Mcp/WindowCapture.cpp
+    GUI/Mcp/WindowCapture.hpp
+    GUI/Mcp/Tools/ToolsCommon.cpp
     GUI/RemoteAccess.hpp
     GUI/RemoteControl.cpp
     GUI/RemoteControl.hpp
@@ -844,6 +887,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Selection.cpp
     GUI/Selection.hpp
     GUI/SelectedSingleInstance.hpp
+    GUI/GizmoClipperRadius.hpp
+    GUI/SelectionLocalDisplacement.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp
     GUI/SelectMachinePop.cpp
@@ -982,6 +1027,14 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp
+    GUI/SmallAreaInfillFlowCompensationDialog.cpp
+    GUI/CurveEditorPanel.cpp
+    GUI/CurveEditorPanelPaint.cpp
+    GUI/CurveEditorPanel.hpp
+    GUI/CurveEditorDialog.cpp
+    GUI/CurveEditorDialog.hpp
+    GUI/CurveEditorUtils.hpp
+    GUI/SmallAreaInfillFlowCompensationDialog.hpp
     GUI/wxExtensions.cpp
     GUI/wxExtensions.hpp
     GUI/SMPhysicalPrinterDialog.hpp
@@ -1101,10 +1154,23 @@ set(SLIC3R_GUI_SOURCES
     Utils/LoginUserAgent.hpp
     Utils/HubHomeLogic.cpp
     Utils/HubHomeLogic.hpp
+    Utils/HubMoonrakerThumb.cpp
+    Utils/HubMoonrakerThumb.hpp
     Utils/HubMosaic.cpp
     Utils/HubMosaic.hpp
+    Utils/HubPairing.cpp
+    Utils/HubPairing.hpp
+    Utils/HubPairingReconnect.cpp
+    Utils/HubAnnounce.cpp
+    Utils/HubAnnounce.hpp
     Utils/PrintersMonitor.cpp
     Utils/PrintersMonitor.hpp
+    Utils/WorkList.cpp
+    Utils/WorkList.hpp
+    Utils/WorkListStore.cpp
+    Utils/WorkListStore.hpp
+    Utils/WorkListPage.cpp
+    Utils/WorkListPage.hpp
     Utils/HubHandover.hpp
     Utils/HubQuit.hpp
     Utils/WebLoadRetry.hpp
@@ -1202,6 +1268,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/U1LocalFirst.hpp
     Utils/StatusResubscribe.cpp
     Utils/StatusResubscribe.hpp
+    Utils/CameraMonitorGate.cpp
+    Utils/CameraMonitorGate.hpp
     Utils/U1MoonrakerProbe.cpp
     Utils/U1MoonrakerProbe.hpp
     Utils/MoonrakerWs.cpp
@@ -1224,6 +1292,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/ThirdPartyFilamentMapPanel.hpp
     GUI/LayerlingPanel.cpp
     GUI/LayerlingPanel.hpp
+    GUI/WorkListAddPlate.cpp
+    GUI/WorkListAddPlate.hpp
+    Utils/WorkListAdd.cpp
+    Utils/WorkListAdd.hpp
     GUI/LayerlingBrowser.hpp
     GUI/LayerlingBrowserWin.cpp
     GUI/LayerlingBrowserGtk.cpp
@@ -1239,6 +1311,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/MultiAceDevicePanel.hpp
     Utils/MultiAceDevice.cpp
     Utils/MultiAceDevice.hpp
+    GUI/SkipObjects.cpp
+    GUI/SkipObjects.hpp
+    GUI/SkipObjectsDesk.cpp
+    GUI/SkipObjectsDesk.hpp
+    GUI/SkipObjectsDialog.cpp
+    GUI/SkipObjectsDialog.hpp
+    GUI/SkipObjectsFetch.cpp
+    GUI/SkipObjectsFetch.hpp
+    GUI/SkipObjectsSample.cpp
+    GUI/SkipObjectsSample.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)
@@ -1260,6 +1342,7 @@ if (APPLE)
             Utils/BambuConnectMac.mm
             GUI/RemovableDriveManagerMM.mm
             GUI/RemovableDriveManagerMM.h
+            GUI/CurveEditorPanelMac.mm
             GUI/Mouse3DHandlerMac.mm
             GUI/InstanceCheckMac.mm
             GUI/InstanceCheckMac.h
@@ -1269,6 +1352,9 @@ if (APPLE)
             GUI/wxMediaCtrl2.mm
             GUI/wxMediaCtrl2.h
             GUI/Showcase/ShowcaseVideoMac.mm
+            GUI/Mcp/MacAgentApp.hpp
+            GUI/Mcp/MacAgentApp.mm
+            GUI/Mcp/WindowCapture_mac.mm
         )
     FIND_LIBRARY(DISKARBITRATION_LIBRARY DiskArbitration)
 else ()
@@ -1443,6 +1529,18 @@ add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 # -DSLIC3R_UNITY_BUILD=ON: these sources do not survive being merged with their batch neighbours
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r_gui SKIP
+    GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
+    GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
+    GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names
+    GUI/Mcp/Tools/ObjectTools.cpp                 # short file-local names (objects_json, selected_objects)
+    GUI/Mcp/Tools/PlateTools.cpp                  # short file-local names (plate_json, filament_density, pause)
+    GUI/Mcp/Tools/PresetTools.cpp                 # short file-local names (preset_type, selection_json, unsaved_edits)
+    GUI/Mcp/Tools/ProjectTools.cpp                # includes windows.h for GetDriveTypeW; short file-local names
+    GUI/Mcp/Tools/ReachTools.cpp                  # short file-local names (tab_name, page_json, plate_index)
+    GUI/Mcp/Tools/SceneTools.cpp                  # short file-local names (objects_arg, make_shape_mesh, ...)
+    GUI/Mcp/Tools/HeightRangeTools.cpp            # short file-local names (ranges_json, find_range, ...)
+    GUI/Mcp/Tools/ExportTools.cpp                 # short file-local names (mcp_out_dir, plate_for_export, ...)
+    GUI/Mcp/Tools/PaintingTools.cpp               # short file-local names (paint_all, paint_height_band, ...)
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours
     GUI/AuxiliaryDataViewModel.cpp                # s_default_folders / count clash
     GUI/BindDialog.cpp                            # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
@@ -1547,6 +1645,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/SendMultiMachinePage.cpp                  # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/DeviceTab/uiDeviceUpdateVersion.cpp       # #define VERSION_STR breaks paho's async_client.h in neighbours
     Utils/Bonjour.cpp                             # optional becomes ambiguous (std vs boost) after a neighbour's using-directive
+    Utils/HubAnnounce.cpp                         # windows.h with its own macros; file-local names (api, s_current)
+    Utils/HubPairingReconnect.cpp                 # file-local OpenSSL helpers (EcKey, hmac_sha256) also in WebPush.cpp
     GUI/BitmapCache.cpp                           # defines NANOSVG(RAST)_IMPLEMENTATION before its include
     GUI/GLTexture.cpp                             # defines STB_DXT_IMPLEMENTATION before its include
     GUI/IconManager.cpp                           # defines STB_RECT_PACK_IMPLEMENTATION before its include
@@ -1663,7 +1763,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES})
 encoding_check(libslic3r_gui)
 
 find_package(libnoise REQUIRED)
-target_link_libraries(libslic3r_gui libslic3r cereal::cereal imgui imguizmo minilzo libvgcode glad OpenGL::GL hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise)
+target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo minilzo libvgcode glad OpenGL::GL hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise)
 if (EDGE_PYTHON_PLUGINS)
     target_link_libraries(libslic3r_gui pybind11::embed)
     target_compile_definitions(libslic3r_gui PUBLIC EDGE_PYTHON_PLUGINS)

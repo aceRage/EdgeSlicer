@@ -119,6 +119,10 @@ public:
     std::pair<int, std::string> monitor_printers();
     std::pair<int, std::string> monitor_control(const std::string& printer, const std::string& action, bool confirm);
     std::pair<int, std::string> monitor_job(int id);
+    // The desktop's Skip objects window (SkipObjectsDialog): action=skip_objects&ids=..&confirm=1 on the
+    // control route, exactly the form the phone posts (SkipObjects::control_form), so the same checks,
+    // refusals ({error, code, message}), single-flight guard and job follow. Worker threads only.
+    std::pair<int, std::string> monitor_skip_objects(const std::string& printer, const std::vector<std::string>& ids);
     // "Remove printer" (the Printers tab, and the phone's Forget through the hub): delete `row` at
     // its source per PrintersMonitor::removal_plan. The AppConfig / device-manager part runs on the
     // GUI thread, the files on the calling thread. 200 {ok, id, done[], logout, reason_kind};
@@ -181,6 +185,8 @@ private:
     ApiResponse api_plate_add();
     ApiResponse api_plate_delete(int plate, const std::string& objects, bool confirm);
     ApiResponse api_plate_rename(int plate, const std::string& name);
+    // Work List (PR 4): POST /api/plates/{i}/worklist - the plate to the hub's Work List store.
+    ApiResponse api_plate_worklist(int plate, const std::string& form);
     ApiResponse api_plate_bed_type(int plate, const std::string& bed_type);
     ApiResponse api_object_delete(const std::string& form_body);
     ApiResponse api_object_duplicate(const std::string& form_body);
@@ -228,6 +234,9 @@ private:
     ApiResponse api_paint_session(const std::string& id, const std::string& what, const std::string& query);
     // H2: the tablet's paint, spooled by the hub to `path` (in its uploads folder); applied in one undo step.
     ApiResponse api_paint_apply(const std::string& id, const std::string& path);
+    // Airbrush P1 (H1, paint_v1_spray): the tablet's sprayed cells (and its brush edits), spooled by the hub
+    // to `path`; baked off the GUI thread with the PC's own bake and committed in one undo step.
+    ApiResponse api_paint_spray(const std::string& id, const std::string& path);
     // The paint a session read at `revision` (what a later apply painted on), kept for the last few reads.
     void        paint_remember(const std::string& id, const std::string& revision, const PaintV1::ObjectSnapshot& object);
 
@@ -281,6 +290,12 @@ private:
     std::mutex                          m_paint_mutex;
     std::map<std::string, PaintSession> m_paint_sessions;
 };
+
+// The control route's form decoding (key=value&..., percent escapes and '+' decoded), exposed so a
+// test can pin what a client's encoding turns into (skip objects v1: ids, percent-encoded as UTF-8).
+namespace RemoteAccessForm {
+std::string value(const std::string& form, const std::string& key);
+}
 
 } // namespace GUI
 } // namespace Slic3r

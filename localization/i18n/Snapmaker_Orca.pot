@@ -16404,3 +16404,39 @@ msgstr ""
 #: src/slic3r/GUI/Preferences.cpp
 msgid "Optional tabs"
 msgstr ""
+
+#: src/libslic3r/PrintConfig.cpp
+msgid "Share tool changes between objects"
+msgstr ""
+
+#: src/libslic3r/PrintConfig.cpp
+msgid "On a plate whose objects have different layer heights, prints layers of different objects that lie less than the finest layer height apart in one pass per filament, so they share their tool changes: fewer filament changes, less purging and a smaller prime tower. The nozzle rises above the higher object between the objects. Only for objects at least 2 mm (or 3 nozzle diameters) apart from each other and from the prime tower that share a filament, and only when it saves tool changes; plates without a prime tower too (tool changers, filament changes between objects). Plates whose objects share one layer height print as before."
+msgstr ""
+
+#: src/libslic3r/Print.cpp
+#, possible-boost-format
+msgid "The objects have different layer heights. Where their layers are less than the finest layer height apart, they print in one pass per filament and share their tool changes: %1% of %2% layers share, and the plate makes %3% tool changes instead of %4%."
+msgstr ""
+
+#: src/libslic3r/Print.cpp
+msgid "1 tool change could not be shared."
+msgstr ""
+
+#: src/libslic3r/Print.cpp
+#, possible-boost-format
+msgid "%1% tool changes could not be shared."
+msgstr ""
+
+#: src/libslic3r/Print.cpp
+#, possible-boost-format
+msgid "The prime tower covers %1%%% of the bed (%2% x %3% mm). The objects have different layer heights and share the tool changes they can. Give the objects the same layer height, or use fewer colours per layer."
+msgstr ""
+
+#: src/libslic3r/Print.cpp
+msgid "Some objects stand too close to each other or to the prime tower to share them."
+msgstr ""
+
+#: src/libslic3r/Print.cpp
+#, possible-boost-format
+msgid "Objects at least %1% mm apart from each other and from the prime tower would share them."
+msgstr ""

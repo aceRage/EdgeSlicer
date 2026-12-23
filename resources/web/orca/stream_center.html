@@ -79,7 +79,18 @@ html, body { width: 100%; height: 100%; background: var(--bg); font-family: 'Seg
 .chip.over { outline: 2px solid #5fd08a; }
 .chip .icon { opacity: 0.7; font-size: 12px; padding: 0 2px; }
 .chip .icon:hover { opacity: 1; }
-#addchip { background: var(--ctl); border: 1px dashed var(--border3); }
+#addchip, #discchip { background: var(--ctl); border: 1px dashed var(--border3); }
+/* "+ Discovered": one row per printer, a real checkbox and its label. */
+#modal .disc-list { max-height: 55vh; overflow-y: auto; margin: 4px 0 6px; border-top: 1px solid var(--border); }
+#modal .disc-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--border); cursor: pointer; }
+#modal .disc-row input { width: auto; flex: none; margin: 2px 0 0; padding: 0; }
+#modal .disc-row .n { font-size: 13px; color: var(--fg); }
+#modal .disc-row .d { font-size: 12px; color: var(--mute); margin-top: 2px; }
+#modal .disc-row .why { font-size: 12px; color: var(--warn-fg); margin-top: 2px; }
+#modal .disc-row.off { cursor: default; }
+#modal .disc-row.off .n { color: var(--mute); }
+#modal .disc-empty { font-size: 13px; color: var(--fg4); padding: 10px 2px; }
+#modal .buttons .ok.off { opacity: 0.5; cursor: default; }
 #spacer { flex: 1; }
 select { background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 13px; }
 #layoutbox { display: inline-flex; align-items: center; gap: 4px; color: var(--mute); font-size: 12px; }
@@ -473,6 +484,7 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
     <span id="tabs" role="group" aria-label="Views"><span class="tab active" data-view="streams">Streams</span><span class="tab" data-view="prepare">Prepare</span><span class="tab" data-view="devices">Devices</span><span class="tab" data-view="reprints">Reprints</span></span>
     <span id="chips" role="group" aria-label="Cameras"></span>
     <span class="chip" id="addchip" aria-label="Add printer or camera">+ Add</span>
+    <span class="chip" id="discchip" aria-label="Add cameras of printers set up in EdgeSlicer" title="Add the cameras of printers set up in EdgeSlicer, without typing addresses or codes">+ Discovered</span>
     <span class="chip" id="phonechip" title="Open this camera wall on your phone"><span aria-hidden="true">&#128241;</span> Phone</span>
     <span id="spacer"></span>
     <span id="note" role="status" aria-live="polite"></span>
@@ -538,6 +550,7 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
         // the PC's layout stays byte-identical.
         document.body.classList.add('remote');
         document.getElementById('addchip').style.display = 'none';
+        document.getElementById('discchip').style.display = 'none';
         document.getElementById('phonechip').style.display = 'none';
     }
 
@@ -719,6 +732,27 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
     // copy. It is read again whenever this window comes back to the front, so a change made in
     // another window is not undone by a click here.
     var hubStateKnown = REMOTE, hubStateAsked = false;
+    // The hub's revision of the list this page last read or saved (null: the hub gave none - no hub,
+    // or an older one - and saves go unconditionally), the hub's hosts as of that revision (what a
+    // stale save's change is worked out against), and the hosts of the save in flight.
+    var hubRev = null, hubBase = null, pushedHosts = null;
+    // One save in flight per page: a save asked for meanwhile goes out after the answer, with the
+    // revision that answer brings (two saves of one revision would refuse each other).
+    var saveInFlight = false, saveDirty = false, saveTimer = 0;
+    function cloneHosts(list) { return JSON.parse(JSON.stringify(list || [])); }
+    // The hub's hosts as this page keeps them (without the descriptor fields pushState adds).
+    function hubHosts(s) {
+        return s.hosts.map(function(h) {
+            var out = {};
+            for (var k in h) if (k !== 'rkind' && k !== 'rname' && k !== 'rsrc' && k !== 'rurl') out[k] = h[k];
+            return out;
+        });
+    }
+    function saveDone() {
+        saveInFlight = false;
+        clearTimeout(saveTimer);
+        if (saveDirty) { saveDirty = false; pushState(); }
+    }
     function askHubState() {
         if (REMOTE || hubStateAsked) return;
         hubStateAsked = true;
@@ -736,19 +770,22 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
         // Null: the hub has never been given a list (a first run, or one from before the list
         // was kept there). This window's own list becomes it.
         if (!s || !Array.isArray(s.hosts)) {
-            if (first) { hubStateKnown = true; pushState(); }
+            if (first) {
+                hubStateKnown = true;
+                hubRev  = (s && typeof s.rev === 'number') ? s.rev : null;
+                hubBase = [];
+                pushState();
+            }
             return;
         }
         // A dialog holds a camera from the current list; swapping the list under it would lose
         // the edit. The next focus reads the hub again.
         if (!first && modalOpen()) return;
-        var hosts = s.hosts.map(function(h) {
-            var out = {};
-            for (var k in h) if (k !== 'rkind' && k !== 'rname' && k !== 'rsrc' && k !== 'rurl') out[k] = h[k];
-            return out;
-        });
+        var hosts = hubHosts(s);
         var before = JSON.stringify(state.hosts);
         state.hosts = hosts;
+        hubRev  = typeof s.rev === 'number' ? s.rev : null;
+        hubBase = cloneHosts(hosts);
         if (Array.isArray(s.dismissed)) state.dismissed = s.dismissed.slice();
         var local = state.active.slice();
         if (first && Array.isArray(s.active) && s.active.length) state.active = s.active.slice();
@@ -794,14 +831,75 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
     }
     function pushState() {
         if (!hubStateKnown) { askHubState(); return; } // never over a list this window has not read
+        if (saveInFlight) { saveDirty = true; return; }
         var hosts = state.hosts.map(function(h) {
             var d = remoteDescriptor(h), out = {};
             for (var k in h) out[k] = h[k];
             for (var k2 in d) out[k2] = d[k2];
             return out;
         });
-        postToSlicer('stream_state:' + JSON.stringify({ hosts: hosts, active: state.active, dismissed: state.dismissed || [] }));
+        var out = { hosts: hosts, active: state.active, dismissed: state.dismissed || [] };
+        if (hubRev !== null) out.rev = hubRev;
+        pushedHosts = cloneHosts(state.hosts);
+        saveInFlight = true;
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveDone, 15000); // an answer that never comes cannot hold saves back for good
+        postToSlicer('stream_state:' + JSON.stringify(out));
     }
+    // The save was answered: taken (the hub's new revision; it now has the hosts this save sent),
+    // or null (no hub, or another failure: nothing changed).
+    window.__hubSaved = function(rev) {
+        if (REMOTE) return;
+        if (typeof rev === 'number') {
+            hubRev = rev;
+            if (pushedHosts) hubBase = pushedHosts;
+        }
+        saveDone();
+    };
+    // The hub refused the save as stale: the list changed since this page read it (another window
+    // saved, or a camera was kept from the hub page or "+ Discovered"). Take the hub's list and
+    // re-apply this page's own change on top - the cameras it added, removed or edited since the
+    // revision it read - then save again against the new revision.
+    window.__hubStale = function(s) {
+        if (REMOTE) return;
+        if (!s || typeof s !== 'object') { window.__hubSaved(null); return; }
+        var hub = hubHosts({ hosts: Array.isArray(s.hosts) ? s.hosts : [] }); // {"rev": n}: the hub has no list yet
+        var base = {}, local = {};
+        (hubBase || []).forEach(function(h) { base[h.id] = h; });
+        state.hosts.forEach(function(h) { local[h.id] = h; });
+        // A camera this page has kept its own object (an open dialog may hold it): edited here, it
+        // stays as it is; otherwise it takes the hub's fields in place.
+        var merged = hub.filter(function(h) { return !(base[h.id] && !local[h.id]); }) // removed here
+            .map(function(h) {
+                var mine = local[h.id];
+                if (!mine) return h;
+                if (base[h.id] && JSON.stringify(mine) !== JSON.stringify(base[h.id])) return mine; // edited here
+                for (var k in mine) delete mine[k];
+                for (var k2 in h) mine[k2] = h[k2];
+                return mine;
+            });
+        state.hosts.forEach(function(h) { // added here
+            if (base[h.id]) return;
+            if (merged.some(function(m) { return m.id === h.id || sameCamera(m, h); })) return;
+            merged.push(h);
+        });
+        var ids = {};
+        merged.forEach(function(h) { ids[h.id] = true; });
+        state.hosts  = merged;
+        state.active = state.active.filter(function(id) { return ids[id]; });
+        if (Array.isArray(s.dismissed))
+            s.dismissed.forEach(function(d) { if ((state.dismissed || []).indexOf(d) === -1) (state.dismissed = state.dismissed || []).push(d); });
+        normalize();
+        hubRev  = typeof s.rev === 'number' ? s.rev : null;
+        hubBase = cloneHosts(hub);
+        try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+        if (!modalOpen()) render(); // an open dialog's close renders
+        // The merged list already holds every change asked for meanwhile: one save, now.
+        saveInFlight = false;
+        saveDirty    = false;
+        clearTimeout(saveTimer);
+        pushState();
+    };
     // How video reaches this phone, kept per phone (not on the PC). This is the *default* for
     // every camera tile; a single tile can still be overridden with its own mode picker (the
     // badge in its corner), which is what the per-tile modePrefs below are for.
@@ -2404,6 +2502,7 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
     }
     asButton(document.getElementById('addchip'));
     document.getElementById('addchip').onclick = function() {
+        if (keepPending) return; // "+ Discovered" is adding: its list comes back first
         hostDialog('Add printer or camera', {}, function(r) {
             if (r === null) return;
             if (state.hosts.some(function(h) { return sameCamera(h, r); })) return;
@@ -2414,6 +2513,180 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
             save(); render();
         });
     };
+    // "+ Discovered": printers set up in EdgeSlicer whose camera the PC's hub can add - the same
+    // printers the phone app's automatic ask would get a camera for, plus cameras the app already
+    // added. The hub makes each Stream-tab entry itself, exactly as "+ Add" would (same type, address
+    // and, for a Bambu printer, the access code saved in EdgeSlicer), so no address or code passes
+    // through this list. Adding reads the hub's list again, then shows the new tiles.
+    var discWait = null, discOpen = false, discNames = {}, discClose = null;
+    // A "+ Discovered" add in flight: "+ Add" and "+ Discovered" wait for its answer (the hub's
+    // list comes back with it), with a timeout so a lost answer cannot block them for good.
+    var keepPending = false, keepTimer = 0;
+    function setKeepPending(on) {
+        keepPending = on;
+        clearTimeout(keepTimer);
+        if (on) keepTimer = setTimeout(function() { keepPending = false; }, 30000);
+        ['addchip', 'discchip'].forEach(function(id) {
+            var n = document.getElementById(id);
+            if (n) { n.setAttribute('aria-disabled', on ? 'true' : 'false'); n.style.opacity = on ? '0.5' : ''; }
+        });
+    }
+    window.__camsDiscovered = function(status, j) {
+        var cb = discWait;
+        discWait = null;
+        if (cb) cb(status, j);
+    };
+    window.__camsKept = function(status, j) {
+        setKeepPending(false);
+        var results = (j && Array.isArray(j.results)) ? j.results : [];
+        var changed = false, failed = [];
+        results.forEach(function(r) {
+            if (r && r.ok && r.camera && hostById(r.camera)) {
+                if (state.active.indexOf(r.camera) === -1) { state.active.push(r.camera); changed = true; }
+            } else if (r && !r.ok) {
+                failed.push((discNames[r.id] || r.id) + ': ' + (r.error || 'not added.'));
+            }
+        });
+        if (changed) { save(); render(); }
+        var msg = '';
+        if (status === 404) msg = 'The hub running on this PC is older than this window and cannot add discovered printers. Restart EdgeSlicer, then try again.';
+        else if (status !== 200) msg = (j && j.error) ? j.error : 'The PC’s hub did not answer. Try again in a moment.';
+        else if (failed.length) msg = failed.join(' ');
+        if (msg) {
+            if (discClose) discClose(); // showModal reuses the dialog: never leave "+ Discovered" marked open
+            showModal({ title: failed.length ? 'Some cameras were not added' : 'Cameras not added', message: msg }, function() {});
+        }
+    };
+    function discRows(list, onChange) {
+        var box = document.createElement('div');
+        box.className = 'disc-list';
+        box.setAttribute('role', 'group');
+        box.setAttribute('aria-label', 'Discovered printers');
+        list.forEach(function(p, i) {
+            var row = document.createElement('label');
+            row.className = 'disc-row' + (p.available ? '' : ' off');
+            var cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.id = 'disc' + i;
+            cb.value = p.id;
+            cb.disabled = !p.available;
+            cb.addEventListener('change', onChange);
+            row.appendChild(cb);
+            var text = document.createElement('div');
+            var n = document.createElement('div');
+            n.className = 'n';
+            n.textContent = p.name || p.id;
+            text.appendChild(n);
+            var d = document.createElement('div');
+            d.className = 'd';
+            var bits = [];
+            if (p.model) bits.push(p.model);
+            if (p.kind_label) bits.push(p.kind_label);
+            if (p.derived) bits.push('added from the app');
+            d.textContent = bits.join(' · ');
+            text.appendChild(d);
+            if (!p.available && p.reason) {
+                var w = document.createElement('div');
+                w.className = 'why';
+                w.textContent = p.reason;
+                text.appendChild(w);
+            }
+            row.appendChild(text);
+            box.appendChild(row);
+        });
+        return box;
+    }
+    function discoveredDialog() {
+        if (REMOTE || discOpen || keepPending) return;
+        discOpen = true;
+        var bg = document.getElementById('modal-bg');
+        var modal = document.getElementById('modal');
+        modal.innerHTML = '';
+        var h = document.createElement('h3');
+        h.textContent = 'Add discovered printers';
+        modal.appendChild(h);
+        modal.setAttribute('aria-label', h.textContent);
+        var intro = document.createElement('div');
+        intro.style.cssText = 'font-size:13px;color:var(--fg4);margin-bottom:8px;';
+        intro.textContent = 'Printers set up in EdgeSlicer whose camera this PC can add. Pick one or more; their address and access code come from EdgeSlicer, so there is nothing to type.';
+        modal.appendChild(intro);
+        var body = document.createElement('div');
+        body.className = 'disc-empty';
+        body.setAttribute('role', 'status');
+        body.setAttribute('aria-live', 'polite');
+        body.textContent = 'Looking for printers…';
+        modal.appendChild(body);
+        var buttons = document.createElement('div');
+        buttons.className = 'buttons';
+        var cancel = document.createElement('span');
+        cancel.className = 'cancel';
+        cancel.textContent = 'Cancel';
+        asButton(cancel);
+        buttons.appendChild(cancel);
+        var ok = document.createElement('span');
+        ok.className = 'ok off';
+        ok.textContent = 'Add selected';
+        asButton(ok);
+        ok.setAttribute('aria-disabled', 'true');
+        buttons.appendChild(ok);
+        modal.appendChild(buttons);
+        var list = null;
+        function chosen() {
+            return list ? Array.prototype.slice.call(list.querySelectorAll('input:checked')).map(function(c) { return c.value; }) : [];
+        }
+        function refreshOk() {
+            var any = chosen().length > 0;
+            ok.className = 'ok' + (any ? '' : ' off');
+            ok.setAttribute('aria-disabled', any ? 'false' : 'true');
+            ok.textContent = any && chosen().length > 1 ? 'Add ' + chosen().length + ' selected' : 'Add selected';
+        }
+        function close() {
+            discClose = null;
+            discOpen = false;
+            discWait = null;
+            list = null;
+            bg.style.display = 'none';
+            modal.innerHTML = '';
+        }
+        cancel.onclick = close;
+        discClose = close;
+        ok.onclick = function() {
+            var ids = chosen();
+            if (!ids.length) return;
+            close(); // first: the hub's list that comes back is not applied while a dialog is open
+            setKeepPending(true);
+            postToSlicer('cams_keep:' + JSON.stringify(ids));
+        };
+        modal.onkeydown = function(e) {
+            if (e.key === 'Escape') close();
+        };
+        bg.style.display = 'flex';
+        cancel.focus();
+        discWait = function(status, j) {
+            if (!discOpen) return;
+            var printers = (j && Array.isArray(j.printers)) ? j.printers : null;
+            if (status === 404) { body.textContent = 'The hub running on this PC is older than this window and cannot list printers. Restart EdgeSlicer, then try again.'; return; }
+            if (status === 503 || status === 502 || status === 0) { body.textContent = 'The PC’s hub is not running, so it cannot list printers. Try again in a moment.'; return; }
+            if (status !== 200 || !printers) { body.textContent = 'The PC’s hub could not list printers (error ' + status + '). Try again in a moment.'; return; }
+            if (!printers.length) {
+                body.textContent = 'No printers found whose camera this PC can add. Printers appear here once they are set up in EdgeSlicer: a Snapmaker U1, an Elegoo Centauri Carbon, or a Bambu Lab printer on this network.';
+                return;
+            }
+            // Printers that can be added first, then the rest with the reason they cannot.
+            printers.forEach(function(p) { discNames[p.id] = p.name || p.id; });
+            printers = printers.filter(function(p) { return p.available; }).concat(printers.filter(function(p) { return !p.available; }));
+            list = discRows(printers, refreshOk);
+            body.replaceWith(list);
+            var first = list.querySelector('input:not([disabled])');
+            if (first) first.focus();
+            refreshOk();
+        };
+        postToSlicer('cams_discover');
+    }
+    asButton(document.getElementById('discchip'));
+    document.getElementById('discchip').onclick = discoveredDialog;
+    // ?open=discovered (the slicer adds it for agent GUI checks only): open the dialog once loaded.
+    try { if (!REMOTE && new URLSearchParams(location.search).get('open') === 'discovered') setTimeout(discoveredDialog, 1500); } catch (e) {}
     ['cols', 'rows'].forEach(function(id) {
         var sel = document.getElementById(id);
         for (var i = 1; i <= MAX_DIM; i++) {

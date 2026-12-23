@@ -92,9 +92,10 @@ void CopyrightsDialog::fill_entries()
         { "Boost",                                          "",      "http://www.boost.org" },
         { "Cereal",                                         "",      "http://uscilab.github.io/cereal" },
         { "CGAL",                                           "",      "https://www.cgal.org" },
-        { "Clipper",                                        "",      "http://www.angusj.co" },
+        { "Clipper2",                                       "",      "https://github.com/PolyClipping/Clipper2" },
         { "libcurl",                                        "",      "https://curl.se/libcurl" },
         { "Eigen3",                                         "",      "http://eigen.tuxfamily.org" },
+        { "Draco",                                          "",      "https://google.github.io/draco/" },
         { "Expat",                                          "",      "http://www.libexpat.org" },
         { "fast_float",                                     "",      "https://github.com/fastfloat/fast_float" },
         // Bundled as separate executables under resources/tools/go2rtc and run by the remote hub

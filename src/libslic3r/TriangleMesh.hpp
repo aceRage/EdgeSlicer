@@ -352,7 +352,7 @@ indexed_triangle_set    its_make_prism(float width, float length, float height);
 indexed_triangle_set    its_make_cylinder(double r, double h, double fa=(2*PI/180));
 indexed_triangle_set    its_make_cone(double r, double h, double fa=(2*PI/180));
 indexed_triangle_set    its_make_frustum(double r, double h, double fa=(2*PI/180));
-indexed_triangle_set    its_make_torus(double r, double h, double fa);
+indexed_triangle_set    its_make_torus(double r, double h, double fa_major, double fa_minor);
 // Generic surface of revolution about the Z axis.
 // `profile_rz` is a CLOSED loop of (radius, z) points with radius >= 0, wound counter-clockwise
 // in the (r, z) half plane. Points with radius == 0 collapse onto the axis, so the same
@@ -404,7 +404,7 @@ inline TriangleMesh     make_cylinder(double r, double h, double fa=(2*PI/180)) 
 inline TriangleMesh     make_cone(double r, double h, double fa=(2*PI/180))     { return TriangleMesh(its_make_cone(r, h, fa)); }
 inline TriangleMesh     make_pyramid(float base, float height)                  { return TriangleMesh(its_make_pyramid(base, height)); }
 inline TriangleMesh     make_sphere(double rho, double fa=(2*PI/90))            { return TriangleMesh(its_make_sphere(rho, fa)); }
-inline TriangleMesh     make_torus(double r, double h, double fa=(PI/60))       { return TriangleMesh(its_make_torus(r, h, fa)); }
+inline TriangleMesh     make_torus(double r, double h, double fa=(PI/60))       { return TriangleMesh(its_make_torus(r, h, fa, fa)); }
 
 bool        its_write_stl_ascii(const char *file, const char *label, const std::vector<stl_triangle_vertex_indices> &indices, const std::vector<stl_vertex> &vertices);
 inline bool its_write_stl_ascii(const char *file, const char *label, const indexed_triangle_set &its) { return its_write_stl_ascii(file, label, its.indices, its.vertices); }

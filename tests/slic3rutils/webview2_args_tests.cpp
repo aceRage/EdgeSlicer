@@ -57,6 +57,20 @@ TEST_CASE("webview2 args: HideCursorWhileTyping is a feature token, not a substr
           "--enable-features=HideCursorWhileTyping --disable-features=HideCursorWhileTyping");
 }
 
+TEST_CASE("webview2 args: agent test mode sends the helpers' traffic to a dead proxy, once, as the last argument", "[WebView2Args][Mcp]")
+{
+    const std::string flag = AGENT_TEST_PROXY_FLAG;
+    CHECK(flag == "--proxy-server=http://127.0.0.1:9"); // loopback, a port nothing serves
+    CHECK(with_agent_test_proxy(nullptr) == flag);
+    CHECK(with_agent_test_proxy("") == flag);
+    CHECK(with_agent_test_proxy("  ") == flag);
+    CHECK(with_agent_test_proxy(FLAG) == std::string(FLAG) + " " + flag);
+    CHECK(with_agent_test_proxy((std::string(FLAG) + " " + flag).c_str()) == std::string(FLAG) + " " + flag);
+    // Another proxy given from outside does not win: ours comes last.
+    CHECK(with_agent_test_proxy("--proxy-server=http://example.invalid:8080") == "--proxy-server=http://example.invalid:8080 " + flag);
+    CHECK(with_agent_test_proxy((flag + "0").c_str()) == flag + "0 " + flag);
+}
+
 TEST_CASE("webview2 args: feature_in_list matches a comma token", "[WebView2Args]")
 {
     CHECK(feature_in_list("HideCursorWhileTyping", FEATURE));

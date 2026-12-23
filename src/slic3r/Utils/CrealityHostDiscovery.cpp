@@ -1,4 +1,5 @@
 #include "CrealityHostDiscovery.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "CrealityPrint.hpp"
 #include "CrealityPrintModel.hpp"
@@ -147,6 +148,9 @@ std::vector<CrealityHost> CrealityHostDiscovery::scan_with(const Options& opt, c
 
 std::vector<CrealityHost> CrealityHostDiscovery::scan(const Options& opt, const std::atomic<bool>* cancel)
 {
+    // Agent test mode: no LAN discovery.
+    if (Slic3r::AgentTestMode::refuse("LAN discovery (Creality)"))
+        return {};
     static const std::vector<std::string> prefixes{"Creality", "creality"};
     return scan_with(
         opt,

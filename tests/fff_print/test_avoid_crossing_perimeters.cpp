@@ -359,8 +359,17 @@ TEST_CASE("A move from the first layer's skirt or a brim goes straight when the 
     // A frame 40 mm square with a hole 20 mm square. The skirt ends in front of it and the walls start at its
     // back, so the straight line from one to the other crosses the hole, which a routed move goes round.
     const TriangleMesh frame = boxes({{0, 0, 0, 10, 40, 1}, {30, 0, 0, 40, 40, 1}, {0, 0, 0, 40, 10, 1}, {0, 30, 0, 40, 40, 1}});
+    // The brim has no start angle: its first loop starts at the point nearest to where the nozzle is, the
+    // centre of the frame, and on a square frame the middles of all four sides are that near. Which of the four
+    // won was the vertex order of the brim loop, so the brim ended in front with Clipper1 (the case passed) and
+    // on the right side with Clipper2 (measured: last brim point (20.2, -0.24), walls from (19.8, 19.8)), and from the right side the walls' start at the back right corner is reached without
+    // crossing the hole. A tab 1 mm deep on the front bar, clear of its middle, moves the frame's centre 0.5 mm
+    // back: the front side is then the nearest one (21.7 mm, the sides 22.2 mm, the back 22.7 mm) and the brim
+    // ends in front whatever the vertex order.
+    const TriangleMesh tabbed_frame = boxes({{0, 0, 0, 10, 40, 1}, {30, 0, 0, 40, 40, 1}, {0, 0, 0, 40, 10, 1}, {0, 30, 0, 40, 40, 1},
+                                             {10, -1, 0, 14, 1, 1}});
 
-    auto first_hop = [&frame](bool wipe, ExPolygons &holes, const char *from = "Skirt") {
+    auto first_hop = [&frame, &tabbed_frame](bool wipe, ExPolygons &holes, const char *from = "Skirt") {
         DynamicPrintConfig config = routed_config();
         config.set_deserialize_strict({
             {"skirt_loops", "1"},
@@ -374,7 +383,7 @@ TEST_CASE("A move from the first layer's skirt or a brim goes straight when the 
             config.set_deserialize_strict({{"skirt_loops", "0"}, {"brim_type", "outer_only"}, {"brim_width", "3"}});
         Print print;
         Model model;
-        Test::init_print({frame}, print, model, config);
+        Test::init_print({std::string(from) == "Brim" ? tabbed_frame : frame}, print, model, config);
         const std::string gcode = Test::gcode(print);
         const PrintObject &object = *print.objects().front();
         const Point        shift  = object.instances().front().shift;

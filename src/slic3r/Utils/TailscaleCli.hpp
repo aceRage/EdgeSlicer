@@ -27,6 +27,7 @@
 #  include <sys/wait.h>
 #  include <thread>
 #  include <unistd.h>
+extern char** environ; // POSIX: the process environment (macOS declares it in no header)
 #endif
 
 namespace Slic3r {
@@ -105,6 +106,37 @@ inline std::vector<std::string> exe_candidates(Platform p, const std::string& pr
 }
 
 // The first candidate that exists, else the bare name for a PATH lookup.
+// What a Tailscale CLI run needs in its environment on top of the caller's (NAME=value entries).
+// The macOS app's own binary (/Applications/Tailscale.app/Contents/MacOS/Tailscale, the CLI both
+// the standalone and the App Store builds ship) is the CLI only when it can tell it is being run as
+// one: started by a GUI app such as the hub - no terminal, a minimal environment - it ignores its
+// arguments and tries to start the Tailscale GUI, printing "Another instance is already running",
+// so `status --json` came back unreadable and the hub said Tailscale was not running while it was.
+// TAILSCALE_BE_CLI=1 is Tailscale's own switch for this. Windows and Linux need nothing.
+inline std::vector<std::string> cli_environment(Platform p)
+{
+    if (p == Platform::MacOS)
+        return { "TAILSCALE_BE_CLI=1" };
+    return {};
+}
+
+// `base` (a null-terminated NAME=value list, like environ) with `extra` applied: an extra entry
+// replaces the base entry of the same name, the rest are appended in order.
+inline std::vector<std::string> merged_environment(const char* const* base, const std::vector<std::string>& extra)
+{
+    auto name_of = [](const std::string& e) { return e.substr(0, e.find('=')); };
+    std::vector<std::string> out;
+    for (const char* const* e = base; e != nullptr && *e != nullptr; ++e) {
+        const std::string entry(*e);
+        const std::string name = name_of(entry);
+        const bool replaced = std::any_of(extra.begin(), extra.end(), [&](const std::string& x) { return name_of(x) == name; });
+        if (!replaced)
+            out.push_back(entry);
+    }
+    out.insert(out.end(), extra.begin(), extra.end());
+    return out;
+}
+
 inline std::string pick_exe(Platform p, const std::string& program_files, const std::function<bool(const std::string&)>& exists)
 {
     for (const std::string& c : exe_candidates(p, program_files))
@@ -178,9 +210,12 @@ inline void close_fd(int& fd)
 // output so far after every read; when it returns true the child is killed at once and the call
 // returns false with timed_out unset - for a command that prints what it is waiting for (`tailscale
 // serve` printing the admin-console link) and would otherwise sit until the timeout.
+// `extra_env` (optional, NAME=value) is set in the child's environment on top of this process's
+// (merged_environment); the Tailscale CLI needs cli_environment() there.
 inline bool run_capture_posix(const std::vector<std::string>& args, std::string& out, int& exit_code, int timeout_ms,
                               size_t max_out = 1024 * 1024, bool* timed_out_flag = nullptr,
-                              const std::function<bool(const std::string&)>& stop_early = nullptr)
+                              const std::function<bool(const std::string&)>& stop_early = nullptr,
+                              const std::vector<std::string>& extra_env = {})
 {
     if (timed_out_flag) *timed_out_flag = false;
     out.clear();
@@ -196,6 +231,14 @@ inline bool run_capture_posix(const std::vector<std::string>& args, std::string&
     argv.reserve(args.size() + 1);
     for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);
+    std::vector<std::string> env_entries;
+    std::vector<char*>       envp;
+    if (!extra_env.empty()) {
+        env_entries = merged_environment(environ, extra_env);
+        envp.reserve(env_entries.size() + 1);
+        for (std::string& e : env_entries) envp.push_back(const_cast<char*>(e.c_str()));
+        envp.push_back(nullptr);
+    }
 
     int outp[2] = { -1, -1 }; // child's stdout+stderr -> us
     int errp[2] = { -1, -1 }; // exec failure report (errno) -> us
@@ -229,7 +272,10 @@ inline bool run_capture_posix(const std::vector<std::string>& args, std::string&
         ::dup2(outp[1], 2);
         for (int fd = 3; fd < maxfd; ++fd)
             if (fd != errp[1]) ::close(fd);
-        ::execv(exe.c_str(), argv.data());
+        if (envp.empty())
+            ::execv(exe.c_str(), argv.data());
+        else
+            ::execve(exe.c_str(), argv.data(), envp.data());
         const int e = errno;
         (void) !::write(errp[1], &e, sizeof(e));
         ::_exit(127);

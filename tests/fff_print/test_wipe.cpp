@@ -261,7 +261,7 @@ TEST_CASE("Firmware retraction changes wipe G-code only when wipe is also on", "
     }
 }
 
-TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][RetractionSplit][Regression]")
+TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][RetractionSplit][Regression][slow]")
 {
     const char *wall_generator = GENERATE("classic", "arachne");
     const char *relative_e = GENERATE("0", "1");

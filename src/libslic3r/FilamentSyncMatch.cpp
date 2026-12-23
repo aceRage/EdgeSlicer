@@ -1,4 +1,5 @@
 #include "FilamentSyncMatch.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <cctype>
 #include <limits>
@@ -10,9 +11,9 @@ bool parse_rgb(const std::string &text, unsigned int &rgb)
 {
     size_t begin = 0;
     size_t end   = text.size();
-    while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])))
+    while (begin < end && Slic3r::is_ascii_space(static_cast<unsigned char>(text[begin])))
         ++begin;
-    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])))
+    while (end > begin && Slic3r::is_ascii_space(static_cast<unsigned char>(text[end - 1])))
         --end;
     if (begin < end && text[begin] == '#')
         ++begin;
@@ -73,13 +74,13 @@ static std::string trimmed_lower(const std::string &text)
 {
     size_t begin = 0;
     size_t end   = text.size();
-    while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])))
+    while (begin < end && Slic3r::is_ascii_space(static_cast<unsigned char>(text[begin])))
         ++begin;
-    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])))
+    while (end > begin && Slic3r::is_ascii_space(static_cast<unsigned char>(text[end - 1])))
         --end;
     std::string out = text.substr(begin, end - begin);
     for (char &c : out)
-        c = char(std::tolower(static_cast<unsigned char>(c)));
+        c = char(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return out;
 }
 
@@ -87,10 +88,10 @@ std::string base_name(const std::string &preset_name)
 {
     std::string base = preset_name.substr(0, preset_name.find('@'));
     size_t      end  = base.size();
-    while (end > 0 && std::isspace(static_cast<unsigned char>(base[end - 1])))
+    while (end > 0 && Slic3r::is_ascii_space(static_cast<unsigned char>(base[end - 1])))
         --end;
     size_t begin = 0;
-    while (begin < end && std::isspace(static_cast<unsigned char>(base[begin])))
+    while (begin < end && Slic3r::is_ascii_space(static_cast<unsigned char>(base[begin])))
         ++begin;
     return base.substr(begin, end - begin);
 }

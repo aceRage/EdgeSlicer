@@ -28,6 +28,7 @@ set(EDGE_TEST_DATA_DIR "${TEST_DATA_DIR}")
 set(EDGE_TEST_RESOURCES_DIR "${PROJECT_SOURCE_DIR}/resources")
 set(EDGE_TEST_SLICE_V1_DIR "${CMAKE_CURRENT_SOURCE_DIR}/slic3rutils/slice_v1")
 set(EDGE_TEST_PAINT_V1_DIR "${CMAKE_CURRENT_SOURCE_DIR}/slic3rutils/paint_v1")
+set(EDGE_TEST_SKIP_OBJECTS_V1_DIR "${CMAKE_CURRENT_SOURCE_DIR}/slic3rutils/skip_objects_v1")
 configure_file(edge_test_paths.cpp.in "${CMAKE_CURRENT_BINARY_DIR}/edge_test_paths.cpp" @ONLY)
 add_library(test_data_paths STATIC "${CMAKE_CURRENT_BINARY_DIR}/edge_test_paths.cpp" edge_test_paths.hpp)
 target_include_directories(test_data_paths PUBLIC ${CMAKE_CURRENT_LIST_DIR})
@@ -51,13 +52,15 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 add_subdirectory(libnest2d)
 add_subdirectory(libslic3r)
+# The automation core (OrcaSlicer #17819) is built only with the GUI: src/CMakeLists.txt adds it there.
+if (TARGET libslic3r_automation)
+    add_subdirectory(automation)
+endif ()
 add_subdirectory(slic3rutils)
 add_subdirectory(fff_print)
 add_subdirectory(slice_compare_cli)
-# add_subdirectory(sla_print)
 add_subdirectory(cpp17 EXCLUDE_FROM_ALL)    # does not have to be built all the time
 add_subdirectory(fuzz_gltf EXCLUDE_FROM_ALL) # glTF reader fuzz driver, built on demand
-# add_subdirectory(example)
 
 # Profile sanity check: every bed model/texture, cover image and "inherits" parent a
 # vendor profile names has to resolve to a file that exists. These all fail silently at

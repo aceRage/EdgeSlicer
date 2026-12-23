@@ -1,0 +1,13 @@
+{
+    "type": "process",
+    "name": "0.08mm Standard @Sovol M1D 0.2 nozzle",
+    "inherits": "0.10mm Standard @Sovol M1D 0.2 nozzle",
+    "from": "system",
+    "setting_id": "59OK2Jlvb6Kv1qit",
+    "instantiation": "true",
+    "layer_height": "0.08",
+    "prime_volume": "18",
+    "compatible_printers": [
+        "Sovol M1D 0.2 nozzle"
+    ]
+}

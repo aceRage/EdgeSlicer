@@ -2,6 +2,7 @@
 #define slic3r_HubAddresses_hpp_
 
 #include <algorithm>
+#include "libslic3r/AsciiCtype.hpp"
 #include <cctype>
 #include <cstdlib>
 #include <initializer_list>
@@ -47,7 +48,7 @@ struct Adapter
 
 inline std::string lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 

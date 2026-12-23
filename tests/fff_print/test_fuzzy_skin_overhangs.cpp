@@ -56,6 +56,7 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ShortestPath.hpp"
 #include "libslic3r/Surface.hpp"
 #include "libslic3r/Feature/FuzzySkin/FuzzySkin.hpp"
 
@@ -641,7 +642,10 @@ void check_blend_ramp(const Layer &layer)
     double edge_y_lo = 1e30, edge_y_hi = -1e30;
     for (size_t i = 0; i < n; ++i) {
         const Vec2d p = unscale(wall.samples[i]);
-        if (std::abs(p.x() - rect.x_max) <= kExact)
+        // The loop's start vertex (the seam) sits on the +x edge too, apart from the run of unsupported samples.
+        // Where the sample list starts is the chainer's choice, so the seam anchors the run only when no
+        // other sample does.
+        if (std::abs(p.x() - rect.x_max) <= kExact && (i != wall.seam || any == size_t(-1)))
             any = i;
         if (std::abs(p.x() - rect.x_max) <= kFold) {
             ++n_edge;
@@ -1012,6 +1016,79 @@ TEST_CASE("The fuzzy skin test seed makes the jitter reproducible", "[FuzzySkinO
     const bool same_seed_same_wall = a == b, other_seed_other_wall = a != c;
     CHECK(same_seed_same_wall);
     CHECK(other_seed_other_wall);
+}
+
+TEST_CASE("A wall loop whose spike crosses the overhang boundary twice at one point is chained into one loop", "[FuzzySkinOverhangs]")
+{
+    // The Arachne outer wall of the wedge (layer 5, the fixed seed) as the role split cut it with Clipper2.
+    // The loop starts at P, the +x top corner, and the fuzzy start vertex adds a spike P-X-P to it, so
+    // the loop crosses the overhang boundary (x = 10.551514) twice at the same point C1. The pieces, in
+    // the order Clipper2 returned them (supported first, then overhang), with each piece's own ends:
+    const Point P(10676011, 9869745), X(9316419, 9776555), C1(10551514, 9861212), C2(10551514, 9822552),
+                A(10551514, -9675545);
+    const auto piece = [](ExtrusionRole role, Points pts) {
+        ExtrusionPath path(role, 0.05, 0.42f, 0.2f);
+        path.polyline.points = std::move(pts);
+        return path;
+    };
+    const ExtrusionPaths pieces{
+        piece(erExternalPerimeter, {A, Point(-13991000, -9869745), Point(-13991000, 9869745), X, C1}),
+        piece(erExternalPerimeter, {C1, X, C2}),
+        piece(erOverhangPerimeter, {P, C1}),
+        piece(erOverhangPerimeter, {C1, P}),
+        piece(erOverhangPerimeter, {C2, Point(10676011, 9052332), Point(10676011, -9643342), A}),
+    };
+    const auto gaps = [](const ExtrusionPaths &paths) {
+        size_t n = 0;
+        for (size_t k = 0; k < paths.size(); ++k)
+            n += paths[k].last_point() != paths[(k + 1) % paths.size()].first_point();
+        return n;
+    };
+    const auto same_role_junctions = [](const ExtrusionPaths &paths, Points &at) {
+        for (size_t k = 0; k < paths.size(); ++k)
+            if (paths[k].role() == paths[(k + 1) % paths.size()].role())
+                at.push_back(paths[k].last_point());
+        return at.size();
+    };
+    const auto length = [](const ExtrusionPaths &paths) {
+        double l = 0.;
+        for (const ExtrusionPath &path : paths)
+            l += path.polyline.length();
+        return l;
+    };
+
+    // The greedy chain alone pairs the two supported pieces straight through C1 and leaves the spike
+    // as a loop of its own: two gaps, i.e. a travel in the middle of the wall.
+    ExtrusionPaths greedy = pieces;
+    chain_and_reorder_extrusion_paths(greedy, &A);
+    CHECK(gaps(greedy) > 0);
+
+    ExtrusionPaths loop = pieces;
+    chain_and_reorder_closed_loop_paths(loop, &A);
+    REQUIRE(loop.size() == pieces.size());
+    CHECK(gaps(loop) == 0);
+    CHECK(loop.front().first_point() == A);
+    CHECK(length(loop) == Approx(length(pieces)));
+    // One junction between two pieces of the same role: the loop's own start vertex P, between the two
+    // halves of the spike.
+    Points at;
+    CHECK(same_role_junctions(loop, at) == 1);
+    CHECK((at.size() == 1 && at.front() == P));
+
+    // A loop the greedy chain already closes comes out exactly as it does from the greedy chain.
+    ExtrusionPaths plain{
+        piece(erExternalPerimeter, {A, Point(-13991000, -9869745), Point(-13991000, 9869745), C2}),
+        piece(erOverhangPerimeter, {C2, Point(10676011, 9052332), A}),
+    };
+    ExtrusionPaths plain_greedy = plain, plain_closed = plain;
+    chain_and_reorder_extrusion_paths(plain_greedy, &A);
+    chain_and_reorder_closed_loop_paths(plain_closed, &A);
+    REQUIRE(gaps(plain_greedy) == 0);
+    REQUIRE(plain_closed.size() == plain_greedy.size());
+    for (size_t k = 0; k < plain_closed.size(); ++k) {
+        CHECK(plain_closed[k].polyline.points == plain_greedy[k].polyline.points);
+        CHECK(plain_closed[k].role() == plain_greedy[k].role());
+    }
 }
 
 // Hidden ([.]): the wedge checks over many seeds, both generators, to measure what the fixed seed

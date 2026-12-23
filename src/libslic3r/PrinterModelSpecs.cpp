@@ -1,4 +1,5 @@
 #include "PrinterModelSpecs.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "LocalesUtils.hpp"
 
@@ -18,8 +19,8 @@ const char *const pms_kept_keys[] = { "printer_model", "printable_area", "printa
 std::string pms_trim(const std::string &s)
 {
     size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b])) ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1])) --e;
+    while (b < e && Slic3r::is_ascii_space((unsigned char) s[b])) ++b;
+    while (e > b && Slic3r::is_ascii_space((unsigned char) s[e - 1])) --e;
     return s.substr(b, e - b);
 }
 

@@ -1,4 +1,5 @@
 #include "ReleaseNote.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "RemoteAccess.hpp"
 #include "DeviceManager.hpp"
 #include "BindDetectGuard.hpp"
@@ -480,7 +481,7 @@ static std::string url_encode(const std::string& value) {
 		std::string::value_type c = (*i);
 
 		// Keep alphanumeric and other accepted characters intact
-		if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+		if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
 			escaped << c;
 			continue;
 		}

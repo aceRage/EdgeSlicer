@@ -521,7 +521,7 @@ std::pair<double, double> support_overlap(const SupportLayer &layer)
     for (const ExtrusionPath *path : paths) {
         if (path->polyline.points.size() < 2)
             continue;
-        Polygons p = union_(offset(path->polyline, float(0.4 * scale_(path->width)), ClipperLib::jtMiter, 3., ClipperLib::etOpenButt));
+        Polygons p = union_(offset(path->polyline, float(0.4 * scale_(path->width)), Slic3r::jtMiter, 3., Slic3r::etOpenButt));
         for (const Polygon &poly : p)
             sum += poly.area();
         polygons_append(all, std::move(p));

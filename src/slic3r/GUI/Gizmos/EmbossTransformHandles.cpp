@@ -28,9 +28,8 @@ namespace Slic3r::GUI {
 
 namespace {
 
-// GLGizmoRotate::Offset and GLGizmoRotate::GrabberOffset: the rings are drawn at the bounding sphere
-// radius plus this many mm, their grabbers that fraction of the radius further out.
-constexpr double EMBOSS_HANDLES_RING_OFFSET  = 5.0;
+// GLGizmoRotate::GrabberOffset: the rings' grabbers sit this fraction of the ring radius
+// (GLGizmoRotate::view_ring_radius()) further out.
 constexpr double EMBOSS_HANDLES_RING_GRABBER = 0.15;
 // Move arrows: the line starts this many grabber sizes beyond the ring grabbers, the cone sits at
 // the end of a line this many grabber sizes long.
@@ -244,7 +243,7 @@ std::optional<EmbossTransformHandles::Frame> EmbossTransformHandles::calc_frame(
     // Same centre and radius as the rings (GLGizmoRotate::init_data_from_selection).
     const std::pair<Vec3d, double> sphere = selection.get_bounding_sphere();
     frame.matrix.translation()            = sphere.first;
-    frame.ring_radius                     = EMBOSS_HANDLES_RING_OFFSET + sphere.second;
+    frame.ring_radius                     = GLGizmoRotate::view_ring_radius(sphere.second, sphere.first);
     frame.arrow_length = frame.ring_radius * (1. + EMBOSS_HANDLES_RING_GRABBER) +
                          (EMBOSS_HANDLES_ARROW_GAP + EMBOSS_HANDLES_ARROW_LENGTH) * double(Grabber::FixedGrabberSize) * double(INV_ZOOM);
     return frame;

@@ -1,0 +1,552 @@
+// Edge, the MCP "settings reach" (owner go 2026-12-12): the Process panel's Global / Objects switch and its page strip
+// (settings_list_pages, settings_page_select), and the prime tower's place on a plate (project_get_settings,
+// project_set_settings). Upstream (OrcaSlicer #17819) has commands of these names; these are EdgeSlicer's own cut:
+//
+//  - settings_list_pages lists the pages each settings tab of the Process panel shows, which tab is on screen and
+//    which page is picked, instead of upstream's pages-and-groups index of a settings type.
+//  - settings_page_select does what clicks do: the Global / Objects switch, a row of the object list (an object, a
+//    part, a height range) and a page tab of the strip. No settings change.
+//  - project_get_settings / project_set_settings reach wipe_tower_x / wipe_tower_y (per-plate prime tower
+//    position; a move is what a drag of the tower does) and the project-config flush / filament-map keys
+//    (mcp gaps PR-09: flush_volumes_matrix, flush_multiplier, filament_map*).
+//
+// The rules that need no window (page names, the plate keys) are in McpReach.hpp.
+
+#include "slic3r/GUI/Mcp/McpReach.hpp"
+#include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/CommandCatalog.hpp"
+#include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_ObjectList.hpp"
+#include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/ObjectDataViewModel.hpp"
+#include "slic3r/GUI/ParamsPanel.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/Tab.hpp"
+#include "slic3r/GUI/Widgets/TabCtrl.hpp"
+
+#include "libslic3r/Model.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Slic3r { namespace GUI { namespace Mcp {
+
+using nlohmann::json;
+
+namespace {
+
+// The settings tabs the Process panel shows one of, by the name the commands use.
+struct PanelTab
+{
+    const char* name;
+    Tab*        tab;
+};
+
+std::vector<PanelTab> panel_tabs()
+{
+    GUI_App&              app = wxGetApp();
+    std::vector<PanelTab> out{{"process", app.get_tab(Preset::TYPE_PRINT)}};
+    if (app.model_tabs_list.size() >= 3) {
+        out.push_back({"object", app.get_model_tab(false)});
+        out.push_back({"part", app.get_model_tab(true)});
+        out.push_back({"height_range", app.get_layer_tab()});
+    }
+    out.push_back({"plate", app.get_plate_tab()});
+    return out;
+}
+
+ParamsPanel& ui_params_panel()
+{
+    ui_plater();
+    ParamsPanel* panel = wxGetApp().params_panel();
+    if (panel == nullptr)
+        fail("not_ready", "The Process panel is not up yet");
+    return *panel;
+}
+
+// The tab the Process panel shows, or nullptr when it shows none (Objects with nothing selected).
+const PanelTab* shown_tab(const std::vector<PanelTab>& tabs)
+{
+    ParamsPanel& panel = ui_params_panel();
+    if (!panel.IsShown())
+        return nullptr;
+    for (const PanelTab& t : tabs)
+        if (t.tab != nullptr && t.tab->IsShown() && (panel.is_object_mode() ? std::string(t.name) != "process" : std::string(t.name) == "process"))
+            return &t;
+    return nullptr;
+}
+
+// The pages a tab's strip shows, in strip order, with each page's own title.
+std::vector<PageName> strip_pages(Tab& tab)
+{
+    std::vector<PageName> out;
+    TabCtrl*              strip = tab.page_strip();
+    if (strip == nullptr)
+        return out;
+    for (unsigned int i = 0; i < strip->GetCount(); ++i) {
+        const wxString label = strip->GetItemText(i);
+        PageName       page{std::string(label.ToUTF8().data()), std::string(label.ToUTF8().data())};
+        for (const auto& p : tab.get_pages())
+            if (p->get_show() && Tab::translate_category(p->title(), tab.type()) == label) {
+                page.title = std::string(p->title().ToUTF8().data());
+                break;
+            }
+        out.push_back(std::move(page));
+    }
+    return out;
+}
+
+json tab_json(const PanelTab& t, bool shown)
+{
+    json out{{"type", t.name}, {"shown", shown}};
+    if (auto* model = dynamic_cast<TabPrintModel*>(t.tab))
+        out["has_target"] = model->has_model_config();
+    json                        pages    = json::array();
+    const std::vector<PageName> names    = strip_pages(*t.tab);
+    const int                   selected = t.tab->page_strip() != nullptr ? t.tab->page_strip()->GetSelection() : -1;
+    for (size_t i = 0; i < names.size(); ++i)
+        pages.push_back({{"index", i}, {"title", names[i].title}, {"label", names[i].label}});
+    out["pages"]    = std::move(pages);
+    out["selected"] = selected >= 0 && selected < int(names.size()) ? json(names[size_t(selected)].title) : json(nullptr);
+    return out;
+}
+
+json panel_json(const std::string& only)
+{
+    ParamsPanel&                panel = ui_params_panel();
+    const std::vector<PanelTab> tabs  = panel_tabs();
+    const PanelTab*             shown = shown_tab(tabs);
+    json                        list  = json::array();
+    for (const PanelTab& t : tabs)
+        if (t.tab != nullptr && (only.empty() || only == t.name))
+            list.push_back(tab_json(t, &t == shown));
+    json out{{"region", panel.is_object_mode() ? "objects" : "global"}, {"shown", shown != nullptr ? json(shown->name) : json(nullptr)}, {"tabs", std::move(list)}};
+    if (shown != nullptr && shown->tab->page_strip() != nullptr) {
+        const int                   sel   = shown->tab->page_strip()->GetSelection();
+        const std::vector<PageName> names = strip_pages(*shown->tab);
+        out["page"]                       = sel >= 0 && sel < int(names.size()) ? json(names[size_t(sel)].title) : json(nullptr);
+    }
+    return out;
+}
+
+// What settings_page_select selects in the object list, read off the call.
+struct RowArgs
+{
+    bool   object = false, part = false, range = false;
+    int    object_index = -1, part_index = -1;
+    double min_z = 0, max_z = 0;
+};
+
+void select_row(Plater& plater, const RowArgs& row)
+{
+    Model&      model = plater.model();
+    ObjectList* list  = wxGetApp().obj_list();
+    if (list == nullptr)
+        fail("not_ready", "The object list is not up yet");
+    if (row.object_index < 0 || row.object_index >= int(model.objects.size()))
+        fail("no_such_object", "No object " + std::to_string(row.object_index) + ": the project has " + std::to_string(model.objects.size()));
+    ModelObject* object = model.objects[size_t(row.object_index)];
+    if (row.part) {
+        if (row.part_index < 0 || row.part_index >= int(object->volumes.size()))
+            fail("no_such_part", "No part " + std::to_string(row.part_index) + ": object " + std::to_string(row.object_index) + " has " +
+                                     std::to_string(object->volumes.size()));
+        if (object->volumes.size() < 2)
+            fail("no_such_part", "Object " + std::to_string(row.object_index) + " has one part, which the object list shows as the object itself");
+        list->select_items(std::vector<ObjectVolumeID>{{object, object->volumes[size_t(row.part_index)]}});
+        return;
+    }
+    if (row.range) {
+        constexpr double eps = 1e-4;
+        for (const auto& entry : object->layer_config_ranges)
+            if (std::abs(entry.first.first - row.min_z) < eps && std::abs(entry.first.second - row.max_z) < eps) {
+                const wxDataViewItem item = list->GetModel()->GetItemByLayerRange(row.object_index, entry.first);
+                if (!item.IsOk())
+                    fail("not_shown", "The object list shows no row for that height range");
+                wxDataViewItemArray items;
+                items.Add(item);
+                list->select_items(items);
+                list->selection_changed();
+                return;
+            }
+        fail("no_such_range", "Object " + std::to_string(row.object_index) + " has no height range from " + std::to_string(row.min_z) + " to " +
+                                  std::to_string(row.max_z) + " mm (settings_get target object lists them)");
+    }
+    list->select_items(std::vector<ObjectVolumeID>{{object, nullptr}});
+}
+
+std::vector<double> tower_values(const DynamicPrintConfig& project, const std::string& key)
+{
+    if (const auto* option = project.option<ConfigOptionFloats>(key))
+        return option->values;
+    return {};
+}
+
+double tower_at(const DynamicPrintConfig& project, const std::string& key, int plate)
+{
+    const auto* option = project.option<ConfigOptionFloats>(key);
+    return option != nullptr && !option->values.empty() ? option->get_at(size_t(plate)) : 0.0;
+}
+
+int plate_or_current(const json& args, PartPlateList& plates)
+{
+    const int plate = arg_int(args, "plate", plates.get_curr_plate_index());
+    if (plate < 0 || plate >= plates.get_plate_count())
+        fail("no_such_plate", "No plate " + std::to_string(plate) + ": the project has " + std::to_string(plates.get_plate_count()));
+    return plate;
+}
+
+PresetBundle& project_bundle()
+{
+    PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr)
+        fail("not_ready", "The presets are not loaded yet");
+    return *bundle;
+}
+
+// Default keys for project_get_settings when the caller omits `keys`.
+std::vector<std::string> default_project_keys()
+{
+    std::vector<std::string> keys = plate_position_keys();
+    for (const std::string& key : project_config_keys())
+        keys.push_back(key);
+    return keys;
+}
+
+// A JSON value as the text a project_settings.config file would hold for the setting.
+std::string project_setting_text(const std::string& key, const json& value)
+{
+    if (value.is_string())
+        return value.get<std::string>();
+    if (value.is_boolean())
+        return value.get<bool>() ? "1" : "0";
+    if (value.is_number())
+        return value.dump();
+    if (value.is_array()) {
+        std::string out;
+        for (const json& item : value) {
+            if (item.is_array() || item.is_object() || item.is_null())
+                fail("invalid_value", key + ": a list holds texts, numbers or booleans");
+            out += (out.empty() ? "" : ",") + project_setting_text(key, item);
+        }
+        return out;
+    }
+    fail("invalid_value", key + ": give the value as text, a number, a boolean or a list of those");
+}
+
+// A parsed project option's numbers, for check_project_config_value: a float list, an int list or one float. An
+// enum (filament_map_mode) has none to check beyond its parse.
+std::vector<double> option_numbers(const ConfigOption* opt)
+{
+    if (const auto* floats = dynamic_cast<const ConfigOptionFloats*>(opt))
+        return floats->values;
+    if (const auto* ints = dynamic_cast<const ConfigOptionInts*>(opt))
+        return std::vector<double>(ints->values.begin(), ints->values.end());
+    if (const auto* one = dynamic_cast<const ConfigOptionFloat*>(opt))
+        return {one->value};
+    return {};
+}
+
+} // namespace
+
+void register_reach_tools(CommandCatalog& catalog)
+{
+    const json tab_prop = enum_prop({"process", "object", "part", "height_range", "plate"}, "Only this settings tab.");
+
+    NativeCommand pages = inspect_tool(
+        "settings_list_pages", L("List settings pages"),
+        "The Process panel of the sidebar: `region` (global, the process preset; objects, the settings of what the object "
+        "list has selected), `shown` (the settings tab on screen: process, object, part, height_range or plate; null when "
+        "Objects has nothing selected), `page` (the page picked on its strip) and `tabs`: each tab's strip of pages "
+        "(index, `title` as settings_page_select takes it, `label` as the strip shows it), the page picked, whether it is "
+        "shown and, for the object tabs, `has_target` (it holds an object's, part's or range's settings). It only reads; "
+        "widget_list then reads the rows of the page on screen.",
+        object_schema({{"type", tab_prop}}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string only = arg_string(args, "type");
+            return ToolResult::ok(ctx.run_ui([only] { return panel_json(only); }));
+        });
+    pages.group = "Presets";
+    catalog.add(pages);
+
+    NativeCommand select = change_tool(
+        "settings_page_select", L("Show a settings page"), "Presets",
+        "Show a page of the Process panel, as clicks do: `region` turns its Global / Objects switch; `object` (index in "
+        "object_list) selects that object's row in the object list, with `part` (its index in the object; an object of "
+        "one part has no part rows) a part's or modifier's row, or with `min_z` and `max_z` a height range's row; "
+        "`page` then picks a tab of the strip by its title or label, any case (Quality, Strength, Speed, Support, "
+        "Multimaterial, Others, ...). An object row turns the switch to Objects unless `region` says otherwise. Nothing "
+        "changes a setting. The page draws a moment later: read it with settings_list_pages and widget_list. Refused: "
+        "no_such_page (the reply lists the pages), not_shown (Objects with nothing selected has no page to pick). The "
+        "sidebar shows on Prepare and Preview; from another tab this shows Prepare.",
+        object_schema({{"region", enum_prop({"global", "objects"}, "The Global / Objects switch.")},
+                       {"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Select this object's row (index in object_list)."}}},
+                       {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "With object: select this part's row (index in the object)."}}},
+                       {"min_z", {{"type", "number"}, {"minimum", 0}, {"description", "With object and max_z: select this height range's row."}}},
+                       {"max_z", {{"type", "number"}, {"minimum", 0}, {"description", "With object and min_z: the range's top, mm."}}},
+                       {"page", prop("string", "The page to pick, by title or label.")}}),
+        [](const json& args, ToolContext& ctx) {
+            RowArgs row;
+            row.object       = args.is_object() && args.contains("object");
+            row.part         = args.is_object() && args.contains("part");
+            row.range        = args.is_object() && (args.contains("min_z") || args.contains("max_z"));
+            row.object_index = arg_int(args, "object", -1);
+            row.part_index   = arg_int(args, "part", -1);
+            row.min_z        = arg_double(args, "min_z", 0);
+            row.max_z        = arg_double(args, "max_z", 0);
+            const std::string region = arg_string(args, "region");
+            const std::string page   = arg_string(args, "page");
+            const bool        paged  = args.is_object() && args.contains("page");
+            if (!row.object && !paged && region.empty())
+                fail("invalid_argument", "Give region, object or page");
+            if ((row.part || row.range) && !row.object)
+                fail("invalid_argument", "part, min_z and max_z go with object");
+            if (row.part && row.range)
+                fail("invalid_argument", "Give part or a height range, not both");
+            if (row.range && !(args.contains("min_z") && args.contains("max_z")))
+                fail("invalid_argument", "A height range needs min_z and max_z");
+            if (paged && page.empty())
+                fail("invalid_argument", "page names a page");
+            // The switch and the row first: the panel swaps its tab in its own events, so the page is picked in a later call.
+            ctx.run_ui([row, region] {
+                Plater& plater = ui_plater();
+                ParamsPanel& panel = ui_params_panel();
+                if (MainFrame* frame = wxGetApp().mainframe; frame != nullptr && frame->m_tabpanel != nullptr) {
+                    const int sel = frame->m_tabpanel->GetSelection();
+                    if (sel != MainFrame::tp3DEditor && sel != MainFrame::tpPreview)
+                        frame->select_tab(MainFrame::tp3DEditor);
+                }
+                if (row.object)
+                    select_row(plater, row);
+                if (region == "global")
+                    panel.switch_to_global();
+                else if (region == "objects" || row.object)
+                    panel.switch_to_object(false);
+                return json();
+            });
+            return ToolResult::ok(ctx.run_ui([page, paged] {
+                json reply = panel_json("");
+                if (!paged)
+                    return reply;
+                const std::vector<PanelTab> tabs  = panel_tabs();
+                const PanelTab*             shown = shown_tab(tabs);
+                if (shown == nullptr || shown->tab->page_strip() == nullptr)
+                    fail("not_shown", "The Process panel shows no settings tab: select an object (object) or switch to region global");
+                const std::vector<PageName> names = strip_pages(*shown->tab);
+                const int                   index = match_settings_page(names, page);
+                if (index < 0) {
+                    json titles = json::array();
+                    for (const PageName& n : names)
+                        titles.push_back(n.title);
+                    throw ToolFailure("The " + std::string(shown->name) + " tab has no page \"" + page + "\"",
+                                      {{"code", "no_such_page"}, {"tab", shown->name}, {"pages", std::move(titles)}});
+                }
+                shown->tab->page_strip()->SelectItem(index);
+                reply              = panel_json("");
+                reply["requested"] = names[size_t(index)].title;
+                return reply;
+            }));
+        });
+    catalog.add(select);
+
+    const json plate_prop = {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index from plate_list; default the current plate."}};
+
+    NativeCommand get = inspect_tool(
+        "project_get_settings", L("Read the project's settings"),
+        "Read the project's own settings from its project_config (what a saved 3MF's project_settings.config holds):\n"
+        "- Per-plate prime tower: wipe_tower_x / wipe_tower_y (mm from the plate's front left corner). `values` holds "
+        "the current plate's, `per_plate` every plate's.\n"
+        "- Project-wide flush / filament map: flush_volumes_matrix, flush_multiplier, filament_map, filament_map_2, "
+        "filament_volume_map, filament_nozzle_map, filament_map_mode. Values are text in the form a project file has "
+        "them (a matrix or map is a comma-separated list).\n"
+        "`keys` limits them; without it every key above is returned. A key that is not one of these goes to `unknown`.",
+        object_schema({{"plate", plate_prop},
+                       {"keys",
+                        {{"type", "array"},
+                         {"items", {{"type", "string"}}},
+                         {"maxItems", 30},
+                         {"description", "Project keys to read; default the tower and flush/filament-map keys."}}}}),
+        [](const json& args, ToolContext& ctx) {
+            std::vector<std::string> keys;
+            if (args.is_object() && args.contains("keys"))
+                for (const json& key : args["keys"])
+                    keys.push_back(key.is_string() ? key.get<std::string>() : std::string());
+            else
+                keys = default_project_keys();
+            return ToolResult::ok(ctx.run_ui([args, keys] {
+                Plater&                   plater  = ui_plater();
+                const int                 plate   = plate_or_current(args, plater.get_partplate_list());
+                const DynamicPrintConfig& project = project_bundle().project_config;
+                json                      values = json::object(), per_plate = json::object(), unknown = json::array();
+                for (const std::string& key : keys) {
+                    if (is_plate_position_key(key)) {
+                        values[key]    = tower_at(project, key, plate);
+                        per_plate[key] = tower_values(project, key);
+                    } else if (is_project_config_key(key)) {
+                        if (project.option(key) == nullptr)
+                            values[key] = nullptr;
+                        else
+                            values[key] = project.opt_serialize(key);
+                    } else {
+                        unknown.push_back(key);
+                    }
+                }
+                json out{{"plate", plate}, {"values", std::move(values)}};
+                if (!per_plate.empty())
+                    out["per_plate"] = std::move(per_plate);
+                if (!unknown.empty())
+                    out["unknown"] = std::move(unknown);
+                return out;
+            }));
+        });
+    get.group = "Project";
+    catalog.add(get);
+
+    NativeCommand set = change_tool(
+        "project_set_settings", L("Change the project's settings"), "Project",
+        "Change the project's own settings (one undo step). `values` may mix:\n"
+        "- wipe_tower_x / wipe_tower_y: mm from the plate's front left corner (a number for `plate`, default the "
+        "current plate, or {index, value} for another plate). Selects that plate, shows Prepare, stores the position "
+        "and redraws; the 3D view keeps the tower on the plate, so a position past the edge is moved back (`moved`).\n"
+        "- flush_volumes_matrix, flush_multiplier, filament_map, filament_map_2, filament_volume_map, "
+        "filament_nozzle_map, filament_map_mode: text as a project file holds them, or a number / list. Written into "
+        "project_config (same place as Flushing volumes / filament map UI). Checked first, refused with invalid_value: "
+        "the matrix is filaments x filaments values (or one such block per extruder), each 0..20000 mm3, the "
+        "diagonal (a filament into itself) at most 0.5; flush_multiplier 0..3; filament_map an extruder 1..n per filament; the other maps a whole number "
+        "0..64 per filament (a map may be shorter than the filament list, as the app's own often is). A plate with its own (manual) filament map keeps it: after filament_map the reply lists "
+        "them in `plates_with_own_filament_map`.\n"
+        "All values are checked before any is applied: a refusal changes nothing and takes no undo step. Refused: "
+        "unknown_key (another key; presets' settings change with settings_set), invalid_value, locked (a locked plate "
+        "when moving the tower), slicing. A slice made earlier is no longer current.",
+        object_schema({{"plate", plate_prop},
+                       {"values",
+                        {{"type", "object"},
+                         {"minProperties", 1},
+                         {"maxProperties", 20},
+                         {"description", "wipe_tower_x/y (mm or {index,value}) and/or flush/filament-map project keys."}}}},
+                      {"values"}),
+        [](const json& args, ToolContext& ctx) {
+            const json values = args.at("values");
+            if (!values.is_object() || values.empty())
+                fail("invalid_argument", "values maps project setting names to values");
+            std::vector<std::pair<std::string, double>>              tower_wanted;
+            std::vector<std::pair<std::string, std::string>>         config_wanted;
+            int                                                      tower_plate = -1;
+            for (auto it = values.begin(); it != values.end(); ++it) {
+                if (is_plate_position_key(it.key())) {
+                    const json& v       = it.value();
+                    const bool  indexed = v.is_object() && v.size() == 2 && v.contains("index") && v.contains("value") &&
+                                         v["index"].is_number_integer() && v["value"].is_number();
+                    if (!v.is_number() && !indexed)
+                        throw ToolFailure(it.key() + " takes a number of mm, or {index, value}",
+                                          {{"code", "invalid_value"}, {"key", it.key()}});
+                    if (indexed && args.contains("plate") && v["index"].get<int>() != arg_int(args, "plate", -1))
+                        fail("invalid_argument", "plate and the value's index name different plates");
+                    if (indexed) {
+                        tower_plate = v["index"].get<int>();
+                        tower_wanted.emplace_back(it.key(), v["value"].get<double>());
+                    } else
+                        tower_wanted.emplace_back(it.key(), v.get<double>());
+                } else if (is_project_config_key(it.key())) {
+                    if (it.value().is_null())
+                        fail("invalid_value", it.key() + ": a project setting takes a value");
+                    config_wanted.emplace_back(it.key(), project_setting_text(it.key(), it.value()));
+                } else {
+                    throw ToolFailure(it.key() + " is not a project setting this command changes (wipe_tower_x/y, "
+                                                 "flush_volumes_matrix, flush_multiplier, filament_map*); presets' "
+                                                 "settings change with settings_set",
+                                      {{"code", "unknown_key"}, {"key", it.key()}});
+                }
+            }
+            return ToolResult::ok(ctx.run_ui([args, tower_wanted, config_wanted, tower_plate] {
+                Plater&        plater = ui_plater();
+                PartPlateList& plates = plater.get_partplate_list();
+                if (plater.is_background_process_slicing())
+                    fail("slicing", "A slice is running: wait for it (app_wait) first");
+                int plate = tower_plate >= 0 ? tower_plate : plate_or_current(args, plates);
+                // Review fix 2026-12-18: every value is parsed and checked before anything changes (no undo step,
+                // no plate or view switch on a refusal), then applied together.
+                PresetBundle&      bundle = project_bundle();
+                DynamicPrintConfig staged;
+                {
+                    const std::size_t filaments = bundle.filament_presets.size();
+                    const auto*       nozzles   = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+                    const std::size_t extruders = nozzles != nullptr && !nozzles->values.empty() ? nozzles->values.size() : 1;
+                    for (const auto& [key, text] : config_wanted) {
+                        try {
+                            staged.set_deserialize_strict(key, text);
+                        } catch (const std::exception& e) {
+                            throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
+                        }
+                        const std::string why = check_project_config_value(key, option_numbers(staged.option(key)), filaments, extruders);
+                        if (!why.empty())
+                            throw ToolFailure(why, {{"code", "invalid_value"}, {"key", key}});
+                    }
+                }
+                if (!tower_wanted.empty()) {
+                    if (plate < 0 || plate >= plates.get_plate_count())
+                        fail("no_such_plate", "No plate " + std::to_string(plate) + ": the project has " +
+                                                  std::to_string(plates.get_plate_count()));
+                    if (plates.get_plate(plate)->is_locked())
+                        fail("locked", "Plate " + std::to_string(plate) + " is locked");
+                    plater.select_view_3D("3D");
+                    if (plates.get_curr_plate_index() != plate && plater.select_plate(plate) != 0)
+                        fail("not_ready", "Could not select plate " + std::to_string(plate));
+                }
+                plater.take_snapshot(config_wanted.empty() ? "Move Prime Tower" : "Change Project Settings");
+                DynamicPrintConfig& project = bundle.project_config;
+                for (const auto& [key, value] : tower_wanted) {
+                    const ConfigOptionFloat v(value);
+                    project.option<ConfigOptionFloats>(key, true)->set_at(&v, size_t(plate), 0);
+                }
+                for (const auto& [key, text] : config_wanted)
+                    project.set_key_value(key, staged.option(key)->clone());
+                GLCanvas3D* canvas = plater.get_view3D_canvas3D();
+                if (!tower_wanted.empty() && canvas != nullptr)
+                    canvas->reload_scene(true); // keeps the tower on the plate and stores where it lands
+                plater.update();
+                if (canvas != nullptr)
+                    canvas->set_as_dirty();
+                const DynamicPrintConfig& now = project_bundle().project_config;
+                json                      requested = json::object(), stored = json::object();
+                bool                      moved = false;
+                for (const auto& [key, value] : tower_wanted) {
+                    requested[key] = value;
+                    stored[key]    = tower_at(now, key, plate);
+                    moved          = moved || std::abs(tower_at(now, key, plate) - value) > 1e-3;
+                }
+                for (const auto& [key, text] : config_wanted) {
+                    requested[key] = text;
+                    stored[key]    = now.option(key) != nullptr ? json(now.opt_serialize(key)) : json(nullptr);
+                }
+                json out{{"requested", std::move(requested)}, {"values", std::move(stored)}};
+                // A plate with its own (manual) filament map keeps it: the project-wide filament_map does not reach it.
+                if (std::any_of(config_wanted.begin(), config_wanted.end(), [](const auto& kv) { return kv.first == "filament_map"; })) {
+                    json own = json::array();
+                    for (int i = 0; i < plates.get_plate_count(); ++i)
+                        if (PartPlate* p = plates.get_plate(i); p != nullptr && !p->get_manual_filament_map().empty())
+                            own.push_back(i);
+                    out["plates_with_own_filament_map"] = std::move(own);
+                }
+                if (!tower_wanted.empty()) {
+                    out["plate"] = plate;
+                    out["moved"] = moved;
+                }
+                return out;
+            }));
+        });
+    catalog.add(set);
+}
+
+}}} // namespace Slic3r::GUI::Mcp

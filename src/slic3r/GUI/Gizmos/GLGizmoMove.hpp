@@ -33,6 +33,11 @@ class GLGizmoMove3D : public GLGizmoBase
         Vec3d old_center{ Vec3d::Zero() };
     };
     std::array<GrabberConnection, 3> m_grabber_connections;
+    // Edge: where the arrows start, minus the true box centre (m_center). Zero unless a big part seen up close has its
+    // centre near or off the edge of the view; see view_anchor(). Kept as it was while an arrow is dragged.
+    Vec3d   m_anchor_offset{ Vec3d::Zero() };
+    // Edge: the leader line from a moved anchor back to the true centre.
+    GLModel m_anchor_leader;
 
     //BBS: add size adjust related
     GizmoObjectManipulation* m_object_manipulation;
@@ -145,6 +150,10 @@ protected:
     virtual void on_render_input_window(float x, float y, float bottom_limit);
 
 private:
+    // Edge: the arrows' display origin for the box centre `center` and the box in its reference system, given the
+    // arrows' lengths (mm) and their natural (uncapped) lengths; the centre itself unless the arrows must follow the view.
+    Vec3d view_anchor(const Vec3d& center, const Transform3d& box_trafo, const BoundingBoxf3& box, const std::array<double, 3>& lengths,
+                      double max_natural) const;
     double calc_projection(const UpdateData& data) const;
     void   change_cs_by_selection(); //cs mean Coordinate System
 

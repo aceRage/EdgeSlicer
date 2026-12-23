@@ -60,6 +60,21 @@ public:
     // The value of triangle i (i < size()); an empty string when the triangle had none.
     const std::string &operator[](size_t i) const { return m_stored ? m_values[i] : empty_string(); }
 
+    // Assign triangle i (i < size()). Materializes storage when the first non-empty value is set
+    // after a run of empty push_backs (OpenSCAD per-triangle p1 paint on import).
+    void set(size_t i, std::string value)
+    {
+        if (i >= m_count)
+            return;
+        if (!m_stored) {
+            if (value.empty())
+                return;
+            m_values.assign(m_count, std::string());
+            m_stored = true;
+        }
+        m_values[i] = std::move(value);
+    }
+
     // True once a non-empty value was stored (the list then holds one string per triangle).
     bool has_values() const { return m_stored; }
 

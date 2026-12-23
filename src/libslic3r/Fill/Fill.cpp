@@ -1,9 +1,12 @@
 #include <assert.h>
 #include <stdio.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <random>
+#include <regex>
 
 #include <boost/log/trivial.hpp>
 
@@ -47,6 +50,8 @@ namespace Slic3r {
 //     Z,z horizontal sinus (z = lazy/half amplitude);
 //     $ arcsin; L quarter circle H→V; l quarter circle V→H;
 //     U,u squared; Q,q cubic; ~ random; ^ pseudorandom; | middle step; # vertical step at end.
+//     The random joints draw from a generator seeded with the layer index (Orca #17388), so a layer gets the same
+//     angle on every slice and for every caller, such as the ironing of the layer or a bridge over its infill.
 // - Counting / range length:
 //     After the joint (or after α) a count determines duration of the turn:
 //       N = layer count, B = bottom_shell_layers, T = top_shell_layers.
@@ -74,8 +79,11 @@ double calculate_infill_rotation_angle(const PrintObject* object,
     double             angle = 0.0;
     ConfigOptionFloats rotate_angles;
     const std::string  search_string = "/NnZz$LlUuQq~^|#";
-    if (regex_search(template_string, std::regex("[+\\-%*@\'\"cm" + search_string + "]"))) { // template metalanguage of rotating infill
-        std::regex                 del("[\\s,]+");
+    // Orca #17388: built once. Layers and objects are filled in parallel, and building a std::regex writes to a cache
+    // of the shared locale, which is a data race.
+    static const std::regex metalanguage("[+\\-%*@\'\"cm" + search_string + "]");
+    static const std::regex del("[\\s,]+");
+    if (regex_search(template_string, metalanguage)) { // template metalanguage of rotating infill
         std::sregex_token_iterator it(template_string.begin(), template_string.end(), del, -1);
         std::vector<std::string>   tk;
         std::sregex_token_iterator end;
@@ -96,6 +104,11 @@ double calculate_infill_rotation_angle(const PrintObject* object,
         bool              _absolute = false;
         bool              _negative = false;
         std::vector<bool> stop(tk.size(), false);
+        // Orca #17388: not rand(). Layers and objects are filled in parallel, so a generator shared between them
+        // would make the angles depend on the thread scheduling. Seeded with the object layer index (after the
+        // raft adjustment above).
+        std::mt19937_64   rng(layer_id);
+        const double      random_value = double(rng()) / double(std::mt19937_64::max());
 
         for (int i = 0; i <= layer_id; i++) {
             double fill_z = object->get_layer(i)->bottom_z();
@@ -111,6 +124,7 @@ double calculate_infill_rotation_angle(const PrintObject* object,
                     limit_fill_z = object->get_layer(i)->print_z;
                     // Solid handling removed: this function only computes rotation.
                     fill_form    = std::string::npos;
+                    size_t visited = 0; // tokens looked at for this layer
                     do {
                         if (!stop[t]) {
                             _noop     = false;
@@ -194,6 +208,10 @@ double calculate_infill_rotation_angle(const PrintObject* object,
                         }
                         if (++t >= tk.size())
                             t = 0;
+                        // EdgeSlicer: a whole round that met nothing but set-up instructions ends here. With the first token
+                        // spent ("90!, +30*") the condition below never lets go of them.
+                        if (++visited >= tk.size() && _noop)
+                            break;
                     } while (std::all_of(stop.begin(), stop.end(), [](bool v) { return v; }) ?
                                  false :
                                  (t ? _noop : false) || stop[t]); // if this is a dumb instruction which never reaprated twice
@@ -208,15 +226,16 @@ double calculate_infill_rotation_angle(const PrintObject* object,
             case 2: negvalue -= sin(negvalue * PI * 2.) / (PI * 4.); break; // n-joint, sinus, vertical start, lazy
             case 3: negvalue += sin(negvalue * PI * 2.) / (PI * 2.); break; // Z-joint, sinus, horizontal start
             case 4: negvalue += sin(negvalue * PI * 2.) / (PI * 4.); break; // z-joint, sinus, horizontal start, lazy
-            case 5: negvalue = asin(negvalue * 2. - 1.) / PI + 0.5; break;  // $-joint, arcsin
+            // EdgeSlicer: the last layer of a range can end past it (negvalue above 1), where asin() is not a number.
+            case 5: negvalue = asin(std::clamp(negvalue * 2. - 1., -1., 1.)) / PI + 0.5; break; // $-joint, arcsin
             case 6: negvalue = sin(negvalue * PI / 2.); break;              // L-joint, quarter of circle, horizontal start
             case 7: negvalue = 1. - cos(negvalue * PI / 2.); break;         // l-joint, quarter of circle, vertical start
             case 8: negvalue = 1. - pow(1. - negvalue, 2); break;           // U-joint, squared, x2
             case 9: negvalue = pow(1 - negvalue, 2); break;                 // u-joint, squared, x2 inverse
             case 10: negvalue = 1. - pow(1. - negvalue, 3); break;          // Q-joint, cubic, x3
             case 11: negvalue = pow(1. - negvalue, 3); break;               // q-joint, cubic, x3 inverse
-            case 12: negvalue = (double) rand() / RAND_MAX; break;          // ~-joint, random, fill the whole angle
-            case 13: negvalue += (double) rand() / RAND_MAX - 0.5; break;   // ^-joint, pseudorandom, disperse at middle line
+            case 12: negvalue = random_value; break;                        // ~-joint, random, fill the whole angle
+            case 13: negvalue += random_value - 0.5; break;                 // ^-joint, pseudorandom, disperse at middle line
             case 14: negvalue = 0.5; break;                                 // |-joint, like #-joint but placed at middle angle
             case 15: negvalue = _negative ? 0. : 1.; break;                 // #-joint, vertical at the end angle
             }
@@ -224,6 +243,8 @@ double calculate_infill_rotation_angle(const PrintObject* object,
         }
     } else {
         rotate_angles.deserialize(template_string);
+        if (rotate_angles.empty()) // EdgeSlicer: no angle in it ("B", or only blanks)
+            return Geometry::deg2rad(fixed_infill_angle);
         auto rotate_angle_idx = layer_id % rotate_angles.size();
         angle                 = Geometry::deg2rad(rotate_angles.values[rotate_angle_idx]);
     }
@@ -323,6 +344,10 @@ struct SurfaceFillParams
     float                adaptive_infill_interior_density  = 0.f;
     AdaptiveInfillGradient adaptive_infill_gradient = AdaptiveInfillGradient::Linear;
 
+    // EdgeSlicer: overhang, prune and straightening angle of lightning infill, so that regions with their own trees are
+    // not merged. Zero for every other pattern.
+    std::array<float, 3> lightning_angles {};
+
     // Orca: corner smoothing factor in the range [0, 1].
     double      smooth_factor { 0. };
 
@@ -331,6 +356,7 @@ struct SurfaceFillParams
 
     // Orca: forced print order of surface fill loops/fragments for center-based patterns.
     SurfaceFillOrder fill_order = SurfaceFillOrder::Default;
+    bool             global_fill{false};
 
     // Phase 3 (image row, sub-triangle resolution): the CONFIGURED 1-based virtual filament id
     // (region_config.solid_infill_filament.value, before mixed-filament resolution) when this is
@@ -391,10 +417,12 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_mode);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_interior_density);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_gradient);
+		RETURN_COMPARE_NON_EQUAL(lightning_angles);
         RETURN_COMPARE_NON_EQUAL(smooth_factor);
         RETURN_COMPARE_NON_EQUAL(center_of_surface_pattern);
         RETURN_COMPARE_NON_EQUAL(separated_infills);
 		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, fill_order);
+        RETURN_COMPARE_NON_EQUAL(global_fill);
 
 		return false;
 	}
@@ -432,10 +460,12 @@ struct SurfaceFillParams
                 this->adaptive_infill_mode         == rhs.adaptive_infill_mode           &&
                 this->adaptive_infill_interior_density == rhs.adaptive_infill_interior_density   &&
                 this->adaptive_infill_gradient == rhs.adaptive_infill_gradient &&
+                this->lightning_angles      == rhs.lightning_angles &&
                 this->smooth_factor         == rhs.smooth_factor &&
                 this->center_of_surface_pattern == rhs.center_of_surface_pattern &&
                 this->separated_infills     == rhs.separated_infills &&
-                this->fill_order            == rhs.fill_order;
+                this->fill_order            == rhs.fill_order &&
+                this->global_fill           == rhs.global_fill;
 	}
 };
 
@@ -1452,6 +1482,11 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.density = 100.f;
                     }
                 }
+                // Always set: params is reused from one surface to the next.
+                params.lightning_angles = {};
+                if (params.pattern == ipLightning)
+                    params.lightning_angles = {float(region_config.lightning_overhang_angle), float(region_config.lightning_prune_angle),
+                                               float(region_config.lightning_straightening_angle)};
                 // A 0% top surface density means "walls only" on the top layer: drop the surface here,
                 // as the fillers divide their line spacing by the density.
                 if (params.density <= 0)
@@ -1497,11 +1532,24 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 // Orca: forced fill order applies only to top/bottom surfaces filled with a
                 // center-based pattern; everything else stays at Default to keep batching together.
                 params.fill_order = SurfaceFillOrder::Default;
-                if (params.pattern == ipConcentric || params.pattern == ipSpiralInset || params.pattern == ipArchimedeanChords || params.pattern == ipOctagramSpiral) {
+                // Edge: params is reused from the surface before; global fill is set for top/bottom surfaces only,
+                // so it must not carry over to the bridges and solid infill that follow on the same layer.
+                params.global_fill = false;
+                if (params.pattern == ipConcentric || params.pattern == ipContourConcentric || params.pattern == ipSpiralInset ||
+                    params.pattern == ipArchimedeanChords || params.pattern == ipOctagramSpiral) {
                     if (params.extrusion_role == erTopSolidInfill)
                         params.fill_order = region_config.top_surface_fill_order.value;
                     else if (params.extrusion_role == erBottomSurface)
                         params.fill_order = region_config.bottom_surface_fill_order.value;
+                }
+                if (is_global_fill_pattern(params.pattern) &&
+                    ((params.extrusion_role == erTopSolidInfill && region_config.top_surface_global_fill) ||
+                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill))) {
+                    // Orca: a fill order already prints rings and spirals along their own path, across the holes.
+                    if (params.pattern == ipMonotonicLine || params.pattern == ipRectilinear || params.pattern == ipAlignedRectilinear)
+                        params.global_fill = true;
+                    else if (params.fill_order == SurfaceFillOrder::Default)
+                        params.fill_order = params.pattern == ipContourConcentric ? SurfaceFillOrder::Inward : SurfaceFillOrder::Outward;
                 }
                 // Orca: apply fill multiline only for sparse infill
                 params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
@@ -1779,6 +1827,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		        // EdgeSlicer: params is reused from the last surface above; a forced top/bottom fill order
 		        // must not carry over onto this internal solid fill.
 		        params.fill_order     = SurfaceFillOrder::Default;
+		        params.global_fill    = false;
 		        // Likewise the sparse infill strategy, which solid infill has none of.
 		        params.infill_strategy = InfillStrategy::Default;
 		        const PrintRegionConfig &region_config = layerm.region().config();
@@ -1866,6 +1915,33 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	surface_fills.erase(std::remove_if(surface_fills.begin(), surface_fills.end(),
 		[](const SurfaceFill &fill) { return fill.expolygons.empty(); }),
 		surface_fills.end());
+
+    // Only split the final sparse polygons: bridge discovery may have changed their outlines
+    // since the mask was built. Keep the same flow, pattern, filament and sparse extrusion role
+    // in both halves. Both bridge prediction and actual printing go through group_fills().
+    if (!layer.under_top_infill_mask.empty()) {
+        const float target = float(object_config.under_top_infill_density.value);
+        for (size_t i = 0, count = surface_fills.size(); i < count; ++i) {
+            SurfaceFill &fill = surface_fills[i];
+            if (fill.surface.surface_type != stInternal || fill.params.density >= target ||
+                !supports_under_top_infill(fill.params.pattern, fill.params.adaptive_infill_mode))
+                continue;
+            ExPolygons dense = intersection_ex(fill.expolygons, layer.under_top_infill_mask);
+            if (dense.empty())
+                continue;
+            ExPolygons normal = diff_ex(fill.expolygons, layer.under_top_infill_mask);
+            if (normal.empty()) {
+                fill.params.density = target;
+            } else {
+                fill.expolygons.clear();
+                SurfaceFill band    = fill;
+                band.params.density = target;
+                band.expolygons     = std::move(dense);
+                fill.expolygons     = std::move(normal);
+                surface_fills.emplace_back(std::move(band));
+            }
+        }
+    }
 
 	return surface_fills;
 }
@@ -1959,7 +2035,8 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
 {
 	for (LayerRegion *layerm : m_regions)
 		layerm->fills.clear();
-
+    if (resin_rim)
+        return;
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
 //	this->export_region_fill_surfaces_to_svg_debug("10_fill-initial");
@@ -2005,8 +2082,12 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
             assert(fill_concentric != nullptr);
             fill_concentric->print_config = &this->object()->print()->config();
             fill_concentric->print_object_config = &this->object()->config();
-        } else if (surface_fill.params.pattern == ipLightning)
-            dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
+        } else if (surface_fill.params.pattern == ipLightning) {
+            auto *lightning          = dynamic_cast<FillLightning::Filler*>(f.get());
+            lightning->generator     = lightning_generator;
+            lightning->print_object_region_id = m_regions[surface_fill.region_id]->region().print_object_region_id();
+            lightning->tree_layer_id = this->id() - this->object()->get_layer(0)->id(); // We need to subtract raft layers.
+        }
         // calculate flow spacing for infill pattern generation
         bool using_internal_flow = ! surface_fill.surface.is_solid() && ! surface_fill.params.bridge;
         double link_max_length = 0.;
@@ -2038,8 +2119,8 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
         params.anchor_length     = surface_fill.params.anchor_length;
 		params.anchor_length_max = surface_fill.params.anchor_length_max;
 		params.resolution        = resolution;
-        params.use_arachne       = surface_fill.params.pattern == ipConcentric || surface_fill.params.pattern == ipSpiralInset ||
-                                   surface_fill.params.pattern == ipConcentricInternal;
+        params.use_arachne       = surface_fill.params.pattern == ipConcentric || surface_fill.params.pattern == ipContourConcentric ||
+                                   surface_fill.params.pattern == ipSpiralInset || surface_fill.params.pattern == ipConcentricInternal;
         params.layer_height      = layerm->layer()->height;
         params.lateral_lattice_angle_1   = surface_fill.params.lateral_lattice_angle_1;
         params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
@@ -2059,6 +2140,7 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
         params.config               = &region_config;
         params.pattern              = surface_fill.params.pattern;
         params.fill_order           = surface_fill.params.fill_order;
+        params.global_fill          = surface_fill.params.global_fill;
 
         // Orca: the centered top/bottom surface patterns are centered as center_of_surface_pattern says.
         if (params.extrusion_role == erTopSolidInfill || params.extrusion_role == erBottomSurface)
@@ -2266,6 +2348,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipCubic:
         case ipLine:
         case ipConcentric:
+        case ipContourConcentric:
         case ipSpiralInset:
         case ipHoneycomb:
         case ipLateralHoneycomb:
@@ -2298,8 +2381,12 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         f->print_config        = &this->object()->print()->config();
         f->print_object_config = &this->object()->config();
 
-        if (surface_fill.params.pattern == ipLightning)
-            dynamic_cast<FillLightning::Filler *>(f.get())->generator = lightning_generator;
+        if (surface_fill.params.pattern == ipLightning) {
+            auto *lightning          = dynamic_cast<FillLightning::Filler *>(f.get());
+            lightning->generator     = lightning_generator;
+            lightning->print_object_region_id = m_regions[surface_fill.region_id]->region().print_object_region_id();
+            lightning->tree_layer_id = f->layer_id;
+        }
 
         // calculate flow spacing for infill pattern generation
         double link_max_length = 0.;
@@ -2412,6 +2499,10 @@ static constexpr uint8_t IRON_SOLID  = 4;
 // Create ironing extrusions over top surfaces.
 void Layer::make_ironing()
 {
+    // AllSolid can iron the entire slice even when there are no fill surfaces.
+    if (resin_rim)
+        return;
+
 	// LayerRegion::slices contains surfaces marked with SurfaceType.
 	// Here we want to collect top surfaces extruded with the same extruder.
 	// A surface will be ironed with the same extruder to not contaminate the print with another material leaking from the nozzle.
@@ -2517,7 +2608,7 @@ void Layer::make_ironing()
 			    (config.ironing_type == IroningType::AllSolid ||
 				    ((config.top_shell_layers > 0 || (this->object()->print()->config().spiral_mode && config.bottom_shell_layers > 1)) &&
 					    (config.ironing_type == IroningType::TopSurfaces ||
-					        (config.ironing_type == IroningType::TopmostOnly && layerm->layer()->upper_layer == nullptr))))) {
+					        (config.ironing_type == IroningType::TopmostOnly && is_top_fill_layer()))))) {
 				// EdgeSlicer: ironing follows the filament of the surface it irons (ironing_filament_1based(): the
 				// ironing filament when one is set, else the top surface filament on top surfaces, the bottom
 				// surface filament on bottom surfaces and the solid infill's on internal solid infill). One entry

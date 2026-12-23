@@ -755,8 +755,9 @@ TEST_CASE("Painted regions keep an explicitly chosen sparse infill filament", "[
         CHECK(f.solid == 2);
         CHECK(f.sparse == 2);
     }
-    // Edge: an object/part filament ("extruder") replaces the sparse infill filament of the levels
-    // above it, so it also replaces a global choice and painting follows again (as before #17314).
+    // Edge: an object filament ("extruder") replaces the sparse infill filament of the process, so it also
+    // replaces a global choice and painting follows again (as before #17314). A part's filament does not
+    // replace its object's choice (Filament for Features on an object reaches every part, 2026-12-12).
     SECTION("An object filament replaces a global choice and painting follows") {
         const PaintedFilaments f = painted_region_filaments(base, [](Config &c, ModelObject &o, ModelVolume &) {
             c.option<ConfigOptionInt>("sparse_infill_filament")->value = 3;
@@ -766,10 +767,20 @@ TEST_CASE("Painted regions keep an explicitly chosen sparse infill filament", "[
         CHECK(f.solid == 2);
         CHECK(f.sparse == 2);
     }
-    SECTION("A part filament replaces an object choice and painting follows") {
+    SECTION("A part filament keeps an object choice") {
         const PaintedFilaments f = painted_region_filaments(base, [](Config &, ModelObject &o, ModelVolume &v) {
             o.config.set("sparse_infill_filament", 3);
             v.config.set("extruder", 1);
+        });
+        CHECK(f.wall == 2);
+        CHECK(f.solid == 2);
+        CHECK(f.sparse == 3);
+    }
+    SECTION("A part filament with a part Default restores painting over an object choice") {
+        const PaintedFilaments f = painted_region_filaments(base, [](Config &, ModelObject &o, ModelVolume &v) {
+            o.config.set("sparse_infill_filament", 3);
+            v.config.set("extruder", 1);
+            v.config.set("sparse_infill_filament", 0);
         });
         CHECK(f.wall == 2);
         CHECK(f.solid == 2);

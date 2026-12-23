@@ -132,6 +132,15 @@ std::pair<int, std::string> remove(const std::string& id);
 // many devices were forgotten.
 int forget_all_devices();
 
+// LAN reconnect (docs/hub_lan_discovery.md): the hub remembers each registered device's public
+// key (p256dh) separately from these rows, so a known phone can prove itself after a new link.
+// These look the key up for the two removal paths, so a removed device stops qualifying.
+// "" when there is no such row.
+std::string device_key_for_token(const std::string& platform, const std::string& token); // DELETE /push/device body fields
+std::string device_key_for_id(const std::string& id);                                    // the hub page's remove
+// Every current row's {p256dh, label}: seeds the known-device list of a hub that has none yet.
+std::vector<std::pair<std::string, std::string>> device_keys();
+
 // POST /hub/apppush/options - enabled, min_severity, the per-kind filter (as "kinds":[...] or
 // "events":{kind:bool}; see RemoteEvents.hpp) and the two providers' settings. Credential
 // fields follow take_secret's rule: a value beginning "****" means keep the stored one, so a

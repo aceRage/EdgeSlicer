@@ -1,4 +1,5 @@
 #include "NozzleRackMemory.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "Config.hpp"
 #include "NozzleOverride.hpp"
@@ -182,7 +183,7 @@ std::vector<std::string> nozzle_rack_memory_candidates(bool system_preset, const
 bool nozzle_type_of_extruder_variant(const std::string &variant, NozzleVolumeType &out)
 {
     std::string text = variant;
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+    while (!text.empty() && Slic3r::is_ascii_space(static_cast<unsigned char>(text.back())))
         text.pop_back();
     size_t best = 0;
     for (int t = 0; t <= int(nvtMaxNozzleVolumeType); ++t) {
@@ -192,7 +193,7 @@ bool nozzle_type_of_extruder_variant(const std::string &variant, NozzleVolumeTyp
         if (text.compare(text.size() - name.size(), name.size(), name) != 0)
             continue;
         // A whole word: "Direct Drive High Flow" names High Flow, "TPU High Flow" is the longer match.
-        if (text.size() > name.size() && !std::isspace(static_cast<unsigned char>(text[text.size() - name.size() - 1])))
+        if (text.size() > name.size() && !Slic3r::is_ascii_space(static_cast<unsigned char>(text[text.size() - name.size() - 1])))
             continue;
         best = name.size();
         out  = NozzleVolumeType(t);

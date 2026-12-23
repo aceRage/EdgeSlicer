@@ -141,10 +141,128 @@ TEST_CASE("The grouping reads a list of another length as the G-code writer does
         for (size_t from = 0; from < 3; ++from)
             for (size_t to = 0; to < 3; ++to) {
                 INFO("nozzle " << nozzle << " from " << from << " to " << to);
+                if (from == to) {
+                    // A filament never flushes into itself: the grouping reads the diagonal as 0 (see below).
+                    CHECK(matrices[nozzle][from][to] == 0.f);
+                    continue;
+                }
                 CHECK(matrices[nozzle][from][to] == float(four_by_four[from * 4 + to]));
                 CHECK(double(matrices[nozzle][from][to]) == flush_volume_for_change(four_by_four, 2, {1, 2, 1}, from, to));
             }
     }
+}
+
+TEST_CASE("The grouping reads every nozzle's flush matrix diagonal as 0", "[FlushMatrix][FilamentGroup]")
+{
+    // A project whose per-nozzle list was read as one square (design_h2c_rack_nozzle_grouping.md) carries a non-zero
+    // diagonal. The grouping charged matrix[f][f] on every layer a filament had a nozzle to itself, so filaments shared
+    // a rack nozzle. Off-diagonal values are kept as they are, times the flush multiplier.
+    PrintConfig config;
+    config.nozzle_diameter.values = {0.4, 0.4};
+    config.filament_colour.values = {"#FFFFFF", "#000000", "#FF0000"};
+    config.flush_multiplier.value = 1.5;
+    SECTION("one N x N matrix on both nozzles")
+    {
+        const std::vector<double> single = numbered_blocks(3, 1);
+        config.flush_volumes_matrix.values = single;
+        const std::vector<FlushMatrix> matrices = GroupReorder::prepare_flush_matrices(config);
+        REQUIRE(matrices.size() == 2);
+        for (size_t nozzle = 0; nozzle < 2; ++nozzle)
+            for (size_t from = 0; from < 3; ++from)
+                for (size_t to = 0; to < 3; ++to) {
+                    INFO("nozzle " << nozzle << " from " << from << " to " << to);
+                    CHECK(matrices[nozzle][from][to] == (from == to ? 0.f : float(single[from * 3 + to] * 1.5)));
+                }
+    }
+    SECTION("2 x N x N, one block per nozzle")
+    {
+        const std::vector<double> per_nozzle = numbered_blocks(3, 2);
+        config.flush_volumes_matrix.values = per_nozzle;
+        const std::vector<FlushMatrix> matrices = GroupReorder::prepare_flush_matrices(config);
+        REQUIRE(matrices.size() == 2);
+        for (size_t nozzle = 0; nozzle < 2; ++nozzle)
+            for (size_t from = 0; from < 3; ++from)
+                for (size_t to = 0; to < 3; ++to) {
+                    INFO("nozzle " << nozzle << " from " << from << " to " << to);
+                    CHECK(matrices[nozzle][from][to] == (from == to ? 0.f : float(per_nozzle[nozzle * 9 + from * 3 + to] * 1.5)));
+                }
+    }
+}
+
+TEST_CASE("A non-zero flush diagonal made rack filaments share a nozzle; the prepared matrices spread them", "[FlushMatrix][FilamentGroup][FlushDiagonal]")
+{
+    // The H2C shape: one left nozzle (extruder 0) and a rack of six on the right (extruder 1). Filaments 0-2 are set to
+    // the right extruder by hand, filament 3 to the left one; every layer prints all four.
+    // Diagonal 900, off-diagonal 100-133 mm3: read raw, a filament alone in its nozzle costs 900 per layer, so sharing
+    // one nozzle is cheaper (the bug, still shown by the engine fed the raw matrix). prepare_flush_matrices reads the
+    // diagonal as 0, and then one nozzle each costs nothing.
+    std::vector<double> scrambled;
+    for (size_t from = 0; from < 4; ++from)
+        for (size_t to = 0; to < 4; ++to)
+            scrambled.push_back(from == to ? 900. : 100. + 10. * double(from) + double(to));
+    PrintConfig config;
+    config.nozzle_diameter.values      = {0.4, 0.4};
+    config.filament_colour.values      = {"#E01919", "#1943E0", "#19E043", "#E0D019"};
+    config.flush_volumes_matrix.values = scrambled;
+    config.flush_multiplier.value      = 1.;
+
+    auto group = [](const std::vector<FlushMatrix> &flush) {
+        FilamentGroupContext ctx{};
+        ctx.model_info.flush_matrix = flush;
+        ctx.model_info.layer_filaments.assign(10, std::vector<unsigned int>{0, 1, 2, 3});
+        for (const char *colour : {"#E01919", "#1943E0", "#19E043", "#E0D019"}) {
+            FilamentGroupUtils::FilamentInfo info;
+            info.color      = FilamentGroupUtils::Color(std::string(colour));
+            info.type       = "PLA";
+            info.usage_type = FilamentUsageType::ModelOnly;
+            ctx.model_info.filament_info.emplace_back(info);
+        }
+        ctx.model_info.filament_ids.resize(4);
+        ctx.model_info.unprintable_filaments.assign(2, std::set<int>());
+        ctx.group_info.total_filament_num  = 4;
+        ctx.group_info.max_gap_threshold   = 0.01;
+        ctx.group_info.mode                = FGMode::FlushMode;
+        ctx.group_info.strategy            = FGStrategy::BestCost;
+        ctx.group_info.filament_volume_map.assign(4, int(NozzleVolumeType::nvtHybrid));
+        ctx.machine_info.max_group_size.assign(2, 4);
+        ctx.machine_info.prefer_non_model_filament.assign(2, false);
+        ctx.machine_info.master_extruder_id = 1;
+        for (int nozzle = 0; nozzle < 7; ++nozzle) {
+            MultiNozzleUtils::NozzleInfo info;
+            info.diameter    = "0.4";
+            info.volume_type = NozzleVolumeType::nvtStandard;
+            info.extruder_id = nozzle == 0 ? 0 : 1;
+            info.group_id    = nozzle;
+            ctx.nozzle_info.nozzle_list.emplace_back(info);
+            ctx.nozzle_info.extruder_nozzle_list[info.extruder_id].push_back(nozzle);
+        }
+        return calc_filament_group_for_manual_multi_nozzle({1, 1, 1, 0}, ctx);
+    };
+    auto spread = [](const std::vector<int> &nozzle) {
+        return nozzle[0] != nozzle[1] && nozzle[0] != nozzle[2] && nozzle[1] != nozzle[2];
+    };
+
+    // The raw matrix, as prepare_flush_matrices returned it before: the right filaments share a rack nozzle.
+    std::vector<FlushMatrix> raw;
+    for (size_t nozzle = 0; nozzle < 2; ++nozzle) {
+        FlushMatrix m(4, std::vector<float>(4));
+        for (size_t i = 0; i < 16; ++i)
+            m[i / 4][i % 4] = float(scrambled[i]);
+        raw.emplace_back(m);
+    }
+    const std::vector<int> collapsed = group(raw);
+    REQUIRE(collapsed.size() == 4);
+    CHECK_FALSE(spread(collapsed));
+
+    const std::vector<int> fixed = group(GroupReorder::prepare_flush_matrices(config));
+    REQUIRE(fixed.size() == 4);
+    INFO("nozzles " << fixed[0] << "," << fixed[1] << "," << fixed[2] << "," << fixed[3]);
+    CHECK(spread(fixed));
+    for (size_t f = 0; f < 3; ++f) {
+        CHECK(fixed[f] >= 1);
+        CHECK(fixed[f] <= 6);
+    }
+    CHECK(fixed[3] == 0);
 }
 
 TEST_CASE("The filament grouping reads a single matrix whole on both nozzles", "[FlushMatrix][FilamentGroup]")
@@ -404,4 +522,135 @@ TEST_CASE("The per-nozzle layer order stays fast with sixteen filaments on one n
     REQUIRE(by_extruder.size() == layers.size());
     for (size_t layer = 0; layer < layers.size(); ++layer)
         CHECK(by_extruder[layer].size() == layers[layer].size());
+}
+
+// H2C flush fix PR 2: what the GUI makes of a flush_volumes_matrix it loads (normalize_loaded_flush_matrix).
+namespace {
+
+// A clean Bambu per-nozzle list: zero diagonals, block 0 larger above the diagonal, block 1 larger below it.
+std::vector<double> clean_bambu_list(size_t n, size_t blocks = 2)
+{
+    std::vector<double> values(blocks * n * n, 0.);
+    for (size_t b = 0; b < blocks; ++b)
+        for (size_t i = 0; i < n; ++i)
+            for (size_t j = 0; j < n; ++j)
+                if (i != j)
+                    values[b * n * n + i * n + j] = 100. + 10. * double(i) + double(j) + ((i < j) == (b == 0) ? 300. : 0.);
+    return values;
+}
+
+// What the readers before the fix made of a list: one floor(sqrt(size)) square, cut (or padded) to n x n.
+std::vector<double> scrambled_by_old_reader(const std::vector<double> &list, size_t n)
+{
+    const size_t        old_n = size_t(std::sqrt(double(list.size())) + 1e-9);
+    std::vector<double> out;
+    for (size_t i = 0; i < n; ++i)
+        for (size_t j = 0; j < n; ++j)
+            out.push_back(i < old_n && j < old_n ? list[i * old_n + j] : (i == j ? 0. : 280.));
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("A Bambu per-nozzle flush list loads as one matrix of the larger value per pair", "[FlushMatrix][FlushMatrixLoad]")
+{
+    for (size_t n : { 2, 3, 4, 10 }) {
+        INFO("filaments " << n);
+        const std::vector<double> list   = clean_bambu_list(n);
+        std::vector<double>       values = list;
+        CHECK(normalize_loaded_flush_matrix(values, 2, n) == FlushMatrixLoad::Collapsed);
+        REQUIRE(values.size() == n * n);
+        for (size_t i = 0; i < n; ++i)
+            for (size_t j = 0; j < n; ++j) {
+                const double expected = i == j ? 0. : std::max(list[i * n + j], list[n * n + i * n + j]);
+                CHECK(values[i * n + j] == expected);
+            }
+    }
+    SECTION("a list of another filament count is made one matrix of its own size, for the resize after it")
+    {
+        std::vector<double> values = clean_bambu_list(3);
+        CHECK(normalize_loaded_flush_matrix(values, 2, 4) == FlushMatrixLoad::Collapsed);
+        CHECK(values.size() == 9);
+    }
+    SECTION("float noise on a block diagonal (Bambu files carry denormals) is not damage")
+    {
+        std::vector<double> values = clean_bambu_list(3);
+        values[0]                  = 1.04632e-311;
+        values[9 + 4]              = 0.25;
+        CHECK(normalize_loaded_flush_matrix(values, 2, 3) == FlushMatrixLoad::Collapsed);
+        CHECK(values[0] == 0.);
+        CHECK(values[4] == 0.);
+    }
+}
+
+TEST_CASE("A clean single flush matrix loads untouched", "[FlushMatrix][FlushMatrixLoad]")
+{
+    SECTION("N x N on two nozzles")
+    {
+        for (size_t n : { 1, 2, 3, 10 }) {
+            INFO("filaments " << n);
+            const std::vector<double> clean  = block_of(clean_bambu_list(n), n, 0);
+            std::vector<double>       values = clean;
+            CHECK(normalize_loaded_flush_matrix(values, 2, n) == FlushMatrixLoad::Clean);
+            CHECK(values == clean);
+        }
+    }
+    SECTION("a U1's 4 x 4 default kept for two filaments is one square, not four 2 x 2 blocks")
+    {
+        // tests/data/support_corpus/twopart_modifier_group.3mf: 16 values, 2 filaments, 4 nozzles.
+        const std::vector<double> four = { 0, 280, 280, 280, 280, 0, 280, 280, 280, 280, 0, 280, 280, 280, 280, 0 };
+        std::vector<double>       values = four;
+        CHECK(normalize_loaded_flush_matrix(values, 4, 2) == FlushMatrixLoad::Clean);
+        CHECK(values == four);
+    }
+    SECTION("one nozzle, any length, and an empty list")
+    {
+        std::vector<double> values = clean_bambu_list(3, 1);
+        const std::vector<double> before = values;
+        CHECK(normalize_loaded_flush_matrix(values, 1, 3) == FlushMatrixLoad::Clean);
+        CHECK(values == before);
+        std::vector<double> odd(10, 280.);
+        CHECK(normalize_loaded_flush_matrix(odd, 2, 3) == FlushMatrixLoad::Clean);
+        CHECK(odd.size() == 10);
+        std::vector<double> none;
+        CHECK(normalize_loaded_flush_matrix(none, 2, 3) == FlushMatrixLoad::Clean);
+    }
+    SECTION("one filament: its single entry never counts")
+    {
+        std::vector<double> one = { 140. };
+        CHECK(normalize_loaded_flush_matrix(one, 2, 1) == FlushMatrixLoad::Clean);
+        CHECK(one == std::vector<double>{ 140. });
+    }
+}
+
+TEST_CASE("A flush matrix scrambled from a per-nozzle list is found damaged", "[FlushMatrix][FlushMatrixLoad]")
+{
+    SECTION("the old floor(sqrt) reading of 2 x N x N leaves a non-zero diagonal; values are left for the recalculation")
+    {
+        for (size_t n : { 3, 4, 10 }) {
+            INFO("filaments " << n);
+            const std::vector<double> scrambled = scrambled_by_old_reader(clean_bambu_list(n), n);
+            std::vector<double>       values    = scrambled;
+            CHECK(normalize_loaded_flush_matrix(values, 2, n) == FlushMatrixLoad::Damaged);
+            CHECK(values == scrambled);
+        }
+    }
+    SECTION("the Franky H2C project's matrix (EdgeSlicer 2.4.9.13): diagonal 0, 647, 334, ...")
+    {
+        std::vector<double> values(100, 300.);
+        const double        diagonal[10] = { 0, 647, 334, 222, 287, 319, 545, 311, 900, 262 };
+        for (size_t i = 0; i < 10; ++i)
+            values[i * 10 + i] = diagonal[i];
+        CHECK(normalize_loaded_flush_matrix(values, 2, 10) == FlushMatrixLoad::Damaged);
+    }
+    SECTION("a per-nozzle list with a non-zero block diagonal is made one matrix and recalculated")
+    {
+        // tests/data/bambu_compat_3mf/auto_pa_line_dual.3mf (Bambu Studio 02.00.02.01) has 585, 294, ... there.
+        std::vector<double> values = clean_bambu_list(3);
+        values[9 + 4]              = 585.;
+        CHECK(normalize_loaded_flush_matrix(values, 2, 3) == FlushMatrixLoad::Damaged);
+        REQUIRE(values.size() == 9);
+        for (size_t i = 0; i < 3; ++i)
+            CHECK(values[i * 3 + i] == 0.);
+    }
 }

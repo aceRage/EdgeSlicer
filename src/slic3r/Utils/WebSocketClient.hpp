@@ -1,6 +1,7 @@
 #ifndef _WEB_SOCKET_CLIENT_HPP_
 #define _WEB_SOCKET_CLIENT_HPP_
 #include <boost/beast/core.hpp>
+#include "libslic3r/AgentTestMode.hpp"
 #include <boost/beast/websocket.hpp>
 #include <boost/asio/connect.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -34,6 +35,9 @@ public:
         }
     }
     void connect(const std::string& host, const std::string& port, const std::string& path="/"){
+        // Agent test mode: no printer connection. Callers already handle what connect() throws.
+        if (Slic3r::AgentTestMode::refuse_host(host, "websocket connection"))
+            throw std::runtime_error(Slic3r::AgentTestMode::refusal("websocket connection"));
         if(is_connect){
            return;
         }

@@ -1,4 +1,6 @@
 #include "FFUtils.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include <cstdint>
 #include <cctype>
 #include <chrono>
@@ -380,7 +382,7 @@ wxString FFUtils::wrapString(wxDC &dc, const wxString &str, int width)
 {
     auto findFirstWrapPos = [](const wxString &str, size_t start) {
         for (size_t i = start + 1; i < str.size(); ++i) {
-            if (isspace(str[i]) || str[i] == '-') {
+            if (wxIsspace(str[i]) || str[i] == '-') {
                 return i;
             }
         }
@@ -531,6 +533,9 @@ std::string FFUtils::urlUnescape(const std::string &str)
 long FFUtils::getHttpHeaders(const std::string &url, const std::vector<std::string> &keys,
     const std::string &userAgent, std::map<std::string, std::string> &headerMap, int msTimeout)
 {
+    // Agent test mode: this request does not go through Http, so it is refused here.
+    if (Slic3r::AgentTestMode::refuse_url(url, "HTTP header request to another host"))
+        return -1;
     using client_data_t = std::pair<std::map<std::string, std::string> &, const std::vector<std::string> &>;
     size_t (*headerCallback)(char *, size_t, size_t, void *) =
         [](char *buffer, size_t size, size_t nitems, void *userData)-> size_t {
@@ -539,7 +544,7 @@ long FFUtils::getHttpHeaders(const std::string &url, const std::vector<std::stri
             for (auto &key : clientData.second) {
                 bool equal = true;
                 for (size_t i = 0; i < header.size() && i < key.size(); ++i) {
-                    if (tolower(header[i]) != tolower(key[i])) {
+                    if (Slic3r::ascii_tolower(header[i]) != Slic3r::ascii_tolower(key[i])) {
                         equal = false;
                         break;
                     }
@@ -668,8 +673,8 @@ std::string compact_material_text(const wxString &str)
     std::string compact;
     compact.reserve(raw.size());
     for (unsigned char ch : raw) {
-        if (std::isalnum(ch))
-            compact.push_back(char(std::toupper(ch)));
+        if (Slic3r::is_ascii_alnum(ch))
+            compact.push_back(char(Slic3r::ascii_toupper(ch)));
     }
     return compact;
 }

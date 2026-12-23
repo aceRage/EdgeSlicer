@@ -39,7 +39,9 @@ bool FFPopupWindow::Show(bool show/* = true*/)
         } else {
             Unbind(wxEVT_MOUSE_CAPTURE_LOST, &FFPopupWindow::onCaptureMouseLost, this);
             Slic3r::GUI::wxGetApp().Unbind(wxEVT_ACTIVATE_APP, &FFPopupWindow::onActivateApp, this);
-            ReleaseMouse();
+            // Not after a lost capture (onCaptureMouseLost dismisses): releasing it then asserts.
+            if (HasCapture())
+                ReleaseMouse();
             OnDismiss();
         }
         return true;

@@ -4714,6 +4714,12 @@ static bool InputTextFilterCharacter(unsigned int* p_char, ImGuiInputTextFlags f
         ImGuiContext& g = *GImGui;
         const unsigned c_decimal_point = (unsigned int)g.PlatformLocaleDecimalPoint;
 
+        // Backported by ORCA from Dear ImGui 1.89.9 (ocornut/imgui#6719), limited to CharsScientific so that
+        // integer fields still drop a thousands separator. Edge: ported from OrcaSlicer #18188 (vendored edit).
+        if ((flags & ImGuiInputTextFlags_CharsScientific) && c_decimal_point < 0x80)
+            if (c == '.' || c == ',')
+                *p_char = c = c_decimal_point;
+
         // Allow 0-9 . - + * /
         if (flags & ImGuiInputTextFlags_CharsDecimal)
             if (!(c >= '0' && c <= '9') && (c != c_decimal_point) && (c != '-') && (c != '+') && (c != '*') && (c != '/'))

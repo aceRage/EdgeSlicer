@@ -1,0 +1,23 @@
+{
+    "type": "process",
+    "name": "0.20mm Strength @Sovol M1D 0.4 nozzle",
+    "inherits": "0.20mm Standard @Sovol M1D 0.4 nozzle",
+    "from": "system",
+    "setting_id": "WgB9Td2BgswsERAy",
+    "instantiation": "true",
+    "initial_layer_print_height": "0.2",
+    "top_shell_layers": "5",
+    "wall_loops": "6",
+    "min_width_top_surface": "100%",
+    "outer_wall_speed": "90",
+    "overhang_1_4_speed": "20%",
+    "overhang_2_4_speed": "30",
+    "overhang_3_4_speed": "10",
+    "overhang_4_4_speed": "10",
+    "prime_volume": "30",
+    "seam_gap": "15%",
+    "slowdown_for_curled_perimeters": "0",
+    "compatible_printers": [
+        "Sovol M1D 0.4 nozzle"
+    ]
+}

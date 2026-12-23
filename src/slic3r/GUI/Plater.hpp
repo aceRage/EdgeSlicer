@@ -1,8 +1,10 @@
 #ifndef slic3r_Plater_hpp_
 #define slic3r_Plater_hpp_
 
+#include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -256,6 +258,9 @@ public:
     std::vector<unsigned int> get_ui_ordered_filament_ids() const;
     // BBS
     void on_bed_type_change(BedType bed_type);
+    // EdgeSlicer print modes: the Print mode row under the printer follows the printer and the project (shown only
+    // for a printer with print_mode_support).
+    void update_print_mode_panel();
     void load_ams_list(std::string const & device, MachineObject* obj);
     // Static: reads only the printer, so the unit tests can build it with no window.
     static std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
@@ -482,6 +487,9 @@ public:
     // A hidden project's slice finished and its result waits for the project to be shown (the strip's tick for it).
     bool has_hidden_slice_result() const;
     int save_project(bool saveAs = false);
+    // "Copy project to...": saves a copy, the open project keeps its file, name and state.
+    int  copy_project();
+    bool copy_project_to(const boost::filesystem::path &path);
     void set_opened_from_zip(bool opened);
     bool opened_from_zip() const;
     //BBS download project by project id
@@ -681,7 +689,8 @@ public:
     // its bambu-connect:// URL scheme (Utils/BambuConnect.hpp). Connect does the printing.
     void send_to_bambu_connect(bool all_plates);
     static TriangleMesh combine_mesh_fff(const ModelObject& mo, int instance_id, std::function<void(const std::string&)> notify_func = {});
-    void export_stl(bool extended = false, bool selection_only = false, bool multi_stls = false);
+    // file_type: FT_STL, or FT_DRC for Draco files written the same way.
+    void export_stl(bool extended = false, bool selection_only = false, bool multi_stls = false, FileType file_type = FT_STL);
     // Export just the one selected part (ModelVolume) as a binary STL, in world coordinates.
     void export_stl_part();
     // Outline of the selected SVG / text part (the 2D shape it is embossed from) as DXF, in mm
@@ -779,6 +788,9 @@ public:
     void on_bed_type_change(BedType bed_type);
     bool update_filament_colors_in_full_config();
     void on_config_change(const DynamicPrintConfig &config);
+    // EdgeSlicer print modes: the sidebar's Print mode row wrote print_mode / print_mode_tool into the project config.
+    // The plate (Copy / Mirror exclusion area), the plates' slice results and the project's dirty state follow.
+    void on_print_mode_changed();
     // Owner hand test 2026-12-03 (mixed H2D 0.8 + 0.2): replace a Plate or tool process made for another nozzle size
     // (PresetBundle::replace_incompatible_plate_process, prune_nozzle_processes) and show one notification per replacement.
     // Called on project load, nozzle size changes and printer switches. The Tabs reload afterwards (CallAfter).
@@ -1066,6 +1078,39 @@ public:
     // What the slicing notification's Cancel does: stop the background process (a slice-all run
     // ends with it). False when the background process was idle (nothing to stop at this moment).
     bool cancel_slicing();
+
+    // Edge, MCP port: what OrcaSlicer #17819 records of slice requests and background runs, so a command
+    // can tell how the slice it asked for ended (Operations/RunStatus.hpp). UI thread. Export runs are not recorded.
+    // What the Slice plate / Slice all button does.
+    void request_slice(bool all_plates);
+    // Slicing, about to (an update of the background process is scheduled), or an automatic reslice is pending.
+    bool is_slicing_any() const;
+    // Why `plate` cannot be sliced as configured (its validation error), or "" when nothing holds it back.
+    std::string plate_validation_error(int plate) const;
+    // A background run, or a slice request refused before running (recorded finished, with the error).
+    struct SliceRun
+    {
+        uint64_t    seq       = 0;
+        bool        finished  = false;
+        bool        cancelled = false;
+        bool        ok        = false; // finished with a result
+        std::string error;
+        uint64_t    revision_at_finish    = 0;
+        uint64_t    request_seq_at_finish = 0;
+        uint64_t    request_seq_at_start  = 0;
+        // Started by a slice request, or by Slice all moving to its next plate. A reslice from a Preview switch or
+        // automatic slicing, or an export, also runs under the latest request number but is not that request's.
+        bool        for_request           = false;
+        int         plate                 = -1;
+    };
+    uint64_t                project_revision() const;
+    uint64_t                slice_request_seq() const;
+    // Whether a later request came while request `request_seq` was still slicing.
+    bool                    slice_request_interrupted(uint64_t request_seq) const;
+    uint64_t                slice_run_seq() const;
+    std::optional<SliceRun> slice_run(uint64_t seq) const;
+    // Counts cancel_slicing() calls, so a caller that has yet to request its slice can tell a cancel came first.
+    uint64_t                slice_cancel_seq() const;
     //BBS: update slicing context
     void update_slicing_context_to_current_partplate();
     //BBS: show object info
@@ -1075,10 +1120,9 @@ public:
     //BBS: post process string object exception strings by warning types
     void post_process_string_object_exception(StringObjectException &err);
 
-#if ENABLE_ENVIRONMENT_MAP
-    void init_environment_texture();
-    unsigned int get_environment_texture_id() const;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // The realistic view's environment map texture, the one SETTING_OPENGL_REALISTIC_ENV_MAP names, loaded on the
+    // first call and again once another is picked; 0 when disabled or when it cannot be loaded. GL context current.
+    unsigned int get_realistic_env_map_id();
 
     const BuildVolume& build_volume() const;
 

@@ -1,15 +1,20 @@
 #include "RemoteControl.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "AmsTypes.hpp"
 #include "BambuRackTemps.hpp"
 #include "DeviceControls.hpp"
 #include "FilamentCommands.hpp"
 #include "DeviceManager.hpp"
+#include "GcodeArchive.hpp"
 #include "GUI_App.hpp"
 #include "HMS.hpp"
 #include "PrintErrorCommands.hpp"
 #include "RemoteAccess.hpp"
 #include "RemoteEvents.hpp"
+#include "RemoteTimelapse.hpp"
+#include "SkipObjectsFetch.hpp"
 #include "SnapmakerLan.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "slic3r/Utils/ElegooCanvas.hpp"
@@ -24,10 +29,13 @@
 
 #include <boost/log/trivial.hpp>
 
+extern "C" BambuLib* bambulib_get(); // Printer/PrinterFileSystem.cpp: the loaded BambuSource's table
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <ctime>
 #include <cstdio>
 #include <future>
 #include <map>
@@ -229,7 +237,7 @@ static std::string tray_rgb(const std::string& rrggbbaa)
     for (size_t i = 0; i < 6; ++i)
         if (!std::isxdigit((unsigned char) rrggbbaa[i])) return std::string();
     std::string out = "#" + rrggbbaa.substr(0, 6);
-    for (char& c : out) c = (char) std::toupper((unsigned char) c);
+    for (char& c : out) c = (char) Slic3r::ascii_toupper((unsigned char) c);
     return out;
 }
 
@@ -419,7 +427,7 @@ bool speaks_sdcp(const std::string& host_type_key, const std::string& printer_mo
 {
     if (host_type_key != "elegoolink") return false;
     std::string m = printer_model;
-    std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     // The Centauri Carbon 2 / Centauri 2 speak MQTT (a different adapter in elegoo-link).
     return m.find("carbon 2") == std::string::npos && m.find("centauri 2") == std::string::npos;
 }
@@ -1135,6 +1143,8 @@ static std::pair<int, std::string> prepare_filament_u1(const Request& req, std::
 
 std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared>& out)
 {
+    // Read fresh off the GUI thread (prepare_skip_objects); RemoteAccess routes it there.
+    if (req.action == "skip_objects") return { 500, "skip_objects is prepared on the request thread" };
     if (is_filament_verb(req.action)) {
         if (req.printer.empty()) return { 400, "printer is required" };
         auto p        = std::make_shared<Prepared>();
@@ -1201,11 +1211,451 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
     return prepare_bambu(req, *a, p, out);
 }
 
+// ------------------------------------------------------------ skip objects ----
+//
+// skip objects v1 (SkipObjects.hpp). Request thread: the lists are read on the GUI thread through
+// on_main, the printer over HTTP from here.
+
+namespace skip_detail {
+
+using SkipObjects::refuse;
+using SkipObjects::Refusal;
+
+// The Moonraker printer an id names.
+struct SkipTarget
+{
+    std::string      id, name, kind, base;
+    SkipObjects::Bed preset_bed; // the printer preset's bed, for "host" / "connect" (unknown otherwise)
+};
+
+Refusal resolve_target(const std::string& printer, SkipTarget& t)
+{
+    t    = SkipTarget();
+    t.id = printer;
+    if (printer.empty() || printer.size() > 200) return refuse(404, "no_printer", "no such printer");
+
+    if (printer.compare(0, 3, "sm:") == 0) {
+        SnapmakerLan::Device d;
+        if (!SnapmakerLan::find(printer.substr(3), d)) return refuse(404, "no_printer", "no such printer: " + printer);
+        t.kind = "snapmaker";
+        t.name = d.name.empty() ? d.ip : d.name;
+        t.base = SnapmakerLan::base_url(d);
+        SnapmakerLan::Status s;
+        if (SnapmakerLan::cached_status(d, s) && s.login_required) return refuse(501, "unsupported", SkipObjects::Msg::LOGIN_REQUIRED);
+        return Refusal();
+    }
+
+    if (printer == "host" || printer == "connect" || printer.compare(0, 3, "ph:") == 0) {
+        struct Found
+        {
+            bool                            ok { false };
+            bool                            cloud_connect { false };
+            HostTarget                      h;
+            std::vector<SkipObjects::Point> shape;
+        };
+        auto f = std::make_shared<Found>();
+        const bool ran = on_main([f, printer]() {
+            std::vector<HostTarget> targets;
+            try { list_host_targets(targets); } catch (...) {}
+            for (const HostTarget& h : targets)
+                if (h.id == printer) { f->ok = true; f->h = h; break; }
+            if (!f->ok && printer == "connect") {
+                // The Device tab's connect through the Snapmaker cloud: list_host_targets leaves it
+                // out, since its address is the cloud's broker rather than the printer.
+                std::shared_ptr<PrintHost> host;
+                wxGetApp().get_connect_host(host);
+                f->cloud_connect = (bool) host;
+            }
+            // "host" is the printer preset's own print host and "connect" the printer the preset
+            // was picked for: its bed shape is the fallback when Klipper reports no axis limits.
+            PresetBundle* bundle = wxGetApp().preset_bundle;
+            if (f->ok && bundle && (printer == "host" || printer == "connect"))
+                if (const ConfigOptionPoints* area = bundle->printers.get_edited_preset().config.option<ConfigOptionPoints>("printable_area"))
+                    for (const Vec2d& v : area->values) f->shape.push_back({ v.x(), v.y() });
+        });
+        if (!ran) return refuse(503, "busy", "the slicer is busy");
+        if (!f->ok) {
+            if (f->cloud_connect) return refuse(501, "unsupported", SkipObjects::Msg::NOT_ON_LAN);
+            return refuse(404, "no_printer", "no such printer: " + printer);
+        }
+        // A ph:<id> device is read-only here, as for pause / resume / stop and the settings verbs.
+        {
+            const Refusal read_only = SkipObjects::target_refusal(printer);
+            if (read_only.refused()) return read_only;
+        }
+        // PrusaLink, an Elegoo SDCP / CC2 printer: no Moonraker, no exclude_object.
+        if (!f->h.host_type.empty()) return refuse(501, "unsupported", SkipObjects::Msg::NOT_KLIPPER);
+        t.kind       = printer == "connect" ? "connect" : "printhost";
+        t.base       = f->h.base;
+        t.preset_bed = SkipObjects::bed_from_shape(f->shape);
+        const std::string host = SnapmakerLan::host_of(f->h.base);
+        t.name = !f->h.name.empty() ? f->h.name : printer == "connect" ? "Snapmaker " + host : host;
+        if (t.base.empty()) return refuse(409, "offline", "this printer has no address");
+        return Refusal();
+    }
+
+    // A Bambu printer, by its dev_id: prepare_skip_objects and objects() take it before this.
+    return refuse(404, "no_printer", "no such printer: " + printer);
+}
+
+// ---- Bambu printers (P1) ----
+
+bool is_bambu_id(const std::string& printer)
+{
+    return !printer.empty() && printer != "host" && printer != "connect" && printer.compare(0, 3, "sm:") != 0 &&
+           printer.compare(0, 3, "ph:") != 0;
+}
+
+// GUI thread: what the push says, as the checks need it.
+SkipObjects::Bambu::Push bambu_snapshot(MachineObject* m)
+{
+    SkipObjects::Bambu::Push p;
+    if (!m) return p;
+    p.found        = true;
+    p.dev_id       = m->dev_id;
+    p.name         = m->dev_name;
+    p.online       = m->is_online();
+    p.connected    = m->is_connected() && !(m->is_lan_mode_printer() && !m->has_access_right());
+    p.supported    = m->is_support_partskip;
+    p.print_status = m->print_status;
+    p.subtask_name = m->subtask_name;
+    p.gcode_file   = m->m_gcode_file;
+    p.plate        = m->m_print_plate_idx >= 1 ? m->m_print_plate_idx : SkipObjects::Bambu::plate_from_gcode_file(m->m_gcode_file);
+    p.skipped      = m->m_partskip_ids;
+    return p;
+}
+
+// Request thread. False when the GUI thread did not answer.
+bool bambu_push(const std::string& printer, SkipObjects::Bambu::Push& out)
+{
+    auto p = std::make_shared<SkipObjects::Bambu::Push>();
+    const bool ran = on_main([p, printer]() {
+        DeviceManager* dm = wxGetApp().getDeviceManager();
+        if (dm) *p = bambu_snapshot(find_machine(dm, printer));
+    });
+    if (!ran) return false;
+    out = *p;
+    return true;
+}
+
+// The job a push names, looked up once per job (printer, name, plate): first in the skip index every
+// Bambu send leaves (SkipObjects.hpp), then in the G-code archive. A job neither knows is asked again
+// after UNMATCHED_TTL, since both are written just after the printer took the file.
+struct CachedJob
+{
+    std::string                                       key;
+    bool                                              matched { false };
+    std::string                                       path;     // the archived file; "" for an index entry
+    std::shared_ptr<const SkipObjects::Bambu::Job>    job;
+    std::chrono::steady_clock::time_point             at;
+};
+constexpr int    UNMATCHED_TTL_S = 20;
+constexpr size_t CACHED_JOBS     = 8;
+std::mutex             g_jobs_mutex;
+std::vector<CachedJob> g_jobs;
+
+std::string job_key(const SkipObjects::Bambu::Push& p)
+{
+    return p.dev_id + "\n" + p.subtask_name + "\n" + p.gcode_file + "\n" + std::to_string(p.plate);
+}
+
+// P2: the fetch of a print EdgeSlicer did not send, from the printer's own storage over the LAN
+// (SkipObjectsFetch.hpp). The storage is reached as the timelapse routes reach it (RemoteTimelapse:
+// the same refusals, the same tunnel URL, the same per-printer session lock); the fetch runs on a
+// thread of its own.
+SkipObjects::Bambu::FetchResult fetch_from_printer(const SkipObjects::Bambu::Push& push, const std::string& dest,
+                                                   const SkipObjects::Bambu::FetchLimits& limits)
+{
+    using namespace SkipObjects::Bambu;
+    using RemoteTimelapse::StorageAccess;
+    FetchResult              r;
+    RemoteTimelapse::BambuStorage st;
+    switch (RemoteTimelapse::bambu_storage(push.dev_id, st)) {
+    case StorageAccess::Ok: break;
+    case StorageAccess::NoTunnel: r.kind = FetchKind::NoTunnel; return r;
+    case StorageAccess::NotConnected: r.kind = FetchKind::NotConnected; return r;
+    case StorageAccess::NoLan: r.kind = FetchKind::NoLan; return r;
+    case StorageAccess::NoBrowsing: r.kind = FetchKind::NoBrowsing; return r;
+    case StorageAccess::NoStorage: r.kind = FetchKind::NoFile; return r;
+    case StorageAccess::Downloading:
+    case StorageAccess::SlicerBusy: r.kind = FetchKind::Busy; return r;
+    case StorageAccess::NoPrinter: r.kind = FetchKind::Failed; return r;
+    }
+    // One storage conversation with the printer at a time, whoever holds it.
+    std::shared_ptr<std::timed_mutex>  lock_of = RemoteTimelapse::bambu_session_lock(push.dev_id);
+    std::unique_lock<std::timed_mutex> lock(*lock_of, std::defer_lock);
+    if (!lock.try_lock_for(std::chrono::milliseconds(std::min<long long>(30000, limits.remaining_ms())))) {
+        r.kind = FetchKind::Busy;
+        return r;
+    }
+    TunnelTarget target;
+    target.url      = st.url;
+    target.storages = st.storages;
+    const BambuLib* lib = bambulib_get();
+    if (!lib) { r.kind = FetchKind::NoTunnel; return r; }
+    return tunnel_fetch(*lib, target, push, dest, limits);
+}
+
+SkipObjects::Bambu::Fetcher& fetcher()
+{
+    // Never destroyed: a fetch thread the exit gave up on may still finish into it.
+    static SkipObjects::Bambu::Fetcher* f = new SkipObjects::Bambu::Fetcher(fetch_from_printer, SkipObjects::Bambu::Fetcher::Options());
+    return *f;
+}
+
+// Null when no send EdgeSlicer made matches and nothing can be fetched. `footprints`: the outlines are
+// wanted too (GET /objects); an index entry always has what it has. A job neither the skip index nor
+// the archive knows is fetched from the printer (P2): the answer is then the fetched job, or a stand-in
+// saying it is being fetched or why it can't be. GET /objects waits a little for a fetch; a row and a
+// skip never do.
+std::shared_ptr<const SkipObjects::Bambu::Job> bambu_job(const SkipObjects::Bambu::Push& push, bool footprints)
+{
+    using namespace SkipObjects::Bambu;
+    const std::string key       = job_key(push);
+    const auto        now       = std::chrono::steady_clock::now();
+    std::string       path;
+    int               plate     = push.plate;
+    bool              unmatched = false;
+    {
+        std::lock_guard<std::mutex> lock(g_jobs_mutex);
+        for (const CachedJob& c : g_jobs) {
+            if (c.key != key) continue;
+            if (!c.matched) {
+                unmatched = now - c.at < std::chrono::seconds(UNMATCHED_TTL_S);
+                break;
+            }
+            if (!footprints || c.path.empty() || (c.job && c.job->has_footprints)) return c.job;
+            path  = c.path;
+            plate = c.job ? c.job->plate : plate;
+            break;
+        }
+    }
+    std::shared_ptr<const SkipObjects::Bambu::Job> job;
+    if (!unmatched) {
+        if (path.empty()) {
+            const JobLookup found = lookup_job(push, index_root(), []() {
+                std::vector<ArchiveEntry> entries;
+                for (const GcodeArchive::Record& r : GcodeArchive::list("")) {
+                    ArchiveEntry e;
+                    e.id           = r.id;
+                    e.path         = r.path;
+                    e.file_present = r.file_present;
+                    e.time         = r.time;
+                    e.json         = r.json;
+                    entries.push_back(std::move(e));
+                }
+                return entries;
+            });
+            if (found.source == JobLookup::Source::Index) {
+                job = std::make_shared<const SkipObjects::Bambu::Job>(found.job);
+                BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is skip index entry " << found.id;
+            } else if (found.source == JobLookup::Source::Archive) {
+                path  = found.path;
+                plate = found.plate;
+                BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is archive record " << found.id;
+            }
+        }
+        if (!job && !path.empty()) job = std::make_shared<const SkipObjects::Bambu::Job>(load_job(path, plate, footprints));
+        std::lock_guard<std::mutex> lock(g_jobs_mutex);
+        g_jobs.erase(std::remove_if(g_jobs.begin(), g_jobs.end(), [&key](const CachedJob& c) { return c.key == key; }), g_jobs.end());
+        CachedJob c;
+        c.key     = key;
+        c.matched = (bool) job;
+        c.path    = path;
+        c.job     = job;
+        c.at      = now;
+        g_jobs.push_back(std::move(c));
+        if (g_jobs.size() > CACHED_JOBS) g_jobs.erase(g_jobs.begin());
+    }
+    if (job) return job;
+    // P2: only while the printer prints (a row and a skip ask only then; /objects may ask any time).
+    if (!is_printing(push)) return nullptr;
+    return fetcher().job(push, std::chrono::milliseconds(footprints ? FETCH_WAIT_OBJECTS_MS : 0));
+}
+
+// The job lookup the shared calls are given (SkipObjects::Bambu::JobFn).
+SkipObjects::Bambu::JobFn bambu_job_fn()
+{
+    return [](const SkipObjects::Bambu::Push& push, bool footprints) { return bambu_job(push, footprints); };
+}
+
+// Request thread: the push, with the id asked for kept when the PC doesn't know the printer (the
+// 404's message names it). False when the GUI thread did not answer.
+bool bambu_push_for(const std::string& printer, SkipObjects::Bambu::Push& push)
+{
+    if (!bambu_push(printer, push)) return false;
+    if (!push.found) push.dev_id = printer;
+    return true;
+}
+
+Refusal prepare_bambu_skip(const Request& req, const std::vector<std::string>& ids, std::shared_ptr<Prepared>& out)
+{
+    using namespace SkipObjects::Bambu;
+    Push push;
+    if (!bambu_push_for(req.printer, push)) return refuse(503, "busy", "the slicer is busy");
+    std::vector<int> send;
+    const Refusal    r = SkipObjects::Bambu::skip_call(ids, push, bambu_job_fn(), send);
+    if (r.refused()) return r;
+
+    auto p           = std::make_shared<Prepared>();
+    p->kind          = "bambu";
+    p->action        = "skip_objects";
+    p->dry_run       = req.dry_run || env_flag("SNORCA_SEND_DRYRUN");
+    p->printer_id    = req.printer;
+    p->printer_name  = push.name;
+    p->command       = "skip_objects";
+    p->call          = "command_task_partskip";
+    p->status_before = push.print_status;
+    p->skip_int_ids  = send;
+    for (int id : send) p->skip_ids.push_back(std::to_string(id));
+    p->setting_text  = "skip " + (send.size() == 1 ? std::string("1 object") : std::to_string(send.size()) + " objects");
+    out              = p;
+    BOOST_LOG_TRIVIAL(info) << "RemoteControl: " << p->setting_text << " prepared for " << p->printer_name;
+    return Refusal();
+}
+
+ObjectsAnswer bambu_objects(const std::string& printer)
+{
+    using namespace SkipObjects::Bambu;
+    ObjectsAnswer a;
+    Push          push;
+    if (!bambu_push_for(printer, push)) {
+        a.status = 503;
+        a.body   = SkipObjects::error_json(refuse(503, "busy", "the slicer is busy")).dump();
+        return a;
+    }
+    const json who = json{ { "id", push.dev_id }, { "name", push.name }, { "kind", "bambu" } };
+    const SkipObjects::Bambu::ObjectsAnswer o = SkipObjects::Bambu::objects_call(who, push, bambu_job_fn());
+    a.status = o.status;
+    a.body   = o.body.dump();
+    return a;
+}
+
+// A fresh read of what the printer is doing and of its objects. Read-only; never a command.
+Refusal read_printer(const SkipTarget& t, SkipObjects::Reading& r)
+{
+    std::string body, error;
+    unsigned    status = 0;
+    bool        ok     = false;
+    // Larger than a status poll's answer: every object carries its outline.
+    Http::get(t.base + "/printer/objects/query?print_stats&" + SkipObjects::moonraker_query())
+        .tls_policy(Http::TlsPolicy::PrintHost) // printer: keep accepting self-signed certificates
+        .timeout_connect(3)
+        .timeout_max(8)
+        .size_limit(4u << 20)
+        .on_complete([&](std::string b, unsigned s) { body = std::move(b); status = s; ok = true; })
+        .on_error([&](std::string b, std::string e, unsigned s) { body = std::move(b); status = s; error = e; })
+        .perform_sync();
+    if (!ok) {
+        if (status == 0) return refuse(409, "offline", t.name + " did not answer" + (error.empty() ? std::string() : " (" + error + ")"));
+        return refuse(502, "printer_error", t.name + " answered HTTP " + std::to_string(status));
+    }
+    json j;
+    try {
+        j = json::parse(body);
+    } catch (...) {
+        return refuse(502, "printer_error", t.name + " sent a status that could not be read");
+    }
+    if (!j.is_object() || !j.contains("result") || !j["result"].is_object() || !j["result"].contains("status") ||
+        !j["result"]["status"].is_object())
+        return refuse(502, "printer_error", t.name + " sent a status that could not be read");
+    const json& st = j["result"]["status"];
+    r.state.clear();
+    if (st.contains("print_stats") && st["print_stats"].is_object() && st["print_stats"].contains("state") &&
+        st["print_stats"]["state"].is_string())
+        r.state = st["print_stats"]["state"].get<std::string>();
+    r.skip = SkipObjects::parse_status(st);
+    r.bed  = SkipObjects::parse_bed(st);
+    if (!r.bed.known) r.bed = t.preset_bed;
+    return Refusal();
+}
+
+// The read the shared calls are given (SkipObjects::ReadFn).
+SkipObjects::ReadFn read_fn(const SkipTarget& t)
+{
+    return [t](SkipObjects::Reading& r) { return read_printer(t, r); };
+}
+
+} // namespace skip_detail
+
+SkipObjects::Refusal prepare_skip_objects(const Request& req, std::shared_ptr<Prepared>& out)
+{
+    using namespace skip_detail;
+    std::vector<std::string> ids;
+    Refusal                  r = SkipObjects::check_form(req.ids, req.confirm, ids);
+    if (r.refused()) return r;
+    if (is_bambu_id(req.printer) && req.printer.size() <= 200) return prepare_bambu_skip(req, ids, out);
+    SkipTarget t;
+    r = resolve_target(req.printer, t);
+    if (r.refused()) return r;
+    SkipObjects::Reading     reading;
+    std::vector<std::string> named;
+    r = SkipObjects::skip_call(ids, read_fn(t), reading, named);
+    if (r.refused()) return r;
+
+    auto p              = std::make_shared<Prepared>();
+    p->kind             = t.kind;
+    p->action           = "skip_objects";
+    p->dry_run          = req.dry_run || env_flag("SNORCA_SEND_DRYRUN");
+    p->printer_id       = req.printer;
+    p->printer_name     = t.name;
+    p->is_setting       = true; // a script with no MQTT fallback; run() reports setting and script
+    p->skip_ids         = named;
+    p->script           = SkipObjects::script(named);
+    p->setting_text     = "skip " + (named.size() == 1 ? std::string("1 object") : std::to_string(named.size()) + " objects");
+    p->url              = t.base + "/printer/gcode/script?script=" + Http::url_encode(p->script);
+    p->moonraker_method = "printer.gcode.script";
+    p->status_before    = reading.state;
+    out                 = p;
+    BOOST_LOG_TRIVIAL(info) << "RemoteControl: " << p->setting_text << " prepared for " << p->printer_name;
+    return Refusal();
+}
+
+json bambu_skip_row(const json& push_json)
+{
+    return SkipObjects::Bambu::row_call(SkipObjects::Bambu::push_from_json(push_json), skip_detail::bambu_job_fn());
+}
+
+SkipObjects::Bambu::Push bambu_skip_push(MachineObject* m) { return skip_detail::bambu_snapshot(m); }
+
+json skip_row(const std::string& printer)
+{
+    using namespace skip_detail;
+    if (is_bambu_id(printer) && printer.size() <= 200) {
+        SkipObjects::Bambu::Push push;
+        if (!bambu_push_for(printer, push)) return SkipObjects::unavailable_json("offline", SkipObjects::Msg::OFFLINE);
+        return SkipObjects::Bambu::row_call(push, bambu_job_fn());
+    }
+    SkipTarget    t;
+    const Refusal target = resolve_target(printer, t);
+    return SkipObjects::row_call(printer, target, read_fn(t));
+}
+
+ObjectsAnswer objects(const std::string& printer)
+{
+    using namespace skip_detail;
+    ObjectsAnswer a;
+    if (is_bambu_id(printer) && printer.size() <= 200) return bambu_objects(printer);
+    SkipTarget    t;
+    const Refusal r = resolve_target(printer, t);
+    if (r.refused()) {
+        a.status = r.status;
+        a.body   = SkipObjects::error_json(r).dump();
+        return a;
+    }
+    const json                who = json{ { "id", t.id }, { "name", t.name }, { "kind", t.kind } };
+    const SkipObjects::Answer o   = SkipObjects::objects_call(who, read_fn(t));
+    a.status = o.status;
+    a.body   = o.body.dump();
+    return a;
+}
+
 // -------------------------------------------------------------------- run ----
 
 // What the phone is told while the command is in flight.
 static std::string error_wait_text(const std::shared_ptr<Prepared>& p)
 {
+    if (p->action == "skip_objects") return "waiting for the printer to list the objects as skipped";
     if (p->is_error_action || p->is_setting) return "waiting for the printer to answer";
     if (p->action == "pause")  return "waiting for the printer to pause";
     if (p->action == "resume") return "waiting for the printer to resume";
@@ -1259,6 +1709,34 @@ static void watch_bambu(std::shared_ptr<Prepared> p, json& result)
         result["printer_error"] = { { "code", error_code_text(w->err) }, { "message", w->err_text } };
 }
 
+// After a skip: a few seconds watching the printer's s_obj for the objects sent. Seeing them is
+// reported ("skipped"); not seeing them yet is not a failure - the next status push may bring them.
+static void watch_skip(std::shared_ptr<Prepared> p, json& result)
+{
+    struct Watch { std::mutex m; bool seen { false }; std::vector<int> reported; };
+    auto w = std::make_shared<Watch>();
+    for (int i = 0; i < 10; ++i) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        on_main([w, p]() {
+            DeviceManager* dm = wxGetApp().getDeviceManager();
+            MachineObject* obj = dm ? find_machine(dm, p->printer_id) : nullptr;
+            if (!obj) return;
+            std::lock_guard<std::mutex> lock(w->m);
+            w->reported = obj->m_partskip_ids;
+            bool all    = true;
+            for (int id : p->skip_int_ids)
+                if (std::find(w->reported.begin(), w->reported.end(), id) == w->reported.end()) all = false;
+            w->seen = all;
+        }, 3000);
+        std::lock_guard<std::mutex> lock(w->m);
+        if (w->seen) break;
+    }
+    std::lock_guard<std::mutex> lock(w->m);
+    result["printer_state"] = w->seen ? "skipped" : "unknown";
+    result["skipped_now"]   = w->reported;
+    if (!w->seen) result["note"] = "the printer has not listed the objects as skipped yet";
+}
+
 static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
 {
     json result;
@@ -1273,6 +1751,12 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
         result["err"]          = p->err_code;
         result["err_arg"]      = p->err_arg;
         result["job_id"]       = p->job_id;
+    }
+    if (p->action == "skip_objects") {
+        result["setting"] = p->setting_text;
+        result["ids"]     = p->skip_ids;
+        // What goes over MQTT, bar the sequence id.
+        result["args"]    = { { "payload", SkipObjects::Bambu::skip_command(p->skip_int_ids, "") } };
     }
     if (p->is_setting) {
         result["setting"] = p->setting_text;
@@ -1344,6 +1828,13 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
             else                                       *rc = -3; // no path here builds one of the rest
             return;
         }
+        if (p->action == "skip_objects") {
+            // The same last-moment check as the error actions: a print that ended in between
+            // has nothing left to skip, and the ids would land on whatever runs next.
+            if (obj->print_status != "RUNNING" && obj->print_status != "PAUSE") { *rc = -4; return; }
+            *rc = obj->command_task_partskip(p->skip_int_ids);
+            return;
+        }
         if (p->is_setting) {
             // Exactly the calls the Device tab's own controls make (StatusPanel::on_set_bed_temp,
             // send_nozzle_temp, on_set_chamber_temp, the speed popup, on_lamp_switch, FanControl).
@@ -1375,6 +1866,7 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
     }, 10000);
     result["result_code"] = *rc;
     if (!ran) { sink.done(false, "the PC did not send the command in time", result); return; }
+    if (*rc == -4) { sink.done(false, p->printer_name + " is no longer printing, so nothing was sent", result); return; }
     if (*rc == -2) {
         // Either the code moved on or, for the two verbs built from it, the printer's details for
         // this error went with it - which only happens when the error itself is gone, since the
@@ -1391,6 +1883,12 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
     // A setting is one publish with nothing to watch for: the new target, level or switch shows up
     // in the printer's next status push, which the phone's next refresh reads.
     if (p->is_setting) { sink.done(true, "", result); return; }
+    if (p->action == "skip_objects") {
+        sink.progress(60, error_wait_text(p));
+        watch_skip(p, result);
+        sink.done(true, "", result);
+        return;
+    }
     sink.progress(60, error_wait_text(p));
     watch_bambu(p, result);
     if (result["printer_state"] == "error") {
@@ -1425,6 +1923,7 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
         result["setting"] = p->setting_text;
         result["script"]  = p->script;
     }
+    if (!p->skip_ids.empty()) result["ids"] = p->skip_ids;
     if (p->dry_run) {
         result["dry_run"] = true;
         sink.progress(99, "dry run: nothing was sent");
@@ -1562,6 +2061,11 @@ static void run_elegoo(std::shared_ptr<Prepared> p, Sink& sink)
 
 void run(std::shared_ptr<Prepared> p, Sink sink)
 {
+    // Agent test mode: no command reaches a printer.
+    if (Slic3r::AgentTestMode::refuse("printer control")) {
+        sink.done(false, Slic3r::AgentTestMode::refusal("printer control"), json::object());
+        return;
+    }
     try {
         if (p->kind == "bambu")       run_bambu(p, sink);
         else if (p->kind == "elegoo") run_elegoo(p, sink);
@@ -1617,6 +2121,9 @@ void describe_bambu(MachineObject* m, json& p)
     p["controls"]   = DeviceControls::to_json(bambu_caps(m));
     p["ams"]        = ams_json(m);
     p["ext_spools"] = ext_spools_json(m);
+    // Skipping objects (P1): the push as the checks need it. The request thread answers the row's
+    // skip_objects from it (bambu_skip_row), reading the archive off this thread.
+    p[BAMBU_SKIP_PUSH] = SkipObjects::Bambu::push_to_json(skip_detail::bambu_snapshot(m));
 }
 
 void list_host_targets(std::vector<HostTarget>& out)
@@ -1807,6 +2314,8 @@ void describe_hosts(const std::vector<HostTarget>& targets, json& printers, bool
             for (json& p : printers)
                 if (p.is_object() && p.value("id", std::string()) == t.id) {
                     ElegooCc2::fill_row(s, p, ElegooCc2Monitor::stale_after_s());
+                    p["watched"] = false; // the CC2's status path is not verified yet (Work List D12)
+                    p["skip_objects"] = SkipObjects::unavailable_json("unsupported", SkipObjects::Msg::NOT_KLIPPER);
                     break;
                 }
             continue;
@@ -1815,6 +2324,11 @@ void describe_hosts(const std::vector<HostTarget>& targets, json& printers, bool
         for (json& p : printers)
             if (p.is_object() && p.value("id", std::string()) == t.id) {
                 Sdcp::fill_row(s, t.base, p);
+                // Watched only over a live connection that has said what it is doing; what it said
+                // at the last check-in is not a current fact (the Work List, design 4.2 rule 3).
+                p["watched"]   = s.connected && p.contains("print_status");
+                p["status_at"] = p["watched"].get<bool>() ? (long long) std::time(nullptr) : 0LL;
+                p["skip_objects"] = SkipObjects::unavailable_json("unsupported", SkipObjects::Msg::NOT_KLIPPER);
                 break;
             }
     }
@@ -1857,7 +2371,7 @@ static void describe_moonraker_hosts(const std::vector<HostTarget>& targets, jso
             // up to DeviceControls::MAX_KLIPPER_TOOLS). Never a command.
             std::string body;
             if (moonraker_http(t.base + "/printer/objects/query?print_stats&heater_bed&" + DeviceControls::klipper_extruders_query() + "&" +
-                                   DeviceControls::moonraker_controls_query(),
+                                   DeviceControls::moonraker_controls_query() + "&" + SkipObjects::moonraker_query(),
                                false, body, a.error, 2)) {
                 const json j = parse_or_raw(body);
                 if (j.is_object()) {
@@ -1887,12 +2401,19 @@ static void describe_moonraker_hosts(const std::vector<HostTarget>& targets, jso
         const DeviceControls::Caps caps = (answered && !a.prusalink) ? DeviceControls::moonraker_caps(a.status) : DeviceControls::Caps();
         if (a.asked) remember_probe(t.base, answered, state, caps);
         const bool is_device = t.id.compare(0, 3, "ph:") == 0; // a print-host device, not the preset
+        // The Work List (design 4.2 rule 3): an answer just now is a watched fact; no answer is not.
+        (*entry)["watched"]   = answered;
+        (*entry)["status_at"] = answered ? (long long) std::time(nullptr) : 0LL;
         if (answered) {
             if (a.prusalink) {
                 fill_from_prusalink(a.pl, *entry);
+                (*entry)["skip_objects"] = SkipObjects::unavailable_json("unsupported", SkipObjects::Msg::NOT_KLIPPER);
             } else {
                 fill_from_print_stats(a.stats, *entry);
                 fill_from_heaters(a.status, *entry);
+                // Skip objects v1: the same answer carries exclude_object. A ph: device is read-only
+                // here, as for pause / resume / stop (host_row_json says unsupported for it).
+                (*entry)["skip_objects"] = SkipObjects::host_row_json(t.id, state, SkipObjects::parse_status(a.status));
                 // The settings a Moonraker printer takes from the phone. Only the preset's host and
                 // the Device tab's connect can be told anything (a ph: device is read-only here).
                 if (!is_device && !caps.heaters.empty()) (*entry)["controls"] = DeviceControls::to_json(caps);
@@ -1916,6 +2437,7 @@ static void describe_moonraker_hosts(const std::vector<HostTarget>& targets, jso
             (*entry)["can_stop"]    = false;
             (*entry)["print_error"] = nullptr;
             if (!error.empty()) (*entry)["status_error"] = error;
+            (*entry)["skip_objects"] = SkipObjects::unavailable_json("offline", SkipObjects::Msg::OFFLINE);
         }
     }
 }

@@ -1,4 +1,5 @@
 #include "Downloader.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "GUI_App.hpp"
 #include "NotificationManager.hpp"
 #include "format.hpp"
@@ -21,6 +22,7 @@ namespace GUI {
 namespace {
 void open_folder(const std::string& path)
 {
+	if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
 	// Code taken from NotificationManager.cpp
 
 	// Execute command to open a file explorer, platform dependent.

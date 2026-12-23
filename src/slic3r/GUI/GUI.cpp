@@ -1,4 +1,5 @@
 #include "GUI.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/PresetQuarantine.hpp"
 
 #include <boost/filesystem/path.hpp>
@@ -18,6 +19,7 @@
 
 #include <wx/filename.h>
 #include <wx/filesys.h>
+#include <wx/weakref.h>
 
 #if __APPLE__
 #import <IOKit/pwr_mgt/IOPMLib.h>
@@ -209,9 +211,11 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
 			}
 #endif
 			else if (config.def()->get(opt_key)->gui_flags.compare("serialized") == 0) {
-				std::string str = boost::any_cast<std::string>(value);
                 std::vector<std::string> values {};
-                if (!str.empty()) {
+                // An option without a text field hands over its entries as they are.
+                if (const auto* entries = boost::any_cast<std::vector<std::string>>(&value))
+                    values = *entries;
+                else if (std::string str = boost::any_cast<std::string>(value); !str.empty()) {
 				    if (str.back() == ';') str.pop_back();
 				    // Split a string to multiple strings by a semi - colon.This is the old way of storing multi - string values.
 				    // Currently used for the post_process config value only.
@@ -290,8 +294,14 @@ void show_error(wxWindow* parent, const wxString& message, bool has_code_excerpt
         RemoteAccess::get().note_attention("show_error: " + std::string(message.ToUTF8().data()).substr(0, 120), "not shown");
         return;
     }
-    wxGetApp().CallAfter([=] {
-        ErrorDialog msg(parent, message, has_code_excerpts);
+    // Orca #18356: the parent may be destroyed before the deferred call runs (bed shape dialog
+    // closed with invalid input), so keep a weak reference instead of the raw pointer.
+    wxWeakRef<wxWindow> weak_parent(parent);
+    const bool has_parent = parent != nullptr;
+    wxGetApp().CallAfter([weak_parent, has_parent, message, has_code_excerpts] {
+        if (has_parent && !weak_parent)
+            return;
+        ErrorDialog msg(weak_parent.get(), message, has_code_excerpts);
         msg.ShowModal();
     });
 }
@@ -607,6 +617,7 @@ void login()
 
 void desktop_open_datadir_folder()
 {
+	if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
 	// Execute command to open a file explorer, platform dependent.
 	// FIXME: The const_casts aren't needed in wxWidgets 3.1, remove them when we upgrade.
 
@@ -655,6 +666,7 @@ void desktop_open_datadir_folder()
 
 void desktop_open_any_folderEx(const std::string& path)
 {
+    if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
 #ifdef _WIN32
     wxString widepath = wxString::FromUTF8(path);
     widepath.Replace("/", "\\");
@@ -667,6 +679,7 @@ void desktop_open_any_folderEx(const std::string& path)
 
 void desktop_open_folder(const std::string& path)
 {
+    if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
 #ifdef _WIN32
     wxString widepath = wxString::FromUTF8(path);
     wxString cmd = L"explorer \"" + widepath + L"\"";
@@ -682,6 +695,7 @@ void desktop_open_folder(const std::string& path)
 
 void desktop_open_any_folder( const std::string& path )
 {
+    if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
     // Execute command to open a file explorer, platform dependent.
     // FIXME: The const_casts aren't needed in wxWidgets 3.1, remove them when we upgrade.
 

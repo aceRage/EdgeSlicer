@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "libslic3r/AgentTestMode.hpp"
 #include <stdlib.h>
 #if defined(_MSC_VER) || defined(_WIN32)
 #include <Windows.h>
@@ -354,6 +355,10 @@ std::string NetworkAgent::get_libpath_in_current_directory(std::string library_n
 
 int NetworkAgent::initialize_network_module(bool using_backup)
 {
+    // Agent test mode: the network plug-in is never loaded (GUI_App::on_init_network() does not get here; this
+    // holds for any other caller).
+    if (Slic3r::AgentTestMode::refuse("network plug-in load"))
+        return -1;
     //int ret = -1;
     std::string library;
     std::string data_dir_str = data_dir();

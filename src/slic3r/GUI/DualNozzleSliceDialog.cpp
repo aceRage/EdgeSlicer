@@ -1,4 +1,5 @@
 #include "DualNozzleSliceDialog.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "DualNozzleLayout.hpp"
@@ -142,8 +143,8 @@ double tray_cost(const ProjectFilament &f, const Tray &t)
 {
     double cost = color_distance(f.color, t.color);
     std::string a = f.type, b = t.type;
-    std::transform(a.begin(), a.end(), a.begin(), ::toupper);
-    std::transform(b.begin(), b.end(), b.begin(), ::toupper);
+    std::transform(a.begin(), a.end(), a.begin(), Slic3r::ascii_toupper<char>);
+    std::transform(b.begin(), b.end(), b.begin(), Slic3r::ascii_toupper<char>);
     if (!a.empty() && !b.empty() && a != b)
         cost += 500.;
     return cost;

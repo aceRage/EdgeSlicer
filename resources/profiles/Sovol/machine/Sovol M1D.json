@@ -1,0 +1,14 @@
+{
+    "type": "machine_model",    
+    "name": "Sovol M1D",
+    "model_id": "Sovol-M1D",
+    "nozzle_diameter": "0.4;0.2;0.6;0.8",
+    "machine_tech": "FFF",
+    "family": "Sovol",
+	"default_bed_type": "Textured PEI Plate",
+	"not_support_bed_type": "Smooth Cool Plate;Textured Cool Plate",
+    "bed_model": "sovol_m1d_buildplate_model.stl",
+    "bed_texture": "sovol_m1d_buildplate_texture.png",
+    "hotend_model": "",    
+    "default_materials": "M1D PLA;M1D ABS;M1D PLA-CF;M1D PLA-Silk;M1D PETG;M1D ASA;M1D PC;M1D PVA;M1D PA;M1D PA-CF;M1D TPU-80A;M1D TPU-85A;M1D TPU-90A;M1D TPU-95A"
+}

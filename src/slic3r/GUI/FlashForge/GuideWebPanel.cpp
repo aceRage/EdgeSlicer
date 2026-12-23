@@ -1,4 +1,5 @@
 #include "GuideWebPanel.h"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include <wx/dcbuffer.h>
@@ -93,7 +94,7 @@ GuideWebPanel::GuideWebPanel(wxWindow* parent, wxWindowID id) :
         Layout();
     });
     Bind(wxEVT_WEBVIEW_NEWWINDOW, [&](wxWebViewEvent& event) { 
-        wxLaunchDefaultBrowser(event.GetURL(), wxBROWSER_NEW_WINDOW);
+        Slic3r::GUI::launch_default_browser(event.GetURL(), wxBROWSER_NEW_WINDOW);
     });
 }
 

@@ -53,7 +53,7 @@ ExPolygons flip(const ExPolygons &shape, bool mirror_x)
             add(h);
     }
     // Contours and holes are found again by the even-odd rule, whatever the orientation is now
-    return union_ex(polygons, ClipperLib::pftEvenOdd);
+    return union_ex(polygons, pftEvenOdd);
 }
 
 ExPolygons without_holes(const ExPolygons &shape)
@@ -75,12 +75,12 @@ Silhouette build_silhouette(const ExPolygons &source, const SilhouetteParams &pa
     shape = union_ex(shape);
 
     if (params.close_gaps > 0.)
-        shape = closing_ex(shape, scaled_f(params.close_gaps / 2.), ClipperLib::jtRound);
+        shape = closing_ex(shape, scaled_f(params.close_gaps / 2.), jtRound);
     if (params.fill_holes)
         shape = without_holes(shape);
     if (params.min_feature > 0.) {
         // Miter join keeps the corners of the outline sharp
-        ExPolygons opened = opening_ex(shape, scaled_f(params.min_feature / 2.), ClipperLib::jtMiter, 3.);
+        ExPolygons opened = opening_ex(shape, scaled_f(params.min_feature / 2.), jtMiter, 3.);
         out.removed       = diff_ex(shape, opened);
         shape             = std::move(opened);
     }
@@ -114,7 +114,7 @@ double longest_side_mm(const ExPolygons &shape, double *width = nullptr, double 
 // Ring around the shape: the inner side is the shape itself
 ExPolygons ring(const ExPolygons &shape, double thickness)
 {
-    return diff_ex(offset_ex(shape, scaled_f(thickness), ClipperLib::jtRound), shape);
+    return diff_ex(offset_ex(shape, scaled_f(thickness), jtRound), shape);
 }
 
 ExPolygons brace_bars(const ExPolygons &silhouette, const CookieCutterParams &p)
@@ -140,7 +140,7 @@ ExPolygons brace_bars(const ExPolygons &silhouette, const CookieCutterParams &p)
     add_bars(w, true);
     add_bars(h, false);
     // The bars reach half way into the blade, so they are joined with it
-    return intersection_ex(union_ex(bars), offset_ex(silhouette, scaled_f(p.blade_thickness / 2.), ClipperLib::jtRound));
+    return intersection_ex(union_ex(bars), offset_ex(silhouette, scaled_f(p.blade_thickness / 2.), jtRound));
 }
 
 } // namespace
@@ -398,7 +398,7 @@ ExPolygons mirror_x(const ExPolygons &shape)
         for (const Polygon &h : e.holes)
             add(h);
     }
-    return union_ex(polygons, ClipperLib::pftEvenOdd);
+    return union_ex(polygons, pftEvenOdd);
 }
 
 // Gaps between the colour areas of a picture narrower than this are closed [in mm]
@@ -413,13 +413,13 @@ ExPolygons around_picture(const ExPolygons &plate, const ExPolygons &picture)
 {
     if (picture.empty())
         return plate;
-    const ExPolygons covered = closing_ex(picture, scaled_f(PICTURE_GAP / 2.), ClipperLib::jtMiter, 3.);
+    const ExPolygons covered = closing_ex(picture, scaled_f(PICTURE_GAP / 2.), jtMiter, 3.);
     ExPolygons       out;
     for (ExPolygon &piece : diff_ex(plate, covered)) {
         if (piece.area() * SCALING_FACTOR * SCALING_FACTOR < PICTURE_MIN_AREA)
             continue;
         // thinner than the gap everywhere
-        if (opening_ex(ExPolygons{piece}, scaled_f(PICTURE_GAP / 4.), ClipperLib::jtMiter, 3.).empty())
+        if (opening_ex(ExPolygons{piece}, scaled_f(PICTURE_GAP / 4.), jtMiter, 3.).empty())
             continue;
         out.push_back(std::move(piece));
     }
@@ -431,7 +431,7 @@ ExPolygons inset(const ExPolygons &shape, double distance)
     if (distance <= 0.)
         return shape;
     // Miter join: the inner corners of the wall follow the outline
-    return offset_ex(shape, -scaled_f(distance), ClipperLib::jtMiter, 3.);
+    return offset_ex(shape, -scaled_f(distance), jtMiter, 3.);
 }
 
 } // namespace
@@ -463,7 +463,7 @@ OutlineBoxSections outline_box_sections(const ExPolygons &silhouette, const std:
     const OutlineBoxParams p = sanitize(params);
     out.cavity = inset(silhouette, p.wall);
     out.wall   = diff_ex(silhouette, out.cavity);
-    out.lid    = p.lid_overhang > 0. ? offset_ex(silhouette, scaled_f(p.lid_overhang), ClipperLib::jtRound) : silhouette;
+    out.lid    = p.lid_overhang > 0. ? offset_ex(silhouette, scaled_f(p.lid_overhang), jtRound) : silhouette;
     ExPolygons lip_outer = inset(silhouette, p.wall + p.clearance);
     out.lip              = diff_ex(lip_outer, inset(lip_outer, p.lip_thickness));
 
@@ -476,7 +476,7 @@ OutlineBoxSections outline_box_sections(const ExPolygons &silhouette, const std:
             if (!used.empty())
                 shape = diff_ex(shape, used);
             if (!shape.empty())
-                shape = opening_ex(shape, scaled_f(DECORATION_MIN_WIDTH / 2.), ClipperLib::jtMiter, 3.);
+                shape = opening_ex(shape, scaled_f(DECORATION_MIN_WIDTH / 2.), jtMiter, 3.);
             if (!shape.empty())
                 used = union_ex(used, shape);
             out.decoration.push_back(std::move(shape));
@@ -645,7 +645,7 @@ std::vector<ExPolygons> picture_levels(const ExPolygons &silhouette, const std::
         if (!used.empty())
             shape = diff_ex(shape, used);
         if (!shape.empty())
-            shape = opening_ex(shape, scaled_f(DECORATION_MIN_WIDTH / 2.), ClipperLib::jtMiter, 3.);
+            shape = opening_ex(shape, scaled_f(DECORATION_MIN_WIDTH / 2.), jtMiter, 3.);
         if (!shape.empty())
             used = union_ex(used, shape);
         out.push_back(std::move(shape));
@@ -863,7 +863,7 @@ ClickerSections clicker_sections(const ExPolygons &silhouette, const std::vector
     out.needed_radius = MX_POCKET / 2. * std::sqrt(2.) + CLICKER_MIN_WALL;
     out.pocket        = {square_at(out.switch_position, MX_POCKET)};
     out.opening       = {square_at(out.switch_position, MX_OPENING + 2. * p.socket_fit)};
-    out.fits          = diff_ex(offset_ex(out.pocket, scaled_f(CLICKER_MIN_WALL), ClipperLib::jtMiter, 3.), silhouette).empty();
+    out.fits          = diff_ex(offset_ex(out.pocket, scaled_f(CLICKER_MIN_WALL), jtMiter, 3.), silhouette).empty();
 
     out.body = silhouette;
     if (p.keyring) {
@@ -871,7 +871,7 @@ ClickerSections clicker_sections(const ExPolygons &silhouette, const std::vector
         keyring_tab(silhouette, p.keyring_angle, tab, hole);
         out.body = diff_ex(union_ex(silhouette, tab), hole);
     }
-    out.cap  = p.cap_overhang > 0. ? offset_ex(silhouette, scaled_f(p.cap_overhang), ClipperLib::jtRound) : silhouette;
+    out.cap  = p.cap_overhang > 0. ? offset_ex(silhouette, scaled_f(p.cap_overhang), jtRound) : silhouette;
     out.post = stem_post(out.switch_position, p.stem_fit);
     if (p.decoration && !detail.empty())
         out.decoration = picture_levels(silhouette, detail, p.decoration_margin);

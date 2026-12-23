@@ -31,7 +31,13 @@ public:
 private:
     Axis m_axis;
     double m_angle{ 0.0 };
+    // Edge: m_center is where the ring is drawn and the angle is measured; m_pivot the selection's bounding sphere
+    // centre. They differ only when a big part seen up close has its centre near or off the edge of the view and the
+    // ring follows the view (init_data_from_selection()). Selection::rotate() turns about its own pivot, so the drawn
+    // centre changes nothing but where the ring shows.
     Vec3d m_center{ Vec3d::Zero() };
+    Vec3d m_pivot{ Vec3d::Zero() };
+    GLModel m_follow_leader;
     float m_radius{ 0.0f };
     float m_snap_coarse_in_radius{ 0.0f };
     float m_snap_coarse_out_radius{ 0.0f };
@@ -85,7 +91,12 @@ public:
     // around (the angle grows counter-clockwise looking against it) and the centre of the ring, as
     // set up by the last start_dragging() or render().
     Vec3d get_world_axis() const;
-    const Vec3d &get_center() const { return m_center; }
+    // The selection's centre (the rotation pivot), not where a ring that follows the view is drawn.
+    const Vec3d &get_center() const { return m_pivot; }
+
+    // Edge: the ring's radius for a selection with this bounding sphere radius around `center`: the sphere plus
+    // Offset, kept within a range on screen (GizmoViewSize.hpp). The Text / SVG handles use it for their arrows.
+    static float view_ring_radius(double bounding_sphere_radius, const Vec3d& center);
 
     /// <summary>
     /// Postpone to Grabber for move

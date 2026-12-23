@@ -1,4 +1,5 @@
 #include "StartupProfile.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -18,7 +19,7 @@ bool startup_profile_enabled()
 
         std::string normalized(value);
         std::transform(normalized.begin(), normalized.end(), normalized.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                       [](unsigned char c) { return static_cast<char>(Slic3r::ascii_tolower(c)); });
         return normalized == "1" || normalized == "true" || normalized == "yes" || normalized == "on";
     }();
     return enabled;

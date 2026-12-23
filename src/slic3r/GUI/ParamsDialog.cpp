@@ -2,10 +2,17 @@
 #include "I18N.hpp"
 #include "ParamsPanel.hpp"
 #include "GUI_App.hpp"
+#include "MainFrame.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
 
 #include "libslic3r/Utils.hpp"
+
+#include <boost/log/trivial.hpp>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace pt = boost::property_tree;
 typedef pt::ptree JSON;
@@ -29,10 +36,28 @@ ParamsDialog::ParamsDialog(wxWindow * parent)
 	Center();
     Bind(wxEVT_SHOW, [this](auto &event) {
         if (IsShown()) {
+            // On Windows wxEVT_SHOW also arrives when the owner window is minimised or restored
+            // (WM_SHOWWINDOW with SW_PARENTCLOSING / SW_PARENTOPENING) while IsShown() stays true.
+            // A second disabler here used to overwrite the first, which was never deleted, so the
+            // main window stayed disabled after this dialog closed.
+            if (m_winDisabler != nullptr) {
+                BOOST_LOG_TRIVIAL(warning) << "ParamsDialog: show event while already shown (event shown "
+                                           << event.IsShown() << "); keeping the existing window disabler";
+                return;
+            }
+#ifdef _WIN32
+            // Created before the main window is shown, so wx left the dialog without an owner and the main window
+            // could cover it, e.g. when a dropdown opens. Own it only while shown: a hidden owned dialog appears
+            // in the taskbar peek of the main window (#17124).
+            ::SetWindowLongPtr(GetHWND(), GWLP_HWNDPARENT, LONG_PTR(wxGetApp().mainframe->GetHWND()));
+#endif
             m_winDisabler = new wxWindowDisabler(this);
         } else {
             delete m_winDisabler;
             m_winDisabler = nullptr;
+#ifdef _WIN32
+            ::SetWindowLongPtr(GetHWND(), GWLP_HWNDPARENT, 0);
+#endif
         }
     });
 	Bind(wxEVT_CLOSE_WINDOW, [this](auto& event) {

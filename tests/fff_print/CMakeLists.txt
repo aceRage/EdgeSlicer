@@ -9,10 +9,13 @@ add_executable(${_TEST_NAME}_tests
 	test_infill_retraction_mode.cpp
 	test_overhang_overrides.cpp
 	test_fill.cpp
+	test_lightning_regions.cpp
 	test_narrow_solid_infill.cpp
 	test_flow.cpp
+	test_small_area_infill_flow_compensation.cpp
 	test_gcode.cpp
 	test_cooling.cpp
+	test_layer_time_smoothing_custom_gcode.cpp
 	test_bambu_cooling.cpp
 	test_mass_limited_acceleration.cpp
 	test_min_layer_time_pause.cpp
@@ -29,6 +32,7 @@ add_executable(${_TEST_NAME}_tests
 	test_gcodeprocessor_times.cpp
 	test_gcodewriter.cpp
 	test_avoid_crossing_perimeters.cpp
+	test_avoid_crossing_walls.cpp
 	test_input_shaping.cpp
 	test_calib_gcode.cpp
 	test_temp_retract_grid.cpp
@@ -44,6 +48,7 @@ add_executable(${_TEST_NAME}_tests
 	test_exclude_object_tolerance.cpp
 	test_gcode_file_header.cpp
 	test_tower_labels_and_order.cpp
+	test_tool_change_skip_block.cpp
 	test_small_print_options.cpp
 	test_locked_zag_width_validation.cpp
 	test_preload_validate.cpp
@@ -55,6 +60,7 @@ add_executable(${_TEST_NAME}_tests
 	test_wipe_tower_data.cpp
 	test_object_prime_towers.cpp
 	test_u1_multiace.cpp
+	test_u1_tower_precool.cpp
 	test_nozzle_process_gcode.cpp
 	test_tool_slots_gcode.cpp
 	test_nozzle_widths_gcode.cpp
@@ -72,11 +78,13 @@ add_executable(${_TEST_NAME}_tests
 	test_bbs_tower_leftovers.cpp
 	test_alm_tower.cpp
 	test_mixed_sublayer_slice.cpp
+	test_mixed_feature_filaments.cpp
 	test_bs29_keys.cpp
 	test_polyholes.cpp
 	test_precise_z_height.cpp
 	test_printobject.cpp
 	test_spiral_vase_bottom.cpp
+	test_spiral_vase.cpp
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
 	test_brim_filament.cpp
@@ -93,8 +101,11 @@ add_executable(${_TEST_NAME}_tests
 	test_offset_layers.cpp
 	test_curved_tops.cpp
 	test_surface_filaments.cpp
+	test_feature_filament_parts.cpp
 	test_overlap_carving.cpp
 	test_perimeters.cpp
+	test_first_layer_infill_first.cpp
+	test_resin_rim.cpp
 	test_counterbore_bridging.cpp
 	test_extra_perimeters.cpp
 	test_seam_position.cpp
@@ -111,7 +122,11 @@ add_executable(${_TEST_NAME}_tests
 	test_low_ram_release.cpp
 	test_post_process_after_slicing.cpp
 	test_tree_support.cpp
+	test_tree_support_path_anchors.cpp
 	test_organic_foot_gap.cpp
+	test_organic_group_interface.cpp
+	test_ooze_prevention_bambu.cpp
+	test_support_overlap_check.cpp
 	test_support_interface.cpp
 	test_support_patterns.cpp
 	test_stabilizers.cpp
@@ -119,6 +134,10 @@ add_executable(${_TEST_NAME}_tests
 	test_stabilizers_v2.cpp
 	test_stabilizers_without_supports.cpp
 	test_support_fins.cpp
+	test_support_anchors.cpp
+	test_brim_fins.cpp
+	test_object_anchors_fins.cpp
+	test_brim_fin_bake.cpp
 	test_fin_bake.cpp
 	test_fin_walls.cpp
 	test_fin_walls_bake.cpp
@@ -130,6 +149,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bridge_controls.cpp
 	test_bridge_anchor.cpp
 	test_first_filament_toolchange.cpp
+	test_start_gcode_nozzle_wait.cpp
 	test_bed_leveling_tool_gcode.cpp
 	test_ironing_overrides.cpp
 	test_bed_temperature.cpp
@@ -138,17 +158,24 @@ add_executable(${_TEST_NAME}_tests
 	test_trianglemesh.cpp
 	test_wipe.cpp
 	test_wipe_tower.cpp
+	test_mixed_layer_height_tower.cpp
 	test_wipe_tower2_blocks.cpp
 	test_region_print_order.cpp
 	test_adaptive_pa.cpp
 	test_tool_ordering.cpp
+	test_semm_flush_order.cpp
 	test_adaptive_pressure_advance.cpp
 	test_cooling_filter_gcode.cpp
+	test_tool_part_fans.cpp
+	test_print_modes.cpp
 	test_adaptive_volumetric_speed.cpp
 	test_extruder_variant_arrays.cpp
 	test_filament_map_roundtrip.cpp
 	test_filament_map_bounds.cpp
 	test_core_guards.cpp
+	test_layer_time_smoothing_filament.cpp
+	test_layer_time_spread_gcode.cpp
+	test_consistent_layer_time.cpp
 	)
 # libslic3r_cgal links CGAL privately, so the GMP/MPFR libraries are needed at link time.
 # They are not propagated to this test target; find them under the deps prefix or the

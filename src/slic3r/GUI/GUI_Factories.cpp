@@ -15,6 +15,7 @@
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Plater.hpp"
+#include "Jobs/Job.hpp"
 #include "ImageToObjectDialog.hpp"
 #include "LayerlingPanel.hpp"
 #include "ObjectDataViewModel.hpp"
@@ -39,6 +40,7 @@
 #include "ParamsPanel.hpp"
 #include "MixedFilamentBadge.hpp"
 #include "MsgDialog.hpp"
+#include "WorkListAddPlate.hpp"
 #include "wx/utils.h"
 
 namespace Slic3r
@@ -155,6 +157,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"zaa_speed_scaling", "",15}, {"zaa_max_segment_rate", "",15}
 
                     }},
+    { L("Strength"), {{"resin_rim_layers", "",1}, {"resin_rim_wall_loops", "",2}, {"under_top_infill_layers", "",3}, {"under_top_infill_density", "",3}, {"under_top_infill_scope", "",3}, {"under_top_infill_min_width", "",3}}},
     { L("Support"), {{"brim_type", "",1},{"brim_width", "",2},{"brim_object_gap", "",3},{"brim_flow_ratio", "",3},{"brim_use_efc_outline", "",3},
                     {"brim_filament_id", "",3}, // Orca #17655: per-object brim filament
                     {"enable_support", "",4},{"support_type", "",5},{"support_threshold_angle", "",6}, {"support_threshold_overlap", "",6}, {"support_on_build_plate_only", "",7},
@@ -174,7 +177,14 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     // Per-object prime towers: the object's own tower on or off (design D13).
                     {"object_prime_tower","",58},
                     // Overhang fin walls (support fins phase 1).
-                    {"support_fin_walls","",59},{"support_fin_wall_spacing","",60},{"support_fin_wall_cutouts","",61}
+                    {"support_fin_walls","",59},{"support_fin_wall_spacing","",60},{"support_fin_wall_cutouts","",61},
+                    // Support anchors (tests/design_support_anchor_tines.md, SA-1).
+                    {"support_anchors","",62},{"support_anchor_tip_diameter","",63},{"support_anchor_gap","",64},{"support_anchor_count","",65},{"support_anchor_spacing","",66},
+                    {"support_anchor_direction","",67},
+                    // Brim fins (tests/design_brim_upgrades.md, BF-1).
+                    {"brim_fins","",68},{"brim_fin_radius","",69},{"brim_fin_height","",70},{"brim_fin_gap","",71},{"brim_fin_web_gap","",72},
+                    {"brim_fin_web_width","",73},{"brim_fin_corner_angle","",74},{"brim_fin_corner_radius","",75},{"brim_fin_count","",76},
+                    {"brim_fin_web_layout","",77},{"brim_fin_web_offset","",78}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
                     }}
@@ -189,7 +199,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CAT
                     }},
     { L("Strength"), {{"wall_loops", "",1},{"top_shell_layers", L("Top Solid Layers"),1},{"top_shell_thickness", L("Top Minimum Shell Thickness"),1},{"top_color_penetration_layers", "",1},{"top_surface_density", L("Top Surface Density"),1},
                     {"bottom_shell_layers", L("Bottom Solid Layers"),1}, {"bottom_shell_thickness", L("Bottom Minimum Shell Thickness"),1},{"bottom_color_penetration_layers", "",1},{"bottom_surface_density", L("Bottom Surface Density"),1},
-                    {"sparse_infill_density", "",1},{"sparse_infill_pattern", "",1},{"sparse_infill_strategy", "",1},{"adaptive_infill_mode", "",1},{"adaptive_infill_interior_density", "",1},{"adaptive_infill_gradient", "",1},{"sparse_infill_smooth_factor", "",1},{"sparse_infill_filament", "",1},{"lateral_lattice_angle_1", "",1},{"lateral_lattice_angle_2", "",1},{"infill_overhang_angle", "",1},{"lightning_overhang_angle", "",1},{"lightning_prune_angle", "",1},{"lightning_straightening_angle", "",1},{"infill_anchor", "",1},{"infill_anchor_max", "",1},{"top_surface_pattern", "",1},{"top_surface_expansion", "",1},{"top_surface_expansion_margin", "",1},{"top_surface_expansion_direction", "",1},{"undertop_surface_pattern", "",1},{"bottom_surface_pattern", "",1}, {"internal_solid_infill_pattern", "",1},
+                    {"sparse_infill_density", "",1},{"sparse_infill_pattern", "",1},{"sparse_infill_strategy", "",1},{"adaptive_infill_mode", "",1},{"adaptive_infill_interior_density", "",1},{"adaptive_infill_gradient", "",1},{"sparse_infill_smooth_factor", "",1},{"sparse_infill_filament", "",1},{"lateral_lattice_angle_1", "",1},{"lateral_lattice_angle_2", "",1},{"infill_overhang_angle", "",1},{"lightning_overhang_angle", "",1},{"lightning_prune_angle", "",1},{"lightning_straightening_angle", "",1},{"infill_anchor", "",1},{"infill_anchor_max", "",1},{"top_surface_pattern", "",1},{"top_surface_expansion", "",1},{"top_surface_expansion_margin", "",1},{"top_surface_expansion_direction", "",1},{"undertop_surface_pattern", "",1},{"bottom_surface_pattern", "",1},{"bottom_surface_expansion", "",1},{"bottom_surface_expansion_margin", "",1},{"bottom_surface_expansion_direction", "",1}, {"internal_solid_infill_pattern", "",1},
                     {"align_infill_direction_to_model", "", 1},
                     {"hollow_interior", "", 1}, {"hollow_shell_thickness", "", 1},
                     {"extra_solid_infills", "", 1},
@@ -279,7 +289,7 @@ std::vector<SimpleSettingData> SettingsFactory::get_visible_options(const std::s
         //Quality
         "wall_infill_order", "ironing_type", "inner_wall_line_width", "outer_wall_line_width", "top_surface_line_width",
         //Shell
-        "wall_loops", "top_shell_layers", "bottom_shell_layers", "top_shell_thickness", "bottom_shell_thickness", "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction",
+        "wall_loops", "top_shell_layers", "bottom_shell_layers", "top_shell_thickness", "bottom_shell_thickness", "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction", "bottom_surface_expansion", "bottom_surface_expansion_margin", "bottom_surface_expansion_direction",
         //Infill
         "sparse_infill_density", "sparse_infill_pattern", "top_surface_pattern", "undertop_surface_pattern", "bottom_surface_pattern", "infill_combination", "infill_direction", "infill_wall_overlap",
         //speed
@@ -723,32 +733,36 @@ wxMenu* MenuFactory::append_submenu_add_generic(wxMenu* menu, ModelVolumeType ty
 wxMenu* MenuFactory::append_submenu_add_handy_model(wxMenu* menu, ModelVolumeType type) {
     auto sub_menu = new wxMenu;
 
-    for (auto &item : {L("Orca Cube"), L("Orca Tolerance Test"), L("3DBenchy"), L("Autodesk FDM Test"),
-                       L("Voron Cube"), L("Stanford Bunny"), L("Orca String Hell") }) {
+    // The menu label, the files to load and the per-model behaviour in one table (as OrcaSlicer does).
+    // Edge ships these as 3MF/STL: it has no Draco (.drc) reader.
+    struct HandyModel
+    {
+        const char*              label;
+        std::vector<std::string> file_names;
+        bool                     arrange_after_import = false;
+        bool                     is_stringhell        = false;
+    };
+    static const std::vector<HandyModel> models = {
+        {L("Orca Cube"),           {"OrcaCube_v2.3mf", "OrcaPlug_v2.stl"},                   true},
+        {L("OrcaSliced Combo"),    {"OrcaSliced.3mf", "OrcaCube_v2.3mf", "OrcaPlug_v2.stl"}, true},
+        {L("Orca Badge"),          {"OrcaBadge.3mf"}},
+        {L("Orca Tolerance Test"), {"OrcaToleranceTest.stl"}},
+        {L("3DBenchy"),            {"3DBenchy.3mf"}},
+        {L("Cali Cat"),            {"calicat.stl"}},
+        {L("Autodesk FDM Test"),   {"ksr_fdmtest_v4.3mf"}},
+        {L("Voron Cube"),          {"Voron_Design_Cube_v7.3mf"}},
+        {L("Stanford Bunny"),      {"Stanford_Bunny.3mf"}},
+        {L("Orca String Hell"),    {"Orca_stringhell.3mf"},                                  false, true},
+    };
+
+    for (const HandyModel& item : models) {
         append_menu_item(
-            sub_menu, wxID_ANY, _(item), "",
-            [type, item](wxCommandEvent&) {
+            sub_menu, wxID_ANY, _(item.label), "",
+            [item](wxCommandEvent&) {
                 std::vector<boost::filesystem::path> input_files;
-                bool                                 is_stringhell = false;
-                std::string                          file_name     = item;
-                if (file_name == L("Orca Cube"))
-                    file_name = "OrcaCube_v2.3mf";
-                else if (file_name == L("Orca Tolerance Test"))
-                    file_name = "OrcaToleranceTest.stl";
-                else if (file_name == L("3DBenchy"))
-                    file_name = "3DBenchy.3mf";
-                else if (file_name == L("Autodesk FDM Test"))
-                    file_name = "ksr_fdmtest_v4.3mf";
-                else if (file_name == L("Voron Cube"))
-                    file_name = "Voron_Design_Cube_v7.3mf";
-                else if (file_name == L("Stanford Bunny"))
-                    file_name = "Stanford_Bunny.3mf";
-                else if (file_name == L("Orca String Hell")) {
-                    file_name     = "Orca_stringhell.3mf";
-                    is_stringhell = true;
-                } else
-                    return;
-                input_files.push_back((boost::filesystem::path(Slic3r::resources_dir()) / "handy_models" / file_name));
+                const bool                           is_stringhell = item.is_stringhell;
+                for (const std::string& file_name : item.file_names)
+                    input_files.push_back((boost::filesystem::path(Slic3r::resources_dir()) / "handy_models" / file_name));
                 Plater* currentPlater = plater();
                 if (currentPlater == nullptr)
                 {
@@ -767,6 +781,11 @@ wxMenu* MenuFactory::append_submenu_add_handy_model(wxMenu* menu, ModelVolumeTyp
                     }
                 }
                 model.InitializeAssemblyPositions(loadedObjects);
+                // Several files land on top of each other: spread them out.
+                if (item.arrange_after_import) {
+                    currentPlater->set_prepare_state(Job::PREPARE_STATE_DEFAULT);
+                    currentPlater->arrange();
+                }
 
                 // Suggest to change settings for stringhell
                 // This serves as mini tutorial for new users
@@ -1274,6 +1293,27 @@ void MenuFactory::append_menu_item_export_stl(wxMenu* menu, bool is_mulity_menu)
         return;
     append_menu_item(menu, wxID_ANY, _L("Export as STLs") + dots, "",
         [](wxCommandEvent&) { plater()->export_stl(false, true, true); }, "", nullptr,
+        []() {
+            const Selection& selection = plater()->canvas3D()->get_selection();
+            return selection.is_multiple_full_instance() || selection.is_multiple_full_object();
+        }, m_parent);
+}
+
+void MenuFactory::append_menu_item_export_drc(wxMenu* menu, bool is_mulity_menu)
+{
+    append_menu_item(menu, wxID_ANY, _L("Export as one DRC") + dots, "",
+        [](wxCommandEvent&) { plater()->export_stl(false, true, false, FT_DRC); }, "", nullptr,
+        [is_mulity_menu]() {
+            const Selection& selection = plater()->canvas3D()->get_selection();
+            if (is_mulity_menu)
+                return selection.is_multiple_full_instance() || selection.is_multiple_full_object();
+            else
+                return selection.is_single_full_instance() || selection.is_single_full_object();
+        }, m_parent);
+    if (!is_mulity_menu)
+        return;
+    append_menu_item(menu, wxID_ANY, _L("Export as DRCs") + dots, "",
+        [](wxCommandEvent&) { plater()->export_stl(false, true, true, FT_DRC); }, "", nullptr,
         []() {
             const Selection& selection = plater()->canvas3D()->get_selection();
             return selection.is_multiple_full_instance() || selection.is_multiple_full_object();
@@ -2466,7 +2506,7 @@ void MenuFactory::create_extra_object_menu()
     // other slicers too. Enabled once the object is sliced with its support fins on.
     // tests/design_support_fins.md (PR 2)
     append_menu_item(&m_object_menu, wxID_ANY, _L("Bake fins..."),
-        _L("Turn this object's support fins and fin walls into real geometry, as a part of the object or a separate object, so they print in any slicer"),
+        _L("Turn this object's support fins, fin walls and brim fins into real geometry, as a part of the object or a separate object, so they print in any slicer"),
         [](wxCommandEvent&) { obj_list()->bake_fins(); }, "", &m_object_menu,
         []() { return ObjectList::can_bake_fins(); }, m_parent);
     // Image Fill (Phase 2): on the object menu too - a single-part object never opens the part menu.
@@ -2523,6 +2563,7 @@ void MenuFactory::create_extra_object_menu()
         append_menu_item_edit_in_layerling(&m_object_menu);
     append_menu_item_cad_fillet(&m_object_menu);
     append_menu_item_export_stl(&m_object_menu);
+    append_menu_item_export_drc(&m_object_menu);
     append_menu_item_export_step(&m_object_menu);
     append_menu_item_save_custom_model(&m_object_menu);
 }
@@ -2559,6 +2600,7 @@ void MenuFactory::create_part_menu()
     append_menu_item_delete(menu);
     append_menu_item_reload_from_disk(menu);
     append_menu_item_export_stl(menu);
+    append_menu_item_export_drc(menu);
     append_menu_item_cad_fillet(menu);
     append_menu_item_export_stl_part(menu);
     append_menu_item_fix_through_netfabb(menu);
@@ -3180,6 +3222,7 @@ wxMenu* MenuFactory::multi_selection_menu()
         append_menu_item_change_filament(menu);
         menu->AppendSeparator();
         append_menu_item_export_stl(menu, true);
+        append_menu_item_export_drc(menu, true);
         append_menu_item_export_step(menu);
         append_menu_item_save_custom_model(menu);
     }
@@ -3250,6 +3293,7 @@ wxMenu* MenuFactory::plate_menu()
         m_custom_models_plate->refresh();
     append_menu_item_locked(&m_plate_menu);
     append_menu_item_plate_name(&m_plate_menu);
+    append_menu_items_worklist(&m_plate_menu);
     return &m_plate_menu;
 }
 
@@ -3536,6 +3580,37 @@ void MenuFactory::append_menu_item_locked(wxMenu* menu)
         //evt.Check(check);
         plater()->set_current_canvas_as_dirty();
     }, item->GetId());
+}
+
+void MenuFactory::append_menu_items_worklist(wxMenu* menu)
+{
+    const std::vector<wxString> names = { _L("Add to Work List"), _L("Add all sliced plates to Work List") };
+    for (const wxString& name : names) {
+        const int item_id = menu->FindItem(name);
+        if (item_id != wxNOT_FOUND)
+            menu->Destroy(item_id);
+    }
+    if (!WorkListPlate::offered())
+        return;
+    auto sliced = [](PartPlate* p) {
+        return p != nullptr && p->is_slice_result_valid() && p->get_slice_result() != nullptr && p->is_slice_result_ready_for_print();
+    };
+    // To the pool of the model the plate was sliced for ("Any <model>"), mapping automatic.
+    append_menu_item(menu, wxID_ANY, names[0], _L("Queue this sliced plate in the Work List. Nothing is sent or started."),
+        [](wxCommandEvent&) {
+            PartPlate* plate = plater()->get_partplate_list().get_selected_plate();
+            if (plate != nullptr)
+                WorkListPlate::add_plate(plate->get_index(), WorkListPlate::Options());
+        }, "", nullptr,
+        [sliced]() { return sliced(plater()->get_partplate_list().get_selected_plate()); }, m_parent);
+    append_menu_item(menu, wxID_ANY, names[1], _L("Queue every sliced plate of the project in the Work List. Nothing is sent or started."),
+        [](wxCommandEvent&) { WorkListPlate::add_sliced_plates(); }, "", nullptr,
+        [sliced]() {
+            PartPlateList& plates = plater()->get_partplate_list();
+            for (int i = 0; i < plates.get_plate_count(); ++i)
+                if (sliced(plates.get_plate(i))) return true;
+            return false;
+        }, m_parent);
 }
 
 void MenuFactory::append_menu_item_plate_name(wxMenu *menu)

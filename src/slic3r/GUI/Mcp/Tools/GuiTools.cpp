@@ -1,0 +1,295 @@
+// The commands of the GUI: what is on screen, read as an agent names it, a click on it and a value for it.
+// Edge, the MCP port (OrcaSlicer #17819): widget_list, dialog_answer, widget_click (clicks only, by ref) and
+// widget_set (Edge's cut of upstream's set-value command: by ref, queued, no ImGui fields or list rows),
+// from upstream's Tools/GuiTools.cpp. Not ported: keyboard_press,
+// mouse_gesture, dialog_auto_answer, page_buttons.
+
+#include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/Mcp/ModalTracker.hpp"
+#include "slic3r/GUI/Mcp/PollUntil.hpp"
+#include "slic3r/GUI/Mcp/UiInspector.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/CommandCatalog.hpp"
+#include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/I18N.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <wx/dialog.h>
+#include <wx/weakref.h>
+#include <wx/window.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <thread>
+
+namespace Slic3r { namespace GUI { namespace Mcp {
+
+using nlohmann::json;
+
+void register_gui_tools(CommandCatalog& catalog)
+{
+    NativeCommand list = inspect_tool(
+        "widget_list", L("List what is on screen"),
+        "Reads the windows of the app as text, one element per line: `[ref] kind \"label\" = value (class) name option "
+        "state`, indented by nesting. It only reads: nothing is clicked, focused, scrolled or opened. `target`: all "
+        "(default: the main window, other windows, then open modal dialogs), main, dialog (the innermost open modal "
+        "dialog: read it to see its message and buttons) or popup (open drop-down lists). The main window's menus are "
+        "listed with their items, each enabled or disabled as it would show (their update handlers run, as when a person "
+        "opens the menu); `menus: false` leaves them out. `query` keeps the elements whose label, value, name, class or "
+        "option holds the text, or whose kind is it (button, checkbox, text, combo, list, row, tab, menu_item, dialog, html: a "
+        "dialog's message...). "
+        "A setting field carries its config option key. A list's rows follow it (at most 200 per list). A field that "
+        "holds a secret shows no value. A 3D canvas and a web page are each one element here: what is inside them is not "
+        "listed yet, and a dialog the system draws (a file or message box) cannot be read. `max_nodes` (default 400, max "
+        "2000) bounds the reply; `omitted` says how much was left out. `widget_click` and `widget_set` take a ref. A "
+        "combo box or choice shows its picked row as its value, `selected=N` (0-based index, for duplicate labels), and "
+        "names its rows after `options:`, in order; a long list is cut after 12 rows and says how many more there are "
+        "(a widget_set with a value that is no row answers with up to 200 of them). An element a person "
+        "could not see where it is carries a mark: `[scrolled out]` (out of its scrolling panel: widget_click scrolls it "
+        "into view first) or `[off-screen]` (no room for it in the window, or past the window's edge: widget_click "
+        "refuses it). The buttons of the title bar (File, Account, Calibration, save, undo...) are listed under "
+        "`toolbar` as `tool` lines with their label, or `name=` for an icon, and `[disabled]` as drawn; they are "
+        "apart from the `menu` lines, which hold the menus' items, and are not clicked yet. The "
+        "reply also carries `dialogs`, the open modal dialogs as app_state "
+        "lists them.",
+        object_schema({{"target", enum_prop({"all", "main", "dialog", "popup"}, "What to read; default all")},
+                       {"query", prop("string", "Keep only elements matching this text or kind")},
+                       {"menus", prop("boolean", "List the main menus; default true")},
+                       {"max_nodes", prop("integer", "Most elements to list; default 400, max 2000")}}),
+        [](const json& args, ToolContext& ctx) {
+            SnapshotOptions options;
+            options.root          = arg_string(args, "target", "all");
+            options.query         = arg_string(args, "query");
+            options.max_nodes     = std::clamp(arg_int(args, "max_nodes", 400), 1, 2000);
+            options.include_menus = !(args.is_object() && args.contains("menus") && args["menus"].is_boolean() && !args["menus"].get<bool>());
+            AutomationRuntime& runtime = ctx.runtime();
+            return ToolResult::ok(ctx.run_ui([&runtime, options] { return runtime.inspector().snapshot(options); }));
+        });
+    list.group = "The GUI";
+    catalog.add(list);
+
+    NativeCommand answer = inspect_tool(
+        "dialog_answer", L("Answer a dialog"),
+        "Presses one button of the innermost open modal dialog, so the dialog's own handler runs. `button`: yes, no, ok, "
+        "cancel, close, apply, save, the button's label, or its numeric id; app_state.dialogs and the reply's `buttons` "
+        "list what the dialog has. cancel or close on a dialog without such a button closes it as its close box does: "
+        "the dialog's own close handler runs, so what it saves on closing is saved, and it may stay open or ask. "
+        "The press happens inside the app (the button's click event is handed to its handler): no pointer moves and no "
+        "key is sent. It is queued and runs right after the reply, because a button may open another dialog: follow "
+        "with `app_wait {for:\"no_dialog\"}` or app_state. Refused: a disabled button (the dialog disabled it on "
+        "purpose), a button the dialog does not show, and a colour or font box the system draws, which has no "
+        "buttons to press. A message box the system draws is answered too, by yes, no, ok or cancel as its buttons "
+        "are (Windows and macOS); one that was just asked for is waited for up to 1 s, until its window is there. `dialog` (an id from app_state.dialogs) makes the call fail unless that dialog is still the "
+        "innermost one. Rule for files: a file or folder picker never opens in a test copy. It is cancelled as it "
+        "opens and counted as a refusal, and no command hands a path to a dialog; a button that saves writes where "
+        "the app already points, which is the scratch data folder or a file the caller opened.",
+        object_schema({{"button", prop("string", "yes, no, ok, cancel, close, apply, save, a button label or a numeric id")},
+                       {"dialog", prop("integer", "The dialog's id from app_state.dialogs; default the innermost dialog")}},
+                      {"button"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string  name   = arg_string(args, "button");
+            const int          wanted = arg_int(args, "dialog", 0);
+            AutomationRuntime& runtime = ctx.runtime();
+#ifdef __APPLE__
+            // macOS: an open system message box runs none of wx's events, so no UI call reaches it. Its button is
+            // pressed from this thread instead, in this process (ModalTracker.hpp, press_open_message_box).
+            if (std::optional<json> box = press_open_message_box(runtime.modals().published(), name, wanted)) {
+                if (box->contains("code")) {
+                    const std::string why = box->value("error", std::string());
+                    box->erase("error");
+                    throw ToolFailure(why, std::move(*box));
+                }
+                return ToolResult::ok(std::move(*box));
+            }
+#endif
+            // One try at the press, on the UI thread. A system message box is on the modal stack from the moment
+            // it is asked for, a little before its window exists: such a box comes back as {box_not_shown} and is
+            // tried again below, from this thread, so the UI thread is never held waiting for it.
+            json       not_shown;
+            const auto press_once = [&ctx, &runtime, &not_shown, name, wanted]() -> std::optional<json> {
+              json reply = ctx.run_ui([&runtime, name, wanted]() -> json {
+                ModalTracker& modals = runtime.modals();
+                wxDialog*     dialog = modals.top();
+                if (dialog == nullptr)
+                    throw ToolFailure("No modal dialog is open", {{"code", "no_dialog"}});
+                const std::uint64_t serial = modals.serial(dialog);
+                if (wanted != 0 && std::uint64_t(wanted) != serial)
+                    throw ToolFailure("That dialog is not the innermost open one", {{"code", "not_innermost"}, {"dialogs", modals.snapshot()}});
+                const std::string title = std::string(dialog->GetTitle().ToUTF8().data());
+                const json buttons = dialog_buttons(dialog);
+                // A message box the system draws is answered by the buttons its style gives it; any other such
+                // dialog (a colour or font box) has nothing this command can press.
+                const bool box = is_native_dialog(dialog);
+                if (box && buttons.empty())
+                    throw ToolFailure("The system draws this dialog: it has no buttons this command can press",
+                                      {{"code", "native_dialog"}, {"title", title}});
+                int id = resolve_dialog_button(dialog, name);
+                if (id == wxID_NONE) {
+                    // cancel and close stand for the close box of a wx dialog that has no such button; nothing else
+                    // stands in for a button.
+                    id = standard_dialog_button(name);
+                    if (box || (id != wxID_CANCEL && id != wxID_CLOSE))
+                        throw ToolFailure("The dialog shows no such button", {{"code", "no_such_button"}, {"title", title}, {"buttons", buttons}});
+                }
+                wxWindow* button = box ? nullptr : find_dialog_button(dialog, id);
+                std::string label = button != nullptr ? std::string(wxStripMenuCodes(button->GetLabel()).ToUTF8().data()) : std::string();
+                for (const json& b : buttons)
+                    if (box && b["id"].get<int>() == id)
+                        label = b["label"].get<std::string>();
+                if (button != nullptr && !button->IsEnabled())
+                    throw ToolFailure("That button is disabled", {{"code", "button_disabled"}, {"title", title}, {"buttons", buttons}});
+                if (box) {
+                    // Pressed here: the press is itself a message queued to the box's window, so nothing runs before the
+                    // reply, and wx does not count a system box as modal, which the queued press below asks about.
+                    if (press_dialog_button(dialog, id) != DialogPress::Pressed)
+                        return {{"box_not_shown", true}, {"title", title}, {"buttons", buttons}};
+                } else {
+                    // Queued: the handler may open another modal dialog, whose loop would hold this call's reply.
+                    wxWeakRef<wxDialog> weak(dialog);
+                    wxGetApp().CallAfter([weak, id] {
+                        if (wxDialog* still = weak.get(); still != nullptr && still->IsModal())
+                            press_dialog_button(still, id);
+                    });
+                }
+                return {{"queued", true},
+                        {"dialog", serial},
+                        {"title", title},
+                        {"button", id},
+                        {"label", label},
+                        {"native", box},
+                        {"ends_without_button", !box && button == nullptr},
+                        {"buttons", buttons}};
+              });
+              if (reply.value("box_not_shown", false)) {
+                  not_shown = std::move(reply);
+                  return std::nullopt;
+              }
+              return reply;
+            };
+            const auto wait = std::chrono::milliseconds(1000);
+            int        tries = 0;
+            const std::optional<json> pressed = poll_until(press_once, wait, std::chrono::milliseconds(50), [&ctx](std::chrono::milliseconds step) {
+                if (ctx.cancelled())
+                    throw ToolFailure("The call was stopped (job_cancel, or the app is closing)", {{"code", "cancelled"}});
+                std::this_thread::sleep_for(step);
+            }, &tries);
+            if (!pressed)
+                throw ToolFailure("The message box did not come on screen within 1 s, so its button could not be pressed; read app_state again",
+                                  {{"code", "box_not_shown"}, {"waited_ms", wait.count()}, {"tries", tries},
+                                   {"title", not_shown.value("title", std::string())}, {"buttons", not_shown.value("buttons", json::array())}});
+            json out = *pressed;
+            if (tries > 1)
+                out["waited_for_box_ms"] = (tries - 1) * 50;
+            return ToolResult::ok(std::move(out));
+        });
+    NativeCommand click = inspect_tool(
+        "widget_click", L("Click an element"),
+        "Clicks one element by its `ref` from widget_list: a menu item, a button, a checkbox, switch or toggle, a "
+        "notebook tab, or a static text / Label that listens for a mouse click (e.g. the Nozzles row's \"Settings ›\"). "
+        "The click happens inside the app: the element's own click event is handed to its handler. No "
+        "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "
+        "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
+        "stale ref (call widget_list again), an element that is not shown, disabled or hidden from automation, any "
+        "other kind of element (fields and combos take a value by widget_set; list rows, toolbar buttons, the 3D canvas "
+        "and web pages are not clicked yet: `unsupported`), and, "
+        "while a modal dialog is open, any element outside that dialog. With no dialog open a click is a change like "
+        "any other: it is refused while a slice or another operation holds the project (app_wait first). It types nothing: widget_set does. "
+        "An element a person could not see is not clicked: one scrolled out of its panel is first scrolled into view by "
+        "the panel's own scrolling (the reply then has `scrolled: true`); one with no room in its window or past its "
+        "edge is refused with `not_shown` (widget_list marks it `[off-screen]`). "
+        "A checkbox or switch bound to a setting settings_set refuses (bbl_use_printhost ...) is refused with "
+        "refused_key, as widget_set refuses it. A static text gets only a mouse press and release: one that listens "
+        "for none does nothing (the reply still says queued), and a link label cannot open a page, since every "
+        "browser launch goes through the app's one launcher, which refuses in this mode (link controls are not "
+        "clicked at all). "
+        "What a click leads to is still under the test copy's cuts: sends to printers, printer control, cloud "
+        "sign-in, downloads and browser launches are refused, and a file or folder picker is cancelled as it opens.",
+        object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")}}, {"ref"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string  ref     = arg_string(args, "ref");
+            AutomationRuntime& runtime = ctx.runtime();
+            return ToolResult::ok(ctx.run_ui([&runtime, ref] {
+                // With a dialog open the inspector keeps the click inside it; without one the target is in the
+                // main window, and a click there is a change like any other.
+                runtime.core().guard_input_target(runtime.modals().top() != nullptr);
+                return runtime.inspector().click(ref);
+            }));
+        });
+    click.group      = "The GUI";
+    click.read_only  = false;
+    click.idempotent = false;
+    // Recover, not Mutate: a dialog's own checkbox or button must be clickable while the dialog is open. The
+    // inspector refuses every element outside the innermost dialog (UiInspector::click()), and a click outside a
+    // dialog gets the mutate guard and the operation admission in the handler (McpCore::guard_input_target).
+    click.guard   = GuardClass::Recover;
+    click.journal = true; // an action, as upstream records it
+    catalog.add(click);
+
+    NativeCommand set = inspect_tool(
+        "widget_set", L("Set a control's value"),
+        "Gives one control a value by its `ref` from widget_list, the way a person's edit does: the control takes "
+        "the value and its own change events are handed to its handlers, so what an edit by hand sets off runs (a "
+        "setting field marks its preset modified, a preset list switches the preset, a Preferences choice is "
+        "stored). It happens inside the app: no pointer moves, no key is sent and nothing is focused. `value` by "
+        "kind: a text field takes a string (or a number, written as text); a number field (spin) and a slider a "
+        "whole number; a checkbox, switch, toggle or radio button true or false; a combo box, choice, list box or "
+        "radio group one of its rows, by its label as widget_list shows it or by its index from 0 (a label that "
+        "several rows carry needs the index — widget_list shows `selected=N` for the current row; headings and the "
+        "rows of a preset list that start the setup wizard are no choice). An editable combo also takes free text "
+        "that is not a row (`typed: true` in the reply); secret fields stay refused. `commit`, for a text or number "
+        "field: focus (default: the field is left, which is when a "
+        "setting field stores what was typed), enter (Enter first, then left) or none (the text only, nothing "
+        "stored). It is queued and runs right after the reply, because a change may open a dialog (a preset "
+        "switch asks about unsaved changes, a field refuses a value): the reply says what was asked "
+        "(`value_before`, and `value`, `checked` or `index` + `selected`), not what came of it. Follow with "
+        "app_state, widget_list or settings_get, and window_list or app_state.dialogs for a dialog. A checkbox "
+        "that is as asked already gets nothing (`changed: false`). Refused as widget_click refuses: a stale ref, "
+        "an element that is not shown, disabled (`disabled`), hidden from automation, with no room in its window "
+        "(`not_shown`; one scrolled out of its panel is scrolled into view first, `scrolled: true`), outside the "
+        "open modal dialog, or, with no dialog open, while a slice or another operation holds the project. Also "
+        "refused: a value the control cannot take (`invalid_arguments`, with the rows of a list in `options`; so is text that is not a row of a read-only combo), a "
+        "read-only field (`read_only`), and with `unsupported` and the control's `class`: a field that holds a "
+        "secret (a password, an access code, a key), a checkbox with three states, "
+        "and every other kind of element (menu items, tabs, list and table rows, toolbar buttons, colour "
+        "pickers, the 3D canvas, web pages). A field bound to a setting settings_set refuses (where a printer is "
+        "reached, a program to run, a file to load: print_host, host_type, post_process, bed_custom_texture ...) is "
+        "refused before anything is queued, with code refused_key, its `key` and `class`, whatever kind of field it "
+        "is (text, combo, number, slider, checkbox).",
+        object_schema({{"ref", prop("string", "The control's ref from widget_list, for example w12")},
+                       {"value", json{{"type", json::array({"string", "number", "boolean"})},
+                                      {"description", "The text, the number, true or false, or a row's label or index"}}},
+                       {"commit", enum_prop({"focus", "enter", "none"}, "How a text or number field stores the text; default focus")}},
+                      {"ref", "value"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string  ref     = arg_string(args, "ref");
+            const std::string  commit  = arg_string(args, "commit", "focus");
+            const json         value   = args.is_object() && args.contains("value") ? args["value"] : json();
+            AutomationRuntime& runtime = ctx.runtime();
+            return ToolResult::ok(ctx.run_ui([&runtime, ref, value, commit] {
+                // As for a click: inside an open dialog the inspector keeps the change to that dialog; without one
+                // it is a change like any other.
+                runtime.core().guard_input_target(runtime.modals().top() != nullptr);
+                return runtime.inspector().set_value(ref, value, commit);
+            }));
+        });
+    set.group      = "The GUI";
+    set.read_only  = false;
+    set.idempotent = false;
+    set.guard      = GuardClass::Recover; // as widget_click: a dialog's own fields must take a value
+    set.journal    = true;
+    catalog.add(set);
+
+    answer.group      = "The GUI";
+    answer.read_only  = false;
+    answer.idempotent = false;
+    answer.guard      = GuardClass::Recover;
+    answer.journal    = true;
+    catalog.add(answer);
+}
+
+}}} // namespace Slic3r::GUI::Mcp

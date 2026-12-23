@@ -3129,7 +3129,7 @@ static void remove_multiple_edges_in_vertices(MMU_Graph &graph, const std::vecto
 // double compares larger, i.e. by rounding, not by index - a real but Minor distinction from
 // what "ties broken by lowest index" might suggest, since only a GENUINE (bit-exact) tie reaches
 // the index rule at all. (Making this genuinely int64-exact was considered and rejected as not
-// actually cheap: Clipper's own vendored Area(const Path&) - deps_src/clipper/clipper.cpp:167 -
+// actually cheap: Clipper1's Area(const Path&), vendored at the time (since removed), -
 // is ALSO double, computed the same way, so it is not a drop-in fix; a real fix would mean
 // hand-rolling a new int64 doubled-shoelace accumulator, with its own overflow ceiling on
 // pathological geometry, disproportionate to what is a comment-accuracy finding, not a

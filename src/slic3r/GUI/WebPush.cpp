@@ -11,6 +11,7 @@
 // block, so the whole HKDF is `HMAC(prk, info || 0x01)` truncated - there is no need for the
 // HKDF API and none is used.
 #include "WebPush.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "PushIds.hpp"
 #include "RemoteEvents.hpp"
@@ -113,7 +114,7 @@ static std::string random_id()
 
 static std::string lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 

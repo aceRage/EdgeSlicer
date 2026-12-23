@@ -14,7 +14,7 @@
 // The Resubscriber remembers the page's last printer.objects.subscribe and
 // printer.objects.setSubscribeFilter requests. It sends them again:
 //   - on notify_klippy_ready (Moonraker expects clients to re-subscribe then);
-//   - when no status has arrived for Timing::stall_ms while a subscription exists;
+//   - when no status has arrived for a while (the stall, see Timing) while a subscription exists;
 //   - when asked (the Device tab is shown again, the MQTT session reconnected).
 // The subscribe answer carries the full status; it goes back to the page as one
 // notify_status_update, so the page gets a full snapshot at once.
@@ -23,6 +23,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -32,9 +33,22 @@
 namespace Slic3r {
 namespace StatusResubscribe {
 
+// How long a silence counts as a stall. Moonraker only sends status when something changes: a
+// printing U1 sends several a second, an idle one a few a minute with gaps well over 30 s. The
+// first keep-alive replayed its subscription after every such idle gap (up to 90 full-status
+// subscribes an hour on an idle printer), so the stall now depends on what the stream did before:
+//   - busy (busy_count statuses within busy_window_ms just before it went silent): stall_ms;
+//   - quiet: quiet_stall_ms;
+//   - each stall replay in a row with no busy stream in between doubles the wait, up to
+//     stall_max_ms. A busy stream starts over at stall_ms.
+// Klippy ready and asked-for refreshes (Device tab shown, reconnect) are not stalls: unchanged.
 struct Timing
 {
-    long long stall_ms { 30000 };          // no status for this long while subscribed = replay
+    long long stall_ms { 30000 };          // a busy stream silent this long = replay
+    long long quiet_stall_ms { 300000 };   // a quiet stream silent this long = replay
+    long long stall_max_ms { 600000 };     // the longest wait between stall replays
+    long long busy_window_ms { 10000 };    // busy_count statuses within this = a busy stream
+    int       busy_count { 5 };
     long long refresh_min_gap_ms { 3000 }; // an asked-for refresh this soon after a replay waits
 };
 
@@ -97,6 +111,8 @@ public:
     bool has_subscription() const;
     // Why a replay is due now, or "" when none is.
     std::string due(long long now) const;
+    // How long a silence must last now before it counts as a stall (tests, logs).
+    long long stall_wait() const;
     // Replay when due and connected. Returns the reason, or "" when nothing was sent.
     // The transport is kept alive by the answer callbacks until they have run.
     std::string tick(long long now, bool connected, const std::shared_ptr<Transport>& transport);
@@ -110,6 +126,11 @@ private:
     nlohmann::json     m_filter;         // last printer.objects.setSubscribeFilter
     long long          m_last_seen { 0 }; // last status, replay or first subscription
     long long          m_last_replay { -1 };
+    std::deque<long long> m_recent;           // the last busy_count status times
+    bool               m_busy { false };      // the stream was busy when it last sent status
+    int                m_stall_replays { 0 }; // stall replays in a row with no busy stream
+
+    long long stall_wait_locked() const;
     std::string        m_pending;        // a replay asked for (klippy ready, refresh)
 };
 

@@ -1,4 +1,5 @@
 #include <boost/asio/buffer.hpp>
+#include "libslic3r/AgentTestMode.hpp"
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/read_until.hpp>
@@ -162,6 +163,11 @@ bool TCPConsole::is_deadline_over() const
 
 bool TCPConsole::run_queue()
 {
+    // Agent test mode: no printer connection.
+    if (Slic3r::AgentTestMode::refuse_host(m_host_name, "printer console connection")) {
+        m_error_code = make_error_code(boost::asio::error::access_denied);
+        return false;
+    }
     try {
         // TODO: Add more resets and initializations after previous run (reset() method?..)
         set_deadline_in(m_connect_timeout);

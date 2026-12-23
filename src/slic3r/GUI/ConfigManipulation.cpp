@@ -8,6 +8,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ConsistentLayerTime.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/AdaptiveLayerMerge.hpp"
 #include "Plater.hpp"
@@ -834,6 +835,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         "seam_position", "staggered_inner_seams", "wall_sequence", "outer_wall_line_width",
         "inner_wall_speed", "outer_wall_speed", "small_perimeter_speed", "small_perimeter_threshold" })
         toggle_field(el, have_perimeters);
+    toggle_line("first_layer_infill_first", config->opt_bool("is_infill_first"));
 
     // Part joints only steer the Aligned family (Aligned, Aligned back, Aligned left/right).
     const SeamPosition seam_pos = config->opt_enum<SeamPosition>("seam_position");
@@ -872,6 +874,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     bool have_adaptive_infill = have_adaptive_infill_pattern && config->opt_enum<AdaptiveInfillMode>("adaptive_infill_mode") != AdaptiveInfillMode::Disabled;
     toggle_line("adaptive_infill_interior_density", have_adaptive_infill);
     toggle_line("adaptive_infill_gradient", have_adaptive_infill);
+
+    const bool can_reinforce = have_infill && config->option<ConfigOptionPercent>("sparse_infill_density")->value < 100 &&
+                               config->opt_int("top_shell_layers") > 0 &&
+                               config->option<ConfigOptionPercent>("top_surface_density")->value > 0 &&
+                               supports_under_top_infill(pattern, config->opt_enum<AdaptiveInfillMode>("adaptive_infill_mode"));
+    toggle_field("under_top_infill_layers", can_reinforce);
+    const bool reinforce = can_reinforce && config->opt_int("under_top_infill_layers") > 0;
+    toggle_line("under_top_infill_density", reinforce);
+    toggle_line("under_top_infill_scope", reinforce);
+    toggle_line("under_top_infill_min_width", reinforce);
 
     // gyroid_optimized only applies when the sparse infill pattern is gyroid without adaptive density;
     // hide the whole line otherwise.
@@ -941,6 +953,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                 config->option<ConfigOptionPercent>("top_surface_density")->value < 100 && config->opt_int("top_shell_layers") > 2);
     toggle_field("bottom_surface_pattern", has_bottom_shell);
     toggle_field("top_surface_density", has_top_shell_layers);
+    toggle_line("resin_rim_wall_loops", config->opt_int("resin_rim_layers") > 0);
     toggle_field("bottom_surface_density", has_bottom_shell);
     toggle_field("top_layer_direction", has_top_shell);
     toggle_field("bottom_layer_direction", has_bottom_shell);
@@ -951,6 +964,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_field("top_surface_expansion_margin", has_top_surface_expansion);
     toggle_line("top_surface_expansion_direction", has_top_shell);
     toggle_field("top_surface_expansion_direction", has_top_surface_expansion);
+
+    toggle_line("bottom_surface_expansion", has_bottom_shell);
+    toggle_line("bottom_surface_expansion_margin", has_bottom_shell);
+    bool has_bottom_surface_expansion = config->opt_float("bottom_surface_expansion") > 0;
+    toggle_field("bottom_surface_expansion_margin", has_bottom_surface_expansion);
+    toggle_line("bottom_surface_expansion_direction", has_bottom_shell);
+    toggle_field("bottom_surface_expansion_direction", has_bottom_surface_expansion);
 
     // Orca: Archimedean Chords and Octagram Spiral are the centered surface patterns that the
     // pattern-centering and separated-infill features act on.
@@ -968,9 +988,17 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("separated_infills", is_separable_infill_pattern(pattern));
 
     // Fill order is only meaningful for the center-based surface fill patterns; hide it otherwise.
-    auto is_centered_fill = [](InfillPattern p) { return p == ipConcentric || p == ipSpiralInset || p == ipArchimedeanChords || p == ipOctagramSpiral; };
+    auto is_centered_fill = [](InfillPattern p) { return p == ipConcentric || p == ipContourConcentric || p == ipSpiralInset || p == ipArchimedeanChords || p == ipOctagramSpiral; };
     toggle_line("top_surface_fill_order", has_top_shell && is_centered_fill(config->opt_enum<InfillPattern>("top_surface_pattern")));
     toggle_line("bottom_surface_fill_order", has_bottom_shell && is_centered_fill(config->opt_enum<InfillPattern>("bottom_surface_pattern")));
+
+    auto can_fill_globally = [config, &is_centered_fill](const char *pattern_key, const char *order_key) {
+        const InfillPattern p = config->opt_enum<InfillPattern>(pattern_key);
+        // Outward and Inward already print in a single sweep.
+        return is_global_fill_pattern(p) && (! is_centered_fill(p) || config->opt_enum<SurfaceFillOrder>(order_key) == SurfaceFillOrder::Default);
+    };
+    toggle_line("top_surface_global_fill", has_top_shell && can_fill_globally("top_surface_pattern", "top_surface_fill_order"));
+    toggle_line("bottom_surface_global_fill", has_bottom_shell && can_fill_globally("bottom_surface_pattern", "bottom_surface_fill_order"));
 
     for (auto el : { "infill_direction", "sparse_infill_line_width", "gap_fill_target","filter_out_gap_fill","infill_wall_overlap",
         "sparse_infill_speed", "bridge_speed", "internal_bridge_speed", "bridge_angle", "internal_bridge_angle", "relative_bridge_angle", "bridge_expansion_extra",
@@ -1058,6 +1086,28 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("brim_ears_max_angle", have_auto_brim_ear);
     toggle_line("brim_ears_detection_length", have_auto_brim_ear);
     toggle_line("brim_ears_outer_only", have_auto_brim_ear || have_painted_brim_ear);
+    // Brim fins: their own switch, with any brim type or none; the rest shows while they are on. Not on a raft (refused),
+    // and the webs need a gap to cross.
+    {
+        const BrimFinsMode brim_fins_mode = config->has("brim_fins") ? config->opt_enum<BrimFinsMode>("brim_fins") : bfmOff;
+        const bool         brim_fins_on   = brim_fins_mode != bfmOff;
+        toggle_field("brim_fins", config->opt_int("raft_layers") == 0);
+        for (auto el : {"brim_fin_height", "brim_fin_gap", "brim_fin_web_gap", "brim_fin_web_width"})
+            toggle_line(el, brim_fins_on);
+        // The automatic fins' rows: Painted fins take each Brim Ears point's own radius and place.
+        for (auto el : {"brim_fin_radius", "brim_fin_corner_angle", "brim_fin_corner_radius", "brim_fin_count"})
+            toggle_line(el, brim_fins_mode == bfmAuto);
+        const bool webs = brim_fins_on && config->opt_float("brim_fin_gap") > 0.;
+        toggle_field("brim_fin_web_gap", webs);
+        toggle_field("brim_fin_web_width", webs);
+        // The web layout applies in Auto and Painted (a Brim Ears point that takes over a corner follows it); the side
+        // webs' offset only shows for Side pair or Both.
+        const BrimFinWebLayout web_layout = config->has("brim_fin_web_layout") ? config->opt_enum<BrimFinWebLayout>("brim_fin_web_layout") : bfwlCorner;
+        toggle_line("brim_fin_web_layout", brim_fins_on);
+        toggle_line("brim_fin_web_offset", brim_fins_on && web_layout != bfwlCorner);
+        toggle_field("brim_fin_web_layout", webs);
+        toggle_field("brim_fin_web_offset", webs);
+    }
 
     // Hide Elephant foot compensation layers if neither elefant_foot_compensation nor the
     // elephant foot layers density (Orca #11526) is in use.
@@ -1144,6 +1194,15 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         toggle_field("support_fin_wall_cutouts", walls_on);
         for (auto el : {"support_fin_thickness", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows"})
             toggle_line(el, fins_on || walls_on);
+    }
+    // Support anchors: they stand on the support, so they need Enable supports; the rest shows while they are on.
+    {
+        const bool supports   = config->opt_bool("enable_support");
+        const bool anchors_on = supports && config->has("support_anchors") &&
+                                config->opt_enum<SupportAnchorsMode>("support_anchors") != samOff;
+        toggle_field("support_anchors", supports);
+        for (auto el : {"support_anchor_direction", "support_anchor_tip_diameter", "support_anchor_gap", "support_anchor_count", "support_anchor_spacing"})
+            toggle_line(el, anchors_on);
     }
     // The threshold angle (and, at 0, the overlap) is what the fin walls call an overhang and what the stabilizers and
     // fins are shown against, so it stays editable while any of them is on, with Enable supports off or a manual
@@ -1267,8 +1326,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
 
     toggle_field("single_extruder_multi_material", !is_BBL_Printer);
 
-    toggle_field("ooze_prevention", !bSEMM);
+    // Ooze prevention never acts with single extruder multi-material or on a Bambu Lab printer (the G-code generator
+    // ignores it there, and the slicer refuses it on a Bambu Lab printer). A box that is already ticked (an old project or preset) stays clickable so it can be turned off.
     bool have_ooze_prevention = config->opt_bool("ooze_prevention");
+    toggle_field("ooze_prevention", have_ooze_prevention || (!bSEMM && !is_BBL_Printer));
     toggle_line("standby_temperature_delta", have_ooze_prevention);
     toggle_line("preheat_time", have_ooze_prevention);
     int preheat_steps = config->opt_int("preheat_steps");
@@ -1372,13 +1433,21 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                                          TowerInterface::bambu_features_supported(preset_bundle->printers.get_edited_preset().config);
     toggle_line("enable_tower_interface_features", bbs_interface_supported);
     const bool bbs_interface = bbs_interface_supported && config->opt_bool("enable_tower_interface_features");
-    for (auto el : {"wipe_tower_interface_temp", "wipe_tower_interface_run_in", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger"})
+    for (auto el : {"wipe_tower_interface_temp", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger"})
         toggle_line(el, have_prime_tower);
     for (auto el : {"wipe_tower_interface_temp", "wipe_tower_interface_extra_prime"})
         toggle_field(el, have_prime_tower && !bbs_interface);
-    toggle_field("wipe_tower_interface_run_in", have_prime_tower && !bbs_interface && config->opt_bool("wipe_tower_wall_gap"));
-    const bool have_tower_interface = config->opt_bool("wipe_tower_interface_temp") ||
-                                      (config->opt_bool("wipe_tower_interface_run_in") && config->opt_bool("wipe_tower_wall_gap")) ||
+    // Edge (design_h2d_ooze_cooldown.md Rev 2): the run-in is its own option with its own trigger. It needs the wall
+    // gaps, so it is greyed out without them (its tooltip says why). On tower interfaces it is one of the interface
+    // options (not used while Bambu's switch is on); on nozzle changes (Bambu Lab tower only) it works with the switch.
+    const bool run_in_on = have_prime_tower && config->opt_bool("wipe_tower_wall_gap") && config->opt_bool("wipe_tower_interface_run_in");
+    toggle_line("wipe_tower_interface_run_in", have_prime_tower);
+    toggle_field("wipe_tower_interface_run_in", have_prime_tower && config->opt_bool("wipe_tower_wall_gap"));
+    toggle_line("wipe_tower_run_in_trigger", have_prime_tower && !supports_wipe_tower_2);
+    toggle_field("wipe_tower_run_in_trigger", run_in_on);
+    const bool run_in_at_interfaces = run_in_on && (supports_wipe_tower_2 ||
+                                                    config->opt_enum<TowerRunInTrigger>("wipe_tower_run_in_trigger") == trtInterface);
+    const bool have_tower_interface = config->opt_bool("wipe_tower_interface_temp") || run_in_at_interfaces ||
                                       config->opt_bool("wipe_tower_interface_extra_prime");
     toggle_field("wipe_tower_interface_trigger", have_prime_tower && !bbs_interface && have_tower_interface);
     // Orca #12266: only where an interface heats the nozzle up.
@@ -1402,7 +1471,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_field("prime_tower_width", have_prime_tower && wipe_tower_wall_type != WipeTowerWallType::wtwRib);
 
     toggle_line("single_extruder_multi_material_priming", !bSEMM && have_prime_tower && supports_wipe_tower_2);
-    toggle_line("wipe_tower_stagger_toolchange_start", have_prime_tower && supports_wipe_tower_2);
+    // Edge (R2-1): the Bambu Lab tower reads it too (the entry corner per block visit).
+    toggle_line("wipe_tower_stagger_toolchange_start", have_prime_tower);
 
     bool use_cyclic_ordering = config->has("toolchange_ordering") &&
         config->opt_enum<ToolChangeOrderingType>("toolchange_ordering") == ToolChangeOrderingType::Cyclic;
@@ -1442,7 +1512,44 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
 
     // Edge: layer-time speed smoothing. A/B fields when mode is a speed-up; C fields when Slow down.
     // Max variation is shared by every non-Off mode.
+    // Edge: consistent layer time. Its fields show only when it is on, and layer time speed smoothing, which it
+    // replaces, is greyed while it is (design D13).
+    const bool consistent_layer_time = config->has("consistent_layer_time") && config->opt_bool("consistent_layer_time");
+    for (auto el : { "consistent_layer_time_target", "consistent_layer_time_auto_percentile", "consistent_layer_time_max_time_increase",
+                     "consistent_layer_time_tolerance", "consistent_layer_time_start_layer",
+                     "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown", "consistent_layer_time_wait",
+                     "consistent_layer_time_wait_retract", "consistent_layer_time_tower", "consistent_layer_time_tower_loops",
+                     "consistent_layer_time_tower_min_speed" })
+        toggle_line(el, consistent_layer_time);
+    // Edge (consistent layer time PR 4): the time tower's loops and slowest speed only with the tower on.
+    if (config->has("consistent_layer_time_tower")) {
+        const bool time_tower = consistent_layer_time && config->opt_bool("consistent_layer_time_tower");
+        toggle_field("consistent_layer_time_tower_loops", time_tower);
+        toggle_field("consistent_layer_time_tower_min_speed", time_tower);
+    }
+    // Edge (consistent layer time PR 7): the automatic target's share and time budget only with the automatic target.
+    if (config->has("consistent_layer_time_target")) {
+        const bool automatic = consistent_layer_time && config->opt_float("consistent_layer_time_target") <= 0.;
+        toggle_field("consistent_layer_time_auto_percentile", automatic);
+        toggle_field("consistent_layer_time_max_time_increase", automatic);
+    }
+    // Edge (consistent layer time PR 3): the extra retraction only with a wait.
+    if (config->has("consistent_layer_time_wait"))
+        toggle_field("consistent_layer_time_wait_retract",
+                     consistent_layer_time && config->opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") != cltwOff);
     if (config->has("layer_time_speed_smoothing")) {
+        // Greyed only while the mode acts by these settings: in spiral vase, printing by object or with the automatic
+        // target (0) in Low RAM mode it does nothing and the smoothing works as set. (A multi-filament plate, where the
+        // mode does nothing too, is not known here; the slicing warning says so.)
+        const bool clt_acts = consistent_layer_time && config->has("consistent_layer_time_target") &&
+                              !consistent_layer_time_auto_refused_low_ram(*config) &&
+                              !(config->has("spiral_mode") && config->opt_bool("spiral_mode")) &&
+                              !(config->has("print_sequence") &&
+                                config->opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject);
+        toggle_field("layer_time_speed_smoothing", !clt_acts);
+        for (auto el : { "layer_time_speed_max_variation", "layer_time_speed_max_speedup", "layer_time_speed_max_slowdown",
+                         "layer_time_speed_max_time_increase", "layer_time_speed_slowdown_scope" })
+            toggle_field(el, !clt_acts);
         const auto ltssm = config->opt_enum<LayerTimeSpeedSmoothMode>("layer_time_speed_smoothing");
         const bool ltssm_speed_up  = is_layer_time_speed_up(ltssm);
         const bool ltssm_slow_down = is_layer_time_slowdown(ltssm);
@@ -1539,8 +1646,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // Orca: the one-wall options act on top/bottom surfaces, which exist only with a shell. An unfilled surface
     // (0% surface density) is still a surface, so these are gated on the layer counts alone.
     toggle_line("only_one_wall_first_layer", has_bottom_shell);
+    toggle_line("only_one_wall_bottom", has_bottom_shell);
     toggle_line("only_one_wall_top", has_top_shell_layers);
-    toggle_line("min_width_top_surface", (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || ((config->opt_float("min_length_factor") > 0.5f) && have_arachne)); // 0.5 is default value
+    toggle_line("min_width_top_surface", (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || (has_bottom_shell && config->opt_bool("only_one_wall_bottom")) || ((config->opt_float("min_length_factor") > 0.5f) && have_arachne)); // 0.5 is default value
 
     for (auto el : { "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "hole_to_polyhole_max_edges" })
         toggle_line(el, config->opt_bool("hole_to_polyhole"));

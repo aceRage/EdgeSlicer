@@ -1,4 +1,5 @@
 #include "DeviceListPanel.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include <boost/log/trivial.hpp>
 #include <wx/graphics.h>
 #include <wx/event.h>
@@ -743,7 +744,7 @@ void DeviceListPanel::build()
     m_webBanner->SetMinSize(wxSize(-1, FromDIP(128)));
     m_webBanner->Hide();
     m_webBanner->Bind(wxEVT_WEBVIEW_NEWWINDOW, [](wxWebViewEvent& evt) { 
-        wxLaunchDefaultBrowser(evt.GetURL(), wxBROWSER_NEW_WINDOW);
+        Slic3r::GUI::launch_default_browser(evt.GetURL(), wxBROWSER_NEW_WINDOW);
     });
     m_webBanner->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, [=](wxWebViewEvent& evt) { 
         std::string response = wxGetApp().handle_web_request(evt.GetString().ToUTF8().data(), {"judge_banner_exist", "banner_get_token"});

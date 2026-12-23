@@ -1,4 +1,5 @@
 #include "MoonrakerWs.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include <boost/asio/connect.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -55,6 +56,11 @@ template<class Start> static beast::error_code run_now(net::io_context& ioc, Sta
 
 bool MoonrakerWs::connect(const std::string& host, int port, int timeout_ms, int idle_timeout_ms, std::string& error)
 {
+    // Agent test mode: no printer connection.
+    if (Slic3r::AgentTestMode::refuse_host(host, "Moonraker websocket connection")) {
+        error = Slic3r::AgentTestMode::refusal("Moonraker websocket connection");
+        return false;
+    }
     try {
         tcp::resolver     resolver(m->ioc);
         beast::error_code ec;

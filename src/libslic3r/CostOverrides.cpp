@@ -1,4 +1,5 @@
 #include "CostOverrides.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "Config.hpp"
 #include "Preset.hpp"
@@ -33,7 +34,7 @@ static std::string collapse_spaces(const std::string &s)
     out.reserve(s.size());
     bool space = false;
     for (unsigned char c : s) {
-        if (std::isspace(c)) {
+        if (Slic3r::is_ascii_space(c)) {
             space = !out.empty();
             continue;
         }
@@ -47,13 +48,13 @@ static std::string collapse_spaces(const std::string &s)
 
 static std::string lowered(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
 static std::string uppered(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_toupper(c)); });
     return s;
 }
 

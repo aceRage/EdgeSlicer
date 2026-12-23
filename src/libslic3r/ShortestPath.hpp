@@ -11,11 +11,6 @@
 
 namespace Slic3r {
 
-	namespace ClipperLib {
-		class PolyNode;
-		using PolyNodes = std::vector<PolyNode*, PointsAllocator<PolyNode*>>;
-	}
-
 std::vector<size_t> 				 chain_points(const Points &points, Point *start_near = nullptr);
 std::vector<size_t> 				 chain_expolygons(const ExPolygons &input_exploy);
 
@@ -30,6 +25,9 @@ void                                 chain_and_reorder_extrusion_entities(std::v
 std::vector<std::pair<size_t, bool>> chain_extrusion_paths(std::vector<ExtrusionPath> &extrusion_paths, const Point *start_near = nullptr);
 void                                 reorder_extrusion_paths(std::vector<ExtrusionPath> &extrusion_paths, std::vector<std::pair<size_t, bool>> &chain);
 void                                 chain_and_reorder_extrusion_paths(std::vector<ExtrusionPath> &extrusion_paths, const Point *start_near = nullptr);
+// Edge: the same, for the role-split pieces of a CLOSED loop: if the greedy chain leaves a gap, the pieces
+// are put back into one loop (an Euler circuit over their ends). Without a gap, the same as above.
+void                                 chain_and_reorder_closed_loop_paths(std::vector<ExtrusionPath> &extrusion_paths, const Point *start_near = nullptr);
 
 Polylines 							 chain_polylines(Polylines &&src, const Point *start_near = nullptr);
 inline Polylines 					 chain_polylines(const Polylines& src, const Point* start_near = nullptr) { Polylines tmp(src); return chain_polylines(std::move(tmp), start_near); }
@@ -46,8 +44,6 @@ template<typename T> inline void reorder_by_shortest_traverse(std::vector<T> &po
 
     for (size_t i:order) polylines_out.emplace_back(std::move(Temp[i]));
 }
-
-ClipperLib::PolyNodes				 chain_clipper_polynodes(const Points &points, const ClipperLib::PolyNodes &items);
 
 // Chain instances of print objects by an approximate shortest path.
 // Returns pairs of PrintObject idx and instance of that PrintObject.

@@ -988,7 +988,8 @@ static void paint_surface_filaments(PrintRegionConfig &cfg, int painted_extruder
 // replace the sparse infill filament before that config's own feature keys are applied (Orca keeps an
 // explicit feature filament over the base extruder instead). So an "extruder" clears an earlier
 // explicit choice here too; otherwise a process choice would keep the object's filament, which is
-// neither the choice nor the paint.
+// neither the choice nor the paint. Exception (keep_object_feature_filaments(), PrintObject.cpp): a
+// part's "extruder" does not clear its object's own choice.
 static bool has_explicit_sparse_infill_filament(const PrintObjectRegions::LayerRangeRegions &layer_range, int region_id,
                                                const PrintRegionConfig &default_region_config)
 {
@@ -1011,9 +1012,19 @@ static bool has_explicit_sparse_infill_filament(const PrintObjectRegions::LayerR
                     explicit_choice = choice->value > 0;
             };
             apply(&volume.get_object()->config.get());
+            const bool object_choice = explicit_choice;
             apply(&volume.config.get());
             if (! volume.material_id().empty())
                 apply(&volume.material()->config.get());
+            // keep_object_feature_filaments() (PrintObject.cpp): a part's own "extruder" no longer clears
+            // the object's choice; only the part's own sparse_infill_filament (Default included) replaces it.
+            if (object_choice && volume.get_object()->config.get().has(key)) {
+                const DynamicPrintConfig *material = volume.material_id().empty() ? nullptr : &volume.material()->config.get();
+                const bool part_filament = sets_base_filament(volume.config.get()) || (material != nullptr && sets_base_filament(*material));
+                const bool part_key      = volume.config.get().has(key) || (material != nullptr && material->has(key));
+                if (part_filament && ! part_key)
+                    explicit_choice = true;
+            }
             apply(layer_range.config);
             return explicit_choice;
         }
@@ -1337,7 +1348,9 @@ static PrintObjectRegions* generate_print_object_regions(
             layer_ranges_regions.push_back({ range.layer_height_range, range.config });
     }
 
-    const bool is_mm_painted = num_extruders > 1 && std::any_of(model_volumes.cbegin(), model_volumes.cend(), [](const ModelVolume *mv) { return mv->is_mm_painted(); });
+    // EdgeSlicer print modes: Single / Copy / Mirror ignore the colour paint (print_mode_forced_filament()).
+    const bool is_mm_painted = num_extruders > 1 && print_mode_forced_filament() == 0 &&
+                               std::any_of(model_volumes.cbegin(), model_volumes.cend(), [](const ModelVolume *mv) { return mv->is_mm_painted(); });
     update_volume_bboxes(layer_ranges_regions, out->cached_volume_ids, model_volumes, out->trafo_bboxes, is_mm_painted ? 0.f : std::max(0.f, xy_contour_compensation));
 
     std::vector<PrintRegion*> region_set;
@@ -1700,9 +1713,10 @@ void Print::update_shrinkage_compensation(size_t num_extruders)
         const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_filaments);
         if (PrintObject::has_support_material(object_config)) {
             append_support_extruders(object_config, (unsigned int)num_filaments, extruders);
-            // Support groups: a filament only a group's interface prints with is used too.
-            append(extruders, PrintObject::support_group_interface_extruders(*model_object, object_config.support_interface_filament.value,
-                                                                             (unsigned int)num_filaments));
+            // Support groups: a filament only a group's interface prints with is used too (never in a print mode).
+            if (print_mode_forced_filament() == 0)
+                append(extruders, PrintObject::support_group_interface_extruders(*model_object, object_config.support_interface_filament.value,
+                                                                                 (unsigned int)num_filaments));
         } else if (PrintObject::has_support_addons(object_config) && object_config.support_filament != 0) {
             // Stabilizers or fins without supports print with the support filament; 0 follows the object.
             unsigned int i = (unsigned int)object_config.support_filament - 1;
@@ -1862,6 +1876,10 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     m_default_object_config.option("mixed_filament_surface_indentation", true);
     m_default_object_config.option("mixed_filament_region_collapse", true);
     m_default_object_config.option("mixed_filament_definitions", true);
+    // EdgeSlicer print modes (print_mode_support printers): Single / Copy / Mirror slice with one filament, so no prime
+    // tower; Copy / Mirror take their exclusion area as bed_exclude_area. No-op in Multi and on every other printer.
+    const PrintModeState new_print_mode = resolve_print_mode(new_full_config);
+    apply_print_mode_to_config(new_print_mode, new_full_config);
     // BBS
     int used_filaments = this->extruders(true).size();
     const bool requested_enable_prime_tower =
@@ -2025,6 +2043,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // The following call may stop the background processing.
     if (! print_diff.empty())
         update_apply_status(this->invalidate_state_by_config_options(new_full_config, print_diff));
+    // EdgeSlicer print modes: the print_mode keys are in print_diff, so a change has stopped the background work above.
+    // The object and region configs are built again below with the mode's one filament (as after a filament count change).
+    const bool print_mode_changed = new_print_mode != m_print_mode;
+    m_print_mode = new_print_mode;
+    PrintModeForcedFilamentScope print_mode_scope(m_print_mode.forced() ? m_print_mode.filament + 1 : 0);
     // Bambu Studio 2.9.1: the Type 1 tower's first layer purges at initial_layer_flow_ratio (here the region option
     // bottom_solid_infill_flow_ratio, otherwise read at G-code export only), so the tower is generated again.
     if (std::find(region_diff.begin(), region_diff.end(), "bottom_solid_infill_flow_ratio") != region_diff.end())
@@ -2065,6 +2088,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             num_extruders_changed  = true;
         }
     }
+    if (print_mode_changed)
+        num_extruders_changed = true;
 
     int   mixed_gradient_mode   = 0;
     float mixed_height_lower    = 0.04f;
@@ -2168,7 +2193,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 // Tool change G-codes are applied as color changes for a single extruder printer, no need to invalidate tool ordering.
                 //FIXME The tool ordering may be invalidated unnecessarily if the custom_gcode_per_print_z.mode is not applicable
                 // to the active print / model state, and then it is reset, so it is being applicable, but empty, thus the effect is the same.
-                (num_extruders > 1 && custom_per_printz_gcodes_tool_changes_differ(m_model.get_curr_plate_custom_gcodes().gcodes, model.get_curr_plate_custom_gcodes().gcodes)) ?
+                (num_extruders > 1 && custom_per_printz_gcodes_tool_changes_differ(m_model.get_curr_plate_custom_gcodes().gcodes, model.get_curr_plate_custom_gcodes().gcodes)) ||
+                // Shared tool pass S3 review (c): a Z holding a custom G-code is never grouped, so the groups are planned again.
+                m_tool_ordering.shared_pass().watches_config ?
                 // The Tool Ordering and the Wipe Tower are no more valid.
                 this->invalidate_steps({ psWipeTower, psGCodeExport }) :
                 // There is no change in Tool Changes stored in custom_gcode_per_print_z, therefore there is no need to update Tool Ordering.
@@ -2560,7 +2587,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         std::vector<unsigned int> painting_extruders;
         const bool same_layer_mode_active = same_layer_pointillism_enabled(m_mixed_filament_mgr);
         if (const auto &volumes = print_object.model_object()->volumes;
-            num_extruders > 1 &&
+            num_extruders > 1 && ! m_print_mode.forced() &&
             std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume *v) { return ! v->mmu_segmentation_facets.empty(); }) != volumes.end()) {
 
             std::array<bool, static_cast<size_t>(EnforcerBlockerType::ExtruderMax) + 1> used_facet_states{};

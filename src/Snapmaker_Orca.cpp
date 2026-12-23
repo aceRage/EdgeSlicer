@@ -22,6 +22,8 @@
 #endif /* WIN32 */
 
 #include <cstdio>
+#include "libslic3r/ConsistentLayerTime.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include <string>
 #include <cstring>
 #include <iostream>
@@ -66,6 +68,7 @@ using namespace nlohmann;
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Platform.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Support/FinBake.hpp"
 #include "libslic3r/CurvedTops.hpp"
 #include "libslic3r/SlicingStatusCollector.hpp"
 #include "libslic3r/SLAPrint.hpp"
@@ -1679,7 +1682,7 @@ int CLI::run(int argc, char **argv)
         }
         const std::string dev_id = parts.size() > 0 ? parts[0] : std::string();
         std::string       code   = parts.size() > 1 ? parts[1] : std::string();
-        for (char& c : code) c = (char) ::toupper((unsigned char) c);
+        for (char& c : code) c = (char) Slic3r::ascii_toupper((unsigned char) c);
         const std::string lang = parts.size() > 2 && !parts[2].empty() ? parts[2] : std::string("en");
         Slic3r::GUI::HMSQuery q;
         wxString text;
@@ -2079,6 +2082,9 @@ int CLI::run(int argc, char **argv)
         params.start_hidden = m_config.opt_bool("hidden");
         params.no_hub_flag   = m_config.opt_bool("no_hub");
         params.take_hub_flag = m_config.opt_bool("take_hub");
+        // MCP port: main() already refused a start that may not serve (common::mcp_launch_refusal()).
+        params.mcp      = common::mcp_requested();
+        params.mcp_port = common::mcp_port();
 
         std::vector<std::string>    gcode_files;
         std::vector<std::string>    non_gcode_files;
@@ -4328,7 +4334,13 @@ int CLI::run(int argc, char **argv)
         }
     }
     if (disable_wipe_tower_after_mapping) {
-        if (is_smooth_timelapse)
+        // Edge (consistent layer time PR 4): the single-filament time tower keeps the prime tower, as smooth timelapse.
+        // Every filament is mapped to one here; the same rule as Print::consistent_layer_time_tower() and normalize_fdm_2.
+        if (consistent_layer_time_tower_possible(m_print_config, 1)) {
+            disable_wipe_tower_after_mapping = false;
+            BOOST_LOG_TRIVIAL(info) << boost::format("%1%: disable_wipe_tower_after_mapping: set back to false for the consistent layer time tower")%__LINE__;
+        }
+        else if (is_smooth_timelapse)
         {
             disable_wipe_tower_after_mapping = false;
             BOOST_LOG_TRIVIAL(warning) << boost::format("%1%: disable_wipe_tower_after_mapping: set back to false due to smooth timelapse!")%__LINE__;
@@ -4363,6 +4375,10 @@ int CLI::run(int argc, char **argv)
     //use Pointfs insteadof Points
     Pointfs current_printable_area = m_print_config.opt<ConfigOptionPoints>("printable_area")->values;
     Pointfs current_exclude_area = m_print_config.opt<ConfigOptionPoints>("bed_exclude_area")->values;
+    // EdgeSlicer print modes: Copy / Mirror (--print-mode) keep the copy's part of the bed free, so the plate and the
+    // arrange use that area, as the slice does (Print::apply). No-op on every other printer and mode.
+    if (const ConfigOptionPoints *mode_area = print_mode_exclude_area(resolve_print_mode(m_print_config), m_print_config))
+        current_exclude_area = mode_area->values;
     //update part plate's size
     double print_height = m_print_config.opt_float("printable_height");
     double height_to_lid = m_print_config.opt_float("extruder_clearance_height_to_lid");
@@ -5168,6 +5184,8 @@ int CLI::run(int argc, char **argv)
                     model.delete_object(size_t(0));
                 }
             }
+        } else if (opt_key == "bake_fins") {
+            // Runs after orientation, below.
         } else if (opt_key == "repair") {
             // Models are repaired by default.
             //for (auto &model : m_models)
@@ -5201,6 +5219,71 @@ int CLI::run(int argc, char **argv)
     }
     //BBS: clear the orient objects lists
     orients_requirement.clear();
+
+    // --bake-fins part: the GUI's "Bake fins..." for every object with support fins, fin walls or brim fins on, as a
+    // part of the object (wide tines, brim ears kept), so a gate or a hand-test file can slice a baked model
+    // (tests/design_brim_upgrades.md 6.2, tests/cli_testing_gaps.md). The objects are sliced once with the command's
+    // settings, baked, and the live settings switched off; the rest of the command then runs on the baked model.
+    if (std::find(m_transforms.begin(), m_transforms.end(), "bake_fins") != m_transforms.end()) {
+        const std::string bake_mode = m_config.opt_string("bake_fins");
+        if (bake_mode != "part") {
+            boost::nowide::cerr << "Invalid value for option --bake-fins: `" << bake_mode << "`. Valid value: part." << std::endl;
+            record_exit_reson(outfile_dir, CLI_INVALID_PARAMS, 0, cli_errors[CLI_INVALID_PARAMS], sliced_info);
+            flush_and_exit(CLI_INVALID_PARAMS);
+        }
+        FinBakeOptions bake_options;
+        bake_options.placement = FinBakePlacement::PartOfObject;
+        DynamicPrintConfig bake_config = m_print_config;
+        bake_config.apply(m_extra_config, true);
+        size_t baked = 0;
+        for (Model &model : m_models) {
+            if (model.objects.empty())
+                continue;
+            try {
+                Print bake_print;
+                bake_print.apply(model, bake_config);
+                bake_print.set_status_silent();
+                bake_print.process();
+                // Every print object first, then the model: apply_fin_bake changes the model the print was made from.
+                std::vector<std::pair<ObjectID, FinBakeResult>> results;
+                for (const PrintObject *po : bake_print.objects()) {
+                    const PrintObjectConfig &oc = po->config();
+                    if (! PrintObject::has_fins(oc) && ! PrintObject::has_fin_walls(oc) && ! PrintObject::has_brim_fins(oc))
+                        continue;
+                    // One part is shared by every instance: only when they all share the sliced one's rotation and scale.
+                    if (po->instances().size() != po->model_object()->instances.size()) {
+                        boost::nowide::cerr << "bake-fins: " << po->model_object()->name
+                                            << ": its copies are rotated or scaled differently, so one part cannot hold their fins; skipped." << std::endl;
+                        continue;
+                    }
+                    FinBakeResult res = bake_fins(*po, bake_options);
+                    if (! res.error.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << "bake_fins: " << po->model_object()->name << ": " << res.error;
+                        boost::nowide::cerr << "bake-fins: " << po->model_object()->name << ": " << res.error << std::endl;
+                        continue;
+                    }
+                    results.emplace_back(po->model_object()->id(), std::move(res));
+                }
+                for (auto &[id, res] : results)
+                    for (ModelObject *mo : model.objects)
+                        if (mo->id() == id) {
+                            if (apply_fin_bake(model, *mo, res, bake_options) != nullptr) {
+                                ++baked;
+                                BOOST_LOG_TRIVIAL(info) << "bake_fins: baked " << mo->name << " (" << res.brim_report.fins_standing
+                                                        << " brim fins, " << res.plan.fins.size() << " fins, " << res.walls.size() << " fin walls)";
+                            }
+                            break;
+                        }
+            } catch (const std::exception &e) {
+                boost::nowide::cerr << "bake-fins failed: " << e.what() << std::endl;
+                record_exit_reson(outfile_dir, CLI_SLICING_ERROR, 0, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                flush_and_exit(CLI_SLICING_ERROR);
+            }
+        }
+        BOOST_LOG_TRIVIAL(info) << "bake_fins: " << baked << " object(s) baked";
+        if (baked == 0)
+            boost::nowide::cerr << "bake-fins: no object was baked (none has support fins, fin walls or brim fins on that fit)." << std::endl;
+    }
 
     bool is_seq_print_for_curr_plate = false;
     if ((plate_to_slice < 0) || (plate_to_slice > partplate_list.get_plate_count()))
@@ -8725,6 +8808,14 @@ extern "C" {
         for (size_t i = 0; i < argc; ++ i)
             argv_ptrs[i] = argv_narrow[i].data();
 
+        // MCP port: this library has its own copy of common_func, which the executable's check did not fill.
+        // Read --mcp here too and refuse again, so the library never serves on a real profile whatever loads it.
+        common::read_mcp_from_command_line(argc, argv_ptrs.data());
+        if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+            std::fprintf(stderr, "%s\n", refused.c_str());
+            return 2;
+        }
+
         // Dump before unwinding, while the stack still names what asked for the memory. Throwing
         // std::bad_alloc is standard-permitted here and is what reaches generic_exception_handle()
         // (GUI: "running out of memory" dialog), or std::terminate -> abort -> the Sentry crash handler.
@@ -8760,6 +8851,11 @@ int main(int argc, char **argv)
     // A relaunch waits for the instance it replaces first (see common_func.hpp).
     common::wait_for_relaunch_parent(argc, argv);
     common::set_datadir_from_command_line(argc, argv);
+    // MCP port: --mcp never runs on a real profile. Refused before anything reads a data folder.
+    if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+        std::fprintf(stderr, "%s\n", refused.c_str());
+        return 2;
+    }
     initSentry();
     auto soft_start_time = get_time_timestamp();    
     // Parse from copies, then blank secret option values in the originals: those sit at the

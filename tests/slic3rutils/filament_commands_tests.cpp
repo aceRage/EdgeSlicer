@@ -174,3 +174,98 @@ TEST_CASE("controls.filament marks a printer that takes the verbs, and an assume
     caps.filament_assumed = true;
     CHECK(to_json(caps)["filament"]["assumed"] == true);
 }
+
+// ---- ams_filament_setting (the Device tab's AMS slot dialog) ----------------------------------
+// Expected keys follow Bambu Studio's command_ams_filament_settings: the slot is addressed by the
+// unit's own id and the slot number, never ams*4 + slot.
+
+namespace {
+json slot_setting(int ams, int slot)
+{
+    return ams_filament_setting_json(ams, slot, "GFL99", "GFSL99", "FF0000FF", "PLA", 190, 230);
+}
+} // namespace
+
+TEST_CASE("ams_filament_setting carries every key Bambu Studio sends", "[FilamentCommands][AmsFilamentSetting]")
+{
+    const json p = slot_setting(1, 2);
+    CHECK(p["command"] == "ams_filament_setting");
+    CHECK(p["tray_info_idx"] == "GFL99");
+    CHECK(p["setting_id"] == "GFSL99");
+    CHECK(p["tray_color"] == "FF0000FF");
+    CHECK(p["tray_type"] == "PLA");
+    CHECK(p["nozzle_temp_min"] == 190);
+    CHECK(p["nozzle_temp_max"] == 230);
+    CHECK_FALSE(p.contains("sequence_id"));
+    CHECK(p.size() == 10);
+}
+
+TEST_CASE("ams_filament_setting addresses an AMS slot by unit id and slot (X1C / P1S AMS 0..3)", "[FilamentCommands][AmsFilamentSetting]")
+{
+    for (int ams = 0; ams < 4; ++ams)
+        for (int slot = 0; slot < 4; ++slot) {
+            const json p = slot_setting(ams, slot);
+            CHECK(p["ams_id"] == ams);
+            CHECK(p["slot_id"] == slot);
+            CHECK(p["tray_id"] == slot);
+        }
+}
+
+TEST_CASE("ams_filament_setting on an AMS HT (H2D / H2C, ids 128+) and the H3C's AMS 3H (unit 32, slots 0..8)",
+          "[FilamentCommands][AmsFilamentSetting]")
+{
+    const json ht = slot_setting(128, 0);
+    CHECK(ht["ams_id"] == 128);
+    CHECK(ht["slot_id"] == 0);
+    CHECK(ht["tray_id"] == 0);
+    CHECK(slot_setting(129, 0)["ams_id"] == 129);
+
+    for (int slot = 0; slot < 9; ++slot) {
+        const json p = slot_setting(32, slot);
+        CHECK(p["ams_id"] == 32);
+        CHECK(p["slot_id"] == slot);
+        CHECK(p["tray_id"] == slot);
+    }
+}
+
+TEST_CASE("ams_filament_setting on the one-extruder external spool goes out as ams 255 / tray 254",
+          "[FilamentCommands][AmsFilamentSetting]")
+{
+    const json p = slot_setting(254, 0);
+    CHECK(p["ams_id"] == 255);
+    CHECK(p["tray_id"] == 254);
+    CHECK(p["slot_id"] == 0);
+}
+
+TEST_CASE("A reset clears the slot with empty ids and zero temperatures", "[FilamentCommands][AmsFilamentSetting]")
+{
+    // check_ams_filament_valid's reset and the dialog's Reset button on a third-party spool.
+    const json p = ams_filament_setting_json(32, 4, "", "", "FFFFFFFF", "", 0, 0);
+    CHECK(p["ams_id"] == 32);
+    CHECK(p["tray_id"] == 4);
+    CHECK(p["tray_info_idx"] == "");
+    CHECK(p["setting_id"] == "");
+    CHECK(p["tray_type"] == "");
+    CHECK(p["nozzle_temp_min"] == 0);
+    CHECK(p["nozzle_temp_max"] == 0);
+}
+
+TEST_CASE("ams_filament_setting on a two-extruder printer's external spools, as Bambu Studio sends them",
+          "[FilamentCommands][AmsFilamentSetting]")
+{
+    // H2D / H2C: 254 is the left (deputy) spool, 255 the right (main) one; tray_id is 254 for both.
+    const json left = ams_filament_setting_json(254, 0, "GFL99", "GFSL99", "FF0000FF", "PLA", 190, 230, true);
+    CHECK(left["ams_id"] == 254);
+    CHECK(left["tray_id"] == 254);
+    CHECK(left["slot_id"] == 0);
+    const json right = ams_filament_setting_json(255, 0, "GFL99", "GFSL99", "FF0000FF", "PLA", 190, 230, true);
+    CHECK(right["ams_id"] == 255);
+    CHECK(right["tray_id"] == 254);
+    // AMS slots are not touched by the flag.
+    CHECK(ams_filament_setting_json(128, 0, "", "", "", "", 0, 0, true)["tray_id"] == 0);
+    CHECK(ams_filament_setting_json(1, 3, "", "", "", "", 0, 0, true)["ams_id"] == 1);
+    // One extruder: either id is the one spool holder, ams 255 / tray 254.
+    const json single = ams_filament_setting_json(255, 0, "", "", "", "", 0, 0, false);
+    CHECK(single["ams_id"] == 255);
+    CHECK(single["tray_id"] == 254);
+}

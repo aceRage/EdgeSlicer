@@ -2,6 +2,7 @@
 #define slic3r_Config_hpp_
 
 #include <assert.h>
+#include "libslic3r/AsciiCtype.hpp"
 #include <map>
 #include <climits>
 #include <cfloat>
@@ -105,10 +106,10 @@ namespace ConfigHelpers {
 	inline bool looks_like_enum_value(std::string value)
 	{
 		boost::trim(value);
-		if (value.empty() || value.size() > 64 || ! isalpha(value.front()))
+		if (value.empty() || value.size() > 64 || ! Slic3r::is_ascii_alpha(value.front()))
 			return false;
 		for (const char c : value)
-			if (! (isalnum(c) || c == '_' || c == '-'))
+			if (! (Slic3r::is_ascii_alnum(c) || c == '_' || c == '-'))
 				return false;
 		return true;
 	}
@@ -764,7 +765,7 @@ public:
     {
         // should only have number and commas
         return std::all_of(str.begin(), str.end(), [](char c) {
-            return std::isdigit(c) || c == ','|| std::isspace(c);
+            return std::isdigit(c) || c == ','|| Slic3r::is_ascii_space(c);
         });
     }
 
@@ -2056,6 +2057,8 @@ public:
         plugin_picker,
         // Plugin capability config JSON, edited through a dialog rather than typed.
         plugin_config,
+        // A complete numeric curve edited through a dialog, independent of extruder count.
+        curve,
     };
 
 	// Identifier of this option. It is stored here so that it is accessible through the by_serialization_key_ordinal map.
@@ -2079,6 +2082,7 @@ public:
     void                                bind_enum_keys_map(ConfigOption *opt) const;
 
     bool                                is_scalar()     const { return (int(this->type) & int(coVectorType)) == 0; }
+    bool                                is_curve()      const { return gui_type == GUIType::curve; }
 
     template<class Archive> ConfigOption* load_option_from_archive(Archive &archive) const {
     	if (this->nullable) {

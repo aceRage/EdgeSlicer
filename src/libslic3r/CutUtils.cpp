@@ -517,7 +517,8 @@ static ModelVolume* add_cut_volume(TriangleMesh& mesh, ModelObject* object, cons
     vol->config.assign_config(src_volume->config);
     assert(vol->config.id().valid());
     assert(vol->config.id() != src_volume->config.id());
-    vol->set_material(src_volume->material_id(), *src_volume->material());
+    if (const ModelMaterial *material = src_volume->material())
+        vol->set_material(src_volume->material_id(), *material);
     vol->cut_info = src_volume->cut_info;
     // ImageMap phase 5c: the half's mesh is the source mesh carried into the cut's frame
     // (pre_transform), back out of it (cut_matrix), and re-centred by add_volume() - which moved it
@@ -2565,7 +2566,8 @@ const ModelObjectPtrs& Cut::perform_paint_split_one_pass(const PaintSplitKeep& k
     const ModelVolume*    mask_volume = mo->volumes[size_t(keep.mask_volume_idx)];
     const TriangleMesh    mask_mesh   = mesh_in_cut_frame(mask_volume);
     PaintSplitMultiPieces pieces;
-    if (keep.engine) {
+    // R7: an external engine computes the nearest skin only; the Shell is built here.
+    if (keep.engine && keep.skin.style == PaintSplitStyle::NearestSkin) {
         PaintSplitEngineControl ctl;
         ctl.canceled = keep.engine_canceled;
         ctl.progress = keep.engine_progress;

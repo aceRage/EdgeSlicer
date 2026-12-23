@@ -173,6 +173,10 @@ public:
     std::string unretract(double extra = 0., double speed = 0.);
     std::string lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
     std::string unlift();
+    // Edge (nozzle-change run-in): unlift() and unretract(extra) as one move, so the filament is restored while
+    // the nozzle comes down; the feedrate keeps the Z part within its limit and the E part within `speed` (mm/s, 0:
+    // the deretraction speed). With firmware retraction, or nothing to unlift, the two moves as before.
+    std::string unlift_and_unretract(double extra = 0., double speed = 0.);
     const Vec3d& get_position() const { return m_pos; }
     Vec3d&       get_position() { return m_pos; }
     void        set_position(const Vec3d& in) { m_pos = in; m_has_deferred_z = false; }
@@ -193,7 +197,10 @@ public:
     // positive) and travels to `park`; `back` travels back, lowers and unretracts. It leaves this writer's
     // state (position, lift, retraction, E) untouched: the G-code after it is the same with or without it,
     // apart from the feedrate, which the caller restores. Empty when the head position is not known.
-    std::pair<std::string, std::string> park_and_return(const Vec2d &park, double clearance, double max_z) const;
+    // Edge (consistent layer time PR 3): extra_retract > 0 pulls that much more filament back once at `park`
+    // (the end of `there`) and pushes it back there (the start of `back`), so it is given back over the park
+    // position, never over the part. Not with firmware retraction (ignored).
+    std::pair<std::string, std::string> park_and_return(const Vec2d &park, double clearance, double max_z, double extra_retract = 0.) const;
     // Edge: whether the active extruder can reach `bed_point` (bed coordinates). True when no area is known.
     bool        can_reach(const Vec2d &bed_point) const;
 
@@ -220,6 +227,33 @@ public:
     void add_object_start_labels(std::string &gcode);
     void add_object_end_labels(std::string &gcode);
     void add_object_change_labels(std::string& gcode);
+    // A Bambu printer skips an object by dropping its label blocks (M624 ... M625) whole. With this on, a block leaves the
+    // filament as far retracted as it found it, so what follows is right whether the block was run or dropped: the
+    // difference (after a tool change: retract_length_toolchange, against the travel's retraction_length) is retracted
+    // before the end label and given back before the next start label, unless a tool change comes first. Set for a Bambu
+    // plate printed by layer with several filaments and no prime tower, where the first object after a tool change starts
+    // from the tool change's retraction and Z, and for one printed by object
+    // (GCode::plan_sequential_object_blocks()), where a skipped part must leave the next one the filament as it expects it.
+    // ends_retraction (by object): the blocks start and end at least that far retracted. The blocks of one object follow each
+    // other with no travel between, so they could end un-retracted, or retracted as far as their last filament asks for,
+    // which is not the filament they started with.
+    void set_neutral_object_blocks(bool on, double ends_retraction = 0.)
+    {
+        m_neutral_object_blocks        = on;
+        m_object_block_ends_retraction = on ? ends_retraction : 0.;
+        m_object_block_z_left    = false;
+        m_object_block_give_back = 0.;
+        m_object_block_joined    = false;
+    }
+    // A tool change was made inside the open block. Its end label would follow at the tool change's retraction, deeper
+    // than the block started: the same object's next block goes on in this one instead.
+    void join_next_object_block() { m_object_block_joined = true; }
+    bool neutral_object_blocks() const { return m_neutral_object_blocks; }
+    // How far the filament was retracted at the start of the block that is open (neutral blocks only).
+    double object_block_start_retraction() const { return m_object_block_start_retracted; }
+    // True once after a neutral block that left the head at another Z than it found it, with no z-hop pending that would
+    // write the Z anyway: the next travel must name its Z, a printer that dropped the block is still at the old one.
+    bool take_object_block_z_left() { bool left = m_object_block_z_left; m_object_block_z_left = false; return left; }
 
     //BBS:
     void set_current_position_clear(bool clear) { m_is_current_pos_clear = clear; };
@@ -301,6 +335,15 @@ public:
 
     std::string m_gcode_label_objects_start;
     std::string m_gcode_label_objects_end;
+    bool        m_neutral_object_blocks { false };
+    double      m_object_block_start_retracted { 0. };
+    double      m_object_block_start_z { 0. };
+    std::string give_back_object_block_retraction();
+    double      m_object_block_give_back { 0. }; // retracted for the last block only, 0 once un-retracted or changed
+    bool        m_object_block_z_left { false };
+    bool        m_object_block_joined { false };
+    double      m_object_block_ends_retraction { 0. };
+    std::string retract_at_object_block_end();
 
     //SoftFever
     bool            m_is_bbl_printers = false;

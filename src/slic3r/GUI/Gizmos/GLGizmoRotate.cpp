@@ -1,4 +1,5 @@
 #include "GLGizmoRotate.hpp"
+#include "GizmoViewSize.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 
@@ -138,7 +139,9 @@ void GLGizmoRotate::on_render()
     const Selection& selection = m_parent.get_selection();
     if (selection.is_empty())
         return;
-    if (m_hover_id != 0 && !m_grabbers.front().dragging)
+    // Edge: also while the grabber is only hovered, so a wheel zoom over it resizes the ring at once (the
+    // ring's size follows the view, see view_ring_radius()). The drag keeps the size it started with.
+    if (!m_grabbers.front().dragging)
         init_data_from_selection(selection);
 
     const double grabber_radius = (double)m_radius * (1.0 + (double)GrabberOffset);
@@ -200,7 +203,19 @@ void GLGizmoRotate::on_render()
         shader->stop_using();
     }
 
+    if ((m_center - m_pivot).squaredNorm() > EPSILON * EPSILON)
+        render_view_follow_leader(m_follow_leader, m_center, m_pivot);
+
     render_grabber(m_bounding_box);
+}
+
+float GLGizmoRotate::view_ring_radius(double bounding_sphere_radius, const Vec3d& center)
+{
+    // Edge: Offset beyond the bounding sphere as before, but at most GizmoRotateMaxRadiusFraction of the smaller
+    // side of the 3D view and at least GizmoRotateMinRadiusPx, so a big part seen up close keeps its ring, grabber
+    // and snap marks on screen. The snap radii and the grabber derive from m_radius, so picking and snapping follow.
+    return float(view_clamped_length(double(Offset) + bounding_sphere_radius, center, GizmoRotateMaxRadiusFraction,
+                                     GizmoRotateMinRadiusPx));
 }
 
 void GLGizmoRotate::init_data_from_selection(const Selection& selection)
@@ -209,8 +224,25 @@ void GLGizmoRotate::init_data_from_selection(const Selection& selection)
         selection.get_bounding_box_in_reference_system(ECoordinatesType::Local) : selection.get_bounding_box_in_current_reference_system();
     m_bounding_box = box;
     const std::pair<Vec3d, double> sphere = selection.get_bounding_sphere();
-    m_center = sphere.first;
-    m_radius = Offset + sphere.second;
+    m_pivot  = sphere.first;
+    m_center = m_pivot;
+    m_radius = view_ring_radius(sphere.second, m_center);
+    // Edge: a part bigger than the view (ring capped) whose centre is near or off the edge of the view gets its ring
+    // drawn at a point of its box on screen, with a grey leader back to the centre (render), as the Move arrows do.
+    // The angle is measured about the drawn centre and the selection turns about its own pivot, so the turn is the
+    // same. Not for the Text / SVG rings (forced local), whose handles rotate about the ring's centre themselves.
+    if (!m_force_local_coordinate && view_follow_enabled()) {
+        const double mm_px = view_mm_per_pixel(m_pivot);
+        const std::array<int, 4>& viewport = wxGetApp().plater()->get_camera().get_viewport();
+        const double weight = mm_px > 0.0 ? gizmo_follow_weight(double(Offset) + sphere.second,
+                                                                GizmoRotateMaxRadiusFraction * std::min(viewport[2], viewport[3]) * mm_px) : 0.0;
+        if (weight > 0.0) {
+            // The ring and its grabber, plus a grabber's size, around the anchor.
+            const double reach = double(m_radius) * (1.0 + double(GrabberOffset)) / mm_px + 1.5 * double(Grabber::FixedGrabberSize);
+            m_center = view_follow_anchor(m_pivot, box_trafo, box, weight, -reach, reach, -reach, reach);
+            m_radius = view_ring_radius(sphere.second, m_center);
+        }
+    }
     m_orient_matrix = box_trafo;
     m_orient_matrix.translation() = m_center;
     m_snap_coarse_in_radius = m_radius / 3.0f;

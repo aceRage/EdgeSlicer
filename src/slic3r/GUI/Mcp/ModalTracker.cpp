@@ -1,0 +1,431 @@
+#include "libslic3r/AsciiCtype.hpp"
+#include "ModalTracker.hpp"
+
+#include "libslic3r/AgentTestMode.hpp"
+
+#include <wx/anybutton.h>
+#include <wx/colordlg.h>
+#include <wx/dialog.h>
+#include <wx/dirdlg.h>
+#include <wx/event.h>
+#include <wx/filedlg.h>
+#include <wx/fontdlg.h>
+#include <wx/msgdlg.h>
+#include <wx/string.h>
+#include <wx/utils.h>
+#include <wx/window.h>
+
+#include <boost/log/trivial.hpp>
+
+#ifdef _WIN32
+#include <wx/msw/wrapwin.h>
+#include <commctrl.h>
+#include <cwchar>
+#endif
+#ifdef __APPLE__
+#include "slic3r/GUI/Mcp/MacAgentApp.hpp"
+#endif
+
+#include <cctype>
+#include <functional>
+
+#ifndef _MSC_VER
+#include <cxxabi.h>
+#endif
+#include <cstdlib>
+#include <typeinfo>
+
+#include <algorithm>
+#include <iterator>
+#include <string>
+
+namespace Slic3r { namespace GUI { namespace Mcp {
+
+using nlohmann::json;
+
+ModalTracker::ModalTracker() { Register(); }
+
+ModalTracker::~ModalTracker() { Unregister(); }
+
+std::uint64_t ModalTracker::serial(const wxDialog* dialog) const
+{
+    if (dialog == nullptr)
+        return 0;
+    for (const Entry& entry : m_stack)
+        if (entry.dialog == dialog)
+            return entry.serial;
+    return 0;
+}
+
+std::vector<wxDialog*> ModalTracker::stack() const
+{
+    std::vector<wxDialog*> out;
+    for (const Entry& entry : m_stack)
+        out.push_back(entry.dialog);
+    return out;
+}
+
+json ModalTracker::snapshot() const
+{
+    json out = json::array();
+    for (const Entry& entry : m_stack) {
+        const wxClassInfo* info = entry.dialog->GetClassInfo();
+        out.push_back({{"id", entry.serial},
+                       {"title", std::string(entry.dialog->GetTitle().ToUTF8().data())},
+                       {"class", info != nullptr ? std::string(wxString(info->GetClassName()).ToUTF8().data()) : std::string()},
+                       {"shown", entry.dialog->IsShown()},
+                       {"native", is_native_dialog(entry.dialog)},
+                       {"buttons", dialog_buttons(entry.dialog)}});
+    }
+    return out;
+}
+
+int ModalTracker::Enter(wxDialog* dialog)
+{
+    // A file or folder picker never opens in a test copy: it is cancelled, as a person's Cancel would, and the
+    // refusal is counted and logged like every other cut of agent test mode. The check is of the dialog's class,
+    // so it holds for every picker, whatever opened it.
+    if (is_picker(dialog)) {
+        ++m_pickers_refused;
+        Slic3r::AgentTestMode::refuse("opening a file or folder picker");
+        BOOST_LOG_TRIVIAL(warning) << "MCP: a picker was cancelled as it opened: " << dialog->GetTitle().ToUTF8().data();
+        return wxID_CANCEL;
+    }
+    m_stack.push_back({dialog, m_next++});
+    // Before the dialog's loop starts: a system message box holds the UI thread from here on some platforms.
+    publish();
+#ifdef __APPLE__
+    // Never visible on the owner's screen (a message box the system draws is hidden as it is ordered in).
+    if (!is_native_dialog(dialog))
+        mac_agent_hide_window(*dialog);
+#endif
+    return wxID_NONE;
+}
+
+nlohmann::json ModalTracker::published() const
+{
+    std::lock_guard<std::mutex> lock(m_published_mutex);
+    return m_published;
+}
+
+void ModalTracker::publish()
+{
+    json now = snapshot();
+    std::lock_guard<std::mutex> lock(m_published_mutex);
+    m_published = std::move(now);
+}
+
+void ModalTracker::Exit(wxDialog* dialog)
+{
+    // Dialogs close innermost first, but one closed out of turn must not leave the stack wrong.
+    const auto it = std::find_if(m_stack.rbegin(), m_stack.rend(), [dialog](const Entry& entry) { return entry.dialog == dialog; });
+    if (it != m_stack.rend())
+        m_stack.erase(std::next(it).base());
+    publish();
+}
+
+bool is_picker(wxDialog* dialog)
+{
+    return dynamic_cast<wxFileDialog*>(dialog) != nullptr || dynamic_cast<wxDirDialog*>(dialog) != nullptr;
+}
+
+bool is_native_dialog(wxDialog* dialog)
+{
+    return is_picker(dialog) || dynamic_cast<wxMessageDialog*>(dialog) != nullptr || dynamic_cast<wxColourDialog*>(dialog) != nullptr ||
+           dynamic_cast<wxFontDialog*>(dialog) != nullptr;
+}
+
+namespace {
+
+std::string lower_ascii(std::string s)
+{
+    for (char& c : s)
+        c = Slic3r::ascii_tolower(c);
+    return s;
+}
+
+std::string button_label(wxWindow* button)
+{
+    wxString label = wxStripMenuCodes(button->GetLabel());
+    label.Trim().Trim(false);
+    return std::string(label.ToUTF8().data());
+}
+
+// A dialog's shown buttons, in the order the window tree holds them: wx's own and ours (Widgets/Button, which is
+// a StaticBox that sends the same click event), told by class name so this file needs no widget header.
+std::vector<wxWindow*> shown_buttons(wxDialog* dialog)
+{
+    std::vector<wxWindow*> out;
+    if (dialog == nullptr || is_native_dialog(dialog))
+        return out;
+    std::function<void(wxWindow*)> visit = [&](wxWindow* parent) {
+        for (wxWindow* child : parent->GetChildren()) {
+            if (child->IsTopLevel() || !child->IsShown())
+                continue;
+            const std::string cls = class_name(child);
+            if (dynamic_cast<wxAnyButton*>(child) != nullptr || cls == "Button" || cls == "Slic3r::GUI::Button") {
+                // A toggle (our CheckBox and SwitchButton are bitmap toggles) is no button to answer with.
+                const wxClassInfo* info = child->GetClassInfo();
+                const std::string  wx   = info != nullptr ? std::string(wxString(info->GetClassName()).ToUTF8().data()) : std::string();
+                if (wx.find("Toggle") == std::string::npos)
+                    out.push_back(child);
+                continue;
+            }
+            visit(child);
+        }
+    };
+    visit(dialog);
+    return out;
+}
+
+} // namespace
+
+int standard_dialog_button(const std::string& button)
+{
+    const std::string name = lower_ascii(button);
+    if (name == "yes")
+        return wxID_YES;
+    if (name == "no")
+        return wxID_NO;
+    if (name == "ok")
+        return wxID_OK;
+    if (name == "cancel")
+        return wxID_CANCEL;
+    if (name == "close")
+        return wxID_CLOSE;
+    if (name == "apply")
+        return wxID_APPLY;
+    if (name == "save")
+        return wxID_SAVE;
+    if (!name.empty() && name.size() < 9 && std::all_of(name.begin(), name.end(), [](unsigned char c) { return Slic3r::is_ascii_digit(c); }))
+        return std::atoi(name.c_str());
+    return wxID_NONE;
+}
+
+json message_box_buttons(wxDialog* dialog)
+{
+    json out = json::array();
+#if defined(_WIN32) || defined(__APPLE__)
+    // wxMessageDialog only, the class is_native_dialog() names: a generic or rich message dialog derives from the same
+    // base but is a wx dialog with wx buttons, read and pressed as any other.
+    const wxMessageDialogBase* box = dynamic_cast<wxMessageDialog*>(dialog);
+    if (box == nullptr)
+        return out;
+    auto add = [&out](int id, const wxString& label) {
+        wxString text = wxStripMenuCodes(label);
+        text.Trim().Trim(false);
+        out.push_back({{"id", id}, {"label", std::string(text.ToUTF8().data())}, {"enabled", true}});
+    };
+    // The buttons wx gives the box for its style. A Help button is left out: it shows help without closing the box.
+    const long style = box->GetMessageDialogStyle();
+    if (style & wxYES_NO) {
+        add(wxID_YES, box->GetYesLabel());
+        add(wxID_NO, box->GetNoLabel());
+    } else
+        add(wxID_OK, box->GetOKLabel());
+    if (style & wxCANCEL)
+        add(wxID_CANCEL, box->GetCancelLabel());
+#else
+    (void) dialog;
+#endif
+    return out;
+}
+
+namespace {
+
+bool has_box_button(wxDialog* dialog, int id)
+{
+    const json buttons = message_box_buttons(dialog);
+    return std::any_of(buttons.begin(), buttons.end(), [id](const json& b) { return b["id"].get<int>() == id; });
+}
+
+#ifdef _WIN32
+// Whether `hwnd` is a shown, enabled dialog-class window titled `title`: a box under another modal one is disabled.
+bool is_box_window(HWND hwnd, const std::wstring& title)
+{
+    wchar_t cls[16];
+    if (!IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || GetClassNameW(hwnd, cls, 16) == 0 || std::wcscmp(cls, L"#32770") != 0)
+        return false;
+    std::wstring text(std::size_t(GetWindowTextLengthW(hwnd)) + 1, L'\0');
+    text.resize(std::size_t(std::max(0, GetWindowTextW(hwnd, text.data(), int(text.size())))));
+    return text == title;
+}
+
+// The message box or task dialog wx shows for `box`: a window of this thread, in this process, with the box's
+// caption. The thread's active window when it is one, else the first such window.
+HWND shown_box(const wxMessageDialogBase& box)
+{
+    struct Search
+    {
+        std::wstring title;
+        HWND         found = nullptr;
+    } search{box.GetTitle().ToStdWstring()};
+    if (HWND active = GetActiveWindow(); active != nullptr && is_box_window(active, search.title))
+        return active;
+    EnumThreadWindows(
+        GetCurrentThreadId(),
+        [](HWND hwnd, LPARAM param) -> BOOL {
+            auto& s = *reinterpret_cast<Search*>(param);
+            if (!is_box_window(hwnd, s.title))
+                return TRUE;
+            s.found = hwnd;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+#endif
+
+// Presses the button `id` (one of message_box_buttons()) of the open system message box `dialog`. The press is
+// queued to the box's own window, which closes once its loop runs again, after the caller returns.
+bool press_message_box(wxDialog* dialog, int id)
+{
+    if (!has_box_button(dialog, id))
+        return false;
+#ifdef _WIN32
+    const wxMessageDialogBase* box  = dynamic_cast<wxMessageDialog*>(dialog);
+    const HWND                 hwnd = box != nullptr ? shown_box(*box) : nullptr;
+    if (hwnd == nullptr)
+        return false;
+    int win = id == wxID_YES ? IDYES : id == wxID_NO ? IDNO : id == wxID_CANCEL ? IDCANCEL : IDOK;
+    // A message box's buttons are its children, which tell it of a click by WM_COMMAND.
+    if (HWND button = GetDlgItem(hwnd, win))
+        return PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(win, BN_CLICKED), reinterpret_cast<LPARAM>(button)) != 0;
+    // A task dialog, which wx shows where Windows has one, takes a click by message. wx gives a box with only OK a
+    // Cancel button labelled OK, so that Escape closes it.
+    if (id == wxID_OK && (box->GetMessageDialogStyle() & (wxYES_NO | wxCANCEL)) == 0)
+        win = IDCANCEL;
+    return PostMessageW(hwnd, TDM_CLICK_BUTTON, WPARAM(win), 0) != 0;
+#else
+    // macOS: an open alert runs none of wx's events, so no press reaches it on the UI thread; see
+    // press_open_message_box(), which presses it from the caller's thread.
+    return false;
+#endif
+}
+
+} // namespace
+
+#ifdef __APPLE__
+std::optional<json> press_open_message_box(const json& published, const std::string& button, int wanted)
+{
+    if (!published.is_array() || published.empty() || !published.back().is_object())
+        return std::nullopt;
+    const json& top = published.back();
+    if (!top.value("native", false) || top.value("class", std::string()) != "wxMessageDialog")
+        return std::nullopt;
+    const std::uint64_t serial = top.value("id", std::uint64_t(0));
+    const std::string   title  = top.value("title", std::string());
+    const json          buttons = top.value("buttons", json::array());
+    if (wanted != 0 && std::uint64_t(wanted) != serial)
+        return json{{"error", "That dialog is not the innermost open one"}, {"code", "not_innermost"}, {"dialogs", published}};
+    const int         standard = standard_dialog_button(button);
+    const std::string name     = lower_ascii(button);
+    const json*       pick     = nullptr;
+    for (const json& b : buttons)
+        if (b.value("id", 0) == standard || (!name.empty() && lower_ascii(b.value("label", std::string())) == name))
+            pick = &b;
+    if (pick == nullptr)
+        return json{{"error", "The dialog shows no such button"}, {"code", "no_such_button"}, {"title", title}, {"buttons", buttons}};
+    // The box is on the stack from the moment it is asked for, a little before its window is up: up to 1 s.
+    bool pressed = false;
+    for (int tries = 0; tries < 10 && !pressed; ++tries)
+        pressed = mac_agent_press_alert_button(pick->value("label", std::string()), 100);
+    if (!pressed)
+        return json{{"error", "The message box did not come up within 1 s, so its button could not be pressed; read app_state again"},
+                    {"code", "box_not_shown"}, {"title", title}, {"buttons", buttons}};
+    return json{{"queued", true}, {"dialog", serial}, {"title", title}, {"button", pick->value("id", 0)},
+                {"label", pick->value("label", std::string())}, {"native", true}, {"ends_without_button", false}, {"buttons", buttons}};
+}
+#endif
+
+json dialog_buttons(wxDialog* dialog)
+{
+    if (json box = message_box_buttons(dialog); !box.empty())
+        return box;
+    json out = json::array();
+    for (wxWindow* button : shown_buttons(dialog))
+        out.push_back({{"id", button->GetId()}, {"label", button_label(button)}, {"enabled", button->IsEnabled()}});
+    return out;
+}
+
+wxWindow* find_dialog_button(wxDialog* dialog, int id)
+{
+    for (wxWindow* button : shown_buttons(dialog))
+        if (button->GetId() == id)
+            return button;
+    return nullptr;
+}
+
+int resolve_dialog_button(wxDialog* dialog, const std::string& button)
+{
+    if (const json box = message_box_buttons(dialog); !box.empty()) {
+        const int         standard = standard_dialog_button(button);
+        const std::string wanted   = lower_ascii(button);
+        for (const json& b : box)
+            if (b["id"].get<int>() == standard || (!wanted.empty() && lower_ascii(b["label"].get<std::string>()) == wanted))
+                return b["id"].get<int>();
+        return wxID_NONE;
+    }
+    const std::vector<wxWindow*> buttons = shown_buttons(dialog);
+    if (const int id = standard_dialog_button(button); id != wxID_NONE)
+        for (wxWindow* b : buttons)
+            if (b->GetId() == id)
+                return id;
+    const std::string wanted = lower_ascii(button);
+    for (wxWindow* b : buttons)
+        if (!wanted.empty() && lower_ascii(button_label(b)) == wanted)
+            return b->GetId();
+    return wxID_NONE;
+}
+
+DialogPress press_dialog_button(wxDialog* dialog, int id)
+{
+    if (dialog == nullptr)
+        return DialogPress::Missing;
+    if (dynamic_cast<wxMessageDialog*>(dialog) != nullptr)
+        return press_message_box(dialog, id) ? DialogPress::Pressed : DialogPress::Missing;
+    if (wxWindow* button = find_dialog_button(dialog, id)) {
+        if (!button->IsEnabled())
+            return DialogPress::Disabled;
+        // The click as the button itself sends it (wxButton, and Widgets/Button::sendButtonEvent()).
+        wxCommandEvent event(wxEVT_BUTTON, id);
+        event.SetEventObject(button);
+        button->GetEventHandler()->ProcessEvent(event);
+        return DialogPress::Pressed;
+    }
+    if ((id == wxID_CANCEL || id == wxID_CLOSE) && dialog->IsModal() && !is_native_dialog(dialog)) {
+        close_dialog_as_its_close_box(dialog);
+        return DialogPress::Ended;
+    }
+    return DialogPress::Missing;
+}
+
+bool close_dialog_as_its_close_box(wxDialog* dialog)
+{
+    // Close(), not EndModal(): the close event goes to the dialog's own handler first, which is where a dialog
+    // saves what it keeps (its size, its settings) or refuses to go. A dialog without one gets wx's own handling,
+    // which ends it as Cancel does.
+    return dialog != nullptr && dialog->Close(false);
+}
+
+std::string class_name(const wxWindow* window)
+{
+    if (window == nullptr)
+        return {};
+    const char* raw = typeid(*window).name();
+#ifndef _MSC_VER
+    int         status    = 0;
+    char*       demangled = abi::__cxa_demangle(raw, nullptr, nullptr, &status);
+    std::string out       = status == 0 && demangled != nullptr ? demangled : raw;
+    std::free(demangled);
+    return out;
+#else
+    std::string out = raw;
+    for (const char* prefix : {"class ", "struct "})
+        if (out.rfind(prefix, 0) == 0)
+            out.erase(0, std::char_traits<char>::length(prefix));
+    return out;
+#endif
+}
+
+}}} // namespace Slic3r::GUI::Mcp

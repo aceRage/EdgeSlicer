@@ -8,6 +8,7 @@
 #include "Point.hpp"
 #include "PlaceholderParser.hpp"
 #include "PrintConfig.hpp"
+#include "PrintMode.hpp"
 #include "GCode/AvoidCrossingPerimeters.hpp"
 #include "GCode/CoolingBuffer.hpp"
 #include "GCode/FanMover.hpp"
@@ -33,12 +34,18 @@
 
 #include <memory>
 #include <map>
+#include <limits>
+#include <optional>
 #include <unordered_map>
 #include <set>
 #include <string>
 #include <cfloat>
 
 namespace Slic3r {
+
+// EDGE: printing by object, the head rises at least this far above the tallest object before the end G-code when the
+// last object is lower (the Z hop when it is larger). Matches the A2L filament change's max_layer_z + 3.
+static constexpr double BY_OBJECT_END_LIFT_MARGIN = 3.;
 
 // Forward declarations.
 class GCode;
@@ -60,8 +67,15 @@ public:
     // support layer we are on.
     std::string pre_toolchange(GCode &gcodegen, double print_z);
     std::string post_toolchange(GCode &gcodegen);
+    // Edge (U1 tower pre-cool): what fills the Type 2 tower's [tower_precool_gcode] for the current (outgoing) tool:
+    // "M400" and "M104 S<max(precool target, standby)> T<tool> ;cooldown tower pre-cool" (no trailing newline), or
+    // nothing. Call before the tool change, with the print_z pre_toolchange() will get.
+    std::string tower_precool(GCode &gcodegen, double print_z) const;
 
 private:
+    // The temperature pre_toolchange() parks the current tool at: 0 on its last use, its idle_temperature, or its print
+    // temperature + standby_temperature_delta; std::nullopt when it writes no line.
+    std::optional<int> standby_temperature(GCode &gcodegen, double print_z) const;
     int _get_temp(const GCode &gcodegen) const;
 };
 
@@ -321,6 +335,10 @@ bool height_slowdown_role(ExtrusionRole role);
 HeightSlowdown height_slowdown_limits(bool enabled, double start_height, double end_height, double start_speed, double end_speed,
                                       double start_acc, double end_acc, double print_z);
 
+// The exclude-object label for one instance, with the characters Klipper cannot parse replaced.
+// GCode::instance_name() caches the result per instance.
+std::string get_instance_name(const PrintObject *object, size_t inst_id);
+
 class GCode {
 
 public:
@@ -371,6 +389,16 @@ public:
     Point           gcode_to_point(const Vec2d &point) const;
     Vec2d point_to_gcode_quantized(const Point& point) const;
     const FullPrintConfig &config() const { return m_config; }
+    // Edge (consistent layer time): the target of this export in seconds (consistent_layer_time_effective_target() of
+    // the export's filaments), 0 when the mode is off or does nothing here (more than one filament included).
+    float consistent_layer_time_target() const { return m_consistent_layer_time_target; }
+    // PR 7: the automatic target (consistent_layer_time_auto()): the target is decided by the CoolingBuffer at the last
+    // layer, so consistent_layer_time_target() is 0 while the mode still acts.
+    bool  consistent_layer_time_auto() const { return m_consistent_layer_time_auto; }
+    // The mode acts in this export: a target above 0, or the automatic target.
+    bool  consistent_layer_time_acts() const { return m_consistent_layer_time_target > 0.f || m_consistent_layer_time_auto; }
+    // The filaments' cooling floor (consistent_layer_time_cooling_floor()).
+    float consistent_layer_time_floor() const { return m_consistent_layer_time_floor; }
     const Layer*    layer() const { return m_layer; }
     GCodeWriter&    writer() { return m_writer; }
     const GCodeWriter& writer() const { return m_writer; }
@@ -379,6 +407,9 @@ public:
     // Process a template through the placeholder parser, collect error messages to be reported
     // inside the generated string and after the G-code export finishes.
     std::string     placeholder_parser_process(const std::string &name, const std::string &templ, unsigned int current_extruder_id, const DynamicConfig *config_override = nullptr);
+    // Tag custom G-code inside a layer for the layer time speed smoothing, which leaves its speeds alone and removes the
+    // tags. Unchanged when that stage does not rewrite the layers.
+    std::string     tag_custom_gcode(std::string gcode) const;
     bool            enable_cooling_markers() const { return m_enable_cooling_markers; }
     std::string     extrusion_role_to_string_for_parser(const ExtrusionRole &);
 
@@ -399,6 +430,16 @@ public:
     // EdgeSlicer, curved tops: after the last path of a curved block, retract (and wipe) where the
     // nozzle is and lift straight up to safe_z before anything else can move the head (design R5).
     std::string     curved_tops_exit_lift(ExtrusionRole role, double safe_z);
+    // Shared tool pass (S2, tests/spike_shared_tool_pass.md section 4): in a layer that prints several member Zs, every
+    // move between two visits (two instances, an instance and the tower, the skirt) goes straight up to the group top,
+    // level in XY, then straight down, so the nozzle never travels below a top already printed in the layer.
+    // shared_pass_visit(): the next visit prints at member_print_z; the first travel of the visit does the up, level
+    // and down, inside the visit's own object label block (shared_pass_travel_to).
+    // shared_pass_lift(): retract, close the label block and go straight up to the group top (before the tower, the
+    // skirt, a photo or the layer end); the moves that follow stay at that Z until the next visit.
+    void            shared_pass_visit(double member_print_z);
+    std::string     shared_pass_lift(ExtrusionRole role = erNone);
+    std::string     shared_pass_travel_to(const Point& point, ExtrusionRole role, const std::string& comment, double target_z);
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, ExtrusionRole role = erNone);
     // extra: Bambu Studio's extra_retract, filament pushed on top of the unretract (nothing when nothing is retracted).
@@ -490,10 +531,17 @@ private:
         // Formats and write into a file the given data.
         void write_format(const char* format, ...);
 
+        // EdgeSlicer print modes (Copy / Mirror): after every "M106 S<x>" line write "SET_FAN_SPEED FAN=<fan_name> ..."
+        // (print_mode_fan_repeat_line()). An empty name (the default) writes everything unchanged.
+        void set_part_fan_repeat(std::string fan_name) { m_part_fan_repeat = std::move(fan_name); m_line_tail.clear(); }
+
     private:
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
         int m_write_errno = 0;
+        std::string m_part_fan_repeat;
+        // The text after the last newline written so far, while m_part_fan_repeat is set (a line split across writes).
+        std::string m_line_tail;
     };
     void            _do_export(Print &print, GCodeOutputStream &file, ThumbnailsGeneratorCallback thumbnail_cb);
 
@@ -503,7 +551,10 @@ private:
     // inserts its own into the first object's support layers.
     static std::vector<LayerToPrint>        		                   collect_layers_to_print(const PrintObject &object, bool warn = true,
                                                                                                const WipeTowerData *tower = nullptr);
-    static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print);
+    // `ordering` (optional): a plate ordering with shared tool pass groups (ToolOrdering::has_shared_pass_groups()) merges
+    // each group's member layers into one entry keyed by the anchor's print_z. Otherwise the layers merge within EPSILON.
+    static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print,
+                                                                                               const ToolOrdering *ordering = nullptr);
 
     std::string generate_skirt(const Print &print,
         const ExtrusionEntityCollection &skirt,
@@ -543,7 +594,16 @@ private:
         const bool                       prime_extruder = false);
     // Edge (min_layer_time_pause): the park-and-return block that ends a layer whose pause target is `target`
     // seconds (see GCode/MinLayerTimePause.hpp), or empty when there is nowhere to park.
-    std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target);
+    // Edge (consistent layer time PR 3): clt_wait != cltwOff makes it the mode's wait block (cltwPrimeTower parks
+    // over the prime tower when there is one), with extra_retract mm taken and given back at the park position.
+    // Edge (consistent layer time PR 4): builds m_min_layer_pause_sites once; the point over the tower's middle the time
+    // tower's wait stands at (none without a reachable tower).
+    void                 ensure_min_layer_pause_sites(const Print &print);
+    std::optional<Vec2d> time_tower_wait_point(const Print &print);
+    // Edge (consistent layer time PR 5, D10): tower_shuttle lets a wait over the time tower travel slowly over it with no
+    // extrusion instead of standing (the DWELL tag line carries the span, CoolingBuffer writes the moves).
+    std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
+                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false);
     // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
     // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
     // and export G-code into file.
@@ -825,7 +885,16 @@ private:
     std::unique_ptr<MinLayerTimePause::Sites>      m_min_layer_pause_sites;
     // After CoolingBuffer / before FanMover. Null when mode is Off (streaming, no extra buffer).
     std::unique_ptr<LayerTimeSpeedSmoothingFilter> m_layer_time_speed_smoothing;
+    // True while a layer pipeline runs: the G-code generated then goes through that stage, the rest straight to the file.
+    bool                                           m_in_layer_pipeline { false };
     std::unique_ptr<SpiralVase>                    m_spiral_vase;
+    // Edge (consistent layer time): see consistent_layer_time_target(). Set in _do_export before the CoolingBuffer.
+    float                                          m_consistent_layer_time_target { 0.f };
+    bool                                           m_consistent_layer_time_auto { false };
+    float                                          m_consistent_layer_time_floor { 0.f };
+    // PR 7 (task B): the last layer ended with the mode's own G-code (CLT_ONLY tags), so the next layer change's retract
+    // and wipe happen where that G-code left the head (over the time tower or the park spot): the mode's own too.
+    bool                                           m_clt_only_tail { false };
 
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
     
@@ -852,6 +921,8 @@ private:
     bool                                m_brim_done;
     // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
     bool                                m_second_layer_things_done;
+    // EdgeSlicer print modes: the effective mode of the print being exported (Print::print_mode()), Multi otherwise.
+    PrintModeState                      m_print_mode;
     // Mixed first slab: per filament (0-based), the print_z of the highest layer its bed slab is extruded on. Empty on
     // every plate without a bed slab, which keeps all of the first layer logic as it was.
     std::map<unsigned int, double>      m_bed_slab_top_z;
@@ -936,7 +1007,25 @@ private:
 
     // BBS
     Print* m_curr_print = nullptr;
+    // OrcaSlicer #17335: the layers of every object below the layer being exported, which needs_retraction() searches for
+    // overhangs a travel crosses: collected once per z range rather than once per travel.
+    struct OverhangLayersCache
+    {
+        bool                     valid = false;
+        float                    z_min = 0.f;
+        float                    z_max = 0.f;
+        std::vector<size_t>      idx_of_object_sorted;
+        // Of each object, sorted by the area of their overhangs' bounding box, largest first.
+        std::vector<LayerPtrs>   layers_of_objects;
+        std::vector<BoundingBox> boundingBox_for_objects;
+        VecOfPoints              objects_instances_shift;
+    } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
+    // Neutral object blocks (Bambu label blocks, GCodeWriter::set_neutral_object_blocks()): the tool changes above this
+    // print Z are written outside the blocks, the others stay in the block of the object that is printing.
+    double m_tool_changes_outside_blocks_above_z { std::numeric_limits<double>::lowest() };
+    void plan_sequential_object_blocks(const Print &print, const PrintObject &object, bool has_own_tower, const ToolOrdering &tool_ordering,
+                                       const std::vector<LayerToPrint> &layers);
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction
     // state on its (single-extruder-multi-material) H2C / H2D profiles. Tracked here for the change_filament
@@ -955,6 +1044,18 @@ private:
     std::string nozzle_change_gcode(int old_filament_id, int new_filament_id, int old_nozzle_id, int new_nozzle_id, bool extruder_change) const;
     coordf_t m_nominal_z;
     bool m_need_change_layer_lift_z = false;
+    // Shared tool pass (S2): the grouped layer being printed (see shared_pass_visit()). Inactive on every other layer.
+    struct SharedPassLayer {
+        bool   active  = false; // the layer prints several member Zs
+        bool   pending = false; // the next travel starts a visit: up, level, down to m_nominal_z
+        double safe_z  = 0.;    // the group top, z_offset and z hop included
+        bool   after_change = false; // S3 review (a): a tool change without a tower ran; the next visit travels higher
+    } m_shared_pass_layer;
+    // S3 review (a): the least clearance over the group top for the first travel after a tool change without a tower.
+    static constexpr double SharedPassChangeClearance = 3.;
+    // The group top (z_offset included) of the layer printed last when it was a grouped one, else 0 (S2 review (f): the
+    // final purge's no-drop unload).
+    double m_shared_pass_last_top = 0.;
     int m_start_gcode_filament = -1;
 
     // Bambu two-extruder printers (H2D/H2C/X2D). A nozzle keeps the last filament loaded into it while

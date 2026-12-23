@@ -2,6 +2,7 @@
 #define slic3r_PythonPluginInterface_hpp_
 
 #include <atomic>
+#include "libslic3r/AsciiCtype.hpp"
 #include <cctype>
 #include <string>
 #include <string_view>
@@ -70,7 +71,7 @@ inline std::string plugin_capability_type_display_name(PluginCapabilityType type
 
 inline PluginCapabilityType plugin_capability_type_from_string(std::string_view value)
 {
-    auto to_lower = [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); };
+    auto to_lower = [](unsigned char ch) { return static_cast<char>(Slic3r::ascii_tolower(ch)); };
     std::string lowered;
     lowered.reserve(value.size());
     for (unsigned char ch : value) {

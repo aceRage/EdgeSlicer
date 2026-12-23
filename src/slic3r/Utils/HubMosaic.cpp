@@ -1,4 +1,5 @@
 #include "HubMosaic.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -18,7 +19,7 @@ bool parse_layout(const std::string& text, Layout& out)
     return true;
 }
 
-static bool id_char(unsigned char c) { return std::isalnum(c) || c == '.' || c == '_' || c == ':' || c == '-'; }
+static bool id_char(unsigned char c) { return Slic3r::is_ascii_alnum(c) || c == '.' || c == '_' || c == ':' || c == '-'; }
 
 std::vector<std::string> parse_ids(const std::string& csv, size_t max)
 {
@@ -157,7 +158,7 @@ std::string sanitize_text(const std::string& text)
     std::string out;
     for (unsigned char c : text) {
         if (out.size() >= 40) break;
-        if (std::isalnum(c) || c == ' ' || c == '.' || c == '-' || c == '_' || c == '(' || c == ')' || c == '#' || c == '+' ||
+        if (Slic3r::is_ascii_alnum(c) || c == ' ' || c == '.' || c == '-' || c == '_' || c == '(' || c == ')' || c == '#' || c == '+' ||
             c == '/' || c == '!' || c == '?' || c == '&' || c == '@')
             out += (char) c;
         else if (c >= 0x80 || c == '\t')

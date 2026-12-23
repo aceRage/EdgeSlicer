@@ -17,6 +17,7 @@
 #include "MultiNozzleUtils.hpp" // Ultra (dual-nozzle): NozzleGroupResult held on Print
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
+#include "GCode/WipeTowerEstimate.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "MultiMaterialSegmentation.hpp"
@@ -25,6 +26,7 @@
 #include "ExtruderAreas.hpp"
 #include "ThinFeatures.hpp"
 #include "AdaptiveLayerMerge.hpp"
+#include "PrintMode.hpp"
 #include "libslic3r.h"
 
 #include <Eigen/Geometry>
@@ -97,6 +99,12 @@ bool local_z_interval_has_passes(const LocalZInterval &interval, const std::vect
 // is the one the Ratio passes end with and no extra tool change follows them.
 unsigned int local_z_ratio_last_extruder(const std::vector<LocalZInterval> &intervals, const std::vector<SubLayerPlan> &plans,
                                          size_t row_idx, double print_z);
+// Like local_z_ratio_last_extruder, but only when every Ratio pass of row `row_idx` on that layer prints with one
+// and the same filament (a whole-layer pass, as a Z-gradient row near 100% / 0% plans); 0 otherwise. Such a layer
+// has no pass order for a prime tower's tool-change plan to disagree with, so ToolOrdering can file it under that
+// filament even with a tower, instead of adding the cadence filament that would only print the tower.
+unsigned int local_z_ratio_single_extruder(const std::vector<LocalZInterval> &intervals, const std::vector<SubLayerPlan> &plans,
+                                           size_t row_idx, double print_z);
 
 struct SubLayerPlan
 {
@@ -115,10 +123,10 @@ struct SubLayerPlan
     // The top pass of its Ratio row on this layer: ironing prints here only, once (D6).
     bool   ratio_last_pass { false };
     // How the planner ordered this Ratio row on this layer (Bambu Studio's ascending order, asked for or forced by a
-    // top surface) and the gradient share of component A it used (< 0: none). The AdaptiveLayerMerge band split
+    // top surface) and the gradient height position t it used (< 0: none). The AdaptiveLayerMerge band split
     // (P3, D9) re-plans the row's passes over the band heights with the same choices.
     bool   ratio_ascending { false };
-    double ratio_gradient_a { -1.0 };
+    double ratio_gradient_t { -1.0 };
     // The height a Ratio pass takes its share of: the layer height, or the merged band height (P3). Every path of the
     // pass keeps pass height / this of its own flow (bridges included).
     double ratio_layer_height { 0.0 };
@@ -651,9 +659,13 @@ public:
     static bool                 has_stabilizers(const PrintObjectConfig &config)      { return config.stabilizer_supports.value != smOff; }
     static bool                 has_fins(const PrintObjectConfig &config)             { return config.support_fins.value != sfmOff; }
     static bool                 has_fin_walls(const PrintObjectConfig &config)        { return config.support_fin_walls.value != sfwOff; }
-    // Support-role additions that print without Enable supports: side stabilizers, support fins and fin walls.
+    // Brim fins (Support/BrimFins.hpp): wedges at the first layer's corners, printed as support.
+    static bool                 has_brim_fins(const PrintObjectConfig &config)        { return config.brim_fins.value != bfmOff; }
+    // Support-role additions that print without Enable supports: side stabilizers, support fins, fin walls and brim fins.
     // SupportActivity.hpp mirrors this for the Plater's per-plate filament checks; add a new add-on there too.
-    static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config); }
+    // Brim fins belong here so the brim keeps out of their foot (Brim.cpp keeps out of first-layer support only for
+    // objects that use the support filament) and the support filament is in the tool ordering.
+    static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config) || has_brim_fins(config); }
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
     // Per-object Auto-Drop (D6): the height of the first object layer that has slices when the object floats above the bed
@@ -667,6 +679,11 @@ public:
     // Support fins (Support/Fins.hpp) are configured for this object. Like the stabilizers they print as
     // support-role extrusions of their own, with or without Enable supports.
     bool                        has_fins()              const { return has_fins(m_config); }
+    // Brim fins (Support/BrimFins.hpp) are configured for this object.
+    bool                        has_brim_fins()         const { return has_brim_fins(m_config); }
+    // The brim fins' first-layer footprint (bodies and webs, object coordinates), set by the support step; empty when
+    // none were printed. The brim step checks it against neighbours, the tower and the bed edge.
+    const ExPolygons&           brim_fin_foot()         const { return m_brim_fin_foot; }
     // Overhang fin walls (Support/FinWalls.hpp): walls standing on the bed under overhangs, support-role
     // extrusions like the fins, with or without Enable supports.
     bool                        has_fin_walls()         const { return has_fin_walls(m_config); }
@@ -696,7 +713,8 @@ public:
     // INTERFACE filament is used only when has_support_material().
     bool                        uses_support_filament() const { return this->has_support_material() || this->has_support_addons(); }
     // Checks if the model object is painted using the multi-material painting gizmo.
-    bool                        is_mm_painted()         const { return this->model_object()->is_mm_painted(); }
+    // EdgeSlicer print modes: in Single / Copy / Mirror the colour paint is ignored, so the object is not painted.
+    bool                        is_mm_painted()         const;
     // Checks if the model object is painted using the fuzzy skin painting gizmo.
     bool                        is_fuzzy_skin_painted() const { return this->model_object()->is_fuzzy_skin_painted(); }
     // Paint Depth Stage 2 (Task 3 item 1, docs/superpowers/specs/2026-08-31-paint-depth-design.md
@@ -785,9 +803,11 @@ public:
     // The same, minus slots above `num_filaments` (those cannot print; they are reported instead).
     std::vector<unsigned int>   support_group_interface_extruders_in_range(unsigned int num_filaments) const
     {
-        return this->model_object() == nullptr ? std::vector<unsigned int>() :
+        return this->model_object() == nullptr || this->print_mode_forced() ? std::vector<unsigned int>() :
             support_group_interface_extruders(*this->model_object(), m_config.support_interface_filament.value, num_filaments);
     }
+    // EdgeSlicer print modes: true while the print is in Single / Copy / Mirror (one filament, no tool change).
+    bool                        print_mode_forced() const;
     // Ultra (support groups, plan Stage 4b): true when some support group asks for a different
     // number of interface layers than the object does. Classic tree supports cannot honour that -
     // the roof layer count comes out of influence-area propagation in draw_circles(), object-wide -
@@ -875,6 +895,11 @@ public:
     // detect_surfaces_type, which runs long before the support generator does.
     // docs/superpowers/specs/2026-09-05-over-support-surfaces.md
     void                        slice_support_annotations(std::vector<Polygons> &enforcers, std::vector<Polygons> &blockers) const;
+    // Patches painted with "Paint anchor points" (EnforcerBlockerType::ANCHOR) act as painted support enforcers, so
+    // support stands under them and the anchors (Support/SupportAnchors.hpp) attach: appends their per-layer projection
+    // to `enforcers`, so they win over blockers exactly as enforcer paint does. No-op with Support anchors Off or no
+    // anchor paint. Every site that projects the ENFORCER paint for support calls it.
+    void                        append_anchor_paint_enforcers(std::vector<Polygons> &enforcers) const;
     std::vector<Polygons>       slice_support_enforcers() const { return this->slice_support_volumes(ModelVolumeType::SUPPORT_ENFORCER); }
 
     // Ultra (over-support surfaces / walls): the one slice-time reconstruction of "where will the
@@ -978,6 +1003,8 @@ public:
     ReleasedFirstLayer      m_released_first_layer;
     // Step 1 of Print::release_slice_data(): remember the first layer while the layers (own or shared) are there.
     void                    remember_first_layer_for_release();
+    // The bbox of `layer`'s slices over all instances, without the plate offset (get_first_layer_bbox()).
+    BoundingBox             first_layer_instances_bbox(const Layer &layer) const;
     // Step 2: free this object's layers and support layers and mark all its steps undone, without the cancel
     // callback (nothing is running on this print). Call clear_shared_object() on every object first.
     void                    release_slice_data();
@@ -1046,10 +1073,15 @@ private:
     void build_over_support_below();
     void clear_over_support_below();
 
+    // Omit the walls-only band from surface classification and top-shell projection.
+    size_t shell_layer_count() const;
+    void   validate_resin_rim() const;
+
     // Has any support (not counting the raft).
     void detect_surfaces_type();
     void process_external_surfaces();
     void discover_vertical_shells();
+    void prepare_under_top_infill();
     void bridge_over_infill();
     void clip_fill_surfaces();
     void discover_horizontal_shells();
@@ -1124,6 +1156,8 @@ private:
     // The support fins' plan, kept from its first use until posSupportMaterial ends (fin_step_plan()).
     mutable std::shared_ptr<const fins::FinStepPlan> m_fin_step_plan;
     bool                                    m_fin_step_open { false };
+    // Brim fins' first-layer footprint (brim_fin_foot()), written by the support step.
+    ExPolygons                              m_brim_fin_foot;
 
     
     // SoftFever
@@ -1792,6 +1826,8 @@ public:
     // Mixed nozzle sizes: the first layer Print::apply() raised because only bigger nozzles print on the bed
     // (mixed_plate_bed_first_layer()). Not raised() otherwise.
     const MixedPlateBedFirstLayer &mixed_bed_first_layer() const { return m_mixed_bed_first_layer; }
+    // EdgeSlicer print modes (print_mode_support printers): the effective mode apply() resolved. Multi otherwise.
+    const PrintModeState          &print_mode() const { return m_print_mode; }
     // The 0-based filament ids the plate prints with, from print regions and object configs only (never from the
     // model volumes, so it is safe inside the parallel slicing steps). Mixed virtual filaments are expanded to
     // their physical components. This plate-wide list feeds the mixed-diameter gate above; the band planner's
@@ -1876,10 +1912,48 @@ public:
     bool                        wipe_tower_certain_before_slicing() const;
     // Orca: the layering a prime tower needs, all objects sharing their layers. Empty if they do.
     StringObjectException       validate_wipe_tower_layering() const;
+    // Mixed layer heights with a prime tower (tests/design_mixed_layer_heights_tower.md): true when the plate prints a
+    // plate tower, its objects' layering differs in what validate_wipe_tower_layering() lets go (layer_height, PR 1, or
+    // the variable layer height profiles / height range modifiers, PR 3) and none of the v1 exclusions applies (they are
+    // part of the layering check: mixed nozzle sizes, rack nozzles included, first layer, raft, no sparse layers,
+    // combined sparse layers, smooth timelapse, Local-Z, by object). Only config and model state: validate() and
+    // ToolOrdering read the same answer before and after slicing. False on every plate the layering check passed before,
+    // so those keep their G-code.
+    bool                        wipe_tower_mixed_layering() const;
+    // The finest object layer_height on the plate; the tower layers follow it when wipe_tower_mixed_layering() (on a
+    // variable layer height plate the local threshold below takes over).
+    double                      wipe_tower_mixed_layering_height() const;
+    // PR 3: a mixed layering plate where an object has a variable layer height profile or height range modifiers. Its
+    // tower threshold is local: the thinnest layer of the objects printing at each Z (ToolOrdering). Plates of fixed
+    // layer heights keep the plate-wide threshold of PR 1.
+    bool                        wipe_tower_mixed_layering_local() const;
+    // Shared tool pass S3 (owner D5, 2026-12-12): a plate without a prime tower, printed by layer, whose objects differ in
+    // layering (the test wipe_tower_mixed_layering() makes) and that none of the limits a tower plate has for the groups
+    // rules out (different first layer heights, a raft, nozzles of different sizes, smooth timelapse, Local-Z or mixed
+    // filaments). Its layers group, under mixed_layering_shared_pass, when that saves tool changes (a tool changer, the
+    // U1 with its tower off, filament changes between objects). Only config and model state.
+    bool                        shared_pass_layering_without_tower() const;
     // Orca #15146: the error validate() reports, last, for a prime tower whose estimated body leaves the
     // bed shape (a delta or custom bed's missing corner); empty when it fits or there is no tower.
     std::string                 prime_tower_off_bed_error() const;
     const WipeTowerData&        wipe_tower_data(size_t filaments_cnt = 0) const;
+    // The plate tower as estimated before slicing (what wipe_tower_data() reports until the tower step is done), from the
+    // inputs the GUI's and the CLI's placement estimate (PartPlate::estimate_wipe_tower_footprint()) takes. Mixed layer
+    // heights (PR 2) size it for the tool changes its tower layers hold (mixed_layering_purge_factor()). With
+    // `shared_pass` (S3) the tower layers of the shared tool pass groups when the slice is sure to make them
+    // (mixed_layering_shared_estimate()); false gives PR 3's box, which is never smaller.
+    WipeTowerFootprint          estimate_plate_wipe_tower_footprint(bool shared_pass = true) const;
+    // Each object's layer_height and height; for an object with a variable layer height profile or height range modifiers
+    // also the layers it will print (planned_object_layering()); and on a plate whose layering differs its filaments.
+    std::vector<MixedLayeringObject> mixed_layering_objects() const;
+    // Mixed layer heights: the tool changes of the sliced plate made on layers that purge on the tower layer below (the
+    // slicing note's count; 0 before the tower step and on plates whose objects share one layer height).
+    size_t                      mixed_layering_extra_tool_changes() const;
+    // Ladder L2 (D10): the slicing note's last sentence, naming the layer heights that would share every tool change
+    // (mixed_layering_whole_multiples(): the nearest whole multiple of the finest object height within the nozzles' own
+    // min / max layer height). Empty when every object already prints a whole multiple, when one of them has none within
+    // the limits, or when an object has a variable layer height profile or height range modifiers.
+    std::string                 mixed_layering_height_hint() const;
 
     // Per-object prime towers (see ObjectTowerPlan).
     // The plate asks for them: printed by object, more than one printed copy, prime_tower_per_object on and the prime
@@ -1917,6 +1991,14 @@ public:
     std::vector<unsigned int>   get_slice_used_filaments(bool first_layer) const { return first_layer ? m_slice_used_filaments_first_layer : m_slice_used_filaments; }
 
     bool                        enable_timelapse_print() const;
+    // Edge (consistent layer time PR 4): the single-filament time tower is on: the mode asks for it
+    // (consistent_layer_time_tower_requested()), the prime tower is enabled, one filament (either tower type, PR 5).
+    bool                        consistent_layer_time_tower() const;
+    // The filaments the print uses (Print::extruders(true) without the tower filament), for the rule above.
+    size_t                      consistent_layer_time_filament_count() const;
+    // (print_z, mm3/s) of the part's outer walls: the time tower's conditioning loop rate (WipeTower and WipeTower2
+    // set_time_tower()).
+    std::vector<std::pair<float, float>> consistent_layer_time_conditioning() const;
 
 	std::string                 output_filename(const std::string &filename_base = std::string()) const override;
 
@@ -1972,6 +2054,14 @@ public:
     // D8: the plate tower holding the flush covers more than tower_flush_large_share() of the bed: a NON_CRITICAL warning
     // (SlicingTowerFlushLarge) on psWipeTower. Called right after the plate tower is made.
     void warn_if_tower_flush_large();
+    // Mixed layer heights with a prime tower (D3, PR 2): a NON_CRITICAL note with the extra tool changes the plate makes
+    // (SlicingMixedLayeringToolChanges) and, when the tower covers more than tower_flush_large_share() of the bed and the
+    // flush warning above did not say so, a NON_CRITICAL warning (SlicingMixedLayeringTowerLarge). On psWipeTower, right
+    // after warn_if_tower_flush_large(); nothing on a plate whose objects share one layer height.
+    void warn_mixed_layering();
+    // PR 3: the tower made against the objects and the pre-slice box `estimate` (SlicingMixedLayeringTowerPlacement), on
+    // psSkirtBrim (moving the tower or an object re-runs that step, not psWipeTower).
+    void warn_mixed_layering_tower_placement(const WipeTowerFootprint &estimate);
 
     // "Run post-processing after slicing" (EdgeSlicer, owner 2026-12-01). The GUI preference
     // "post_process_after_slicing" (default on), applied by BackgroundSlicingProcess, or the CLI switch; a Print built
@@ -2030,6 +2120,10 @@ public:
     //SoftFever
     bool &is_BBL_printer() { return m_isBBLPrinter; }
     const bool is_BBL_printer() const { return m_isBBLPrinter; }
+    // Ooze prevention never acts with single extruder multi-material or on a Bambu Lab printer (which has its own
+    // idle-nozzle pre-cooling). The G-code generator ignores the setting there; validate() refuses it on a Bambu Lab
+    // printer, and with single extruder multi-material when the prime tower is on.
+    bool ooze_prevention_unsupported() const { return m_config.single_extruder_multi_material.value || m_isBBLPrinter; }
     // Orca #12781: the wipe tower generator this print uses. Bambu Lab printers always get Type1;
     // the rest follow wipe_tower_type (default Type2). Same rule as resolve_wipe_tower_type(), plus
     // the GUI's vendor flag.
@@ -2101,6 +2195,9 @@ private:
     // The plate tower's position, the left front corner (wipe_tower_x / wipe_tower_y of this plate).
     Vec2d               plate_wipe_tower_position() const;
     void                finalize_first_layer_convex_hull();
+    // Brim fins (Support/BrimFins.hpp, design 2.7): the support step does not see other objects, the tower or the bed
+    // edge, so the brim step warns once when a fin's foot crosses one of them. It moves nothing.
+    void                check_brim_fin_neighbours();
 
     static void append_model_object_extruders(const ModelObject &mo, std::vector<unsigned int> &extruders);
     // Orca #18065. Edge: a member, not static, as it checks the painted ids against the filament count.
@@ -2152,6 +2249,7 @@ private:
     // so apply() compares an incoming map with this, not with that output (see keep_sliced_filament_map).
     std::vector<int>                                      m_filament_map_input;
     MixedPlateBedFirstLayer                               m_mixed_bed_first_layer;
+    PrintModeState                                        m_print_mode;
     std::vector<double>                                   m_plate_bed_slab_nozzles;
     // filament_volume_type as the config last handed it to apply(). On a dual-nozzle printer with High Flow
     // support the slice rewrites m_config.filament_volume_type from the final filament_map (ToolOrdering,
@@ -2295,6 +2393,29 @@ struct CompactedTowerZone
 // falls short of the printed tower in the same two ways, and padding them by different amounts is
 // exactly how the preview and the validation behind it would end up disagreeing.
 double compacted_tower_footprint_padding(const PrintConfig &config, double brim_width);
+
+// Mixed layer heights with a prime tower (PR 3): a model object's layering before slicing, for the GUI's and the CLI's
+// pre-slice estimate (PartPlate); Print reads its own objects'. The same calls as the slice: PrintObject's slicing
+// parameters over the object's top (ModelObject::max_z()) and the Z shrinkage compensation, then
+// PrintObject::update_layer_height_profile() and generate_object_layers().
+// - layer_zs: the print_z of each layer, when the object has a variable layer height profile or height range modifiers;
+//   empty otherwise (its layers are then the first layer and layer_height up to its top).
+// - profile: its layer height profile, only when with_profile (for mixed_layering_heights_differ(), which needs every
+//   object's profile once one object has custom layering).
+// filaments: the plate's 0-based filaments. The Z shrinkage compensation is theirs when they all agree, else none, as
+// Print::update_shrinkage_compensation() decides it (Print also counts the tower's own filament: a plate whose filaments
+// disagree only through that one is planned without compensation, a fraction of a percent off in Z).
+// Several instances of one object share one set of slicing parameters in Print too (max_z() is the first instance's).
+struct PlannedObjectLayering
+{
+    std::vector<double> layer_zs;
+    std::vector<double> profile;
+};
+PlannedObjectLayering planned_object_layering(const DynamicPrintConfig &full_config, const ModelObject &object,
+                                              const std::vector<unsigned int> &filaments, bool with_profile);
+// The Z (and XY) shrinkage compensation Print::update_shrinkage_compensation() gives a plate printing with `filaments`
+// (0-based; empty: all of the config's): the filaments' own when they all agree, else none.
+Vec3d planned_shrinkage_compensation(const DynamicPrintConfig &full_config, const std::vector<unsigned int> &filaments);
 
 // Grow a bare tower footprint (bed frame, scaled) into its keep-out zone.
 CompactedTowerZone compacted_wipe_tower_zone(const PrintConfig &config, const Polygon &tower_footprint);

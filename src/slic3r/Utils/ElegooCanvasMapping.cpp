@@ -1,4 +1,5 @@
 #include "ElegooCanvasMapping.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/Utils.hpp"
 
@@ -45,7 +46,7 @@ std::string normalize_colour(const std::string& colour)
     for (char& c : s) {
         if (!std::isxdigit((unsigned char) c))
             return std::string();
-        c = (char) std::toupper((unsigned char) c);
+        c = (char) Slic3r::ascii_toupper((unsigned char) c);
     }
     return "#" + s.substr(0, 6);
 }

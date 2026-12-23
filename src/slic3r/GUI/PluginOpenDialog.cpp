@@ -3,6 +3,7 @@
 // be opened, what is only revealed) is decided before these run; nothing here takes a command line.
 
 #include "GUI.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MainFrame.hpp"
@@ -141,7 +142,7 @@ public:
 
     bool launch_url(const std::string& url, std::string& error) override
     {
-        return on_ui(error, [url]() { return wxLaunchDefaultBrowser(from_u8(url)); });
+        return on_ui(error, [url]() { return Slic3r::GUI::launch_default_browser(from_u8(url)); });
     }
 
     bool open_folder(const boost::filesystem::path& dir, std::string& error) override
@@ -171,7 +172,7 @@ public:
             const HINSTANCE r = ::ShellExecuteW(nullptr, L"open", file.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             return reinterpret_cast<INT_PTR>(r) > 32;
 #else
-            return wxLaunchDefaultApplication(from_path(file));
+            return Slic3r::GUI::launch_default_application(from_path(file));
 #endif
         });
     }

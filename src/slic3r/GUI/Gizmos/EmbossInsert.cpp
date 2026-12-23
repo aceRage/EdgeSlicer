@@ -1,4 +1,5 @@
 #include "EmbossInsert.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -105,7 +106,7 @@ std::string shape_category_title(const std::string &category)
     if (category == "objects") return _u8L("Objects");
     if (category.empty()) return _u8L("Shapes");
     std::string t = category;
-    t[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(t[0])));
+    t[0] = static_cast<char>(Slic3r::ascii_toupper(static_cast<unsigned char>(t[0])));
     return t;
 }
 

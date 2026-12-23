@@ -489,11 +489,12 @@ TEST_CASE("Airbrush P3: grain floors per nozzle", "[Airbrush][AirbrushP3]")
         CHECK(p4.to_string().find("nozzle") == std::string::npos);
         AirbrushBakeParams p2 = bake_params_from(b, 1, 0.2f);
         CHECK_THAT(double(p2.min_grain_top_mm), WithinAbs(0.4, 1e-6));
-        // The wall grain is honoured; a top below its floor falls back to tone at the floor.
+        // The grain is honoured on walls and, since #1445, on tops too (the top floor is not applied).
         CHECK(effective_grain(p2, false).grain_mm == 0.1f);
         CHECK_FALSE(effective_grain(p2, false).tone_fallback);
-        CHECK_THAT(double(effective_grain(p2, true).grain_mm), WithinAbs(0.4, 1e-6));
-        CHECK(effective_grain(p2, true).tone_fallback);
+        CHECK(effective_grain(p2, true).grain_mm == 0.1f);
+        CHECK_FALSE(effective_grain(p2, true).tone_fallback);
+        CHECK(effective_grain(p4, true).grain_mm == 0.1f);
         // "Printer Nozzle Diameter" = 0.25 on a 0.4 printer.
         b.nozzle_mm           = 0.25f;
         AirbrushBakeParams po = bake_params_from(b, 1, 0.4f);

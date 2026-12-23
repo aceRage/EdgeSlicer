@@ -10,6 +10,7 @@
 #include "GCode/WipeTowerEstimate.hpp"
 #include "Format/BambuKeyAliases.hpp"
 #include "ToolSlots.hpp"
+#include "ConsistentLayerTime.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -203,6 +204,7 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "tpmsfk", ipTpmsFK },
     { "gyroid", ipGyroid },
     { "concentric", ipConcentric },
+    { "contourconcentric", ipContourConcentric },
     { "spiralinset", ipSpiralInset },
     { "hilbertcurve", ipHilbertCurve },
     { "archimedeanchords", ipArchimedeanChords },
@@ -218,6 +220,12 @@ static t_config_enum_values s_keys_map_InfillStrategy{
     { "non_crossing", int(InfillStrategy::NonCrossing) },
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillStrategy)
+
+static t_config_enum_values s_keys_map_UnderTopInfillScope{
+    {"all_exposed", int(UnderTopInfillScope::AllExposed)},
+    {"topmost", int(UnderTopInfillScope::TopmostOnly)},
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(UnderTopInfillScope)
 
 static t_config_enum_values s_keys_map_AdaptiveInfillMode{
     { "disabled",       int(AdaptiveInfillMode::Disabled) },
@@ -408,6 +416,13 @@ static t_config_enum_values s_keys_map_MinLayerTimePausePark {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(MinLayerTimePausePark)
 
+static t_config_enum_values s_keys_map_ConsistentLayerTimeWait {
+    { "off",           cltwOff },
+    { "prime_tower",   cltwPrimeTower },
+    { "away",          cltwAway }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ConsistentLayerTimeWait)
+
 static t_config_enum_values s_keys_map_GapFillTarget {
     { "everywhere",        gftEverywhere },
     { "topbottom",        gftTopBottom },
@@ -497,6 +512,38 @@ static const t_config_enum_values s_keys_map_SupportFinsMode = {
     { "painted", sfmPainted }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinsMode)
+
+// Support anchors: Auto (automatic sites plus painted patches) or Painted (painted patches only, SA-2).
+static const t_config_enum_values s_keys_map_SupportAnchorsMode = {
+    { "off",     samOff     },
+    { "auto",    samAuto    },
+    { "painted", samPainted }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorsMode)
+
+// Brim fins (Support/BrimFins.hpp): Auto (every sharp corner of the first layer, plus the Brim Ears points), Painted (the
+// Brim Ears points only).
+static const t_config_enum_values s_keys_map_BrimFinsMode = {
+    { "off",     bfmOff     },
+    { "auto",    bfmAuto    },
+    { "painted", bfmPainted }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinsMode)
+
+// Brim fins (BF-4): where a corner fin's webs join the part.
+static const t_config_enum_values s_keys_map_BrimFinWebLayout = {
+    { "corner", bfwlCorner },
+    { "side",   bfwlSide   },
+    { "both",   bfwlBoth   }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinWebLayout)
+
+static const t_config_enum_values s_keys_map_SupportAnchorDirection = {
+    { "vertical",   sadVertical   },
+    { "horizontal", sadHorizontal },
+    { "both",       sadBoth       }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorDirection)
 
 static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
     { "off",  sfwOff  },
@@ -648,6 +695,15 @@ static t_config_enum_values s_keys_map_PrimeVolumeMode {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PrimeVolumeMode)
 
+// EdgeSlicer print modes (Sovol M1D). The keys are what the CLI takes (--print-mode copy).
+static t_config_enum_values s_keys_map_PrintModeType {
+    { "multi",  int(PrintModeType::pmMulti) },
+    { "single", int(PrintModeType::pmSingle) },
+    { "copy",   int(PrintModeType::pmCopy) },
+    { "mirror", int(PrintModeType::pmMirror) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PrintModeType)
+
 // Ultra (dual-nozzle) shared helpers (see PrintConfig.hpp).
 bool has_nozzle_rack(const PrintConfig &config)
 {
@@ -663,6 +719,40 @@ size_t virtual_tool_count(const ConfigBase &config)
     if (map == nullptr || nozzle == nullptr || nozzle->values.size() < 2 || (semm != nullptr && semm->value))
         return 0;
     return map->values.size() > nozzle->values.size() ? map->values.size() : 0;
+}
+
+bool tower_precool_printer(const ConfigBase &config, bool is_bbl_printer)
+{
+    if (is_bbl_printer)
+        return false;
+    const auto *nozzle = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *semm   = config.option<ConfigOptionBool>("single_extruder_multi_material");
+    const auto *tower  = config.option<ConfigOptionEnum<WipeTowerType>>("wipe_tower_type");
+    return nozzle != nullptr && nozzle->values.size() > 1 && (semm == nullptr || !semm->value) && !has_virtual_tools(config) &&
+           (tower == nullptr || tower->value == WipeTowerType::Type2);
+}
+
+PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer)
+{
+    const auto *pre_heating = printer.option<ConfigOptionBool>("enable_pre_heating");
+    const auto *nozzles     = printer.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *rack_counts = printer.option<ConfigOptionInts>("extruder_max_nozzle_count");
+    const auto *as_extruder = printer.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    const bool  switch_on   = pre_heating != nullptr && pre_heating->value;
+    const bool  two_nozzles = nozzles != nullptr && nozzles->values.size() > 1;
+    const bool  rack        = rack_counts != nullptr && std::any_of(rack_counts->values.begin(), rack_counts->values.end(), [](int c) { return c > 1; });
+    // hotend_as_extruder(const PrintConfig &) from the raw values: the rack hotends of one extruder each keep a filament.
+    const bool hotend_as_extruder = (as_extruder != nullptr && as_extruder->value) ||
+                                    (rack && nozzles != nullptr && nozzles->values.size() == 1 && rack_counts->values.size() == 1);
+    const bool bbl_multi_nozzle   = is_bbl_printer && (two_nozzles || hotend_as_extruder);
+    const bool tool_changer       = tower_precool_printer(printer, is_bbl_printer);
+
+    PreCoolFieldUse use;
+    use.extruder_change_target = switch_on && (bbl_multi_nozzle || tool_changer);
+    use.extruder_change_travel = bbl_multi_nozzle || (switch_on && tool_changer);
+    use.hotend_change          = is_bbl_printer && rack && !hotend_as_extruder;
+    use.tower_dwell            = switch_on && tool_changer;
+    return use;
 }
 
 bool flush_into_prime_tower_supported(const std::string &printer_model)
@@ -959,6 +1049,47 @@ std::vector<std::vector<float>> flush_matrix_for_changes(const std::vector<doubl
     return table;
 }
 
+FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments)
+{
+    if (filaments == 0 || values.empty())
+        return FlushMatrixLoad::Clean;
+    // Any entry [i][i] of `blocks` blocks of m x m above the epsilon. One filament never flushes, so its single
+    // entry is meaningless and never counts.
+    auto dirty_diagonal = [&values](size_t m, size_t blocks) {
+        if (m < 2)
+            return false;
+        for (size_t b = 0; b < blocks; ++b)
+            for (size_t i = 0; i < m; ++i)
+                if (std::abs(values[b * m * m + i * m + i]) > FLUSH_MATRIX_DIAGONAL_EPSILON)
+                    return true;
+        return false;
+    };
+    // Per nozzle only when the length decides it (the filaments == 0 form): nozzle_nums equal squares and not one
+    // square. 2 x m x m never is a perfect square; 4 x m x m always is and stays one matrix (a U1's 4 x 4 for two
+    // filaments). A list of another filament count than the project's is made one m x m all the same, so the resize
+    // after it keeps each value on its pair instead of scrambling the list.
+    const FlushMatrixLayout layout = flush_matrix_layout(values.size(), nozzle_nums);
+    if (layout.per_nozzle()) {
+        const size_t        m     = layout.filaments;
+        const bool          dirty = dirty_diagonal(m, layout.blocks);
+        std::vector<double> one(m * m, 0.);
+        for (size_t i = 0; i < m; ++i)
+            for (size_t j = 0; j < m; ++j) {
+                if (i == j)
+                    continue;
+                double v = 0.;
+                for (size_t b = 0; b < layout.blocks; ++b)
+                    v = std::max(v, values[b * m * m + i * m + j]);
+                one[i * m + j] = v;
+            }
+        values = std::move(one);
+        return dirty ? FlushMatrixLoad::Damaged : FlushMatrixLoad::Collapsed;
+    }
+    if (values.size() == filaments * filaments && dirty_diagonal(filaments, 1))
+        return FlushMatrixLoad::Damaged;
+    return FlushMatrixLoad::Clean;
+}
+
 // Parse the per-extruder nozzle-stat encoding "VolumeType#count|VolumeType#count|..." into a map per extruder.
 std::vector<std::map<NozzleVolumeType, int>> get_extruder_nozzle_stats(const std::vector<std::string>& strs)
 {
@@ -1112,6 +1243,12 @@ static const t_config_enum_values s_keys_map_TowerInterfaceTrigger{
     {"material_family_change", titMaterialFamilyChange},
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TowerInterfaceTrigger)
+
+static const t_config_enum_values s_keys_map_TowerRunInTrigger{
+    {"interface", trtInterface},
+    {"nozzle_change", trtNozzleChange},
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TowerRunInTrigger)
 
 thread_local bool SystemPresetTowerKeysScope::s_active = false;
 
@@ -1938,6 +2075,15 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Use only one wall on first layer, to give more space to the bottom infill pattern.");
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("only_one_wall_bottom", coBool);
+    def->label = L("Only one wall on bottom surfaces");
+    def->category = L("Quality");
+    def->tooltip = L("Use only one wall on bottom surfaces above the first layer, such as the underside of a part or a ledge printed on "
+                     "supports, to give more space to the bottom infill pattern. Overhangs printed without supports lose their inner walls "
+                     "too.\n\nBottom surfaces narrower than the one wall threshold keep their walls.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("extra_perimeters_on_overhangs", coBool);
     def->label = L("Extra perimeters on overhangs");
     def->category = L("Quality");
@@ -2440,6 +2586,142 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): a low cone-shaped wedge standing on the
+    // bed at a corner, a gap from the part, joined to it by full-height webs. Its own switch: it works with any brim
+    // type or none. Printed as support (support filament, speed and flow) in v1.
+    def = this->add("brim_fins", coEnum);
+    def->label = L("Brim fins");
+    def->category = L("Support");
+    def->tooltip = L("Low cone-shaped wedges standing on the build plate at the part's corners, where warping starts, "
+                     "joined to the part by thin vertical webs that are easy to break off. They work with any brim type "
+                     "or with no brim: a brim stops at a fin's foot, so nothing prints twice.\n"
+                     "Auto: a fin at every sharp corner of the first layer, plus one at every point placed with the "
+                     "Brim Ears tool.\n"
+                     "Painted: a fin only at the points placed with the Brim Ears tool, each the size of its point.\n"
+                     "Brim fins print as support, in the support filament. Arrange does not leave room for them.");
+    def->enum_keys_map = &ConfigOptionEnum<BrimFinsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("painted");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Painted"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<BrimFinsMode>(bfmOff));
+
+    def = this->add("brim_fin_radius", coFloat);
+    def->label = L("Brim fin radius");
+    def->category = L("Support");
+    def->tooltip = L("Radius of an automatic brim fin's foot on the build plate, measured from the corner. A fin at a "
+                     "Brim Ears point takes the point's own radius (2 to 20 mm).");
+    def->sidetext = L("mm");
+    def->min = 2.;
+    def->max = 20.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(6.));
+
+    def = this->add("brim_fin_height", coFloat);
+    def->label = L("Brim fin height");
+    def->category = L("Support");
+    def->tooltip = L("How high a brim fin stands against the part. The fin narrows from its radius on the build plate "
+                     "to a small top, so radius and height set its slope.");
+    def->sidetext = L("mm");
+    def->min = 0.4;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+    def = this->add("brim_fin_gap", coFloat);
+    def->label = L("Brim fin gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between a brim fin's body and the part, on every layer. The webs cross it. "
+                     "0 makes the whole fin touch the part, with no webs: it holds most and must be cut off.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 1.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.2));
+
+    def = this->add("brim_fin_web_gap", coFloat);
+    def->label = L("Brim fin web gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between the end of a web and the part. 0 makes the webs touch the part's wall and fuse "
+                     "to it. On the first layer the webs end on the uncompensated outline, so with elephant foot "
+                     "compensation they stop that much short there.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 0.3;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_fin_web_width", coFloat);
+    def->label = L("Brim fin web width");
+    def->category = L("Support");
+    def->tooltip = L("Thickness of a web. 0 means one support line. A thicker web holds more and is harder to break off.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 2.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_fin_web_layout", coEnum);
+    def->label = L("Brim fin web layout");
+    def->category = L("Support");
+    def->tooltip = L("Where a corner's brim fin joins the part.\n"
+                     "Corner tip: one web into the very tip of the corner, where it is least visible.\n"
+                     "Side pair: two webs, one square to each side of the corner, a little back from the tip.\n"
+                     "Both: the tip web and the side pair. Holds most, and leaves the most marks.\n"
+                     "A fin at a Brim Ears point on a side has one web square to the side.");
+    def->enum_keys_map = &ConfigOptionEnum<BrimFinWebLayout>::get_enum_values();
+    def->enum_values.push_back("corner");
+    def->enum_values.push_back("side");
+    def->enum_values.push_back("both");
+    def->enum_labels.push_back(L("Corner tip"));
+    def->enum_labels.push_back(L("Side pair"));
+    def->enum_labels.push_back(L("Both"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<BrimFinWebLayout>(bfwlCorner));
+
+    def = this->add("brim_fin_web_offset", coFloat);
+    def->label = L("Brim fin side web offset");
+    def->category = L("Support");
+    def->tooltip = L("How far back from the corner's tip the side pair's webs stand, along each side.");
+    def->sidetext = L("mm");
+    def->min = 0.5;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.5));
+
+    def = this->add("brim_fin_corner_angle", coFloat);
+    def->label = L("Brim fin corner angle");
+    def->category = L("Support");
+    def->tooltip = L("The largest corner angle of the first layer that gets a brim fin. A square corner is 90 degrees.");
+    def->sidetext = "°";	// degrees, don't need translation
+    def->min = 0.;
+    def->max = 180.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(125.));
+
+    def = this->add("brim_fin_corner_radius", coFloat);
+    def->label = L("Brim fin corner radius");
+    def->category = L("Support");
+    def->tooltip = L("A corner rounded up to this radius still counts as a corner and gets a brim fin. Rounder corners, "
+                     "and round parts, get none.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+    def = this->add("brim_fin_count", coInt);
+    def->label = L("Brim fin count");
+    def->category = L("Support");
+    def->tooltip = L("The most brim fins on one outline. The corner farthest from the part's middle comes first and the "
+                     "rest are spread evenly along the outline. 0 puts a fin at every corner.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("compatible_printers", coStrings);
     def->label = L("Select printers");
     def->mode = comAdvanced;
@@ -2492,6 +2774,12 @@ void PrintConfigDef::init_fff_params()
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("print_compatible_printers", coStrings);
+    def->set_default_value(new ConfigOptionStrings());
+    def->cli = ConfigOptionDef::nocli;
+
+    // "<vendor id>=<profile version>" of the vendor profiles a project's presets were based on when it was saved
+    // (PresetBundle::project_vendor_versions()). Bookkeeping only: never in the G-code config block.
+    def = this->add("profile_vendor_versions", coStrings);
     def->set_default_value(new ConfigOptionStrings());
     def->cli = ConfigOptionDef::nocli;
 
@@ -2833,6 +3121,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("rectilinear");
     def->enum_values.push_back("alignedrectilinear");
     def->enum_values.push_back("concentric");
+    def->enum_values.push_back("contourconcentric");
     def->enum_values.push_back("spiralinset");
     def->enum_values.push_back("hilbertcurve");
     def->enum_values.push_back("archimedeanchords");
@@ -2842,6 +3131,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Rectilinear"));
     def->enum_labels.push_back(L("Aligned Rectilinear"));
     def->enum_labels.push_back(L("Concentric"));
+    def->enum_labels.push_back(L("Contour Concentric"));
     def->enum_labels.push_back(L("Spiral Inset"));
     def->enum_labels.push_back(L("Hilbert Curve"));
     def->enum_labels.push_back(L("Archimedean Chords"));
@@ -2900,6 +3190,47 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<TopSurfaceExpansionDirection>(TopSurfaceExpansionDirection::InwardAndOutward));
 
+    def = this->add("bottom_surface_expansion", coFloat);
+    def->label = L("Bottom surface expansion");
+    def->category = L("Strength");
+    def->tooltip = L("Expands the bottom surfaces above the first layer, bridges included, by this distance to connect distinct bottom surfaces and fill gaps.\n"
+                     "Useful for cases where a bottom surface is interrupted by the part it rests on, such as a plate printed over posts. "
+                     "Expanding it lets the bottom or bridge infill run across the posts as one continuous layer, anchored on them.\n"
+                     "A bottom surface never grows into a top surface.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("bottom_surface_expansion_margin", coFloat);
+    def->label = L("Bottom expansion wall margin");
+    def->category = L("Strength");
+    def->tooltip = L("Using “Bottom surface expansion” may cause a surface that did not previously touch the model's outer walls to now do so.\n"
+                     "This can cause contraction marks on the outer walls.\n"
+                     "By adding a small margin, this contraction will not occur directly on the walls, thereby preventing a visible mark.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("bottom_surface_expansion_direction", coEnum);
+    def->label = L("Bottom expansion direction");
+    def->category = L("Strength");
+    def->tooltip = L("Direction in which the bottom surface expansion grows.\n"
+                     " - Inward grows into the holes and gaps left by the parts a bottom surface rests on, such as posts under a plate.\n"
+                     " - Outward grows the outer edge of the surface further over the part it rests on, connecting surfaces that part separates.\n"
+                     " - Inward and Outward does both.");
+    def->enum_keys_map = &ConfigOptionEnum<TopSurfaceExpansionDirection>::get_enum_values();
+    def->enum_values.push_back("inward_and_outward");
+    def->enum_values.push_back("inward");
+    def->enum_values.push_back("outward");
+    def->enum_labels.push_back(L("Inward and Outward"));
+    def->enum_labels.push_back(L("Inward"));
+    def->enum_labels.push_back(L("Outward"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<TopSurfaceExpansionDirection>(TopSurfaceExpansionDirection::InwardAndOutward));
+
     def = this->add("bottom_surface_pattern", coEnum);
     def->label = L("Bottom surface pattern");
     def->category = L("Strength");
@@ -2913,7 +3244,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top surface fill order");
     def->category = L("Strength");
     def->tooltip = L("Direction in which top surfaces are filled when using a center-based pattern "
-                     "(Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
+                     "(Concentric, Contour Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
                      "Outward starts at the center of the surface, so any excess material is pushed "
                      "towards the edge where it is least visible. Inward starts at the edge and ends "
                      "with the tight curves at the center.\n"
@@ -2932,7 +3263,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Bottom surface fill order");
     def->category = L("Strength");
     def->tooltip = L("Direction in which bottom surfaces are filled when using a center-based pattern "
-                     "(Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
+                     "(Concentric, Contour Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
                      "Inward starts each surface with the wider outer curves, which improves first layer "
                      "adhesion on build plates where the tight curves at the center may not stick. "
                      "Outward starts at the center, pushing any excess material towards the edge.\n"
@@ -2942,6 +3273,28 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels = def_top_fill_order->enum_labels;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SurfaceFillOrder>(SurfaceFillOrder::Default));
+
+    def = this->add("top_surface_global_fill", coBool);
+    def->label = L("Top surface global fill");
+    def->category = L("Strength");
+    def->tooltip = L("Fills each top surface in a single sweep across its holes, instead of filling the areas around the "
+                     "holes one after the other. This avoids a visible line where those areas meet, but the extra travel "
+                     "takes longer.\n"
+                     "Available for the Monotonic line, Rectilinear, Aligned Rectilinear, Contour Concentric, "
+                     "Archimedean Chords and Octagram Spiral patterns. The Outward and Inward fill orders already print this way.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("bottom_surface_global_fill", coBool);
+    def->label = L("Bottom surface global fill");
+    def->category = L("Strength");
+    def->tooltip = L("Fills each bottom surface in a single sweep across its holes, instead of filling the areas around the "
+                     "holes one after the other. This avoids a visible line where those areas meet, but the extra travel "
+                     "takes longer.\n"
+                     "Available for the Monotonic line, Rectilinear, Aligned Rectilinear, Contour Concentric, "
+                     "Archimedean Chords and Octagram Spiral patterns. The Outward and Inward fill orders already print this way.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
 
 	def                = this->add("internal_solid_infill_pattern", coEnum);
     def->label         = L("Internal solid infill pattern");
@@ -2989,7 +3342,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("small_perimeter_threshold", coFloats);
     def->label = L("Small perimeters threshold");
     def->category = L("Speed");
-    def->tooltip = L("This sets the threshold for small perimeter length. Default threshold is 0mm.");
+    def->tooltip = L("Sets which walls count as small perimeters. A closed wall loop is printed at the "
+                     "\"Small perimeters\" speed when it is no longer than the circumference of a circle of this "
+                     "radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. "
+                     "Set to 0 to disable.");
     def->sidetext = "mm";	// milimeters, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -3020,9 +3376,16 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("is_infill_first",coBool);
     def->label    = L("Print infill first");
-    def->tooltip  = L("Order of wall/infill. When the tickbox is unchecked the walls are printed first, which works best in most cases.\n\nPrinting infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part.");
+    def->tooltip  = L("Order of wall/infill. When the tickbox is unchecked the walls are printed first, which works best in most cases.\n\nPrinting infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part.\n\nThe first layer still prints its walls first, for bed adhesion, unless \"Print infill first on first layer\" is enabled.");
     def->category = L("Quality");
     def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionBool{false});
+
+    def = this->add("first_layer_infill_first", coBool);
+    def->label    = L("Print infill first on first layer");
+    def->tooltip  = L("Also print the infill before the walls on the first layer. When unchecked, the first layer always prints its walls first, which helps them stick to the bed.");
+    def->category = L("Quality");
+    def->mode     = comAdvanced;   // upstream uses comExpert; this fork has no such tier
     def->set_default_value(new ConfigOptionBool{false});
 
     def = this->add("wall_direction", coEnum);
@@ -3604,7 +3967,9 @@ void PrintConfigDef::init_fff_params()
     // pre-cool itself does not need it. Read only when the printer sets enable_pre_heating.
     def = this->add("filament_pre_cooling_temperature", coInts);
     def->label = L("Extruder change");
-    def->tooltip = L("To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled.");
+    def->tooltip = L("To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled. "
+                     "Other tool changers (Enable pre-heating and Ooze prevention on): the outgoing tool is set to this temperature "
+                     "when it starts ramming on the prime tower, never below its standby temperature.");
     def->sidetext = "°C";
     def->min = 0;
     def->mode = comAdvanced;
@@ -3632,7 +3997,9 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_travel_time", coFloats);
     def->label    = L("Extruder change");
     def->tooltip  = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
-                      "the ramming is complete. The setting define the travel time.");
+                      "the ramming is complete. The setting define the travel time. "
+                      "Other tool changers: used with the precooling target, the outgoing tool travels over the prime tower "
+                      "for this time while it cools, and a tool without ramming then visits the tower too.");
     def->sidetext = L("s");
     def->min      = 0;
     def->mode     = comAdvanced;
@@ -4190,7 +4557,52 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->max = 100;
     def->set_default_value(new ConfigOptionPercent(20));
-        
+
+    def           = this->add("under_top_infill_layers", coInt);
+    def->label    = L("Denser infill below top shells");
+    def->category = L("Strength");
+    def->tooltip  = L("Number of consecutive sparse infill layers to reinforce directly beneath each selected top shell. "
+                       "Zero disables reinforcement. Layers in the band are not combined. "
+                       "Does not apply to Lightning, Adaptive Cubic, Support Cubic, Locked Zag, adaptive density or merged nozzle layers. "
+                       "To grade the infill from every surface instead of only below tops, use Adaptive density (Gyroid and TPMS).");
+    def->sidetext = L("layers");
+    def->min      = 0;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def           = this->add("under_top_infill_density", coPercent);
+    def->label    = L("Infill density below top shells");
+    def->category = L("Strength");
+    def->tooltip  = L("Target sparse infill density below the shell. Never reduces the existing density or fills empty regions. "
+                       "For solid layers, increase Top shell layers instead.");
+    def->sidetext = "%";
+    def->min      = 1;
+    def->max      = 99;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(40));
+
+    def                = this->add("under_top_infill_scope", coEnum);
+    def->label         = L("Top shells to reinforce");
+    def->category      = L("Strength");
+    def->tooltip       = L("Choose All exposed tops to follow steps and recesses, or Topmost only to reinforce "
+                           "just the highest top surface of each object.");
+    def->enum_keys_map = &ConfigOptionEnum<UnderTopInfillScope>::get_enum_values();
+    def->enum_values   = {"all_exposed", "topmost"};
+    def->enum_labels   = {L("All exposed tops"), L("Topmost only")};
+    def->mode          = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<UnderTopInfillScope>(UnderTopInfillScope::AllExposed));
+
+    def           = this->add("under_top_infill_min_width", coFloat);
+    def->label    = L("Skip tops narrower than");
+    def->category = L("Strength");
+    def->tooltip  = L("Top surfaces narrower than this get no denser infill below them, for example the thin rings of a sloped "
+                       "or curved top. Measured on the exposed top, so a wide top keeps its denser infill where the infill area "
+                       "below it narrows. 0 reinforces every top, also small ones such as the floors of debossed text.");
+    def->sidetext = "mm"; // milimeters, don't need translation
+    def->min      = 0;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
     def           = this->add("align_infill_direction_to_model", coBool);
     def->label    = L("Align infill direction to model");
     def->category = L("Strength");
@@ -5653,9 +6065,35 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionFloats({ 0 }));
 
+    // Edge (tower cool phase 3, D2): also sizes the outgoing tool's dwell on the Type 2 prime tower of other tool changers
+    // (WipeTower2), with tower_precool_max_time. Shown in Printer > Multimaterial > Advanced there (index 0, read for
+    // every tool when the list has one value; a profile listing one per tool or variant, such as the Sovol M1D, keeps
+    // the others); Bambu Lab printers keep one value per extruder variant and do not show it.
     def = this->add("hotend_cooling_rate", coFloats);
+    def->label = L("Hotend cooling rate");
+    def->tooltip = L("How fast an idle hotend cools, in degrees per second.\n"
+                     "Tool changers with Enable pre-heating: the outgoing tool stays over the prime tower after its ram "
+                     "for (print temperature - precooling target) / this rate seconds while it cools, at most the "
+                     "Maximum tower cool-down time, plus the filament's Travel time after ramming. 0 means no computed time.");
+    def->sidetext = "°C/s"; // no translation, as "°C"
+    def->min = 0;
+    def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{ 2 });
+
+    // Edge (tower cool phase 3, D3): the cap of the computed dwell above. 0 keeps the tower pre-cool of PR 2 (the
+    // filament's travel time only).
+    def = this->add("tower_precool_max_time", coFloat);
+    def->label = L("Maximum tower cool-down time");
+    def->tooltip = L("Tool changers with Enable pre-heating: the longest time the outgoing tool waits over the prime "
+                     "tower, moving, for its nozzle to cool to the filament's precooling target (computed from the "
+                     "Hotend cooling rate). Slicing shows a notice when this limit cuts the time. The filament's Travel "
+                     "time after ramming is added on top. 0 means no computed cool-down time.");
+    def->sidetext = L("s");
+    def->min = 0;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(15.));
 
     def = this->add("hotend_heating_rate", coFloats);
     def->nullable = true;
@@ -5670,10 +6108,16 @@ void PrintConfigDef::init_fff_params()
     // BBS: BambuStudio PrintConfig.cpp:2642. The printer cools an idle nozzle between uses and
     // heats it back in time for its next use (GCode/PreCoolingInjector: "M104 T<hotend> S<t> N0
     // ;Multi extruder pre cooling/heating"). Set by the Bambu H2D, H2D Pro, H2C and X2D profiles.
+    // Edge (U1 pre-cool design, D2): shown in Printer > Multimaterial > Advanced. On a non-Bambu tool
+    // changer it turns on the prime tower pre-cool of the outgoing tool (WipeTower2, with ooze prevention).
     def = this->add("enable_pre_heating", coBool);
-    def->label = "Enable pre-heating";
-    def->tooltip = "Cool an idle nozzle between uses and heat it back before it prints again.";
-    def->mode = comDevelop;
+    def->label = L("Enable pre-heating");
+    def->tooltip = L("Bambu Lab printers with several nozzles: the printer cools an idle nozzle between uses and heats it back "
+                     "before it prints again.\n"
+                     "Other tool changers: the outgoing tool starts cooling to its filament's precooling target "
+                     "(Filament > Multimaterial) while it rams on the prime tower, before it is put away. This needs the "
+                     "prime tower and Ooze prevention, which still sets the standby temperature and heats the tool back.");
+    def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("nozzle_flush_dataset", coInts);
@@ -5798,6 +6242,18 @@ void PrintConfigDef::init_fff_params()
     def->max = 100;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));
+
+    // EdgeSlicer: part fan per tool (Sovol M1D and other Klipper machines whose tools have their own part fans).
+    def = this->add("tool_part_fan_name", coStrings);
+    def->label = L("Part fan name (Klipper)");
+    def->tooltip = L("For printers whose tools have their own part cooling fans, controlled by Klipper's SET_FAN_SPEED: "
+                     "the name of this tool's fan in the printer's Klipper configuration (for example fan0). "
+                     "At every tool change the fan of the tool that takes over is set to the current part cooling "
+                     "fan speed, and the other tools' fans are switched off. "
+                     "Leave it empty for printers whose firmware handles this itself. Used only with Klipper "
+                     "G-code and when at least two different fan names are set.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionStrings { "" });
 
 
     def = this->add("time_cost", coFloat);
@@ -6972,17 +7428,19 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("small_area_infill_flow_compensation_model", coStrings);
+    def->gui_type = ConfigOptionDef::GUIType::curve;
     def->label = L("Flow Compensation Model");
     def->tooltip = L(
         "Flow Compensation Model, used to adjust the flow for small infill "
-        "areas. The model is expressed as a comma separated pair of values for "
-        "extrusion length and flow correction factor. Each pair is on a "
-        "separate line, followed by a semicolon, in the following format: \"1.234, 5.678;\"");
+        "areas. The model is a curve through points, each a pair of an "
+        "extrusion length in mm and a flow correction factor. An extrusion "
+        "gets the factor the curve gives for its length. The points are "
+        "edited on a graph or in a table in the editor that the button opens.");
     def->mode = comAdvanced;
     def->gui_flags = "serialized";
+    // Edited in a dialog, not in a text box. Still marked as multi-line text for
+    // scripts/orca_profile_tool.py, which reads this mark from this file.
     def->multiline = true;
-    def->full_width = true;
-    def->height = 15;
     def->set_default_value(new ConfigOptionStrings{"0,0", "\n0.2,0.4444", "\n0.4,0.6145", "\n0.6,0.7059", "\n0.8,0.7619", "\n1.5,0.8571", "\n2,0.8889", "\n3,0.9231", "\n5,0.9520", "\n10,1"});
 
     def = this->add("has_scarf_joint_seam", coBool);
@@ -7374,6 +7832,183 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Exclude outer walls"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<LayerTimeSlowdownScope>(ltssExcludeOuterWalls));
+
+    // Edge: consistent layer time (tests/design_consistent_layer_time.md, PR 2). The G-code stage brings every
+    // controlled layer to one target time by retiming inner features only; outer walls keep their speed.
+    def = this->add("consistent_layer_time", coBool);
+    def->label = L("Consistent layer time");
+    def->category = L("Speed");
+    def->tooltip = L("Bring every layer to the same print time, for glossy and silk filaments whose sheen changes "
+                     "with layer time. Only inner walls, sparse and internal solid infill and support are sped up "
+                     "or slowed down; outer walls are never retimed, and the part fan runs at the one speed the "
+                     "filament's fan settings give for the target time. Layers that cannot reach the target are "
+                     "left as close as the limits allow and reported in the G-code. Overhang, small perimeter and "
+                     "curled perimeter slowdowns still change outer-wall speed by geometry. While this is on, "
+                     "layer time speed smoothing is ignored. Not in spiral vase mode or when printing by object. "
+                     "Recommended with the inner/outer wall order.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("consistent_layer_time_target", coFloat);
+    def->label = L("Target layer time");
+    def->category = L("Speed");
+    def->tooltip = L("The print time every layer is brought to. It is raised to the longest minimum layer time "
+                     "(\"Slow printing down for better layer cooling\") of the filaments in use. 0 = automatic: the "
+                     "shortest time that the share of layers set in \"Automatic target covers\" can reach, within "
+                     "\"Max print time increase\". Not in Low RAM mode, which refuses the automatic target (the mode "
+                     "then does nothing).");
+    def->sidetext = "s";
+    def->min = 0;
+    def->max = 600;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    // Edge: consistent layer time PR 7 (design 6.1, 6.3, D4, D6): the automatic target and its time budget.
+    def = this->add("consistent_layer_time_auto_percentile", coPercent);
+    def->label = L("Automatic target covers");
+    def->category = L("Speed");
+    def->tooltip = L("With an automatic target (target layer time 0): the share of the layers the target is chosen for. "
+                     "The target is the shortest time this share of the layers can reach with their inner features at the "
+                     "fastest the speed-up allows; the remaining, longer layers (usually a wide base) are left as they are. "
+                     "100% brings every layer into the band, which can make the target as long as the longest layer.");
+    def->sidetext = "%";
+    def->min = 50;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(90));
+
+    def = this->add("consistent_layer_time_max_time_increase", coPercent);
+    def->label = L("Max print time increase");
+    def->category = L("Speed");
+    def->tooltip = L("With an automatic target: when one target for every layer would add more than this share of the "
+                     "print time (against the same print with consistent layer time off), the target follows the layers "
+                     "instead, changing by at most 2% from one layer to the next, so the sheen changes as a slow gradient "
+                     "rather than a band. A notice says so. Raise it to keep one target. A manual target has no limit.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    def = this->add("consistent_layer_time_tolerance", coFloat);
+    def->label = L("Tolerance");
+    def->category = L("Speed");
+    def->tooltip = L("A layer within this many seconds of the target is left as it is.");
+    def->sidetext = "s";
+    def->min = 0.5;
+    def->max = 30;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2));
+
+    def = this->add("consistent_layer_time_start_layer", coInt);
+    def->label = L("Start at layer");
+    def->category = L("Speed");
+    def->tooltip = L("The first layer brought to the target time (the first layer is 1). Set it above the solid "
+                     "bottom layers and any wide base, which usually cannot be made fast enough.");
+    def->min = 2;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(2));
+
+    def = this->add("consistent_layer_time_max_speedup", coPercent);
+    def->label = L("Max inner speed-up");
+    def->category = L("Speed");
+    def->tooltip = L("How much faster inner walls, infill and support may print on a layer longer than the target. "
+                     "50% means up to 1.5 times their speed, never above the filament's maximum volumetric speed.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(50));
+
+    def = this->add("consistent_layer_time_max_slowdown", coPercent);
+    def->label = L("Max inner slowdown");
+    def->category = L("Speed");
+    def->tooltip = L("How much slower inner walls, infill and support may print on a layer shorter than the target. "
+                     "100% means down to half their speed, never below the filament's minimum print speed. The wait "
+                     "below covers the rest. With the wait off, a layer still shorter than the filament's minimum "
+                     "layer time is slowed further, down to the minimum print speed, to keep its cooling.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 500;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    // Edge: consistent layer time PR 3. A layer still short of the target after the inner-feature slowdown waits
+    // for the rest: the minimum layer time pause's park-and-return block, filled in from the solved layer time.
+    def = this->add("consistent_layer_time_wait", coEnum);
+    def->label = L("Wait for the rest");
+    def->category = L("Speed");
+    def->tooltip = L("Where a layer still shorter than the target (by more than the tolerance, or under the "
+                     "filament's minimum layer time) waits for the time it lacks. The head retracts, lifts, moves "
+                     "there, waits with the fan running, then comes back and carries on; the outer wall is not "
+                     "changed. Over the prime tower: above the middle of the prime tower, so ooze falls on the "
+                     "tower, not the part; without a prime tower it waits away from the print. Away from the "
+                     "print: where the minimum layer time pause would park (its \"Pause position\" settings). "
+                     "Off: no wait; a short layer is slowed down to the filament's minimum layer time where its "
+                     "inner features allow it and otherwise stays short. Not after the last layer.");
+    def->enum_keys_map = &ConfigOptionEnum<ConsistentLayerTimeWait>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("prime_tower");
+    def->enum_values.push_back("away");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Over the prime tower"));
+    def->enum_labels.push_back(L("Away from the print"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ConsistentLayerTimeWait>(cltwPrimeTower));
+
+    def = this->add("consistent_layer_time_wait_retract", coFloat);
+    def->label = L("Extra retraction while waiting");
+    def->category = L("Speed");
+    def->tooltip = L("Filament pulled back on top of the normal retraction once the head has reached the wait "
+                     "position, and pushed back there after the wait, before the head returns. Less ooze while "
+                     "waiting; the extra is given back over the wait position, not over the part. 0 = the normal "
+                     "retraction only. Not with firmware retraction.");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    // Edge: consistent layer time PR 4. The single-filament time tower: with the mode on, a Bambu-style (Type 1)
+    // prime tower is printed on every layer even with one filament, last in each controlled layer; its loops are
+    // the time sink the solver paces before it waits.
+    def = this->add("consistent_layer_time_tower", coBool);
+    def->label = L("Use the prime tower");
+    def->category = L("Speed");
+    def->tooltip = L("Print a prime tower on every layer, also with a single filament, and spend the time a layer "
+                     "lacks there: first by printing the tower's loops more slowly, then by waiting over the tower. "
+                     "The tower is printed last in each layer, after any wait, so the head always primes on the "
+                     "tower before it returns to the part; the last loop runs at the outer wall's flow rate. Needs "
+                     "\"Enable prime tower\" on. On printers with the Orca-style prime tower (Snapmaker U1 and others) the "
+                     "wait over the tower is a slow travel above it instead of a standing stop.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("consistent_layer_time_tower_loops", coInt);
+    def->label = L("Extra tower loops");
+    def->category = L("Speed");
+    def->tooltip = L("Loops printed inside the prime tower's wall on every layer of a single-filament print. More "
+                     "loops can take up more time without waiting, at the cost of filament. The wall and all loops "
+                     "but the last are slowed down as the layer needs; the last loop keeps the outer wall's flow "
+                     "rate. On a print with several filaments only the tower's wall is slowed down (the purge lines "
+                     "never are) and this setting is not used.");
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(2));
+
+    def = this->add("consistent_layer_time_tower_min_speed", coFloat);
+    def->label = L("Slowest tower speed");
+    def->category = L("Speed");
+    def->tooltip = L("The tower's loops are never slowed down below this speed; the wait covers the rest. "
+                     "On printers with the Orca-style prime tower the travel of the wait over the tower is no "
+                     "faster either.");
+    def->sidetext = L("mm/s");
+    def->min = 2;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10));
 
     // Edge: minimum layer time pause. The filament's cooling slowdown cannot stretch a very small layer
     // (a thin spike) past its minimum print speed; this parks the head and waits for the rest.
@@ -8368,6 +9003,58 @@ void PrintConfigDef::init_fff_params()
                      "placeholder (the Snapmaker U1 profiles do).");
     def->min = 0;
     def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    // EdgeSlicer print modes (Sovol M1D: tool 0 is the left nozzle, tools 1-6 the right nozzle's filament slots). The
+    // mode and its tool are project settings (s_project_options), like the plate type; the printer says whether it has
+    // them. The machine G-code writes each mode's commands through the print_mode_name / print_mode_extruder /
+    // print_mode_temperature(_initial_layer) placeholders (GCode.cpp), which follow the effective mode (PrintMode.hpp).
+    def = this->add("print_mode_support", coBool);
+    def->label = L("Print modes");
+    def->tooltip = L("The printer offers the print modes Multi, Single, Copy and Mirror (Sovol M1D). Off: the mode "
+                     "settings are ignored and every print is Multi.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("print_mode_copy_exclude_area", coPoints);
+    def->label = L("Copy mode exclude area");
+    def->tooltip = L("In Copy mode, the bed exclude area: the part of the bed the left nozzle cannot print on because the "
+                     "right nozzle prints the copy there. Same format as Bed exclude area.");
+    def->mode = comDevelop;
+    def->gui_type = ConfigOptionDef::GUIType::one_string;
+    def->set_default_value(new ConfigOptionPoints{ Vec2d(0, 0) });
+
+    def = this->add("print_mode_mirror_exclude_area", coPoints);
+    def->label = L("Mirror mode exclude area");
+    def->tooltip = L("In Mirror mode, the bed exclude area: the part of the bed the left nozzle cannot print on because the "
+                     "right nozzle prints the mirrored copy there. Same format as Bed exclude area.");
+    def->mode = comDevelop;
+    def->gui_type = ConfigOptionDef::GUIType::one_string;
+    def->set_default_value(new ConfigOptionPoints{ Vec2d(0, 0) });
+
+    def = this->add("print_mode", coEnum);
+    def->label = L("Print mode");
+    def->tooltip = L("Multi: every filament, with tool changes. Single: one tool prints everything. Copy: the left nozzle "
+                     "prints with filament 1 and the right nozzle prints a copy beside it. Mirror: as Copy, the copy "
+                     "mirrored. Only on printers that offer print modes.");
+    def->enum_keys_map = &ConfigOptionEnum<PrintModeType>::get_enum_values();
+    def->enum_values.push_back("multi");
+    def->enum_values.push_back("single");
+    def->enum_values.push_back("copy");
+    def->enum_values.push_back("mirror");
+    def->enum_labels.push_back(L("Multi"));
+    def->enum_labels.push_back(L("Single"));
+    def->enum_labels.push_back(L("Copy"));
+    def->enum_labels.push_back(L("Mirror"));
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionEnum<PrintModeType>(pmMulti));
+
+    def = this->add("print_mode_tool", coInt);
+    def->label = L("Print mode tool");
+    def->tooltip = L("Single: the tool that prints everything (0 = left nozzle). Copy and Mirror: the right nozzle's slot "
+                     "that prints the copy (1 or more; 0 means 1).");
+    def->min = 0;
+    def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("seam_position", coEnum);
@@ -10175,6 +10862,99 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SupportFinWallCutouts>(sfwcNone));
 
+    // Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md): tines of interface
+    // material that fill the support's top Z gap under the lowest points of a part the bed does not hold.
+    def = this->add("support_anchors", coEnum);
+    def->label = L("Support anchors");
+    def->category = L("Support");
+    def->tooltip = L("Small tines of support interface material that fill the top Z gap between the support and the "
+                     "part at a few points, so a part that prints entirely on supports is held to them and its first "
+                     "layer is laid onto material that touches it. Needs Enable supports.\n\n"
+                     "Off: no anchors.\n"
+                     "Auto: anchors under the lowest supported points of an object the build plate does not hold "
+                     "(lifted above the bed, or resting on it on a point or a sliver), plus every patch painted with "
+                     "\"Paint anchor points\" in Support painting. A tine needs an underside wider than its tip, so a "
+                     "rounded or steep bottom (a ball) gets no vertical tine; horizontal ones (Anchor direction) can hold it.\n"
+                     "Painted: only the painted patches.\n"
+                     "With Auto or Painted the painted patches also act as support enforcers: support is made under "
+                     "them, exactly as under enforcer paint (which also wins over support blockers), so they need no "
+                     "enforcer paint of their own.\n\n"
+                     "Each layer that holds tines gets one more visit by each interface filament they print with that "
+                     "would not print there otherwise (a tool change on multi-filament printers; support groups may "
+                     "each have their own interface filament).");
+    def->enum_keys_map = &ConfigOptionEnum<SupportAnchorsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("painted");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Painted"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportAnchorsMode>(samOff));
+
+    def = this->add("support_anchor_direction", coEnum);
+    def->label = L("Anchor direction");
+    def->category = L("Support");
+    def->tooltip = L("Which anchors are made.\n"
+                     "Vertical: dots of interface material in the top Z gap under the part.\n"
+                     "Horizontal: short beads across the XY gap from the support beside the part to its outer wall, on its "
+                     "lowest supported layers. They hold rounded and tilted parts sideways; a flat bottom has no support "
+                     "beside it and gets none.\n"
+                     "Both: both kinds.\n"
+                     "A point painted on a steep side asks for a horizontal anchor whatever this says.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportAnchorDirection>::get_enum_values();
+    def->enum_values.push_back("vertical");
+    def->enum_values.push_back("horizontal");
+    def->enum_values.push_back("both");
+    def->enum_labels.push_back(L("Vertical"));
+    def->enum_labels.push_back(L("Horizontal"));
+    def->enum_labels.push_back(L("Both"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportAnchorDirection>(sadVertical));
+
+    def = this->add("support_anchor_tip_diameter", coFloat);
+    def->label = L("Anchor tip diameter");
+    def->category = L("Support");
+    def->tooltip = L("Diameter of the tip of each anchor where it meets the part. A tip narrower than two interface "
+                     "lines prints as one small closed loop (or a short stroke under one line wide).");
+    def->sidetext = L("mm");
+    def->min = 0.4;
+    def->max = 5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.8));
+
+    def = this->add("support_anchor_gap", coFloat);
+    def->label = L("Anchor gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between the anchor tips and the part. 0 = touching. Vertical anchors: rounded up to whole "
+                     "layers; a gap equal to or larger than the top Z distance makes no vertical anchors. Horizontal "
+                     "anchors: the exact sideways gap to the part's wall (at most the support XY distance); they always "
+                     "touch the layer above them. With 0 and the same material as the part (or no support interface "
+                     "filament set) the tips weld to the part.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 2;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("support_anchor_count", coInt);
+    def->label = L("Anchors per site");
+    def->category = L("Support");
+    def->tooltip = L("Most anchors at each anchor site, the first (lowest) one included. 1 = only the lowest point.");
+    def->min = 1;
+    def->max = 50;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(6));
+
+    def = this->add("support_anchor_spacing", coFloat);
+    def->label = L("Anchor spacing");
+    def->category = L("Support");
+    def->tooltip = L("Least distance between two anchors of a site. Never less than twice the tip diameter.");
+    def->sidetext = L("mm");
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(5.));
+
     // FDM hollowing: an even-thickness shell around an empty cavity (FDMHollowing.hpp).
     def = this->add("hollow_interior", coBool);
     def->label = L("Hollow interior");
@@ -10538,6 +11318,31 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->set_default_value(new ConfigOptionInt(4));
 
+    def = this->add("resin_rim_layers", coInt);
+    def->label = L("Resin rim height");
+    def->category = L("Strength");
+    def->sidetext = L("layers");
+    def->tooltip = L("Lower the solid top shell by this many layers and print only walls above it. The object height stays the same. "
+                     "Unlike Top surface density 0%, which leaves only the last layer as walls over ordinary solid infill, "
+                     "the rim can be several layers deep and the layer below it is printed as a real top surface "
+                     "(top pattern, ironing and shell thickness move down with it). "
+                     "Use a flat, uniform top with 100% top surface density. Rim walls use zero seam gap. "
+                     "Check the preview and test for leaks before pouring resin. "
+                     "Set to 0 to disable.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("resin_rim_wall_loops", coInt);
+    def->label = L("Resin rim wall loops");
+    def->category = L("Strength");
+    def->tooltip = L("Number of wall loops on the rim only. Set to 0 to use Wall loops. One wall on top surfaces and "
+                     "alternating extra walls do not change the rim.");
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("top_shell_thickness", coFloat);
     def->label = L("Top shell thickness");
     def->category = L("Strength");
@@ -10574,6 +11379,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Density of top surface layer. A value of 100% creates a fully solid, smooth top layer. "
                      "Reducing this value results in a textured top surface, according to the chosen top surface pattern. "
                      "A value of 0% will result in only the walls on the top layer being created. "
+                     "For walls-only layers more than one layer deep, with a real top surface below them, use Resin rim height. "
                      "Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.");
     def->sidetext = ("%");
     def->min = 0;
@@ -11145,7 +11951,10 @@ void PrintConfigDef::init_fff_params()
                      "This spreads startup ooze and ironing marks across several purge lines instead "
                      "of stacking them at the same wall gap.\n"
                      "The tower's first layer, local-Z dithering tool changes, and tower-interface "
-                     "run-in changes keep the legacy start so the wall gap and the purge stay aligned.");
+                     "run-in changes keep the legacy start so the wall gap and the purge stay aligned.\n"
+                     "On the Bambu Lab tower each block's tool changes take the four corners of the tower in turn "
+                     "(the wall changes at every visit), with the wall gap and the purge direction following; "
+                     "a plate with merged slabs of mixed nozzle sizes always does this.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -11193,15 +12002,31 @@ void PrintConfigDef::init_fff_params()
 
     def          = this->add("wipe_tower_interface_run_in", coBool);
     def->label   = L("Run in from outside the tower");
-    def->tooltip = L("At a tower interface tool change, start the purge the filament's tower interface run-in distance "
-                     "(filament setting) outside the side of the tower and extrude from there into it, so the blob that "
-                     "builds up while the pressure returns lands outside the tower instead of on it. The run-in line enters "
-                     "through a gap cut in the tower's outer wall on that layer and the three layers below, so it never drags "
-                     "across the wall: this needs \"Wall gap\" and does nothing without it. The prime tower's reserved area "
-                     "grows by the run-in distance, so objects and the skirt keep clear of the run-in; the start is also kept "
-                     "on the printable bed.");
+    def->tooltip = L("Start the purge outside the side of the tower and extrude from there into it, so the blob that "
+                     "builds up while the pressure returns does not land on the tower. \"Run in type\" picks the tool changes.\n"
+                     "This needs \"Wall gap\": the run-in line only ever enters the tower through a gap in its outer wall, "
+                     "so it is greyed out and does nothing while wall gaps are off.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    // Edge (design_h2d_ooze_cooldown.md Rev 2): the run-in's own trigger, so it can work without the interface options.
+    def          = this->add("wipe_tower_run_in_trigger", coEnum);
+    def->label   = L("Run in type");
+    def->tooltip = L("Default: runs on the tool changes \"Interface features apply on\" picks. The purge starts the "
+                     "filament's full tower interface run-in distance outside the tower and runs in through a wall gap cut "
+                     "on that layer and the three below, so the tower's area grows by that distance. Not used while "
+                     "\"Enable tower interface features\" is on.\n\n"
+                     "Nozzle changes: runs on every switch to the other nozzle, whatever the material (Bambu Lab tower). "
+                     "The nozzle comes down just outside the tower wall, restoring the retracted filament on the way down, "
+                     "and runs a thin line into the purge start, as long as the filament's tower interface run-in "
+                     "distance. The tower's area grows by that distance.");
+    def->enum_keys_map = &ConfigOptionEnum<TowerRunInTrigger>::get_enum_values();
+    def->enum_values.emplace_back("interface");
+    def->enum_values.emplace_back("nozzle_change");
+    def->enum_labels.emplace_back(L("Default"));
+    def->enum_labels.emplace_back(L("Nozzle changes"));
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<TowerRunInTrigger>(trtInterface));
 
     def          = this->add("wipe_tower_interface_extra_prime", coBool);
     def->label   = L("Extra prime at tower interfaces");
@@ -11305,6 +12130,21 @@ void PrintConfigDef::init_fff_params()
                      "prime towers. Experimental on the A1, A1 mini and H2S: the printer firmware may still purge during load.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    // Edge (tests/spike_shared_tool_pass.md, decision 4): the shared tool pass for objects of different layer heights.
+    // S1 plans the groups (ToolOrdering::shared_pass()), S2 prints them (GCode::process_layer), S3 turns it on by default,
+    // shows it outside Developer mode and groups plates without a prime tower too (owner D5).
+    def = this->add("mixed_layering_shared_pass", coBool);
+    def->label = L("Share tool changes between objects");
+    def->tooltip = L("On a plate whose objects have different layer heights, prints layers of different objects that lie less "
+                     "than the finest layer height apart in one pass per filament, so they share their tool changes: fewer "
+                     "filament changes, less purging and a smaller prime tower. The nozzle rises above the higher object "
+                     "between the objects. Only for objects at least 2 mm (or 3 nozzle diameters) apart from each other and "
+                     "from the prime tower that share a filament, and only when it saves tool changes; plates without a prime "
+                     "tower too (tool changers, filament changes between objects). Plates whose objects share one layer "
+                     "height print as before.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("wipe_tower_extra_flow", coPercent);
     def->label = L("Extra flow for purging");
@@ -11674,7 +12514,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Drop centre lines shorter than");
     def->category = L("Quality");
     def->tooltip = L("Arachne only. Open centre lines shorter than this many times their own width are not printed, which "
-    "saves short starts and stops. Higher values remove more and longer lines.\n\n"
+    "saves short starts and stops. Higher values remove more and longer lines. "
+    "A short wall that is all there is of an island, such as the tip of a spike, is always kept.\n\n"
     "NOTE: Bottom and top surfaces always use 0.5 to prevent visual gaps on the outside of the model. "
     "Adjust 'One wall threshold' in the Advanced settings below to adjust the sensitivity of what is considered a top-surface. "
     "'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled.");
@@ -11825,7 +12666,9 @@ void PrintConfigDef::init_extruder_option_keys()
         "retract_when_changing_layer", "retract_length_toolchange", "retract_restart_extra_toolchange", "extruder_colour",
         "default_filament_profile","retraction_distances_when_cut","long_retractions_when_cut",
         // Snapmaker: flow-variant (already defined; resized with nozzle_diameter)
-        "nozzle_volume_type"
+        "nozzle_volume_type",
+        // EdgeSlicer: part fan per tool
+        "tool_part_fan_name"
     };
 
     m_extruder_retract_keys = {
@@ -13560,6 +14403,9 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         }
     } else if (opt_key == "overhang_fan_threshold" && value == "5%") {
         value = "10%";
+    } else if ((opt_key == "top_surface_pattern" || opt_key == "bottom_surface_pattern" || opt_key == "internal_solid_infill_pattern") &&
+               value == "globalmonotonicline") { // Bambu Studio
+        value = "monotonicline";
     }else if( opt_key == "wall_infill_order" ) {
         if (value == "inner wall/outer wall/infill" || value == "infill/inner wall/outer wall") {
             opt_key = "wall_sequence";
@@ -13875,6 +14721,7 @@ const std::set<std::string_view>& gcode_full_config_banned_keys()
         "printhost_user",
         "printhost_password",
         "printhost_port",
+        "profile_vendor_versions",
     };
     return s_keys;
 }
@@ -14196,7 +15043,11 @@ t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int us
         // as ConfigOptionEnumGeneric, where a typed downcast would be UB.
         const bool by_object = this->has("print_sequence") && this->opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject;
         const bool is_smooth_timelapse = this->has("timelapse_type") && this->opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlSmooth;
-        if (!is_smooth_timelapse && (used_filaments == 1 || (by_object && num_objects > 1 &&
+        // Edge (consistent layer time PR 4): the single-filament time tower keeps the prime tower on, as smooth
+        // timelapse does. Never switched on here (design D8): off stays off.
+        // The same rule as Print::consistent_layer_time_tower() (review #1528 (c)): one filament, every tower layer (either tower type).
+        const bool keeps_time_tower = consistent_layer_time_tower_possible(*this, size_t(std::max(0, used_filaments)));
+        if (!is_smooth_timelapse && !keeps_time_tower && (used_filaments == 1 || (by_object && num_objects > 1 &&
                                                               !keeps_object_prime_towers(*this, num_objects, used_filaments)))) {
             if (ept_opt->value) {
                 ept_opt->value = false;
@@ -14699,7 +15550,7 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
         return 1; \
     }
 PRINT_CONFIG_CACHE_INITIALIZE((
-    PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintIdleFloorConfig, PrintAuxFanConfig, PrintConfig, FullPrintConfig,
+    PrintObjectOverflowConfig, PrintObjectConfig, PrintRegionOverflowConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintIdleFloorConfig, PrintAuxFanConfig, PrintConfig, FullPrintConfig,
     SLAMaterialConfig, SLAPrintConfig, SLAPrintObjectConfig, SLAPrinterConfig, SLAFullPrintConfig))
 static int print_config_static_initialized = print_config_static_initializer();
 
@@ -14711,12 +15562,32 @@ static int print_config_static_initialized = print_config_static_initializer();
         auto *dst = dynamic_cast<CLASS_NAME*>(&target); \
         if (dst == nullptr) \
             return false; \
-        visit_option_pairs(*dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
+        this->apply_members_to(*dst); \
         return true; \
+    } \
+    void CLASS_NAME::apply_members_to(CLASS_NAME &dst) const \
+    { \
+        visit_option_pairs(dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
     }
-BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectOverflowConfig)(PrintRegionOverflowConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
     (SLAMaterialConfig)(SLAPrintConfig)(SLAPrintObjectConfig)(SLAPrinterConfig))
 #undef PRINT_CONFIG_APPLY_TO_DEFINITION
+
+// The own options of the derived configs: the rest of their apply_members_to() and operator<.
+#define PRINT_CONFIG_DERIVED_OWN_DEFINITION(r, data, CLASS_NAME) \
+    void CLASS_NAME::apply_own_members_to(CLASS_NAME &dst) const \
+    { \
+        dst.for_each_option_pair(*this, [](const char*, const ConfigOption &a, const ConfigOption &b) { \
+            const_cast<ConfigOption&>(a).set(&b); return true; }); \
+    } \
+    bool CLASS_NAME::own_options_less(const CLASS_NAME &rhs) const \
+    { \
+        int c = 0; \
+        this->for_each_option_pair(rhs, [&c](const char*, const auto &a, const auto &b) { if (a < b) c = -1; else if (! (a == b)) c = 1; return c == 0; }); \
+        return c < 0; \
+    }
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_DERIVED_OWN_DEFINITION, _, (PrintObjectConfig)(PrintRegionConfig)(PrintConfig)(FullPrintConfig)(SLAFullPrintConfig))
+#undef PRINT_CONFIG_DERIVED_OWN_DEFINITION
 
 //BBS: remove unused command currently
 CLIActionsConfigDef::CLIActionsConfigDef()
@@ -15027,6 +15898,14 @@ CLITransformConfigDef::CLITransformConfigDef()
     def->label = L("Convert Unit");
     def->tooltip = L("Convert the units of model.");
     def->set_default_value(new ConfigOptionBool(false));
+
+    // EdgeSlicer: the GUI's "Bake fins..." from the command line (tests/design_brim_upgrades.md BF-3).
+    def = this->add("bake_fins", coString);
+    def->label = "Bake fins";
+    def->tooltip = "Bake the support fins, fin walls and brim fins of every object that has them on into the model, as a part "
+                   "of the object (wide tines and webs), and switch the live settings off. Only `part` is supported.";
+    def->cli_params = "part";
+    def->set_default_value(new ConfigOptionString("part"));
 
     def = this->add("orient", coInt);
     def->label = L("Orient Options");
@@ -15485,6 +16364,20 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->tooltip = L("Use a hub that is already running as a client, but never start, restart or take over the hub or its camera relay, and never ask a running hub to quit. Also set by EDGESLICER_NO_HUB=1 or by a file named edgeslicer_no_hub next to the executable.");
     def->cli_params = "option";
     def->set_default_value(new ConfigOptionBool(false));
+
+    // MCP port (OrcaSlicer #17819). Both are read from the raw command line before anything else
+    // (common::mcp_launch_refusal()); they are defined here so the parser accepts them.
+    def = this->add("mcp", coBool);
+    def->label = L("Serve the MCP endpoint (agent test mode)");
+    def->tooltip = L("For automated tests only. Starts the MCP endpoint on 127.0.0.1 and puts this copy in agent test mode: nothing is sent to a printer, no other computer is contacted and no browser or other program is opened. Needs --datadir with a scratch folder; refused on the default data folder.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("mcp_port", coInt);
+    def->label = L("MCP endpoint port");
+    def->tooltip = L("The loopback port of the MCP endpoint; 0 or left out lets the system pick one, which <datadir>/mcp/server.json then names. Implies --mcp.");
+    def->cli_params = "port";
+    def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("take_hub", coBool);
     def->label = L("Start or take over the hub");
@@ -16126,7 +17019,7 @@ bool is_valid_bed_exclude_area(const Pointfs &points)
     if (signed_area <= 0.)
         return false;
     double filled_area = 0.;
-    for (const ExPolygon &ex : union_ex(Polygons{ poly }, ClipperLib::pftNonZero))
+    for (const ExPolygon &ex : union_ex(Polygons{ poly }, pftNonZero))
         filled_area += ex.area();
     return std::abs(signed_area - filled_area) <= 1e-7 * filled_area;
 }
@@ -16167,7 +17060,7 @@ Polygons bed_exclude_area_polygons(const Pointfs &points)
         poly.points.emplace_back(scale_(pt.x()), scale_(pt.y()));
     // Non-zero fill: the orientation of the whole outline does not matter, a reversed inner
     // outline is a hole, and zero-width connectors vanish.
-    for (ExPolygon &ex : union_ex(Polygons{ poly }, ClipperLib::pftNonZero)) {
+    for (ExPolygon &ex : union_ex(Polygons{ poly }, pftNonZero)) {
         if (ex.holes.empty()) {
             out.emplace_back(std::move(ex.contour));
             continue;
@@ -16272,17 +17165,24 @@ float get_real_skirt_dist(const DynamicPrintConfig& cfg) {
         loops = 1;
     }
 
-    float width = cfg.opt_float("initial_layer_line_width");
+    float nozzle = 0.4f;
+    auto* nd = cfg.opt<ConfigOptionFloats>("nozzle_diameter");
+    if (nd && !nd->values.empty())
+        nozzle = *std::max_element(nd->values.begin(), nd->values.end());
+
+    // Orca #17416: a line width can be a percent of the nozzle diameter ("120%" is not 120 mm).
+    auto line_width = [&](const char *key) -> float {
+        const ConfigOption *opt = cfg.option(key);
+        if (const auto *width = dynamic_cast<const ConfigOptionFloatOrPercent *>(opt))
+            return float(width->get_abs_value(nozzle));
+        return opt ? float(opt->getFloat()) : 0.f;
+    };
+    float width = line_width("initial_layer_line_width");
     if (width <= 0.f) {
-        width = cfg.opt_float("line_width");
+        width = line_width("line_width");
     }
     if (width <= 0.f) {
-        auto* nd = cfg.opt<ConfigOptionFloats>("nozzle_diameter");
-        if (nd && !nd->values.empty()) {
-            width = *std::max_element(nd->values.begin(), nd->values.end());
-        } else {
-            width = 0.4f;
-        }
+        width = nozzle;
     }
 
     return dist + loops * width;

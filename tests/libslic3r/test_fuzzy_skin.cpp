@@ -12,6 +12,9 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <set>
+#include <thread>
+#include <vector>
 
 using namespace Slic3r;
 
@@ -360,4 +363,106 @@ TEST_CASE("Voronoi fuzzy skin stays within the thickness of the outline", "[Fuzz
     // The fuzz does use most of its thickness.
     CHECK(furthest_classic > 0.8 * thickness_mm);
     CHECK(furthest_arachne > 0.8 * thickness_mm);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Repeatability (Orca #17948). Each outline is seeded from its height, first point and point count,
+// so two slices of the same project match, neighbouring layers still differ, and two outlines on
+// one layer get different patterns.
+// ---------------------------------------------------------------------------------------------------
+namespace {
+
+// A 10 mm circle of 64 points around (cx, cy).
+Points circle(double cx = 0., double cy = 0.)
+{
+    Points pts;
+    for (int i = 0; i < 64; ++i) {
+        const double a = 2. * PI * i / 64.;
+        pts.emplace_back(scaled<coord_t>(cx + 5. * std::cos(a)), scaled<coord_t>(cy + 5. * std::sin(a)));
+    }
+    return pts;
+}
+
+FuzzySkinConfig plain_fuzzy_config(NoiseType noise_type)
+{
+    FuzzySkinConfig cfg = thick_fuzzy_config(FuzzySkinMode::Displacement, noise_type, 0.3);
+    cfg.point_distance  = scaled<coord_t>(0.8);
+    return cfg;
+}
+
+Points fuzzed(Points poly, double slice_z, NoiseType noise_type = NoiseType::Classic, bool closed = true)
+{
+    Feature::FuzzySkin::fuzzy_polyline(poly, closed, slice_z, plain_fuzzy_config(noise_type));
+    return poly;
+}
+
+Arachne::ExtrusionJunctions fuzzed_junctions(double slice_z, NoiseType noise_type, bool closed)
+{
+    Arachne::ExtrusionJunctions loop;
+    for (const Point &p : circle())
+        loop.emplace_back(p, scaled<coord_t>(0.42), 0);
+    // Edge infers a closed extrusion from first == last; it has no closed argument.
+    if (closed)
+        loop.emplace_back(loop.front());
+    Feature::FuzzySkin::fuzzy_extrusion_line(loop, slice_z, /*layer_height*/ 0.2, plain_fuzzy_config(noise_type));
+    return loop;
+}
+
+// How many points two outputs of equal size differ at by more than rounding.
+size_t points_differing(const Points &a, const Points &b)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < a.size(); ++i)
+        n += (a[i] - b[i]).cast<double>().norm() > scaled<double>(0.01);
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("Fuzzy skin gives the same points for the same outline twice", "[FuzzySkin]")
+{
+    const auto noise_type = GENERATE(NoiseType::Classic, NoiseType::Perlin);
+    const bool closed     = GENERATE(true, false);
+    CAPTURE(int(noise_type), closed);
+
+    CHECK(fuzzed(circle(), 1.0, noise_type, closed) == fuzzed(circle(), 1.0, noise_type, closed));
+
+    const auto a = fuzzed_junctions(1.0, noise_type, closed);
+    const auto b = fuzzed_junctions(1.0, noise_type, closed);
+    REQUIRE(a.size() == b.size());
+    for (size_t i = 0; i < a.size(); ++i) {
+        CHECK(a[i].p == b[i].p);
+        CHECK(a[i].w == b[i].w);
+    }
+}
+
+TEST_CASE("Fuzzy skin gives the same points on another thread", "[FuzzySkin]")
+{
+    const Points here = fuzzed(circle(), 1.0);
+    Points       there;
+    std::thread([&there] { there = fuzzed(circle(), 1.0); }).join();
+    CHECK(here == there);
+}
+
+// The same outline on neighbouring layers must not repeat its pattern, or the print shows
+// aligned patches up the wall.
+TEST_CASE("Fuzzy skin differs between neighbouring layers of the same outline", "[FuzzySkin]")
+{
+    std::set<Points> layers;
+    for (int i = 0; i < 50; ++i)
+        layers.insert(fuzzed(circle(), 0.2 * (i + 1)));
+    CHECK(layers.size() == 50);
+
+    // Not merely different somewhere: most points move, unless the point spacing already differs.
+    const Points first = fuzzed(circle(), 0.2), second = fuzzed(circle(), 0.4);
+    CHECK((first.size() != second.size() || points_differing(first, second) > first.size() / 2));
+}
+
+TEST_CASE("Fuzzy skin gives two outlines in one layer different patterns", "[FuzzySkin]")
+{
+    const Points here    = fuzzed(circle(), 1.0);
+    Points       shifted = fuzzed(circle(30., 0.), 1.0);
+    for (Point &p : shifted)
+        p.x() -= scaled<coord_t>(30.);
+    CHECK((here.size() != shifted.size() || points_differing(here, shifted) > here.size() / 2));
 }

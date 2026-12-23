@@ -1,4 +1,6 @@
 #include "Bonjour.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <cstdint>
 #include <algorithm>
@@ -833,10 +835,10 @@ void ResolveSession::handle_receive(const error_code& error, size_t bytes)
 			// transform both strings to lower. Should we really do it?
 			std::string name_tolower = answer_name;
 			std::transform(name_tolower.begin(), name_tolower.end(), name_tolower.begin(),
-				[](unsigned char c) { return std::tolower(c); });
+				[](unsigned char c) { return Slic3r::ascii_tolower(c); });
 			std::string hostname_tolower = socket->get_hostname();
 			std::transform(hostname_tolower.begin(), hostname_tolower.end(), hostname_tolower.begin(),
-				[](unsigned char c) { return std::tolower(c); });
+				[](unsigned char c) { return Slic3r::ascii_tolower(c); });
 			if (name_tolower == hostname_tolower) {
 				BonjourReply reply(ip, 0, std::string(), answer_name, BonjourReply::TxtData());
 				replyfn(std::move(reply));
@@ -883,6 +885,11 @@ Bonjour::priv::priv(std::string&& service)
 
 void Bonjour::priv::lookup_perform()
 {
+	// Agent test mode: no LAN discovery. The owner's printers must not be found by a test copy.
+	if (Slic3r::AgentTestMode::refuse("LAN discovery (mDNS lookup)")) {
+		if (completefn) { completefn(); }
+		return;
+	}
 	service_dn = (boost::format("_%1%._%2%.local") % service % protocol).str();
 
 	std::shared_ptr< boost::asio::io_service > io_service(new boost::asio::io_service);
@@ -981,6 +988,9 @@ void Bonjour::priv::lookup_perform()
 
 void Bonjour::priv::resolve_perform()
 {
+	// Agent test mode: no LAN discovery.
+	if (Slic3r::AgentTestMode::refuse("LAN discovery (mDNS resolve)"))
+		return;
 	// reply callback is shared to every UDPSession which is called on same thread as io_service->run();
 	// thus no need to mutex replies in reply_callback, same should go with the timer
 	std::vector<BonjourReply> replies;
