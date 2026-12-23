@@ -536,7 +536,8 @@ void WorkListPanel::add_paths(const std::vector<std::string>& paths, const std::
                 first_error = "The phone hub did not answer.";
                 break;
             }
-            const WLP::FileMeta meta = WLP::read_file_meta(path);
+            WLP::FileMeta meta = WLP::read_file_meta(path);
+            WLP::check_amounts(meta, path);
             // A file whose model is not known can only go to one named printer (design 7.2).
             if (printer_id.empty() && meta.printer_model.empty()) {
                 ++skipped;

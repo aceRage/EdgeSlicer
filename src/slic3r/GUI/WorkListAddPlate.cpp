@@ -12,6 +12,7 @@
 #include "RemoteHub.hpp"
 #include "RemoteSend.hpp"
 #include "slic3r/Utils/WorkList.hpp"
+#include "slic3r/Utils/WorkListPage.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
 #include <boost/filesystem.hpp>
@@ -108,14 +109,21 @@ void add_plate(int plate, const Options& o, std::function<void(const Result&)> d
     job.bed_type         = meta.bed_type;
     job.estimated_time_s = meta.estimated_time_s;
     job.input_hash       = p->input_fingerprint();
-    for (const GcodeArchive::Filament& f : meta.filaments) job.filaments.push_back({ f.index, f.type, f.colour, f.grams, f.tool });
+    bool gcode_3mf = o.format == Format::Gcode3mf;
+    if (o.format == Format::Auto) gcode_3mf = is_bambu_id(o.choice.printer_id) || bundle->is_bbl_vendor();
+    // The nozzle and flow type each filament's tool was sliced for, as the file itself says (the send
+    // reads the same): a U1's toolheads are checked against them.
+    const WorkListPage::FileMeta file_meta = gcode_3mf ? WorkListPage::FileMeta() : WorkListPage::read_file_meta(p->get_tmp_gcode_path());
+    for (const GcodeArchive::Filament& f : meta.filaments) {
+        const int tool = f.tool >= 0 ? f.tool : f.index;
+        job.filaments.push_back({ f.index, f.type, f.colour, f.grams, f.tool, WorkListPage::sliced_nozzle(file_meta, tool),
+                                  WorkListPage::sliced_flow(file_meta, tool) });
+    }
     auto plan = std::make_shared<WLA::Plan>(WLA::plan(job, o.choice));
     if (plan->status != 200) { refuse(plan->status, "Not added to the Work List: " + plan->error); return; }
     const std::string where = WLA::where_text(*plan, o.printer_name);
 
     // The file, in the format this plate's send would upload.
-    bool gcode_3mf = o.format == Format::Gcode3mf;
-    if (o.format == Format::Auto) gcode_3mf = is_bambu_id(o.choice.printer_id) || bundle->is_bbl_vendor();
     const std::string ext  = gcode_3mf ? ".gcode.3mf" : ".gcode";
     const std::string name = WLA::payload_name(o.file_name.empty() ? RemoteSend::export_name_for(plate, ext) : o.file_name, plate, gcode_3mf);
 
