@@ -42,8 +42,8 @@ double sum(const std::vector<double> &lengths)
     return out;
 }
 
-// A 30 x 30 x 10 mm box with a modifier over the half at x > 0 (none when modifier_options is empty).
-SparseLengths slice_box(const Options &options, const Options &modifier_options)
+// A 30 x 30 x 10 mm box with a modifier over the half at x > 0, or the other half (none when modifier_options is empty).
+SparseLengths slice_box(const Options &options, const Options &modifier_options, bool other_half = false)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
@@ -65,7 +65,7 @@ SparseLengths slice_box(const Options &options, const Options &modifier_options)
     box->set_offset(Vec3d(-15., -15., 0.));
     if (! modifier_options.empty()) {
         ModelVolume *modifier = object->add_volume(TriangleMesh(its_make_cube(20., 40., 20.)), ModelVolumeType::PARAMETER_MODIFIER);
-        modifier->set_offset(Vec3d(0., -20., -5.));
+        modifier->set_offset(Vec3d(other_half ? -20. : 0., -20., -5.));
         ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
         for (const auto &o : modifier_options)
             modifier->config.set_deserialize(o.first, o.second, substitutions);
@@ -112,11 +112,10 @@ TEST_CASE("Lightning infill of a modifier prints when the object has no infill",
     // The layer under the top shell holds it up.
     CHECK(hollow.modifier[46] > 20.);
 
-    // About as much as in the same half of an object that prints it everywhere.
-    const SparseLengths whole = slice_box(lightning("15%"), {});
-    REQUIRE(sum(whole.modifier) > 100.);
-    CHECK(sum(hollow.modifier) > 0.5 * sum(whole.modifier));
-    CHECK(sum(hollow.modifier) < 2. * sum(whole.modifier));
+    // The same as in an object that prints it, with a modifier that takes it out of the other half.
+    const SparseLengths other = slice_box(lightning("15%"), { { "sparse_infill_density", "0%" } }, true);
+    REQUIRE(sum(other.modifier) > 100.);
+    CHECK(sum(hollow.modifier) == Approx(sum(other.modifier)).epsilon(0.02));
 }
 
 TEST_CASE("Lightning infill of a modifier prints at the modifier's density", "[Lightning][LightningRegions][Regression]")
