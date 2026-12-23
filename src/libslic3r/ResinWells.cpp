@@ -535,7 +535,7 @@ void PrintObject::make_resin_wells()
                 wall = std::max(wall, ring_width(border_regions, std::min(i + 1, num_layers - 1)));
             std::vector<size_t> kept_out;
             for (size_t r = 0; r < num_regions; ++r)
-                if (const ResinWellMode mode = mode_of(r); mode != ResinWellMode::Border && (mode != ResinWellMode::Off || object_mode != ResinWellMode::Off))
+                if (const ResinWellMode mode = mode_of(r); mode != ResinWellMode::Border && mode != ResinWellMode::Seal && (mode != ResinWellMode::Off || object_mode != ResinWellMode::Off))
                     kept_out.push_back(r);
 
             // The footprint the wall goes around: the shapes the backdrops are the tops of, with everything on them.
