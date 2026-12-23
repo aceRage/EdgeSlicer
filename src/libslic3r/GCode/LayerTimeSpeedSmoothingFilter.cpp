@@ -264,6 +264,7 @@ struct ParseState
     const std::vector<int> *output_tool_filaments = nullptr;
     // Edge: the filaments' limits, resolved once for the print.
     ResolvedFilamentFlow filament_flow;
+    float                layer_height = 0.f; // of the last height tag; 0 before the first one
 };
 
 static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::string &gcode, const PrintConfig &config)
@@ -289,6 +290,7 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
         line.extruder = state.extruder;
         line.has_f   = gline.has_f();
 
+        read_layer_height_tag(line.raw, state.layer_height);
         const ExtrusionRole tagged = role_from_raw(line.raw);
         if (tagged != erNone) {
             state.role = tagged;
@@ -355,6 +357,11 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
             line.mm3_per_mm  = (e_mm * (area > 0.f ? area : filament_area0)) / line.length;
             if (const double max_speed = state.filament_flow.max_print_speed_for(config, line.extruder); max_speed > 0.)
                 line.max_feedrate = std::max(line.feedrate_mm_min, float(60. * max_speed));
+            if (const double table_flow = state.filament_flow.table_max_flow(line.extruder, state.layer_height);
+                table_flow > 0. && line.mm3_per_mm > 0.f) {
+                const float cap   = std::max(line.feedrate_mm_min, float(60. * table_flow / line.mm3_per_mm));
+                line.max_feedrate = line.max_feedrate > 0.f ? std::min(line.max_feedrate, cap) : cap;
+            }
         }
 
         lines.emplace_back(std::move(line));

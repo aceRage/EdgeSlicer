@@ -691,7 +691,7 @@ public:
             if (limit_volumetric_flow) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
                 // Bambu Studio LimitFlow::LimitRammingFlow(NC): the ramming lines are capped by the ramming speed.
-                const float limit = m_e_speed_limit > 0.f ? m_e_speed_limit : m_filpar[m_current_tool].max_e_speed;
+                const float limit = m_e_speed_limit > 0.f ? m_e_speed_limit : m_filpar[m_current_tool].max_e_speed_at(m_layer_height);
                 f /= std::max(1.f, e_speed / limit);
             }
 			m_gcode += set_format_F(f);
@@ -760,7 +760,7 @@ public:
         if (f != 0.f && (f != m_current_feedrate || m_force_f)) {
             m_force_f = false;
             float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
-            f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed);
+            f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed_at(m_layer_height));
             m_gcode += set_format_F(f);
         }
 
@@ -2140,6 +2140,7 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
     float max_vol_speed = float(get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, idx));
     if (max_vol_speed!= 0.f)
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
+    m_filpar[idx].flow_table         = ResolvedFilamentFlow::uncached_adaptive_table(config, (unsigned int) idx);
     m_filpar[idx].max_print_feedrate = float(60. * ResolvedFilamentFlow::uncached_max_print_speed(config, (unsigned int) idx));
     m_filpar[idx].wipe_dist = float(config.wipe_distance.get_at(idx));
     // Orca #10780 / #15035: the filament's block, and the retraction and spiral of the wall gap ironing.

@@ -117,6 +117,16 @@ inline void calib_lift_filament_speed_limits(DynamicPrintConfig &filament_preset
         std::fill(speed->values.begin(), speed->values.end(), 0.);
 }
 
+// Edge: the calibrations that raise the filament's max volumetric speed out of the way (max flowrate, cornering, VFA on a
+// Bambu Lab printer) also leave its flow by layer height out. Edits only the preset being calibrated.
+inline void calib_lift_filament_flow_limits(DynamicPrintConfig &filament_preset)
+{
+    if (auto *adaptive = filament_preset.option<ConfigOptionBoolsNullable>("filament_adaptive_volumetric_speed"); adaptive != nullptr)
+        for (unsigned char &on : adaptive->values)
+            if (on == 1)
+                on = 0;
+}
+
 // Orca #11178: the input shaping and cornering towers print with pressure advance on. A filament with
 // PA on for the flow type the calibration slices with keeps its own PA settings; one with PA off (every
 // U1 filament: owner rule) gets PA on at 0, with adaptive PA off, for the test. This edits only the
