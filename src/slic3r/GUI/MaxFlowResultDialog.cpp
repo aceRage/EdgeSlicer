@@ -89,6 +89,7 @@ MaxFlowResultDialog::MaxFlowResultDialog(wxWindow* parent, const std::string& fi
     row(_L("Height where the wall starts to fail"), m_height);
 
     m_good_to_top = new ::CheckBox(this);
+    m_good_to_top->SetToolTip(_L("The very last line always thins out. That is how the wall ends, not a failure."));
     row(_L("The wall is good up to the top"), m_good_to_top);
 
     m_margin = new ::TextInput(this, number(MAX_FLOW_DEFAULT_MARGIN, 0), "%", "", wxDefaultPosition, wxSize(narrow, -1), wxTE_PROCESS_ENTER);

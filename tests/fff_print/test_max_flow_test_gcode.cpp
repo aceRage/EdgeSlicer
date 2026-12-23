@@ -91,6 +91,9 @@ void check_test(const Setup &setup, double layer_height, bool high_flow)
         // Above the first layers, whose speed is the process's.
         if (move.role != "Outer wall" || move.length < 20. || move.z < 2.)
             return;
+        // The last layer of a spiral fades out.
+        if (move.z > test.height - test.layer_height)
+            return;
         ++measured;
         CAPTURE(move.z, move.flow, move.speed);
         CHECK_THAT(move.flow, WithinAbs(test.flow_at(move.z), per_layer + 0.02 * move.flow));

@@ -91,7 +91,7 @@ TEST_CASE("The default max flowrate test keeps its numbers", "[MaxFlowTest][Cali
     CHECK(plan(config, 5., 20., 0.5, 0.32).layer_height == layer_height);
     CHECK(test.speed_at(10.) == std::round(5. / mm3 + 10. * (0.5 / mm3)));
     CHECK_THAT(test.flow_at(10.), WithinAbs(10., 0.5 * mm3 + 1e-9));
-    CHECK_THAT(test.top_flow(), WithinAbs(21., 0.5 * mm3 + 1e-9));
+    CHECK_THAT(test.top_flow(), WithinAbs(21. - 0.5 * layer_height, 0.5 * mm3 + 1e-9));
 }
 
 TEST_CASE("The max flowrate test stops where the printer does", "[MaxFlowTest][Calib]")

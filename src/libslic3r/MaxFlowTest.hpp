@@ -4,6 +4,7 @@
 #include "AdaptiveFlowTable.hpp"
 #include "PrintConfig.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -27,7 +28,8 @@ struct MaxFlowTest
     // The outer wall speed the G-code sets at a height: whole mm/s (GCode::process_layer).
     double speed_at(double z) const;
     double flow_at(double z) const { return speed_at(z) * mm3_per_mm; }
-    double top_flow() const { return flow_at(height); }
+    // Of the last full layer: spiral mode fades the flow of the very last one out (spiral_finishing_flow_ratio).
+    double top_flow() const { return flow_at(std::max(0., height - layer_height)); }
     bool   valid() const { return mm3_per_mm > 0. && start > 0. && step > 0. && height > 0.; }
 };
 
