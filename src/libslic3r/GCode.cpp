@@ -4744,8 +4744,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // inside the filter (no buffer / no F rewrite).
     // Edge (consistent layer time, design D13): ignored while consistent layer time acts, which replaces it. When the
     // mode does nothing (target 0, spiral vase, by object, more than one filament) the smoothing works as set.
-    if (m_config.layer_time_speed_smoothing.value != ltssmOff && !this->consistent_layer_time_acts())
+    if (m_config.layer_time_speed_smoothing.value != ltssmOff && !this->consistent_layer_time_acts()) {
         m_layer_time_speed_smoothing = make_unique<LayerTimeSpeedSmoothingFilter>(m_config);
+        m_layer_time_speed_smoothing->set_current_extruder(initial_extruder_id);
+    }
 
     // Orca: Initialise AdaptivePA processor filter
     m_pa_processor = std::make_unique<AdaptivePAProcessor>(*this, tool_ordering.all_extruders());
@@ -5971,8 +5973,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 // Reset the cooling buffer internal state (the current position, feed rate, accelerations).
                 m_cooling_buffer->reset(this->writer().get_position());
                 m_cooling_buffer->set_current_extruder(initial_extruder_id);
-                if (m_layer_time_speed_smoothing)
+                if (m_layer_time_speed_smoothing) {
                     m_layer_time_speed_smoothing->reset();
+                    m_layer_time_speed_smoothing->set_current_extruder(initial_extruder_id);
+                }
                 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
                 // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
                 // and export G-code into file.

@@ -570,6 +570,7 @@ std::string LayerTimeSpeedSmoothingFilter::flush()
         // extrude the whole running count.
         state.reader.apply_config(m_config);
         state.reader.f() = float(m_config.travel_speed.values.front()) * 60.f;
+        state.extruder   = m_current_extruder;
         state.relative_e = m_relative_e;
         state.output_tool_filaments = &m_output_tool_filaments;
     };

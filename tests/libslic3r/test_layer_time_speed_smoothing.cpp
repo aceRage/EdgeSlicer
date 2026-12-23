@@ -629,6 +629,48 @@ TEST_CASE("Layer time speed smoothing: volumetric clamp caps F_new", "[LayerTime
     REQUIRE(f_new < 6000);
 }
 
+TEST_CASE("Layer time speed smoothing: the first filament's limits hold before any tool change", "[LayerTimeSpeedSmoothing][GCode][FirstFilament]")
+{
+    PrintConfig cfg;
+    cfg.layer_time_speed_smoothing.value     = ltssmSpeedUpAll;
+    cfg.layer_time_speed_max_variation.value = 25.;
+    cfg.layer_time_speed_max_speedup.value   = 100.;
+    cfg.filament_diameter.values             = { 1.75, 1.75 };
+    // 0.4 mm of filament on 10 mm is 0.0962 mm3/mm: 1000 mm/min is 1.6 mm3/s, the limits are at 624000 and 1247 mm/min.
+    cfg.filament_max_volumetric_speed.values = { 1000., 2. };
+    cfg.use_relative_e_distances.value       = true;
+    cfg.slow_down_for_layer_cooling.values   = { false, false };
+    cfg.slow_down_layer_time.values          = { 0., 0. };
+    cfg.slow_down_min_speed.values           = { 0., 0. };
+
+    LayerTimeSpeedSmoothingFilter filter(cfg);
+    // The speed of the long last layer's first lines, and of its lines after a "T0".
+    auto print = [&filter]() {
+        auto lines = [](int repeats) {
+            std::string g = "G92 X0\n;TYPE:Sparse infill\n";
+            for (int i = 0; i < repeats; ++i)
+                g += g1_x(10. * (i + 1), 0.4, 1000);
+            return g;
+        };
+        REQUIRE(filter.process_layer(lines(2), 0, false).empty());
+        REQUIRE(filter.process_layer(lines(2), 1, false).empty());
+        const std::string out  = filter.process_layer(lines(20) + "T0\n" + lines(20), 2, true);
+        const std::string last = out.substr(out.rfind("LAYER_TIME_SPEED_SMOOTH"));
+        return std::make_pair(feedrate_of(last, "G1 X10"), feedrate_of(last, "T0"));
+    };
+
+    // Told nothing, the filter starts with filament 1.
+    CHECK(print() == std::make_pair(2000, 2000));
+    // On filament 2 its limit holds until the tool change.
+    filter.set_current_extruder(1);
+    CHECK(print() == std::make_pair(1247, 2000));
+    // The next object (print by object) starts with its own first filament, not with the last one's.
+    CHECK(print() == std::make_pair(1247, 2000));
+    filter.reset();
+    filter.set_current_extruder(0);
+    CHECK(print() == std::make_pair(2000, 2000));
+}
+
 TEST_CASE("Layer time speed smoothing: cooling floor stops a speed-up", "[LayerTimeSpeedSmoothing][GCode]")
 {
     PrintConfig cfg;
