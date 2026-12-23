@@ -1,9 +1,11 @@
 // The wx-free rules of the "settings reach" commands (McpReach.hpp). A unit of libslic3r_automation: no wx header,
-// and nothing of libslic3r's print config (override_target_takes is in McpReachKeys.cpp, part of libslic3r_gui).
+// and nothing of libslic3r's print config (override_target_takes is in McpReachKeys.cpp, part of libslic3r_gui). The
+// layer height profile check reads SlicingParameters, a plain struct of libslic3r.
 
 #include "McpReach.hpp"
 
 #include "libslic3r/AsciiCtype.hpp"
+#include "libslic3r/Slicing.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -131,7 +133,7 @@ std::string check_project_config_value(const std::string& key, const std::vector
                 return key + ": each volume is 0.." + std::to_string(int(kMaxFlushVolume)) + " mm3";
             const std::size_t in_block = i % block;
             if (in_block / filaments == in_block % filaments && values[i] > kFlushDiagonalEpsilon)
-                return key + ": a filament flushes nothing into itself (the diagonal is 0)";
+                return key + ": a filament flushes nothing into itself (the diagonal is 0, at most 0.5)";
         }
         return {};
     }
@@ -246,6 +248,53 @@ LayerPick resolve_layer_request(const json& args, const std::vector<double>& zs,
     pick.ok   = true;
     pick.span = {first, last};
     return pick;
+}
+
+// ---- variable layer height profile --------------------------------------------------------------
+
+LayerProfileLimits layer_profile_limits(const Slic3r::SlicingParameters& params, const std::vector<double>& extra_heights)
+{
+    LayerProfileLimits limits;
+    limits.object_height = params.object_print_z_uncompensated_height();
+    limits.min_height    = params.min_layer_height;
+    limits.max_height    = params.max_layer_height;
+    std::vector<double> heights = extra_heights;
+    heights.push_back(params.first_object_layer_height);
+    for (double h : heights)
+        if (std::isfinite(h) && h > 0.) {
+            limits.min_height = std::min(limits.min_height, h);
+            limits.max_height = std::max(limits.max_height, h);
+        }
+    return limits;
+}
+
+LayerProfileCheck check_layer_height_profile(const std::vector<double>& profile, const LayerProfileLimits& limits)
+{
+    const std::size_t pairs = profile.size() / 2;
+    if (profile.size() % 2 != 0 || pairs < 2 || pairs > kMaxLayerProfilePairs)
+        return {"pair_count", "A profile needs 2 to " + std::to_string(kMaxLayerProfilePairs) + " [z, height] pairs; it has " +
+                                  std::to_string(pairs)};
+    for (std::size_t i = 0; i < profile.size(); ++i)
+        if (!std::isfinite(profile[i]))
+            return {"finite", "Pair " + std::to_string(i / 2) + " holds a number that is not finite"};
+    if (std::abs(profile[0]) > kLayerProfileZTolerance)
+        return {"first_z", "The first pair must start at z 0 (the object's bottom); it starts at " + mm(profile[0]) + " mm"};
+    for (std::size_t i = 2; i < profile.size(); i += 2)
+        if (profile[i] < profile[i - 2])
+            return {"ascending", "z must not go down: pair " + std::to_string(i / 2) + " (z " + mm(profile[i]) +
+                                     ") is below pair " + std::to_string(i / 2 - 1) + " (z " + mm(profile[i - 2]) + ")"};
+    const double last_z = profile[profile.size() - 2];
+    if (std::abs(last_z - limits.object_height) > kLayerProfileZTolerance)
+        return {"last_z", "The last pair must end at the object's top, z " + mm(limits.object_height) + " mm (within " +
+                              mm(kLayerProfileZTolerance) + "); it ends at " + mm(last_z) +
+                              " mm. The slicer ignores a profile that does not"};
+    for (std::size_t i = 1; i < profile.size(); i += 2)
+        if (profile[i] < limits.min_height - kLayerProfileHeightTolerance ||
+            profile[i] > limits.max_height + kLayerProfileHeightTolerance)
+            return {"height", "Every height must be " + mm(limits.min_height) + " to " + mm(limits.max_height) +
+                                  " mm (the printer's min/max layer height); pair " + std::to_string(i / 2) + " has " +
+                                  mm(profile[i]) + " mm"};
+    return {};
 }
 
 }}} // namespace Slic3r::GUI::Mcp

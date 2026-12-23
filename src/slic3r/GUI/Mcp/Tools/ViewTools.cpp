@@ -177,7 +177,7 @@ void register_view_tools(CommandCatalog& catalog)
         "window's `ref` from window_list (not a popup, not a system-drawn dialog). `state`: normal (restore from "
         "maximized/minimized), maximized, or minimized. `x` and `y` are the screen position in pixels; `width` and "
         "`height` the size — give both of a pair. Geometry applies after a restore when the window was maximized or "
-        "minimized. `width` / `height` are 320..16384 and `x` / `y` -32768..32767 (invalid_argument outside); a size "
+        "minimized; with `state` maximized or minimized it is not applied (`after` shows what the window has). `width` / `height` are 320..16384 and `x` / `y` -32768..32767 (invalid_argument outside); a size "
         "larger than the display is fitted to it by the system (`after` says what it got). The window is not "
         "raised, activated or focused by a move, a size, a restore or a minimize (Windows cannot maximize a window "
         "without activating it on its own desktop; the test copy's desktop is its own). Does not synthesize an "

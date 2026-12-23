@@ -74,7 +74,7 @@
     ],
     "prime_tower_brim_width": "-1",
     "prime_tower_width": "60",
-    "sparse_infill_pattern": "gyroid",
+    "sparse_infill_pattern": "crosshatch",
     "sparse_infill_speed": [
         "180",
         "180",

@@ -13,6 +13,8 @@ add_executable(${_TEST_NAME}_tests
     printhost_error_tests.cpp
     print_host_secrets_tests.cpp
     snapmaker_unload_tests.cpp
+    u1_device_page_tests.cpp
+    u1_send_mapping_tests.cpp
     snapmaker_probe_tests.cpp
     wizard_networking_tests.cpp
     print_host_sending_tests.cpp
@@ -88,6 +90,7 @@ add_executable(${_TEST_NAME}_tests
     vendor_connector_tests.cpp
     ascii_ctype_tests.cpp
     test_small_area_infill_flow_compensation.cpp
+    test_hint_notification.cpp
     vault_provider_tests.cpp
     vendor_csv_split_tests.cpp
     step_mesh_tests.cpp
@@ -202,6 +205,7 @@ add_executable(${_TEST_NAME}_tests
     gizmo_selection_object_tests.cpp
     right_up_select_tests.cpp
     selected_single_instance_tests.cpp
+    gizmo_clipper_radius_tests.cpp
     emboss_picking_tests.cpp
     svg_import_routing_tests.cpp
     emboss_free_transform_tests.cpp
@@ -226,6 +230,11 @@ add_executable(${_TEST_NAME}_tests
     imgui_decimal_separator_tests.cpp
     emboss_style_preview_tests.cpp
     printers_monitor_tests.cpp
+    profile_description_tests.cpp
+    worklist_tests.cpp
+    worklist_store_tests.cpp
+    worklist_page_tests.cpp
+    worklist_add_tests.cpp
     moonraker_progress_tests.cpp
     printer_storage_tests.cpp
     elegoo_sdcp_files_tests.cpp

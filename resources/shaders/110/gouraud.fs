@@ -75,11 +75,6 @@ uniform vec3      draw_field_size;
 uniform float color_clip_side_alpha_1;
 uniform float color_clip_side_alpha_2;
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    uniform sampler2D environment_tex;
-    uniform bool use_environment_tex;
-#endif // ENABLE_ENVIRONMENT_MAP
-
 uniform PrintVolumeDetection print_volume;
 
 // Orca #14702: depth-based shadow map (object-on-object and self shadows). shadow_intensity == 0
@@ -209,10 +204,5 @@ void main()
 
     float shade = shadow_shade();
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    if (use_environment_tex)
-        gl_FragColor = vec4((0.45 * texture2D(environment_tex, normalize(eye_normal).xy * 0.5 + 0.5).xyz + 0.8 * color.rgb * intensity.x) * shade, color.a);
-    else
-#endif
-        gl_FragColor = vec4((vec3(intensity.y) + color.rgb * intensity.x) * shade, color.a);
+    gl_FragColor = vec4((vec3(intensity.y) + color.rgb * intensity.x) * shade, color.a);
 }

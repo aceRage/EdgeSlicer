@@ -202,12 +202,13 @@ TEST_CASE("P3C presets resolve to Bambu Studio 2.9.2 values", "[BblP3C]")
 {
     PresetBundle &b = p3c_bundle();
 
-    SECTION("process: tree supports, grid infill, arc fitting off")
+    // Bambu ships Grid here. EdgeSlicer replaces Grid and Gyroid with Cross Hatch in its stock presets.
+    SECTION("process: tree supports, cross hatch infill, arc fitting off")
     {
         const Preset *process = b.prints.find_preset("0.20mm Standard @BBL P3C", false);
         REQUIRE(process != nullptr);
         CHECK(process->config.opt_serialize("support_type") == "tree(auto)");
-        CHECK(process->config.opt_serialize("sparse_infill_pattern") == "grid");
+        CHECK(process->config.opt_serialize("sparse_infill_pattern") == "crosshatch");
         CHECK(process->config.opt_serialize("enable_arc_fitting") == "0");
     }
 

@@ -36,6 +36,7 @@
 #include "slic3r/Utils/HubQuit.hpp"
 #include "slic3r/Utils/HubPairing.hpp"    // LAN discovery: the TXT record, pairing requests, known-phone reconnect
 #include "slic3r/Utils/HubAnnounce.hpp"   // LAN discovery: the OS mDNS registration
+#include "slic3r/Utils/WorkListStore.hpp"   // the Work List's store and its /hub/worklist routes
 #include "slic3r/Utils/HubMoonrakerThumb.hpp" // a printer's own job picture when the archive has none
 #include "slic3r/Utils/HubMosaic.hpp"     // the TV wall's camera mosaic (one H.264 stream per page)       // SIGTERM/SIGINT/SIGHUP -> the tray's Quit, and the shutdown safety net
 
@@ -4915,6 +4916,9 @@ private:
     void  accept_loop(std::shared_ptr<tcp::acceptor> acceptor, bool admin);
     void  serve(std::unique_ptr<tcp::socket> sock, bool admin);
     void  handle_hub(tcp::socket& client, Request& r);
+    // /hub/worklist*: the Work List's store (WorkListStore.hpp). No dispatch yet (design PR 5+).
+    void  handle_worklist(tcp::socket& client, Request& r);
+    json  printer_row(const std::string& id); // one row of printers_json(), or null
     void  handle_phone(tcp::socket& client, Request& r, const std::string& rest);
     void  start_go2rtc();
     void  reap_go2rtc(); // macOS/Linux: collect an ended go2rtc (no-op on Windows)
@@ -4979,6 +4983,7 @@ private:
     static Instance probe_instance(Instance inst);
 
     std::mutex                     m_mutex;
+    std::unique_ptr<WorkList::Store> m_worklist; // <datadir>/hub/worklist, made in start()
     std::string                    m_token;
     // The last few links this hub replaced. They authenticate nothing - they exist so a phone
     // that still has one is told what happened instead of getting a bare 404.
@@ -8554,8 +8559,86 @@ bool HubServer::instance_window(long pid, bool show) { return instance_post(pid,
 bool HubServer::instance_quit(long pid, bool discard) { return instance_post(pid, std::string("/api/quit") + (discard ? "?discard=1" : "")).first == 200; }
 
 // Loopback-only: the slicer instances and the hub's own page (GET /hub/) talk to these.
+json HubServer::printer_row(const std::string& id)
+{
+    for (json row : printers_json())
+        if (row.is_object() && row.contains("id") && row["id"].is_string() && row["id"].get<std::string>() == id) {
+            // One spelling of the model for the Work List's checks, as the Reprint list compares
+            // them: a Bambu code ("C12") becomes its name ("Bambu Lab P1S").
+            const std::string m = row.contains("model_key") && row["model_key"].is_string() && !row["model_key"].get<std::string>().empty()
+                                      ? row["model_key"].get<std::string>()
+                                      : (row.contains("model") && row["model"].is_string() ? row["model"].get<std::string>() : std::string());
+            row["model_key"] = GcodeArchive::canonical_model(m, GcodeArchive::model_names());
+            return row;
+        }
+    return json();
+}
+
+// The same spelling for what a job names: the model its file was sliced for and a pool's model.
+static void canonical_job_models(json& b)
+{
+    const auto& names = GcodeArchive::model_names();
+    auto canon = [&](json& obj, const char* key) {
+        if (obj.is_object() && obj.contains(key) && obj[key].is_string() && !obj[key].get<std::string>().empty())
+            obj[key] = GcodeArchive::canonical_model(obj[key].get<std::string>(), names);
+    };
+    if (b.contains("job") && b["job"].is_object()) {
+        json& j = b["job"];
+        if (j.contains("sliced_for")) canon(j["sliced_for"], "printer_model");
+        if (j.contains("target")) canon(j["target"], "model");
+    }
+    if (b.contains("target")) canon(b["target"], "model");
+}
+
+void HubServer::handle_worklist(tcp::socket& client, Request& r)
+{
+    const WorkList::Route route = WorkList::parse_route(r.method, r.path.substr(13));
+    if (route.kind == WorkList::Route::Kind::None || !m_worklist) { respond_json(client, 404, json_error("not found")); return; }
+    const WorkList::Time now = (WorkList::Time) std::time(nullptr);
+    WorkList::Reply      out;
+    if (route.kind == WorkList::Route::Kind::List) {
+        out = m_worklist->list(now);
+    } else if (route.kind == WorkList::Route::Kind::History) {
+        out = m_worklist->history();
+    } else {
+        if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
+        std::string body;
+        if (!read_small_body(client, r, body, 256 * 1024)) { respond_json(client, 413, json_error("request too large")); return; }
+        json b = json::parse(body, nullptr, false);
+        if (b.is_discarded() || !b.is_object()) { respond_json(client, 400, json_error("bad JSON")); return; }
+        canonical_job_models(b);
+        // A printer-targeted job is checked against the hub's own row for that printer.
+        auto target_row = [&](const json& target) {
+            if (!target.is_object() || !target.contains("printer") || !target["printer"].is_string()) return json();
+            return printer_row(target["printer"].get<std::string>());
+        };
+        switch (route.kind) {
+        case WorkList::Route::Kind::Add:
+            out = m_worklist->add(b, target_row(b.contains("job") && b["job"].is_object() ? b["job"].value("target", json()) : json()), "desktop", now);
+            break;
+        case WorkList::Route::Kind::Edit: out = m_worklist->edit(route.id, b, target_row(b.value("target", json())), now); break;
+        case WorkList::Route::Kind::Move: out = m_worklist->move(route.id, b); break;
+        case WorkList::Route::Kind::Remove: out = m_worklist->remove(route.id, b, now); break;
+        case WorkList::Route::Kind::Pause: out = m_worklist->set_paused(b); break;
+        case WorkList::Route::Kind::PlateClear: {
+            const std::string id = percent_decode(route.id);
+            out = m_worklist->plate_clear(id, printer_row(id), "desktop", now);
+            break;
+        }
+        default: respond_json(client, 404, json_error("not found")); return;
+        }
+        if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << r.path << " -> rev " << out.body.value("rev", 0LL);
+        else BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << r.path << " refused: " << out.status << " " << out.body.value("code", std::string());
+    }
+    respond_json(client, out.status, out.body.dump());
+}
+
 void HubServer::handle_hub(tcp::socket& client, Request& r)
 {
+    if (r.path.compare(0, 13, "/hub/worklist") == 0 && (r.path.size() == 13 || r.path[13] == '/')) {
+        handle_worklist(client, r);
+        return;
+    }
     if (r.path == "/hub/info" && r.method == "GET") {
         // Never the blocking remote_state(false) here: every slicer's "is the hub there?" probe
         // lands on this route with a short timeout, and a stale cache used to make it wait for two
@@ -9921,6 +10004,10 @@ bool HubServer::start()
     m_state_rev = (long long) now_millis();
     load_events(); // what the printers did before this hub was restarted, and where the ids got to
     load_printers(); // ... and what they were doing, so the app's first refresh is not blank
+    // The Work List (design PR 2): the store only; a job found in Sending becomes Unknown here.
+    m_worklist = std::make_unique<WorkList::Store>((fs::path(hub_dir()) / "worklist").string());
+    m_worklist->load((WorkList::Time) std::time(nullptr));
+    if (!m_worklist->notice().empty()) BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List: " << m_worklist->notice();
     // Web Push before the relay worker: RemoteNotify::deliver() asks it whether any phone is
     // subscribed before deciding there is nothing to queue.
     WebPush::start(webpush_saved); // mints the VAPID key pair the first time this data dir runs
@@ -11279,6 +11366,27 @@ std::pair<int, std::string> hub_printers()
         .on_error([&](std::string b, std::string err, unsigned s) { status = s ? (int) s : 502; body = b.empty() ? json_error(err) : b; })
         .perform_sync();
     return { status == 0 ? 502 : status, body };
+}
+
+std::pair<int, std::string> worklist_call(const std::string& method, const std::string& sub, const std::string& body)
+{
+    // A copy with the edgeslicer_no_hub marker reads the running hub's list and never writes it
+    // (design 4.3): the Work List belongs to the main install.
+    if (method != "GET" && s_no_hub)
+        return { 409, json{ { "error", "The Work List belongs to the main EdgeSlicer install; this copy can only show it." }, { "code", "read_only" } }.dump() };
+    const HubFile hf = hub_file();
+    if (hf.admin_port == 0) return { 503, json{ { "error", "The phone hub is not running." }, { "code", "no_hub" } }.dump() };
+    int               status = 0;
+    std::string       out;
+    const std::string url = "http://127.0.0.1:" + std::to_string(hf.admin_port) + "/hub/worklist" + sub;
+    Http              http = method == "GET" ? Http::get(url) : Http::post(url);
+    if (method != "GET") http.header("Content-Type", "application/json").set_post_body(body.empty() ? std::string("{}") : body);
+    http.timeout_connect(1).timeout_max(60)
+        .header("X-Hub-Secret", hf.secret)
+        .on_complete([&](std::string b, unsigned s) { status = (int) s; out = b; })
+        .on_error([&](std::string b, std::string err, unsigned s) { status = s ? (int) s : 502; out = b.empty() ? json_error(err) : b; })
+        .perform_sync();
+    return { status == 0 ? 502 : status, out };
 }
 
 std::pair<int, std::string> forget_printer(const std::string& printer_id, bool removed)
