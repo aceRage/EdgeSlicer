@@ -1052,17 +1052,22 @@ struct RowSpan
 };
 
 // The Y range and filament of the extruding moves: of a purge ("; CP TOOLCHANGE WIPE" to "; CP TOOLCHANGE END"), or of all of
-// the text (a ramming block). The tower writes no Y while it stays at start_y, where the block begins.
-RowSpan extruded_rows(const std::string &gcode, bool purge_only, double start_y)
+// the text (a ramming block). The tower writes no Y while it stays at start_y, where the block begins; a change after the
+// layer's wall has the wall in front of its "; CP TOOLCHANGE START". wipe_y: where a run-in, which the text leaves out, ends.
+RowSpan extruded_rows(const std::string &gcode, bool purge_only, double start_y, const double *wipe_y = nullptr)
 {
     std::istringstream ss(gcode);
     RowSpan            out;
     bool               on = !purge_only;
     double             y  = start_y;
     for (std::string line; std::getline(ss, line);) {
-        if (purge_only && line.rfind("; CP TOOLCHANGE WIPE", 0) == 0)
+        if (purge_only && line.rfind("; CP TOOLCHANGE START", 0) == 0)
+            y = start_y;
+        else if (purge_only && line.rfind("; CP TOOLCHANGE WIPE", 0) == 0) {
             on = true;
-        else if (purge_only && line.rfind("; CP TOOLCHANGE END", 0) == 0)
+            if (wipe_y != nullptr)
+                y = *wipe_y;
+        } else if (purge_only && line.rfind("; CP TOOLCHANGE END", 0) == 0)
             on = false;
         if (line.rfind("G1 ", 0) != 0)
             continue;
@@ -1087,7 +1092,8 @@ RowSpan ramming_rows(const WipeTower::ToolChangeResult &tcr)
 
 RowSpan purge_rows(const WipeTower::ToolChangeResult &tcr)
 {
-    return extruded_rows(tcr.gcode, true, tcr.entry_run_in ? tcr.run_in_end.y() : tcr.tool_change_start_pos.y());
+    const double run_in_end_y = tcr.run_in_end.y();
+    return extruded_rows(tcr.gcode, true, tcr.tool_change_start_pos.y(), tcr.entry_run_in ? &run_in_end_y : nullptr);
 }
 
 // Slices `objects` (layer height, height) of 20 x 20 mm, outer walls in filament 1, inner walls in 3, infill in 2.
@@ -1193,6 +1199,7 @@ TEST_CASE("Each tower change uses its own plan when a tower layer changes to a f
     DynamicPrintConfig cfg = machine_config(H2D, 3, true, "1,2,2");
     // Filament 3 is a support material: the changes to and from it are tower interfaces, the others are not.
     cfg.set_deserialize_strict({ { "filament_is_support", "0,0,1" },
+                                 { "enable_tower_interface_features", "0" }, // replaces the options below
                                  { "wipe_tower_interface_temp", "1" },
                                  { "wipe_tower_interface_trigger", "material_change" },
                                  { "wipe_tower_wall_type", "rectangle" } });
