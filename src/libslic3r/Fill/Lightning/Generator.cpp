@@ -63,11 +63,22 @@ Slic3r::SVG draw_two_overhangs_to_svg(size_t ts_layer, const ExPolygons& overhan
 
 namespace Slic3r::FillLightning {
 
+// EdgeSlicer: the first region that prints lightning infill. The first region of the object may have another pattern, or
+// no infill at all, and its density divides the supporting radius.
+static const PrintRegionConfig &lightning_region_config(const PrintObject &print_object)
+{
+    for (size_t region_id = 0; region_id < print_object.num_printing_regions(); ++region_id)
+        if (const PrintRegionConfig &config = print_object.printing_region(region_id).config();
+            config.sparse_infill_pattern == ipLightning && config.sparse_infill_density > 0)
+            return config;
+    return print_object.printing_region(0).config();
+}
+
 Generator::Generator(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback)
 {
     const PrintConfig         &print_config         = print_object.print()->config();
     const PrintObjectConfig   &object_config        = print_object.config();
-    const PrintRegionConfig   &region_config        = print_object.shared_regions()->all_regions.front()->config();
+    const PrintRegionConfig   &region_config        = lightning_region_config(print_object);
     const std::vector<double> &nozzle_diameters     = print_config.nozzle_diameter.values;
     double                     max_nozzle_diameter  = *std::max_element(nozzle_diameters.begin(), nozzle_diameters.end());
     const int                  n_multiline          = region_config.fill_multiline.value;
