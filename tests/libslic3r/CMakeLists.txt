@@ -100,6 +100,7 @@ add_executable(${_TEST_NAME}_tests
 	test_clipper_offset.cpp
 	test_clipper_utils.cpp
 	test_config.cpp
+	test_small_perimeter_threshold_tooltip.cpp
 	test_config_range.cpp
 	test_support_interface_settings.cpp
 	test_contour_z.cpp
@@ -136,6 +137,7 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_locale.cpp
 	test_ec_retraction.cpp
 	test_bed_exclude_area.cpp
+	test_bed_origin_axis_scale.cpp
 	test_cut_retraction_range.cpp
 	test_wipe_tower_no_sparse_gcode.cpp
 	test_gcodewriter_feedrate_guard.cpp

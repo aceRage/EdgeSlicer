@@ -303,3 +303,79 @@ TEST_CASE("Bridge over infill looks 0.9 of a thick bridge deep for solid layers"
     // Over the cavity a solid layer lies 0.36 mm down: no bridge.
     CHECK(bridge_middle < 1.);
 }
+
+namespace {
+
+// The directions of the internal bridges of a part printed with no sparse infill, in degrees from 0 to 180, by layer.
+std::map<size_t, std::vector<double>> hollow_bridge_directions(const TriangleMesh &mesh, const char *internal_bridge_angle = "0")
+{
+    Print print;
+    init_and_process_print({mesh}, print, {
+        {"sparse_infill_density", "0%"},
+        {"sparse_infill_pattern", "grid"},
+        {"internal_bridge_angle", internal_bridge_angle},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"nozzle_diameter", "0.4"},
+        {"wall_loops", "2"},
+        {"top_shell_layers", "4"},
+        {"bottom_shell_layers", "3"},
+        {"wall_generator", "classic"},
+        {"enable_support", "0"},
+    });
+    std::map<size_t, std::vector<double>> out;
+    const PrintObject &object = *print.objects().front();
+    for (size_t layer = 0; layer < object.layer_count(); ++layer)
+        for (const LayerRegion *region : object.get_layer(int(layer))->regions())
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                if (surface.surface_type == stInternalBridge) {
+                    // Below zero a surface has no angle of its own and is filled at the default one.
+                    CHECK(surface.bridge_angle >= 0.);
+                    out[layer].push_back(undirected_degrees(surface.bridge_angle));
+                }
+    return out;
+}
+
+double degrees_apart(double a, double b)
+{
+    const double diff = std::fmod(std::abs(a - b), 180.);
+    return std::min(diff, 180. - diff);
+}
+
+} // namespace
+
+// With no sparse infill beneath, a bridge's direction was voted by the walls nearest its outline, and the outline's
+// last edge had no vote: of a rectangle's four sides three voted, and which was left out went by where the outline
+// started. The bridge over a hollow box ran the long way over it or the short way by that alone.
+TEST_CASE("A bridge over a hollow inside runs the short way", "[BridgeOverInfill][Regression]")
+{
+    const auto check = [](double x, double y, double expected) {
+        const auto found = hollow_bridge_directions(make_cube(x, y, 6.));
+        INFO("a box " << x << " x " << y << " mm");
+        REQUIRE(!found.empty());
+        for (const auto &[layer, directions] : found)
+            for (double direction : directions) {
+                CAPTURE(layer, direction, expected);
+                CHECK(degrees_apart(direction, expected) < 1.);
+            }
+    };
+    // Along y, the short way over a box long in x; and along x.
+    check(40., 25., 90.);
+    check(25., 40., 0.);
+    check(60., 12., 90.);
+    check(12., 60., 0.);
+}
+
+// A direction the user set is kept, whichever way it runs.
+TEST_CASE("A set internal bridge angle is kept over a hollow inside", "[BridgeOverInfill]")
+{
+    for (const auto &[x, y] : {std::pair<double, double>{40., 25.}, {25., 40.}}) {
+        const auto found = hollow_bridge_directions(make_cube(x, y, 6.), "30");
+        REQUIRE(!found.empty());
+        for (const auto &[layer, directions] : found)
+            for (double direction : directions) {
+                CAPTURE(x, y, layer, direction);
+                CHECK(degrees_apart(direction, 30.) < 0.01);
+            }
+    }
+}
