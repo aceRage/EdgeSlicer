@@ -275,6 +275,10 @@ std::vector<int> gcode_mapping(const std::vector<FileFilament>& filaments, const
 // row number as CONFIG_EXTRUDER. `tool_filaments` is GCodeProcessorResult::output_tool_filaments; empty
 // (no filament moved) leaves the answer as it is. The nozzle lists are by tool already.
 void filament_answer_by_tool(nlohmann::json& answer, const std::vector<int>& tool_filaments);
+// The same answer when the project puts two filaments on one tool: the G-code then keeps the filaments'
+// numbers, so row f needs the nozzle of the tool filament f was sliced for. `filament_nozzles[f]` is that
+// tool (0-based); empty (nothing assigned) leaves the nozzle lists as they are.
+void nozzle_answer_by_filament(nlohmann::json& answer, const std::vector<int>& filament_nozzles);
 
 // The macros for one mapping (gcode_mapping), without the start (what a dry run reports).
 // `unload_at_end` adds END_UNLOAD_FILAMENT=[..] to SET_PRINT_PREFERENCES: a 1 for every toolhead

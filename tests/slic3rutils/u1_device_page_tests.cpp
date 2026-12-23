@@ -54,6 +54,22 @@ TEST_CASE("Device page: a filament on a tool past the filament count leaves an u
     CHECK(a["filament_extruder_map"] == json({ { "1", "0" }, { "3", "2" } }));
 }
 
+TEST_CASE("Device page: two filaments on one tool both ask for its nozzle", "[SnapmakerLan][U1Page]")
+{
+    json a = answer();
+    SnapmakerLan::nozzle_answer_by_filament(a, { 1, 1 });
+    CHECK(a["nozzle_info"] == json({ "0.6", "0.6", "0.4", "0.4" }));
+    CHECK(a["nozzle_diameters"] == json({ "0.6", "0.6", "0.4", "0.4" }));
+    CHECK(a["filament_color_rgba"] == answer()["filament_color_rgba"]);
+    // A fifth filament gets a row of its own.
+    a = answer();
+    SnapmakerLan::nozzle_answer_by_filament(a, { 0, 0, 2, 3, 1 });
+    CHECK(a["nozzle_info"] == json({ "0.4", "0.4", "0.4", "0.4", "0.6" }));
+    a = answer();
+    SnapmakerLan::nozzle_answer_by_filament(a, {});
+    CHECK(a.dump() == answer().dump());
+}
+
 TEST_CASE("Device page: with no filament moved the answer is untouched", "[SnapmakerLan][U1Page]")
 {
     json a = answer();

@@ -1500,6 +1500,25 @@ void filament_answer_by_tool(json& answer, const std::vector<int>& tool_filament
     }
 }
 
+void nozzle_answer_by_filament(json& answer, const std::vector<int>& filament_nozzles)
+{
+    for (const char* key : { "nozzle_info", "nozzle_diameters" }) {
+        const auto it = answer.find(key);
+        if (it == answer.end() || !it->is_array())
+            continue;
+        const json by_nozzle = *it;
+        for (size_t f = 0; f < filament_nozzles.size(); ++f) {
+            const int n = filament_nozzles[f];
+            if (n < 0 || (size_t) n >= by_nozzle.size())
+                continue;
+            if (f < it->size())
+                (*it)[f] = by_nozzle[n];
+            else if (f == it->size())
+                it->push_back(by_nozzle[n]);
+        }
+    }
+}
+
 // The macros for one mapping, without the start: mapping[t] is the toolhead that prints the G-code's
 // tool t, -1 for a tool the file does not use.
 std::string mapping_script(const std::vector<int>& mapping, bool unload_at_end)

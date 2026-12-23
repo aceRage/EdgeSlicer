@@ -3351,6 +3351,14 @@ void SSWCP_MachineOption_Instance::sw_GetFileFilamentMapping()
 
         // The page's rows are the G-code's tools: a project that puts filaments on other tools names those.
         SnapmakerLan::filament_answer_by_tool(response, result.output_tool_filaments);
+        // With two filaments on one tool it keeps their numbers: each row then needs its own tool's nozzle.
+        const std::vector<int>& assigned = config.filament_nozzle_assignment.values;
+        if (result.output_tool_filaments.empty() && std::any_of(assigned.begin(), assigned.end(), [](int tool) { return tool > 0; })) {
+            std::vector<int> filament_nozzles;
+            for (size_t f = 0; f < config.filament_diameter.values.size(); ++f)
+                filament_nozzles.push_back((int) physical_extruder_for_filament(config, (unsigned int) f + 1));
+            SnapmakerLan::nozzle_answer_by_filament(response, filament_nozzles);
+        }
 
         // printer model
         auto current_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
