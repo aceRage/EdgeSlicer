@@ -9,6 +9,7 @@
 // reset_marker determinism). Catch2 v2 headers; Test::slice + TestMesh cube.
 
 #include <catch2/catch.hpp>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -137,4 +138,69 @@ TEST_CASE("Slicing names the second filament when its adaptive pressure advance 
     REQUIRE(warnings.size() == 1);
     CHECK(warnings.front().find("filament 2") != std::string::npos);
     CHECK(warnings.front().find("Line 2") != std::string::npos);
+}
+
+TEST_CASE("Slicing says once that an adaptive pressure advance model left at its zeros is not used", "[AdaptivePressureAdvance]")
+{
+    const std::vector<std::string> warnings = adaptive_pa_model_warnings("0,0,0\n0,0,0");
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings.front().find("filament 1") != std::string::npos);
+    CHECK(warnings.front().find("normal pressure advance") != std::string::npos);
+    // no line of the user's is wrong
+    CHECK(warnings.front().find("Line") == std::string::npos);
+
+    CHECK(adaptive_pa_model_warnings("0.07,4.71,500\n0.035,9.41,500").empty());
+}
+
+// The pressure advance commands of a cube whose filament has pressure advance 0.05.
+static std::vector<std::string> pressure_advance_commands(const std::string &model, bool adaptive = true, const std::string &bridge_pa = "0")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor",                      "klipper" },
+        { "enable_pressure_advance",           "1" },
+        { "pressure_advance",                  "0.05" },
+        { "adaptive_pressure_advance",         adaptive ? "1" : "0" },
+        { "adaptive_pressure_advance_bridges", bridge_pa },
+        { "sparse_infill_density",             "10%" },
+    });
+    config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = { model };
+    std::vector<std::string> commands;
+    std::istringstream       stream(slice({ TestMesh::cube_20x20x20 }, config));
+    for (std::string line; std::getline(stream, line);)
+        if (line.rfind("SET_PRESSURE_ADVANCE", 0) == 0)
+            commands.push_back(line.substr(0, line.find(" ;")));
+    return commands;
+}
+
+static std::set<std::string> distinct(const std::vector<std::string> &commands) { return { commands.begin(), commands.end() }; }
+
+TEST_CASE("Adaptive pressure advance without measurements prints with the filament's pressure advance", "[AdaptivePressureAdvance][Regression]")
+{
+    const std::set<std::string> filament_pa = distinct(pressure_advance_commands("", false));
+    REQUIRE(filament_pa.size() == 1);
+    REQUIRE(filament_pa.begin()->find("0.05") != std::string::npos);
+
+    // the default zeros, other spellings of them, nothing at all, and an invalid line among good ones
+    const std::string model = GENERATE(std::string("0,0,0\n0,0,0"), std::string("0,0,0"), std::string("0.0, 0.0, 0\r\n0,0,0\r\n"), std::string(""),
+                                       std::string("0.08,1,4000\n0.04,20,4000\n0.03.9,1,8000"));
+    CAPTURE(model);
+    CHECK(distinct(pressure_advance_commands(model)) == filament_pa);
+}
+
+TEST_CASE("The bridge value of adaptive pressure advance is used without measurements", "[AdaptivePressureAdvance]")
+{
+    const std::set<std::string> commands = distinct(pressure_advance_commands("0,0,0\n0,0,0", true, "0.02"));
+    // the internal bridges over the sparse infill, and the rest
+    REQUIRE(commands.size() == 2);
+    CHECK(commands.begin()->find("0.02") != std::string::npos);
+    CHECK(commands.rbegin()->find("0.05") != std::string::npos);
+}
+
+TEST_CASE("Blank lines in an adaptive pressure advance model change nothing", "[AdaptivePressureAdvance][Regression]")
+{
+    const std::vector<std::string> plain = pressure_advance_commands("0.08,1,4000\n0.04,20,4000\n0.06,1,8000\n0.03,20,8000");
+    REQUIRE(distinct(plain).size() > 2);
+    CHECK(pressure_advance_commands("0.08,1,4000\n0.04,20,4000\n\n0.06,1,8000\n0.03,20,8000\n \n\n") == plain);
+    CHECK(pressure_advance_commands("0.08,1,4000\r\n0.04,20,4000\r\n\r\n0.06,1,8000\r\n0.03,20,8000\r\n\r\n") == plain);
 }

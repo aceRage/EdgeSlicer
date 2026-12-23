@@ -4990,11 +4990,14 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     const std::string &pa_model = m_config.adaptive_pressure_advance_model.get_at(extruder_id);
                     const std::string  pa_error = AdaptivePAProcessor::validate_adaptive_pa_model(pa_model);
                     if (!pa_error.empty()) {
-                        // TRN %1% is the filament number as shown in the filament list, starting from 1; %2% names the invalid line.
+                        // TRN %1% is the filament number as shown in the filament list, starting from 1.
                         // one warning per filament, the notifications stack
-                        warn(Slic3r::format(L("The Adaptive Pressure Advance model of filament %1% contains invalid values.\n%2%"),
-                                            extruder_id + 1, pa_error),
-                             "adaptive_pressure_advance_model");
+                        std::string msg = Slic3r::format(L("Adaptive pressure advance of filament %1% is not set up, so its normal pressure advance is used."),
+                                                         extruder_id + 1);
+                        // Name the invalid line, unless the measurements are still the default zeros.
+                        if (pa_model.find_first_not_of("0., \t\r\n") != std::string::npos)
+                            msg += "\n" + pa_error;
+                        warn(msg, "adaptive_pressure_advance_model");
                     }
                 }
             }
