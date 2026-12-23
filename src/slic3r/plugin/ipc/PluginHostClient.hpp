@@ -168,6 +168,9 @@ public:
     // the current spec (sandboxed). Change the key or the choice first. Any thread; never waits for a
     // running request.
     void                stop_unconfined_helpers(const std::string& plugin_key = {});
+    // The same for running unconfined helpers whose choice no longer counts (the plugin's files
+    // changed). Hashes the files of plugins with such a helper only.
+    void                stop_stale_unconfined_helpers();
 
     void shutdown();
 

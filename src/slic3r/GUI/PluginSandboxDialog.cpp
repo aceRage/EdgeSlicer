@@ -162,6 +162,8 @@ void refresh_views(const std::string& plugin_key)
 
 void announce_updated_plugins()
 {
+    // First, so that the notice is true: the old version may still be running without the sandbox.
+    plugin_ipc::PluginHostClient::instance().stop_stale_unconfined_helpers();
     Plater*              plater        = wxGetApp().plater();
     NotificationManager* notifications = plater != nullptr ? plater->get_notification_manager() : nullptr;
     if (notifications == nullptr)

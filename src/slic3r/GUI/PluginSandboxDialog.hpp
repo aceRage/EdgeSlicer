@@ -36,8 +36,8 @@ bool confirm_allow(wxWindow* parent);
 // The preference was saved as `allowed`. Off: every unsandboxed helper stops at once.
 void allow_changed(bool allowed);
 
-// One notice for each plugin that an update put back in the sandbox since the last call; its link opens
-// the question again. Called when Home > Plugins is shown or installs a plugin, and by helper starts.
+// Stops helpers without the sandbox whose plugin's files changed, and shows one notice for each plugin
+// that an update put back in the sandbox since the last call; its link opens the question again. Called when Home > Plugins is shown or installs a plugin, and by helper starts.
 void announce_updated_plugins();
 
 } // namespace PluginSandboxUi

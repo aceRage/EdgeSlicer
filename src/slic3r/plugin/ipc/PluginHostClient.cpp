@@ -2513,10 +2513,26 @@ void PluginHostClient::stop_unconfined_helpers(const std::string& plugin_key)
         }
     }
     for (const std::string& key : keys) {
-        BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << key << " helper without the sandbox stopped (the mode was turned off)";
+        BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << key << " helper without the sandbox stopped (the setting or the plugin's files changed)";
         drop_helper(key);
         notify_sandbox_status(key);
     }
+}
+
+void PluginHostClient::stop_stale_unconfined_helpers()
+{
+    if (!m_impl)
+        return;
+    std::vector<std::string> keys;
+    {
+        std::lock_guard<std::mutex> lock(m_impl->status_mutex);
+        for (const auto& [key, entry] : m_impl->unconfined_stops)
+            if (!entry.stopped)
+                keys.push_back(key);
+    }
+    for (const std::string& key : keys)
+        if (!unconfined_effective(key))
+            stop_unconfined_helpers(key);
 }
 
 void PluginHostClient::shutdown()
