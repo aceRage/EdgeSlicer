@@ -735,8 +735,12 @@ bool MaxVolumetricSpeed_Test_Dlg::read_layer_height(double& layer_height) const
 MaxFlowTest MaxVolumetricSpeed_Test_Dlg::plan(double start, double end, double step, double layer_height) const
 {
     const PresetBundle& bundle = *wxGetApp().preset_bundle;
+    // The test prints with filament slot 1, which need not be the preset open in the Filament tab.
+    const Preset* filament = bundle.filament_presets.empty() ? nullptr : bundle.filaments.find_preset(bundle.filament_presets.front());
+    if (filament == nullptr)
+        filament = &bundle.filaments.get_edited_preset();
     return plan_max_flow_test(bundle.printers.get_edited_preset().config, bundle.prints.get_edited_preset().config,
-                              bundle.filaments.get_edited_preset().config, FlowType::synced_filament_volume_type(0), start, end, step, layer_height);
+                              filament->config, FlowType::synced_filament_volume_type(0), start, end, step, layer_height);
 }
 
 void MaxVolumetricSpeed_Test_Dlg::update_reach()
