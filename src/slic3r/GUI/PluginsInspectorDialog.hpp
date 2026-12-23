@@ -40,6 +40,7 @@ private:
     void send_json(const nlohmann::json& payload);
     void send_plugin();
     void mutate_permission(const nlohmann::json& payload);
+    void change_sandbox(const nlohmann::json& payload);
     void handle_config(const nlohmann::json& payload);
     void show_status(const wxString& message, const std::string& level);
 
@@ -49,6 +50,9 @@ private:
     bool        m_ready { false };
     // Sent with the next plugin payload only: the capability the Config button asked for.
     nlohmann::json m_select_capability;
+    // Goes to the page with each state and must come back with a sandbox command: a capability's own
+    // settings page (plugin code in a sandboxed frame of this page) never sees it.
+    std::string    m_sandbox_token;
 };
 
 PluginsInspectorDialog::Tab inspector_tab_from_command(const std::string& command);

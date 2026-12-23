@@ -287,6 +287,16 @@ void ButtonsListCtrl::SetPageText(size_t n, const wxString& strText)
     btn->SetLabel(strText);
 }
 
+void ButtonsListCtrl::SetPageTooltip(size_t n, const wxString& tip)
+{
+    if (n >= m_pageButtons.size())
+        return;
+    if (tip.empty())
+        m_pageButtons[n]->UnsetToolTip();
+    else
+        m_pageButtons[n]->SetToolTip(tip);
+}
+
 wxString ButtonsListCtrl::GetPageText(size_t n) const
 {
     Button* btn = m_pageButtons[n];

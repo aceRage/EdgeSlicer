@@ -273,8 +273,9 @@ function RenderPermissions(plugin) {
   // that arrives now. Merge on the result instead, so the pending row cannot flip underneath it.
   if (pendingPermissionSave?.pluginKey !== pluginKey || sourcePermissions === null)
     MergePermissionSource(draft, sourcePermissions);
+  const sandbox = plugin.sandbox && typeof plugin.sandbox === "object" ? plugin.sandbox : {};
   const signature = JSON.stringify([pluginKey, plugin.label, plugin.name, plugin.plugin_id, plugin.installed,
-    draft.sourceSignature, pendingPermissionSave?.requestId]);
+    draft.sourceSignature, pendingPermissionSave?.requestId, sandbox.no_sandbox, sandbox.unavailable, sandbox.choice]);
   if (signature === renderedPermissionsSignature)
     return;
   const active = document.activeElement;
@@ -305,6 +306,15 @@ function RenderPermissions(plugin) {
   title.textContent = T("permissions_tab", "Permissions");
   headerText.appendChild(title);
   consoleHeader.appendChild(headerText);
+  const sandboxText = sandbox.text && typeof sandbox.text === "object" ? sandbox.text : {};
+  // What EdgeSlicer sees of the running helper, never the stored choice.
+  if (sandbox.no_sandbox || sandbox.unavailable) {
+    const badge = document.createElement("span");
+    badge.className = "sandbox-badge";
+    badge.textContent = sandbox.no_sandbox ? (sandboxText.badge || "No sandbox") :
+      (sandboxText.badge_unavailable || "Sandbox unavailable (Run anyway)");
+    consoleHeader.appendChild(badge);
+  }
   content.appendChild(consoleHeader);
 
   const categories = [
@@ -351,6 +361,36 @@ function RenderPermissions(plugin) {
   const overview = document.createElement("div");
   overview.className = "permission-overview";
   content.appendChild(overview);
+
+  // "Run without the sandbox..." / "Use the sandbox again": EdgeSlicer asks in its own dialog.
+  if (sandbox.choice === "offer" || sandbox.choice === "chosen") {
+    const chosen = sandbox.choice === "chosen";
+    const card = document.createElement("div");
+    card.className = "permission-access-card sandbox-card";
+    if (chosen)
+      card.classList.add("is-active");
+    const row = document.createElement("div");
+    row.className = "sandbox-row";
+    const label = document.createElement("span");
+    label.textContent = sandboxText.title || "Sandbox";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "sandboxChoice";
+    button.textContent = chosen ? (sandboxText.back || "Use the sandbox again") : (sandboxText.run || "Run without the sandbox...");
+    button.addEventListener("click", () => {
+      const live = pluginsById.get(pluginKey);
+      SendMessage(chosen ? "plugin_use_sandbox" : "plugin_no_sandbox",
+        { plugin_key: pluginKey, token: String(live?.sandbox?.token || "") });
+    });
+    row.append(label, button);
+    const help = document.createElement("p");
+    help.className = "permission-full-access-help";
+    help.id = "sandboxHelp";
+    help.textContent = (chosen ? sandboxText.help_chosen : sandboxText.help_offer) || "";
+    button.setAttribute("aria-describedby", help.id);
+    card.append(row, help);
+    overview.appendChild(card);
+  }
 
   const accessCard = document.createElement("div");
   accessCard.className = "permission-access-card";

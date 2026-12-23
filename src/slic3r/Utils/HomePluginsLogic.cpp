@@ -23,6 +23,28 @@ json sanitize_plugin_card(json card)
     return card;
 }
 
+void apply_sandbox_view(PluginView& view, const PluginSandboxView& sandbox)
+{
+    using Seen = PluginSandboxView::Seen;
+    // A helper started without the sandbox is shown as such unless EdgeSlicer saw it confined.
+    view.no_sandbox = sandbox.running && sandbox.by_choice && sandbox.seen != Seen::Confined;
+    view.sandbox_unavailable = sandbox.running && !sandbox.by_choice &&
+                               (sandbox.seen == Seen::Unconfined || (sandbox.seen == Seen::Unknown && !sandbox.report_applied));
+    view.sandbox_choice = !sandbox.switch_offered ? "" : sandbox.choice_counts ? "chosen" : "offer";
+}
+
+int plugins_without_sandbox(const std::vector<PluginView>& items)
+{
+    return static_cast<int>(std::count_if(items.begin(), items.end(), [](const PluginView& v) {
+        return !v.plugin_key.empty() && (v.no_sandbox || v.sandbox_unavailable || v.sandbox_choice == "chosen");
+    }));
+}
+
+bool may_ask_about_sandbox(const SandboxQuestionContext& ctx)
+{
+    return ctx.ui_thread && ctx.window_shown && !ctx.hub_managed && !ctx.closing;
+}
+
 json plugin_card(const PluginView& view)
 {
     json card;
@@ -40,6 +62,9 @@ json plugin_card(const PluginView& view)
     card["trust"]               = view.trust; // Phase 5: host fills Signed / Approved locally / Untrusted
     card["in_process_pipeline"] = view.in_process_pipeline;
     card["running_unsandboxed"] = view.running_unsandboxed;
+    card["no_sandbox"]          = view.no_sandbox;
+    card["sandbox_unavailable"] = view.sandbox_unavailable;
+    card["sandbox_choice"]      = (view.sandbox_choice == "offer" || view.sandbox_choice == "chosen") ? view.sandbox_choice : "";
     card["lan_access"]          = (view.lan_access == "allowed" || view.lan_access == "denied") ? view.lan_access : "";
     card["localhost_access"] = (view.localhost_access == "allowed" || view.localhost_access == "denied") ? view.localhost_access : "";
     card["import_access"]    = (view.import_access == "allowed" || view.import_access == "denied") ? view.import_access : "";
@@ -81,7 +106,8 @@ json plugins_message(const std::vector<PluginView>& items, bool loading, const s
             {"loading", loading},
             {"error", error},
             {"catalog", false}, // Phase 11 placeholder
-            {"host_fallback", host_fallback}};
+            {"host_fallback", host_fallback},
+            {"no_sandbox_count", plugins_without_sandbox(items)}};
 }
 
 bool is_listed_plugin_key(const std::string& key, const std::vector<std::string>& listed)

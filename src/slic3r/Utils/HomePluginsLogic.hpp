@@ -42,8 +42,16 @@ struct PluginView
     std::string trust;
     // Phase 6/8 label: early slicing-pipeline steps stay in-process.
     bool in_process_pipeline{false};
-    // Phase 8: the user chose "Run anyway" when the OS sandbox could not be applied.
+    // Phase 8: the user chose "Run anyway" when the OS sandbox could not be applied (stored choice:
+    // it only offers "Revoke unsandboxed run"; the badge is sandbox_unavailable).
     bool running_unsandboxed{false};
+    // Unsandboxed mode (tests/design_plugins_unsandboxed_mode.md, UM-2). The two badges come from the
+    // running helper as EdgeSlicer saw it, never from a stored choice (apply_sandbox_view).
+    bool no_sandbox{false};          // runs without the sandbox by the user's choice
+    bool sandbox_unavailable{false}; // runs without it because it could not be applied (Run anyway)
+    // The per-plugin switch: "" not offered, "offer" ("Run without the sandbox..."), "chosen" (the
+    // choice counts for the plugin's current files: "Use the sandbox again").
+    std::string sandbox_choice;
     // Owner 2026-12-01: the user's local-network decision for this plugin version: "allowed",
     // "denied", or "" (not asked yet: default deny).
     std::string lan_access;
@@ -65,6 +73,33 @@ struct PluginView
     std::string run_state;
     std::string run_message;
 };
+
+// What EdgeSlicer knows about a plugin's sandbox, for the card and the inspector.
+struct PluginSandboxView
+{
+    enum class Seen { Unknown, Confined, Unconfined };
+    bool running{false};         // a helper of this plugin is running
+    bool by_choice{false};       // it was started for the user's "Run without the sandbox"
+    Seen seen{Seen::Unknown};    // EdgeSlicer's own look at its token
+    bool report_applied{false};  // the helper's report; used only where EdgeSlicer cannot look
+    bool switch_offered{false};  // global key on, platform supported, plugin approved
+    bool choice_counts{false};   // stored for the current files, and the global key is on
+};
+void apply_sandbox_view(PluginView& view, const PluginSandboxView& sandbox);
+
+// For the line above the cards: plugins that run without the sandbox now, or will at their next use.
+int plugins_without_sandbox(const std::vector<PluginView>& items);
+
+// "Run without the sandbox" is asked only for a click, on the UI thread of a visible main window:
+// never from a worker, in a hidden (hub- or phone-driven) instance, or while EdgeSlicer closes.
+struct SandboxQuestionContext
+{
+    bool ui_thread{false};
+    bool window_shown{false};
+    bool hub_managed{false};
+    bool closing{false};
+};
+bool may_ask_about_sandbox(const SandboxQuestionContext& ctx);
 
 // One card for the page. Display fields only: never entry_path, plugin_root, or path.
 nlohmann::json plugin_card(const PluginView& view);

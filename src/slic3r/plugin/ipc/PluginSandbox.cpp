@@ -1211,21 +1211,131 @@ bool choose_sandboxed(const std::string& plugin_key, std::string& error)
     return true;
 }
 
+std::string plugin_text_for_dialog(const std::string& text, std::size_t max_chars)
+{
+    std::string out;
+    std::size_t chars = 0;
+    bool        space = false;
+    for (std::size_t i = 0; i < text.size();) {
+        const unsigned char c   = static_cast<unsigned char>(text[i]);
+        const std::size_t   len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 0;
+        if (len == 0 || i + len > text.size()) {
+            ++i; // not UTF-8
+            continue;
+        }
+        std::uint32_t code = len == 1 ? c : c & (0x7Fu >> len);
+        bool          ok   = true;
+        for (std::size_t k = 1; k < len; ++k) {
+            const unsigned char t = static_cast<unsigned char>(text[i + k]);
+            ok                    = ok && (t >> 6) == 0x2;
+            code                  = (code << 6) | (t & 0x3Fu);
+        }
+        if (!ok) {
+            ++i;
+            continue;
+        }
+        // Line breaks and tabs become one space; other controls and the characters that reorder or
+        // hide text (bidi marks, zero width) go.
+        const bool breaks = code < 0x20 || code == 0x7F || (code >= 0x80 && code <= 0xA0) || code == 0x2028 || code == 0x2029;
+        const bool hidden = (code >= 0x200B && code <= 0x200F) || (code >= 0x202A && code <= 0x202E) || (code >= 0x2060 && code <= 0x206F) ||
+                            code == 0xFEFF || code == 0x061C;
+        if (breaks || code == 0x20) {
+            space = !out.empty();
+        } else if (!hidden) {
+            if (chars >= max_chars) {
+                out += "...";
+                return out;
+            }
+            if (space) {
+                out += ' ';
+                ++chars;
+                space = false;
+            }
+            out.append(text, i, len);
+            ++chars;
+        }
+        i += len;
+    }
+    return out;
+}
+
+UnconfinedWarning unconfined_warning(const std::string& plugin_name, const std::string& plugin_version)
+{
+    UnconfinedWarning w;
+    const std::string name    = plugin_text_for_dialog(plugin_name);
+    const std::string version = plugin_text_for_dialog(plugin_version, 24);
+    // TRN %1% is a plugin's name.
+    w.question = GUI::format(_u8L("Run \"%1%\" without the sandbox?"), name);
+    w.identity = version.empty() ? name : name + " " + version;
+    w.intro    = _u8L("Without the sandbox this plugin gets your full user rights on this computer, like any program you run:");
+    w.points   = {_u8L("It can read and change any of your files, including EdgeSlicer's saved printer access codes and sign-in "
+                       "data. EdgeSlicer cannot keep these secrets from it."),
+                  _u8L("It can use the internet and your local network freely."), _u8L("It can start other programs.")};
+    w.outro = _u8L("EdgeSlicer will stop asking before it does these things, and cannot undo what it does. Only choose this for a "
+                   "plugin whose author you trust.");
+    if (running_inside_flatpak())
+        w.outro += "\n\n" + _u8L("This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach.");
+    w.consent = _u8L("I understand this plugin will have full access to this computer");
+    return w;
+}
+
 std::string unconfined_warning_message(const std::string& plugin_name, const std::string& plugin_version, const std::string& trust_line)
 {
-    std::string text = "Run \"" + plugin_name + "\" without the sandbox?\n\n" + plugin_name;
-    if (!plugin_version.empty())
-        text += " " + plugin_version;
+    const UnconfinedWarning w    = unconfined_warning(plugin_name, plugin_version);
+    std::string             text = w.question + "\n\n" + w.identity;
     if (!trust_line.empty())
-        text += ", " + trust_line;
-    text += "\n\nWithout the sandbox this plugin gets your full user rights on this computer: it can do anything you can do.\n"
-            "- It can read and change any of your files, including EdgeSlicer's saved printer access codes and sign-in data. "
-            "EdgeSlicer cannot keep these secrets from it.\n"
-            "- It can use the network and your local network freely.\n"
-            "- It can start other programs.\n"
-            "EdgeSlicer will stop asking before it does these things, and cannot undo what it does.\n"
-            "Only choose this for a plugin whose author you trust.";
-    return text;
+        text += "\n" + trust_line;
+    text += "\n\n" + w.intro + "\n";
+    for (const std::string& point : w.points)
+        text += "- " + point + "\n";
+    return text + w.outro;
+}
+
+namespace {
+std::string installed_plugin_name(const PluginDescriptor& descriptor)
+{
+    return plugin_text_for_dialog(descriptor.name.empty() ? descriptor.plugin_key : descriptor.name);
+}
+} // namespace
+
+std::vector<UnconfinedPlugin> stored_unconfined_plugins()
+{
+    std::vector<UnconfinedPlugin> out;
+    if (in_child_process() || !unconfined_platform_supported())
+        return out;
+    for (const std::string& key : plugin_trust::unconfined_plugin_keys()) {
+        PluginDescriptor descriptor;
+        if (PluginManager::instance().try_get_plugin_descriptor(key, descriptor) &&
+            plugin_trust::is_unconfined(key, unsandboxed_bind_hash(key)))
+            out.push_back({key, installed_plugin_name(descriptor)});
+    }
+    return out;
+}
+
+std::vector<UnconfinedPlugin> take_updated_unconfined_plugins()
+{
+    std::vector<UnconfinedPlugin> out;
+    if (in_child_process() || !unconfined_platform_supported() || !plugin_prefs::enabled(plugin_prefs::k_allow_unconfined))
+        return out;
+    const plugin_trust::TrustStore store = plugin_trust::load_trust_store();
+    if (store.user_file_corrupt)
+        return out;
+    for (const plugin_trust::UnconfinedChoice& choice : store.unconfined) {
+        PluginDescriptor descriptor;
+        if (!PluginManager::instance().try_get_plugin_descriptor(choice.plugin_key, descriptor))
+            continue;
+        const plugin_trust::TrustState trust = plugin_trust::evaluate(descriptor);
+        if (!trust.allowed() || trust.sha256.empty() || trust.sha256 == choice.sha256)
+            continue;
+        std::string error;
+        if (!plugin_trust::clear_unconfined(choice.plugin_key, error)) {
+            BOOST_LOG_TRIVIAL(warning) << "plugin " << choice.plugin_key << ": its old no-sandbox choice could not be removed: " << error;
+            continue; // not announced: it would be again every time
+        }
+        BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << choice.plugin_key << " was updated and runs in the sandbox again";
+        out.push_back({choice.plugin_key, installed_plugin_name(descriptor)});
+    }
+    return out;
 }
 
 bool unsandboxed_run_already_allowed(const std::string& plugin_key)

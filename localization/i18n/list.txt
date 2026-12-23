@@ -238,6 +238,10 @@ src/slic3r/plugin/PluginAuditManager.cpp
 src/slic3r/plugin/PluginTrust.cpp
 src/slic3r/plugin/PluginLoader.cpp
 src/slic3r/plugin/PluginHooks.cpp
+src/slic3r/plugin/ipc/PluginHostClient.cpp
+src/slic3r/plugin/ipc/PluginSandbox.cpp
+src/slic3r/GUI/PluginsInspectorLogic.cpp
 src/slic3r/GUI/PluginWarnings.cpp
 src/slic3r/GUI/HomePlugins.cpp
+src/slic3r/GUI/PluginSandboxDialog.cpp
 src/slic3r/GUI/SkipObjectsDialog.cpp

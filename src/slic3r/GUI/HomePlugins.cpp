@@ -5,6 +5,7 @@
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
 #include "PluginImportCleanup.hpp"
+#include "PluginSandboxDialog.hpp"
 #include "PluginsInspectorDialog.hpp"
 #include "PluginsInspectorLogic.hpp"
 
@@ -66,6 +67,7 @@ static HomeTab::PluginView view_of(PluginManager& mgr, const PluginDescriptor& d
     v.update_available = false; // catalog updates are Phase 11
     v.trust            = plugin_trust::evaluate(d).label;
     v.running_unsandboxed = plugin_trust::is_unsandboxed(d.plugin_key);
+    HomeTab::apply_sandbox_view(v, plugin_sandbox_view(d.plugin_key));
     switch (plugin_trust::lan_access(d.plugin_key, d.version)) {
     case plugin_trust::LanAccess::Allowed: v.lan_access = "allowed"; break;
     case plugin_trust::LanAccess::Denied: v.lan_access = "denied"; break;
@@ -241,6 +243,10 @@ bool HomePlugins::handle(const json& msg)
     } else if (command == "plugin_clear_unsandboxed") {
         if (listed(key))
             clear_unsandboxed(key);
+    } else if (command == "plugin_no_sandbox" || command == "plugin_use_sandbox") {
+        // The page only asks: EdgeSlicer's own dialog is what turns the sandbox off.
+        if (listed(key))
+            set_sandbox(key, command == "plugin_use_sandbox");
     } else if (command == "plugin_lan_allow" || command == "plugin_lan_revoke") {
         if (listed(key))
             set_lan_access(key, command == "plugin_lan_allow");
@@ -586,6 +592,18 @@ void HomePlugins::clear_unsandboxed(const std::string& key)
         return;
     }
     notice(_u8L("Unsandboxed run was revoked. The plugin will not run until the OS sandbox applies or you choose Run anyway again."));
+    send_state();
+}
+
+void HomePlugins::set_sandbox(const std::string& key, bool sandboxed)
+{
+    std::string error;
+    if (sandboxed)
+        PluginSandboxUi::use_sandbox_again(key, error);
+    else
+        PluginSandboxUi::ask_run_without_sandbox(m_parent, key, error);
+    if (!error.empty())
+        notice(error, true);
     send_state();
 }
 

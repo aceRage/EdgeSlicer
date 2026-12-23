@@ -1496,6 +1496,8 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/PluginImportDialog.hpp
         GUI/PluginOpenDialog.cpp
         GUI/PluginPresetWriteDialog.cpp
+        GUI/PluginSandboxDialog.cpp
+        GUI/PluginSandboxDialog.hpp
         GUI/PluginImportCleanup.cpp
         GUI/PluginImportCleanup.hpp
         GUI/HomePlugins.hpp

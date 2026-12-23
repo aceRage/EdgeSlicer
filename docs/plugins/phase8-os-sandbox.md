@@ -82,8 +82,8 @@ missing, unsigned macOS helper, and so on) Edge **does not** silently fall back.
 - Prompt per plugin. Default button is **Don't run**. **Run anyway** is the other button.
 - Choosing Run anyway records `{plugin_key, sha256}` on `trust.json` as `unsandboxed` next to
   the pin allow-list (a legacy string-only key is ignored). An update of the plugin tree drops
-  the override. The Home card shows **Running unsandboxed** and a **Revoke unsandboxed run**
-  menu item (`plugin_clear_unsandboxed`).
+  the override. The Home card shows **Sandbox unavailable (Run anyway)** while such a helper runs,
+  and a **Revoke unsandboxed run** menu item (`plugin_clear_unsandboxed`).
 - The prompt is not held across `io_mutex`. Shutdown aborts a pending `CallAfter` wait with
   Don't run (`broken_promise` included) so quitting with the dialog up does not hang.
 - Early slicing-pipeline steps (`posSlice` … `psSkirtBrim`) stay in-process with a live `Print *`.
@@ -313,6 +313,34 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
   signal scopes).
 - `.whl` plugin entries extract under `plugin_data/<key>/__whl_extracted__`, not
   read-only `plugin_root`.
+
+## Running a plugin without the sandbox (the user's choice)
+
+Off by default; Windows and Linux (macOS needs a second helper signed without the App Sandbox
+entitlement). It is not the "Run anyway" override above, which is for a system where the sandbox
+cannot be applied; the two are stored and shown separately.
+
+- **Two steps.** Preferences > Advanced > Python plugins > "Allow plugins to run without the
+  sandbox" (`python_plugins_allow_unconfined`) only adds "Run without the sandbox..." to each
+  plugin's menu in Home > Plugins and to the plugin inspector. The choice itself is per plugin,
+  behind EdgeSlicer's own dialog (`GUI/PluginSandboxDialog.cpp`), whose default is Keep the sandbox.
+- **What the plugin gets:** the user's rights, like any program: all files (EdgeSlicer's saved
+  access codes and sign-in data included), the network, other programs. EdgeSlicer stops asking.
+  It still runs in `edge-plugin-host`, a separate process, never inside EdgeSlicer.
+- **Bound to the files.** `trust.json` keeps `{plugin_key, sha256, version, chosen, mode}` in
+  `unconfined`. Any change to the plugin's files puts it back in the sandbox, with one notice.
+  Removing the plugin removes the entry.
+- **Nothing else can set it:** no manifest field, permission request, signature, project, preset,
+  host call, page or command line. Pages can only ask for the dialog.
+- **What the screens show** is what EdgeSlicer sees of the running helper (its token on Windows, its
+  seccomp state on Linux), not what the helper reports and not the stored choice: "No sandbox" on
+  the card, in the inspector, in the title of the plugin's windows and as its tab's tooltip.
+- **Back:** "Use the sandbox again", or the preference. The helper and the programs it started
+  (its job object on Windows, its process group on Linux) are stopped at once.
+- **It is a decision about the whole install.** A plugin without the sandbox can change every other
+  plugin, the shared Python packages and `trust.json`. In the other direction, the Python packages
+  folder is shared: a package another plugin installs can be imported by the unsandboxed one, and
+  the file hash above does not cover packages.
 
 ## macOS entitlements
 

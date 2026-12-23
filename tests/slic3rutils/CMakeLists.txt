@@ -42,6 +42,7 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_sandbox.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_unconfined_um0.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_unconfined.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_unconfined_um2.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_h1.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_h2.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_h3.cpp>

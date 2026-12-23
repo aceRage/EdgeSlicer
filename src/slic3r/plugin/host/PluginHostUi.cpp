@@ -16,6 +16,7 @@
 
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
+#include <slic3r/GUI/I18N.hpp>
 #include <slic3r/GUI/MainFrame.hpp>
 #include <slic3r/GUI/MsgDialog.hpp>
 #include <slic3r/GUI/NotificationManager.hpp>
@@ -1421,7 +1422,10 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
     if (method == "host.ui.create_window" || method == "host.ui.create_dock_panel") {
         const bool        dock_panel = method == "host.ui.create_dock_panel";
         const std::string html       = arg_string(args, "html", plugin_ipc::k_max_config_ui_bytes);
-        const std::string title      = arg_string(args, "title", 256, "OrcaSlicer");
+        std::string       title      = arg_string(args, "title", 256, "OrcaSlicer");
+        // Fixed for the window's life: it closes with the helper that opened it.
+        if (plugin_ipc::PluginHostClient::instance().helper_runs_without_sandbox(call.plugin_key))
+            title += " - " + _u8L("No sandbox");
         const int         w          = arg_int(args, "width", 0, 4096, 0);
         const int         h          = arg_int(args, "height", 0, 4096, 0);
         WindowOptions     options;

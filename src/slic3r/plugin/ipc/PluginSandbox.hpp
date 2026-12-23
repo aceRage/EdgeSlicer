@@ -197,10 +197,38 @@ bool unconfined_effective(const std::string& plugin_key);
 std::string unconfined_choice_hash(const std::string& plugin_key);
 bool choose_unconfined(const std::string& plugin_key, std::string& error, const std::string& shown_sha256 = {});
 bool choose_sandboxed(const std::string& plugin_key, std::string& error);
-// The one-time warning shown before the choice (UM-2 shows it). Says plainly that the plugin gets the
-// user's full rights and that EdgeSlicer cannot keep its secrets from it.
+// The one-time warning shown before the choice (GUI/PluginSandboxDialog.cpp). Says plainly that the
+// plugin gets the user's full rights and that EdgeSlicer cannot keep its secrets from it. Translated
+// UTF-8. The plugin's name and version are its own text: control characters are dropped and long ones
+// cut, so they cannot rearrange the question.
+struct UnconfinedWarning
+{
+    std::string              question; // Run "<name>" without the sandbox?
+    std::string              identity; // <name> <version>
+    std::string              intro;
+    std::vector<std::string> points;
+    std::string              outro;
+    std::string              consent;  // the tick box
+};
+UnconfinedWarning unconfined_warning(const std::string& plugin_name, const std::string& plugin_version);
+// The same as one text (tests, logs).
 std::string unconfined_warning_message(const std::string& plugin_name, const std::string& plugin_version,
                                        const std::string& trust_line);
+std::string plugin_text_for_dialog(const std::string& text, std::size_t max_chars = 80);
+
+struct UnconfinedPlugin
+{
+    std::string plugin_key;
+    std::string name;
+};
+// The installed plugins whose stored choice still matches their files, whatever the global key says:
+// the ones that would run without the sandbox again when it is turned on.
+std::vector<UnconfinedPlugin> stored_unconfined_plugins();
+// Plugins whose files changed since the user's choice and that are approved to run (an update): their
+// stale entry is removed and they are returned once, for the "runs in the sandbox again" notice.
+// Empty while the global key is off. A plugin that is not approved yet keeps its entry (it does not
+// run, and the entry matches nothing).
+std::vector<UnconfinedPlugin> take_updated_unconfined_plugins();
 
 // H5: drops grants that are or lie inside an EdgeSlicer secret store and narrows directory
 // grants that contain one to their direct entries (PluginAuditManager::secret_store_paths()).

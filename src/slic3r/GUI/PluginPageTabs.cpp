@@ -1,6 +1,7 @@
 #include "PluginPageTabs.hpp"
 
 #include "GUI_App.hpp"
+#include "I18N.hpp"
 #include "MainFrame.hpp"
 #include "Notebook.hpp"
 #include "TabVisibility.hpp"
@@ -10,6 +11,7 @@
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/host/PluginPages.hpp>
+#include <slic3r/plugin/ipc/PluginHostClient.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -396,6 +398,20 @@ void PluginPageTabs::sync()
 #else
     (void) added;
 #endif
+    update_sandbox_marks();
+}
+
+void PluginPageTabs::update_sandbox_marks()
+{
+    if (m_book == nullptr || !*m_alive)
+        return;
+    for (const PluginPageTab* tab : m_tabs) {
+        const int idx = m_book->FindPage(tab);
+        if (idx == wxNOT_FOUND)
+            continue;
+        const bool none = plugin_ipc::PluginHostClient::instance().helper_runs_without_sandbox(tab->id().plugin_key);
+        m_book->GetBtnsListCtrl()->SetPageTooltip(size_t(idx), none ? _L("No sandbox") : wxString());
+    }
 }
 
 void PluginPageTabs::remove_tab(PluginPageTab* tab)
