@@ -1470,6 +1470,36 @@ std::vector<int> gcode_mapping(const std::vector<FileFilament>& filaments, const
     return out;
 }
 
+void filament_answer_by_tool(json& answer, const std::vector<int>& tool_filaments)
+{
+    if (tool_filaments.empty())
+        return;
+    for (const char* key : { "filament_color", "filament_color_rgba", "filament_color_multi", "filament_type", "filament_weight", "filament_used_mm" }) {
+        const auto it = answer.find(key);
+        if (it == answer.end() || !it->is_array() || it->empty())
+            continue;
+        const json by_filament = *it;
+        const bool amount      = by_filament.front().is_number_float(); // grams, mm: nothing on a tool without a filament
+        json       by_tool     = json::array();
+        for (size_t t = 0; t < std::max(tool_filaments.size(), by_filament.size()); ++t) {
+            const int f = t < tool_filaments.size() ? tool_filaments[t] : -1;
+            if (f >= 0 && (size_t) f < by_filament.size())
+                by_tool.push_back(by_filament[f]);
+            else
+                by_tool.push_back(amount ? json(0.0) : by_filament.front());
+        }
+        *it = by_tool;
+    }
+    // The toolhead the person chose for a filament on the Prepare tab: { "<filament>": "<toolhead>" }.
+    if (const auto it = answer.find("filament_extruder_map"); it != answer.end() && it->is_object()) {
+        json by_tool = json::object();
+        for (size_t t = 0; t < tool_filaments.size(); ++t)
+            if (const auto chosen = it->find(std::to_string(tool_filaments[t])); chosen != it->end())
+                by_tool[std::to_string(t)] = *chosen;
+        *it = by_tool;
+    }
+}
+
 // The macros for one mapping, without the start: mapping[t] is the toolhead that prints the G-code's
 // tool t, -1 for a tool the file does not use.
 std::string mapping_script(const std::vector<int>& mapping, bool unload_at_end)

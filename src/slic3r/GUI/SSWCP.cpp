@@ -3349,6 +3349,9 @@ void SSWCP_MachineOption_Instance::sw_GetFileFilamentMapping()
             }
         }
 
+        // The page's rows are the G-code's tools: a project that puts filaments on other tools names those.
+        SnapmakerLan::filament_answer_by_tool(response, result.output_tool_filaments);
+
         // printer model
         auto current_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
         std::string c_preset = "";

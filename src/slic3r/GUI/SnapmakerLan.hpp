@@ -270,6 +270,12 @@ bool run_script(const std::string& base_url, const std::string& apikey, const st
 // needs it: by the tools the G-code names. The same mapping unless the project moved filaments.
 std::vector<int> gcode_mapping(const std::vector<FileFilament>& filaments, const std::vector<int>& mapping);
 
+// The Device page's answer about the sliced file (sw_GetFileFilamentMapping), which lists the project's
+// filaments, by the tools the G-code names: the page shows entry t as the file's filament t and sends its
+// row number as CONFIG_EXTRUDER. `tool_filaments` is GCodeProcessorResult::output_tool_filaments; empty
+// (no filament moved) leaves the answer as it is. The nozzle lists are by tool already.
+void filament_answer_by_tool(nlohmann::json& answer, const std::vector<int>& tool_filaments);
+
 // The macros for one mapping (gcode_mapping), without the start (what a dry run reports).
 // `unload_at_end` adds END_UNLOAD_FILAMENT=[..] to SET_PRINT_PREFERENCES: a 1 for every toolhead
 // this print uses, so the firmware's PRINT_END unloads them once the job is done.
