@@ -2334,6 +2334,17 @@ static DynamicPrintConfig banded_crossing_config(unsigned int tools, bool rammin
     return config;
 }
 
+// Whether `out` (sliced from a 10 x 10 x 6 mm cube under `config`) has a banded tower. A change that rams marks its
+// split purge ("; CP TOOLCHANGE MATERIAL BAND"); without a ram no change is split, so compare with the key off.
+static bool banded_tower_laid(const DynamicPrintConfig &config, const std::string &out)
+{
+    if (out.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos)
+        return true;
+    DynamicPrintConfig unbanded = config;
+    unbanded.set_deserialize_strict({ { "wipe_tower_material_blocks", "0" } });
+    return extruding_moves(slice_with_tower_footprint({ make_cube(10., 10., 6.) }, unbanded).first) != extruding_moves(out);
+}
+
 TEST_CASE("A banded Type 2 tower retracts each crossing with the filament loaded there", "[WipeTower][Regression][Blocks]")
 {
     const unsigned int tools   = GENERATE(3u, 4u);
@@ -2341,7 +2352,7 @@ TEST_CASE("A banded Type 2 tower retracts each crossing with the filament loaded
     INFO(tools << " tools" << (ramming ? ", ramming" : ", no ramming"));
     const DynamicPrintConfig config     = banded_crossing_config(tools, ramming);
     const auto [out, footprint]          = slice_with_tower_footprint({ make_cube(10., 10., 6.) }, config);
-    REQUIRE(out.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
+    REQUIRE(banded_tower_laid(config, out));
     CHECK(out.find("[wipe_tower_crossing") == std::string::npos); // every placeholder filled
 
     const std::vector<TowerCrossing> crossings = tower_crossings(out, footprint);
@@ -2403,8 +2414,8 @@ TEST_CASE("Retracting for a banded Type 2 tower's crossings leaves every extrusi
     primed_config.set_deserialize_strict({ { "retraction_minimum_travel", "1000" } });
     const std::string retracting_out = slice_with_tower_footprint({ make_cube(10., 10., 6.) }, config).first;
     const std::string primed_out     = slice_with_tower_footprint({ make_cube(10., 10., 6.) }, primed_config).first;
-    REQUIRE(retracting_out.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
-    REQUIRE(primed_out.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
+    REQUIRE(banded_tower_laid(config, retracting_out));
+    REQUIRE(banded_tower_laid(primed_config, primed_out));
     const std::vector<std::array<double, 4>> retracting = extruding_moves(retracting_out);
     const std::vector<std::array<double, 4>> primed     = extruding_moves(primed_out);
     REQUIRE_FALSE(retracting.empty());
