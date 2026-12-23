@@ -4342,6 +4342,8 @@ static BambuBedType to_bambu_bed_type(BedType type)
 
 // Defined further below; used to skip the automatic chamber M141/M191 when the start G-code sets it.
 static bool custom_gcode_sets_temperature(const std::string& gcode, const int mcode_set_temp_dont_wait, const int mcode_set_temp_and_wait, const bool include_g10, int& temp_out);
+// Defined further below; tells whether the slicer has to wait for the nozzle before the start G-code.
+static bool start_gcode_may_wait_for_nozzle(const std::string& gcode);
 
 void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGeneratorCallback thumbnail_cb)
 {
@@ -5632,6 +5634,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         this->_print_first_layer_bed_temperature(file, print, machine_start_gcode, true);
         // Set extruder(s) temperature before and after start G-code.
         this->_print_first_layer_extruder_temperatures(file, print, machine_start_gcode, initial_extruder_id, false);
+        // Then wait for the nozzle (nothing is written when the start G-code sets the temperature itself). Before the
+        // start G-code, not after it: a start G-code without a temperature may still print a prime line.
+        if (!is_bbl_printers && !start_gcode_may_wait_for_nozzle(machine_start_gcode))
+            this->_print_first_layer_extruder_temperatures(file, print, machine_start_gcode, initial_extruder_id, true);
     }
 
     // adds tag for processor
@@ -7293,6 +7299,34 @@ static bool custom_gcode_sets_temperature(
             ;
     }
     return temp_set_by_gcode;
+}
+
+// Whether a start G-code without M104 / M109 may still wait for the nozzle, or heat it, in a way the slicer can't see.
+// True for the wait commands of other firmwares, for calls of G-code stored on the printer, and for any line that is
+// not a G, M or T command (START_PRINT and the like).
+static bool start_gcode_may_wait_for_nozzle(const std::string& gcode)
+{
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        const size_t b = line.find_first_not_of(" \t\r");
+        // Empty lines, comments, and the commands for a host program (OctoPrint's @pause).
+        if (b == std::string::npos || line[b] == ';' || line[b] == '(' || line[b] == '%' || line[b] == '@')
+            continue;
+        const char letter = char(std::toupper(static_cast<unsigned char>(line[b])));
+        if ((letter != 'G' && letter != 'M' && letter != 'T') || b + 1 >= line.size() ||
+            !std::isdigit(static_cast<unsigned char>(line[b + 1])))
+            return true;
+        const int code = std::atoi(line.c_str() + b + 1);
+        if (letter == 'M' &&
+            (code == 6 ||                   // MakerBot, FlashForge, Dremel 3D20 / 3D40: wait for the tool to heat up
+             code == 116 || code == 133 ||  // RepRapFirmware, Repetier: wait for all heaters; MakerBot: wait for the tool
+             code == 98 || code == 32 ||    // RepRapFirmware: run a macro; run a file from the SD card
+             (code >= 810 && code <= 819))) // Marlin: run a stored macro
+            return true;
+        if (letter == 'G' && code == 65) // call a macro
+            return true;
+    }
+    return false;
 }
 
 // Print the machine envelope G-code for the Marlin firmware based on the "machine_max_xxx" parameters.

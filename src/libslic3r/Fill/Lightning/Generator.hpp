@@ -13,6 +13,7 @@
 namespace Slic3r 
 {
 class PrintObject;
+class PrintRegionConfig;
 
 namespace FillLightning
 {
@@ -43,8 +44,16 @@ public:
      * This generator will pre-compute things in preparation of generating
      * Lightning Infill for the infill areas in that mesh. The infill areas must
      * already be calculated at this point.
+     * EdgeSlicer: the trees span the infill areas of all regions, with the density, width and angles of region_config.
      */
-    explicit Generator(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback);
+    Generator(const PrintObject &print_object, const PrintRegionConfig &region_config, const std::function<void()> &throw_on_cancel_callback);
+
+    // EdgeSlicer: the generator of the first region with lightning infill, which owns one more for each other set of
+    // lightning settings in the object. Null when no region prints lightning infill.
+    static std::unique_ptr<Generator> for_regions(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback);
+
+    // EdgeSlicer: of those, the one with the settings of this region.
+    const Generator& for_region(int print_object_region_id) const;
 
     /*!
      * Get a tree of paths generated for a certain layer of the mesh.
@@ -130,6 +139,10 @@ protected:
     std::vector<Layer> m_lightning_layers;
 
     std::vector<BoundingBox> bboxs;
+
+    // Filled by for_regions() in the generator it returns.
+    std::vector<std::unique_ptr<Generator>> m_other_generators;
+    std::vector<const Generator*>           m_generator_of_region; // by print_object_region_id()
 };
 
 } // namespace FillLightning

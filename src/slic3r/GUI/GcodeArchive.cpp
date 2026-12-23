@@ -204,10 +204,10 @@ Meta meta_for_plate(int plate, const std::string& mode)
         m.project_path  = plater->get_project_filename().ToUTF8().data();
         if (auto* model = bundle->printers.get_edited_preset().config.option<ConfigOptionString>("printer_model"))
             m.printer_model = model->value;
-        // Work List (PR 4): the nozzle of every extruder, as the printer preset slices for it.
-        if (auto* nozzles = bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter"))
-            for (double d : nozzles->values)
-                if (std::isfinite(d) && d > 0) m.nozzle_diameters.push_back(d);
+        // Work List (PR 4): the nozzle of every extruder, as the plate is sliced for it: the printer
+        // preset's, or the size this project gives the tool.
+        for (double d : bundle->effective_nozzle_diameters())
+            if (std::isfinite(d) && d > 0) m.nozzle_diameters.push_back(d);
 
         PartPlateList& plates = plater->get_partplate_list();
         const int      index  = (plate >= 0 && plate < plates.get_plate_count()) ? plate : plates.get_curr_plate_index();

@@ -9,6 +9,7 @@ add_executable(${_TEST_NAME}_tests
 	test_infill_retraction_mode.cpp
 	test_overhang_overrides.cpp
 	test_fill.cpp
+	test_lightning_regions.cpp
 	test_narrow_solid_infill.cpp
 	test_flow.cpp
 	test_small_area_infill_flow_compensation.cpp
@@ -148,6 +149,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bridge_controls.cpp
 	test_bridge_anchor.cpp
 	test_first_filament_toolchange.cpp
+	test_start_gcode_nozzle_wait.cpp
 	test_bed_leveling_tool_gcode.cpp
 	test_ironing_overrides.cpp
 	test_bed_temperature.cpp

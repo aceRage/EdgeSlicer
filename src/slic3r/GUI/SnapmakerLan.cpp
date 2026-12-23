@@ -1378,6 +1378,39 @@ void apply_sliced_nozzles(std::vector<FileFilament>& filaments, std::vector<Tool
         }
 }
 
+void restore_gcode_tools(std::vector<FileFilament>& filaments, const WorkListPage::FileMeta& meta, const std::set<int>& used_tools)
+{
+    auto same = [&meta](const FileFilament& f, int tool) {
+        return tool < (int) meta.filament_colours.size() && tool < (int) meta.filament_types.size() &&
+               upper_hex(meta.filament_colours[tool]) == upper_hex(f.color) && meta.filament_types[tool] == f.type;
+    };
+    std::set<int>    left = used_tools;
+    std::vector<int> tools(filaments.size(), -1);
+    size_t           used = 0;
+    // Its own number first, so filaments that did not move (or look the same) keep theirs.
+    for (size_t i = 0; i < filaments.size(); ++i) {
+        used += filaments[i].used ? 1 : 0;
+        if (filaments[i].used && left.count(filaments[i].index) && same(filaments[i], filaments[i].index)) {
+            tools[i] = filaments[i].index;
+            left.erase(tools[i]);
+        }
+    }
+    if (used != used_tools.size())
+        return;
+    for (size_t i = 0; i < filaments.size(); ++i) {
+        if (!filaments[i].used || tools[i] >= 0)
+            continue;
+        const auto it = std::find_if(left.begin(), left.end(), [&](int t) { return same(filaments[i], t); });
+        if (it == left.end())
+            return;
+        tools[i] = *it;
+        left.erase(it);
+    }
+    for (size_t i = 0; i < filaments.size(); ++i)
+        if (tools[i] >= 0 && tools[i] != filaments[i].index)
+            filaments[i].tool = tools[i];
+}
+
 std::string nozzle_misfit(const FileFilament& filament, const Toolhead& head)
 {
     const std::string who = "filament " + std::to_string(filament.index + 1) + " was sliced for a ";
@@ -1468,6 +1501,55 @@ std::vector<int> gcode_mapping(const std::vector<FileFilament>& filaments, const
             out[tool] = mapping[i];
     }
     return out;
+}
+
+void filament_answer_by_tool(json& answer, const std::vector<int>& tool_filaments)
+{
+    if (tool_filaments.empty())
+        return;
+    for (const char* key : { "filament_color", "filament_color_rgba", "filament_color_multi", "filament_type", "filament_weight", "filament_used_mm" }) {
+        const auto it = answer.find(key);
+        if (it == answer.end() || !it->is_array() || it->empty())
+            continue;
+        const json by_filament = *it;
+        const bool amount      = by_filament.front().is_number_float(); // grams, mm: nothing on a tool without a filament
+        json       by_tool     = json::array();
+        for (size_t t = 0; t < std::max(tool_filaments.size(), by_filament.size()); ++t) {
+            const int f = t < tool_filaments.size() ? tool_filaments[t] : -1;
+            if (f >= 0 && (size_t) f < by_filament.size())
+                by_tool.push_back(by_filament[f]);
+            else
+                by_tool.push_back(amount ? json(0.0) : by_filament.front());
+        }
+        *it = by_tool;
+    }
+    // The toolhead the person chose for a filament on the Prepare tab: { "<filament>": "<toolhead>" }.
+    if (const auto it = answer.find("filament_extruder_map"); it != answer.end() && it->is_object()) {
+        json by_tool = json::object();
+        for (size_t t = 0; t < tool_filaments.size(); ++t)
+            if (const auto chosen = it->find(std::to_string(tool_filaments[t])); chosen != it->end())
+                by_tool[std::to_string(t)] = *chosen;
+        *it = by_tool;
+    }
+}
+
+void nozzle_answer_by_filament(json& answer, const std::vector<int>& filament_nozzles)
+{
+    for (const char* key : { "nozzle_info", "nozzle_diameters" }) {
+        const auto it = answer.find(key);
+        if (it == answer.end() || !it->is_array())
+            continue;
+        const json by_nozzle = *it;
+        for (size_t f = 0; f < filament_nozzles.size(); ++f) {
+            const int n = filament_nozzles[f];
+            if (n < 0 || (size_t) n >= by_nozzle.size())
+                continue;
+            if (f < it->size())
+                (*it)[f] = by_nozzle[n];
+            else if (f == it->size())
+                it->push_back(by_nozzle[n]);
+        }
+    }
 }
 
 // The macros for one mapping, without the start: mapping[t] is the toolhead that prints the G-code's
