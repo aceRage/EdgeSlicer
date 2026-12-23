@@ -11431,6 +11431,9 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
             shader->set_uniform("env_view_to_world", Matrix3d(view_rot.transpose()));
             shader->set_uniform("env_ortho", camera.get_type() == Camera::EType::Ortho);
         }
+        // GLVolumeCollection::render() restarts the shader per volume, which binds the parked units' fallback
+        // textures again; it binds the map again after that, as it does the shadow map.
+        m_volumes.set_env_map_texture(env_map_id);
 
         const Size&   cvn_size = get_canvas_size();
         switch (type)
@@ -11532,6 +11535,7 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
             glsafe(::glActiveTexture(GL_TEXTURE0 + REALISTIC_ENV_MAP_TEXTURE_UNIT));
             glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
             glsafe(::glActiveTexture(GL_TEXTURE0));
+            m_volumes.set_env_map_texture(0);
         }
         if (shader->get_name() == "phong")
             shader->set_uniform("use_env_map", false);

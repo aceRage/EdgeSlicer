@@ -1182,6 +1182,13 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType      type,
             glsafe(::glBindTexture(GL_TEXTURE_2D, (GLuint) m_shadow_map_tex));
             glsafe(::glActiveTexture(GL_TEXTURE0));
         }
+        // OrcaSlicer #18534: the environment map likewise; start_using() parks the white fallback on unit 6,
+        // which would make every map reflect plain white.
+        if (m_env_map_tex != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE6));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, (GLuint) m_env_map_tex));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+        }
         // BOOST_LOG_TRIVIAL(info) << boost::format("set uniform_color to {%1%, %2%, %3%, %4%}, with_outline=%5%, selected %6%")
         //     %volume.first->render_color[0]%volume.first->render_color[1]%volume.first->render_color[2]%volume.first->render_color[3]
         //     %with_outline%volume.first->selected;
