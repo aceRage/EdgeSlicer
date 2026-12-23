@@ -16,6 +16,7 @@
 #include <string>
 
 using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
 using namespace Slic3r::Test;
 
 namespace {
@@ -157,10 +158,10 @@ TEST_CASE("Resonance avoidance does not lift a wall past the max print speed", "
                                     { "max_resonance_avoidance_speed", "120" }, { "outer_wall_speed", "110" }, { "initial_layer_speed", "60" },
                                     { "small_perimeter_speed", "110" } });
     // The nearer way out of the band is up.
-    CHECK(peak_speed(Test::slice({ TestMesh::cube_20x20x20 }, config), config, -1, "Outer wall") == Approx(120.).margin(F_ROUNDING));
+    CHECK_THAT(peak_speed(Test::slice({ TestMesh::cube_20x20x20 }, config), config, -1, "Outer wall"), WithinAbs(120., F_ROUNDING));
     // Not with a filament that may not: down, though 110 is in the upper half.
     config.set_deserialize_strict({ { "filament_max_print_speed", "115" } });
-    CHECK(peak_speed(Test::slice({ TestMesh::cube_20x20x20 }, config), config, -1, "Outer wall") == Approx(70.).margin(F_ROUNDING));
+    CHECK_THAT(peak_speed(Test::slice({ TestMesh::cube_20x20x20 }, config), config, -1, "Outer wall"), WithinAbs(70., F_ROUNDING));
 }
 
 TEST_CASE("Each filament keeps its own max print speed, on the prime tower too", "[FilamentMaxPrintSpeed][GCode]")
@@ -173,8 +174,8 @@ TEST_CASE("Each filament keeps its own max print speed, on the prime tower too",
                                         { "change_filament_gcode", "T{next_extruder}" }, { "prime_tower_brim_width", "4" },
                                         { "wipe_tower_x", "15" }, { "wipe_tower_y", "15" }, { "prime_tower_width", "35" } });
         const std::string gcode = slice_two_cubes(config);
-        CHECK(peak_speed(gcode, config, 0) == Approx(20.).margin(F_ROUNDING));
-        CHECK(peak_speed(gcode, config, 1) == Approx(45.).margin(F_ROUNDING));
+        CHECK_THAT(peak_speed(gcode, config, 0), WithinAbs(20., F_ROUNDING));
+        CHECK_THAT(peak_speed(gcode, config, 1), WithinAbs(45., F_ROUNDING));
         if (std::string(tower) == "none")
             continue;
         // The tower's wall and fill are laid at the limit; its purge lines keep their own speed.
@@ -217,7 +218,7 @@ TEST_CASE("Layer time smoothing speeds up only to the max print speed", "[Filame
     CHECK(slice("off", "0,0") <= 40. + F_ROUNDING);
     CHECK(slice("speed_up_all", "0,0") > 60.);
     // The limit of the filament that prints (2), not of filament 1.
-    CHECK(slice("speed_up_all", "10,50") == Approx(50.).margin(1.));
+    CHECK_THAT(slice("speed_up_all", "10,50"), WithinAbs(50., 1.));
     CHECK(slice("speed_up_all", "10,50") <= 50. + F_ROUNDING);
     // A limit below the feature speeds: nothing is sped up.
     CHECK(slice("speed_up_all", "0,30") <= 30. + F_ROUNDING);
@@ -267,7 +268,7 @@ TEST_CASE("Max print speed is stored and calibrated like the flow limit", "[Fila
     DynamicPrintConfig config = fast_config();
     config.set_deserialize_strict({ { "filament_max_print_speed", "35" } });
     // The pressure advance test is sized to what the filament prints at.
-    CHECK(CalibPressureAdvance::find_optimal_PA_speed(config, 0.45, 0.2, 0) == Approx(35.));
+    CHECK_THAT(CalibPressureAdvance::find_optimal_PA_speed(config, 0.45, 0.2, 0), WithinAbs(35., 1e-6));
     // The speed and flow tests run past it.
     config.option<ConfigOptionFloats>("filament_max_print_speed")->values = { 35., 50. };
     calib_lift_filament_speed_limits(config);
