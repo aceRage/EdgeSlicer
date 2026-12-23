@@ -3771,6 +3771,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_curr_print = print;
     m_overhang_layers_cache.valid = false;
     m_skirt_group_done.clear();
+    m_infill_vibration.reset();
 
     GCodeWriter::full_gcode_comment = print->config().gcode_comments;
     CNumericLocalesSetter locales_setter;
@@ -3903,6 +3904,10 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
             print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, rod_warning.string,
                                            PrintStateBase::SlicingByObjectGantryReach);
     }
+    // EDGE: infill that makes the printer vibrate, on any printer (Bambu Studio warns on the H3C and P3C only).
+    if (m_infill_vibration.found())
+        print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, m_infill_vibration.message(),
+                                       PrintStateBase::SlicingInfillVibration);
     m_processor.result().timelapse_warning_code        = m_timelapse_warning_code;
     m_processor.result().support_traditional_timelapse = m_support_traditional_timelapse;
 
@@ -13378,6 +13383,10 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             gcode += m_writer.set_jerk_xy(jerk);
         }
     }
+    // The writer's value, not acceleration_i: the machine limit is applied there. 0 = acceleration control is off, so the
+    // printer's own setting is in force and the slicer does not know it.
+    if (acceleration_i > 0 && path.role() == erInternalInfill)
+        m_infill_vibration.note(m_config.sparse_infill_pattern.value, m_writer.last_print_acceleration());
 
     // calculate effective extrusion length per distance unit (e_per_mm)
     // Historical get_at(0) is wrong for any multi-filament printer with different
