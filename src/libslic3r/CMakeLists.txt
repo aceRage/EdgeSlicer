@@ -683,6 +683,8 @@ set(lisbslic3r_sources
     PrintMode.cpp
     PrintMode.hpp
     PrintBase.cpp
+    InfillVibration.cpp
+    InfillVibration.hpp
     MemoryGuardPolicy.hpp
     MemoryMode.cpp
     MemoryMode.hpp

@@ -138,6 +138,7 @@
 #include "libslic3r/SliceCompare/Snapshot.hpp"
 #include "slic3r/GUI/SliceCompare/SliceCompareFrame.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/MemoryGuardPolicy.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/NozzleProcess.hpp"
@@ -16980,6 +16981,7 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     // EdgeSlicer: a new or loaded project asks the per-session setting questions afresh (the
     // remembered "No" answers to the support top Z distance offer).
     ConfigManipulation::clear_session_prompts();
+    notification_manager->forget_closed_infill_vibration_notifications();
     // The nozzle-HRC toast manages its own lifecycle (its type is not part of
     // the slicing warning sweep) and must not outlive the project it described.
     notification_manager->close_notification_of_type(NotificationType::NozzleHrcWarning);
@@ -19804,7 +19806,10 @@ void Plater::priv::on_slicing_update(SlicingStatusEvent &evt)
         }
         // Now process state.warnings.
         for (auto const& warning : state.warnings) {
-            if (warning.current) {
+            if (warning.current && warning.message_id == PrintStateBase::SlicingInfillVibration) {
+                // A notice only: not added to current_warnings, which the export shows in a dialog.
+                notification_manager->push_infill_vibration_notification(warning.message, object_id, warning_step);
+            } else if (warning.current) {
                 NotificationManager::NotificationLevel notif_level = NotificationManager::NotificationLevel::WarningNotificationLevel;
                 if (evt.status.message_type == PrintStateBase::SlicingNotificationType::SlicingReplaceInitEmptyLayers || evt.status.message_type == PrintStateBase::SlicingNotificationType::SlicingEmptyGcodeLayers
                     // Snapmaker (feedrate guard): a print speed setting resolved to something the
@@ -30535,6 +30540,25 @@ void Plater::sync_print_seq_warning_notification()
     } else {
         notify_manager->bbl_close_seqprintinfo_notification();
     }
+}
+
+void Plater::sync_infill_vibration_notification()
+{
+    NotificationManager* notify_manager = get_notification_manager();
+    if (notify_manager == nullptr)
+        return;
+    notify_manager->close_infill_vibration_notification();
+    // Turned on again: also for a notice the user closed before.
+    notify_manager->forget_closed_infill_vibration_notifications();
+    const Print* print = p->printer_technology == ptFFF ? p->background_process.fff_print() : nullptr;
+    if (print == nullptr)
+        return;
+    const PrintStateBase::StateWithWarnings state = print->step_state_with_warnings(psGCodeExport);
+    if (state.state != PrintStateBase::DONE)
+        return;
+    for (const PrintStateBase::Warning& warning : state.warnings)
+        if (warning.current && warning.message_id == PrintStateBase::SlicingInfillVibration)
+            notify_manager->push_infill_vibration_notification(warning.message, print->id(), psGCodeExport);
 }
 
 void Plater::check_seq_print_caution(bool all_plates)

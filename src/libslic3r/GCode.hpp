@@ -4,6 +4,7 @@
 #include "libslic3r.h"
 #include "ExPolygon.hpp"
 #include "GCodeWriter.hpp"
+#include "InfillVibration.hpp"
 #include "Layer.hpp"
 #include "Point.hpp"
 #include "PlaceholderParser.hpp"
@@ -938,6 +939,8 @@ private:
     std::pair<const PrintObject*, Point> m_last_obj_copy;
 
     int m_timelapse_warning_code = 0;
+    // The sparse infill of this export that makes the printer vibrate; read-only on the G-code. Fed by _extrude().
+    InfillVibrationCheck m_infill_vibration;
     bool m_support_traditional_timelapse = true;
     // BBS: this export gets Bambu's idle-nozzle pre-cooling (GCode/PreCoolingInjector); set in _do_export.
     bool m_pre_cooling_markers = false;
