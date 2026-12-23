@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -1094,4 +1095,100 @@ TEST_CASE("Layer time speed smoothing: eligible-only bisection reaches an in-ran
     // 1800 * 7/3 = 4200.
     REQUIRE(feedrate_of(bodies[2], "TYPE:Sparse infill") == 4200);
     REQUIRE(count_of(bodies[2], "F4200") == 21);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Absolute E: the same layers have to come out with the same speeds as with relative E.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// A layer of `repeats` moves of 10 mm, each extruding 0.25 mm of filament, then a retraction, the E reset the writer
+// adds after it with absolute E, a travel and the unretraction. The E steps are exact in binary.
+std::string layer_with_e(bool relative_e, int repeats, const std::string &role)
+{
+    std::ostringstream oss;
+    double             e = 0.;
+    const auto extrude = [&](double de) { e += de; oss << " E" << (relative_e ? de : e); };
+    oss << "G92 X0\n;TYPE:" << role << "\nG1 F6000\n";
+    for (int i = 0; i < repeats; ++i) {
+        oss << "G1 X" << 10 * (i + 1);
+        extrude(0.25);
+        oss << "\n";
+    }
+    oss << "G1";
+    extrude(-0.5);
+    oss << " F1800\n";
+    if (!relative_e)
+        oss << "G92 E0\n";
+    e = 0.;
+    oss << "G1 X0 F9000\nG1";
+    extrude(0.5);
+    oss << " F1800\n";
+    if (!relative_e)
+        oss << "G92 E0\n";
+    return oss.str();
+}
+
+// The output without the E words and the E resets, which are all that may differ.
+std::string without_e(const std::string &gcode)
+{
+    std::string        out;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind("G92 E", 0) == 0)
+            continue;
+        if (const size_t e = line.find(" E"); line.rfind("G1", 0) == 0 && e != std::string::npos) {
+            const size_t end = line.find(' ', e + 1);
+            line.erase(e, end == std::string::npos ? std::string::npos : end - e);
+        }
+        out += line + "\n";
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Layer time speed smoothing: absolute E gives the same speeds as relative E", "[LayerTimeSpeedSmoothing][GCode][AbsoluteE]")
+{
+    const LayerTimeSpeedSmoothMode mode = GENERATE(ltssmSpeedUpExcludeOuter, ltssmSpeedUpAll, ltssmSlowDown);
+    // 0.25 mm of 1.75 mm filament on 10 mm is 0.0601 mm3/mm: at 100 mm/s 6 mm3/s. The low limit caps the speed-up.
+    const double max_volumetric_speed = GENERATE(8., 1000.);
+    const std::string role            = GENERATE(std::string("Sparse infill"), std::string("Outer wall"));
+    CAPTURE(int(mode), max_volumetric_speed, role);
+
+    const auto smoothed = [&](bool relative_e) {
+        PrintConfig cfg;
+        cfg.layer_time_speed_smoothing.value         = mode;
+        cfg.layer_time_speed_max_variation.value     = 25.;
+        cfg.layer_time_speed_max_speedup.value       = 100.;
+        cfg.layer_time_speed_max_slowdown.value      = 100.;
+        cfg.layer_time_speed_max_time_increase.value = 100.;
+        cfg.layer_time_speed_slowdown_scope.value    = ltssAll;
+        cfg.filament_diameter.values                 = { 1.75 };
+        cfg.filament_max_volumetric_speed.values     = { max_volumetric_speed };
+        cfg.use_relative_e_distances.value           = relative_e;
+        cfg.slow_down_for_layer_cooling.values       = { false };
+        cfg.slow_down_layer_time.values              = { 0. };
+        cfg.slow_down_min_speed.values               = { 10. };
+
+        LayerTimeSpeedSmoothingFilter filter(cfg);
+        // Short, long and short layers, so every mode has one to change.
+        const int repeats[] = { 20, 20, 40, 10, 20, 20 };
+        for (size_t i = 0; i + 1 < std::size(repeats); ++i)
+            REQUIRE(filter.process_layer(layer_with_e(relative_e, repeats[i], role), i, false).empty());
+        return filter.process_layer(layer_with_e(relative_e, repeats[std::size(repeats) - 1], role), std::size(repeats) - 1, true);
+    };
+
+    const std::string relative = smoothed(true);
+    const std::string absolute = smoothed(false);
+    CHECK(without_e(absolute) == without_e(relative));
+    // No line falls to the 10 mm/s floor.
+    CHECK(count_of(absolute, "F600\n") == 0);
+    // The comparison means something: every mode changes a layer, but for the outer wall it was told to leave alone.
+    const size_t untouched = count_of(relative, "factor=1.000");
+    if (mode == ltssmSpeedUpExcludeOuter && role == "Outer wall")
+        CHECK(count_of(relative, "F6000") == 6);
+    else
+        CHECK(untouched < 6);
 }
