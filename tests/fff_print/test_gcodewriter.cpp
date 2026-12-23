@@ -742,6 +742,17 @@ TEST_CASE("Manual filament change emits MANUAL_TOOL_CHANGE on Bambu Lab printers
     CHECK(gcode.find("M1020") == std::string::npos);
 }
 
+// Port OrcaSlicer #18413: Anycubic's Klipper port does not strip a ';' glued to ADVANCE=,
+// so it reads "0.04;" as not a number and sets pressure advance to 0.
+TEST_CASE("Klipper SET_PRESSURE_ADVANCE keeps a space before the comment", "[GCodeWriter][Klipper][PressureAdvance]")
+{
+    GCodeWriter writer;
+    writer.config.gcode_flavor.value = gcfKlipper;
+    const std::string out = writer.set_pressure_advance(0.04);
+    CHECK(out == "SET_PRESSURE_ADVANCE ADVANCE=0.04 ; Override pressure advance value\n");
+    CHECK(out.find("0.04;") == std::string::npos);
+}
+
 // Orca #11582 / #11616: power loss recovery follows the printer profile. Bambu Lab printers keep
 // the exact lines Bambu Studio writes (their profiles enable it), Marlin 2 gets M413, and
 // "printer configuration" or any other firmware gets nothing.
