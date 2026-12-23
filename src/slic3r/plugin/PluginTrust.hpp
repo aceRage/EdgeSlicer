@@ -75,6 +75,10 @@ struct TrustStore
     std::vector<Pin>                 pins;
     std::vector<UnsandboxedOverride> unsandboxed;
     std::vector<UnconfinedChoice>    unconfined;
+    // The preference python_plugins_allow_unconfined once more, in the one file every EdgeSlicer on
+    // this data folder reads afresh: the app config is read at start only, so without this a second
+    // instance would go on after the first turned the mode off. Both must say yes.
+    bool                             allow_unconfined{false};
     std::vector<LanDecision>         lan;
     // Owner 2026-12-01 (localhost relay): services on this computer, same shape as lan.
     std::vector<LanDecision>         localhost;
@@ -188,6 +192,9 @@ bool clear_unsandboxed(const std::string& plugin_key, std::string& error);
 bool is_unconfined(const std::string& plugin_key, const std::string& sha256);
 bool set_unconfined(const std::string& plugin_key, const std::string& sha256, const std::string& version, std::string& error);
 bool clear_unconfined(const std::string& plugin_key, std::string& error);
+// TrustStore::allow_unconfined, read from disk. False on a corrupt or missing trust.json.
+bool unconfined_allowed();
+bool set_unconfined_allowed(bool allowed, std::string& error);
 // The plugin keys with an entry (any hash), for the global-off path and the Home line.
 std::vector<std::string> unconfined_plugin_keys();
 bool has_unconfined_entry(const std::string& plugin_key);

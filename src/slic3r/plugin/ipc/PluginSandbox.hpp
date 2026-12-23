@@ -101,6 +101,12 @@ struct SandboxSpec
     // a job that only kills on close (4 GiB cap, D7). Part of the spec equality, so switching either
     // way restarts the helper and an unconfined and a sandboxed plugin never share one.
     bool unconfined = false;
+    // Only with `unconfined`: the plugin's own packages folder (plugin_private::packages_dir). The helper
+    // puts it on sys.path instead of the shared one and never works it out itself. It is in no path list
+    // of a sandboxed spec.
+    std::string private_packages;
+    // Not sent: the tree hash the choice was found for (what the watch compares with trust.json).
+    std::string unconfined_sha256;
 };
 
 struct SandboxReport
@@ -190,6 +196,12 @@ bool unconfined_switch_available(const std::string& plugin_key);
 // trust.json "unconfined" entry for exactly the plugin's current tree hash. Hashes the tree only when
 // the key is on and an entry for the key exists; false (sandboxed) on any doubt.
 bool unconfined_effective(const std::string& plugin_key);
+// The choice counts (as above), whether or not the plugin's packages are in place yet. A plugin with
+// Python requirements runs without the sandbox only once they are in its own folder; until then, or
+// when that failed, it runs sandboxed.
+bool unconfined_chosen(const std::string& plugin_key);
+// The preference and its copy in trust.json (TrustStore::allow_unconfined) both say yes.
+bool unconfined_mode_allowed();
 // Records / drops the user's choice for the plugin's current files (UM-2's dialog and card call these;
 // UM-1 has no UI). set fails when the platform is unsupported, the global key is off, or the plugin
 // is not trusted. `shown_sha256` (unconfined_choice_hash() taken before the question was shown): the

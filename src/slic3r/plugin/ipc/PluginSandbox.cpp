@@ -16,6 +16,7 @@
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginPreferences.hpp>
+#include <slic3r/plugin/PluginPrivatePackages.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 
@@ -167,6 +168,7 @@ nlohmann::json sandbox_spec_to_json(const SandboxSpec& spec)
         {"allow_localhost", spec.allow_localhost},
         {"relay_hosts", spec.relay_hosts},
         {"unconfined", spec.unconfined},
+        {"private_packages", spec.unconfined ? spec.private_packages : std::string()},
     };
 }
 
@@ -196,6 +198,9 @@ bool sandbox_spec_from_json(const nlohmann::json& json, SandboxSpec& spec, std::
     {
         const auto it   = json.find("unconfined");
         spec.unconfined = it != json.end() && it->is_boolean() && it->get<bool>();
+        const auto own = json.find("private_packages");
+        if (spec.unconfined && own != json.end() && own->is_string())
+            spec.private_packages = own->get<std::string>();
     }
     if (json.contains("extra_paths") && json["extra_paths"].is_array()) {
         for (const auto& item : json["extra_paths"]) {
@@ -245,6 +250,7 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
     if (a.plugin_key != b.plugin_key || a.python_home != b.python_home || a.plugin_root != b.plugin_root || a.write_root != b.write_root ||
         a.data_dir != b.data_dir || a.allow_network != b.allow_network || a.allow_lan != b.allow_lan ||
         a.allow_localhost != b.allow_localhost || a.allow_exec != b.allow_exec || a.unconfined != b.unconfined ||
+        a.private_packages != b.private_packages ||
         a.dev_seatbelt_probe != b.dev_seatbelt_probe || a.shared_runtime_paths != b.shared_runtime_paths ||
         a.shared_runtime_withdrawn != b.shared_runtime_withdrawn)
         return false;
@@ -629,6 +635,15 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
     if (path_exists(resources))
         add_unique_path(spec.extra_paths, resources, false);
 
+#ifdef _WIN32
+    // The certificates SSL_CERT_FILE names (PluginHostProcess.cpp, helper_ca_bundle_path).
+    const std::string ca_dir = PythonInterpreter::ca_dir();
+    if (ensure_grant_directory(ca_dir))
+        add_unique_path(spec.extra_paths, ca_dir, false);
+#else
+    const std::string ca_dir;
+#endif
+
     // H5: trust.json is NOT granted. The helper checks the plugin tree against the hash Edge
     // verified (sent with every load), so it never needs the trust list.
 
@@ -664,7 +679,7 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
     // Shared runtime trees (python, the helper folder, shared packages, resources): read-only for
     // every plugin. Only those the narrowing kept whole count; one it dropped or split is withdrawn.
     std::vector<std::string> shared_candidates;
-    for (const std::string& path : {helper_dir.string(), packages, resources})
+    for (const std::string& path : {helper_dir.string(), packages, resources, ca_dir})
         if (!path.empty() && path_exists(path))
             shared_candidates.push_back(path);
     narrow_with_cache(spec, descriptor);
@@ -681,7 +696,9 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
     // Unsandboxed mode: the helper connects directly (no LAN / localhost questions, no relay) and
     // the OS does not limit its network. The folder lists stay for the log; nothing is granted.
     if (!descriptor.plugin_key.empty() && unconfined_effective(descriptor.plugin_key)) {
-        spec.unconfined       = true;
+        spec.unconfined        = true;
+        spec.unconfined_sha256 = unsandboxed_bind_hash(descriptor.plugin_key);
+        spec.private_packages  = plugin_private::packages_dir(descriptor.plugin_key, spec.unconfined_sha256).string();
         spec.allow_network    = true;
         spec.allow_lan        = false;
         spec.lan_wanted       = false;
@@ -742,7 +759,23 @@ void narrow_grants_around_secret_stores(SandboxSpec& spec)
         for (SandboxPath& c : children)
             add_unique_path(narrowed, c.path, c.write, c.low_label, c.fail_closed_low, c.own_storage);
     }
-    spec.extra_paths = std::move(narrowed);
+    // Other plugins: their data is out of reach, and code that they or EdgeSlicer import is never
+    // writable, whatever folder the user granted.
+    std::vector<SandboxPath> guarded;
+    for (SandboxPath& grant : narrowed) {
+        const auto reach = grant.own_storage ? PluginAuditManager::PluginFolderReach::Any :
+                                               PluginAuditManager::plugin_folder_reach(grant.path, spec.plugin_key);
+        if (reach == PluginAuditManager::PluginFolderReach::NoAccess) {
+            BOOST_LOG_TRIVIAL(warning) << "Plugin sandbox: grant dropped, it is another plugin's data: " << grant.path;
+            continue;
+        }
+        if (reach == PluginAuditManager::PluginFolderReach::NoWrite && grant.write) {
+            BOOST_LOG_TRIVIAL(warning) << "Plugin sandbox: grant made read-only, plugins import code from there: " << grant.path;
+            grant.write = grant.low_label = grant.fail_closed_low = false;
+        }
+        guarded.push_back(std::move(grant));
+    }
+    spec.extra_paths = std::move(guarded);
     for (std::string* root : {&spec.plugin_root, &spec.write_root})
         if (!root->empty() && PluginAuditManager::grant_reaches_secret_store(*root)) {
             BOOST_LOG_TRIVIAL(warning) << "Plugin sandbox: root dropped, it reaches an EdgeSlicer secret store: " << *root;
@@ -1157,7 +1190,7 @@ bool unconfined_platform_supported()
 
 bool unconfined_switch_available(const std::string& plugin_key)
 {
-    if (plugin_key.empty() || !unconfined_platform_supported() || !plugin_prefs::enabled(plugin_prefs::k_allow_unconfined))
+    if (plugin_key.empty() || !unconfined_mode_allowed())
         return false;
     PluginDescriptor descriptor;
     if (!PluginManager::instance().try_get_plugin_descriptor(plugin_key, descriptor))
@@ -1165,10 +1198,25 @@ bool unconfined_switch_available(const std::string& plugin_key)
     return plugin_trust::evaluate(descriptor).allowed();
 }
 
+bool unconfined_mode_allowed()
+{
+    return !in_child_process() && unconfined_platform_supported() && plugin_prefs::enabled(plugin_prefs::k_allow_unconfined) &&
+           plugin_trust::unconfined_allowed();
+}
+
 bool unconfined_effective(const std::string& plugin_key)
 {
-    if (plugin_key.empty() || in_child_process() || !unconfined_platform_supported() ||
-        !plugin_prefs::enabled(plugin_prefs::k_allow_unconfined))
+    if (!unconfined_chosen(plugin_key))
+        return false;
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(plugin_key, descriptor) || descriptor.dependencies.empty())
+        return true;
+    return plugin_private::ready(plugin_key, unsandboxed_bind_hash(plugin_key));
+}
+
+bool unconfined_chosen(const std::string& plugin_key)
+{
+    if (plugin_key.empty() || !unconfined_mode_allowed())
         return false;
     // Cheap first: no entry for the key, no tree hash.
     if (!plugin_trust::has_unconfined_entry(plugin_key))
@@ -1208,6 +1256,8 @@ bool choose_sandboxed(const std::string& plugin_key, std::string& error)
     if (!plugin_trust::clear_unconfined(plugin_key, error))
         return false;
     BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << plugin_key << " runs in the sandbox again (the user's choice)";
+    // Its packages folder, unless its helper still runs: the client deletes it once that has ended.
+    plugin_private::sweep();
     return true;
 }
 

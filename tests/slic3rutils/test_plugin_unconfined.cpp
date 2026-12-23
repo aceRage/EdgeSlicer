@@ -32,6 +32,7 @@
 #include <slic3r/plugin/ipc/PluginSandbox.hpp>
 
 #include <boost/filesystem.hpp>
+#include <boost/nowide/cstdlib.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
@@ -70,8 +71,16 @@ void write_file(const fs::path& path, const std::string& text)
 // The global key, for this process only; cleared on scope exit (default: off).
 struct ScopedAllowUnconfined
 {
-    explicit ScopedAllowUnconfined(int value) { plugin_prefs::set_override_for_testing(plugin_prefs::k_allow_unconfined, value); }
-    void set(int value) { plugin_prefs::set_override_for_testing(plugin_prefs::k_allow_unconfined, value); }
+    explicit ScopedAllowUnconfined(int value) { set(value); }
+    // The preference and, when it is on, its copy in trust.json, as Preferences does. The data folder of
+    // the test must be set before.
+    void set(int value)
+    {
+        plugin_prefs::set_override_for_testing(plugin_prefs::k_allow_unconfined, value);
+        std::string error;
+        if (value > 0)
+            plugin_trust::set_unconfined_allowed(true, error);
+    }
     ~ScopedAllowUnconfined() { plugin_prefs::set_override_for_testing(plugin_prefs::k_allow_unconfined, -1); }
 };
 
@@ -257,6 +266,7 @@ TEST_CASE("UM-1: SandboxSpec::unconfined restarts the helper and travels only fr
     a.plugin_key                = "Um1_Spec";
     plugin_ipc::SandboxSpec b   = a;
     b.unconfined                = true;
+    b.private_packages          = "C:/data/python/packages_private/Um1_Spec-0123456789abcdef/cp312";
     CHECK_FALSE(plugin_ipc::sandbox_specs_equal(a, b));
     CHECK(plugin_ipc::sandbox_specs_equal(a, a));
 
@@ -264,8 +274,10 @@ TEST_CASE("UM-1: SandboxSpec::unconfined restarts the helper and travels only fr
     std::string             error;
     REQUIRE(plugin_ipc::sandbox_spec_from_json(plugin_ipc::sandbox_spec_to_json(b), back, error));
     CHECK(back.unconfined);
+    CHECK(back.private_packages == b.private_packages);
     REQUIRE(plugin_ipc::sandbox_spec_from_json(plugin_ipc::sandbox_spec_to_json(a), back, error));
     CHECK_FALSE(back.unconfined);
+    CHECK(back.private_packages.empty());
     // A wrongly typed field is "sandboxed".
     for (const json& bad : {json("yes"), json(1), json::object(), json(nullptr)}) {
         json doc          = plugin_ipc::sandbox_spec_to_json(a);
@@ -938,6 +950,12 @@ TEST_CASE("UM-1: a sandboxed plugin next to an unsandboxed one keeps its confine
                        "            with open(os.path.join(DD, 'orca_plugins', 'plugin_data', k, 'note.txt'), 'a') as f:\n"
                        "                f.write('x')\n"
                        "        t('own', lambda: store('" + key + "'))\n"
+                       "        out['localappdata'] = os.environ.get('LOCALAPPDATA', '')\n"
+                       "        out['userprofile'] = os.environ.get('USERPROFILE', '')\n"
+                       "        out['token'] = os.environ.get('EDGE_MCP_TOKEN', '')\n"
+                       "        out['ca'] = os.environ.get('SSL_CERT_FILE', '')\n"
+                       "        t('ca_read', lambda: open(out['ca'], 'rb').read())\n"
+                       "        t('ca_write', lambda: open(out['ca'], 'ab').write(b'x'))\n"
                        "        t('peer', lambda: store('" + (key == boxed ? free : boxed) + "'))\n" + tag);
         // Two loaded plugins may not share a capability name.
         const std::string cap = "return \"Probe\"";
@@ -952,6 +970,7 @@ TEST_CASE("UM-1: a sandboxed plugin next to an unsandboxed one keeps its confine
         REQUIRE(manager.wait_for_plugin_load(key, std::chrono::seconds(150), error));
     }
     REQUIRE(plugin_ipc::choose_unconfined(free, error));
+    ScopedEnvVar      token("EDGE_MCP_TOKEN", "not-for-plugins");
 
     PluginHostClient& client = PluginHostClient::instance();
     ScopedWindowed    parked(boxed); // as with a page or window open: its helper stays alive
@@ -960,6 +979,22 @@ TEST_CASE("UM-1: a sandboxed plugin next to an unsandboxed one keeps its confine
     const json other = run_probe(manager, free, free);
     CHECK(other.value("model_downloads", "") == "ok");
     CHECK(client.helper_runs_without_sandbox(free));
+#ifdef _WIN32
+    // M1: started while the sandboxed one is parked, it must not get that plugin's folder.
+    const std::string real_local = boost::nowide::getenv("LOCALAPPDATA") ? boost::nowide::getenv("LOCALAPPDATA") : "";
+    CHECK(first.value("localappdata", "") != real_local);
+    CHECK(other.value("localappdata", "") == real_local);
+    // L3: the user's environment; EdgeSlicer's own entries stay out of both.
+    CHECK(first.value("userprofile", "") == "");
+    CHECK(other.value("userprofile", "") == std::string(boost::nowide::getenv("USERPROFILE") ? boost::nowide::getenv("USERPROFILE") : ""));
+    // M2: the certificates are where no package install goes, for the sandboxed helper only.
+    CHECK(fs::path(first.value("ca", "")).parent_path().filename() == "ca");
+    CHECK(first.value("ca_read", "") == "ok");
+    CHECK(first.value("ca_write", "") != "ok");
+    CHECK(other.value("ca", "") == std::string(boost::nowide::getenv("SSL_CERT_FILE") ? boost::nowide::getenv("SSL_CERT_FILE") : ""));
+#endif
+    CHECK(first.value("token", "") == "");
+    CHECK(other.value("token", "") == "");
     // Both are alive now, each with its own token.
     CHECK(client.helper_sandbox_status(boxed).confinement == HostConfinement::Confined);
     CHECK_FALSE(client.helper_runs_without_sandbox(boxed));

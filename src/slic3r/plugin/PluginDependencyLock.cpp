@@ -447,7 +447,7 @@ bool was_declined(const std::string& plugin_key, const std::string& fingerprint)
     return text == fingerprint;
 }
 
-bool install_plugin_dependencies(const PluginDescriptor& descriptor, std::string& error)
+bool install_plugin_dependencies(const PluginDescriptor& descriptor, std::string& error, const std::string& target_dir)
 {
     const std::vector<std::string>& requirements = descriptor.dependencies;
     if (requirements.empty())
@@ -463,11 +463,13 @@ bool install_plugin_dependencies(const PluginDescriptor& descriptor, std::string
         installer = g_installer;
     }
     if (!installer)
-        installer = [](const std::vector<std::string>& lines, std::string& err) { return plugin_loader::install_packages(lines, err); };
+        installer = [](const std::vector<std::string>& lines, const std::string& target, std::string& err) {
+            return plugin_loader::install_packages(lines, err, target);
+        };
 
     // Pinned and hashed: today's path, no prompt.
     if (requirements_are_locked(requirements))
-        return installer(requirements, error);
+        return installer(requirements, target_dir, error);
 
     // The plugin's strings are checked before uv sees them: no options (--index-url, -r, -e),
     // no URLs or paths, no line breaks.
@@ -487,7 +489,7 @@ bool install_plugin_dependencies(const PluginDescriptor& descriptor, std::string
     std::string    lock_error;
     if (load_trusted_lock(descriptor.plugin_key, requirements, fingerprint, lock, lock_error)) {
         BOOST_LOG_TRIVIAL(info) << "Plugin " << descriptor.plugin_key << ": installing its Python packages from the approved lock";
-        return installer(lock_lines(lock), error);
+        return installer(lock_lines(lock), target_dir, error);
     }
     boost::system::error_code ec;
     if (fs::exists(lock_path(descriptor.plugin_key), ec))
@@ -542,7 +544,7 @@ bool install_plugin_dependencies(const PluginDescriptor& descriptor, std::string
     }
     forget_declined(descriptor.plugin_key);
     BOOST_LOG_TRIVIAL(info) << "Plugin " << descriptor.plugin_key << ": " << lock.packages.size() << " Python package(s) approved and locked";
-    return installer(lock_lines(lock), error);
+    return installer(lock_lines(lock), target_dir, error);
 }
 
 void set_resolver_for_testing(Resolver resolver)

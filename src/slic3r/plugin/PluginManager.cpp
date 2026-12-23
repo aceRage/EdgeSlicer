@@ -17,6 +17,7 @@
 #include "PluginImportStaging.hpp"
 #include "HostedPluginImport.hpp"
 #include "PluginAuditManager.hpp"
+#include "PluginPrivatePackages.hpp"
 #include "PluginTrust.hpp"
 #include "host/PluginHostUi.hpp"
 #include "PyPluginTrampoline.hpp"
@@ -2286,6 +2287,7 @@ bool PluginManager::delete_installed_plugin_package(const PluginDescriptor& plug
         std::string choice_error;
         if (plugin_trust::has_unconfined_entry(plugin.plugin_key) && !plugin_trust::clear_unconfined(plugin.plugin_key, choice_error))
             BOOST_LOG_TRIVIAL(warning) << "Plugin " << plugin.plugin_key << ": its no-sandbox choice could not be removed: " << choice_error;
+        plugin_private::sweep(); // its own packages; a helper still ending is swept after that
     }
 
     {

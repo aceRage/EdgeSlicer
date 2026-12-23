@@ -530,6 +530,8 @@ std::string PythonInterpreter::shared_packages_dir()
     return (boost::filesystem::path(data_dir()) / "python" / "packages" / PythonInterpreter::python_abi_tag()).string();
 }
 
+std::string PythonInterpreter::ca_dir() { return (boost::filesystem::path(data_dir()) / "python" / "ca").string(); }
+
 std::vector<std::string> PythonInterpreter::find_startup_hook_files(const std::string& dir)
 {
     namespace fs = boost::filesystem;
@@ -555,6 +557,10 @@ bool PythonInterpreter::add_shared_packages_with_gil(std::string& error)
     namespace fs = boost::filesystem;
     if (m_shared_packages_added.load(std::memory_order_acquire))
         return true;
+    if (m_private_packages_only.load(std::memory_order_acquire)) {
+        error = "this helper runs without the sandbox and does not use the shared packages";
+        return false;
+    }
     const fs::path shared_packages = shared_packages_dir();
     boost::system::error_code ec;
     fs::create_directories(shared_packages, ec);
@@ -582,6 +588,26 @@ bool PythonInterpreter::add_shared_packages_to_sys_path(std::string& error)
     std::shared_lock<std::shared_timed_mutex> runtime_lock(m_runtime_mutex);
     const PyGILState_STATE gil = PyGILState_Ensure();
     const bool             ok  = add_shared_packages_with_gil(error);
+    PyGILState_Release(gil);
+    return ok;
+}
+
+bool PythonInterpreter::use_private_packages(const std::string& dir, std::string& error)
+{
+    if (m_shared_packages_added.load(std::memory_order_acquire)) {
+        error = "the shared packages are already on the Python path";
+        return false;
+    }
+    m_private_packages_only.store(true, std::memory_order_release);
+    if (dir.empty())
+        return true;
+    if (!is_initialized()) {
+        error = "Python interpreter not initialized";
+        return false;
+    }
+    std::shared_lock<std::shared_timed_mutex> runtime_lock(m_runtime_mutex);
+    const PyGILState_STATE                    gil = PyGILState_Ensure();
+    const bool                                ok  = add_sys_path_entry(boost::filesystem::path(dir), error, nullptr, /*append=*/true);
     PyGILState_Release(gil);
     return ok;
 }
@@ -1546,6 +1572,10 @@ PyObject* PythonInterpreter::load_module_from_whl(const std::string& file_path,
 
     boost::system::error_code ec;
     fs::remove_all(extract_dir, ec);
+    if (boost::system::error_code left_ec; fs::symlink_status(extract_dir, left_ec).type() != fs::file_not_found) {
+        error = "Files left over from an earlier run of the plugin could not be deleted: " + extract_dir.string();
+        return nullptr;
+    }
     if (!extract_zip_to_directory(whl_path, extract_dir, error))
         return nullptr;
     invalidate_plugin_bytecode_caches(extract_dir.string());
