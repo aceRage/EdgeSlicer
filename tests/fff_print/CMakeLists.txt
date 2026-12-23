@@ -149,6 +149,7 @@ add_executable(${_TEST_NAME}_tests
 	test_extra_bridge_layer_determinism.cpp
 	test_bridge_controls.cpp
 	test_bridge_anchor.cpp
+	test_bridge_pattern.cpp
 	test_first_filament_toolchange.cpp
 	test_start_gcode_nozzle_wait.cpp
 	test_bed_leveling_tool_gcode.cpp
