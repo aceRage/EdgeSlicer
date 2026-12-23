@@ -948,7 +948,7 @@ public:
             m_force_f = false;
             if (limit_volumetric_flow) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
-                f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed);
+                f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed_at(m_layer_height));
             }
             m_gcode += set_format_F(f);
         }
@@ -1296,7 +1296,7 @@ public:
             m_force_f = false;
             if (limit_flow != LimitFlow::None) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
-                float tmp     = m_filpar[m_current_tool].max_e_speed;
+                float tmp     = m_filpar[m_current_tool].max_e_speed_at(m_layer_height);
                 // if (limit_flow == LimitFlow::LimitRammingFlow)
                 //     tmp = m_filpar[m_current_tool].max_e_ramming_speed;
                 f /= std::max(1.f, e_speed / tmp);
@@ -1863,6 +1863,8 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
         get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament_id));
     if (max_vol_speed != 0.f)
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
+    m_filpar[idx].flow_table         = ResolvedFilamentFlow::uncached_adaptive_table(config, filament_id);
+    m_filpar[idx].max_print_feedrate = float(60. * ResolvedFilamentFlow::uncached_max_print_speed(config, filament_id));
 
     // Structure width (FOrca 0b1f80cd22, AGPL-3.0): one width for the footprint, the box walls, the
     // brim, the sparse fill and the finish layer, so the tower stays one rectangle whatever tool prints
@@ -3284,6 +3286,9 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
     // If spare layers are excluded -> if 1 or less toolchange has been done, it must be still the first layer, too. So slow down.
     bool  first_layer   = is_first_layer() || (m_num_tool_changes <= 1 && m_sparse_layers_skipped);
     float feedrate      = first_layer ? m_first_layer_speed * 60.f : std::min(m_wipe_tower_max_purge_speed * 60.f, m_infill_speed * 60.f);
+    // Edge: what this visit lays is printed, not purged, so the filament's max print speed holds it.
+    const auto print_feedrate = [this](float f) { return m_filpar[m_current_tool].cap_print_feedrate(f); };
+    feedrate            = print_feedrate(feedrate);
     bool  toolchanges_on_layer = m_layer_info->toolchanges_depth() > WT_EPSILON;
     // Edge (consistent layer time PR 5): a time tower layer above the first prints its wall and loops, no sparse grid.
     const bool time_tower_layer = m_time_tower && band_fills == nullptr && with_shell && !first_layer && !toolchanges_on_layer &&
@@ -3335,7 +3340,8 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
     }
 
     const float spacing = m_perimeter_width - m_layer_height * float(1. - M_PI_4);
-    feedrate = first_layer ? m_first_layer_speed * 60.f : std::min(m_wipe_tower_max_purge_speed * 60.f, m_perimeter_speed * 60.f);
+    feedrate = print_feedrate(first_layer ? m_first_layer_speed * 60.f :
+                                            std::min(m_wipe_tower_max_purge_speed * 60.f, m_perimeter_speed * 60.f));
 
     // Edge (consistent layer time PR 5): the time tower's loops, inside the wall (a cone tower: inside its rectangle,
     // which keeps one shape on every layer while the cone shrinks). The last loop of the visit conditions the nozzle at
@@ -3351,7 +3357,7 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
                                                                      support_rib_wall_polygon(loop_box, m_wall_type == (int) wtwRib));
         const float mm3_per_mm = m_extrusion_flow * filament_area();
         const float rate       = time_tower_conditioning_rate();
-        conditioning           = rate > 0.f && mm3_per_mm > 0.f ? std::max(60.f, 60.f * rate / mm3_per_mm) : feedrate;
+        conditioning           = print_feedrate(rate > 0.f && mm3_per_mm > 0.f ? std::max(60.f, 60.f * rate / mm3_per_mm) : feedrate);
         wall_paced             = ! time_loops.empty();
         if (wall_paced)
             writer.append(std::string(CLT_PACE_START_TAG) + "\n").force_feedrate_once();
