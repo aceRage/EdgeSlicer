@@ -135,6 +135,7 @@ async function main() {
                 plugin('anyway', 'Run anyway plugin', { sandbox_choice: 'offer', running_unsandboxed: true, sandbox_unavailable: true }),
                 plugin('stored', 'Run anyway, not running', { sandbox_choice: 'offer', running_unsandboxed: true }),
                 plugin('evil', HOSTILE, { sandbox_choice: 'offer' }),
+                plugin('waiting', 'Getting its packages', { sandbox_choice: 'preparing' }),
             ];
             await show(plugins(all, 3));
             check(th + ': running helper without the sandbox -> badge', (await badges('free'))[0] === 'No sandbox!', await badges('free'));
@@ -145,6 +146,8 @@ async function main() {
             check(th + ': the line counts', (await evalJs(`document.getElementById('plug-nosandbox-text').textContent`)) === '3 plugins run without the sandbox');
             check(th + ': offered -> Run without the sandbox...', (await menuOf('boxed')).includes('Run without the sandbox...'));
             check(th + ': chosen -> Use the sandbox again', (await menuOf('free')).includes('Use the sandbox again') && !(await menuOf('free')).includes('Run without the sandbox...'));
+            check(th + ': packages being installed -> said, not switchable yet', (await badges('waiting'))[0] === 'Installing its Python packages...' &&
+                !(await menuOf('waiting')).some(x => /sandbox/i.test(x)), await badges('waiting'));
             check(th + ': a plugin name is text', (await evalJs(`${card('evil')}.querySelector('.name').textContent`)) === HOSTILE && !(await evalJs('!!window.__pwned')));
             await shot('home_plugins_' + th);
 
@@ -184,6 +187,8 @@ async function main() {
             await key('Enter', 13);
             const req = await evalJs('window.__sent');
             check(th + ': inspector: request with the newest token', req.length === 1 && req[0].command === 'plugin_no_sandbox' && req[0].plugin_key === 'k' && req[0].token === 't2', req);
+            await inspect({ choice: 'preparing', no_sandbox: false, unavailable: false, token: 't2' });
+            check(th + ': inspector: packages being installed -> button off', await evalJs(`${button}.disabled`));
             await inspect({ choice: 'chosen', no_sandbox: true, unavailable: false, token: 't3' });
             check(th + ': inspector: badge and way back', (await evalJs(`document.querySelector('.sandbox-badge').textContent + '|' + ${button}.textContent`)) === 'No sandbox|Use the sandbox again');
             await shot('inspector_chosen_' + th);

@@ -736,6 +736,7 @@ void HomePanel::send_init()
     s["sandbox_unavailable"]  = _u8L("Sandbox unavailable (Run anyway)");
     s["no_sandbox"]           = _u8L("No sandbox");
     s["no_sandbox_next"]      = _u8L("No sandbox at next use");
+    s["no_sandbox_preparing"] = _u8L("Installing its Python packages...");
     s["no_sandbox_run"]       = _u8L("Run without the sandbox...");
     s["no_sandbox_back"]      = _u8L("Use the sandbox again");
     // TRN %s is a number.

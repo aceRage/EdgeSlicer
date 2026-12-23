@@ -363,7 +363,7 @@ function RenderPermissions(plugin) {
   content.appendChild(overview);
 
   // "Run without the sandbox..." / "Use the sandbox again": EdgeSlicer asks in its own dialog.
-  if (sandbox.choice === "offer" || sandbox.choice === "chosen") {
+  if (sandbox.choice === "offer" || sandbox.choice === "chosen" || sandbox.choice === "preparing") {
     const chosen = sandbox.choice === "chosen";
     const card = document.createElement("div");
     card.className = "permission-access-card sandbox-card";
@@ -388,6 +388,10 @@ function RenderPermissions(plugin) {
     help.id = "sandboxHelp";
     help.textContent = (chosen ? sandboxText.help_chosen : sandboxText.help_offer) || "";
     button.setAttribute("aria-describedby", help.id);
+    if (sandbox.choice === "preparing") {
+      button.disabled = true;
+      button.textContent = sandboxText.preparing || "Installing its Python packages...";
+    }
     card.append(row, help);
     overview.appendChild(card);
   }

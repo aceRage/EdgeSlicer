@@ -5,6 +5,7 @@
 // mouse_gesture, dialog_auto_answer, page_buttons.
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/PersonOnly.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/Mcp/PollUntil.hpp"
@@ -141,6 +142,8 @@ void register_gui_tools(CommandCatalog& catalog)
                 for (const json& b : buttons)
                     if (box && b["id"].get<int>() == id)
                         label = b["label"].get<std::string>();
+                if (const std::string why = person_only_reason(button); !why.empty())
+                    throw ToolFailure(why, {{"code", "person_only"}, {"title", title}, {"buttons", buttons}});
                 if (button != nullptr && !button->IsEnabled())
                     throw ToolFailure("That button is disabled", {{"code", "button_disabled"}, {"title", title}, {"buttons", buttons}});
                 if (box) {
@@ -203,7 +206,8 @@ void register_gui_tools(CommandCatalog& catalog)
         "the panel's own scrolling (the reply then has `scrolled: true`); one with no room in its window or past its "
         "edge is refused with `not_shown` (widget_list marks it `[off-screen]`). "
         "A checkbox or switch bound to a setting settings_set refuses (bbl_use_printhost ...) is refused with "
-        "refused_key, as widget_set refuses it. A static text gets only a mouse press and release: one that listens "
+        "refused_key, as widget_set refuses it. A control that takes its answer from the person at the computer only "
+        "(running a plug-in without the sandbox) is refused with person_only, here and in widget_set. A static text gets only a mouse press and release: one that listens "
         "for none does nothing (the reply still says queued), and a link label cannot open a page, since every "
         "browser launch goes through the app's one launcher, which refuses in this mode (link controls are not "
         "clicked at all). "

@@ -50,7 +50,8 @@ struct PluginView
     bool no_sandbox{false};          // runs without the sandbox by the user's choice
     bool sandbox_unavailable{false}; // runs without it because it could not be applied (Run anyway)
     // The per-plugin switch: "" not offered, "offer" ("Run without the sandbox..."), "chosen" (the
-    // choice counts for the plugin's current files: "Use the sandbox again").
+    // choice counts for the plugin's current files: "Use the sandbox again"), "preparing" (chosen; its
+    // Python packages are being installed into its own folder, and it runs sandboxed until then).
     std::string sandbox_choice;
     // Owner 2026-12-01: the user's local-network decision for this plugin version: "allowed",
     // "denied", or "" (not asked yet: default deny).
@@ -84,8 +85,14 @@ struct PluginSandboxView
     bool report_applied{false};  // the helper's report; used only where EdgeSlicer cannot look
     bool switch_offered{false};  // global key on, platform supported, plugin approved
     bool choice_counts{false};   // stored for the current files, and the global key is on
+    bool preparing{false};       // its packages are being installed for the choice just made
 };
 void apply_sandbox_view(PluginView& view, const PluginSandboxView& sandbox);
+
+// A title a plugin chose for its window, panel, message or page tab. Without the sandbox `mark`
+// ("No sandbox", translated) comes first; a plugin's own text never says it, in English or in the
+// translation, so a sandboxed plugin cannot wear it and nothing can hide it behind a long title.
+std::string plugin_title(const std::string& title, bool no_sandbox, const std::string& mark);
 
 // For the line above the cards: plugins that run without the sandbox now, or will at their next use.
 int plugins_without_sandbox(const std::vector<PluginView>& items);

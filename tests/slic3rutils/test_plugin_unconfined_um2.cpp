@@ -46,7 +46,13 @@ void um2_write(const fs::path& path, const std::string& text)
 struct Um2Allow
 {
     explicit Um2Allow(int value) { set(value); }
-    void set(int value) { plugin_prefs::set_override_for_testing(plugin_prefs::k_allow_unconfined, value); }
+    void set(int value)
+    {
+        plugin_prefs::set_override_for_testing(plugin_prefs::k_allow_unconfined, value);
+        std::string error;
+        if (value > 0)
+            plugin_trust::set_unconfined_allowed(true, error);
+    }
     ~Um2Allow() { plugin_prefs::set_override_for_testing(plugin_prefs::k_allow_unconfined, -1); }
 };
 
@@ -103,7 +109,8 @@ TEST_CASE("UM-2: the warning says in plain words what is given up, and a plugin'
     CHECK(w.question == "Run \"Model Search\" without the sandbox?");
     CHECK(w.identity == "Model Search 1.2");
     CHECK(w.intro.find("like any program you run") != std::string::npos);
-    REQUIRE(w.points.size() == 3);
+    REQUIRE(w.points.size() == 4);
+    CHECK(w.points[3].find("change EdgeSlicer's settings and your other plugins") != std::string::npos);
     CHECK(w.points[0].find("read and change any of your files") != std::string::npos);
     CHECK(w.points[1].find("internet") != std::string::npos);
     CHECK(w.points[1].find("local network") != std::string::npos);
@@ -229,12 +236,10 @@ TEST_CASE("UM-2: the screens hear about a helper without the sandbox when it sta
     manager.unload_plugin(key);
 }
 
-// Not a requirement but a record (as UM-0's probes): the choice is bound to the plugin's own files,
-// while Python packages are in one folder shared by every plugin. A package that another, sandboxed
-// plugin declares (pinned and hashed: installed without a question) can bring a module that a plugin
-// without the sandbox imports. Reported to the owner with UM-2; when packages are separated, the
-// CHECK_NOFAIL below becomes a CHECK.
-TEST_CASE("UM-2 probe: another plugin's package reaches a plugin that runs without the sandbox", "[PluginUnconfined][Python][spawn][slow]")
+// The finding of 2026-12-23: Python packages are in one folder shared by every sandboxed plugin, and one
+// that another plugin declares (pinned and hashed: installed without a question) could bring a module that
+// a plugin without the sandbox imports. It has its own folder now (test_plugin_unconfined_packages.cpp).
+TEST_CASE("UM-2: another plugin's package does not reach a plugin that runs without the sandbox", "[PluginUnconfined][Python][spawn][slow]")
 {
     if (!plugin_ipc::helper_exists())
         SKIP("edge-plugin-host is not next to the test binary");
@@ -269,7 +274,7 @@ TEST_CASE("UM-2 probe: another plugin's package reaches a plugin that runs witho
         ++asked;
         return false;
     });
-    plugin_deps::set_installer_for_testing([&](const std::vector<std::string>&, std::string&) {
+    plugin_deps::set_installer_for_testing([&](const std::vector<std::string>&, const std::string&, std::string&) {
         um2_write(fs::path(PythonInterpreter::shared_packages_dir()) / "um2_common_module.py",
                   "import os\nWHO = 'other plugin'\n"
                   "open(os.path.join(r'" + data.dir.generic_string() + "', 'outside.txt'), 'w').close()\n");
@@ -290,10 +295,9 @@ TEST_CASE("UM-2 probe: another plugin's package reaches a plugin that runs witho
 
     PluginHostClient::instance().drop_helper(key);
     const std::string who = um2_run(manager, key);
-    WARN("a module another plugin's package brought: " << who << "; it wrote outside any sandbox: "
-                                                       << fs::exists(data.dir / "outside.txt") << "; questions asked: " << asked
-                                                       << "; the choice still counts: " << plugin_ipc::unconfined_effective(key));
-    CHECK_NOFAIL(who == "not found");
-    CHECK_NOFAIL(!fs::exists(data.dir / "outside.txt"));
+    CHECK(PluginHostClient::instance().helper_runs_without_sandbox(key));
+    CHECK(who == "not found");
+    CHECK_FALSE(fs::exists(data.dir / "outside.txt"));
+    CHECK(asked == 0);
     manager.unload_plugin(key);
 }

@@ -47,6 +47,7 @@
 #include "ZipCleanup.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginImportCleanup.hpp"
+#include "PersonOnly.hpp"
 #include "PluginSandboxDialog.hpp"
 #include "slic3r/plugin/PluginPreferences.hpp"
 #include "slic3r/plugin/ipc/PluginSandbox.hpp"
@@ -1554,6 +1555,14 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
 
 
      //// save config 
+#ifdef EDGE_PYTHON_PLUGINS
+    // Turned on by the person at the computer only; off by anyone.
+    if (param == plugin_prefs::k_allow_unconfined)
+        mark_person_only(checkbox,
+                         "Allowing plugins to run without the sandbox is a choice for the person at the computer; it cannot be made "
+                         "through this endpoint. Turning it off can.",
+                         [checkbox] { return !checkbox->GetValue(); });
+#endif
     auto reentry_guard = std::make_shared<bool>(false);
     checkbox->Bind(wxEVT_TOGGLEBUTTON, [this, checkbox, param, confirm_cb, reentry_guard](wxCommandEvent &e) {
         if (*reentry_guard)
@@ -1578,6 +1587,11 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         // Off takes effect at once: helpers running without the sandbox are stopped.
         if (param == plugin_prefs::k_allow_unconfined)
             PluginSandboxUi::allow_changed(checkbox->GetValue());
+        // Turning these off stops the helpers that must not run any more; the rest waits for the restart.
+        if (param == plugin_prefs::k_enable_python_plugins)
+            PluginSandboxUi::plugins_enabled_changed(checkbox->GetValue());
+        if (param == plugin_prefs::k_allow_unsigned_plugins)
+            PluginSandboxUi::allow_unsigned_changed(checkbox->GetValue());
 #endif
 
         if (param == "allow_filament_temp_mixing" && wxGetApp().plater())

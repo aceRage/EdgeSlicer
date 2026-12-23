@@ -7,6 +7,7 @@
 #include "MainFrame.hpp"
 #include "MsgDialog.hpp"
 #include "NotificationManager.hpp"
+#include "PersonOnly.hpp"
 #include "Plater.hpp"
 #include "PluginPageTabs.hpp"
 #include "PluginsInspectorDialog.hpp"
@@ -18,11 +19,19 @@
 #include "slic3r/Utils/HomePluginsLogic.hpp"
 #include "slic3r/plugin/PluginDescriptor.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
+#include "slic3r/plugin/PluginPreferences.hpp"
+#include "slic3r/plugin/PluginPrivatePackages.hpp"
 #include "slic3r/plugin/PluginTrust.hpp"
 #include "slic3r/plugin/ipc/PluginHostClient.hpp"
 #include "slic3r/plugin/ipc/PluginSandbox.hpp"
 
+#include "libslic3r/AppConfig.hpp"
+
 #include <boost/log/trivial.hpp>
+
+#include <set>
+#include <thread>
+#include <utility>
 
 #include <wx/sizer.h>
 #include <wx/stattext.h>
@@ -35,6 +44,19 @@ namespace {
 
 // The plugin's own text must not become a mnemonic or markup.
 wxString plain_label(const std::string& utf8) { return wxControl::EscapeMnemonics(from_u8(utf8)); }
+
+std::string person_only_text()
+{
+    return "Running a plugin without the sandbox is a choice for the person at the computer; it cannot be made through this endpoint. "
+           "Closing the question or keeping the sandbox can.";
+}
+
+// Plugins whose packages are being installed for a choice just made. UI thread.
+std::set<std::string>& preparing_keys()
+{
+    static std::set<std::string> keys;
+    return keys;
+}
 
 // "Run <plugin> without the sandbox?": Keep the sandbox (the default, focused; also Esc and the close
 // button) / Run without the sandbox (enabled by the tick box).
@@ -99,10 +121,16 @@ public:
         body->Add(row, 0, wxTOP | wxBOTTOM, FromDIP(2));
         body->AddSpacer(FromDIP(12));
 
+        // Neither the box nor the button takes an answer from the MCP endpoint.
+        const std::string why = person_only_text();
+        mark_person_only(m_understood, why);
+        mark_person_only(label, why);
+
         Button* keep = add_button(wxID_NO, /*set_focus=*/true, _L("Keep the sandbox"));
         Button* run  = add_button(wxID_YES, /*set_focus=*/false, _L("Run without the sandbox"));
         keep->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
         run->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+        mark_person_only(run, why);
         update_buttons();
 
         Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& evt) {
@@ -177,46 +205,66 @@ void announce_updated_plugins()
             [key](wxEvtHandler*) {
                 // Out of the 3D view's drawing code first.
                 wxGetApp().CallAfter([key]() {
-                    std::string error;
-                    if (!ask_run_without_sandbox(nullptr, key, error) && !error.empty())
-                        show_error(nullptr, from_u8(error));
+                    ask_run_without_sandbox(nullptr, key, [](const std::string& error) {
+                        if (!error.empty())
+                            show_error(nullptr, from_u8(error));
+                    });
                 });
                 return true;
             });
     }
 }
 
+// Another EdgeSlicer on this data folder turned the mode off (trust.json): the preference of this one
+// follows, or its next save would write it back as on.
+static void sync_preference()
+{
+    AppConfig* config = wxGetApp().app_config;
+    if (config == nullptr || !config->get_bool(plugin_prefs::k_allow_unconfined) || plugin_trust::unconfined_allowed())
+        return;
+    BOOST_LOG_TRIVIAL(warning) << "[AUDIT] running plugins without the sandbox is off in trust.json; the preference follows";
+    config->set_bool(plugin_prefs::k_allow_unconfined, false);
+    config->save();
+}
+
 void start()
 {
+    sync_preference();
+    // Packages folders of plugins that are back in the sandbox or gone, left by an earlier run.
+    plugin_private::sweep();
     plugin_ipc::PluginHostClient::set_sandbox_status_listener([](const std::string& plugin_key) {
         if (wxTheApp == nullptr)
             return;
         wxGetApp().CallAfter([plugin_key]() {
             if (wxTheApp == nullptr || wxGetApp().is_closing())
                 return;
+            sync_preference();
             announce_updated_plugins();
             refresh_views(plugin_key);
         });
     });
 }
 
-bool ask_run_without_sandbox(wxWindow* parent, const std::string& plugin_key, std::string& error)
+bool preparing(const std::string& plugin_key) { return preparing_keys().count(plugin_key) != 0; }
+
+void ask_run_without_sandbox(wxWindow* parent, const std::string& plugin_key, std::function<void(const std::string& error)> done)
 {
-    error.clear();
+    const auto finish = [plugin_key, done](const std::string& error) {
+        refresh_views(plugin_key);
+        if (done)
+            done(error);
+    };
     static bool asking = false; // one question at a time
-    if (asking || !may_ask())
-        return false;
+    if (asking || !may_ask() || preparing(plugin_key))
+        return finish({});
     PluginDescriptor descriptor;
     if (!plugin_ipc::unconfined_switch_available(plugin_key) ||
         !PluginManager::instance().try_get_plugin_descriptor(plugin_key, descriptor)) {
-        error = _u8L("This plugin cannot run without the sandbox: it is not approved, or the option is off in Preferences.");
-        return false;
+        return finish(_u8L("This plugin cannot run without the sandbox: it is not approved, or the option is off in Preferences."));
     }
     const plugin_trust::TrustState trust = plugin_trust::evaluate(descriptor);
-    if (!trust.allowed() || trust.sha256.empty()) {
-        error = trust.error;
-        return false;
-    }
+    if (!trust.allowed() || trust.sha256.empty())
+        return finish(trust.error);
     const bool        is_signed = trust.kind == plugin_trust::TrustKind::Signed;
     const std::string trust_line =
         // TRN %1% is the publisher that signed a plugin.
@@ -237,14 +285,42 @@ bool ask_run_without_sandbox(wxWindow* parent, const std::string& plugin_key, st
         accepted = dialog.ShowModal() == wxID_YES && dialog.understood();
     }
     if (!accepted)
-        return false;
-    // For exactly the files the question was about.
-    if (!plugin_ipc::choose_unconfined(plugin_key, error, trust.sha256))
-        return false;
-    // The sandboxed helper stops after what it is doing; the next use starts one without the sandbox.
-    plugin_ipc::PluginHostClient::instance().drop_helper(plugin_key);
+        return finish({});
+    // For exactly the files the question was about. The sandboxed helper stops after what it is doing;
+    // the next use starts one without the sandbox.
+    const auto choose = [plugin_key, sha256 = trust.sha256](std::string& error) {
+        if (!plugin_ipc::choose_unconfined(plugin_key, error, sha256))
+            return false;
+        plugin_ipc::PluginHostClient::instance().drop_helper(plugin_key);
+        return true;
+    };
+    if (descriptor.dependencies.empty()) {
+        std::string error;
+        choose(error);
+        return finish(error);
+    }
+    // Its packages first: uv may take a while, so not here. The choice is stored once they are in place.
+    preparing_keys().insert(plugin_key);
     refresh_views(plugin_key);
-    return true;
+    std::thread([descriptor, sha256 = trust.sha256, choose, finish]() {
+        std::string error, choice_error;
+        const bool  ok = plugin_private::prepare(descriptor, sha256, error, [&] { return choose(choice_error); });
+        if (!ok && error.empty())
+            error = choice_error;
+        if (!ok)
+            BOOST_LOG_TRIVIAL(warning) << "[AUDIT] plugin=" << descriptor.plugin_key
+                                       << " stays in the sandbox: its packages could not be installed into its own folder: " << error;
+        if (wxTheApp == nullptr)
+            return;
+        wxGetApp().CallAfter([key = descriptor.plugin_key, ok, error, finish]() {
+            preparing_keys().erase(key);
+            if (wxTheApp == nullptr || wxGetApp().is_closing())
+                return;
+            finish(ok ? std::string() :
+                        // TRN %1% is the reason.
+                        GUI::format(_u8L("The plugin stays in the sandbox: its Python packages could not be installed for it alone: %1%"), error));
+        });
+    }).detach();
 }
 
 bool use_sandbox_again(const std::string& plugin_key, std::string& error)
@@ -275,12 +351,30 @@ bool confirm_allow(wxWindow* parent)
     MessageDialog dialog(parent, text, _L("Allow plugins to run without the sandbox?"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
     dialog.SetButtonLabel(wxID_YES, _L("Allow"));
     dialog.SetButtonLabel(wxID_NO, _L("Don't allow"), /*set_focus=*/true);
+    mark_person_only(wxWindow::FindWindowById(wxID_YES, &dialog), person_only_text());
     return dialog.ShowModal() == wxID_YES;
+}
+
+void plugins_enabled_changed(bool enabled)
+{
+    plugin_ipc::PluginHostClient::instance().set_turned_off(!enabled);
+    refresh_views(std::string());
+}
+
+void allow_unsigned_changed(bool allowed)
+{
+    if (!allowed)
+        plugin_ipc::PluginHostClient::instance().stop_untrusted_helpers();
+    refresh_views(std::string());
 }
 
 void allow_changed(bool allowed)
 {
     BOOST_LOG_TRIVIAL(warning) << "[AUDIT] Preferences: running plugins without the sandbox is now " << (allowed ? "allowed" : "off");
+    // Also where another EdgeSlicer on this data folder reads it; its helpers stop within seconds.
+    std::string error;
+    if (!plugin_trust::set_unconfined_allowed(allowed, error))
+        BOOST_LOG_TRIVIAL(error) << "the no-sandbox preference could not be written to trust.json: " << error;
     if (!allowed)
         plugin_ipc::PluginHostClient::instance().stop_unconfined_helpers();
     refresh_views(std::string());

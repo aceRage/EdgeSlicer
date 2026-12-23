@@ -2,6 +2,7 @@
 
 #include "I18N.hpp"
 #include "PluginPermissionValidation.hpp"
+#include "PluginSandboxDialog.hpp"
 
 #include <algorithm>
 #include <string>
@@ -81,6 +82,7 @@ HomeTab::PluginSandboxView plugin_sandbox_view(const std::string& plugin_key)
     view.report_applied = status.report.applied;
     view.switch_offered = plugin_ipc::unconfined_switch_available(plugin_key);
     view.choice_counts  = view.switch_offered && plugin_ipc::unconfined_effective(plugin_key);
+    view.preparing      = PluginSandboxUi::preparing(plugin_key);
     return view;
 }
 
@@ -129,6 +131,7 @@ nlohmann::json build_inspector_plugin_payload(const PluginDescriptor& descriptor
           {"badge_unavailable", _u8L("Sandbox unavailable (Run anyway)")},
           {"run", _u8L("Run without the sandbox...")},
           {"back", _u8L("Use the sandbox again")},
+          {"preparing", _u8L("Installing its Python packages...")},
           {"help_offer", _u8L("This plugin runs in the sandbox: it reaches only its own folder and what you allow here.")},
           {"help_chosen", _u8L("This plugin runs without the sandbox. It can read and change any of your files and use the network, like any "
                                "program you run. The permissions below do not limit it.")}}},

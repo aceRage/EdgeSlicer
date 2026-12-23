@@ -646,6 +646,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/ViewTools.cpp
     GUI/Mcp/UiInspector.cpp
     GUI/Mcp/UiInspector.hpp
+    GUI/PersonOnly.cpp
+    GUI/PersonOnly.hpp
     GUI/Mcp/UiRefs.cpp
     GUI/Mcp/UiRefs.hpp
     GUI/Mcp/WindowCapture.cpp

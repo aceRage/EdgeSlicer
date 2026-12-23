@@ -226,12 +226,16 @@ void PluginsInspectorDialog::change_sandbox(const nlohmann::json& payload)
         BOOST_LOG_TRIVIAL(warning) << "Plugins inspector: a sandbox request that did not come from the inspector page was ignored";
         return;
     }
-    const std::string key = m_plugin_key;
-    std::string       error;
-    if (payload.value("command", std::string()) == "plugin_use_sandbox")
-        PluginSandboxUi::use_sandbox_again(key, error);
-    else
-        PluginSandboxUi::ask_run_without_sandbox(this, key, error);
+    if (payload.value("command", std::string()) != "plugin_use_sandbox") {
+        // The answer may come after the packages are installed; this window may be closed by then.
+        PluginSandboxUi::ask_run_without_sandbox(this, m_plugin_key, [](const std::string& error) {
+            if (s_live != nullptr && !error.empty())
+                s_live->show_status(from_u8(error), "error");
+        });
+        return;
+    }
+    std::string error;
+    PluginSandboxUi::use_sandbox_again(m_plugin_key, error);
     if (!error.empty())
         show_status(from_u8(error), "error");
     send_plugin();

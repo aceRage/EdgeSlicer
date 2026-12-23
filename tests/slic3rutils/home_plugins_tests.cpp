@@ -168,8 +168,30 @@ TEST_CASE("home plugins: the sandbox badges follow the running helper, not the s
     v.running_unsandboxed = true;
     CHECK(plugin_card(v)["sandbox_unavailable"] == false);
 
+    PluginSandboxView waiting;
+    waiting.switch_offered = waiting.preparing = true;
+    apply_sandbox_view(v, waiting);
+    CHECK(plugin_card(v)["sandbox_choice"] == "preparing");
+    CHECK(plugins_without_sandbox({v}) == 0); // sandboxed until its packages are in place
+
     v.sandbox_choice = "always";
     CHECK(plugin_card(v)["sandbox_choice"] == "");
+}
+
+TEST_CASE("home plugins: \"No sandbox\" comes first in a title, and a plugin's own title never says it", "[HomePlugins][PluginUnconfined]")
+{
+    const std::string mark = "Kein Sandkasten";
+    CHECK(plugin_title("Model Search", false, mark) == "Model Search");
+    CHECK(plugin_title("Model Search", true, mark) == mark + " - Model Search");
+    CHECK(plugin_title(std::string(300, 'x'), true, mark).rfind(mark + " - ", 0) == 0);
+    for (const char* fake : {"No sandbox - Model Search", "NO  SANDBOX: Model Search", "No\tsandbox | Model Search", "kein sandkasten - Model Search",
+                             "No sNo sandboxandbox - Model Search", "no-sandbox Model Search"}) {
+        INFO(fake);
+        CHECK(plugin_title(fake, false, mark) == "Model Search");
+    }
+    CHECK(plugin_title("Model Search - no sandbox", false, mark).find("sandbox") == std::string::npos);
+    CHECK(plugin_title("No sandbox", false, mark).empty());
+    CHECK(plugin_title("", true, mark) == mark);
 }
 
 TEST_CASE("home plugins: the line above the cards counts plugins without the sandbox", "[HomePlugins][PluginUnconfined]")

@@ -1520,6 +1520,7 @@
     // running helper; a choice whose helper is not running yet says so in words.
     if (p.no_sandbox) badges.push({ text: t('no_sandbox', 'No sandbox'), cls: 'warn' });
     else if (p.sandbox_choice === 'chosen') badges.push({ text: t('no_sandbox_next', 'No sandbox at next use') });
+    else if (p.sandbox_choice === 'preparing') badges.push({ text: t('no_sandbox_preparing', 'Installing its Python packages...') });
     if (p.sandbox_unavailable) badges.push({ text: t('sandbox_unavailable', 'Sandbox unavailable (Run anyway)'), cls: 'warn' });
     if (p.trust) badges.push({ text: p.trust, cls: 'plug-trust' }); // Phase 5 slot
     if (p.error) badges.push({ text: t('plugin_error', 'Error'), cls: 'warn' });

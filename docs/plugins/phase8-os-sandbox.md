@@ -331,16 +331,35 @@ cannot be applied; the two are stored and shown separately.
   `unconfined`. Any change to the plugin's files puts it back in the sandbox, with one notice.
   Removing the plugin removes the entry.
 - **Nothing else can set it:** no manifest field, permission request, signature, project, preset,
-  host call, page or command line. Pages can only ask for the dialog.
+  host call, page or command line. Pages can only ask for the dialog. The MCP endpoint is refused
+  (`person_only`) at the tick box, the button and the preference.
 - **What the screens show** is what EdgeSlicer sees of the running helper (its token on Windows, its
   seccomp state on Linux), not what the helper reports and not the stored choice: "No sandbox" on
-  the card, in the inspector, in the title of the plugin's windows and as its tab's tooltip.
+  the card, in the inspector, and first in the title of the plugin's windows and on its tab. A
+  plugin's own title never says it.
 - **Back:** "Use the sandbox again", or the preference. The helper and the programs it started
   (its job object on Windows, its process group on Linux) are stopped at once.
+- **Its own Python packages.** Sandboxed plugins share `python/packages`; a plugin without the
+  sandbox never imports from there, because any other plugin's requirement could put a module in
+  that folder that it (or the standard library) looks for. It gets
+  `python/packages_private/<plugin key>-<first 16 hex of its hash>/<abi>`, filled by uv from its own
+  requirements or lock (`--link-mode copy`), before its first start without the sandbox. If that
+  fails it stays sandboxed. The folder is a secret store, EdgeSlicer names it in the hello, and it is
+  deleted when the choice, the plugin or that version of its files is gone (retried at the next
+  start). See `PluginPrivatePackages.hpp`.
+- **Its environment** is the user's, less EdgeSlicer's own entries (`EDGE_*`, `EDGESLICER*`,
+  `SNORCA_*`, `ORCA_*`, `SNAPMAKER_*`, `SLIC3R_*`, `SENTRY_*`, `WEBVIEW2_*`, `ULTRANET*`).
+- **Two EdgeSlicers on one data folder.** The preference is also in `trust.json`
+  (`allow_unconfined`); both must say yes. While a helper without the sandbox runs, EdgeSlicer reads
+  `trust.json` every second and the plugin's files every 15 seconds, so turning the mode off in one
+  window stops the helpers of the other within about two seconds. The other two switches ("Enable
+  Python plugins", "Allow plugins that are not signed") act at once only in the EdgeSlicer they are
+  changed in; another one follows when it is restarted.
+- **What a stop cannot reach on Linux:** a program the plugin moved into its own session (`setsid`)
+  leaves the helper's process group and keeps running. On Windows the job object holds everything
+  the helper started.
 - **It is a decision about the whole install.** A plugin without the sandbox can change every other
-  plugin, the shared Python packages and `trust.json`. In the other direction, the Python packages
-  folder is shared: a package another plugin installs can be imported by the unsandboxed one, and
-  the file hash above does not cover packages.
+  plugin, the shared Python packages, `trust.json` and EdgeSlicer's settings.
 
 ## macOS entitlements
 

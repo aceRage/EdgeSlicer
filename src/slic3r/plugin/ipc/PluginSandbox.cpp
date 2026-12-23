@@ -1320,7 +1320,8 @@ UnconfinedWarning unconfined_warning(const std::string& plugin_name, const std::
     w.intro    = _u8L("Without the sandbox this plugin gets your full user rights on this computer, like any program you run:");
     w.points   = {_u8L("It can read and change any of your files, including EdgeSlicer's saved printer access codes and sign-in "
                        "data. EdgeSlicer cannot keep these secrets from it."),
-                  _u8L("It can use the internet and your local network freely."), _u8L("It can start other programs.")};
+                  _u8L("It can use the internet and your local network freely."), _u8L("It can start other programs."),
+                  _u8L("It can change EdgeSlicer's settings and your other plugins.")};
     w.outro = _u8L("EdgeSlicer will stop asking before it does these things, and cannot undo what it does. Only choose this for a "
                    "plugin whose author you trust.");
     if (running_inside_flatpak())
@@ -1385,6 +1386,8 @@ std::vector<UnconfinedPlugin> take_updated_unconfined_plugins()
         BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << choice.plugin_key << " was updated and runs in the sandbox again";
         out.push_back({choice.plugin_key, installed_plugin_name(descriptor)});
     }
+    if (!out.empty())
+        plugin_private::sweep(); // the old version's packages
     return out;
 }
 

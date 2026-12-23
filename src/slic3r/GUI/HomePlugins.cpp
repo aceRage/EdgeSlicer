@@ -599,11 +599,15 @@ void HomePlugins::clear_unsandboxed(const std::string& key)
 
 void HomePlugins::set_sandbox(const std::string& key, bool sandboxed)
 {
+    if (!sandboxed) {
+        PluginSandboxUi::ask_run_without_sandbox(m_parent, key, [this, alive = m_alive](const std::string& error) {
+            if (*alive && !error.empty())
+                notice(error, true);
+        });
+        return;
+    }
     std::string error;
-    if (sandboxed)
-        PluginSandboxUi::use_sandbox_again(key, error);
-    else
-        PluginSandboxUi::ask_run_without_sandbox(m_parent, key, error);
+    PluginSandboxUi::use_sandbox_again(key, error);
     if (!error.empty())
         notice(error, true);
     send_state();

@@ -7,6 +7,7 @@
 #include "TabVisibility.hpp"
 #include "Widgets/WebView.hpp"
 
+#include <slic3r/Utils/HomePluginsLogic.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
@@ -334,6 +335,13 @@ private:
     std::chrono::steady_clock::time_point m_last_auto_reload{};
 };
 
+// The page's own name (never its "No sandbox"), with the mark in front when it applies.
+static wxString tab_text(const std::string& page_name, bool no_sandbox)
+{
+    const std::string own = plugin_pages::tab_label(HomeTab::plugin_title(page_name, false, _u8L("No sandbox")));
+    return wxString::FromUTF8(HomeTab::plugin_title(own.empty() ? std::string("...") : own, no_sandbox, _u8L("No sandbox")));
+}
+
 PluginPageTabs::PluginPageTabs(Notebook* book) : m_book(book), m_alive(std::make_shared<bool>(true))
 {
     // PluginManager has no unsubscribe: every callback checks this token, and the tabs follow on
@@ -387,7 +395,7 @@ void PluginPageTabs::sync()
         // Listed before it is added: the notebook asks MainFrame (hide_key_for) whether a page it
         // inserts starts hidden.
         m_tabs.push_back(tab);
-        m_book->AddPage(tab, wxString::FromUTF8(plugin_pages::tab_label(page.id.name)), std::string("tab_plugin_page_active"),
+        m_book->AddPage(tab, tab_text(page.id.name, false), std::string("tab_plugin_page_active"),
                         std::string("tab_plugin_page_active"), false);
         added = true;
         BOOST_LOG_TRIVIAL(info) << "plugin page '" << page.id.name << "' of " << page.id.plugin_key << ": tab added";
@@ -410,6 +418,9 @@ void PluginPageTabs::update_sandbox_marks()
         if (idx == wxNOT_FOUND)
             continue;
         const bool none = plugin_ipc::PluginHostClient::instance().helper_runs_without_sandbox(tab->id().plugin_key);
+        const wxString text = tab_text(tab->id().name, none);
+        if (m_book->GetPageText(size_t(idx)) != text)
+            m_book->SetPageText(size_t(idx), text);
         m_book->GetBtnsListCtrl()->SetPageTooltip(size_t(idx), none ? _L("No sandbox") : wxString());
     }
 }
