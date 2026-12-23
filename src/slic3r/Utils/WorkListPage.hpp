@@ -56,7 +56,15 @@ struct FileMeta
     std::vector<double>      nozzles;
     std::vector<std::string> filament_types, filament_colours;
     long long                estimated_time_s { 0 };
+    // .gcode only: the flow type each filament was sliced with (standard | high_flow), the tool each
+    // filament was put on (1-based, 0 = its own) and the extruder map, as the file writes them.
+    std::vector<std::string> filament_flows;
+    std::vector<int>         nozzle_assignment, filament_map;
 };
+
+// The nozzle diameter the G-code's tool `tool` (0-based) was sliced for, by the slicer's own rule
+// (physical_extruder_for_filament). 0 when the file does not say.
+double      sliced_nozzle(const FileMeta& meta, int tool);
 
 // The slicer's own comment lines in the head and tail of a .gcode file ("; printer_model = ...",
 // "; nozzle_diameter = 0.4,0.4", "; filament_type = PLA;PETG", "; filament_colour = ...",

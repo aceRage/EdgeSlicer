@@ -203,6 +203,8 @@ port, and never touch your printers.json:
   (U1-U6): EdgeSlicer's hub send against an emulated printer (about 5 min each; need an installed
   build and a template data dir). Rows that hit a known product gap print XFAIL; when the product
   closes the gap they print XPASS and fail, so the marker gets removed.
+- `test_send_u1_nozzle_gate.py` (N1-N7): a plate sliced for a 0.4 and a 0.6 nozzle against an emulated
+  U1 with fitting, wrong, empty and unreported nozzles. Talks to the instance directly, no hub.
 - `test_conformance_ledger.py`: the conformance ledger (`conformance/*.json`) lists every field
   EdgeSlicer reads from or sends to each personality as `provided`, `not_in_protocol` or
   `deferred`. It fails when EdgeSlicer's source starts reading or sending a field the ledger does not
