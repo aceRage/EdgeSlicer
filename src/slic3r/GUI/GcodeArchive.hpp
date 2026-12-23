@@ -77,7 +77,7 @@ struct Meta
     // sw_StartLocalPrint "path"): what a reprint starts in place instead of uploading again.
     std::string remote_path;
     // Work List (design PR 4): what the file was sliced for beyond the model - the nozzle diameter
-    // of every extruder (printer preset nozzle_diameter) and the plate's bed type. A reprint or a
+    // of every extruder (the project's size where it sets one) and the plate's bed type. A reprint or a
     // "Queue again" can then refuse a printer with another nozzle without opening the file.
     std::vector<double> nozzle_diameters;
     std::string         bed_type;

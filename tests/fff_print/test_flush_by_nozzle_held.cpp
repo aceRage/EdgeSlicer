@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
@@ -10,6 +11,7 @@
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -17,6 +19,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;
@@ -1033,4 +1036,323 @@ TEST_CASE("Print by layer: no by-object plan", "[ByObjectPlan]")
     process_two_colour_objects(print, model, cfg, { 1, 1 }, { 2, 2 });
     CHECK(print.by_object_plan().empty());
     CHECK(print.by_object_plan().blocks.empty());
+}
+
+// Print layers of objects with different layer heights, and of tops less than the printer's minimum layer height apart
+// (Precise Z height), join one tower layer: a filament can then be changed to twice on it. Each change purges, rams and
+// takes the depth of its own plan entry; the second one used to get the first one's (a flush of 0 on two nozzles).
+
+namespace {
+
+struct RowSpan
+{
+    double min = 1e9;
+    double max = -1e9;
+    double e   = 0.; // mm of filament
+};
+
+// The Y range and filament of the extruding moves: of a purge ("; CP TOOLCHANGE WIPE" to "; CP TOOLCHANGE END"), or of all of
+// the text (a ramming block). The tower writes no Y while it stays at start_y, where the block begins; a change after the
+// layer's wall has the wall in front of its "; CP TOOLCHANGE START". wipe_y: where a run-in, which the text leaves out, ends.
+RowSpan extruded_rows(const std::string &gcode, bool purge_only, double start_y, const double *wipe_y = nullptr)
+{
+    std::istringstream ss(gcode);
+    RowSpan            out;
+    bool               on = !purge_only;
+    double             y  = start_y;
+    for (std::string line; std::getline(ss, line);) {
+        if (purge_only && line.rfind("; CP TOOLCHANGE START", 0) == 0)
+            y = start_y;
+        else if (purge_only && line.rfind("; CP TOOLCHANGE WIPE", 0) == 0) {
+            on = true;
+            if (wipe_y != nullptr)
+                y = *wipe_y;
+        } else if (purge_only && line.rfind("; CP TOOLCHANGE END", 0) == 0)
+            on = false;
+        if (line.rfind("G1 ", 0) != 0)
+            continue;
+        const double from = y;
+        if (const size_t pos = line.find(" Y"); pos != std::string::npos)
+            y = std::stod(line.substr(pos + 2));
+        const size_t e_pos = line.find(" E");
+        const double e     = e_pos == std::string::npos ? 0. : std::stod(line.substr(e_pos + 2));
+        if (!on || e <= 0. || (line.find(" X") == std::string::npos && line.find(" Y") == std::string::npos))
+            continue;
+        out.e += e;
+        out.min = std::min({ out.min, from, y });
+        out.max = std::max({ out.max, from, y });
+    }
+    return out;
+}
+
+RowSpan ramming_rows(const WipeTower::ToolChangeResult &tcr)
+{
+    return extruded_rows(tcr.nozzle_change_result.gcode, false, tcr.nozzle_change_result.start_pos.y());
+}
+
+RowSpan purge_rows(const WipeTower::ToolChangeResult &tcr)
+{
+    const double run_in_end_y = tcr.run_in_end.y();
+    return extruded_rows(tcr.gcode, true, tcr.tool_change_start_pos.y(), tcr.entry_run_in ? &run_in_end_y : nullptr);
+}
+
+// Slices `objects` (layer height, height) of 20 x 20 mm, outer walls in filament 1, inner walls in 3, infill in 2.
+std::string slice_joined(Print &print, Model &model, const DynamicPrintConfig &cfg, const std::vector<std::pair<double, double>> &objects)
+{
+    for (size_t i = 0; i < objects.size(); ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube" + std::to_string(i);
+        object->add_volume(make_cube(20., 20., objects[i].second));
+        object->volumes.front()->name = object->name;
+        object->config.set("extruder", 1);
+        object->config.set("layer_height", objects[i].first);
+        object->config.set("outer_wall_filament", 1);
+        object->config.set("wall_filament", 3);
+        for (const char *key : { "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" })
+            object->config.set(key, 2);
+        object->add_instance();
+        object->center_around_origin();
+        object->instances.front()->set_offset(Vec3d(110. + 30. * double(i), 140., 0.));
+        object->ensure_on_bed();
+    }
+    print.is_BBL_printer() = true;
+    print.apply(model, cfg);
+    const StringObjectException error = print.validate();
+    INFO("validate: " << error.string);
+    REQUIRE(error.string.empty());
+    print.set_status_silent();
+    return Test::gcode(print);
+}
+
+struct TowerReplay
+{
+    size_t changes         = 0;
+    size_t repeated_layers = 0; // tower layers that change to a filament twice
+    size_t repeats         = 0; // changes to a filament the tower layer already changed to
+    size_t repeats_differ  = 0; // ... whose flush or nozzle change is not the first one's
+};
+
+// Every change of the plate tower against its real filament pair and what the nozzle taken held (nozzle per filament):
+// the flush, the ramming and its marker, and the rows, which lie beside each other.
+TowerReplay check_tower_changes(const Print &print, const std::vector<int> &nozzle)
+{
+    const PrintConfig &config = print.config();
+    std::map<int, int> held;
+    int                loaded = -1;
+    TowerReplay        r;
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes) {
+        std::map<int, std::pair<double, bool>> first_to; // new filament -> flush and ramming of the layer's first change to it
+        std::vector<RowSpan>                   rows;
+        bool                                   repeated = false;
+        for (const WipeTower::ToolChangeResult &tcr : layer) {
+            if (tcr.initial_tool < 0 || tcr.new_tool < 0 || tcr.initial_tool == tcr.new_tool)
+                continue;
+            const int from = tcr.initial_tool, to = tcr.new_tool;
+            if (loaded < 0)
+                held[nozzle[size_t(from)]] = from;
+            loaded                 = to;
+            const bool   other     = nozzle[size_t(from)] != nozzle[size_t(to)];
+            const auto   it        = held.find(nozzle[size_t(to)]);
+            const int    flush_for = !other ? from : it == held.end() ? to : it->second;
+            double       flush     = matrix_volume(size_t(flush_for), size_t(to));
+            const int    extruder  = size_t(to) < config.filament_map.values.size() ? config.filament_map.get_at(size_t(to)) - 1 : 0;
+            if (extruder >= 0 && size_t(extruder) < config.grab_length.values.size())
+                flush = std::max(0., flush - config.grab_length.get_at(size_t(extruder)) * 2.4);
+            held[nozzle[size_t(to)]] = to;
+            INFO("tower Z " << tcr.print_z << " change " << from << " -> " << to << ", the nozzle held " << flush_for);
+            CHECK_THAT(double(tcr.purge_volume), WithinAbs(flush, 0.01));
+            CHECK(tcr.nozzle_change_result.gcode.empty() == !other);
+            if (other) {
+                const std::string marker = "; NOZZLE_CHANGE_START OF" + std::to_string(from) + " NF" + std::to_string(to) + " ON" +
+                                           std::to_string(nozzle[size_t(from)]) + " NN" + std::to_string(nozzle[size_t(to)]) + "\n";
+                CHECK(tcr.nozzle_change_result.gcode.find(marker) != std::string::npos);
+                if (const RowSpan ram = ramming_rows(tcr); ram.e > 0.)
+                    rows.push_back(ram);
+            }
+            rows.push_back(purge_rows(tcr));
+            CHECK(rows.back().e > 0.);
+            ++r.changes;
+            const auto inserted = first_to.emplace(to, std::make_pair(flush, other));
+            if (!inserted.second) {
+                repeated = true;
+                ++r.repeats;
+                r.repeats_differ += inserted.first->second != std::make_pair(flush, other);
+            }
+        }
+        for (size_t i = 1; i < rows.size(); ++i) {
+            INFO("row band " << i << " of " << rows.size() << ": " << rows[i - 1].min << ".." << rows[i - 1].max << " then " << rows[i].min
+                             << ".." << rows[i].max);
+            CHECK(rows[i].min > rows[i - 1].max + 0.3);
+            CHECK(rows[i].min < rows[i - 1].max + 2.);
+        }
+        if (!rows.empty())
+            CHECK(rows.back().max - rows.front().min < print.wipe_tower_data().depth);
+        r.repeated_layers += repeated;
+    }
+    return r;
+}
+
+} // namespace
+
+TEST_CASE("Each tower change uses its own plan when a tower layer changes to a filament twice", "[FlushByNozzleHeld][WipeTower][JoinedTowerLayer]")
+{
+    DynamicPrintConfig cfg = machine_config(H2D, 3, true, "1,2,2");
+    // Filament 3 is a support material: the changes to and from it are tower interfaces, the others are not.
+    cfg.set_deserialize_strict({ { "filament_is_support", "0,0,1" },
+                                 { "enable_tower_interface_features", "0" }, // replaces the options below
+                                 { "wipe_tower_interface_temp", "1" },
+                                 { "wipe_tower_interface_trigger", "material_change" },
+                                 { "wipe_tower_wall_type", "rectangle" } });
+    PrintConfig config;
+    config.apply(cfg, true);
+
+    struct Planned
+    {
+        unsigned int from, to;
+        float        prime, purge;
+        bool         ram;
+    };
+    // A plain layer, then a joined one that changes to 1 and to 2 twice, with other numbers each time; a plain one on top.
+    const std::vector<std::vector<Planned>> layers{ { { 0, 1, 45.f, 0.f, true }, { 1, 2, 45.f, 610.f, false } },
+                                                    { { 2, 0, 45.f, 120.f, true },
+                                                      { 0, 1, 45.f, 0.f, true },
+                                                      { 1, 2, 60.f, 610.f, false },
+                                                      { 2, 1, 135.f, 320.f, false },
+                                                      { 1, 0, 45.f, 0.f, true },
+                                                      { 0, 2, 135.f, 250.f, true } },
+                                                    { { 2, 1, 45.f, 320.f, false }, { 1, 0, 45.f, 0.f, true } } };
+    WipeTower tower(config, 0, Vec3d::Zero(), 45.f, 0, 0.6f);
+    for (size_t i = 0; i < 3; ++i)
+        tower.set_extruder(i, config);
+    const std::vector<int> nozzle{ 0, 1, 1 };
+    for (size_t l = 0; l < layers.size(); ++l) {
+        const float z = 0.2f * float(l + 1);
+        tower.plan_toolchange(z, 0.2f, layers[l].front().from, layers[l].front().from);
+        for (const Planned &p : layers[l]) {
+            WipeTower::NozzleChangePlan nozzle_change;
+            if (p.ram) {
+                nozzle_change.need_ramming          = true;
+                nozzle_change.extruder_change       = true;
+                nozzle_change.old_nozzle            = nozzle[p.from];
+                nozzle_change.new_nozzle            = nozzle[p.to];
+                nozzle_change.old_extruder          = nozzle[p.from];
+                nozzle_change.old_physical_extruder = 1 - nozzle[p.from];
+            }
+            tower.plan_toolchange(z, 0.2f, p.from, p.to, p.prime, p.purge, nozzle_change);
+        }
+    }
+    std::vector<std::vector<WipeTower::ToolChangeResult>> result;
+    tower.generate(result);
+    REQUIRE(result.size() == layers.size());
+    for (size_t l = 0; l < layers.size(); ++l) {
+        std::vector<const WipeTower::ToolChangeResult *> changes;
+        for (const WipeTower::ToolChangeResult &tcr : result[l])
+            if (tcr.initial_tool >= 0 && tcr.new_tool >= 0 && tcr.initial_tool != tcr.new_tool)
+                changes.push_back(&tcr);
+        REQUIRE(changes.size() == layers[l].size());
+        std::vector<RowSpan> rows;
+        for (size_t i = 0; i < changes.size(); ++i) {
+            const Planned                     &p   = layers[l][i];
+            const WipeTower::ToolChangeResult &tcr = *changes[i];
+            INFO("layer " << l << " change " << i << ": " << p.from << " -> " << p.to);
+            REQUIRE(tcr.initial_tool == int(p.from));
+            REQUIRE(tcr.new_tool == int(p.to));
+            CHECK(tcr.purge_volume == p.purge);
+            // The nozzle change: only where planned, with the real nozzles.
+            CHECK(tcr.nozzle_change_result.gcode.empty() == !p.ram);
+            if (p.ram) {
+                CHECK(tcr.nozzle_change_result.gcode.find("; NOZZLE_CHANGE_START OF" + std::to_string(p.from) + " NF" + std::to_string(p.to) +
+                                                          " ON" + std::to_string(nozzle[p.from]) + " NN" + std::to_string(nozzle[p.to]) + "\n") !=
+                      std::string::npos);
+                rows.push_back(ramming_rows(tcr));
+                CHECK(rows.back().e > 0.);
+            }
+            // The wipe length: whole rows, at least the planned volume (the first layer has its own flow).
+            rows.push_back(purge_rows(tcr));
+            const double laid = rows.back().e * M_PI / 4. * std::pow(config.filament_diameter.get_at(p.to), 2);
+            INFO("laid " << laid << " of " << p.prime);
+            CHECK(laid > p.prime - 1.);
+            if (l > 0)
+                CHECK(laid < p.prime + 20.);
+            // The interface handling: such a change does not reheat after the cooling before the tower.
+            CHECK(tcr.reheats_after_cooling == (l > 0 && p.from != 2 && p.to != 2));
+        }
+        // The depths: the bands follow each other and stay in the tower.
+        for (size_t i = 1; i < rows.size(); ++i) {
+            INFO("layer " << l << " band " << i << ": " << rows[i - 1].min << ".." << rows[i - 1].max << " then " << rows[i].min << ".."
+                          << rows[i].max);
+            CHECK(rows[i].min > rows[i - 1].max + 0.3);
+            CHECK(rows[i].min < rows[i - 1].max + 2.);
+        }
+        CHECK(rows.back().max - rows.front().min < tower.get_depth());
+    }
+}
+
+TEST_CASE("Objects of 0.12 and 0.20 mm layers flush for the real filament pair of every change", "[FlushByNozzleHeld][GCode][JoinedTowerLayer]")
+{
+    const int   machine = GENERATE(0, 1, 2);
+    const char *names[] = { "X1C", "H2D", "H2C, filaments 2 and 3 in one rack slot" };
+    DYNAMIC_SECTION(names[machine])
+    {
+        const Machine     &m   = machine == 0 ? X1C : machine == 1 ? H2D : H2C;
+        DynamicPrintConfig cfg = machine_config(m, 3, true, machine == 0 ? "" : "1,2,2");
+        if (machine == 2)
+            cfg.option<ConfigOptionInts>("filament_rack_nozzle_slot", true)->values = { 0, 1, 1 };
+        if (machine == 0)
+            cfg.set_deserialize_strict({ { "wipe_tower_x", 15. }, { "wipe_tower_y", 170. } });
+        // One pass per print layer; grouped layers change to each filament once.
+        cfg.set_deserialize_strict({ { "mixed_layering_shared_pass", "0" }, { "prime_tower_per_object", "0" } });
+        Print             print;
+        Model             model;
+        const std::string gcode = slice_joined(print, model, cfg, { { 0.12, 2.4 }, { 0.2, 2.4 } });
+        REQUIRE(print.wipe_tower_mixed_layering());
+        const std::vector<int> nozzle = machine == 0 ? std::vector<int>{ 0, 0, 0 } : nozzle_map_of(gcode);
+        REQUIRE(nozzle.size() == 3);
+        REQUIRE(nozzle[1] == nozzle[2]);
+        REQUIRE((nozzle[0] != nozzle[1]) == (machine != 0));
+        const TowerReplay r = check_tower_changes(print, nozzle);
+        CHECK(r.repeated_layers > 0);
+        CHECK(r.repeats_differ > 0);
+        if (machine != 0) {
+            // The same in the G-code: M620.10 A1 ... L.
+            const Replay g = check_held_rule(print, gcode, true);
+            CHECK(g.checked == r.changes);
+            CHECK(g.flush_from_held > 0);
+        }
+    }
+}
+
+TEST_CASE("Object tops less than a tower layer apart flush for the real filament pair of every change", "[FlushByNozzleHeld][GCode][JoinedTowerLayer]")
+{
+    // One layer height; Precise Z height ends the cubes 0.05 mm apart, so the higher one's last layer joins the tower layer
+    // of the lower one's.
+    const bool two_nozzles = GENERATE(false, true);
+    DYNAMIC_SECTION((two_nozzles ? "H2D" : "X1C"))
+    {
+        DynamicPrintConfig cfg = machine_config(two_nozzles ? H2D : X1C, 3, true, two_nozzles ? "1,2,2" : "");
+        cfg.set_deserialize_strict({ { "precise_z_height", "1" }, { "prime_tower_per_object", "0" } });
+        if (!two_nozzles)
+            cfg.set_deserialize_strict({ { "wipe_tower_x", 15. }, { "wipe_tower_y", 170. } });
+        Print             print;
+        Model             model;
+        const std::string gcode = slice_joined(print, model, cfg, { { 0.2, 2. }, { 0.2, 2.05 }, { 0.2, 3. }, { 0.2, 3.05 } });
+        REQUIRE_FALSE(print.wipe_tower_mixed_layering());
+        const TowerReplay r = check_tower_changes(print, two_nozzles ? nozzle_map_of(gcode) : std::vector<int>{ 0, 0, 0 });
+        CHECK(r.repeated_layers > 0);
+        CHECK(r.repeats_differ > 0);
+        if (two_nozzles)
+            CHECK(check_held_rule(print, gcode, true).checked == r.changes);
+    }
+}
+
+TEST_CASE("Objects of one layer height change to each filament once per tower layer", "[FlushByNozzleHeld][GCode][JoinedTowerLayer]")
+{
+    DynamicPrintConfig cfg = machine_config(H2D, 3, true, "1,2,2");
+    cfg.set_deserialize_strict({ { "prime_tower_per_object", "0" } });
+    Print             print;
+    Model             model;
+    const std::string gcode = slice_joined(print, model, cfg, { { 0.2, 2. }, { 0.2, 2. } });
+    const TowerReplay r     = check_tower_changes(print, nozzle_map_of(gcode));
+    CHECK(r.changes > 0);
+    CHECK(r.repeats == 0);
 }

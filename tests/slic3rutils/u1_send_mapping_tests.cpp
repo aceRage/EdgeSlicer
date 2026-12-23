@@ -1,6 +1,10 @@
 #include <catch2/catch.hpp>
 
+#include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
+
 #include <clocale>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -236,6 +240,71 @@ TEST_CASE("U1 send: the sliced file says which nozzle each filament needs", "[Sn
     CHECK(plain[0].nozzle == 0.);
     CHECK(plain[0].flow.empty());
     CHECK(bare[0].nozzle == 0.);
+}
+
+TEST_CASE("U1 reprint: the tools of an older record come from the archived G-code", "[SnapmakerLan][U1Mapping]")
+{
+    using SnapmakerLan::restore_gcode_tools;
+    auto meta = [](std::vector<std::string> colours, std::vector<std::string> types) {
+        WorkListPage::FileMeta m;
+        m.filament_colours = std::move(colours);
+        m.filament_types   = std::move(types);
+        return m;
+    };
+    auto tools = [](const std::vector<SnapmakerLan::FileFilament>& fils) {
+        std::vector<int> out;
+        for (const auto& f : fils) out.push_back(f.tool);
+        return out;
+    };
+    const std::vector<SnapmakerLan::FileFilament> two = { filament(0, RED), filament(1, WHITE) };
+
+    auto f = two;
+    restore_gcode_tools(f, meta({ WHITE, RED }, { "PLA", "PLA" }), { 0, 1 });
+    CHECK(tools(f) == std::vector<int>{ 1, 0 });
+    f = two; // red on T3, white on T1; the tools nobody prints with carry filament 1's values
+    restore_gcode_tools(f, meta({ RED, WHITE, RED, RED }, { "PLA", "PLA", "PLA", "PLA" }), { 1, 3 });
+    CHECK(tools(f) == std::vector<int>{ 3, -1 });
+    f = two; // both moved
+    restore_gcode_tools(f, meta({ RED, RED, RED, "#f5f5f5" }, { "PLA", "PLA", "PLA", "PLA" }), { 2, 3 });
+    CHECK(tools(f) == std::vector<int>{ 2, 3 });
+
+    // Nothing moved, two alike, or a file that does not match the record: as before.
+    f = two;
+    restore_gcode_tools(f, meta({ RED, WHITE }, { "PLA", "PLA" }), { 0, 1 });
+    CHECK(tools(f) == std::vector<int>{ -1, -1 });
+    f = { filament(0, RED), filament(1, RED) };
+    restore_gcode_tools(f, meta({ RED, RED }, { "PLA", "PLA" }), { 0, 1 });
+    CHECK(tools(f) == std::vector<int>{ -1, -1 });
+    f = two;
+    restore_gcode_tools(f, meta({ "#00FF00", RED }, { "PLA", "PLA" }), { 0, 1 });
+    CHECK(tools(f) == std::vector<int>{ -1, -1 });
+    f = two;
+    restore_gcode_tools(f, meta({ WHITE, RED }, { "PETG", "PLA" }), { 0, 1 });
+    CHECK(tools(f) == std::vector<int>{ -1, -1 });
+    f = two;
+    restore_gcode_tools(f, meta({ WHITE, RED, RED }, { "PLA", "PLA", "PLA" }), { 0, 1, 2 });
+    CHECK(tools(f) == std::vector<int>{ -1, -1 });
+    f = two;
+    restore_gcode_tools(f, WorkListPage::FileMeta(), {});
+    CHECK(tools(f) == std::vector<int>{ -1, -1 });
+    f = { filament(0, RED), filament(1, WHITE), filament(2, "#0000FF") };
+    f[1].used = false; // unused filaments take no part
+    restore_gcode_tools(f, meta({ "#0000FF", WHITE, RED }, { "PLA", "PLA", "PLA" }), { 0, 2 });
+    CHECK(tools(f) == std::vector<int>{ 2, -1, 0 });
+}
+
+TEST_CASE("U1 reprint: the tools a G-code file prints with", "[SnapmakerLan][U1Mapping]")
+{
+    const boost::filesystem::path dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("u1tools-%%%%%%%%");
+    boost::filesystem::create_directories(dir);
+    const std::string path = (dir / "a.gcode").string();
+    {
+        boost::nowide::ofstream out(path, std::ios::binary);
+        out << "; T5 in a comment\nM104 S0 T1 A0\nT3\nG1 X1 E1\r\nT0\r\nTIMELAPSE\nT3\n";
+    }
+    CHECK(WorkListPage::used_tools(path) == std::set<int>{ 0, 3 });
+    CHECK(WorkListPage::used_tools((dir / "none.gcode").string()).empty());
+    boost::filesystem::remove_all(dir);
 }
 
 TEST_CASE("U1 send: a comma-decimal UI language still reads the file's nozzle sizes", "[SnapmakerLan][U1Nozzle]")
