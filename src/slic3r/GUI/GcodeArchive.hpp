@@ -32,7 +32,13 @@ struct Filament
     std::string type;
     std::string colour;
     double      grams { 0.0 };
+    int         tool { -1 };   // the G-code's tool number when it is not `index` (gcode_tool_of), else -1
 };
+
+// The tool the G-code names for `filament` (both 0-based), or -1 when it is the filament's own number.
+// `tool_filaments` is GCodeProcessorResult::output_tool_filaments: the filament each tool prints, set
+// when the project puts filaments on other tools (filament_nozzle_assignment), empty otherwise.
+int gcode_tool_of(const std::vector<int>& tool_filaments, int filament);
 
 // What a send knows about itself. The printer identity and the mode are the caller's; everything
 // else meta_for_plate() fills in from the plate.
@@ -70,6 +76,11 @@ struct Meta
     // Where the file sits on the printer when the send said so (the U1 pre-print page's
     // sw_StartLocalPrint "path"): what a reprint starts in place instead of uploading again.
     std::string remote_path;
+    // Work List (design PR 4): what the file was sliced for beyond the model - the nozzle diameter
+    // of every extruder (the project's size where it sets one) and the plate's bed type. A reprint or a
+    // "Queue again" can then refuse a printer with another nozzle without opening the file.
+    std::vector<double> nozzle_diameters;
+    std::string         bed_type;
 };
 
 // One archived send, as the sidecar holds it.
@@ -103,6 +114,13 @@ std::string mode_on_preprint_close(bool send_page, bool finished, bool archived_
 
 // GUI thread or any thread (it marshals). Everything about the plate a sidecar wants.
 Meta meta_for_plate(int plate, const std::string& mode);
+
+// The sidecar's JSON for a send, without the parts archive() adds (id, time, file, size, sha256).
+// Pure: no app config, no files.
+nlohmann::json sidecar_json(const Meta& meta);
+// A sidecar's nozzle diameters ("nozzle_diameters", per extruder), empty when it has none (every
+// record written before the Work List) or they cannot be read. Non-positive values are dropped.
+std::vector<double> nozzle_diameters_of(const nlohmann::json& sidecar);
 
 // Any thread (it marshals). The name the Device tab shows for a Bambu dev_id, or the id itself.
 std::string bambu_printer_name(const std::string& dev_id);

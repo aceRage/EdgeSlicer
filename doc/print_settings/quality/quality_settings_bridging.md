@@ -4,6 +4,7 @@
 
 - [Flow ratio](#flow-ratio)
 - [Bridge density](#bridge-density)
+- [Bridge pattern](#bridge-pattern)
 - [Thick bridges](#thick-bridges)
 - [Extra bridge layers](#extra-bridge-layers)
 - [Filter out small internal bridges](#filter-out-small-internal-bridges)
@@ -18,6 +19,20 @@ The actual bridge flow used is calculated by multiplying this value with the fil
 
 This value governs the thickness of the bridge layer. This is the first layer over sparse infill. Decrease this value slightly (for example 0.9) to improve surface quality over sparse infill.  
 The actual internal bridge flow used is calculated by multiplying this value with the [bridge flow ratio](#flow-ratio), the filament flow ratio, and if set, the object's flow ratio.
+
+## Bridge pattern
+
+Line pattern of external bridges. Internal bridges keep the current straight lines.
+
+- **Rectilinear:** Straight lines from support to support, in the bridge direction. This is the default.
+- **Contour Concentric:** Loops that follow the outer edge of the bridge, interrupted at its holes.
+- **Spiral Inset:** Loops that follow all the edges of the bridge, joined into a spiral.
+
+The loops ignore the bridge direction, and each one holds on to the one before it. They suit openings with walls all around, such as round ones.
+
+**External bridge fill order** applies to Contour Concentric and Spiral Inset. Inward starts at the edge, for bridges held by the walls around them. Outward starts at the center, for those held in the middle, such as a cap on a post. Default is Inward.
+
+**External bridge global fill** fills each external bridge in a single sweep across its holes, instead of filling the areas around the holes one after the other, so every line is printed next to the one before it. The extra travel takes longer. Available for the Rectilinear pattern. Contour Concentric already prints this way, and Spiral Inset goes around the holes.
 
 ## Thick bridges
 

@@ -262,6 +262,8 @@ protected:
     wxBoxSizer*                         m_sizer_autorefill{ nullptr };
     Button*                             m_button_refresh{ nullptr };
     Button*                             m_button_ensure{ nullptr };
+    // Work List (PR 4): queue this plate for the selected printer instead of sending it now.
+    Button*                             m_button_worklist{ nullptr };
     wxStaticBitmap *                    m_rename_button{nullptr};
     ComboBox*                           m_comboBox_printer{ nullptr };
     wxStaticBitmap*                     m_staticbitmap{ nullptr };
@@ -363,6 +365,7 @@ public:
     void on_cancel(wxCloseEvent& event);
     void show_errors(wxString& info);
     void on_ok_btn(wxCommandEvent& event);
+    void on_worklist_btn(wxCommandEvent& event);
     void Enable_Auto_Refill(bool enable);
     void connect_printer_mqtt();
     void on_send_print();

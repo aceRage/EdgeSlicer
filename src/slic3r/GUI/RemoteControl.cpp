@@ -35,6 +35,7 @@ extern "C" BambuLib* bambulib_get(); // Printer/PrinterFileSystem.cpp: the loade
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <ctime>
 #include <cstdio>
 #include <future>
 #include <map>
@@ -2313,6 +2314,7 @@ void describe_hosts(const std::vector<HostTarget>& targets, json& printers, bool
             for (json& p : printers)
                 if (p.is_object() && p.value("id", std::string()) == t.id) {
                     ElegooCc2::fill_row(s, p, ElegooCc2Monitor::stale_after_s());
+                    p["watched"] = false; // the CC2's status path is not verified yet (Work List D12)
                     p["skip_objects"] = SkipObjects::unavailable_json("unsupported", SkipObjects::Msg::NOT_KLIPPER);
                     break;
                 }
@@ -2322,6 +2324,10 @@ void describe_hosts(const std::vector<HostTarget>& targets, json& printers, bool
         for (json& p : printers)
             if (p.is_object() && p.value("id", std::string()) == t.id) {
                 Sdcp::fill_row(s, t.base, p);
+                // Watched only over a live connection that has said what it is doing; what it said
+                // at the last check-in is not a current fact (the Work List, design 4.2 rule 3).
+                p["watched"]   = s.connected && p.contains("print_status");
+                p["status_at"] = p["watched"].get<bool>() ? (long long) std::time(nullptr) : 0LL;
                 p["skip_objects"] = SkipObjects::unavailable_json("unsupported", SkipObjects::Msg::NOT_KLIPPER);
                 break;
             }
@@ -2395,6 +2401,9 @@ static void describe_moonraker_hosts(const std::vector<HostTarget>& targets, jso
         const DeviceControls::Caps caps = (answered && !a.prusalink) ? DeviceControls::moonraker_caps(a.status) : DeviceControls::Caps();
         if (a.asked) remember_probe(t.base, answered, state, caps);
         const bool is_device = t.id.compare(0, 3, "ph:") == 0; // a print-host device, not the preset
+        // The Work List (design 4.2 rule 3): an answer just now is a watched fact; no answer is not.
+        (*entry)["watched"]   = answered;
+        (*entry)["status_at"] = answered ? (long long) std::time(nullptr) : 0LL;
         if (answered) {
             if (a.prusalink) {
                 fill_from_prusalink(a.pl, *entry);

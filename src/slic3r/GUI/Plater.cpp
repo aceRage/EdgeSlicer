@@ -173,6 +173,9 @@
 #include "GLToolbar.hpp"
 #include "GUI_Preview.hpp"
 #include "Showcase/ShowcaseView.hpp"
+#include "Showcase/ShowcaseTextures.hpp"
+#include "libslic3r/RealisticEnvMaps.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "UVEditorCanvas.hpp"
 #include "3DBed.hpp"
 #include "PartPlate.hpp"
@@ -251,6 +254,9 @@
 #include "Gizmos/GLGizmoPaintSplit.hpp"
 
 #include <libslic3r/CutUtils.hpp>
+// glad must come before any header that pulls in the platform's GL/gl.h (wx/glcanvas.h does on Windows):
+// glad/gl.h stops with an error if gl.h was seen first. UVEditorCanvas.hpp above already includes it.
+#include <glad/gl.h>
 #include <wx/glcanvas.h>    // Needs to be last because reasons :-/
 #include <libslic3r/miniz_extension.hpp>
 #include <libslic3r/ZipWorkDir.hpp>
@@ -274,6 +280,7 @@
 #include "MultiAceSendDialog.hpp"
 #include "MultiAceSyncDialog.hpp"
 #include "SnapmakerLan.hpp"
+#include "WorkListAddPlate.hpp"
 #include "../Utils/MultiAceSend.hpp"
 #include "../Utils/MultiAceLoadout.hpp"
 #include "../Utils/MultiAceDevice.hpp"
@@ -13400,9 +13407,11 @@ struct Plater::priv
     //BBS: add popup object table logic
     //ObjectTableDialog* m_popup_table{ nullptr };
 
-#if ENABLE_ENVIRONMENT_MAP
-    GLTexture environment_texture;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // Realistic view's environment map, shared by every canvas; see Plater::get_realistic_env_map_id().
+    unsigned int realistic_env_map_id{ 0 };
+    std::string  realistic_env_map_setting; // the stored choice the texture was last resolved for
+    std::string  realistic_env_map_file;    // the path of the file the texture holds, or failed to load
+    bool         realistic_env_map_failed{ false };
     Mouse3DController mouse3d_controller;
     View3D* view3D;
     // BBS
@@ -14637,6 +14646,10 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
 Plater::priv::~priv()
 {
+    if (realistic_env_map_id != 0) {
+        glsafe(::glDeleteTextures(1, &realistic_env_map_id));
+        realistic_env_map_id = 0;
+    }
     if (config != nullptr)
         delete config;
     // Saves the database of visited (already shown) hints into hints.ini.
@@ -29346,8 +29359,35 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
             pDlg->offer_unload_at_end(unload_at_end_default);
     }
     PrintHostSendDialog& dlg = *pDlg;
+    // Work List (PR 4): "Add to Work List" next to Upload, for one plate (not a "send all" 3mf).
+    dlg.offer_work_list(plate_idx != PLATE_ALL_IDX && WorkListPlate::offered());
     dlg.init();
-    if (dlg.ShowModal() == wxID_OK) {
+    const int send_answer = dlg.ShowModal();
+    if (send_answer == PrintHostSendDialog::ID_ADD_TO_WORK_LIST) {
+        // Queue the plate with what the dialog shows; nothing is uploaded and nothing starts.
+        WorkListPlate::Options wl;
+        const std::string chosen = dlg.device_id();
+        // A device of this model is a Work List target (ph:<id>); the preset's own address is not
+        // (D21): that job goes to the model's pool.
+        wl.choice.printer_id = chosen.empty() ? std::string("host") : "ph:" + chosen;
+        for (const PrintHostDevices::Device& d : ph_devices)
+            if (!chosen.empty() && d.id == chosen)
+                wl.printer_name = d.display_name();
+        wl.choice.mapping_kind = "slots";
+        wl.choice.mapping_wire = dlg.filament_mapping();
+        nlohmann::json opts    = nlohmann::json::object();
+        if (!dlg.group().empty())   opts["group"] = dlg.group();
+        if (!dlg.storage().empty()) opts["storage"] = dlg.storage();
+        if (offer_unload_at_end)    opts["unload_at_end"] = dlg.unload_at_end();
+        if (dlg.qidi_timelapse() >= 0) opts["qidi_timelapse"] = dlg.qidi_timelapse();
+        for (const auto& kv : dlg.extendedInfo()) opts["extended"][kv.first] = kv.second;
+        wl.choice.options = opts;
+        wl.format         = use_3mf ? WorkListPlate::Format::Gcode3mf : WorkListPlate::Format::Gcode;
+        wl.file_name      = into_u8(dlg.filename().filename().wstring());
+        WorkListPlate::add_plate(plate_idx == PLATE_CURRENT_IDX ? get_partplate_list().get_curr_plate_index() : plate_idx, wl);
+        return;
+    }
+    if (send_answer == wxID_OK) {
         config->set_bool("open_device_tab_post_upload", dlg.switch_to_device_tab());
         // The device the dialog settled on: the job is rebuilt against it, so the upload goes to
         // that address whatever the preset holds.
@@ -32700,18 +32740,77 @@ void Plater::post_process_string_object_exception(StringObjectException &err)
     return;
 }
 
-#if ENABLE_ENVIRONMENT_MAP
-void Plater::init_environment_texture()
+unsigned int Plater::get_realistic_env_map_id()
 {
-    if (p->environment_texture.get_id() == 0)
-        p->environment_texture.load_from_file(resources_dir() + "/images/Pmetal_001.png", false, GLTexture::SingleThreaded, false);
+    // Loaded on first use and again once another map is picked, with the GL context current. A failed load is not
+    // retried every frame, but is once the choice changes. Disabling it is such a change, which frees the texture.
+    const std::string setting = wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
+    const bool        changed = setting != p->realistic_env_map_setting;
+    if (changed) {
+        if (p->realistic_env_map_id != 0) {
+            glsafe(::glDeleteTextures(1, &p->realistic_env_map_id));
+            p->realistic_env_map_id = 0;
+        }
+        p->realistic_env_map_setting = setting;
+        p->realistic_env_map_failed  = false;
+    }
+    if (setting.empty() || setting == SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED)
+        return 0;
+    if (changed) {
+        const std::vector<boost::filesystem::path> files =
+            realistic_env_map_files(boost::filesystem::path(resources_dir()), boost::filesystem::path(data_dir()));
+        const boost::filesystem::path file = resolve_realistic_env_map(setting, files);
+        p->realistic_env_map_file          = file.string();
+        const bool missing                 = std::find_if(files.begin(), files.end(), [&setting](const boost::filesystem::path &f) {
+                                 return f.filename().string() == setting;
+                             }) == files.end();
+        if (missing && !file.empty())
+            BOOST_LOG_TRIVIAL(warning) << "The realistic view environment map \"" << setting << "\" is not in env_maps, drawing \""
+                                       << p->realistic_env_map_file << "\" instead";
+    }
+    if (p->realistic_env_map_id == 0 && !p->realistic_env_map_failed) {
+        const std::string &file = p->realistic_env_map_file;
+        // Showcase already decodes PNG and JPEG and uploads a mipmapped 2D texture; reuse that path.
+        ShowcaseImage image;
+        GLint         max_size = 0;
+        glsafe(::glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size));
+        max_size = std::min(max_size, 4096);
+        bool loaded = !file.empty() && showcase_load_rgba_file(file, image);
+        if (loaded) {
+            const int longer = std::max(image.width, image.height);
+            if (max_size > 0 && longer > max_size) {
+                const int nw = std::max(1, int(std::lround(double(image.width) * max_size / longer)));
+                const int nh = std::max(1, int(std::lround(double(image.height) * max_size / longer)));
+                std::vector<uint8_t> scaled(size_t(nw) * size_t(nh) * 4);
+                for (int y = 0; y < nh; ++y) {
+                    const int sy = std::min(image.height - 1, y * image.height / nh);
+                    for (int x = 0; x < nw; ++x) {
+                        const int sx = std::min(image.width - 1, x * image.width / nw);
+                        std::copy_n(image.rgba.data() + (size_t(sy) * size_t(image.width) + size_t(sx)) * 4, 4,
+                                    scaled.data() + (size_t(y) * size_t(nw) + size_t(x)) * 4);
+                    }
+                }
+                image.width  = nw;
+                image.height = nh;
+                image.rgba.swap(scaled);
+            }
+            p->realistic_env_map_id = showcase_upload_texture(image, true);
+            loaded                  = p->realistic_env_map_id != 0;
+        }
+        if (!loaded) {
+            p->realistic_env_map_failed = true;
+            BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map \"" << file << "\"";
+        } else {
+            // The longitude wraps around; the latitude stops at the poles, where repeating would blend the top row
+            // into the bottom one. showcase_upload_texture(repeat=true) repeats both axes, so clamp T here.
+            glsafe(::glBindTexture(GL_TEXTURE_2D, p->realistic_env_map_id));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+        }
+    }
+    return p->realistic_env_map_id;
 }
-
-unsigned int Plater::get_environment_texture_id() const
-{
-    return p->environment_texture.get_id();
-}
-#endif // ENABLE_ENVIRONMENT_MAP
 
 const BuildVolume& Plater::build_volume() const
 {

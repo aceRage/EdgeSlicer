@@ -599,6 +599,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrinterRowsBridge.cpp
     GUI/PrinterRowsBridge.hpp
     GUI/PrintersPanel.hpp
+    GUI/WorkListPanel.cpp
+    GUI/WorkListPanel.hpp
     GUI/HomePanel.cpp
     GUI/ModelBrowserPanel.cpp
     GUI/Theme.cpp
@@ -885,6 +887,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Selection.cpp
     GUI/Selection.hpp
     GUI/SelectedSingleInstance.hpp
+    GUI/GizmoClipperRadius.hpp
     GUI/SelectionLocalDisplacement.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp
@@ -1162,6 +1165,12 @@ set(SLIC3R_GUI_SOURCES
     Utils/HubAnnounce.hpp
     Utils/PrintersMonitor.cpp
     Utils/PrintersMonitor.hpp
+    Utils/WorkList.cpp
+    Utils/WorkList.hpp
+    Utils/WorkListStore.cpp
+    Utils/WorkListStore.hpp
+    Utils/WorkListPage.cpp
+    Utils/WorkListPage.hpp
     Utils/HubHandover.hpp
     Utils/HubQuit.hpp
     Utils/WebLoadRetry.hpp
@@ -1283,6 +1292,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/ThirdPartyFilamentMapPanel.hpp
     GUI/LayerlingPanel.cpp
     GUI/LayerlingPanel.hpp
+    GUI/WorkListAddPlate.cpp
+    GUI/WorkListAddPlate.hpp
+    Utils/WorkListAdd.cpp
+    Utils/WorkListAdd.hpp
     GUI/LayerlingBrowser.hpp
     GUI/LayerlingBrowserWin.cpp
     GUI/LayerlingBrowserGtk.cpp

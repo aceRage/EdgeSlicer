@@ -24,6 +24,9 @@ on:
     - 'resources/profiles/**'
     - '.github/workflows/check_profiles.yml'
     - 'scripts/orca_extra_profile_check.py'
+    # The preset descriptions' source strings and translations (orca_extra_profile_check.py).
+    - 'src/slic3r/Utils/ProfileDescription.hpp'
+    - 'localization/i18n/**'
     # Engine code that decides what a valid profile is: new config keys/enum values, the
     # loader's validation-mode checks, and the validator itself.
     - 'src/libslic3r/PrintConfig.cpp'

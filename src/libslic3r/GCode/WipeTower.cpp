@@ -2292,8 +2292,12 @@ std::vector<WipeTower::ToolChangeResult> WipeTower::prime(
 // The final unload (Print::_make_wipe_tower's final purge) or a planned tool change (tool_change_new()).
 WipeTower::ToolChangeResult WipeTower::tool_change(size_t tool, bool /*extrude_perimeter*/, bool /*first_toolchange_to_nonsoluble*/)
 {
-    if (tool != (unsigned int) (-1))
-        return tool_change_new(tool);
+    if (tool != (unsigned int) (-1)) {
+        // Only the tool is known here: the layer's first change to it. generate() passes the change it makes.
+        const std::vector<WipeTowerInfo::ToolChange> &changes = m_layer_info->tool_changes;
+        const auto planned = std::find_if(changes.begin(), changes.end(), [tool](const WipeTowerInfo::ToolChange &tc) { return tc.new_tool == tool; });
+        return tool_change_new(tool, planned == changes.end() ? nullptr : &*planned);
+    }
 
     // Unload only: change_filament_gcode unloads on the printers this tower serves, so this is an empty change.
     const size_t    old_tool = m_current_tool;
@@ -2329,15 +2333,13 @@ WipeTower::ToolChangeResult WipeTower::tool_change(size_t tool, bool /*extrude_p
 // Orca #10780 / #15035 (Bambu Studio tool_change_new()): the outgoing filament's nozzle change (ramming in its own
 // block), then the new filament's purge in its own category's block, starting on the corner the layer number
 // picks (get_next_pos()).
-WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool solid_toolchange, bool solid_nozzlechange)
+// Edge: planned is the change's own entry of the layer's plan (nullptr: not planned), never looked up by new_tool here.
+// Print layers that join one tower layer (ToolOrdering::fill_wipe_tower_partitions()) can change to a filament twice on
+// it, each time with its own purge, ramming and depth.
+WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, const WipeTowerInfo::ToolChange *planned, bool solid_toolchange,
+                                                       bool solid_nozzlechange)
 {
-    const size_t                     old_tool = m_current_tool;
-    const WipeTowerInfo::ToolChange *planned  = nullptr;
-    for (const auto &b : m_layer_info->tool_changes)
-        if (b.new_tool == new_tool) {
-            planned = &b;
-            break;
-        }
+    const size_t old_tool = m_current_tool;
     const float wipe_length  = planned != nullptr ? planned->wipe_length : 0.f;
     const float wipe_depth   = planned != nullptr ? planned->required_depth - planned->nozzle_change_depth : 0.f;
     float       purge_volume = planned != nullptr ? planned->purge_volume : 0.f;
@@ -7069,7 +7071,7 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
                 solid_toolchange = block->layers_type[m_cur_layer_id] == WipeTowerLayerType::Contact;
             if (const WipeTowerBlock *block = get_block_by_category(get_block_key(tc.old_tool, int(m_cur_layer_id)), false))
                 solid_nozzlechange = block->layers_type[m_cur_layer_id] == WipeTowerLayerType::Contact;
-            layer_result.emplace_back(tool_change_new(tc.new_tool, solid_toolchange, solid_nozzlechange));
+            layer_result.emplace_back(tool_change_new(tc.new_tool, &tc, solid_toolchange, solid_nozzlechange));
             if (!wall_by_first && int(tc.new_tool) == wall_idx) {
                 finish_layer_tcr        = finish_layer_new(extrude_outer_wall, false, false, wall_height, wall_reserved);
                 insert_finish_layer_idx = i;

@@ -40,6 +40,7 @@
 #include "ParamsPanel.hpp"
 #include "MixedFilamentBadge.hpp"
 #include "MsgDialog.hpp"
+#include "WorkListAddPlate.hpp"
 #include "wx/utils.h"
 
 namespace Slic3r
@@ -156,6 +157,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"zaa_speed_scaling", "",15}, {"zaa_max_segment_rate", "",15}
 
                     }},
+    { L("Strength"), {{"resin_rim_layers", "",1}, {"resin_rim_wall_loops", "",2}, {"under_top_infill_layers", "",3}, {"under_top_infill_density", "",3}, {"under_top_infill_scope", "",3}, {"under_top_infill_min_width", "",3}}},
     { L("Support"), {{"brim_type", "",1},{"brim_width", "",2},{"brim_object_gap", "",3},{"brim_flow_ratio", "",3},{"brim_use_efc_outline", "",3},
                     {"brim_filament_id", "",3}, // Orca #17655: per-object brim filament
                     {"enable_support", "",4},{"support_type", "",5},{"support_threshold_angle", "",6}, {"support_threshold_overlap", "",6}, {"support_on_build_plate_only", "",7},
@@ -191,6 +193,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
 std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CATEGORY_SETTINGS=
 {
     { L("Quality"), {{"ironing_type", "",8},{"ironing_flow", "",9},{"ironing_spacing", "",10},{"ironing_inset", "", 11},{"bridge_flow", "",11},{"make_overhang_printable", "",11},{"bridge_density", "", 1},
+                     {"bridge_pattern", "", 1},{"bridge_fill_order", "", 1},{"bridge_global_fill", "", 1},
                      {"zaa_enabled", "",12}, {"zaa_minimize_perimeter_height", "",13},
                      {"zaa_dont_alternate_fill_direction", "",14}, {"zaa_min_z", "",15},
                      {"zaa_speed_scaling", "",16}, {"zaa_max_segment_rate", "",16}
@@ -3291,6 +3294,7 @@ wxMenu* MenuFactory::plate_menu()
         m_custom_models_plate->refresh();
     append_menu_item_locked(&m_plate_menu);
     append_menu_item_plate_name(&m_plate_menu);
+    append_menu_items_worklist(&m_plate_menu);
     return &m_plate_menu;
 }
 
@@ -3577,6 +3581,37 @@ void MenuFactory::append_menu_item_locked(wxMenu* menu)
         //evt.Check(check);
         plater()->set_current_canvas_as_dirty();
     }, item->GetId());
+}
+
+void MenuFactory::append_menu_items_worklist(wxMenu* menu)
+{
+    const std::vector<wxString> names = { _L("Add to Work List"), _L("Add all sliced plates to Work List") };
+    for (const wxString& name : names) {
+        const int item_id = menu->FindItem(name);
+        if (item_id != wxNOT_FOUND)
+            menu->Destroy(item_id);
+    }
+    if (!WorkListPlate::offered())
+        return;
+    auto sliced = [](PartPlate* p) {
+        return p != nullptr && p->is_slice_result_valid() && p->get_slice_result() != nullptr && p->is_slice_result_ready_for_print();
+    };
+    // To the pool of the model the plate was sliced for ("Any <model>"), mapping automatic.
+    append_menu_item(menu, wxID_ANY, names[0], _L("Queue this sliced plate in the Work List. Nothing is sent or started."),
+        [](wxCommandEvent&) {
+            PartPlate* plate = plater()->get_partplate_list().get_selected_plate();
+            if (plate != nullptr)
+                WorkListPlate::add_plate(plate->get_index(), WorkListPlate::Options());
+        }, "", nullptr,
+        [sliced]() { return sliced(plater()->get_partplate_list().get_selected_plate()); }, m_parent);
+    append_menu_item(menu, wxID_ANY, names[1], _L("Queue every sliced plate of the project in the Work List. Nothing is sent or started."),
+        [](wxCommandEvent&) { WorkListPlate::add_sliced_plates(); }, "", nullptr,
+        [sliced]() {
+            PartPlateList& plates = plater()->get_partplate_list();
+            for (int i = 0; i < plates.get_plate_count(); ++i)
+                if (sliced(plates.get_plate(i))) return true;
+            return false;
+        }, m_parent);
 }
 
 void MenuFactory::append_menu_item_plate_name(wxMenu *menu)
