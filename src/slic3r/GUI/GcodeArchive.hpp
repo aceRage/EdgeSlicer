@@ -32,7 +32,13 @@ struct Filament
     std::string type;
     std::string colour;
     double      grams { 0.0 };
+    int         tool { -1 };   // the G-code's tool number when it is not `index` (gcode_tool_of), else -1
 };
+
+// The tool the G-code names for `filament` (both 0-based), or -1 when it is the filament's own number.
+// `tool_filaments` is GCodeProcessorResult::output_tool_filaments: the filament each tool prints, set
+// when the project puts filaments on other tools (filament_nozzle_assignment), empty otherwise.
+int gcode_tool_of(const std::vector<int>& tool_filaments, int filament);
 
 // What a send knows about itself. The printer identity and the mode are the caller's; everything
 // else meta_for_plate() fills in from the plate.

@@ -217,7 +217,12 @@ bool start_print(const Device& d, const std::string& filename, std::string& erro
 // One filament of the sliced file, as the plate holds it.
 struct FileFilament
 {
-    int         index { 0 };  // the file's filament / extruder slot, 0-based
+    int         index { 0 };  // the project's filament, 0-based: what the phone and `mapping` name
+    // The tool the G-code prints it on (its T number, 0-based), when that is not `index`: a project
+    // that puts filaments on other tools (filament_nozzle_assignment) names those in the G-code
+    // (GCodeProcessorResult::output_tool_filaments). -1 = the same number.
+    int         tool { -1 };
+    int         gcode_tool() const { return tool >= 0 ? tool : index; }
     std::string color;        // #RRGGBB
     std::string type;         // PLA, PETG, ...
     double      used_g { 0 };
@@ -238,14 +243,18 @@ bool run_script(const Device& d, const std::string& script, std::string& error);
 // with its Moonraker API key as X-Api-Key when it has one.
 bool run_script(const std::string& base_url, const std::string& apikey, const std::string& script, std::string& error);
 
-// The macros for one mapping, without the start (what a dry run reports).
+// A mapping by the project's filaments (mapping[i] = the toolhead for filaments[i]) as the printer
+// needs it: by the tools the G-code names. The same mapping unless the project moved filaments.
+std::vector<int> gcode_mapping(const std::vector<FileFilament>& filaments, const std::vector<int>& mapping);
+
+// The macros for one mapping (gcode_mapping), without the start (what a dry run reports).
 // `unload_at_end` adds END_UNLOAD_FILAMENT=[..] to SET_PRINT_PREFERENCES: a 1 for every toolhead
 // this print uses, so the firmware's PRINT_END unloads them once the job is done.
 std::string mapping_script(const std::vector<int>& mapping, bool unload_at_end = false);
 
 // Start `filename` with that mapping: the SET_PRINT_EXTRUDER_MAP / SET_PRINT_USED_EXTRUDERS /
 // SET_PRINT_PREFERENCES macros, then SDCARD_PRINT_FILE, each a POST /printer/gcode/script.
-// `sent` receives the scripts. mapping[i] = the toolhead for the file's filament i.
+// `sent` receives the scripts. mapping[t] = the toolhead for the G-code's tool t (gcode_mapping).
 bool start_print_mapped(const Device& d, const std::string& filename, const std::vector<int>& mapping,
                         bool unload_at_end, nlohmann::json& sent, std::string& error);
 

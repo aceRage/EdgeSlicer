@@ -574,6 +574,8 @@ static std::vector<SnapmakerLan::FileFilament> file_filaments_of(PartPlate* plat
         f.type  = (types && i < types->values.size()) ? types->values[i] : "";
         auto it = volumes.find(i);
         f.used  = it != volumes.end() && it->second > 0;
+        if (plate && plate->is_slice_result_valid() && plate->get_slice_result())
+            f.tool = GcodeArchive::gcode_tool_of(plate->get_slice_result()->output_tool_filaments, f.index);
         if (f.used) {
             const double dens = (density && i < density->values.size()) ? density->values[i] : 1.24;
             f.used_g          = it->second / 1000.0 * dens;
@@ -1005,7 +1007,7 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
 // The record's filaments, back in the shape a Snapmaker send wants. The sidecar only lists the
 // slots the plate actually used, each with its real index, so the gaps between them are filled in
 // as unused - the mapping is indexed by the file's filament number, not by position in the list.
-static std::vector<SnapmakerLan::FileFilament> file_filaments_of_record(const json& j)
+std::vector<SnapmakerLan::FileFilament> file_filaments_of_record(const json& j)
 {
     std::vector<SnapmakerLan::FileFilament> out;
     if (!j.contains("filaments") || !j["filaments"].is_array())
@@ -1026,6 +1028,7 @@ static std::vector<SnapmakerLan::FileFilament> file_filaments_of_record(const js
         out[i].color  = f.value("colour", std::string());
         out[i].type   = f.value("type", std::string());
         out[i].used_g = f.value("grams", 0.0);
+        out[i].tool   = f.value("tool", -1);
         out[i].used   = true;
     }
     return out;
@@ -2385,12 +2388,15 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
         j["used"]    = f.used;
         j["used_g"]  = f.used_g;
         j["toolhead"] = (size_t) f.index < p->mapping.size() ? p->mapping[f.index] : -1;
+        if (f.tool >= 0) j["tool"] = f.tool;
         filaments.push_back(j);
     }
     result["filaments"] = filaments;
+    // The phone and the archive map the project's filaments; the printer maps the G-code's tools.
+    const std::vector<int> tool_mapping = SnapmakerLan::gcode_mapping(p->file_filaments, p->mapping);
     if (p->mode == "print") {
         result["mapping"]        = p->mapping;
-        result["mapping_script"] = SnapmakerLan::mapping_script(p->mapping, p->unload_at_end);
+        result["mapping_script"] = SnapmakerLan::mapping_script(tool_mapping, p->unload_at_end);
         result["unload_at_end"]  = p->unload_at_end;
         result["unload_supported"] = p->unload_supported;
     }
@@ -2444,7 +2450,7 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
     // A printer that reports no toolheads at all (a plain Klipper machine someone added by IP) has
     // nothing to map: the standard start is right for it.
     const bool mapped = !p->toolheads.empty();
-    bool       ok     = mapped ? SnapmakerLan::start_print_mapped(p->lan, p->lan_filename, p->mapping, p->unload_at_end, sent, error)
+    bool       ok     = mapped ? SnapmakerLan::start_print_mapped(p->lan, p->lan_filename, tool_mapping, p->unload_at_end, sent, error)
                                : SnapmakerLan::start_print(p->lan, p->lan_filename, error);
     result["start"] = sent;
     if (!ok) {

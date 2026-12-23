@@ -107,7 +107,7 @@ struct Prepared
     SnapmakerLan::Device                    lan {};
     std::string                             lan_filename;
     std::vector<SnapmakerLan::FileFilament> file_filaments;
-    std::vector<int>                        mapping;      // toolhead per file filament, -1 = unused
+    std::vector<int>                        mapping;      // toolhead per project filament, -1 = unused
     std::vector<SnapmakerLan::Toolhead>     toolheads;
     // The printer preset's unload_filaments_at_end, for a Snapmaker tool changer. The flag cannot
     // ride in the G-code (the firmware refuses print_task_config commands while it is printing),
@@ -181,6 +181,9 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
 // it talks to the printer, and only steps onto the GUI thread for the printer preset. Errors as
 // prepare(), plus 409 when the record's file is gone or the target printer is of another kind.
 std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_ptr<Prepared>& out);
+
+// The filaments of an archive record's sidecar, as a Snapmaker send maps them.
+std::vector<SnapmakerLan::FileFilament> file_filaments_of_record(const nlohmann::json& sidecar);
 
 // A Bambu reprint's mapping sheet, before anything is sent: the record's job read back from its
 // .gcode.3mf, the target printer selected (and so connected, as picking it in the send dialog

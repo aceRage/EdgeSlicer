@@ -1406,8 +1406,21 @@ std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const st
     return out;
 }
 
-// The macros for one mapping, without the start: mapping[i] is the toolhead that prints the file's
-// filament i, -1 for a filament the file does not use.
+std::vector<int> gcode_mapping(const std::vector<FileFilament>& filaments, const std::vector<int>& mapping)
+{
+    std::vector<int> out;
+    for (size_t i = 0; i < mapping.size(); ++i) {
+        const size_t tool = i < filaments.size() ? (size_t) std::max(0, filaments[i].gcode_tool()) : i;
+        if (tool >= out.size())
+            out.resize(tool + 1, -1);
+        if (mapping[i] >= 0)
+            out[tool] = mapping[i];
+    }
+    return out;
+}
+
+// The macros for one mapping, without the start: mapping[t] is the toolhead that prints the G-code's
+// tool t, -1 for a tool the file does not use.
 std::string mapping_script(const std::vector<int>& mapping, bool unload_at_end)
 {
     std::string      script;
