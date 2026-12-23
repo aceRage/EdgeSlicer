@@ -257,7 +257,7 @@ public:
     void join_next_object_block() { m_object_block_joined = true; }
     bool neutral_object_blocks() const { return m_neutral_object_blocks; }
     // How far the filament was retracted at the start of the block that is open (neutral blocks only).
-    double object_block_start_retraction() const { return m_object_block_start_retracted; }
+    double object_block_start_retraction() const { return m_object_block_start_retracted - m_object_block_start_extra; }
     // True once after a neutral block that left the head at another Z than it found it, with no z-hop pending that would
     // write the Z anyway: the next travel must name its Z, a printer that dropped the block is still at the old one.
     bool take_object_block_z_left() { bool left = m_object_block_z_left; m_object_block_z_left = false; return left; }
@@ -345,6 +345,7 @@ public:
     std::string m_gcode_label_objects_end;
     bool        m_neutral_object_blocks { false };
     double      m_object_block_start_retracted { 0. };
+    double      m_object_block_start_extra { 0. };
     double      m_object_block_start_z { 0. };
     std::string give_back_object_block_retraction();
     double      m_object_block_give_back { 0. }; // retracted for the last block only, 0 once un-retracted or changed

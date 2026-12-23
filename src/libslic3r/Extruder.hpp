@@ -57,6 +57,11 @@ public:
     double retracted() const { return m_share_extruder ? shared().retracted : m_retracted; }
     // Get extra retraction planned after
     double restart_extra() const { return m_share_extruder ? shared().restart_extra : m_restart_extra; }
+    // The extra length of a tool change that was not primed yet, 0 otherwise.
+    double toolchange_restart_extra() const
+    {
+        return (m_share_extruder ? shared().toolchange_extra_pending : m_toolchange_extra_pending) ? this->restart_extra() : 0.;
+    }
     // Setters for the PlaceholderParser.
     // Set current extruder position. Only applicable with absolute extruder addressing.
     void   set_position(double e) { m_E = e; }

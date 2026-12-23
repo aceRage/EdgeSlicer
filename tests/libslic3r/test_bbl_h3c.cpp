@@ -12,7 +12,9 @@
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <sstream>
@@ -616,6 +618,7 @@ struct RackPlate
     double                   second_toolchange = 0.;       // its filament_retract_length_toolchange, 0: the preset's
     bool                     tower = true;
     bool                     by_object = false;
+    bool                     both_in_each = false;         // by layer too: walls with filament 1, infill with filament 2
     bool                     one_hotend = false;
     bool                     old_template = false;         // one that names retract_length_toolchange at every change
 };
@@ -632,6 +635,7 @@ struct RackPrint
 {
     std::vector<RackChange> changes;
     std::string             nozzle_map;
+    std::string             gcode;
 };
 
 RackPrint slice_rack_plate(const RackPlate &plate)
@@ -651,6 +655,7 @@ RackPrint slice_rack_plate(const RackPlate &plate)
         cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionInts{ 1 });
     cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(plate.tower));
     cfg.set_deserialize_strict("print_sequence", plate.by_object ? "by object" : "by layer");
+    cfg.set_deserialize_strict({ { "exclude_object", "1" }, { "gcode_label_objects", "1" } });
     if (plate.second_toolchange > 0.) {
         // A filament may carry a value for each flow type.
         const size_t        at = get_config_idx(cfg, ConfigFlowDomain::Filament, 1u);
@@ -678,8 +683,8 @@ RackPrint slice_rack_plate(const RackPlate &plate)
         object->instances.front()->set_offset(Vec3d(60. + 100. * i, 100., 0.));
         object->ensure_on_bed();
         // By object: both filaments in each.
-        object->volumes.front()->config.set("extruder", plate.by_object ? 1 : i + 1);
-        if (plate.by_object)
+        object->volumes.front()->config.set("extruder", plate.by_object || plate.both_in_each ? 1 : i + 1);
+        if (plate.by_object || plate.both_in_each)
             for (const char *key : { "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" })
                 object->config.set(key, 2);
     }
@@ -690,6 +695,7 @@ RackPrint slice_rack_plate(const RackPlate &plate)
     const std::string gcode = Test::gcode(print);
 
     RackPrint        out;
+    out.gcode = gcode;
     std::vector<int> hotend;
     if (const size_t pos = gcode.find("\n; filament_nozzle_map = "); pos != std::string::npos) {
         out.nozzle_map = gcode.substr(pos + 25, gcode.find('\n', pos + 1) - pos - 25);
@@ -777,6 +783,70 @@ TEST_CASE("Rack hotends: a change gives back what the filament in the new hotend
         used[c.filament] = true;
     }
     CHECK((used[0] && used[1]));
+}
+
+TEST_CASE("Rack hotends: skipping an object leaves the others the retraction of the complete print", "[BblH3C][HotendAsExtruder][RackRetraction]")
+{
+    RackPlate plate;
+    plate.printer      = GENERATE("H3C", "P3C");
+    plate.second       = "PVA";
+    plate.tower        = false;
+    plate.by_object    = GENERATE(false, true);
+    plate.both_in_each = true;
+    CAPTURE(plate.printer, plate.by_object);
+    const RackPrint print = slice_rack_plate(plate);
+
+    // How far the hotend is retracted at every extrusion outside the `skipped` object's label blocks, which a printer
+    // that skips it drops. A change leaves the hotend with the retraction it names (M620.10 R).
+    std::vector<std::string> labels;
+    auto                     run = [&](const std::string &skipped) {
+        std::map<int, double>                       retracted;
+        std::vector<std::pair<std::string, double>> out;
+        std::string                                 label, block;
+        int                                         filament = 0;
+        bool                                        in_span  = false;
+        std::istringstream                          in(print.gcode);
+        for (std::string line; std::getline(in, line);) {
+            const std::string start = "; start printing object, unique label id: ";
+            if (line.rfind(start, 0) == 0) {
+                label = line.substr(start.size());
+                if (std::find(labels.begin(), labels.end(), label) == labels.end())
+                    labels.push_back(label);
+            } else if (line.rfind("M624", 0) == 0)
+                block = label;
+            else if (line.rfind("M625", 0) == 0)
+                block.clear();
+            if (!skipped.empty() && block == skipped)
+                continue;
+            if (line == "; FilamentChangeGCodeStart" || line == "; FilamentChangeGCodeEnd")
+                in_span = line == "; FilamentChangeGCodeStart";
+            else if (line[0] == 'T' && line.size() > 1 && std::isdigit((unsigned char) line[1]) && std::atoi(line.c_str() + 1) < 2)
+                filament = std::atoi(line.c_str() + 1);
+            else if (in_span && line.rfind("M620.10 R", 0) == 0)
+                retracted[filament] = std::atof(line.c_str() + 9);
+            else if (const size_t e = line.find(" E"); !in_span && line.rfind("G1 ", 0) == 0 && e != std::string::npos) {
+                const double value = std::atof(line.c_str() + e + 2);
+                if (value > 0. && (line.find(" X") != std::string::npos || line.find(" Y") != std::string::npos))
+                    out.emplace_back(block, retracted[filament]);
+                else
+                    retracted[filament] -= value;
+            }
+        }
+        return out;
+    };
+    const auto full = run("");
+    REQUIRE(labels.size() == 2);
+    for (const std::string &skipped : std::vector<std::string>(labels)) {
+        INFO("skipping " << skipped);
+        auto       expected = full;
+        expected.erase(std::remove_if(expected.begin(), expected.end(), [&](const auto &x) { return x.first == skipped; }), expected.end());
+        const auto left = run(skipped);
+        REQUIRE(left.size() == expected.size());
+        double most = 0.;
+        for (size_t i = 0; i < left.size(); ++i)
+            most = std::max(most, std::abs(left[i].second - expected[i].second));
+        CHECK(most < 0.01);
+    }
 }
 
 TEST_CASE("Rack hotends: two filaments in one hotend share its retraction", "[BblH3C][HotendAsExtruder][RackRetraction]")
