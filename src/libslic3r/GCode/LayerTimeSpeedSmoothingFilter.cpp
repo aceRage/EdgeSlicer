@@ -290,7 +290,6 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
         line.extruder = state.extruder;
         line.has_f   = gline.has_f();
 
-        read_layer_height_tag(line.raw, state.layer_height);
         const ExtrusionRole tagged = role_from_raw(line.raw);
         if (tagged != erNone) {
             state.role = tagged;
@@ -301,6 +300,7 @@ static std::vector<ParsedLine> parse_layer_lines(ParseState &state, const std::s
         if (raw_has_tag(line.raw, "WIPE_END"))
             state.wipe = false;
         line.wipe = state.wipe;
+        read_layer_height_tag(line.raw, state.layer_height);
 
         unsigned tool = state.extruder;
         if (parse_toolchange(line.raw, tool)) {
