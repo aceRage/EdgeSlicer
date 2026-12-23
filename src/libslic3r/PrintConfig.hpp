@@ -8,7 +8,9 @@
 //
 // FullPrintConfig
 //    PrintObjectConfig
+//        PrintObjectOverflowConfig
 //    PrintRegionConfig
+//        PrintRegionOverflowConfig
 //    PrintConfig
 //        GCodeConfig
 //
@@ -2358,9 +2360,20 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
 
 )
 
-// This object is mapped to Perl as Slic3r::Config::PrintRegion.
+// OrcaSlicer #18567: first_layer_infill_first, a class of its own. PrintRegionConfig is at MSVC's
+// limit of macro nesting (fatal error C1009 with one option more). PrintRegionConfig derives from
+// it, so the key is still a PrintRegionConfig key. Also the overflow for later PrintRegionConfig options.
 PRINT_CONFIG_CLASS_DEFINE(
+    PrintRegionOverflowConfig,
+
+    ((ConfigOptionBool,                first_layer_infill_first))
+)
+
+// This object is mapped to Perl as Slic3r::Config::PrintRegion.
+PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     PrintRegionConfig,
+    (PrintRegionOverflowConfig),
+
 
     ((ConfigOptionInt,                  bottom_shell_layers))
     ((ConfigOptionFloat,                bottom_shell_thickness))
