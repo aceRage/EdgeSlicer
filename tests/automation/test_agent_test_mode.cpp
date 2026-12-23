@@ -201,7 +201,7 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
     CHECK(text.size() < 4096);
     for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list", "window_set", "dialog_answer", "widget_click", "widget_set {", "window_screenshot",
                                "project_new", "project_open", "project_import", "project_save", "project_list", "project_select",
-                               "project_close", "undo", "redo", "object_list", "object_select",
+                               "project_close", "undo", "redo", "object_list", "object_select", "object_menu", "object_menu_click",
                                "add_shape", "add_volume", "transform_objects", "set_instance_count", "delete_objects",
                                "add_height_range", "move_height_range", "delete_height_ranges", "get_layer_height_profile",
                                "set_layer_height_profile", "paint_facets", "clear_painting",

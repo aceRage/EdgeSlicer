@@ -106,6 +106,36 @@ std::optional<ShuttleSpan> parse_shuttle_span(std::string_view dwell_line);
 // time): the caller then writes wait_gcode() instead.
 std::string shuttle_wait_gcode(const ShuttleSpan &span, float seconds);
 
+// Edge (consistent layer time PR 8, design 6.4, D12): the nozzle temperature dip of a long wait over the time tower.
+// The nozzle is set to `low` when the wait starts and back to `print` `lead` seconds before it ends (the dip over the
+// printer's hotend_heating_rate), with M104 only: never a firmware wait, which the time estimate could not see. Only in
+// a wait of at least `min_wait` seconds (the setting, and never shorter than the time to cool down and heat back up at
+// the printer's rates). `tool`: the T (P on RepRapFirmware) the temperature lines name, -1 for none.
+// The DWELL tag line carries it after any SHUTTLE span: "<DWELL_TAG> [SHUTTLE ...] DIP low print lead min_wait tool".
+inline constexpr const char *DIP_ARG = "DIP";
+// The comments of the two temperature lines (never "cooldown", which GCodeProcessor reads as a tool's idle cool-down).
+inline constexpr const char *DIP_DOWN_COMMENT = "consistent layer time dip";
+inline constexpr const char *DIP_UP_COMMENT   = "consistent layer time reheat";
+struct Dip
+{
+    int   low      = 0;
+    int   print    = 0;
+    float lead     = 0.f;
+    float min_wait = 0.f;
+    int   tool     = -1;
+};
+// " DIP low print lead min_wait tool", to append to a DWELL tag line.
+std::string dip_args(const Dip &dip);
+// The dip of a DWELL tag line (the whole line, with or without its newline); empty when it has none.
+std::optional<Dip> parse_dip(std::string_view dwell_line);
+
+// What stands for the DWELL_TAG line of a consistent layer time wait of `seconds`: the shuttle over the time tower when
+// there is a span and it is long enough (shuttle_wait_gcode()), else the G4 (wait_gcode()). With a dip and a wait of at
+// least its min_wait, the same wait in two parts with the temperature lines around the first: "M400", the dip's M104,
+// the first part (seconds - lead), "M400", the M104 back to the print temperature, the second part (lead). The parts take
+// the same time as the wait (the G4 milliseconds add up to the wait's; a shuttle part ends where it started).
+std::string wait_dwell_gcode(const std::optional<ShuttleSpan> &span, const std::optional<Dip> &dip, float seconds, GCodeFlavor flavor);
+
 } // namespace MinLayerTimePause
 } // namespace Slic3r
 
