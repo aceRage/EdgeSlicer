@@ -3952,6 +3952,10 @@ static WipeTower::ToolChangeResult merge_tcr(WipeTower::ToolChangeResult& first,
 {
     assert(first.new_tool == second.initial_tool);
     WipeTower::ToolChangeResult out = first;
+    // Edge: a banded tower merges a result twice (a fill behind its change, then a finish in front of it), so keep
+    // the crossings either part already has.
+    out.crossing_before_change = first.crossing_before_change || second.crossing_before_change;
+    out.crossing_after_change  = first.crossing_after_change || second.crossing_after_change;
     if (first.end_pos != second.start_pos) {
         const std::string travel = "G1 X" + Slic3r::float_to_string_decimal_point(second.start_pos.x(), 3) + " Y" +
                                    Slic3r::float_to_string_decimal_point(second.start_pos.y(), 3) + " F7200\n";
@@ -3959,14 +3963,24 @@ static WipeTower::ToolChangeResult merge_tcr(WipeTower::ToolChangeResult& first,
         // with the retraction and lift of the crossing filament, as for any other travel; the feedrate
         // the unretract sets is reset for the tower moves that follow. Firmware retraction retracts
         // whatever the retraction length, 0 included.
-        if (first.new_tool >= 0 && size_t(first.new_tool) < filpar.size()) {
+        // Edge: a finish in front (first.is_finish_first) crosses before the change, with the old filament; a change
+        // in front crosses after it, with the new one. Each side gets its own placeholders, filled once.
+        const bool before_change = first.is_finish_first;
+        bool&      site          = before_change ? out.crossing_before_change : out.crossing_after_change;
+        bool       retract       = false;
+        // A side has at most one crossing (one finish in front, one fill behind); a second one stays primed rather
+        // than repeat a retraction append_tcr2 builds once.
+        if (!site && first.new_tool >= 0 && size_t(first.new_tool) < filpar.size()) {
             const WipeTower2::FilamentParameters& crossing_filament = filpar[size_t(first.new_tool)];
-            out.crossing_needs_retraction = (crossing_filament.retract_length > 0.f || use_firmware_retraction)
+            retract = (crossing_filament.retract_length > 0.f || use_firmware_retraction)
                 && (second.start_pos - first.end_pos).norm() >= crossing_filament.retract_min_travel;
         }
-        out.gcode += out.crossing_needs_retraction
-            ? "[wipe_tower_crossing_retraction]\n" + travel + "[wipe_tower_crossing_deretraction]\nG1 F7200\n"
-            : travel;
+        if (retract) {
+            site = true;
+            const std::string side = before_change ? "before_change]\n" : "after_change]\n";
+            out.gcode += "[wipe_tower_crossing_retraction_" + side + travel + "[wipe_tower_crossing_deretraction_" + side + "G1 F7200\n";
+        } else
+            out.gcode += travel;
     }
     out.gcode += second.gcode;
     out.extrusions.insert(out.extrusions.end(), second.extrusions.begin(), second.extrusions.end());
