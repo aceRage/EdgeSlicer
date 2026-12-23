@@ -34,6 +34,7 @@
 
 #include <memory>
 #include <map>
+#include <limits>
 #include <optional>
 #include <unordered_map>
 #include <set>
@@ -333,6 +334,10 @@ bool height_slowdown_role(ExtrusionRole role);
 // limits go linearly from the start to the end values between the two heights and stay at the end values above.
 HeightSlowdown height_slowdown_limits(bool enabled, double start_height, double end_height, double start_speed, double end_speed,
                                       double start_acc, double end_acc, double print_z);
+
+// The exclude-object label for one instance, with the characters Klipper cannot parse replaced.
+// GCode::instance_name() caches the result per instance.
+std::string get_instance_name(const PrintObject *object, size_t inst_id);
 
 class GCode {
 
@@ -1011,6 +1016,11 @@ private:
         VecOfPoints              objects_instances_shift;
     } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
+    // Neutral object blocks (Bambu label blocks, GCodeWriter::set_neutral_object_blocks()): the tool changes above this
+    // print Z are written outside the blocks, the others stay in the block of the object that is printing.
+    double m_tool_changes_outside_blocks_above_z { std::numeric_limits<double>::lowest() };
+    void plan_sequential_object_blocks(const Print &print, const PrintObject &object, bool has_own_tower, const ToolOrdering &tool_ordering,
+                                       const std::vector<LayerToPrint> &layers);
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction
     // state on its (single-extruder-multi-material) H2C / H2D profiles. Tracked here for the change_filament
