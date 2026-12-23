@@ -1151,3 +1151,31 @@ TEST_CASE("Waves print when printing by object", "[Bridge][GCode]")
     REQUIRE(print.config().print_sequence.value == PrintSequence::ByObject);
     check_waves_in_gcode(print);
 }
+
+TEST_CASE("Thick waves take the nozzle of the bottom surface filament", "[Bridge][SurfaceFilaments][MixedNozzle]")
+{
+    // T0 0.4, T1 0.6: the bottom skins, external bridges included, print with filament 2.
+    DynamicPrintConfig config = cantilever_config(bridge_fill_config("wave"));
+    config.set_num_filaments(2);
+    config.set_deserialize_strict({
+        { "nozzle_diameter", "0.4,0.6" },
+        { "single_extruder_multi_material", "0" },
+        { "enable_prime_tower", "0" },
+        { "wall_filament", "1" },
+        { "sparse_infill_filament", "1" },
+        { "solid_infill_filament", "1" },
+        { "top_surface_filament", "1" },
+        { "bottom_surface_filament", "2" },
+    });
+    Print print;
+    init_and_process_print({ cantilever_mesh() }, print, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    const Flow thick = deck->bridging_flow(frSolidInfill, true, erBridgeInfill);
+    REQUIRE(thick.nozzle_diameter() == Approx(0.6));
+    const std::vector<const ExtrusionPath *> paths = bridge_paths(*deck);
+    REQUIRE(! paths.empty());
+    CHECK(wave_bridge_length(*deck) > 100.);
+    for (const ExtrusionPath *path : paths)
+        CHECK_THAT(path->width, Catch::Matchers::WithinAbs(1.09 * thick.width(), 0.001));
+}

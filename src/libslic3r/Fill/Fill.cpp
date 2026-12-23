@@ -1744,7 +1744,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		            if (is_wave_pattern(params.pattern) && region_config.thick_wave_bridges) {
 		                // Orca: lines in the air stay round, and melt into the one beside them only when laid closer than they are
 		                // wide: 0.15 mm3/mm every 0.35 mm with a 0.4 mm nozzle, from the wave overhang research.
-		                params.flow    = Flow::bridging_flow(1.09f * layerm.bridging_flow(extrusion_role, true).width(), params.flow.nozzle_diameter());
+		                // EdgeSlicer: on the nozzle of the bottom surface filament, as the flow above.
+		                params.flow    = Flow::bridging_flow(1.09f * layerm.bridging_flow(extrusion_role, true, surface_fill_role).width(), params.flow.nozzle_diameter());
 		                params.spacing = 0.8 * params.flow.width();
 		            } else
 		                params.spacing = params.flow.spacing();
