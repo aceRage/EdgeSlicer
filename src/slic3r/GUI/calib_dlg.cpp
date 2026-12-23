@@ -749,7 +749,7 @@ void MaxVolumetricSpeed_Test_Dlg::update_reach()
         const wxString    lh = wxString::FromCDouble(layer_height, 2), flow = wxString::FromCDouble(test.reachable, 0);
         if (!(test.reachable > 0.))
             text.clear();
-        else if (test.reachable < start + step)
+        else if (test.top_flow() < start + step)
             text = format_wxstr(_L("At %1% mm layers this printer reaches about %2% mm³/s. Choose a lower start."), lh, flow);
         else if (test.capped)
             text = format_wxstr(_L("At %1% mm layers this printer reaches about %2% mm³/s. The test stops there."), lh, flow);

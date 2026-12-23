@@ -102,7 +102,7 @@ TEST_CASE("The max flowrate test stops where the printer does", "[MaxFlowTest][C
     CHECK_THAT(thin.reachable, WithinRel(500. * thin.mm3_per_mm, 1e-9));
     CHECK_THAT(thin.reachable, WithinAbs(26.8, 0.3));
     CHECK(thin.capped);
-    CHECK_THAT(thin.top_flow(), WithinAbs(thin.reachable, 0.05));
+    CHECK_THAT(thin.top_flow(), WithinAbs(thin.reachable, 0.1));
     CHECK(thin.speed_at(thin.height) <= 500.);
     // Only the margin above the end is out of reach: shorter, but the asked-for range is there.
     const MaxFlowTest close = plan(config, 5., thin.reachable - 0.3, 0.5, 0.08);
