@@ -10,6 +10,7 @@
 #include "DeviceControls.hpp"      // Caps: what the phone may set on the printer
 #include "SkipObjects.hpp"         // State: the print's objects (exclude_object), for skipping them
 #include "SnapmakerTaskConfig.hpp" // TOOLHEAD_COUNT, end_unload_parameter, with_end_unload
+#include "slic3r/Utils/WorkListPage.hpp" // FileMeta: what a sliced file says about itself
 
 namespace Slic3r {
 namespace GUI {
@@ -144,7 +145,12 @@ struct Toolhead
     std::string color;     // #RRGGBB, from filament_color_rgba (RRGGBBAA)
     bool        loaded { false };  // filament_exist
     bool        official { false };
-    double      nozzle { 0 };      // extruder<N>.nozzle_diameter
+    // extruder<N>.nozzle_diameter and .nozzle_volume_type (standard | high_flow): what is set on the
+    // printer for this toolhead. The U1's firmware reports the diameter from 1.3.0 and the type from
+    // 1.6.0 on (Snapmaker/u1-klipper, klippy/kinematics/extruder.py get_status). 0 / "" = not reported.
+    double      nozzle { 0 };
+    std::string flow;
+    bool        nozzle_from_preset { false }; // `nozzle` is the file's printer preset's (apply_sliced_nozzles)
 };
 
 // ---- the shared list ----
@@ -170,6 +176,9 @@ void                merge_stream_devices();
 // toolhead order, up to TOOLHEAD_COUNT; stops at the first toolhead the answer lacks so the index
 // stays the toolhead number.
 std::vector<std::pair<double, double>> nozzle_temps_of(const nlohmann::json& status_obj);
+// The toolheads of a /printer/objects/query status object: print_task_config's per-toolhead arrays
+// and each extruder's nozzle.
+std::vector<Toolhead> toolheads_of(const nlohmann::json& status_obj);
 // Probes the printer, at most once every few seconds per device. Online/offline follows Presence:
 // a probe that does not answer leaves a printer that was online online (with its last reading)
 // until it has missed FAILS_TO_OFFLINE probes or been silent for SILENCE_MS.
@@ -227,12 +236,26 @@ struct FileFilament
     std::string type;         // PLA, PETG, ...
     double      used_g { 0 };
     bool        used { true };
+    double      nozzle { 0 }; // the nozzle diameter it was sliced for, 0 = unknown
+    std::string flow;         // the flow type it was sliced with (standard | high_flow), "" = unknown
 };
+
+// Fill in what the sliced file says about nozzles (WorkListPage::read_file_meta): the size and flow
+// type each filament was sliced for, and - for a toolhead whose size the printer does not report -
+// the size the file's printer preset gives that toolhead.
+void apply_sliced_nozzles(std::vector<FileFilament>& filaments, std::vector<Toolhead>& heads, const WorkListPage::FileMeta& meta);
+
+// Why `filament` cannot print from `head`: another nozzle diameter, or a High Flow slice on a Standard
+// nozzle (a Standard slice prints on a High Flow one; the firmware's own rule). "" when it fits, or
+// when either side is unknown.
+std::string nozzle_misfit(const FileFilament& filament, const Toolhead& head);
 
 // Which toolhead prints which of the file's filaments, chosen the way the printer's own app and
 // u1hub choose it: the nearest loaded colour (redmean distance), one toolhead per colour, a
 // filament of the same colour shares that toolhead, and anything left over falls back to the first
 // loaded toolhead. Type never decides - it only earns a warning on the phone.
+// Only among the toolheads whose nozzle fits (nozzle_misfit). When none that fits is loaded, an empty
+// one that fits, else the choice without the nozzle: both are refused by the send with the reason.
 // Returns one toolhead per filament (-1 for a filament the file does not use).
 std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads);
 

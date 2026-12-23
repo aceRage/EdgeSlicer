@@ -723,6 +723,21 @@ static SnapmakerLan::Status status_for_send(const SnapmakerLan::Device& d)
     return st;
 }
 
+// The first used filament whose toolhead has a nozzle it was not sliced for, as the refusal of a print; ""
+// when they all fit. force does not cover it: the print would come out wrong.
+static std::string nozzle_refusal(const Prepared& p)
+{
+    for (const SnapmakerLan::FileFilament& f : p.file_filaments) {
+        const int h = f.used && (size_t) f.index < p.mapping.size() ? p.mapping[f.index] : -1;
+        if (h < 0 || h >= (int) p.toolheads.size())
+            continue;
+        const std::string why = SnapmakerLan::nozzle_misfit(f, p.toolheads[h]);
+        if (!why.empty())
+            return why;
+    }
+    return "";
+}
+
 // A Snapmaker on the LAN: no connect, no host object, just its address (SnapmakerLan).
 static std::pair<int, std::string> prepare_snapmaker(const Request& req, PartPlate* plate, std::shared_ptr<Prepared> p,
                                                      std::shared_ptr<Prepared>& out)
@@ -757,6 +772,7 @@ static std::pair<int, std::string> prepare_snapmaker(const Request& req, PartPla
     p->upload.upload_path = fs::path(name);
     p->lan_filename       = name;
     p->file_filaments     = file_filaments_of(plate);
+    SnapmakerLan::apply_sliced_nozzles(p->file_filaments, p->toolheads, WorkListPage::read_file_meta(source.string()));
     // The end-of-print unload the printer will do for us, if this preset asks for it. Read here,
     // on the GUI thread, with the same preset the plate was sliced against.
     if (PresetBundle* bundle = wxGetApp().preset_bundle) {
@@ -785,6 +801,8 @@ static std::pair<int, std::string> prepare_snapmaker(const Request& req, PartPla
                 return { 400, p->printer_name + " has " + std::to_string(p->toolheads.size()) + " toolheads, so there is no toolhead " +
                                   std::to_string(p->mapping[f.index] + 1) };
         }
+        if (const std::string why = nozzle_refusal(*p); !why.empty() && !req.preview) // the preview shows it on the sheet
+            return { 409, why };
         // A toolhead with nothing in it cannot print: say so before the file goes up.
         if (!p->toolheads.empty() && !req.force)
             for (const SnapmakerLan::FileFilament& f : p->file_filaments) {
@@ -1536,6 +1554,7 @@ std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
             t.type  = p->toolheads[i].type;
             t.color = p->toolheads[i].loaded ? p->toolheads[i].color : std::string();
             t.ready = p->toolheads[i].loaded;
+            t.nozzle = p->toolheads[i].nozzle;
             sheet.targets.push_back(t);
         }
         const std::vector<int> automatic = SnapmakerLan::auto_match(p->file_filaments, p->toolheads);
@@ -1543,6 +1562,13 @@ std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
             if (!f.used) continue;
             sheet.choice[f.index]    = (size_t) f.index < p->mapping.size() ? p->mapping[f.index] : -1;
             sheet.automatic[f.index] = (size_t) f.index < automatic.size() ? automatic[f.index] : -1;
+        }
+        for (SliceV1::SheetFilament& s : sheet.filaments) {
+            if ((size_t) s.index >= p->file_filaments.size()) continue;
+            const SnapmakerLan::FileFilament& f = p->file_filaments[s.index];
+            const int                         h = sheet.choice.count(s.index) ? sheet.choice[s.index] : -1;
+            s.nozzle = f.nozzle;
+            if (h >= 0 && h < (int) p->toolheads.size()) s.misfit = SnapmakerLan::nozzle_misfit(f, p->toolheads[h]);
         }
         SliceV1::check_toolheads(sheet, req_in.force);
         unload = { { "supported", p->unload_supported }, { "value", p->unload_at_end } };
@@ -1749,6 +1775,7 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
         // has. Anything else (gone, a different size, the printer cannot say) uploads again.
         p->reuse_remote       = same_printer && SnapmakerLan::file_on_printer(d, name, rec.size);
         p->file_filaments     = file_filaments_of_record(j);
+        SnapmakerLan::apply_sliced_nozzles(p->file_filaments, p->toolheads, WorkListPage::read_file_meta(rec.path));
         // A reprint unloads if the print it replays did. A record written before this existed has
         // no such key and reprints the way it always has.
         p->unload_supported   = true; // an archived Snapmaker send: the same family, the same firmware
@@ -1777,6 +1804,8 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
                     return { 400, p->printer_name + " has " + std::to_string(p->toolheads.size()) +
                                       " toolheads, so there is no toolhead " + std::to_string(p->mapping[f.index] + 1) };
             }
+            if (const std::string why = nozzle_refusal(*p); !why.empty())
+                return { 409, why };
             if (!p->toolheads.empty() && !req.force)
                 for (const SnapmakerLan::FileFilament& f : p->file_filaments) {
                     if (!f.used || (size_t) f.index >= p->mapping.size()) continue;

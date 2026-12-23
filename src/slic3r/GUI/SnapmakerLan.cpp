@@ -6,6 +6,8 @@
 #include "RemoteHub.hpp" // hub_dir
 #include "slic3r/Utils/PrintersMonitor.hpp" // the "Remove printer" tombstones
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/PrintConfig.hpp" // format_diameter_to_str
+#include "libslic3r/ToolSlots.hpp"   // same_nozzle_diameter
 #include "slic3r/Utils/Bonjour.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/MoonrakerProgress.hpp"
@@ -657,7 +659,7 @@ static bool arr_bool(const json& cfg, const char* key, size_t i)
 
 // print_task_config's per-toolhead arrays are what the desktop's own update_filament_info reads
 // (SSWCP.cpp:1485); the nozzle comes from extruder / extruder1 / ... next to them.
-static std::vector<Toolhead> toolheads_of(const json& status_obj)
+std::vector<Toolhead> toolheads_of(const json& status_obj)
 {
     std::vector<Toolhead> out;
     if (!status_obj.contains("print_task_config") || !status_obj["print_task_config"].is_object())
@@ -677,8 +679,10 @@ static std::vector<Toolhead> toolheads_of(const json& status_obj)
         t.loaded   = arr_bool(cfg, "filament_exist", i);
         t.official = arr_bool(cfg, "filament_official", i);
         const std::string ex = i == 0 ? "extruder" : ("extruder" + std::to_string(i));
-        if (status_obj.contains(ex) && status_obj[ex].is_object())
+        if (status_obj.contains(ex) && status_obj[ex].is_object()) {
             t.nozzle = num_of(status_obj[ex], "nozzle_diameter");
+            t.flow   = str_of(status_obj[ex], "nozzle_volume_type");
+        }
         out.push_back(t);
     }
     return out;
@@ -1358,18 +1362,59 @@ static std::string upper_hex(const std::string& s)
     return out;
 }
 
+void apply_sliced_nozzles(std::vector<FileFilament>& filaments, std::vector<Toolhead>& heads, const WorkListPage::FileMeta& meta)
+{
+    for (FileFilament& f : filaments) {
+        const int tool = f.gcode_tool();
+        f.nozzle       = WorkListPage::sliced_nozzle(meta, tool);
+        // The slicer reads a filament past the end of the list as Standard (filament_volume_type_at).
+        if (!meta.filament_flows.empty())
+            f.flow = tool >= 0 && tool < (int) meta.filament_flows.size() ? meta.filament_flows[tool] : "standard";
+    }
+    for (size_t h = 0; h < heads.size() && h < meta.nozzles.size(); ++h)
+        if (heads[h].nozzle <= 0) {
+            heads[h].nozzle             = meta.nozzles[h];
+            heads[h].nozzle_from_preset = true;
+        }
+}
+
+std::string nozzle_misfit(const FileFilament& filament, const Toolhead& head)
+{
+    const std::string who = "filament " + std::to_string(filament.index + 1) + " was sliced for a ";
+    const std::string at  = " nozzle, but toolhead " + std::to_string(head.index + 1) + " has a ";
+    if (filament.nozzle > 0 && head.nozzle > 0 && !same_nozzle_diameter(filament.nozzle, head.nozzle)) {
+        const std::string want = format_diameter_to_str(filament.nozzle) + " mm";
+        return who + want + at + format_diameter_to_str(head.nozzle) + " mm one (" +
+               (head.nozzle_from_preset ? "by the printer preset; the printer does not report it" : "as set on the printer") +
+               "); pick a toolhead with a " + want + " nozzle or slice for this one";
+    }
+    if (filament.flow == "high_flow" && !head.flow.empty() && head.flow != "high_flow")
+        return who + "High Flow" + at + "Standard one (as set on the printer); pick a toolhead with a High Flow nozzle or slice for this one";
+    return "";
+}
+
 std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads)
 {
     std::vector<int>  out(filaments.size(), -1);
     std::vector<bool> taken(heads.size(), false);
-    // 1. every used filament takes the nearest free loaded toolhead.
+    auto fits = [&filaments, &heads](size_t i, size_t h) { return nozzle_misfit(filaments[i], heads[h]).empty(); };
+    // The filaments with the fewest toolheads to go to choose first, so a Standard slice does not take
+    // the only High Flow nozzle from a High Flow one. File order otherwise.
+    std::vector<size_t> order(filaments.size()), choices(filaments.size(), 0);
     for (size_t i = 0; i < filaments.size(); ++i) {
+        order[i] = i;
+        for (size_t h = 0; h < heads.size(); ++h)
+            choices[i] += heads[h].loaded && fits(i, h) ? 1 : 0;
+    }
+    std::stable_sort(order.begin(), order.end(), [&choices](size_t a, size_t b) { return choices[a] < choices[b]; });
+    // 1. every used filament takes the nearest free loaded toolhead with a fitting nozzle.
+    for (size_t i : order) {
         if (!filaments[i].used)
             continue;
         double best = 1e9;
         int    pick = -1;
         for (size_t h = 0; h < heads.size(); ++h) {
-            if (!heads[h].loaded || taken[h])
+            if (!heads[h].loaded || taken[h] || !fits(i, h))
                 continue;
             const double d = color_distance(filaments[i].color, heads[h].color);
             if (d < best) {
@@ -1387,22 +1432,28 @@ std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const st
         if (out[i] >= 0 || !filaments[i].used || filaments[i].color.empty())
             continue;
         for (size_t j = 0; j < filaments.size(); ++j)
-            if (j != i && out[j] >= 0 && upper_hex(filaments[j].color) == upper_hex(filaments[i].color)) {
+            if (j != i && out[j] >= 0 && upper_hex(filaments[j].color) == upper_hex(filaments[i].color) && fits(i, (size_t) out[j])) {
                 out[i] = out[j];
                 break;
             }
     }
-    // 3. anything still unplaced goes on the first loaded toolhead, as a suggestion the person can
-    //    change - never a refusal.
-    int first_loaded = -1;
-    for (size_t h = 0; h < heads.size(); ++h)
-        if (heads[h].loaded) {
-            first_loaded = (int) h;
-            break;
-        }
-    for (size_t i = 0; i < filaments.size(); ++i)
-        if (out[i] < 0 && filaments[i].used)
-            out[i] = first_loaded >= 0 ? first_loaded : 0;
+    // 3. anything still unplaced goes on the first loaded toolhead with a fitting nozzle, as a suggestion
+    //    the person can change; without one, on a toolhead the send refuses with the reason: an empty one
+    //    that fits (load it), else the first loaded one.
+    auto first = [&heads](auto&& want) {
+        for (size_t h = 0; h < heads.size(); ++h)
+            if (want(h))
+                return (int) h;
+        return -1;
+    };
+    for (size_t i = 0; i < filaments.size(); ++i) {
+        if (out[i] >= 0 || !filaments[i].used)
+            continue;
+        out[i] = first([&](size_t h) { return heads[h].loaded && fits(i, h); });
+        if (out[i] < 0) out[i] = first([&](size_t h) { return fits(i, h); });
+        if (out[i] < 0) out[i] = first([&](size_t h) { return heads[h].loaded; });
+        if (out[i] < 0) out[i] = 0;
+    }
     return out;
 }
 
