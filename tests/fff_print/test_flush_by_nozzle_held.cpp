@@ -605,8 +605,11 @@ std::string header_value(const std::string &gcode, const std::string &key)
 
 // Bambu Studio 2.9.1's rack hotend pre-heat ("M632 S<f> N R W" / "M104 I<f> S<t> N0 W ;Multi extruder pre heating" / "M633")
 // and pre-cool ("M104 I<f> S<t> N0 C ;Multi extruder pre cooling"), never inside a change_filament_gcode span.
+// repeats: a pre-heat inside an object's label block is written once more right after the block's M625, for a printer that
+// skips the object (PreCoolingInjector, repeat_pre_heats_after_object_blocks()). Not counted in pre_heats.
 struct HotendLines
 {
+    size_t repeats = 0;
     size_t pre_heats = 0, pre_cools = 0, m632 = 0, m633 = 0, bad_pre_heats = 0, inside_change = 0, nozzle_change_tags = 0;
 };
 
@@ -617,6 +620,7 @@ HotendLines hotend_lines(const std::string &gcode)
     const std::vector<std::string> lines = gcode_lines(gcode);
     HotendLines h;
     bool        in_change = false;
+    std::map<std::string, std::string> heated; // hotend -> its last pre-heat line, until a pre-cool
     for (size_t i = 0; i < lines.size(); ++i) {
         const std::string &l = lines[i];
         std::smatch        m, m2;
@@ -631,7 +635,16 @@ HotendLines hotend_lines(const std::string &gcode)
         if (l == "M633")
             ++h.m633;
         if (std::regex_match(l, m, heat)) {
-            ++h.pre_heats;
+            // Same hotend, same target, after an M625 or another repeat (three lines each).
+            size_t before = i;
+            while (before >= 4 && lines[before - 2] == "M633")
+                before -= 3;
+            const auto last = heated.find(m[1].str());
+            if (last != heated.end() && last->second == l && before >= 2 && lines[before - 2] == "M625")
+                ++h.repeats;
+            else
+                ++h.pre_heats;
+            heated[m[1].str()] = l;
             if (in_change)
                 ++h.inside_change;
             // The pre-heat names the filament the M632 before it prepares, and an M633 closes it.
@@ -640,6 +653,7 @@ HotendLines hotend_lines(const std::string &gcode)
                 ++h.bad_pre_heats;
         } else if (l.rfind("M104 I", 0) == 0 && l.find(" N0 C ;Multi extruder pre cooling") != std::string::npos) {
             ++h.pre_cools;
+            heated.erase(l.substr(6, l.find(' ', 6) - 6));
             if (in_change)
                 ++h.inside_change;
         }
@@ -702,14 +716,14 @@ TEST_CASE("H3C print by object: each colour gets its own rack hotend, pre-heated
     // wrapped in M632 / M633; the idle hotend is pre-cooled.
     const HotendLines h     = hotend_lines(gcode);
     const size_t      swaps = hotend_swaps(gcode);
-    INFO("swaps " << swaps << ", pre-heats " << h.pre_heats << ", pre-cools " << h.pre_cools);
+    INFO("swaps " << swaps << ", pre-heats " << h.pre_heats << ", repeats " << h.repeats << ", pre-cools " << h.pre_cools);
     CHECK(swaps == colour_changes);
     CHECK(h.pre_heats > 0);
     CHECK(h.pre_heats <= swaps);
     CHECK(h.pre_heats + 1 >= swaps);
     CHECK(h.pre_cools > 0);
-    CHECK(h.m632 == h.pre_heats);
-    CHECK(h.m633 == h.pre_heats);
+    CHECK(h.m632 == h.pre_heats + h.repeats);
+    CHECK(h.m633 == h.pre_heats + h.repeats);
     CHECK(h.bad_pre_heats == 0);
     CHECK(h.inside_change == 0);
     // As Bambu Studio's set_extruder (and this tree's by-layer plate without a tower), the tower-less change writes no

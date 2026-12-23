@@ -1483,9 +1483,8 @@ void Print::append_model_object_extruders(const ModelObject &mo, std::vector<uns
 }
 
 // Edge: whether the colour paint takes over every feature filament of the object's regions. The painted regions
-// (generate_print_object_regions(), PrintApply.cpp) take the paint for the walls, the solid infill and the surfaces,
-// and for the sparse infill when the paint depth is unlimited, but keep:
-// - an outer wall filament of its own (outer_wall_filament > 0),
+// (generate_print_object_regions(), PrintApply.cpp) take the paint for the walls, the outer one included, the solid
+// infill and the surfaces, and for the sparse infill when the paint depth is unlimited, but keep:
 // - an ironing filament of its own,
 // - an explicit sparse infill filament (Orca #17314); any sparse_infill_filament set on the object, a volume, a
 //   material or a height range counts here, which may also catch one that a later "extruder" clears,
@@ -1512,11 +1511,9 @@ static bool paint_replaces_every_feature_filament(const PrintRegionConfig &defau
     const auto paint_replaces = [&](const PrintRegionConfig &config) {
         if (config.override_paint.value)
             return false;
-        if (config.wall_loops.value > 0 && config.outer_wall_filament.value > 0)
-            return false;
         if (config.ironing_type.value != IroningType::NoIroning && config.ironing_filament.value > 0)
             return false;
-        for (int id : { config.wall_filament.value, config.solid_infill_filament.value })
+        for (int id : { config.wall_filament.value, config.outer_wall_filament.value, config.solid_infill_filament.value })
             if (id > 0 && mixed_mgr.is_mixed(unsigned(id), num_physical))
                 return false;
         return ! (config.sparse_infill_density.value > 0 && explicit_sparse_infill);
