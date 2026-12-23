@@ -694,7 +694,8 @@ size_t check_nozzle_temperatures(const std::string &gcode, size_t parts, const N
 // Parts with their own nozzle temperature (obj_nozzle_temperature_delta), `plain`: the same plate without. Every part prints
 // `deltas` degrees from its filament's temperature. Before a nozzle's first use the G-code may name no print temperature for
 // it, with or without overrides (M620.10 P names it to the firmware): then that is accepted too, and so is the temperature
-// M620.10 names at a change between two filaments of one nozzle, where the G-code has no M104 either. pre_heats: the slicer's timed pre-heats are to the temperature the nozzle
+// M620.10 names at a change between two filaments of one nozzle, where the G-code has no M104 either. Neither on a plate printed
+// by object with different changes on one filament (OBJ_NOZZLE_TEMPERATURE): there every change is followed by an M104. pre_heats: the slicer's timed pre-heats are to the temperature the nozzle
 // then prints at. Not by layer: there a part's own temperature starts and ends with its visit.
 void check_own_temperatures(const std::string &gcode, const std::string &plain, const std::vector<int> &deltas, const NozzlePlate &plate, bool pre_heats)
 {
@@ -726,6 +727,7 @@ void check_own_temperatures(const std::string &gcode, const std::string &plain, 
         }
     }
     REQUIRE(named.size() == own.size());
+    const bool strict = gcode.find("; OBJ_NOZZLE_TEMPERATURE") != std::string::npos;
     size_t      wrong = 0;
     std::string first_wrong;
     const int   filament_temperature = std::max_element(base.begin(), base.end(), [](const auto &a, const auto &b) { return a.printing < b.printing; })->printing;
@@ -733,7 +735,7 @@ void check_own_temperatures(const std::string &gcode, const std::string &plain, 
         const size_t part = size_t(std::find(std::begin(PART_NAMES), std::end(PART_NAMES), own[i].part) - std::begin(PART_NAMES));
         REQUIRE(part < deltas.size());
         const bool unset = base[i].printing != filament_temperature && own[i].printing == base[i].printing;
-        if (own[i].tool != base[i].tool || (own[i].printing != filament_temperature + deltas[part] && named[i] != filament_temperature + deltas[part] && !unset))
+        if (own[i].tool != base[i].tool || (own[i].printing != filament_temperature + deltas[part] && (strict || (named[i] != filament_temperature + deltas[part] && !unset))))
             if (++wrong == 1)
                 first_wrong = "extrusion " + std::to_string(i) + ", " + own[i].part + ", tool " + std::to_string(own[i].tool) + ": " +
                               std::to_string(own[i].printing) + ", without overrides " + std::to_string(base[i].printing);
@@ -1101,6 +1103,10 @@ TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own nozz
         { "one filament each", { { 1, 1, 1.6, 20. }, { 2, 2, 1.6, 20. }, { 1, 1, 1.6, 20. } } },
         { "two filaments in every part", { { 1, 2, 1.2 }, { 2, 1, 1. }, { 1, 2, 1. } } },
         { "a third filament on top", { { 1, 2, 1.2, 12., 3 }, { 3, 3, 1. }, { 2, 2, 1. } } },
+        // By object: the first part's tool ordering starts with another filament than the start G-code loads.
+        { "two filaments, odd layers, then one each", { { 1, 2, 1. }, { 2, 2, 1. }, { 1, 1, 1. } } },
+        // Filament 3 prints the second part only: it has no change of its own, but shares its nozzle with filament 1.
+        { "a third filament in the second part only", { { 1, 1, 1. }, { 2, 3, 1. }, { 1, 2, 1. } } },
     };
     const std::vector<std::vector<int>> all_deltas = { { 10, 0, -10 }, { 0, 10, 0 }, { 10, 10, 0 } };
     for (const char *printer : { "X1C", "H2D", "H2C" })
