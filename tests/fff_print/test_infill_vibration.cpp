@@ -265,7 +265,7 @@ TEST_CASE("Infill vibration: the value of the nozzle's flow type", "[InfillVibra
     // One nozzle, process values for Standard (5000) and High Flow (12000).
     const auto config_for = [](FilamentVolumeType flow) {
         DynamicPrintConfig config = vibrating_config();
-        config.option<ConfigOptionStrings>("process_flow_support", true)->values       = { "Standard", "High Flow" };
+        config.option<ConfigOptionStrings>("process_flow_support", true)->values       = { FLOW_MODE_STANDARD, FLOW_MODE_HIGH_FLOW };
         config.option<ConfigOptionEnumsGeneric>("filament_volume_type", true)->values  = { int(flow) };
         config.set_deserialize_strict({
             { "default_acceleration", "5000,5000" },
