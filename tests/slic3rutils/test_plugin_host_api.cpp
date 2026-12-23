@@ -21,6 +21,7 @@
 #include <pybind11/pytypes.h>
 
 #include <string>
+#include <wx/app.h>
 
 namespace py = pybind11;
 using namespace Slic3r;
@@ -195,6 +196,10 @@ TEST_CASE("Plugin host API preset writes need a plugin callback; local bundles a
 
 TEST_CASE("Plugin host API reports unavailable GUI objects before Orca app initialization", "[PluginHost][Python]")
 {
+    // The GUI cases of this exe (mcp_ui_refs_tests.cpp and others) leave a plain wxApp behind; the host
+    // API would take it for EdgeSlicer's own. Runs alone, or before them.
+    if (wxTheApp != nullptr)
+        SKIP("an earlier case in this process created a wxApp");
     ScopedPluginManager plugin_system;
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
