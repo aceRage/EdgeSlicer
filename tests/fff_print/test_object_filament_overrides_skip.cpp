@@ -355,9 +355,8 @@ TEST_CASE("Skipped objects on a Bambu printer: tool changes without a tower keep
 {
     // P and B on filament 1 (0.02), A alone on filament 2 (0.03) and sets 0.05. No tower: on every other layer the tool
     // change comes right after A, while A's label block is still open (review follow-up to #1573 (a)). The filament's
-    // own value and the tool change then follow A's M625, so skipping A keeps P and B at 0.02.
-    // (A tool change after a plain object stays inside that object's block, as on a plate without overrides; skipping
-    // that object is not simulated here.)
+    // own value and the tool change then follow A's M625, so skipping A keeps P and B at 0.02. A tool change after a plain
+    // object is outside the blocks too (#1580).
     const DynamicPrintConfig config = skip_config(2, false);
     const std::string gcode = slice_bbl(config, { { OBJ_P, {}, 1 }, { OBJ_A, object_config({ { "obj_pressure_advance", "0.05" } }), 2 }, { OBJ_B, {}, 1 } });
     REQUIRE(gcode.find("M624 ") != std::string::npos);
@@ -377,12 +376,14 @@ TEST_CASE("Skipped objects on a Bambu printer: tool changes without a tower keep
     }
     CHECK(n_set >= 1);
 
-    for (const std::string &skipped : { std::string(), OBJ_A }) {
+    for (const std::string &skipped : { std::string(), OBJ_P, OBJ_A, OBJ_B }) {
         DYNAMIC_SECTION("skipping '" << skipped << "'")
         {
             const auto pa = in_force_at_extrusions(skipped.empty() ? gcode : skip_object(gcode, skipped), pa_of);
-            CHECK(only_value(pa, OBJ_P, 0.02));
-            CHECK(only_value(pa, OBJ_B, 0.02));
+            if (skipped != OBJ_P)
+                CHECK(only_value(pa, OBJ_P, 0.02));
+            if (skipped != OBJ_B)
+                CHECK(only_value(pa, OBJ_B, 0.02));
             if (skipped != OBJ_A)
                 CHECK(only_value(pa, OBJ_A, 0.05));
             CHECK_FALSE(has_value(pa, "", 0.05));

@@ -108,6 +108,12 @@ public:
     bool turns_wipe_on() const;
     // Some object sets a fan value, so the generator writes the fan tags (PR 3).
     bool sets_fans() const;
+    // Some object sets a value that decides how far the filament is retracted, or at which Z the head is, when one object
+    // follows another (retraction length and threshold, z-hop). On a Bambu printer their label blocks must then leave both
+    // as they found them, or a skipped object leaves the next one with its values.
+    bool changes_retraction_or_lift() const;
+    // The longest retraction `object` asks for while filament `filament_id` prints it, `filament_length` without one.
+    double longest_retraction(const PrintObject &object, unsigned int filament_id, double filament_length) const;
     // The resolved values of `object`, or null.
     const ObjectFilamentOverrideValues *find(const PrintObject &object) const;
 
