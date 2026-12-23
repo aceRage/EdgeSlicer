@@ -6,6 +6,8 @@
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
 
+#include <boost/filesystem/path.hpp>
+
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -218,6 +220,11 @@ void set_in_child_process();
 // no prompts; best effort, a plain process can bypass a Python hook). Never true in EdgeSlicer.
 bool child_unconfined();
 void set_child_unconfined(bool unconfined);
+// Child-only, with child_unconfined(): the folder EdgeSlicer made for this plugin's packages and wheels
+// (PluginPrivatePackages.hpp), as the hello named it. Empty otherwise.
+void        set_child_private_folder(const std::string& folder);
+std::string child_private_folder();
+bool        in_child_private_folder(const boost::filesystem::path& path);
 
 // Child-only: the plugin this helper hosts (one helper per plugin), set when it is first imported.
 // A thread the plugin started itself has no audit context of its own; in the helper it runs as

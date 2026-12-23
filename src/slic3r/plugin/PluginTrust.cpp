@@ -10,6 +10,7 @@
 #include "PluginPreferences.hpp"
 
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/ZipWorkCleaner.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
 
@@ -245,12 +246,16 @@ bool collect_tree_entries(const boost::filesystem::path& root, std::vector<TreeE
                 entries.push_back(TreeEntry{std::move(rel), 'l', target.generic_string()});
                 continue;
             }
-            if (fs::is_directory(st)) {
+            // A junction (or any other reparse point used as a folder) leads out of the tree, and Python
+            // would follow it: what it leads to is not in the hash.
+            if (fs::is_directory(st) && !ZipWorkCleaner::is_link_or_reparse(path)) {
                 dirs.push_back(path);
                 continue;
             }
-            if (!fs::is_regular_file(st))
-                continue;
+            if (!fs::is_regular_file(st)) {
+                error = "the plugin folder holds something that is neither a file nor a folder: " + path.string();
+                return false;
+            }
             std::string       file_error;
             const std::string hash = sha256_file(path, file_error);
             if (hash.empty()) {
@@ -789,6 +794,8 @@ TrustStore load_trust_store()
             store.unsandboxed.push_back(UnsandboxedOverride{key, hash});
         }
     }
+    const auto allow_it    = user.find("allow_unconfined");
+    store.allow_unconfined = allow_it != user.end() && allow_it->is_boolean() && allow_it->get<bool>();
     const auto unconfined_it = user.find("unconfined");
     if (unconfined_it != user.end() && unconfined_it->is_array()) {
         for (const nlohmann::json& entry : *unconfined_it) {
@@ -936,6 +943,7 @@ bool save_trust_store(const TrustStore& store, std::string& error)
         {"pins", std::move(pins)},
         {"unsandboxed", std::move(unsandboxed)},
         {"unconfined", std::move(unconfined)},
+        {"allow_unconfined", store.allow_unconfined},
         {"lan", std::move(lan)},
         {"localhost", std::move(localhost)},
         {"imports", std::move(imports)},
@@ -1150,6 +1158,27 @@ bool is_unconfined(const std::string& plugin_key, const std::string& sha256)
             return true;
     }
     return false;
+}
+
+bool unconfined_allowed()
+{
+    const TrustStore store = load_trust_store();
+    return !store.user_file_corrupt && store.allow_unconfined;
+}
+
+bool set_unconfined_allowed(bool allowed, std::string& error)
+{
+    error.clear();
+    std::lock_guard<std::mutex> lock(trust_mutex());
+    TrustStore                  store = load_trust_store();
+    if (store.user_file_corrupt) {
+        error = "trust.json is corrupt; reset it before saving";
+        return false;
+    }
+    if (store.allow_unconfined == allowed)
+        return true;
+    store.allow_unconfined = allowed;
+    return save_trust_store(store, error);
 }
 
 bool set_unconfined(const std::string& plugin_key, const std::string& sha256, const std::string& version, std::string& error)

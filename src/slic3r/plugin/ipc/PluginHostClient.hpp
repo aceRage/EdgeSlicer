@@ -168,9 +168,18 @@ public:
     // the current spec (sandboxed). Change the key or the choice first. Any thread; never waits for a
     // running request.
     void                stop_unconfined_helpers(const std::string& plugin_key = {});
-    // The same for running unconfined helpers whose choice no longer counts (the plugin's files
-    // changed). Hashes the files of plugins with such a helper only.
+    // The same for running unconfined helpers whose choice no longer counts: the plugin's files changed,
+    // or another EdgeSlicer on this data folder turned the mode or the choice off. A watch calls it while
+    // such a helper runs (trust.json every second, the plugin's files every 15 seconds).
     void                stop_stale_unconfined_helpers();
+    // Every running helper of a plugin that is not approved to run any more ("allow unsigned" turned off).
+    void                stop_untrusted_helpers();
+    // "Enable Python plugins" turned off: every helper is killed and none starts until it is turned on
+    // again. The rest of the runtime ends with EdgeSlicer, as before.
+    void                set_turned_off(bool off);
+    // Private packages folders of helpers without the sandbox that have not ended yet
+    // (plugin_private::sweep leaves them alone).
+    std::vector<std::string> private_folders_in_use() const;
 
     void shutdown();
 

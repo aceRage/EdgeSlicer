@@ -82,7 +82,7 @@ EDGE_PLUGIN_TEST_HOOK void set_allow_helper_env_overrides_for_testing(bool allow
 bool                       helper_env_overrides_allowed();
 #ifdef _WIN32
 // Entries that go into the AppContainer CreateProcessW env block (KEY=value).
-EDGE_PLUGIN_TEST_HOOK std::vector<std::wstring> win_scrubbed_helper_env_entries_for_testing();
+EDGE_PLUGIN_TEST_HOOK std::vector<std::wstring> win_scrubbed_helper_env_entries_for_testing(bool unconfined = false);
 #endif
 
 // Spawn edge-plugin-host. POSIX: socketpair + fork/exec. POSIX_SPAWN_CLOEXEC_DEFAULT

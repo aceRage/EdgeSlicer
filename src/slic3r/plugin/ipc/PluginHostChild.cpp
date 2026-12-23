@@ -849,9 +849,20 @@ int run_child(Channel& channel)
 
     // H1: dependencies installed for plugins become importable only now, after the sandbox. The
     // interpreter started with site imports off, so nothing from that folder ran before this.
+    // Without the sandbox: only the folder EdgeSlicer named, never the shared one, which every
+    // sandboxed plugin's requirements are installed into (PluginPrivatePackages.hpp).
     {
         std::string packages_error;
-        if (!PythonInterpreter::instance().add_shared_packages_to_sys_path(packages_error))
+        if (spec.unconfined) {
+            if (!spec.private_packages.empty())
+                set_child_private_folder(boost::filesystem::path(spec.private_packages).parent_path().string());
+            if (!PythonInterpreter::instance().use_private_packages(spec.private_packages, packages_error)) {
+                child_diag("own packages not on sys.path: " + packages_error);
+                nlohmann::json err = {{"type", k_type_error}, {"message", "own packages: " + packages_error}};
+                (void) channel.write_json(err, k_handshake_timeout_ms, error);
+                return k_host_exit_spec;
+            }
+        } else if (!PythonInterpreter::instance().add_shared_packages_to_sys_path(packages_error))
             child_diag("shared packages not on sys.path: " + packages_error);
     }
 

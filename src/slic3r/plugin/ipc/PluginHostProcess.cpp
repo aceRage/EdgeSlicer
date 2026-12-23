@@ -240,8 +240,8 @@ bool win_env_entry_allowed(const wchar_t* entry)
 // but inside the AppContainer those stores come back without the roots the user's machine trusts,
 // so every HTTPS request from urllib failed with CERTIFICATE_VERIFY_FAILED (hosted plugin fixture,
 // 2026-12-01). EdgeSlicer writes the current user's ROOT and CA certificates as one PEM file into
-// the shared packages folder (read-only to the helper, so no plugin can change it for another)
-// and points SSL_CERT_FILE at it (Python also reads it next to the Windows stores). Written once
+// {data_dir}/python/ca (read-only to the helper, and no package is ever installed there, so no plugin
+// can change it for another) and points SSL_CERT_FILE at it (Python also reads it next to the Windows stores). Written once
 // per data folder. Empty on failure. Note: a root Windows fetches only on demand (not yet in the
 // local store) is in neither, for the helper as for any Python on this PC.
 std::wstring helper_ca_bundle_path()
@@ -250,18 +250,20 @@ std::wstring helper_ca_bundle_path()
     static std::wstring path;
     std::lock_guard<std::mutex> lock(mutex);
     try {
-        const std::string packages = Slic3r::PythonInterpreter::shared_packages_dir();
-        if (packages.empty())
+        const std::string ca_dir = Slic3r::PythonInterpreter::ca_dir();
+        if (Slic3r::data_dir().empty())
             return path = std::wstring();
         // Once per data folder: written again only when it is gone or the data folder changed.
         boost::system::error_code exists_ec;
-        const boost::filesystem::path wanted = boost::filesystem::path(packages) / "edgeslicer-ca-bundle.pem";
+        const boost::filesystem::path wanted = boost::filesystem::path(ca_dir) / "edgeslicer-ca-bundle.pem";
         if (!path.empty() && path == wanted.wstring() && boost::filesystem::exists(wanted, exists_ec))
             return path;
         path.clear();
         boost::system::error_code ec;
-        boost::filesystem::create_directories(packages, ec);
-        const boost::filesystem::path out = boost::filesystem::path(packages) / "edgeslicer-ca-bundle.pem";
+        boost::filesystem::create_directories(ca_dir, ec);
+        const boost::filesystem::path out = boost::filesystem::path(ca_dir) / "edgeslicer-ca-bundle.pem";
+        // Where it was until 2026-12-23: a package install could replace it.
+        boost::filesystem::remove(boost::filesystem::path(Slic3r::PythonInterpreter::shared_packages_dir()) / "edgeslicer-ca-bundle.pem", ec);
         std::string                   pem;
         std::size_t                   count = 0;
         for (const wchar_t* store_name : {L"ROOT", L"CA"}) {
@@ -300,8 +302,43 @@ std::wstring helper_ca_bundle_path()
     return path;
 }
 
-std::vector<std::wstring> scrubbed_helper_env_entries()
+// What a program the user starts would get, less what is EdgeSlicer's own: switches and tokens
+// (EDGE_MCP_TOKEN, SNORCA_*), and the printer settings a post-processing script is given
+// (SLIC3R_*, which can hold a print host's key). The same list on every system.
+bool env_name_is_edgeslicers_own(const std::string& upper_name)
 {
+    static const char* const prefixes[] = {"EDGE_",   "EDGESLICER", "SNORCA_",   "SNAPMAKER_", "ORCA_",
+                                           "SLIC3R_", "SENTRY_",    "WEBVIEW2_", "ULTRANET"};
+    for (const char* prefix : prefixes)
+        if (upper_name.rfind(prefix, 0) == 0)
+            return true;
+    return false;
+}
+
+std::vector<std::wstring> plain_helper_env_entries()
+{
+    std::vector<std::wstring> kept;
+    LPWCH                     strings = ::GetEnvironmentStringsW();
+    if (strings == nullptr)
+        return kept;
+    for (LPWCH p = strings; *p != L'\0'; p += std::wcslen(p) + 1) {
+        std::string name;
+        // Names are compared as ASCII; a leading '=' (cmd's per-drive folders) is part of the name.
+        for (const wchar_t* c = p; *c != L'\0' && (*c != L'=' || c == p); ++c)
+            name += *c < 0x80 ? static_cast<char>(std::towupper(static_cast<wint_t>(*c))) : '?';
+        if (!env_name_is_edgeslicers_own(name))
+            kept.emplace_back(p);
+    }
+    ::FreeEnvironmentStringsW(strings);
+    return kept;
+}
+
+// unconfined: the user's environment as it is (LOCALAPPDATA included: the rewrite below names the folder
+// of whichever plugin holds the AppContainer session), and Windows' own certificate stores.
+std::vector<std::wstring> scrubbed_helper_env_entries(bool unconfined)
+{
+    if (unconfined)
+        return plain_helper_env_entries();
     std::vector<std::wstring> kept;
     bool                      have_nousersite = false;
     LPWCH                     strings         = ::GetEnvironmentStringsW();
@@ -345,9 +382,9 @@ std::vector<std::wstring> scrubbed_helper_env_entries()
     return kept;
 }
 
-std::vector<wchar_t> scrubbed_helper_env_block()
+std::vector<wchar_t> scrubbed_helper_env_block(bool unconfined)
 {
-    const std::vector<std::wstring> kept = scrubbed_helper_env_entries();
+    const std::vector<std::wstring> kept = scrubbed_helper_env_entries(unconfined);
     std::vector<wchar_t>            block;
     for (const std::wstring& s : kept) {
         block.insert(block.end(), s.begin(), s.end());
@@ -457,7 +494,7 @@ void set_allow_helper_env_overrides_for_testing(bool allow) { g_allow_env_overri
 bool helper_env_overrides_allowed() { return g_allow_env_overrides.load(std::memory_order_acquire); }
 
 #ifdef _WIN32
-std::vector<std::wstring> win_scrubbed_helper_env_entries_for_testing() { return scrubbed_helper_env_entries(); }
+std::vector<std::wstring> win_scrubbed_helper_env_entries_for_testing(bool unconfined) { return scrubbed_helper_env_entries(unconfined); }
 #endif
 
 boost::filesystem::path helper_path()
@@ -718,7 +755,7 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     } else {
         si->cb = sizeof(STARTUPINFOW);
     }
-    std::vector<wchar_t> env_block = scrubbed_helper_env_block();
+    std::vector<wchar_t> env_block = scrubbed_helper_env_block(spec.unconfined);
     const BOOL           ok = ::CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, flags, env_block.data(), nullptr, si, &pi);
     if (!ok) {
         const DWORD err = ::GetLastError();
@@ -962,7 +999,18 @@ bool env_entry_allowed(const char* entry)
     return std::strncmp(entry, "LC_", 3) == 0 || std::strncmp(entry, "SSL_CERT_", 9) == 0;
 }
 
-std::vector<std::string> scrubbed_helper_env()
+// As plain_helper_env_entries on Windows: the user's environment less EdgeSlicer's own entries.
+bool env_entry_is_edgeslicers_own(const char* entry)
+{
+    static const char* const prefixes[] = {"EDGE_",   "EDGESLICER", "SNORCA_",   "SNAPMAKER_", "ORCA_",
+                                           "SLIC3R_", "SENTRY_",    "WEBVIEW2_", "ULTRANET"};
+    for (const char* prefix : prefixes)
+        if (std::strncmp(entry, prefix, std::strlen(prefix)) == 0)
+            return true;
+    return false;
+}
+
+std::vector<std::string> scrubbed_helper_env(bool unconfined)
 {
     std::vector<std::string> kept;
     bool                     have_nousersite = false;
@@ -972,13 +1020,13 @@ std::vector<std::string> scrubbed_helper_env()
     char** envp = environ;
 #endif
     for (char** e = envp; e && *e; ++e) {
-        if (!env_entry_allowed(*e))
+        if (unconfined ? env_entry_is_edgeslicers_own(*e) : !env_entry_allowed(*e))
             continue;
         kept.emplace_back(*e);
         if (std::strncmp(*e, "PYTHONNOUSERSITE=", 17) == 0)
             have_nousersite = true;
     }
-    if (!have_nousersite)
+    if (!have_nousersite && !unconfined)
         kept.emplace_back("PYTHONNOUSERSITE=1");
     return kept;
 }
@@ -990,6 +1038,7 @@ bool spawn_host_fork(SpawnedHost&                   out,
                      int                            errp[2],
                      int                            stderrp[2],
                      long                           maxfd,
+                     bool                           unconfined,
                      const std::string&             host_log_path,
                      std::string&                   error)
 {
@@ -1013,7 +1062,7 @@ bool spawn_host_fork(SpawnedHost&                   out,
                                              const_cast<char*>(host_log_path.c_str()),
                                              nullptr};
     char**                   argv         = host_log_path.empty() ? argv_nolog : argv_log;
-    std::vector<std::string> env_keep     = scrubbed_helper_env();
+    std::vector<std::string> env_keep     = scrubbed_helper_env(unconfined);
     std::vector<char*>       envp;
     envp.reserve(env_keep.size() + 1);
     for (std::string& s : env_keep)
@@ -1199,7 +1248,7 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     if (maxfd < 0 || maxfd > 4096)
         maxfd = 4096;
 
-    if (!spawn_host_fork(out, helper, sv, watchdog, errp, stderrp, maxfd, out.host_log_path, error)) {
+    if (!spawn_host_fork(out, helper, sv, watchdog, errp, stderrp, maxfd, spec.unconfined, out.host_log_path, error)) {
         close_fd(sv[0]);
         close_fd(sv[1]);
         close_fd(watchdog[0]);

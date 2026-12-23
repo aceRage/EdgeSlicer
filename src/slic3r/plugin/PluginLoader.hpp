@@ -48,13 +48,16 @@ bool validate_locked_requirements(const std::vector<std::string>& pkgs,
 
 // argv after the uv executable:
 //   pip install --no-config --python … --no-python-downloads --target … --only-binary :all:
-//   --require-hashes --index-url https://pypi.org/simple -r <requirements_file>
+//   --require-hashes [--link-mode copy] --index-url https://pypi.org/simple -r <requirements_file>
+// own_copies: uv links files from its cache into the target by default, so a write to one reaches the
+// cache and every other folder linked to it; a private folder gets copies.
 // Pre-built wheels from PyPI only, never a source build (no setup.py runs) and no other index.
 // --only-binary :all: is what rules out source builds: uv refuses it together with --no-build
 // (exit 2 before installing anything, owner hand test 2026-12-01).
 std::vector<std::string> uv_install_args(const std::string& python_executable,
                                          const std::string& target_dir,
-                                         const std::string& requirements_file);
+                                         const std::string& requirements_file,
+                                         bool               own_copies = false);
 
 // True when `key` is on the keep-list copied into uv's child environment.
 bool uv_child_environment_keeps(const char* key);
@@ -77,8 +80,9 @@ bool run_uv(const std::vector<std::string>& args, const boost::filesystem::path&
 // Install Python dependencies into the shared packages directory via the bundled uv. Blocks, with
 // a 120 s cap. Each entry must pass validate_locked_requirements(). A dependency that drops an
 // interpreter start-up hook (sitecustomize, usercustomize, *.pth) into the shared folder is
-// refused and the hook files are removed (H1).
-bool install_packages(const std::vector<std::string>& pkgs, std::string& error);
+// refused and the hook files are removed (H1). target_dir: the private folder of a plugin that runs
+// without the sandbox (PluginPrivatePackages.hpp); empty = the shared one.
+bool install_packages(const std::vector<std::string>& pkgs, std::string& error, const std::string& target_dir = {});
 
 // Removes the start-up hook files (PythonInterpreter::find_startup_hook_files) in target_dir that are
 // not in hooks_before and fails with a message naming them. True when none are new.
