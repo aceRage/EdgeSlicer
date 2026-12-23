@@ -1076,7 +1076,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_c
                 (clt_infill && ((opt_key.rfind("consistent_layer_time", 0) == 0) || opt_key.find("speed") != std::string::npos ||
                                 opt_key.find("acceleration") != std::string::npos || opt_key.find("retraction") != std::string::npos ||
                                 opt_key.find("prime_tower") != std::string::npos || opt_key.find("wipe_tower") != std::string::npos ||
-                                (opt_key.rfind("slow_down", 0) == 0) || opt_key == "enable_prime_tower"))) {
+                                (opt_key.rfind("slow_down", 0) == 0) || opt_key == "enable_prime_tower" ||
+                                opt_key == "filament_adaptive_flow_table"))) {
                 osteps.emplace_back(posInfill);
                 break;
             }

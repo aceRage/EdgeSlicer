@@ -573,6 +573,9 @@ struct Predictor
     double                   retract_min    = 1.;
     double                   max_volumetric = 0.;
     double                   machine_accel  = 0.;
+    // The filament's own limits: its fastest print speed (mm/s, 0 = none) and its table of max flow by layer height.
+    double                   max_print_speed = 0.;
+    AdaptiveFlowTable        flow_table;
     // Running state.
     bool                     has_pos = false;
     Point                    pos;
@@ -587,6 +590,8 @@ struct Predictor
         const double default_accel = accel_or(get_value_at(pc, oc.default_acceleration, ConfigFlowDomain::Process, filament), 1000.);
         travel_accel   = accel_or(get_value_at(pc, oc.travel_acceleration, ConfigFlowDomain::Process, filament), default_accel);
         max_volumetric = get_value_at(pc, pc.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
+        max_print_speed = ResolvedFilamentFlow::uncached_max_print_speed(pc, filament);
+        flow_table      = ResolvedFilamentFlow::uncached_adaptive_table(pc, filament);
         const double len    = first(pc.retraction_length, 0.);
         const double rspeed = first(pc.retraction_speed, 0.);
         const double dspeed = first(pc.deretraction_speed, 0.);
@@ -603,7 +608,7 @@ struct Predictor
         return out;
     }
 
-    RoleTiming timing(const PrintRegionConfig &rc, ExtrusionRole role, double mm3_per_mm, bool small_loop) const
+    RoleTiming timing(const PrintRegionConfig &rc, ExtrusionRole role, double mm3_per_mm, double height, bool small_loop) const
     {
         const auto process = [&](const ConfigOptionFloats &o) { return get_value_at(pc, o, ConfigFlowDomain::Process, filament); };
         const double outer = process(rc.outer_wall_speed);
@@ -637,8 +642,13 @@ struct Predictor
         }
         if (!(rt.speed > 0.))
             rt.speed = inner > 0. ? inner : 50.;
-        if (max_volumetric > 0. && mm3_per_mm > 0.)
-            rt.speed = std::min(rt.speed, max_volumetric / mm3_per_mm);
+        double max_flow = max_volumetric;
+        if (const double table_flow = flow_table.max_flow_at(height); table_flow > 0.)
+            max_flow = max_flow > 0. ? std::min(max_flow, table_flow) : table_flow;
+        if (max_flow > 0. && mm3_per_mm > 0.)
+            rt.speed = std::min(rt.speed, max_flow / mm3_per_mm);
+        if (max_print_speed > 0.)
+            rt.speed = std::min(rt.speed, max_print_speed);
         return rt;
     }
 
@@ -661,7 +671,7 @@ struct Predictor
         if (pts.size() < 2)
             return;
         travel_to(pts.front());
-        const RoleTiming rt = timing(rc, path.role(), path.mm3_per_mm, small_loop);
+        const RoleTiming rt = timing(rc, path.role(), path.mm3_per_mm, path.height, small_loop);
         const double     t  = polyline_time(pts, rt.speed, rt.accel);
         t_total += t;
         if (path.role() == erInternalInfill)

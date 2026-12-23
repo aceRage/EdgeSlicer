@@ -281,6 +281,29 @@ TEST_CASE("Extra infill lines on crosshatch turn no layer long", "[ConsistentLay
     CHECK(long_on <= long_off);
 }
 
+TEST_CASE("Extra infill lines count the filament's own print speed limit", "[ConsistentLayerTime][Infill][GCode][slow]")
+{
+    // At 20 mm/s the layers take much longer than at the process's speeds: predicted at those, the raised ones would go long.
+    DynamicPrintConfig off_cfg = infill_config(25, 1), on_cfg = infill_config(25, 5);
+    for (DynamicPrintConfig *c : { &off_cfg, &on_cfg })
+        c->set_deserialize_strict({ { "filament_max_print_speed", "20" } });
+    const std::vector<LayerStats> off  = parse(slice(off_cfg, TestMesh::cube_20x20x20, 0.5f));
+    const std::vector<LayerStats> on   = parse(slice(on_cfg, TestMesh::cube_20x20x20, 0.5f));
+    const std::vector<LayerStats> fast = parse(slice(infill_config(25, 5), TestMesh::cube_20x20x20, 0.5f));
+    REQUIRE(off.size() == on.size());
+    REQUIRE(fast.size() == on.size());
+    int lines_on = 0, lines_fast = 0;
+    for (size_t i = 0; i < on.size(); ++i) {
+        INFO("layer " << i << " t_raw off " << off[i].t_raw << " on " << on[i].t_raw << " pred " << on[i].clt_pred);
+        lines_on += on[i].clt_lines;
+        lines_fast += fast[i].clt_lines;
+        if (on[i].status == "long")
+            CHECK(off[i].status == "long");
+    }
+    INFO("lines summed: limited " << lines_on << ", unlimited " << lines_fast);
+    CHECK(lines_on <= lines_fast);
+}
+
 TEST_CASE("Extra infill lines say why they do nothing", "[ConsistentLayerTime][Infill][slow]")
 {
     std::vector<StringObjectException> warnings;
