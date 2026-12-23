@@ -1074,10 +1074,15 @@ private:
     void build_over_support_below();
     void clear_over_support_below();
 
+    // Omit the walls-only band from surface classification and top-shell projection.
+    size_t shell_layer_count() const;
+    void   validate_resin_rim() const;
+
     // Has any support (not counting the raft).
     void detect_surfaces_type();
     void process_external_surfaces();
     void discover_vertical_shells();
+    void prepare_under_top_infill();
     void bridge_over_infill();
     void clip_fill_surfaces();
     void discover_horizontal_shells();

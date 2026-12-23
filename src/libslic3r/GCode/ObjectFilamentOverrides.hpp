@@ -242,6 +242,9 @@ public:
     // PR 5: "<tag><seconds>" before the M109 of a case B wait (print by object). It stays in the G-code;
     // GCodeProcessor books the seconds as estimate-only time (a M109 adds none by itself).
     static constexpr const char *TEMPERATURE_WAIT_TAG = "; OBJ_TEMPERATURE_WAIT ";
+    // PR 5: "<tag><filament> S<temperature>", at the start of each copy of a case B plate for two nozzles: what the filament
+    // prints at from here on. It stays in the G-code; the pre-heat of an idle nozzle (PreCoolingInjector) is made to it.
+    static constexpr const char *NOZZLE_TEMPERATURE_TAG = "; OBJ_NOZZLE_TEMPERATURE F";
     enum FanValue : size_t {
         FAN_MIN = 0, FAN_MAX, FAN_LAYER_TIME, FAN_AUX, FAN_OPTIONAL_AUX,
         FAN_OVERHANG, FAN_INTERNAL_BRIDGE, FAN_SUPPORT_INTERFACE, FAN_IRONING, FAN_FIRST_LAYERS, FAN_FULL_SPEED_LAYER,
@@ -267,6 +270,12 @@ public:
     bool turns_wipe_on() const;
     // Some object sets a fan value, so the generator writes the fan tags (PR 3).
     bool sets_fans() const;
+    // Some object sets a value that decides how far the filament is retracted, or at which Z the head is, when one object
+    // follows another (retraction length and threshold, z-hop). On a Bambu printer their label blocks must then leave both
+    // as they found them, or a skipped object leaves the next one with its values.
+    bool changes_retraction_or_lift() const;
+    // The longest retraction `object` asks for while filament `filament_id` prints it, `filament_length` without one.
+    double longest_retraction(const PrintObject &object, unsigned int filament_id, double filament_length) const;
     // The resolved values of `object`, or null.
     const ObjectFilamentOverrideValues *find(const PrintObject &object) const;
 

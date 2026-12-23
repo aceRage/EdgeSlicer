@@ -297,6 +297,22 @@ bool ObjectFilamentOverrides::sets_fans() const
     return false;
 }
 
+bool ObjectFilamentOverrides::changes_retraction_or_lift() const
+{
+    return std::any_of(m_objects.begin(), m_objects.end(), [](const auto &entry) {
+        const ObjectFilamentOverrideValues &v = entry.second;
+        return v.retraction_length || v.retraction_minimum_travel || v.z_hop || v.retract_lift_above || v.retract_lift_below;
+    });
+}
+
+double ObjectFilamentOverrides::longest_retraction(const PrintObject &object, unsigned int filament_id, double filament_length) const
+{
+    const ObjectFilamentOverrideValues *values = this->find(object);
+    return values != nullptr && !m_firmware_retraction && values->applies_to(filament_id) && values->retraction_length ?
+               std::max(filament_length, *values->retraction_length) :
+               filament_length;
+}
+
 const ObjectFilamentOverrideValues *ObjectFilamentOverrides::find(const PrintObject &object) const
 {
     auto it = m_objects.find(&object);
