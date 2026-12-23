@@ -1044,6 +1044,7 @@ static json toolheads_json(const std::vector<Toolhead>& heads)
         j["loaded"]   = t.loaded;
         j["official"] = t.official;
         j["nozzle"]   = t.nozzle;
+        if (!t.flow.empty()) j["flow"] = t.flow; // standard | high_flow, when the firmware reports it
         out.push_back(j);
     }
     return out;
@@ -1367,9 +1368,8 @@ void apply_sliced_nozzles(std::vector<FileFilament>& filaments, std::vector<Tool
     for (FileFilament& f : filaments) {
         const int tool = f.gcode_tool();
         f.nozzle       = WorkListPage::sliced_nozzle(meta, tool);
-        // The slicer reads a filament past the end of the list as Standard (filament_volume_type_at).
         if (!meta.filament_flows.empty())
-            f.flow = tool >= 0 && tool < (int) meta.filament_flows.size() ? meta.filament_flows[tool] : "standard";
+            f.flow = WorkListPage::sliced_flow(meta, tool);
     }
     for (size_t h = 0; h < heads.size() && h < meta.nozzles.size(); ++h)
         if (heads[h].nozzle <= 0) {

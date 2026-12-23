@@ -1839,6 +1839,17 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
         // A record made before it named the tools of moved filaments: the archived G-code still tells them.
         if (std::none_of(p->file_filaments.begin(), p->file_filaments.end(), [](const auto& f) { return f.tool >= 0; }))
             SnapmakerLan::restore_gcode_tools(p->file_filaments, meta, WorkListPage::used_tools(rec.path));
+        // Work List: a tool the G-code prints with that no filament of the job stands for would be left out
+        // of the printer's toolhead map (and print from whatever the last job set). Never sent.
+        if (!req.worklist_job.empty()) {
+            std::set<int> mapped;
+            for (const SnapmakerLan::FileFilament& f : p->file_filaments)
+                if (f.used) mapped.insert(f.gcode_tool());
+            for (int t : WorkListPage::used_tools(rec.path))
+                if (!mapped.count(t))
+                    return { 409, "the job does not say which filament prints on the file's tool " + std::to_string(t + 1) +
+                                      "; add the plate or file to the Work List again" };
+        }
         SnapmakerLan::apply_sliced_nozzles(p->file_filaments, p->toolheads, meta);
         // A reprint unloads if the print it replays did. A record written before this existed has
         // no such key and reprints the way it always has.
@@ -1995,6 +2006,9 @@ static GcodeArchive::Meta worklist_meta(const GcodeArchive::Record& payload, con
                 a.type   = f.value("type", std::string());
                 a.colour = f.value("colour", std::string());
                 a.grams  = f.value("grams", 0.0);
+                a.tool   = f.value("tool", -1);
+                // A job queued without the tools: what the send read back from the G-code.
+                if (p.kind == "snapmaker" && a.index >= 0 && (size_t) a.index < p.file_filaments.size()) a.tool = p.file_filaments[a.index].tool;
                 m.filaments.push_back(a);
             }
     return m;

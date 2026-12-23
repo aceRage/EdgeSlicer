@@ -111,6 +111,9 @@ struct Printer
     // Bambu row: left / right and the H2C rack). Compared as a set; the send's own check
     // (BambuReprint::evaluate) still compares each extruder before anything is sent.
     bool        nozzles_unordered { false };
+    // `nozzles` are a U1's toolheads: any tool of the G-code can print from any of them (the send's
+    // mapping says which), so the check goes filament by filament (WorkListCompat), never by position.
+    bool        nozzles_by_toolhead { false };
     bool        bambu_lan_route { false }; // a Bambu row with a usable LAN route (design 4.1)
     // PR 8b: what an automatic Bambu start needs to know about the row (RemoteAccess::api_printers).
     bool        bambu_lan_mode { false };    // LAN-only mode (not bound to a Bambu account): the send is start_local_print
@@ -208,6 +211,16 @@ struct Filament
     int         index { 0 };
     std::string type, colour;
     double      grams { 0 };
+    // The tool the G-code prints it on (its T number, 0-based) when the project put the filament on
+    // another tool than its own number (GcodeArchive::Filament::tool); -1 = `index`. `index` is what
+    // a mapping names; the tool is what the printer's toolhead map and the nozzle checks need.
+    int         tool { -1 };
+    int         gcode_tool() const { return tool >= 0 ? tool : index; }
+    // What it was sliced for on that tool, read from the queued file (WorkListPage::sliced_nozzle /
+    // sliced_flow): the nozzle diameter (0 = not known) and the flow type ("standard" | "high_flow",
+    // "" = not known). A U1 toolhead is checked against these, not against the toolhead of the same number.
+    double      nozzle { 0 };
+    std::string flow;
 };
 
 struct Attempt
