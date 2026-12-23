@@ -34,8 +34,7 @@ const char* kInstructions =
     "`project_save {name}`, `project_list` / `project_select` / `project_close` (strip tiles); `undo` / `redo` walk "
     "the project undo stack (not preset-scoped settings_set or preset_select). A path is only read, and only an "
     "absolute local file (no network path, no address); a save goes to <datadir>/mcp/out/ under the name given. "
-    "An .obj/.gltf/.fbx import may open a colour dialog.
-"
+    "An .obj/.gltf/.fbx import may open a colour dialog.\n"
     "- `object_list` / `object_select` and `plate_list` (with print_history) / `plate_select` "
     "read and pick; `object_menu` / `object_menu_click` a row's right-click menu; "
     "`add_shape`, `add_volume`, `transform_objects`, `set_instance_count`, `delete_objects` edit the scene (one undo "
