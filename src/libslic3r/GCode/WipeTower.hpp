@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "libslic3r/AdaptiveFlowTable.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -605,6 +606,10 @@ public:
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
         float               max_e_speed = std::numeric_limits<float>::max();
+        // Edge: the filament's flow by layer height (empty = none), and max_e_speed held to it.
+        AdaptiveFlowTable   flow_table;
+        float               max_e_speed_at(float layer_height) const
+            { return flow_table.empty() ? max_e_speed : std::min(max_e_speed, float(flow_table.max_flow_at(layer_height)) / filament_area); }
         // Edge: filament_max_print_speed in mm/min, 0 = no limit. Holds the wall, brim and fill, not the purge or ramming.
         float               max_print_feedrate = 0.f;
         float               cap_print_feedrate(float f) const { return max_print_feedrate > 0.f ? std::min(f, max_print_feedrate) : f; }

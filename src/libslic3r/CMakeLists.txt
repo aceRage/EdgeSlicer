@@ -571,6 +571,8 @@ set(lisbslic3r_sources
     CliOutput.hpp
     BambuExtruderMap.cpp
     BambuExtruderMap.hpp
+    AdaptiveFlowTable.cpp
+    AdaptiveFlowTable.hpp
     BambuFlowSupport.cpp
     BambuFlowSupport.hpp
     BambuDualNozzleSync.cpp

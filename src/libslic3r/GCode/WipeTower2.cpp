@@ -948,7 +948,7 @@ public:
             m_force_f = false;
             if (limit_volumetric_flow) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
-                f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed);
+                f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed_at(m_layer_height));
             }
             m_gcode += set_format_F(f);
         }
@@ -1296,7 +1296,7 @@ public:
             m_force_f = false;
             if (limit_flow != LimitFlow::None) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
-                float tmp     = m_filpar[m_current_tool].max_e_speed;
+                float tmp     = m_filpar[m_current_tool].max_e_speed_at(m_layer_height);
                 // if (limit_flow == LimitFlow::LimitRammingFlow)
                 //     tmp = m_filpar[m_current_tool].max_e_ramming_speed;
                 f /= std::max(1.f, e_speed / tmp);
@@ -1863,6 +1863,7 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
         get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament_id));
     if (max_vol_speed != 0.f)
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
+    m_filpar[idx].flow_table         = ResolvedFilamentFlow::uncached_adaptive_table(config, filament_id);
     m_filpar[idx].max_print_feedrate = float(60. * ResolvedFilamentFlow::uncached_max_print_speed(config, filament_id));
 
     // Structure width (FOrca 0b1f80cd22, AGPL-3.0): one width for the footprint, the box walls, the
