@@ -778,7 +778,7 @@ TEST_CASE("Print settings carry: accelerations and travel stay with the printer 
     {
         for (const char *key : { "default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration", "travel_acceleration",
                                  "initial_layer_acceleration", "initial_layer_travel_acceleration", "first_layer_travel_acceleration",
-                                 "top_surface_acceleration", "bridge_acceleration", "sparse_infill_acceleration",
+                                 "top_surface_acceleration", "bridge_acceleration", "overhang_ramp_acceleration", "sparse_infill_acceleration",
                                  "internal_solid_infill_acceleration", "travel_speed", "travel_speed_z", "initial_layer_travel_speed",
                                  "travel_jerk", "first_layer_travel_jerk" }) {
             INFO(key);

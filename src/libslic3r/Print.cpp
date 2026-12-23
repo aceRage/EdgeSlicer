@@ -895,6 +895,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "first_layer_travel_jerk",
         "top_surface_acceleration",
         "bridge_acceleration",
+        "overhang_ramp_acceleration",
         "travel_acceleration",
         "sparse_infill_acceleration",
         "internal_solid_infill_acceleration",

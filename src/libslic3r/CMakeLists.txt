@@ -421,6 +421,8 @@ set(lisbslic3r_sources
     GCode/FanMover.cpp
     GCode/FanMover.hpp
     GCode/ObjectBlockFans.hpp
+    GCode/OverhangRamp.cpp
+    GCode/OverhangRamp.hpp
     GCode/LayerTimeSpeedSmoothingFilter.cpp
     GCode/LayerTimeSpeedSmoothingFilter.hpp
     GCode/LayerTimeSpread.cpp

@@ -1090,7 +1090,9 @@ private:
     // the highest-temperature filament of a compatible mixed first layer (e.g. PLA + TPU).
     int get_bed_temperature_max(const Print& print, const bool is_first_layer) const;
 
-    std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
+    struct OverhangRampPath;
+    std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1,
+                         const OverhangRampPath *ramp = nullptr);
     // The speeds and the flow a path prints with (path_speed()), as _extrude_moves() writes them.
     struct PathSpeed
     {
@@ -1106,7 +1108,22 @@ private:
     };
     PathSpeed   path_speed(const ExtrusionPath &path, double speed, const HeightSlowdown &height_slowdown);
     std::string _extrude_moves(std::string gcode, const ExtrusionPath &path, const std::string &description, const PathSpeed &path_speed,
-                               unsigned int acceleration_i);
+                               unsigned int acceleration_i, const OverhangRampPath *ramp, unsigned int path_acceleration,
+                               bool ramp_changed_acceleration);
+    // Acceleration near overhangs (overhang_ramp_acceleration): one path of an outer wall, with its speeds decided before
+    // the wall is written and the zones of the lower acceleration cut into its moves.
+    struct OverhangRampPath
+    {
+        PathSpeed         speed;
+        unsigned int      acceleration { 0 }; // mm/s^2, in the zones; a path with a lower one keeps its own
+        std::vector<char> in_zone;            // per move; a single entry is for the whole path
+        Points            points;             // a constant-speed path the zones cut: laid as straight moves over these
+        bool              restate { false };  // write the acceleration even if the writer thinks it is in force
+        bool              last { false };     // the wall ends here: back to the path's own acceleration
+    };
+    // One entry per path, `speeds` as passed to _extrude(); empty when the setting is off or does not apply.
+    std::vector<OverhangRampPath> plan_overhang_ramp(const std::vector<const ExtrusionPath *> &paths, const std::vector<double> &speeds,
+                                                     bool closed);
     // The Z of a scarf joint's path where it has risen by z_ratio of the layer height.
     double      sloped_path_z(const ExtrusionPathSloped &path, double z_ratio) const;
     bool _needSAFC(const ExtrusionPath &path);
