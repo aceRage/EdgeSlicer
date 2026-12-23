@@ -1378,6 +1378,39 @@ void apply_sliced_nozzles(std::vector<FileFilament>& filaments, std::vector<Tool
         }
 }
 
+void restore_gcode_tools(std::vector<FileFilament>& filaments, const WorkListPage::FileMeta& meta, const std::set<int>& used_tools)
+{
+    auto same = [&meta](const FileFilament& f, int tool) {
+        return tool < (int) meta.filament_colours.size() && tool < (int) meta.filament_types.size() &&
+               upper_hex(meta.filament_colours[tool]) == upper_hex(f.color) && meta.filament_types[tool] == f.type;
+    };
+    std::set<int>    left = used_tools;
+    std::vector<int> tools(filaments.size(), -1);
+    size_t           used = 0;
+    // Its own number first, so filaments that did not move (or look the same) keep theirs.
+    for (size_t i = 0; i < filaments.size(); ++i) {
+        used += filaments[i].used ? 1 : 0;
+        if (filaments[i].used && left.count(filaments[i].index) && same(filaments[i], filaments[i].index)) {
+            tools[i] = filaments[i].index;
+            left.erase(tools[i]);
+        }
+    }
+    if (used != used_tools.size())
+        return;
+    for (size_t i = 0; i < filaments.size(); ++i) {
+        if (!filaments[i].used || tools[i] >= 0)
+            continue;
+        const auto it = std::find_if(left.begin(), left.end(), [&](int t) { return same(filaments[i], t); });
+        if (it == left.end())
+            return;
+        tools[i] = *it;
+        left.erase(it);
+    }
+    for (size_t i = 0; i < filaments.size(); ++i)
+        if (tools[i] >= 0 && tools[i] != filaments[i].index)
+            filaments[i].tool = tools[i];
+}
+
 std::string nozzle_misfit(const FileFilament& filament, const Toolhead& head)
 {
     const std::string who = "filament " + std::to_string(filament.index + 1) + " was sliced for a ";

@@ -193,6 +193,15 @@ double sliced_nozzle(const FileMeta& meta, int tool)
     return nozzle < meta.nozzles.size() ? meta.nozzles[nozzle] : 0.;
 }
 
+std::set<int> used_tools(const std::string& path)
+{
+    std::set<int>           out;
+    boost::nowide::ifstream f(path, std::ios::binary);
+    for (std::string line; std::getline(f, line);)
+        if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9') out.insert(std::atoi(line.c_str() + 1));
+    return out;
+}
+
 FileMeta read_gcode_meta(const std::string& text)
 {
     FileMeta           m;
