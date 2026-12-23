@@ -141,10 +141,10 @@ bool roof_has_bridge_loops(const LayerRegion *roof)
         const Point &a = line.points.front();
         const Point &b = line.points[line.points.size() / 2];
         const Point &c = line.points.back();
-        if (a != c && (b.x() != a.x() && b.y() != a.y()))
-            loops = true;
-        if (line.length() > 0 && std::abs(line.points.front().x() - line.points.back().x()) > SCALED_EPSILON &&
-            std::abs(line.points.front().y() - line.points.back().y()) > SCALED_EPSILON)
+        // A contour/spiral loop is a closed bridge path. A rectilinear bridge is one open zigzag, whose
+        // midpoint and endpoints can still differ in both x and y, so do not judge loops by that.
+        // Loops close to within a small seam gap (measured about 0.04 mm); the open zigzag ends about 20 mm apart.
+        if ((a - c).cast<double>().norm() < scale_(0.1))
             loops = true;
     });
     return loops;
@@ -321,8 +321,10 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
         return nullptr;
     };
 
-    const LayerRegion *left_roof  = region_with_bridge_near(15.);
-    const LayerRegion *right_roof = region_with_bridge_near(65.);
+    // Print coordinates are centred on the object bounding box (x 0..90 in model space), so the two
+    // bridge centres at model x 15 and 65 land at -30 and 20.
+    const LayerRegion *left_roof  = region_with_bridge_near(-30.);
+    const LayerRegion *right_roof = region_with_bridge_near(20.);
     REQUIRE(left_roof != nullptr);
     REQUIRE(right_roof != nullptr);
     CHECK(left_roof->region().config().bridge_pattern == ipRectilinear);
