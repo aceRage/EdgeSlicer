@@ -676,6 +676,10 @@ void ParamsPanel::switch_to_object(bool with_tips)
 
 void ParamsPanel::notify_object_config_changed()
 {
+    // Fields of the Process page that depend on the objects' own settings.
+    if (m_current_tab != nullptr && m_current_tab == m_tab_print)
+        if (auto *print_tab = dynamic_cast<TabPrint *>(m_tab_print))
+            print_tab->on_object_configs_changed();
     auto & model = wxGetApp().model();
     bool has_config = false;
     for (auto obj : model.objects) {

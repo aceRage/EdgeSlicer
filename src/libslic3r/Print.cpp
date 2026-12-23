@@ -3695,12 +3695,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 warn(L("Consistent layer time waits away from the print: this print has no prime tower to wait over."),
                      "consistent_layer_time_wait");
             // PR 10: the extra sparse infill of short layers, when it is set and cannot act.
-            const PrintRegionConfig *clt_region = m_objects.front()->num_printing_regions() > 0 ?
-                                                      &m_objects.front()->printing_region(0).config() : nullptr;
-            if (consistent_layer_time_infill_requested(m_config, clt_region))
-                if (const char *reason = consistent_layer_time_infill_inactive_reason(*this); reason != nullptr && *reason != '\0')
-                    warn(Slic3r::I18N::translate(reason), m_config.consistent_layer_time_target.value <= 0. ?
-                                                              "consistent_layer_time_target" : "consistent_layer_time_infill_lines_max");
+            if (const ConsistentLayerTimeInfillNotice notice = consistent_layer_time_infill_notice(*this); !notice.text.empty())
+                warn(notice.text, notice.opt_key);
         }
     }
 

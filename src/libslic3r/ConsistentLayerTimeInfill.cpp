@@ -3,14 +3,16 @@
 #include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
+#include "I18N.hpp"
 #include "Layer.hpp"
+#include "Model.hpp"
 #include "Print.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
-// The notices are translated where they are shown (Print::validate); L() only marks them for the translation template.
-#define L(s) (s)
+#include <boost/format.hpp>
 
 namespace Slic3r {
 
@@ -212,48 +214,310 @@ bool consistent_layer_time_infill_requested(const ConfigOptionResolver &print_co
     return (lines != nullptr && lines->getInt() > base_lines) || (density != nullptr && density->getFloat() > base_density + 1e-6);
 }
 
-const char *consistent_layer_time_infill_inactive_reason(const Print &print)
+namespace {
+
+using CltBlock  = ConsistentLayerTimeInfillBlock;
+using CltBlocks = ConsistentLayerTimeInfillBlocks;
+
+constexpr const char *CLT_LINES_KEY   = "consistent_layer_time_infill_lines_max";
+constexpr const char *CLT_DENSITY_KEY = "consistent_layer_time_infill_density_max";
+
+bool clt_bool(const ConfigOptionResolver &config, const char *key)
 {
-    const PrintConfig &pc = print.config();
-    if (print.objects().empty())
-        return "";
-    const std::vector<unsigned int> filaments = print.object_extruders();
-    // The mode itself does nothing (spiral vase, by object, several filaments): it says so itself.
-    if (pc.consistent_layer_time_target.value > 0. && (consistent_layer_time_effective_target(pc, filaments) <= 0.f ||
-                                                       print.consistent_layer_time_filament_count() != 1))
-        return "";
-    if (pc.consistent_layer_time_target.value <= 0.)
-        return L("Consistent layer time: the extra infill lines and density need a target layer time above 0; the automatic "
-                 "target is only known after slicing, when the infill is already chosen.");
-    if (print.objects().size() != 1)
-        return L("Consistent layer time: the extra infill lines and density work with one object on the plate for now.");
+    const ConfigOption *opt = opt_of(config, key);
+    return opt != nullptr && opt->getBool();
+}
+
+int clt_int(const ConfigOptionResolver &config, const char *key, int fallback)
+{
+    const ConfigOption *opt = opt_of(config, key);
+    return opt != nullptr ? opt->getInt() : fallback;
+}
+
+double clt_float(const ConfigOptionResolver &config, const char *key, double fallback)
+{
+    const ConfigOption *opt = opt_of(config, key);
+    return opt != nullptr ? opt->getFloat() : fallback;
+}
+
+InfillPattern clt_pattern(const ConfigOptionResolver &region)
+{
+    return InfillPattern(clt_int(region, "sparse_infill_pattern", int(ipCrossHatch)));
+}
+
+bool clt_has_rotation_template(const ConfigOptionResolver &region)
+{
+    const auto *opt = dynamic_cast<const ConfigOptionString *>(opt_of(region, "sparse_infill_rotate_template"));
+    return opt != nullptr && !opt->value.empty();
+}
+
+// The pattern's name as the "Sparse infill pattern" list shows it.
+std::string clt_pattern_label(InfillPattern pattern)
+{
+    const ConfigOptionDef *def = print_config_def.get("sparse_infill_pattern");
+    if (def != nullptr && def->enum_keys_map != nullptr)
+        for (size_t i = 0; i < def->enum_values.size() && i < def->enum_labels.size(); ++i)
+            if (const auto it = def->enum_keys_map->find(def->enum_values[i]); it != def->enum_keys_map->end() && it->second == int(pattern))
+                return _u8L(def->enum_labels[i].c_str());
+    return {};
+}
+
+std::string clt_with_pattern(const char *text, InfillPattern pattern)
+{
+    return (boost::format(_u8L(text)) % clt_pattern_label(pattern)).str();
+}
+
+// The settings consistent_layer_time_infill_region_blocks() reads.
+const t_config_option_keys &clt_region_keys()
+{
+    static const t_config_option_keys keys{ "sparse_infill_pattern", "sparse_infill_density", "sparse_infill_rotate_template",
+                                            "infill_combination", "adaptive_infill_mode" };
+    return keys;
+}
+
+// The region keys config sets, put on top of to. False when it sets none.
+bool clt_apply_region_keys(DynamicPrintConfig &to, const ConfigBase &config)
+{
+    bool any = false;
+    for (const std::string &key : clt_region_keys())
+        if (const ConfigOption *opt = config.option(key); opt != nullptr) {
+            to.set_key_value(key, opt->clone());
+            any = true;
+        }
+    return any;
+}
+
+// print.objects() is not empty. region: the first region with sparse infill, whose settings the notice speaks of.
+CltBlock clt_print_block(const Print &print, const PrintRegionConfig **region = nullptr)
+{
+    const PrintConfig                           &pc      = print.config();
     const std::vector<const PrintRegionConfig *> regions = sparse_regions(*print.objects().front());
-    if (regions.empty())
-        return L("Consistent layer time: the object has no sparse infill to add lines or density to.");
-    const PrintRegionConfig &r = *regions.front();
+    const PrintRegionConfig                     *first   = regions.empty() ? nullptr : regions.front();
+    if (region != nullptr)
+        *region = first;
+    if (!consistent_layer_time_infill_requested(pc, first))
+        return CltBlock::Off;
+    if (const CltBlock block = consistent_layer_time_infill_print_block(pc); block != CltBlock::None)
+        return block;
+    // The mode itself does nothing (several filaments): it says so itself.
+    if (consistent_layer_time_effective_target(pc, print.object_extruders()) <= 0.f || print.consistent_layer_time_filament_count() != 1)
+        return CltBlock::Off;
+    if (print.objects().size() != 1)
+        return CltBlock::SeveralObjects;
+    if (first == nullptr)
+        return CltBlock::NoSparseInfill;
     for (const PrintRegionConfig *o : regions)
-        if (o->sparse_infill_pattern.value != r.sparse_infill_pattern.value || o->fill_multiline.value != r.fill_multiline.value ||
-            std::abs(o->sparse_infill_density.value - r.sparse_infill_density.value) > 1e-6 ||
-            o->sparse_infill_rotate_template.value != r.sparse_infill_rotate_template.value)
-            return L("Consistent layer time: the extra infill lines and density need the same sparse infill pattern, density and "
-                     "line count in every part of the object.");
+        if (o->sparse_infill_pattern.value != first->sparse_infill_pattern.value || o->fill_multiline.value != first->fill_multiline.value ||
+            std::abs(o->sparse_infill_density.value - first->sparse_infill_density.value) > 1e-6 ||
+            o->sparse_infill_rotate_template.value != first->sparse_infill_rotate_template.value)
+            return CltBlock::MixedInfill;
     for (const PrintRegionConfig *o : regions)
         if (o->infill_combination.value)
-            return L("Consistent layer time: the extra infill lines and density do not work with \"Infill combination\".");
-    if (r.adaptive_infill_mode.value != AdaptiveInfillMode::Disabled)
-        return L("Consistent layer time: the extra infill lines and density do not work with an adaptive infill density.");
-    if (r.sparse_infill_density.value >= 100. - 1e-6)
-        return L("Consistent layer time: the sparse infill is already solid.");
-    const bool lines_ok   = pc.consistent_layer_time_infill_lines_max.value > std::max(1, r.fill_multiline.value) &&
-                          consistent_layer_time_infill_lines_pattern(r.sparse_infill_pattern.value);
-    const bool density_ok = pc.consistent_layer_time_infill_density_max.value > r.sparse_infill_density.value + 1e-6 &&
-                            consistent_layer_time_infill_density_pattern(r.sparse_infill_pattern.value) &&
-                            r.sparse_infill_rotate_template.value.empty();
-    if (!lines_ok && !density_ok)
-        return L("Consistent layer time: the sparse infill pattern takes neither extra infill lines (Grid, Rectilinear, Aligned "
-                 "Rectilinear, Cubic, Stars, Honeycomb, Gyroid, TPMS, Cross Hatch) nor a higher density (Rectilinear and Line "
-                 "without a rotate template).");
-    return nullptr;
+            return CltBlock::InfillCombination;
+    // One of the two asked for is enough.
+    const CltBlocks blocks       = consistent_layer_time_infill_region_blocks(*first);
+    const bool   want_lines   = pc.consistent_layer_time_infill_lines_max.value > std::max(1, first->fill_multiline.value);
+    const bool   want_density = pc.consistent_layer_time_infill_density_max.value > first->sparse_infill_density.value + 1e-6;
+    if ((want_lines && blocks.lines == CltBlock::None) || (want_density && blocks.density == CltBlock::None))
+        return CltBlock::None;
+    return want_lines ? blocks.lines : blocks.density;
+}
+
+} // namespace
+
+ConsistentLayerTimeInfillBlock consistent_layer_time_infill_print_block(const ConfigOptionResolver &config)
+{
+    if (!clt_bool(config, "consistent_layer_time"))
+        return CltBlock::Off;
+    if (clt_bool(config, "spiral_mode"))
+        return CltBlock::SpiralVase;
+    if (clt_int(config, "print_sequence", int(PrintSequence::ByLayer)) == int(PrintSequence::ByObject))
+        return CltBlock::ByObject;
+    if (clt_float(config, "consistent_layer_time_target", 0.) <= 0.)
+        return CltBlock::NoTarget;
+    return CltBlock::None;
+}
+
+ConsistentLayerTimeInfillBlocks consistent_layer_time_infill_region_blocks(const ConfigOptionResolver &region)
+{
+    const InfillPattern pattern = clt_pattern(region);
+    const double        density = clt_float(region, "sparse_infill_density", 0.);
+    if (density <= 0.)
+        return { CltBlock::NoSparseInfill, CltBlock::NoSparseInfill };
+    if (density >= 100. - 1e-6)
+        return { CltBlock::SolidInfill, CltBlock::SolidInfill };
+    if (clt_bool(region, "infill_combination"))
+        return { CltBlock::InfillCombination, CltBlock::InfillCombination };
+    // Only the patterns that can be graded read the mode; on the others its row is hidden and its value does nothing.
+    if (is_adaptive_infill_pattern(pattern) &&
+        clt_int(region, "adaptive_infill_mode", int(AdaptiveInfillMode::Disabled)) != int(AdaptiveInfillMode::Disabled))
+        return { CltBlock::AdaptiveDensity, CltBlock::AdaptiveDensity };
+    CltBlocks out;
+    if (!consistent_layer_time_infill_lines_pattern(pattern))
+        out.lines = CltBlock::Pattern;
+    if (!consistent_layer_time_infill_density_pattern(pattern))
+        out.density = CltBlock::Pattern;
+    else if (clt_has_rotation_template(region))
+        out.density = CltBlock::RotationTemplate;
+    return out;
+}
+
+ConsistentLayerTimeInfillBlocks consistent_layer_time_infill_page_blocks(const ConfigBase &process, const Model *model,
+                                                                         const std::vector<const DynamicPrintConfig *> &plates)
+{
+    CltBlock print = consistent_layer_time_infill_print_block(process);
+    if (print == CltBlock::SpiralVase || print == CltBlock::ByObject)
+        for (const DynamicPrintConfig *plate : plates) {
+            if (plate == nullptr)
+                continue;
+            DynamicPrintConfig config;
+            for (const char *key : { "consistent_layer_time", "consistent_layer_time_target", "spiral_mode", "print_sequence" }) {
+                const ConfigOption *opt = process.option(key);
+                if (const ConfigOption *own = plate->option(key);
+                    own != nullptr && (std::string(key) != "print_sequence" || own->getInt() != int(PrintSequence::ByDefault)))
+                    opt = own;
+                if (opt != nullptr)
+                    config.set_key_value(key, opt->clone());
+            }
+            if (consistent_layer_time_infill_print_block(config) == CltBlock::None) {
+                print = CltBlock::None;
+                break;
+            }
+        }
+    if (print != CltBlock::None)
+        return { print, print };
+
+    CltBlocks out = consistent_layer_time_infill_region_blocks(process);
+    if (model == nullptr)
+        return out;
+    const auto usable = [&out]() { return out.lines == CltBlock::None && out.density == CltBlock::None; };
+    const auto add    = [&out](const DynamicPrintConfig &config) {
+        const CltBlocks blocks = consistent_layer_time_infill_region_blocks(config);
+        if (blocks.lines == CltBlock::None)
+            out.lines = CltBlock::None;
+        if (blocks.density == CltBlock::None)
+            out.density = CltBlock::None;
+    };
+    DynamicPrintConfig base;
+    clt_apply_region_keys(base, process);
+    for (const ModelObject *object : model->objects) {
+        if (usable())
+            break;
+        // As region_config_from_model_volume(): the object, then the part or modifier, then the height range.
+        DynamicPrintConfig object_config = base;
+        if (clt_apply_region_keys(object_config, object->config.get()))
+            add(object_config);
+        std::vector<DynamicPrintConfig> parts{ object_config };
+        for (const ModelVolume *volume : object->volumes)
+            if (DynamicPrintConfig config = object_config; clt_apply_region_keys(config, volume->config.get())) {
+                add(config);
+                parts.emplace_back(std::move(config));
+            }
+        for (const auto &range : object->layer_config_ranges)
+            for (DynamicPrintConfig config : parts)
+                if (clt_apply_region_keys(config, range.second.get()))
+                    add(config);
+    }
+    return out;
+}
+
+std::string consistent_layer_time_infill_field_note(ConsistentLayerTimeInfillBlock block, bool density, InfillPattern pattern)
+{
+    switch (block) {
+    case CltBlock::SpiralVase: return _u8L("Greyed out: it does nothing in spiral vase mode.");
+    case CltBlock::ByObject: return _u8L("Greyed out: it does nothing when printing by object.");
+    case CltBlock::NoTarget: return _u8L("Greyed out: it needs a \"Target layer time\" above 0.");
+    case CltBlock::NoSparseInfill: return _u8L("Greyed out: there is no sparse infill.");
+    case CltBlock::SolidInfill: return _u8L("Greyed out: the sparse infill is already solid.");
+    case CltBlock::InfillCombination: return _u8L("Greyed out: it does not work with \"Infill combination\".");
+    case CltBlock::AdaptiveDensity: return _u8L("Greyed out: it does not work with \"Adaptive density\".");
+    case CltBlock::Pattern:
+        return density ? clt_with_pattern(L("Greyed out: %1% can't change density per layer."), pattern) :
+                         clt_with_pattern(L("Greyed out: %1% takes no extra lines."), pattern);
+    case CltBlock::RotationTemplate: return _u8L("Greyed out: the density can't change per layer with a rotation template.");
+    default: return {};
+    }
+}
+
+ConsistentLayerTimeInfillNotice consistent_layer_time_infill_region_notice(const ConfigOptionResolver &region, bool want_lines,
+                                                                           bool want_density)
+{
+    const CltBlocks blocks = consistent_layer_time_infill_region_blocks(region);
+    if ((!want_lines && !want_density) || (want_lines && blocks.lines == CltBlock::None) || (want_density && blocks.density == CltBlock::None))
+        return {};
+    // What stops both.
+    switch (blocks.lines) {
+    case CltBlock::NoSparseInfill:
+        return { _u8L("Short layers get no extra infill: the object has no sparse infill."), "sparse_infill_density" };
+    case CltBlock::SolidInfill:
+        return { _u8L("Short layers get no extra infill: the sparse infill is already solid."), "sparse_infill_density" };
+    case CltBlock::InfillCombination:
+        return { _u8L("Short layers get no extra infill with \"Infill combination\" on. Turn it off to use the extra infill."),
+                 "infill_combination" };
+    case CltBlock::AdaptiveDensity:
+        return { _u8L("Short layers get no extra infill with \"Adaptive density\" on. Turn it off to use the extra infill."),
+                 "adaptive_infill_mode" };
+    default: break;
+    }
+    const InfillPattern pattern = clt_pattern(region);
+    // Only the density was raised, and the pattern takes lines.
+    if (blocks.lines == CltBlock::None)
+        return { clt_with_pattern(blocks.density == CltBlock::RotationTemplate ?
+                                  L("%1% with a rotation template can't change density per layer. Raise \"Up to this many infill lines\" "
+                                    "instead.") :
+                                  L("%1% can't change density per layer. Raise \"Up to this many infill lines\" instead."),
+                              pattern),
+                 CLT_LINES_KEY };
+    // Only the lines were raised, and the pattern takes density.
+    if (blocks.density == CltBlock::None)
+        return { clt_with_pattern(L("%1% takes no extra lines. Raise \"Up to this infill density\" instead."), pattern), CLT_DENSITY_KEY };
+    // Neither: a template is in the way of the density, of this pattern or of the one to change to.
+    if (blocks.density == CltBlock::RotationTemplate)
+        return { clt_with_pattern(L("%1% with a rotation template takes neither extra lines nor a higher density. Remove the template for "
+                                "density, or use Cross Hatch for lines."),
+                              pattern),
+                 "sparse_infill_rotate_template" };
+    return { clt_with_pattern(clt_has_rotation_template(region) ?
+                              L("%1% takes neither extra lines nor a higher density. Use Cross Hatch for lines, or Rectilinear without the "
+                                "rotation template for both.") :
+                              L("%1% takes neither extra lines nor a higher density. Use Cross Hatch for lines, or Rectilinear for both."),
+                          pattern),
+             "sparse_infill_pattern" };
+}
+
+ConsistentLayerTimeInfillNotice consistent_layer_time_infill_notice(const Print &print)
+{
+    if (print.objects().empty())
+        return {};
+    const PrintRegionConfig *region = nullptr;
+    switch (clt_print_block(print, &region)) {
+    case CltBlock::None:
+    // The mode's own notices.
+    case CltBlock::Off:
+    case CltBlock::SpiralVase:
+    case CltBlock::ByObject: return {};
+    case CltBlock::NoTarget:
+        return { _u8L("Short layers get no extra infill with the automatic target layer time. Set \"Target layer time\" above 0."),
+                 "consistent_layer_time_target" };
+    case CltBlock::SeveralObjects:
+        return { _u8L("Short layers get extra infill only with one object on the plate for now."), CLT_LINES_KEY };
+    case CltBlock::MixedInfill:
+        return { _u8L("Short layers get no extra infill: every part of the object needs the same sparse infill pattern, density, "
+                        "lines and rotation template."),
+                 "sparse_infill_pattern" };
+    // Another region than the first may have it on.
+    case CltBlock::InfillCombination:
+        return { _u8L("Short layers get no extra infill with \"Infill combination\" on. Turn it off to use the extra infill."),
+                 "infill_combination" };
+    case CltBlock::NoSparseInfill:
+        return { _u8L("Short layers get no extra infill: the object has no sparse infill."), "sparse_infill_density" };
+    default: break;
+    }
+    const PrintConfig &pc = print.config();
+    return consistent_layer_time_infill_region_notice(*region,
+                                                      pc.consistent_layer_time_infill_lines_max.value > std::max(1, region->fill_multiline.value),
+                                                      pc.consistent_layer_time_infill_density_max.value >
+                                                          region->sparse_infill_density.value + 1e-6);
 }
 
 namespace {
@@ -447,10 +711,10 @@ std::vector<size_t> consistent_layer_time_infill_apply(PrintObject &object, Cons
     const Print       &print = *object.print();
     const PrintConfig &pc    = print.config();
     const std::vector<const PrintRegionConfig *> regions = sparse_regions(object);
-    if (regions.empty() || !consistent_layer_time_infill_requested(pc, regions.front()) ||
-        consistent_layer_time_infill_inactive_reason(print) != nullptr)
+    if (regions.empty() || clt_print_block(print) != CltBlock::None)
         return {};
-    const PrintRegionConfig        &rc        = *regions.front();
+    const PrintRegionConfig              &rc     = *regions.front();
+    const ConsistentLayerTimeInfillBlocks blocks = consistent_layer_time_infill_region_blocks(rc);
     const std::vector<unsigned int> filaments = print.object_extruders();
     const unsigned int              filament  = filaments.empty() ? 0u : filaments.front();
 
@@ -458,13 +722,11 @@ std::vector<size_t> consistent_layer_time_infill_apply(PrintObject &object, Cons
     params.target       = consistent_layer_time_effective_target(pc, filaments);
     params.tolerance    = pc.consistent_layer_time_tolerance.value;
     params.base_lines   = std::max(1, rc.fill_multiline.value);
-    params.max_lines    = consistent_layer_time_infill_lines_pattern(rc.sparse_infill_pattern.value) ?
+    params.max_lines    = blocks.lines == CltBlock::None ?
                               std::max(params.base_lines, pc.consistent_layer_time_infill_lines_max.value) :
                               params.base_lines;
     params.base_density = rc.sparse_infill_density.value / 100.;
-    params.max_density  = consistent_layer_time_infill_density_pattern(rc.sparse_infill_pattern.value) && rc.sparse_infill_rotate_template.value.empty() ?
-                              pc.consistent_layer_time_infill_density_max.value / 100. :
-                              0.;
+    params.max_density  = blocks.density == CltBlock::None ? pc.consistent_layer_time_infill_density_max.value / 100. : 0.;
     // The time tower's visit, which the slice does not hold yet: its wall and loops at the outer wall's speed (the
     // slowest the tower prints them at its normal pace; biased long) plus a second for the travel there and back.
     if (print.consistent_layer_time_tower()) {

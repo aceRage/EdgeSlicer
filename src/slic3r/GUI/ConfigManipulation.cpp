@@ -9,6 +9,7 @@
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ConsistentLayerTime.hpp"
+#include "libslic3r/ConsistentLayerTimeInfill.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/AdaptiveLayerMerge.hpp"
 #include "Plater.hpp"
@@ -68,6 +69,12 @@ void ConfigManipulation::set_option_label(const std::string& opt_key, const wxSt
 {
     if (cb_set_option_label)
         cb_set_option_label(opt_key, label);
+}
+
+void ConfigManipulation::set_grey_note(const std::string& opt_key, const wxString& note)
+{
+    if (cb_set_grey_note)
+        cb_set_grey_note(opt_key, note);
 }
 
 void ConfigManipulation::check_nozzle_recommended_temperature_range(DynamicPrintConfig *config) {
@@ -800,6 +807,32 @@ void ConfigManipulation::apply_null_fff_config(DynamicPrintConfig *config, std::
     }
 }
 
+void ConfigManipulation::toggle_consistent_layer_time_infill(const DynamicPrintConfig *config)
+{
+    static const char *lines_key = "consistent_layer_time_infill_lines_max", *density_key = "consistent_layer_time_infill_density_max";
+    if (!config->has(lines_key) || !config->has(density_key) || !config->has("sparse_infill_pattern"))
+        return;
+    const bool mode = config->has("consistent_layer_time") && config->opt_bool("consistent_layer_time");
+    toggle_line(lines_key, mode);
+    toggle_line(density_key, mode);
+    if (!mode)
+        return;
+    // Greyed by the slicer's own rule. An object, part or height range with another pattern keeps the field usable: the
+    // fields exist on the Process page only.
+    std::vector<const DynamicPrintConfig *> plates;
+    Plater *plater = wxGetApp().plater();
+    if (plater != nullptr)
+        for (PartPlate *plate : plater->get_partplate_list().get_plate_list())
+            plates.push_back(plate->config());
+    const ConsistentLayerTimeInfillBlocks blocks =
+        consistent_layer_time_infill_page_blocks(*config, plater != nullptr ? &plater->model() : nullptr, plates);
+    const InfillPattern pattern = config->opt_enum<InfillPattern>("sparse_infill_pattern");
+    toggle_field(lines_key, blocks.lines == ConsistentLayerTimeInfillBlock::None);
+    toggle_field(density_key, blocks.density == ConsistentLayerTimeInfillBlock::None);
+    set_grey_note(lines_key, from_u8(consistent_layer_time_infill_field_note(blocks.lines, false, pattern)));
+    set_grey_note(density_key, from_u8(consistent_layer_time_infill_field_note(blocks.density, true, pattern)));
+}
+
 void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, const bool is_global_config, size_t flow_variant_index)
 {
     PresetBundle *preset_bundle  = wxGetApp().preset_bundle;
@@ -1525,13 +1558,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                      "consistent_layer_time_wait_retract", "consistent_layer_time_tower", "consistent_layer_time_tower_loops",
                      "consistent_layer_time_tower_min_speed" })
         toggle_line(el, consistent_layer_time);
-    // Edge (consistent layer time PR 10): the infill range acts only with a target set (it is chosen at slice time).
-    for (auto el : { "consistent_layer_time_infill_lines_max", "consistent_layer_time_infill_density_max" })
-        if (config->has(el)) {
-            toggle_line(el, consistent_layer_time);
-            toggle_field(el, consistent_layer_time && config->has("consistent_layer_time_target") &&
-                                 config->opt_float("consistent_layer_time_target") > 0.);
-        }
+    toggle_consistent_layer_time_infill(config);
     // Edge (consistent layer time PR 4): the time tower's loops and slowest speed only with the tower on.
     if (config->has("consistent_layer_time_tower")) {
         const bool time_tower = consistent_layer_time && config->opt_bool("consistent_layer_time_tower");

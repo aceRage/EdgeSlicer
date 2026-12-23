@@ -33,6 +33,8 @@ class ConfigManipulation
     std::function<void (const std::string&, bool toggle, int opt_index)>   cb_toggle_field = nullptr;
     std::function<void (const std::string&, bool toggle)>   cb_toggle_line = nullptr;
     std::function<void(const std::string &, const wxString &)> cb_set_option_label = nullptr;
+    // Why a field is greyed, for the tooltip of its line; empty = nothing to say.
+    std::function<void(const std::string &, const wxString &)> cb_set_grey_note = nullptr;
     // callback to propagation of changed value, if needed 
     std::function<void(const std::string&, const boost::any&)>  cb_value_change = nullptr;
     //BBS: change local config to const DynamicPrintConfig
@@ -50,11 +52,13 @@ public:
         //BBS: change local config to DynamicPrintConfig
         const DynamicPrintConfig* local_config = nullptr,
         wxWindow* msg_dlg_parent  = nullptr,
-        std::function<void(const std::string &, const wxString &)> cb_set_option_label = nullptr) :
+        std::function<void(const std::string &, const wxString &)> cb_set_option_label = nullptr,
+        std::function<void(const std::string &, const wxString &)> cb_set_grey_note = nullptr) :
         load_config(load_config),
         cb_toggle_field(cb_toggle_field),
         cb_toggle_line(cb_toggle_line),
         cb_set_option_label(cb_set_option_label),
+        cb_set_grey_note(cb_set_grey_note),
         cb_value_change(cb_value_change),
         m_msg_dlg_parent(msg_dlg_parent),
         local_config(local_config) {}
@@ -65,6 +69,7 @@ public:
         cb_toggle_field = nullptr;
         cb_toggle_line = nullptr;
         cb_set_option_label = nullptr;
+        cb_set_grey_note = nullptr;
         cb_value_change = nullptr;
     }
 
@@ -75,10 +80,13 @@ public:
     void    toggle_field(const std::string& field_key, const bool toggle, int opt_index = -1);
     void    toggle_line(const std::string& field_key, const bool toggle);
     void    set_option_label(const std::string& field_key, const wxString& label);
+    void    set_grey_note(const std::string& field_key, const wxString& note);
 
     // FFF print
     void    update_print_fff_config(DynamicPrintConfig* config, const bool is_global_config = false, const bool is_plate_config = false);
     void    toggle_print_fff_options(DynamicPrintConfig* config, const bool is_global_config = false, size_t flow_variant_index = 0);
+    // Edge (consistent layer time PR 10): the two infill range fields, by the process's infill and the objects' own.
+    void    toggle_consistent_layer_time_infill(const DynamicPrintConfig* config);
     void    apply_null_fff_config(DynamicPrintConfig *config, std::vector<std::string> const &keys, std::map<ObjectBase*, ModelConfig*> const & configs);
 
     //BBS: FFF filament nozzle temperature range

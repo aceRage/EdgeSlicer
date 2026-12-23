@@ -2607,6 +2607,13 @@ void Tab::set_option_label(const std::string &opt_key, const wxString &label)
     if (line) line->set_label(label);
 }
 
+void Tab::set_grey_note(const std::string &opt_key, const wxString &note)
+{
+    if (!m_active_page) return;
+    Line *line = m_active_page->get_line(opt_key);
+    if (line) line->grey_note = note;
+}
+
 // To be called by custom widgets, load a value into a config,
 // update the preset selection boxes (the dirty flags)
 // If value is saved before calling this function, put saved_value = true,
@@ -5521,6 +5528,12 @@ void TabPrint::toggle_options()
     // "Use Bambu defaults": shown on a Bambu printer with the tower on. Its callers refresh the row visibility afterwards
     // (Page::update_visibility), as for ConfigManipulation's toggle_line.
     tower_defaults_update_row();
+}
+
+void TabPrint::on_object_configs_changed()
+{
+    if (m_active_page && m_type == Preset::TYPE_PRINT)
+        m_config_manipulation.toggle_consistent_layer_time_infill(m_config);
 }
 
 void TabPrint::update()
@@ -12489,7 +12502,12 @@ ConfigManipulation Tab::get_config_manipulation()
         return on_value_change(opt_key, value);
     };
 
-    return ConfigManipulation(load_config, cb_toggle_field, cb_toggle_line, cb_value_change, nullptr, this, cb_set_option_label);
+    auto cb_set_grey_note = [this](const t_config_option_key &opt_key, const wxString &note) {
+        return set_grey_note(opt_key, note);
+    };
+
+    return ConfigManipulation(load_config, cb_toggle_field, cb_toggle_line, cb_value_change, nullptr, this, cb_set_option_label,
+                              cb_set_grey_note);
 }
 
 

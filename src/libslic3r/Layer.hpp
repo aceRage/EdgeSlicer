@@ -189,9 +189,8 @@ public:
 
     // Edge (consistent layer time PR 10, path 1): the sparse infill this layer prints instead of its region's own, chosen
     // by PrintObject::infill() (consistent_layer_time_infill_apply()). lines: fill_multiline, 0 = the region's own;
-    // density: sparse_infill_density in percent, 0 = the region's own. Applied by group_fills() to the sparse infill of
-    // the regions the plan was made for (consistent_layer_time_infill_region_applies()). clt_infill_pred: the layer time
-    // the plan predicted (seconds, the infill above included), < 0 when the layer was not planned; the G-code writes it
+    // density: sparse_infill_density in percent, 0 = the region's own. Applied by group_fills() to every sparse infill of
+    // the layer (the plan is made only where all of them are alike). clt_infill_pred: the layer time the plan predicted (seconds, the infill above included), < 0 when the layer was not planned; the G-code writes it
     // in a comment to compare with the layer timer.
     int                         clt_infill_lines   = 0;
     float                       clt_infill_density = 0.f;

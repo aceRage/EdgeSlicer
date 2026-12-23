@@ -12,6 +12,7 @@
 #include "libslic3r/ConsistentLayerTimeInfill.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
 #include "libslic3r/Line.hpp"
+#include "libslic3r/Model.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Surface.hpp"
 
@@ -193,6 +194,219 @@ TEST_CASE("The layer's infill choice scales the density with the lines", "[Consi
     CHECK(consistent_layer_time_infill_density_pattern(ipRectilinear));
     CHECK_FALSE(consistent_layer_time_infill_density_pattern(ipGrid));
     CHECK_FALSE(consistent_layer_time_infill_density_pattern(ipGyroid));
+}
+
+namespace {
+
+using InfillBlock = ConsistentLayerTimeInfillBlock;
+
+DynamicPrintConfig process(const std::string &pattern, const std::string &rotation_template = "")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "consistent_layer_time", "1" },
+        { "consistent_layer_time_target", "20" },
+        { "sparse_infill_pattern", pattern },
+        { "sparse_infill_density", "15%" },
+        { "sparse_infill_rotate_template", rotation_template },
+    });
+    return config;
+}
+
+std::string notice(const DynamicPrintConfig &config, bool want_lines, bool want_density)
+{
+    return consistent_layer_time_infill_region_notice(config, want_lines, want_density).text;
+}
+
+} // namespace
+
+TEST_CASE("The infill notice names the pattern and the way out", "[ConsistentLayerTime][Infill]")
+{
+    SECTION("A pattern that takes lines only") {
+        CHECK(notice(process("crosshatch"), false, true) ==
+              "Cross Hatch can't change density per layer. Raise \"Up to this many infill lines\" instead.");
+        CHECK(notice(process("tri-hexagon"), false, true) ==
+              "Tri-hexagon can't change density per layer. Raise \"Up to this many infill lines\" instead.");
+        CHECK(consistent_layer_time_infill_region_notice(process("crosshatch"), false, true).opt_key ==
+              "consistent_layer_time_infill_lines_max");
+        // The extra lines act: the density field is greyed on the page and says why there.
+        CHECK(notice(process("crosshatch"), true, true).empty());
+        CHECK(notice(process("crosshatch"), true, false).empty());
+    }
+    SECTION("A pattern that takes density only") {
+        CHECK(notice(process("line"), true, false) == "Line takes no extra lines. Raise \"Up to this infill density\" instead.");
+        CHECK(consistent_layer_time_infill_region_notice(process("line"), true, false).opt_key ==
+              "consistent_layer_time_infill_density_max");
+        CHECK(notice(process("line"), true, true).empty());
+        CHECK(notice(process("line"), false, true).empty());
+    }
+    SECTION("A pattern that takes both") {
+        CHECK(notice(process("rectilinear"), true, false).empty());
+        CHECK(notice(process("rectilinear"), false, true).empty());
+        CHECK(notice(process("rectilinear"), true, true).empty());
+    }
+    SECTION("A pattern that takes neither") {
+        const std::string neither = "Zig Zag takes neither extra lines nor a higher density. Use Cross Hatch for lines, or Rectilinear for both.";
+        CHECK(notice(process("zigzag"), true, false) == neither);
+        CHECK(notice(process("zigzag"), false, true) == neither);
+        CHECK(notice(process("zigzag"), true, true) == neither);
+        CHECK(notice(process("zigzag", "45,90"), true, true) ==
+              "Zig Zag takes neither extra lines nor a higher density. Use Cross Hatch for lines, or Rectilinear without the rotation "
+              "template for both.");
+        CHECK(consistent_layer_time_infill_region_notice(process("zigzag"), true, true).opt_key == "sparse_infill_pattern");
+    }
+    SECTION("A rotation template") {
+        CHECK(notice(process("rectilinear", "45,90"), false, true) ==
+              "Rectilinear with a rotation template can't change density per layer. Raise \"Up to this many infill lines\" instead.");
+        CHECK(notice(process("rectilinear", "45,90"), true, true).empty());
+        CHECK(notice(process("line", "45,90"), true, true) ==
+              "Line with a rotation template takes neither extra lines nor a higher density. Remove the template for density, or use "
+              "Cross Hatch for lines.");
+        CHECK(notice(process("crosshatch", "45,90"), false, true) ==
+              "Cross Hatch can't change density per layer. Raise \"Up to this many infill lines\" instead.");
+    }
+    SECTION("Nothing asked for") {
+        CHECK(notice(process("zigzag"), false, false).empty());
+    }
+    SECTION("What stops both, whatever the pattern") {
+        DynamicPrintConfig config = process("rectilinear");
+        config.set_deserialize_strict({ { "infill_combination", "1" } });
+        CHECK(notice(config, true, true) ==
+              "Short layers get no extra infill with \"Infill combination\" on. Turn it off to use the extra infill.");
+        config = process("gyroid");
+        config.set_deserialize_strict({ { "adaptive_infill_mode", "distance_warp" } });
+        CHECK(notice(config, true, false) ==
+              "Short layers get no extra infill with \"Adaptive density\" on. Turn it off to use the extra infill.");
+        // The mode is hidden, and does nothing, on a pattern that is not graded.
+        config.set_deserialize_strict({ { "sparse_infill_pattern", "grid" } });
+        CHECK(notice(config, true, false).empty());
+        config = process("grid");
+        config.set_deserialize_strict({ { "sparse_infill_density", "100%" } });
+        CHECK(notice(config, true, false) == "Short layers get no extra infill: the sparse infill is already solid.");
+        config.set_deserialize_strict({ { "sparse_infill_density", "0%" } });
+        CHECK(notice(config, true, false) == "Short layers get no extra infill: the object has no sparse infill.");
+    }
+}
+
+TEST_CASE("The Process page greys the infill range by the pattern", "[ConsistentLayerTime][Infill]")
+{
+    const auto page = [](const DynamicPrintConfig &config, const Model *model = nullptr, const std::vector<const DynamicPrintConfig *> &plates = {}) {
+        return consistent_layer_time_infill_page_blocks(config, model, plates);
+    };
+    const auto note = [](const ConsistentLayerTimeInfillBlock block, bool density, InfillPattern pattern) {
+        return consistent_layer_time_infill_field_note(block, density, pattern);
+    };
+
+    SECTION("By the process's own infill") {
+        CHECK(page(process("crosshatch")).lines == InfillBlock::None);
+        CHECK(page(process("crosshatch")).density == InfillBlock::Pattern);
+        CHECK(page(process("line")).lines == InfillBlock::Pattern);
+        CHECK(page(process("line")).density == InfillBlock::None);
+        CHECK(page(process("rectilinear")).lines == InfillBlock::None);
+        CHECK(page(process("rectilinear")).density == InfillBlock::None);
+        CHECK(page(process("rectilinear", "45,90")).lines == InfillBlock::None);
+        CHECK(page(process("rectilinear", "45,90")).density == InfillBlock::RotationTemplate);
+        CHECK(page(process("lightning")).lines == InfillBlock::Pattern);
+        CHECK(page(process("lightning")).density == InfillBlock::Pattern);
+    }
+    SECTION("The notes") {
+        CHECK(note(InfillBlock::Pattern, true, ipCrossHatch) == "Greyed out: Cross Hatch can't change density per layer.");
+        CHECK(note(InfillBlock::Pattern, false, ipLine) == "Greyed out: Line takes no extra lines.");
+        CHECK(note(InfillBlock::RotationTemplate, true, ipRectilinear) ==
+              "Greyed out: the density can't change per layer with a rotation template.");
+        CHECK(note(InfillBlock::NoTarget, true, ipRectilinear) == "Greyed out: it needs a \"Target layer time\" above 0.");
+        CHECK(note(InfillBlock::None, true, ipRectilinear).empty());
+    }
+    SECTION("Both where the feature cannot work") {
+        const auto both = [&page](std::initializer_list<ConfigBase::SetDeserializeItem> items) {
+            DynamicPrintConfig config = process("rectilinear");
+            config.set_deserialize_strict(items);
+            const ConsistentLayerTimeInfillBlocks blocks = page(config);
+            CHECK(blocks.lines == blocks.density);
+            return blocks.lines;
+        };
+        CHECK(both({ { "consistent_layer_time_target", "0" } }) == InfillBlock::NoTarget);
+        CHECK(both({ { "consistent_layer_time", "0" } }) == InfillBlock::Off);
+        CHECK(both({ { "spiral_mode", "1" } }) == InfillBlock::SpiralVase);
+        CHECK(both({ { "print_sequence", "by object" } }) == InfillBlock::ByObject);
+        CHECK(both({ { "infill_combination", "1" } }) == InfillBlock::InfillCombination);
+        CHECK(both({ { "sparse_infill_density", "0%" } }) == InfillBlock::NoSparseInfill);
+        CHECK(both({ { "sparse_infill_density", "100%" } }) == InfillBlock::SolidInfill);
+    }
+    SECTION("A plate with its own print sequence or without spiral vase keeps the fields usable") {
+        DynamicPrintConfig config = process("rectilinear"), plate, other;
+        config.set_deserialize_strict({ { "print_sequence", "by object" } });
+        plate.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(PrintSequence::ByLayer));
+        other.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(PrintSequence::ByDefault));
+        CHECK(page(config, nullptr, { &other, nullptr }).lines == InfillBlock::ByObject);
+        CHECK(page(config, nullptr, { &other, &plate }).lines == InfillBlock::None);
+        // The target stays needed there.
+        config.set_deserialize_strict({ { "consistent_layer_time_target", "0" } });
+        CHECK(page(config, nullptr, { &plate }).lines != InfillBlock::None);
+        config = process("rectilinear");
+        config.set_deserialize_strict({ { "spiral_mode", "1" } });
+        DynamicPrintConfig no_vase;
+        no_vase.set_key_value("spiral_mode", new ConfigOptionBool(false));
+        CHECK(page(config, nullptr, { &no_vase }).density == InfillBlock::None);
+    }
+    SECTION("An object, a part or a height range that can use a field keeps it usable") {
+        const DynamicPrintConfig config = process("crosshatch");
+        Model        model;
+        ModelObject *plain  = model.add_object();
+        ModelObject *object = model.add_object();
+        plain->add_volume(make_cube(10., 10., 10.));
+        ModelVolume *part = object->add_volume(make_cube(10., 10., 10.));
+        CHECK(page(config, &model).density == InfillBlock::Pattern);
+
+        object->config.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+        CHECK(page(config, &model).density == InfillBlock::None);
+        CHECK(page(config, &model).lines == InfillBlock::None);
+        // The part's own settings count on top of the object's.
+        object->config.set_key_value("sparse_infill_rotate_template", new ConfigOptionString("45,90"));
+        CHECK(page(config, &model).density == InfillBlock::Pattern);
+        part->config.set_key_value("sparse_infill_rotate_template", new ConfigOptionString(""));
+        CHECK(page(config, &model).density == InfillBlock::None);
+
+        object->config.reset();
+        part->config.reset();
+        CHECK(page(config, &model).density == InfillBlock::Pattern);
+        object->layer_config_ranges[{ 2., 5. }].set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipLine));
+        CHECK(page(config, &model).density == InfillBlock::None);
+
+        // An object cannot take a field away from the process: an own pattern that takes neither changes nothing.
+        object->layer_config_ranges.clear();
+        object->config.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipLightning));
+        CHECK(page(config, &model).lines == InfillBlock::None);
+        // Nor does one make up for a missing target.
+        DynamicPrintConfig automatic = config;
+        automatic.set_deserialize_strict({ { "consistent_layer_time_target", "0" } });
+        object->config.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+        CHECK(page(automatic, &model).density == InfillBlock::NoTarget);
+    }
+}
+
+TEST_CASE("Every pattern: the page and the notice agree", "[ConsistentLayerTime][Infill]")
+{
+    const ConfigOptionDef *def = print_config_def.get("sparse_infill_pattern");
+    REQUIRE(def != nullptr);
+    for (const std::string &pattern : def->enum_values)
+        for (const std::string rotation_template : { "", "45,90" }) {
+            INFO(pattern << " template '" << rotation_template << "'");
+            const DynamicPrintConfig config = process(pattern, rotation_template);
+            PrintRegionConfig        region;
+            region.apply(config, true);
+            const ConsistentLayerTimeInfillBlocks page = consistent_layer_time_infill_page_blocks(config, nullptr, {});
+            const auto silent = [&region](bool lines, bool density) {
+                return consistent_layer_time_infill_region_notice(region, lines, density).text.empty();
+            };
+            CHECK(silent(true, false) == (page.lines == InfillBlock::None));
+            CHECK(silent(false, true) == (page.density == InfillBlock::None));
+            CHECK(silent(true, true) == (page.lines == InfillBlock::None || page.density == InfillBlock::None));
+            // Every greyed field says why.
+            const InfillPattern p = region.sparse_infill_pattern.value;
+            CHECK(consistent_layer_time_infill_field_note(page.lines, false, p).empty() == (page.lines == InfillBlock::None));
+            CHECK(consistent_layer_time_infill_field_note(page.density, true, p).empty() == (page.density == InfillBlock::None));
+        }
 }
 
 namespace {

@@ -861,6 +861,14 @@ void PrintObject::prepare_infill()
         }
     }
 
+    // Edge (consistent layer time PR 10): the bridge anchors below read the sparse infill through group_fills(). Drop the
+    // choice of the slice before, so a re-slice anchors as a fresh one does; infill() chooses again.
+    for (Layer *layer : m_layers) {
+        layer->clt_infill_lines   = 0;
+        layer->clt_infill_density = 0.f;
+        layer->clt_infill_pred    = -1.f;
+    }
+
     // Bridge anchoring already generates sparse lines. Both passes must see the same density.
     this->prepare_under_top_infill();
 
@@ -950,8 +958,7 @@ void PrintObject::infill()
             tbb::parallel_for(tbb::blocked_range<size_t>(0, refill.size()), [this, &refill](const tbb::blocked_range<size_t> &range) {
                 for (size_t i = range.begin(); i < range.end(); ++i) {
                     m_print->throw_if_canceled();
-                    m_layers[refill[i]]->make_fills(&m_adaptive_fill_octrees.first, &m_adaptive_fill_octrees.second,
-                                                    this->m_lightning_generator.get());
+                    m_layers[refill[i]]->make_fills(&m_adaptive_fill_octrees, this->m_lightning_generator.get());
                 }
             });
             m_print->throw_if_canceled();

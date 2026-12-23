@@ -18,6 +18,7 @@
 // the aim (target - tower reserve - half the tolerance). The prediction is biased long (stops at every sharp corner).
 
 #include <cstddef>
+#include <string>
 #include <vector>
 
 #include "PrintConfig.hpp"
@@ -25,6 +26,7 @@
 namespace Slic3r {
 
 class Layer;
+class Model;
 class Print;
 class PrintObject;
 
@@ -94,11 +96,61 @@ double consistent_layer_time_infill_time(const ConsistentLayerTimeInfillLayer &l
 std::vector<ConsistentLayerTimeInfillChoice> plan_consistent_layer_time_infill(const std::vector<ConsistentLayerTimeInfillLayer> &layers,
                                                                                const ConsistentLayerTimeInfillParams &params);
 
-// Why the infill range does nothing on a print where it is set (lines or density above the infill's own), or nullptr
-// when it acts. Read by Print::validate (a notice) and PrintObject::infill().
-const char *consistent_layer_time_infill_inactive_reason(const Print &print);
-// The range is set at all (more lines or a higher density than the first region's own): the condition for the notice
-// and for invalidating the infill when the mode's keys change.
+// What keeps the extra lines or the higher density from acting. One rule for the slicer, its notice and the settings page
+// (which greys the fields), so they cannot disagree.
+enum class ConsistentLayerTimeInfillBlock
+{
+    None,
+    // The mode is off or does nothing here (it says so itself), or the range is not above the infill's own.
+    Off,
+    SpiralVase,
+    ByObject,
+    NoTarget,
+    SeveralObjects,
+    MixedInfill,
+    NoSparseInfill,
+    SolidInfill,
+    InfillCombination,
+    AdaptiveDensity,
+    // The sparse infill pattern, or for the density the rotation template on a pattern that could change it.
+    Pattern,
+    RotationTemplate,
+};
+
+struct ConsistentLayerTimeInfillBlocks
+{
+    ConsistentLayerTimeInfillBlock lines   = ConsistentLayerTimeInfillBlock::None;
+    ConsistentLayerTimeInfillBlock density = ConsistentLayerTimeInfillBlock::None;
+};
+
+// By the print's own settings (mode, target, spiral vase, print sequence).
+ConsistentLayerTimeInfillBlock consistent_layer_time_infill_print_block(const ConfigOptionResolver &config);
+// By the sparse infill settings of one region.
+ConsistentLayerTimeInfillBlocks consistent_layer_time_infill_region_blocks(const ConfigOptionResolver &region);
+// For the two fields of the Process page. A field is usable while the process itself or any object, part, modifier or
+// height range of the project can use it: the fields exist on the Process page only, so an object with its own pattern
+// must not be locked out by the process's. plates: the plates' own settings (print sequence, spiral vase), read the same
+// way. What blocks a field is told from the process's settings.
+ConsistentLayerTimeInfillBlocks consistent_layer_time_infill_page_blocks(const ConfigBase &process, const Model *model,
+                                                                         const std::vector<const DynamicPrintConfig *> &plates);
+// Why a field is greyed, translated, for its tooltip; empty for None and Off.
+std::string consistent_layer_time_infill_field_note(ConsistentLayerTimeInfillBlock block, bool density, InfillPattern pattern);
+
+// The notice for a sparse infill that cannot do what is asked of it (more lines, a higher density), translated: names the
+// pattern and the way out. Empty when at least one of the two asked for acts, or none is asked for. opt_key: the setting
+// to jump to.
+struct ConsistentLayerTimeInfillNotice
+{
+    std::string text;
+    std::string opt_key;
+};
+ConsistentLayerTimeInfillNotice consistent_layer_time_infill_region_notice(const ConfigOptionResolver &region, bool want_lines,
+                                                                           bool want_density);
+// The notice of Print::validate: why the infill range does nothing on a print where it is set. Empty when it acts, is not
+// set, or the mode itself is off (which has its own notice).
+ConsistentLayerTimeInfillNotice consistent_layer_time_infill_notice(const Print &print);
+// The range is set at all (more lines or a higher density than the region's own): the condition for the notice and for
+// invalidating the infill when the mode's keys change.
 bool consistent_layer_time_infill_requested(const ConfigOptionResolver &print_config, const PrintRegionConfig *region);
 
 // Predicted time of a layer (with the base infill, as just filled) and of its sparse infill, seconds, for one instance.

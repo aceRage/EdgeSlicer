@@ -289,14 +289,51 @@ TEST_CASE("Extra infill lines say why they do nothing", "[ConsistentLayerTime][I
     };
     SECTION("Automatic target") {
         const std::string g = slice(infill_config(0, 3), TestMesh::cube_20x20x20, 0.5f, &warnings);
-        CHECK(has("need a target layer time above 0"));
+        CHECK(has("Set \"Target layer time\" above 0."));
         CHECK(g.find("; CLT_INFILL") == std::string::npos);
     }
     SECTION("A pattern without multiline") {
         DynamicPrintConfig config = infill_config(25, 3);
         config.set_deserialize_strict({ { "sparse_infill_pattern", "lightning" } });
         const std::string g = slice(config, TestMesh::cube_20x20x20, 0.5f, &warnings);
-        CHECK(has("takes neither extra infill lines"));
+        CHECK(has("Lightning takes neither extra lines nor a higher density."));
         CHECK(g.find("; CLT_INFILL") == std::string::npos);
     }
+}
+
+TEST_CASE("The extra infill notice speaks only when what is turned on does nothing", "[ConsistentLayerTime][Infill]")
+{
+    // Print::validate alone, no slicing. Every notice of the feature is on one of these keys.
+    const auto notices = [](std::initializer_list<ConfigBase::SetDeserializeItem> items, size_t objects = 1) {
+        DynamicPrintConfig config = infill_config(25, 1);
+        config.set_deserialize_strict(items);
+        Print print;
+        Model model;
+        std::vector<TriangleMesh> meshes(objects, Slic3r::Test::mesh(TestMesh::cube_20x20x20));
+        init_print(std::move(meshes), print, model, config);
+        std::vector<StringObjectException> warnings;
+        print.validate(&warnings);
+        std::vector<std::string> out;
+        for (const StringObjectException &w : warnings)
+            for (const char *text : { "Short layers get", "can't change density per layer", "takes no extra lines", "takes neither" })
+                if (w.string.find(text) != std::string::npos)
+                    out.emplace_back(w.string);
+        return out;
+    };
+    const char *lines = "consistent_layer_time_infill_lines_max", *density = "consistent_layer_time_infill_density_max",
+               *pattern = "sparse_infill_pattern";
+    // The owner's case: Cross Hatch with only the density raised.
+    CHECK(notices({ { pattern, "crosshatch" }, { density, "40%" } }) ==
+          std::vector<std::string>{ "Cross Hatch can't change density per layer. Raise \"Up to this many infill lines\" instead." });
+    CHECK(notices({ { pattern, "crosshatch" }, { density, "40%" }, { lines, "3" } }).empty());
+    CHECK(notices({ { pattern, "crosshatch" } }).empty());
+    CHECK(notices({ { pattern, "zigzag" } }).empty());
+    CHECK(notices({ { pattern, "zigzag" }, { lines, "3" }, { density, "40%" } }).size() == 1);
+    CHECK(notices({ { pattern, "rectilinear" }, { density, "40%" } }).empty());
+    // Not above the infill's own: off.
+    CHECK(notices({ { pattern, "crosshatch" }, { density, "15%" } }).empty());
+    CHECK(notices({ { pattern, "crosshatch" }, { lines, "3" } }, 2) ==
+          std::vector<std::string>{ "Short layers get extra infill only with one object on the plate for now." });
+    CHECK(notices({ { pattern, "crosshatch" }, { lines, "3" }, { "infill_combination", "1" } }).size() == 1);
+    CHECK(notices({ { pattern, "crosshatch" }, { lines, "3" }, { "consistent_layer_time", "0" } }).empty());
 }
