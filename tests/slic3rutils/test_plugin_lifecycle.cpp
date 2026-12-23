@@ -842,6 +842,7 @@ TEST_CASE("A capability disabled after load stays disabled when rediscovered and
 
 TEST_CASE("Re-enabling a disabled capability writes the sidecar back", "[PluginLifecycle][Python]")
 {
+    SKIP_WITH_LEFTOVER_WX_APP();
     ScopedPluginManager plugin_system;
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
