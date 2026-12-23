@@ -1,5 +1,7 @@
 #include <catch2/catch.hpp>
 
+#include "plain_wx_app.hpp"
+
 // Dark mode's grey band behind labels (Device page, Preferences, most dialogs): UpdateDarkUI took
 // the system button face (#F0F0F0) that an uncoloured wxStaticText / wxPanel reports, mapped it to
 // #3F3F46 through gDarkColors and pinned that on the control, while the window behind it is
@@ -29,21 +31,6 @@ using namespace Slic3r::GUI;
 
 namespace {
 
-// A plain wxApp, not GUI_App: only window creation is needed, not the slicer.
-void ensure_wx_gui()
-{
-    static bool started = false;
-    // Another test file may have started the app already (theme_live_tests.cpp).
-    if (started || wxApp::GetInstance() != nullptr)
-        return;
-    started = true;
-    wxApp::SetInstance(new wxApp());
-    static wxChar  arg0[] = wxT("slic3rutils_tests");
-    static wxChar *argv[] = {arg0, nullptr};
-    static int     argc   = 1;
-    REQUIRE(wxEntryStart(argc, argv));
-}
-
 struct DarkModeOn
 {
     DarkModeOn() { StateColor::SetDarkMode(true); }
@@ -57,7 +44,7 @@ const wxColour kBtnFaceDark("#3F3F46"); // dark twin of #F0F0F0: the band
 
 TEST_CASE("dark mode keeps uncoloured labels and panels on their parent's colour", "[DarkModeBackground]")
 {
-    ensure_wx_gui();
+    PlainWxApp wx_app;
     const wxColour btnface = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
 
     auto *frame = new wxFrame(nullptr, wxID_ANY, "t");
@@ -112,7 +99,7 @@ TEST_CASE("dark mode keeps uncoloured labels and panels on their parent's colour
 
 TEST_CASE("custom widgets copy the colour an uncoloured parent panel shows", "[DarkModeBackground]")
 {
-    ensure_wx_gui();
+    PlainWxApp wx_app;
 
     auto *frame = new wxFrame(nullptr, wxID_ANY, "t");
     auto *outer = new wxPanel(frame);
@@ -170,7 +157,7 @@ wxColour paint_and_sample(bool old_behaviour, const wxString &png_name)
 
 TEST_CASE("a dark-mode label is painted in its panel's colour", "[DarkModeBackground]")
 {
-    ensure_wx_gui();
+    PlainWxApp wx_app;
     const wxColour before = paint_and_sample(true, "darkmode_label_old.png");
     const wxColour after  = paint_and_sample(false, "darkmode_label_new.png");
     INFO("old label background " << before.GetAsString(wxC2S_HTML_SYNTAX).ToStdString() << ", new "

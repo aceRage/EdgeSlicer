@@ -155,7 +155,7 @@
         "Direct Drive High Flow",
         "Direct Drive TPU High Flow"
     ],
-    "sparse_infill_pattern": "gyroid",
+    "sparse_infill_pattern": "crosshatch",
     "sparse_infill_speed": [
         "100",
         "100",
