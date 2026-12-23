@@ -1048,6 +1048,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "consistent_layer_time_max_slowdown",
         "consistent_layer_time_wait",
         "consistent_layer_time_wait_retract",
+        "consistent_layer_time_dip",
+        "consistent_layer_time_dip_min_wait",
         "consistent_layer_time_tower_min_speed",
         // Edge: minimum layer time pause position (G-code export only).
         "min_layer_time_pause_park",
