@@ -2361,9 +2361,14 @@ TEST_CASE("A banded Type 2 tower retracts each crossing with the filament loaded
     for (const TowerCrossing &crossing : crossings) {
         INFO("crossing of " << crossing.length << " mm at layer Z " << crossing.layer_z << ", before: " << crossing.before
                             << ", after: " << crossing.after << (crossing.change_follows ? ", a change follows" : ""));
-        if (crossing.before == "r" && crossing.after == "u" && std::abs(crossing.lift) < 1e-3) {
-            // The way into a shell laid in front of the first change (D7 review F1): the tower's own retraction,
-            // without a lift, whatever the length. Not this travel.
+        // The way into a shell laid in front of the first change (D7 review F1): the tower's own retraction, without
+        // a lift, whatever the length. Not this travel. A change that does not ram then retracts its filament (the
+        // events after it are taken up to the change G-code).
+        const bool shell_entry = crossing.before == "r" && std::abs(crossing.lift) < 1e-3 && !crossing.after.empty() &&
+                                 crossing.after.front() == 'u' &&
+                                 (crossing.after.size() == 1 ||
+                                  (crossing.change_follows && !ramming && crossing.after.find('u', 1) == std::string::npos));
+        if (shell_entry) {
             ++shell_entries;
             CHECK_THAT(crossing.unretracted, Catch::Matchers::WithinAbs(crossing.retracted, 1e-4));
             continue;
