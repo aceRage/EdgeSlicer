@@ -13,8 +13,6 @@
 #include <string>
 #include <thread>
 
-#include <wx/app.h>
-
 #include "test_utils.hpp"
 
 #ifdef EDGE_PYTHON_PLUGINS
@@ -37,7 +35,7 @@
 // The GUI cases of slic3rutils_tests (mcp_ui_refs_tests.cpp, dark_mode_background_tests.cpp and others)
 // leave a plain wxApp behind in the process. Plugin code that checks wxTheApp then takes it for
 // EdgeSlicer's own (a crash) or waits for its event loop (a write that never happens). Cases that
-// need "no app" run alone or before those.
+// need "no app" run alone or before those. Needs <wx/app.h>, included last (it brings in windows.h).
 #define SKIP_WITH_LEFTOVER_WX_APP() \
     if (wxTheApp != nullptr) \
         SKIP("an earlier case in this process created a wxApp")

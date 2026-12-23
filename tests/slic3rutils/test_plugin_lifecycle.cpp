@@ -33,6 +33,8 @@
 #include <utility>
 #include <vector>
 
+#include <wx/app.h>
+
 using namespace Slic3r;
 namespace fs = boost::filesystem;
 
