@@ -232,6 +232,7 @@ Printer printer_from_row(const json& row, Time now)
     } else if (row.contains("nozzles") && all_of(row["nozzles"], "diameter", p.nozzles)) {
     } else if (row.contains("toolheads") && all_of(row["toolheads"], "nozzle", p.nozzles)) {
         // A Snapmaker U1: T1..T4 in extruder order (extruder<N>.nozzle_diameter).
+        p.nozzles_by_toolhead = true;
     }
     return p;
 }
@@ -490,7 +491,8 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
 
     // Rule 6: compatibility (section 5). Job-specific blocks come before the printer-wide plate
     // wait, so that a later job may pass them (D10).
-    if (!nozzles_match(job.nozzles, p.nozzles, p.nozzles_unordered) || compat.nozzle == Check::Mismatch)
+    // (On a U1 the check went by toolhead: the position of a size in the two lists says nothing.)
+    if ((!p.nozzles_by_toolhead && !nozzles_match(job.nozzles, p.nozzles, p.nozzles_unordered)) || compat.nozzle == Check::Mismatch)
         return Decision::no(Block::NozzleMismatch);
     if (compat.filament == Check::Mismatch) return Decision::no(Block::FilamentMismatch);
     // PR 7: an automatic start needs every check done. A file or a printer that does not say its
@@ -740,8 +742,12 @@ json job_to_json(const Job& j)
     o["payload"]       = { { "name", j.payload_name }, { "size", j.payload_size }, { "sha256", j.payload_sha256 },
                            { "thumbnail", j.has_thumbnail } };
     json fil = json::array();
-    for (const Filament& f : j.filaments)
+    for (const Filament& f : j.filaments) {
         fil.push_back({ { "index", f.index }, { "type", f.type }, { "colour", f.colour }, { "grams", f.grams } });
+        if (f.tool >= 0) fil.back()["tool"] = f.tool;
+        if (f.nozzle > 0) fil.back()["nozzle"] = f.nozzle;
+        if (!f.flow.empty()) fil.back()["flow"] = f.flow;
+    }
     o["sliced_for"]       = { { "printer_model", j.model }, { "nozzles", nozzles_json(j.nozzles) }, { "bed_type", j.bed_type } };
     o["filaments"]        = fil;
     o["estimated_time_s"] = j.estimated_time_s;
@@ -798,6 +804,11 @@ bool job_from_json(const json& in, Job& j)
             fl.type   = str_of(f, "type");
             fl.colour = str_of(f, "colour");
             fl.grams  = num_of(f, "grams", 0);
+            const long long tool = int_of(f, "tool", -1);
+            fl.tool   = tool >= 0 && tool < 64 ? (int) tool : -1;
+            const double nozzle = num_of(f, "nozzle", 0);
+            fl.nozzle = std::isfinite(nozzle) && nozzle > 0 && nozzle < 5 ? nozzle : 0;
+            fl.flow   = str_of(f, "flow");
             j.filaments.push_back(fl);
         }
     j.estimated_time_s = int_of(in, "estimated_time_s", 0);

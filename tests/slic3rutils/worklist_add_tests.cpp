@@ -53,7 +53,7 @@ WLA::PlateJob u1_plate()
     p.printer_model    = "Snapmaker U1";
     p.nozzles          = { 0.4, 0.4, 0.4, 0.4 };
     p.bed_type         = "textured_plate";
-    p.filaments        = { { 0, "PLA", "#FF0000", 12.5 }, { 2, "PETG", "#000000", 3.0 } };
+    p.filaments        = { { 0, "PLA", "#FF0000", 12.5 }, { 2, "PETG", "#000000", 3.0, 1 } };
     p.estimated_time_s = 3725;
     p.input_hash       = "abc123";
     return p;
@@ -140,6 +140,8 @@ TEST_CASE("work list add: the job a send dialog makes", "[WorkList]")
         CHECK(p.job["sliced_for"]["bed_type"] == "textured_plate");
         CHECK(p.job["filaments"].size() == 2);
         CHECK(p.job["filaments"][1]["index"] == 2);
+        CHECK(p.job["filaments"][1]["tool"] == 1); // moved to another tool
+        CHECK_FALSE(p.job["filaments"][0].contains("tool"));
         CHECK(p.job["estimated_time_s"] == 3725);
         CHECK(WLA::where_text(p, "Office X1C") == "Office X1C");
         CHECK(WLA::where_text(p, "") == "01P00A123456789");
@@ -230,7 +232,12 @@ TEST_CASE("work list add: a job from a send is what the hub's store keeps", "[Wo
     CHECK(j.input_hash == "abc123");
     CHECK_FALSE(j.auto_start);
     CHECK(j.plate_number == 2);
-    CHECK(j.filaments.size() == 2);
+    REQUIRE(j.filaments.size() == 2);
+    CHECK(j.filaments[0].tool == -1);
+    CHECK(j.filaments[0].gcode_tool() == 0);
+    CHECK(j.filaments[1].tool == 1);
+    CHECK(j.filaments[1].gcode_tool() == 1);
+    CHECK(WorkList::job_to_json(j)["filaments"][1]["tool"] == 1);
 
     // The plate menu's add: no printer, the pool of the model, no thumbnail.
     c.printer_id = "";
