@@ -193,6 +193,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
 std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CATEGORY_SETTINGS=
 {
     { L("Quality"), {{"ironing_type", "",8},{"ironing_flow", "",9},{"ironing_spacing", "",10},{"ironing_inset", "", 11},{"bridge_flow", "",11},{"make_overhang_printable", "",11},{"bridge_density", "", 1},
+                     {"bridge_pattern", "", 1},{"bridge_fill_order", "", 1},{"bridge_global_fill", "", 1},
                      {"zaa_enabled", "",12}, {"zaa_minimize_perimeter_height", "",13},
                      {"zaa_dont_alternate_fill_direction", "",14}, {"zaa_min_z", "",15},
                      {"zaa_speed_scaling", "",16}, {"zaa_max_segment_rate", "",16}

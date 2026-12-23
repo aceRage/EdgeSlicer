@@ -2122,9 +2122,11 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     // Edge: a tool change with no ram lays nothing at the tower before the change: the unload is only
     // a planner sync, and "Restore layer Z before toolchange" below would lift the nozzle straight
     // back up for the change. Stay at the layer's height; "Force restore layer Z" takes the nozzle
-    // down to the tower after the change, as for an in-place change.
-    const bool no_ram_before_change = !tcr.priming && new_extruder_id >= 0 && needs_toolchange && !is_ramming &&
-                                      gcodegen.prime_tower_takes_changes();
+    // down to the tower after the change, as for an in-place change. Not when the result lays tower extrusion
+    // in front of its change (the layer finish, or a banded tower's band fill, merged in front of it: both come
+    // from finish_layer_impl() and keep is_finish_first): that has to be printed on the tower, at its height.
+    const bool no_ram_before_change = !tcr.priming && !tcr.is_finish_first && new_extruder_id >= 0 && needs_toolchange &&
+                                      !is_ramming && gcodegen.prime_tower_takes_changes();
     const bool goes_down_before_change = will_go_down && !changes_in_place && !no_ram_before_change;
     if (travel_to_tower_now) {
         gcode += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
