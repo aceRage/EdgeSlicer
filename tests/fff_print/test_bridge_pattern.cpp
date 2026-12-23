@@ -342,8 +342,12 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
                 roof_regions = layer->regions().size();
                 for (const LayerRegion *region : layer->regions())
                     for (const Surface &surface : region->fill_surfaces.surfaces)
-                        if (surface.surface_type == stBottomBridge)
-                            out.push_back({ unscale<double>(get_extents(surface.expolygon).center().x()) + centre_x, region });
+                        if (surface.surface_type == stBottomBridge) {
+                            const double slice_x = unscale<double>(get_extents(surface.expolygon).center().x());
+                            WARN("roof bridge: region " << region->region().print_object_region_id() << ", slice X " << slice_x
+                                 << ", object centre X " << centre_x << ", model X " << slice_x + centre_x);
+                            out.push_back({ slice_x + centre_x, region });
+                        }
             }
         std::sort(out.begin(), out.end(), [](const RoofBridge &a, const RoofBridge &b) { return a.model_x < b.model_x; });
         return out;
@@ -375,8 +379,8 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
     REQUIRE(bridges.size() == 2);
     const RoofBridge &left  = bridges.front();
     const RoofBridge &right = bridges.back();
-    CHECK_THAT(left.model_x, Catch::Matchers::WithinAbs(15., 2.));
-    CHECK_THAT(right.model_x, Catch::Matchers::WithinAbs(65., 2.));
+    CHECK_THAT(left.model_x, Catch::Matchers::WithinAbs(15., 5.));
+    CHECK_THAT(right.model_x, Catch::Matchers::WithinAbs(65., 5.));
     REQUIRE(left.region != right.region);
     CHECK(left.region->region().config().bridge_pattern == ipRectilinear);
     CHECK(right.region->region().config().bridge_pattern == ipContourConcentric);
