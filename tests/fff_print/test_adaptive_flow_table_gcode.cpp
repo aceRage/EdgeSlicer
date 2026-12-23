@@ -198,7 +198,8 @@ TEST_CASE("Two filaments keep their own tables, on the prime tower too", "[Adapt
         for (int tool = 0; tool < 2; ++tool) {
             CAPTURE(tool);
             const double limit = tables[size_t(tool)].max_flow_at(0.12);
-            CHECK_THAT(peak[{ tool, false }], WithinRel(limit, 0.03));
+            const double printed = peak[std::make_pair(tool, false)];
+            CHECK_THAT(printed, WithinRel(limit, 0.03));
             REQUIRE(peak[{ tool, true }] > 0.);
             CHECK(peak[{ tool, true }] <= limit * 1.06);
         }
