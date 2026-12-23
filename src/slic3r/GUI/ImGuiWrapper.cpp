@@ -594,6 +594,10 @@ ImDrawData* ImGuiWrapper::end_frame()
         }
         std::swap(m_recorded[m_frame_owner], m_frame);
     }
+    // The owner holds for one frame only: a frame whose drawer did not name itself (the Showcase view
+    // before it set one, GUI_App's start-up frame, a frame opened by a mouse or key event and ended by
+    // no canvas) is published nowhere rather than under the canvas that drew last.
+    m_frame_owner = nullptr;
     m_frame.items.clear();
     m_frame.texts.clear();
     m_frame.window_names.clear();

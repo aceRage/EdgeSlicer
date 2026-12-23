@@ -55,7 +55,8 @@ public:
     // Automation lists ImGui items, which have no window handles. While recording is on,
     // every item a frame adds is recorded with its id, label, window and rectangle, along with
     // the values named controls show, per canvas: the canvas calls set_frame_owner() before
-    // new_frame(), and end_frame() publishes the frame's items as that owner's latest. Off unless
+    // new_frame(), and end_frame() publishes the frame's items as that owner's latest, then forgets
+    // the owner, so a frame whose drawer named no owner is published nowhere. Off unless
     // the MCP runtime is up; ImGui then skips the hooks with one branch per item.
     struct RecordedItem
     {

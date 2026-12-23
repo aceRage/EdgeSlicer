@@ -35,6 +35,28 @@ void begin_headless_frame()
     ImGui::NewFrame();
 }
 
+void ensure_wx_app()
+{
+    if (wxApp::GetInstance() == nullptr) {
+        wxApp::SetInstance(new wxApp());
+        static wxChar  arg0[] = wxT("slic3rutils_tests");
+        static wxChar* argv[] = {arg0, nullptr};
+        static int     argc   = 1;
+        REQUIRE(wxEntryStart(argc, argv));
+    }
+}
+
+// One headless frame with a single named button in its own window.
+void draw_named_button_frame(ImGuiWrapper& imgui, const std::string& name)
+{
+    begin_headless_frame();
+    imgui.begin(std::string("OwnerTestWindow"), ImGuiWindowFlags_NoTitleBar);
+    ImGui::Button("##owner_test");
+    imgui.record_named_item(name);
+    imgui.end();
+    imgui.end_frame();
+}
+
 const ImGuiWrapper::RecordedItem* find_named(const std::vector<ImGuiWrapper::RecordedItem>& items, const std::string& name)
 {
     for (const ImGuiWrapper::RecordedItem& item : items)
@@ -112,13 +134,7 @@ TEST_CASE("Mcp: snapshot text names canvas imgui buttons menus and sliders", "[M
 
 TEST_CASE("Mcp: the imgui recorder names canvas controls and reads eye and disabled states", "[Mcp][Edge]")
 {
-    if (wxApp::GetInstance() == nullptr) {
-        wxApp::SetInstance(new wxApp());
-        static wxChar  arg0[] = wxT("slic3rutils_tests");
-        static wxChar* argv[] = {arg0, nullptr};
-        static int     argc   = 1;
-        REQUIRE(wxEntryStart(argc, argv));
-    }
+    ensure_wx_app();
     ImGuiWrapper imgui;
     int          owner = 0;
     imgui.set_item_recording(true);
@@ -196,6 +212,39 @@ TEST_CASE("Mcp: the imgui recorder names canvas controls and reads eye and disab
     const ImGuiWrapper::RecordedItem* moves = find_named(items, "Moves slider");
     REQUIRE(moves != nullptr);
     CHECK(moves->value == "42");
+
+    imgui.set_item_recording(false);
+}
+
+TEST_CASE("Mcp: a frame drawn without an owner is not published under the canvas that drew last", "[Mcp][Edge]")
+{
+    ensure_wx_app();
+    ImGuiWrapper imgui;
+    int          prepare = 0, showcase = 0;
+    imgui.set_item_recording(true);
+    if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+        ctx->TestEngineHookItems = true;
+        ctx->TestEngine          = &imgui;
+    }
+
+    // The Prepare canvas draws a frame of its own.
+    imgui.set_frame_owner(&prepare);
+    draw_named_button_frame(imgui, "Fit in all view");
+    REQUIRE(find_named(imgui.recorded_items(&prepare), "Fit in all view") != nullptr);
+
+    // A frame whose drawer names no owner (GUI_App's start-up frame, or the Showcase view before it set one).
+    draw_named_button_frame(imgui, "Showcase control");
+    const auto prepare_items = imgui.recorded_items(&prepare);
+    CHECK(find_named(prepare_items, "Fit in all view") != nullptr);
+    CHECK(find_named(prepare_items, "Showcase control") == nullptr);
+    CHECK(imgui.recorded_items(nullptr).empty());
+
+    // The Showcase view names itself: its items are its own and Prepare's stay as they were.
+    imgui.set_frame_owner(&showcase);
+    draw_named_button_frame(imgui, "Showcase control");
+    CHECK(find_named(imgui.recorded_items(&showcase), "Showcase control") != nullptr);
+    CHECK(find_named(imgui.recorded_items(&prepare), "Showcase control") == nullptr);
+    CHECK(find_named(imgui.recorded_items(&prepare), "Fit in all view") != nullptr);
 
     imgui.set_item_recording(false);
 }
