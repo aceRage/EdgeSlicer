@@ -242,6 +242,8 @@ double calculate_infill_rotation_angle(const PrintObject* object,
         }
     } else {
         rotate_angles.deserialize(template_string);
+        if (rotate_angles.empty()) // EdgeSlicer: no angle in it ("B", or only blanks)
+            return Geometry::deg2rad(fixed_infill_angle);
         auto rotate_angle_idx = layer_id % rotate_angles.size();
         angle                 = Geometry::deg2rad(rotate_angles.values[rotate_angle_idx]);
     }
