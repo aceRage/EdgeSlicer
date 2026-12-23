@@ -232,6 +232,7 @@ bool Layer::is_perimeter_compatible(const PrintRegion& a, const PrintRegion& b)
 		&& config.wall_loops                  == other_config.wall_loops
 		&& config.wall_sequence               == other_config.wall_sequence
 		&& config.is_infill_first             == other_config.is_infill_first
+		&& config.first_layer_infill_first    == other_config.first_layer_infill_first
 		&& config.inner_wall_speed.values.front() == other_config.inner_wall_speed.values.front()
 		&& config.outer_wall_speed.values.front() == other_config.outer_wall_speed.values.front()
 		// Ultra (over-support surfaces, Stage 5 of the support-sets plan): these three decide how
@@ -669,6 +670,17 @@ void Layer::make_perimeters()
 	            }
 	        }
 	    }
+    if (resin_rim) {
+        // A void surface is not enough: shell discovery can turn voids back into solid,
+        // and prepare_infill() rebuilds surfaces from fill_expolygons when re-slicing.
+        for (LayerRegion *region : m_regions) {
+            region->thin_fills.clear();
+            region->fills.clear();
+            region->fill_surfaces.clear();
+            region->fill_expolygons.clear();
+            region->fill_no_overlap_expolygons.clear();
+        }
+    }
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id() << " - Done";
 }
 

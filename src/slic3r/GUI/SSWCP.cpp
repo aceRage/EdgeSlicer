@@ -2,6 +2,7 @@
 #include "SSWCP.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/NozzleSync.hpp"
+#include "libslic3r/PresetFlowVariant.hpp" // filament_volume_type_at
 #include "FilamentColorUtils.hpp"
 #include "SpoolmanDialog.hpp"
 #include "GUI_App.hpp"
@@ -3263,6 +3264,13 @@ void SSWCP_MachineOption_Instance::sw_GetFileFilamentMapping()
                 filament_types.emplace_back(std::move(filament_type));
             }
             response["filament_type"] = filament_types;
+
+            // The flow type each filament was sliced with (standard | high_flow): the page keeps a High Flow slice
+            // off a Standard nozzle. Without it every filament counts as Standard there.
+            std::vector<std::string> flow_types;
+            for (size_t i = 0; i < filament_types.size(); ++i)
+                flow_types.emplace_back(to_string(filament_volume_type_at(config, unsigned(i))));
+            response["filament_volume_type"] = flow_types;
         }
 
         // file nozzle diameters
@@ -3347,6 +3355,17 @@ void SSWCP_MachineOption_Instance::sw_GetFileFilamentMapping()
 
                 response["nozzle_info"] = nozzle_list;
             }
+        }
+
+        // The page's rows are the G-code's tools: a project that puts filaments on other tools names those.
+        SnapmakerLan::filament_answer_by_tool(response, result.output_tool_filaments);
+        // With two filaments on one tool it keeps their numbers: each row then needs its own tool's nozzle.
+        const std::vector<int>& assigned = config.filament_nozzle_assignment.values;
+        if (result.output_tool_filaments.empty() && std::any_of(assigned.begin(), assigned.end(), [](int tool) { return tool > 0; })) {
+            std::vector<int> filament_nozzles;
+            for (size_t f = 0; f < config.filament_diameter.values.size(); ++f)
+                filament_nozzles.push_back((int) physical_extruder_for_filament(config, (unsigned int) f + 1));
+            SnapmakerLan::nozzle_answer_by_filament(response, filament_nozzles);
         }
 
         // printer model

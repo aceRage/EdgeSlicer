@@ -317,6 +317,8 @@ static bool contour_extrusion_path(LayerRegion *region, const sla::IndexedMesh &
     const coordf_t mesh_slice_z = layer->slice_z + mesh.ground_level();
     const coordf_t min_z = region->region().config().zaa_min_z;
     const coordf_t height = layer->height;
+    // slice_z and the mesh know no raft: take print_z without it too.
+    const coordf_t object_top_z = layer->print_z - layer->object()->slicing_parameters().object_print_z_min;
 
     const double minimize_perimeter_height_angle = region->region().config().zaa_minimize_perimeter_height;
 
@@ -368,7 +370,7 @@ static bool contour_extrusion_path(LayerRegion *region, const sla::IndexedMesh &
             in.hit                            = hit_up.is_hit();
             in.hit_distance                   = hit_up.distance();
             in.hit_normal                     = in.hit ? hit_up.normal() : Vec3d(0.0, 0.0, 1.0);
-            in.print_z                        = layer->print_z;
+            in.print_z                        = object_top_z;
             in.slice_z                        = layer->slice_z;
             in.height                         = height;
             in.min_z                          = min_z;

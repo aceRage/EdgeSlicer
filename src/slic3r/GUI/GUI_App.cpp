@@ -69,9 +69,12 @@
 #include <string_view>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include <boost/format.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/log/trivial.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/nowide/convert.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -3857,6 +3860,12 @@ bool GUI_App::on_init_inner()
     // supplied as argument to --datadir; in that case we should still run the wizard
     preset_bundle->setup_directories();
     profiler.mark("preset_bundle->setup_directories");
+
+    // The folder the user copies environment maps to. The app runs without it.
+    boost::system::error_code env_maps_ec;
+    boost::filesystem::create_directory(boost::filesystem::path(data_dir()) / "env_maps", env_maps_ec);
+    if (env_maps_ec)
+        BOOST_LOG_TRIVIAL(warning) << "Unable to create the env_maps folder: " << env_maps_ec.message();
 
     copy_web_resources();
     profiler.mark("copy_web_resources");
@@ -9032,7 +9041,8 @@ void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_
     const std::string previous_opengl_show_fps_overlay = app_config->get(SETTING_OPENGL_SHOW_FPS_OVERLAY);
     // Orca #13704: the realistic view options apply at once too.
     const std::string previous_realistic = app_config->get(SETTING_OPENGL_REALISTIC_MODE) + app_config->get(SETTING_OPENGL_REALISTIC_PHONG) +
-                                           app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS);
+                                           app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS) +
+                                           app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
     {
         // Keep PreferencesDialog in an inner scope. It must be destroyed before
         // recreate_GUI() destroys the old MainFrame and its child windows.
@@ -9049,7 +9059,8 @@ void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_
                 app_config->get(SETTING_OPENGL_FPS_CAP) != previous_opengl_fps_cap ||
                 app_config->get(SETTING_OPENGL_SHOW_FPS_OVERLAY) != previous_opengl_show_fps_overlay ||
                 app_config->get(SETTING_OPENGL_REALISTIC_MODE) + app_config->get(SETTING_OPENGL_REALISTIC_PHONG) +
-                    app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS) != previous_realistic)
+                    app_config->get(SETTING_OPENGL_PHONG_SSAO) + app_config->get(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS) +
+                    app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP) != previous_realistic)
                 this->plater_->set_current_canvas_as_dirty();
             // BBS
             //app_layout_changed = dlg.settings_layout_changed();

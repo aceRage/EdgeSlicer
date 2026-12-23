@@ -181,7 +181,7 @@
 	"sparse_infill_density": "15",
 	"sparse_infill_filament": "1",
 	"sparse_infill_line_width": "0.45",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"sparse_infill_speed": "230",
 	"speed_limit_to_height": "[[150,200,220,5000],[200,250,200,4000],[250,300,180,3000]]",
 	"speed_limit_to_height_enable": "0",

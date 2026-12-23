@@ -46,7 +46,7 @@
 		"200"
 	],
 	"sparse_infill_density": "15%",
-	"sparse_infill_pattern": "gyroid",
+	"sparse_infill_pattern": "crosshatch",
 	"top_color_penetration_layers": "5",
 	"top_shell_layers": "5",
 	"top_shell_thickness": "1.0",

@@ -120,7 +120,7 @@ struct Prepared
     SnapmakerLan::Device                    lan {};
     std::string                             lan_filename;
     std::vector<SnapmakerLan::FileFilament> file_filaments;
-    std::vector<int>                        mapping;      // toolhead per file filament, -1 = unused
+    std::vector<int>                        mapping;      // toolhead per project filament, -1 = unused
     std::vector<SnapmakerLan::Toolhead>     toolheads;
     // The printer preset's unload_filaments_at_end, for a Snapmaker tool changer. The flag cannot
     // ride in the G-code (the firmware refuses print_task_config commands while it is printing),
@@ -233,6 +233,8 @@ std::pair<int, std::string> preview_plate(const Request& req, nlohmann::json& ou
 // Which send path a printer id names, without asking anything: "sm:<id>" snapmaker, "host" and
 // "ph:<device>" printhost, "connect" connect, anything else a Bambu serial.
 std::string printer_kind_of(const std::string& id);
+// The filaments of an archive record's sidecar, as a Snapmaker send maps them.
+std::vector<SnapmakerLan::FileFilament> file_filaments_of_record(const nlohmann::json& sidecar);
 
 // Worker thread. The upload / print start (or the dry run); reports through the sink and always
 // ends with sink.done.
