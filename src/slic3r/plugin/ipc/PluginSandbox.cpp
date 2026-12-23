@@ -1171,13 +1171,14 @@ bool unconfined_effective(const std::string& plugin_key)
         !plugin_prefs::enabled(plugin_prefs::k_allow_unconfined))
         return false;
     // Cheap first: no entry for the key, no tree hash.
-    const std::vector<std::string> keys = plugin_trust::unconfined_plugin_keys();
-    if (std::find(keys.begin(), keys.end(), plugin_key) == keys.end())
+    if (!plugin_trust::has_unconfined_entry(plugin_key))
         return false;
     return plugin_trust::is_unconfined(plugin_key, unsandboxed_bind_hash(plugin_key));
 }
 
-bool choose_unconfined(const std::string& plugin_key, std::string& error)
+std::string unconfined_choice_hash(const std::string& plugin_key) { return unsandboxed_bind_hash(plugin_key); }
+
+bool choose_unconfined(const std::string& plugin_key, std::string& error, const std::string& shown_sha256)
 {
     if (!unconfined_switch_available(plugin_key)) {
         error = "running without the sandbox is not available for this plugin";
@@ -1188,6 +1189,11 @@ bool choose_unconfined(const std::string& plugin_key, std::string& error)
     const std::string hash = unsandboxed_bind_hash(plugin_key);
     if (hash.empty()) {
         error = "cannot record the choice without a plugin hash";
+        return false;
+    }
+    // The files the user was asked about, not whatever is there now.
+    if (!shown_sha256.empty() && shown_sha256 != hash) {
+        error = _u8L("The plugin's files changed while the question was open, so it stays in the sandbox.");
         return false;
     }
     if (!plugin_trust::set_unconfined(plugin_key, hash, descriptor.version, error))

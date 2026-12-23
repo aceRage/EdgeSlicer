@@ -1224,6 +1224,12 @@ std::vector<std::string> unconfined_plugin_keys()
     return keys;
 }
 
+bool has_unconfined_entry(const std::string& plugin_key)
+{
+    const std::vector<std::string> keys = unconfined_plugin_keys();
+    return !plugin_key.empty() && std::find(keys.begin(), keys.end(), plugin_key) != keys.end();
+}
+
 namespace {
 
 using DecisionList = std::vector<LanDecision> TrustStore::*;

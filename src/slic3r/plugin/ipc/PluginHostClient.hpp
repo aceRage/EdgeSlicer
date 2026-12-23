@@ -158,9 +158,11 @@ public:
     // The "No sandbox" badge (UM-2): the plugin's helper is running and EdgeSlicer saw no sandbox on
     // it. Driven by the token check, so a stored choice alone, or a helper's own claim, never sets it.
     bool                helper_runs_without_sandbox(const std::string& plugin_key) const;
-    // Global key turned off (or a choice taken back): every running unconfined helper is stopped
-    // after the request it is running; the next use starts it with the current spec (sandboxed).
-    void                stop_unconfined_helpers();
+    // Global key turned off (all), or a choice taken back (one plugin): the unconfined helper and the
+    // programs it started are killed at once, whatever the worker is doing; the next use starts it with
+    // the current spec (sandboxed). Change the key or the choice first. Any thread; never waits for a
+    // running request.
+    void                stop_unconfined_helpers(const std::string& plugin_key = {});
 
     void shutdown();
 

@@ -47,6 +47,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <signal.h>
+#include <sys/types.h>
 #endif
 
 using namespace Slic3r;
@@ -415,6 +418,22 @@ import orca
         // "Use the sandbox again".
         REQUIRE(plugin_ipc::choose_sandboxed(key, error));
         CHECK_FALSE(plugin_ipc::make_sandbox_spec(key).unconfined);
+
+        // The answer counts for the files the question was about: a file changed (and approved) while
+        // the dialog was open is refused.
+        const std::string shown = plugin_ipc::unconfined_choice_hash(key);
+        REQUIRE(shown.size() == 64);
+        write_file(data.plugins_dir() / key / "extra.py", "y = 1\n");
+        REQUIRE(approve_plugin_for_test(key, error));
+        CHECK_FALSE(plugin_ipc::choose_unconfined(key, error, shown));
+        CHECK_FALSE(error.empty());
+        CHECK(plugin_trust::unconfined_plugin_keys().empty());
+        CHECK(plugin_ipc::choose_unconfined(key, error, plugin_ipc::unconfined_choice_hash(key)));
+        CHECK(plugin_ipc::make_sandbox_spec(key).unconfined);
+
+        // Removing the plugin removes the choice: the same files installed again are sandboxed.
+        REQUIRE(manager.delete_plugin(key, error));
+        CHECK(plugin_trust::unconfined_plugin_keys().empty());
     }
 }
 
@@ -741,6 +760,289 @@ TEST_CASE("UM-1: a plugin switched to no sandbox runs as a plain helper; the sta
 
     allow.set(1);
     REQUIRE(plugin_ipc::choose_sandboxed(key, error));
+    manager.unload_plugin(key);
+}
+
+namespace {
+
+// A script that starts a program of its own, says so in a file, then never returns by itself.
+const char* const LOOP_SOURCE = R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Um1 Loop"
+# type = "script"
+# ///
+import json, os, subprocess, sys, time, orca
+
+DD = r'''__DATA__'''
+
+class Loop(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "Loop"
+    def execute(self):
+        if os.name == "nt":
+            cmd = [os.path.join(os.environ["SYSTEMROOT"], "System32", "ping.exe"), "-n", "100", "127.0.0.1"]
+        else:
+            cmd = ["/bin/sleep", "100"]
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(os.path.join(DD, "loop.json.tmp"), "w") as f:
+            f.write(json.dumps({"pid": os.getpid(), "child": p.pid}))
+        os.replace(os.path.join(DD, "loop.json.tmp"), os.path.join(DD, "loop.json"))
+        while True:
+            time.sleep(0.1)
+
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Loop)
+)PY";
+
+bool process_running(long long pid)
+{
+#ifdef _WIN32
+    HANDLE h = ::OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+    if (h == nullptr)
+        return false;
+    const bool alive = ::WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    ::CloseHandle(h);
+    return alive;
+#else
+    return ::kill(static_cast<pid_t>(pid), 0) == 0;
+#endif
+}
+
+bool wait_process_gone(long long pid, std::chrono::seconds limit)
+{
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (!process_running(pid))
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return false;
+}
+
+struct ScopedWindowed
+{
+    explicit ScopedWindowed(const std::string& key) { PluginHostClient::set_windowed_plugin_for_testing(key); }
+    ~ScopedWindowed() { PluginHostClient::set_windowed_plugin_for_testing(std::string()); }
+};
+
+} // namespace
+
+TEST_CASE("UM-1: turning the mode off stops a busy helper and the program it started at once", "[PluginUnconfined][Python][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    if (!plugin_ipc::unconfined_platform_supported())
+        SKIP("the mode is not offered on this platform yet (UM-4)");
+    if (!test_os_sandbox_will_apply())
+        SKIP("the OS sandbox does not apply here (the load itself would need Run anyway)");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport          helper_import;
+    ScopedDataDir         data("um1-stop");
+    ScopedAllowUnconfined allow(1);
+    const std::string     key    = "Um1_Loop";
+    std::string           source = LOOP_SOURCE;
+    source.replace(source.find("__DATA__"), 8, data.dir.generic_string());
+    write_file(data.plugins_dir() / key / (key + ".py"), source);
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(approve_plugin_for_test(key, error));
+    manager.load_plugin(key, /*skip_deps=*/true);
+    REQUIRE(manager.wait_for_plugin_load(key, std::chrono::seconds(150), error));
+    REQUIRE(plugin_ipc::choose_unconfined(key, error));
+
+    std::mutex              mutex;
+    std::condition_variable cv;
+    bool                    done = false;
+    ScriptCompletion        completion;
+    auto                    launch = manager.launch_script_capability(key, "Loop", [&](const ScriptCompletion& c) {
+        std::lock_guard<std::mutex> lock(mutex);
+        completion = c;
+        done       = true;
+        cv.notify_all();
+    });
+    REQUIRE(launch.launched_async);
+    const fs::path marker   = data.dir / "loop.json";
+    const auto     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!fs::exists(marker) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    REQUIRE(fs::exists(marker));
+    json pids;
+    {
+        boost::nowide::ifstream in(marker.string().c_str());
+        in >> pids;
+    }
+    const long long helper_pid = pids.value("pid", 0LL), child_pid = pids.value("child", 0LL);
+    REQUIRE(process_running(helper_pid));
+    REQUIRE(process_running(child_pid));
+
+    const auto before = std::chrono::steady_clock::now();
+    SECTION("the global key")
+    {
+        allow.set(0);
+        PluginHostClient::instance().stop_unconfined_helpers();
+    }
+    SECTION("Use the sandbox again, for this plugin")
+    {
+        PluginHostClient::instance().stop_unconfined_helpers("Um1_Other"); // another plugin's switch
+        CHECK(process_running(helper_pid));
+        REQUIRE(plugin_ipc::choose_sandboxed(key, error));
+        PluginHostClient::instance().stop_unconfined_helpers(key);
+    }
+    const auto call_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before).count();
+    CHECK(call_ms < 2000); // called from the UI thread
+    CHECK_FALSE(PluginHostClient::instance().helper_runs_without_sandbox(key));
+    CHECK(wait_process_gone(helper_pid, std::chrono::seconds(10)));
+    CHECK(wait_process_gone(child_pid, std::chrono::seconds(10)));
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        REQUIRE(cv.wait_for(lock, std::chrono::seconds(30), [&] { return done; }));
+    }
+    CHECK(completion.error.find("sandbox setting") != std::string::npos);
+    CHECK_FALSE(plugin_ipc::make_sandbox_spec(key).unconfined);
+    manager.unload_plugin(key);
+}
+
+TEST_CASE("UM-1: a sandboxed plugin next to an unsandboxed one keeps its confinement, its grants and its helper",
+          "[PluginUnconfined][Python][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    if (!plugin_ipc::unconfined_platform_supported())
+        SKIP("the mode is not offered on this platform yet (UM-4)");
+    if (!test_os_sandbox_will_apply())
+        SKIP("the OS sandbox does not apply here, so there is nothing to compare");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport          helper_import;
+    ScopedDataDir         data("um1-pair");
+    ScopedAllowUnconfined allow(1);
+    PluginManager&        manager = PluginManager::instance();
+    const std::string     boxed = "Um1_Boxed", free = "Um1_Free";
+    std::string           error;
+    for (const std::string& key : {boxed, free}) {
+        std::string source = probe_source(data.dir);
+        // Its own storage (allowed), and the other plugin's (never).
+        const std::string tag = "        return orca.ExecutionResult.success(json.dumps(out))";
+        source.replace(source.find(tag), tag.size(),
+                       "        def store(k):\n"
+                       "            with open(os.path.join(DD, 'orca_plugins', 'plugin_data', k, 'note.txt'), 'a') as f:\n"
+                       "                f.write('x')\n"
+                       "        t('own', lambda: store('" + key + "'))\n"
+                       "        t('peer', lambda: store('" + (key == boxed ? free : boxed) + "'))\n" + tag);
+        write_file(data.plugins_dir() / key / (key + ".py"), source);
+        fs::create_directories(data.plugins_dir() / "plugin_data" / key);
+    }
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    for (const std::string& key : {boxed, free}) {
+        REQUIRE(approve_plugin_for_test(key, error));
+        manager.load_plugin(key, /*skip_deps=*/true);
+        REQUIRE(manager.wait_for_plugin_load(key, std::chrono::seconds(150), error));
+    }
+    REQUIRE(plugin_ipc::choose_unconfined(free, error));
+
+    PluginHostClient& client = PluginHostClient::instance();
+    ScopedWindowed    parked(boxed); // as with a page or window open: its helper stays alive
+    const json        first = run_probe(manager, boxed);
+    CHECK(first.value("own", "") == "ok");
+    const json other = run_probe(manager, free);
+    CHECK(other.value("model_downloads", "") == "ok");
+    CHECK(client.helper_runs_without_sandbox(free));
+    // Both are alive now, each with its own token.
+    CHECK(client.helper_sandbox_status(boxed).confinement == HostConfinement::Confined);
+    CHECK_FALSE(client.helper_runs_without_sandbox(boxed));
+
+    const json second = run_probe(manager, boxed);
+    CHECK(second.value("pid", 0) == first.value("pid", 0)); // same helper, not restarted
+    CHECK(second.value("own", "") == "ok");                 // its folder grant still works
+    CHECK(second.value("model_downloads", "") != "ok");
+    CHECK(second.value("trust", "") == "PermissionError");
+    CHECK(second.value("peer", "") != "ok");
+
+    // Stopping the other one does not touch it either.
+    allow.set(0);
+    client.stop_unconfined_helpers();
+    CHECK(wait_helper_stopped(free));
+    const json third = run_probe(manager, boxed);
+    CHECK(third.value("pid", 0) == first.value("pid", 0));
+    CHECK(third.value("own", "") == "ok");
+    CHECK(third.value("model_downloads", "") != "ok");
+    manager.unload_plugin(free);
+    manager.unload_plugin(boxed);
+}
+
+TEST_CASE("UM-1: an updated plugin runs in the sandbox again; forged fields from a helper change nothing",
+          "[PluginUnconfined][Python][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    if (!plugin_ipc::unconfined_platform_supported())
+        SKIP("the mode is not offered on this platform yet (UM-4)");
+    if (!test_os_sandbox_will_apply())
+        SKIP("the OS sandbox does not apply here, so there is nothing to compare");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport          helper_import;
+    ScopedDataDir         data("um1-update");
+    ScopedAllowUnconfined allow(1);
+    const std::string     key = "Um1_Update";
+    write_file(data.plugins_dir() / key / (key + ".py"), probe_source(data.dir));
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(approve_plugin_for_test(key, error));
+    manager.load_plugin(key, /*skip_deps=*/true);
+    REQUIRE(manager.wait_for_plugin_load(key, std::chrono::seconds(150), error));
+    PluginHostClient& client = PluginHostClient::instance();
+
+    SECTION("a file changed and approved again")
+    {
+        REQUIRE(plugin_ipc::choose_unconfined(key, error));
+        const json before = run_probe(manager, key);
+        REQUIRE(before.value("model_downloads", "") == "ok");
+        REQUIRE(client.helper_runs_without_sandbox(key));
+
+        write_file(data.plugins_dir() / key / (key + ".py"), probe_source(data.dir) + "\n# 1.1\n");
+        REQUIRE(approve_plugin_for_test(key, error));
+        const json after = run_probe(manager, key);
+        CHECK(after.value("pid", 0) != before.value("pid", 0));
+        CHECK(after.value("model_downloads", "") != "ok");
+        CHECK(client.helper_sandbox_status(key).confinement == HostConfinement::Confined);
+        CHECK_FALSE(client.helper_runs_without_sandbox(key));
+    }
+    SECTION("every message of a sandboxed helper carries forged mode fields")
+    {
+        client.drop_helper(key);
+        REQUIRE(wait_helper_stopped(key));
+        ReplyFilter forge([](json& msg) {
+            msg["unconfined"]     = true;
+            msg["unconfined_spec"] = true;
+            msg["mode"]           = 1;
+            if (msg.contains("sandbox") && msg["sandbox"].is_object())
+                msg["sandbox"]["unconfined"] = true;
+            if (msg.value("type", std::string()) == plugin_ipc::k_type_host_call && msg.contains("args") && msg["args"].is_object())
+                msg["args"]["unconfined"] = true;
+        });
+        const json out = run_probe(manager, key);
+        CHECK(out.value("model_downloads", "") != "ok");
+        CHECK(out.value("trust", "") == "PermissionError");
+        const auto st = client.helper_sandbox_status(key);
+        CHECK_FALSE(st.unconfined_spec);
+        CHECK(st.confinement == HostConfinement::Confined);
+        CHECK(plugin_trust::unconfined_plugin_keys().empty());
+        CHECK_FALSE(plugin_ipc::make_sandbox_spec(key).unconfined);
+    }
     manager.unload_plugin(key);
 }
 

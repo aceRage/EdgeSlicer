@@ -847,6 +847,28 @@ void kill_host_pid(std::int64_t pid)
     }
 }
 
+HostStopHandle host_stop_handle(const SpawnedHost& host)
+{
+    HostStopHandle handle;
+    HANDLE         copy = nullptr;
+    if (host.job != nullptr && ::DuplicateHandle(::GetCurrentProcess(), static_cast<HANDLE>(host.job), ::GetCurrentProcess(), &copy, 0,
+                                                 FALSE, DUPLICATE_SAME_ACCESS))
+        handle.job = copy;
+    return handle;
+}
+
+bool stop_host_tree(const HostStopHandle& handle)
+{
+    return handle.job != nullptr && ::TerminateJobObject(static_cast<HANDLE>(handle.job), 1) != 0;
+}
+
+void release_host_stop_handle(HostStopHandle& handle)
+{
+    if (handle.job != nullptr)
+        ::CloseHandle(static_cast<HANDLE>(handle.job));
+    handle.job = nullptr;
+}
+
 namespace {
 void close_host_impl(SpawnedHost& host, bool release_grants);
 }
@@ -1203,6 +1225,23 @@ void kill_host_pid(std::int64_t pid)
     ::kill(-p, SIGKILL);
     ::kill(p, SIGKILL);
 }
+
+HostStopHandle host_stop_handle(const SpawnedHost& host)
+{
+    HostStopHandle handle;
+    handle.pid = host.pid > 0 ? host.pid : 0;
+    return handle;
+}
+
+bool stop_host_tree(const HostStopHandle& handle)
+{
+    if (handle.pid <= 0)
+        return false;
+    kill_host_pid(handle.pid);
+    return true;
+}
+
+void release_host_stop_handle(HostStopHandle& handle) { handle.pid = 0; }
 
 void close_host(SpawnedHost& host)
 {

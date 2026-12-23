@@ -192,8 +192,10 @@ bool unconfined_switch_available(const std::string& plugin_key);
 bool unconfined_effective(const std::string& plugin_key);
 // Records / drops the user's choice for the plugin's current files (UM-2's dialog and card call these;
 // UM-1 has no UI). set fails when the platform is unsupported, the global key is off, or the plugin
-// is not trusted.
-bool choose_unconfined(const std::string& plugin_key, std::string& error);
+// is not trusted. `shown_sha256` (unconfined_choice_hash() taken before the question was shown): the
+// choice is refused when the files changed meanwhile.
+std::string unconfined_choice_hash(const std::string& plugin_key);
+bool choose_unconfined(const std::string& plugin_key, std::string& error, const std::string& shown_sha256 = {});
 bool choose_sandboxed(const std::string& plugin_key, std::string& error);
 // The one-time warning shown before the choice (UM-2 shows it). Says plainly that the plugin gets the
 // user's full rights and that EdgeSlicer cannot keep its secrets from it.

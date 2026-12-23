@@ -113,6 +113,21 @@ void kill_host_handle(void* process);
 // Waits up to timeout_ms for a killed helper to have exited (tests: TerminateProcess is async).
 void wait_host_handle_exit(void* process, unsigned timeout_ms);
 #endif
+// Stops a running helper and every program it started, from any thread, without its SpawnedHost
+// (which belongs to the worker that talks to it). Windows: its own handle to the helper's job, taken
+// while the helper is alive; release it before close_host, or the job outlives the close. POSIX:
+// the helper's process group; valid only until the helper is reaped.
+struct HostStopHandle
+{
+#ifdef _WIN32
+    void* job = nullptr; // HANDLE
+#else
+    std::int64_t pid = 0;
+#endif
+};
+HostStopHandle host_stop_handle(const SpawnedHost& host);
+bool           stop_host_tree(const HostStopHandle& handle);
+void           release_host_stop_handle(HostStopHandle& handle);
 void close_host(SpawnedHost& host);
 // close_host for a parked helper: Windows keeps one AppContainer grant session per process, and
 // a parked helper's grants were already handed to another helper, so its close must not revoke

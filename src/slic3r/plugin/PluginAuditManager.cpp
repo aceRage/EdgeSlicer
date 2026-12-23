@@ -1154,7 +1154,10 @@ std::vector<boost::filesystem::path> PluginAuditManager::secret_store_paths()
     const std::string     data = data_dir();
     if (!data.empty()) {
         const fs::path d(data);
-        for (const char* name : {"hub", "plugins", "plugin_host_acl", "go2rtc.yaml", "simplyprint_oauth.json", "FlashNetwork", "cameratools"})
+        // "mcp": the MCP endpoint's bearer token and its inbox (Mcp/McpToken.hpp); whoever holds the
+        // token drives EdgeSlicer's own window, the plugin switches included.
+        for (const char* name :
+             {"hub", "plugins", "plugin_host_acl", "go2rtc.yaml", "simplyprint_oauth.json", "FlashNetwork", "cameratools", "mcp"})
             out.push_back(d / name);
         out.push_back(d / "orca_plugins" / "trust.json");
         // Consented dependency locks (PluginDependencyLock): a plugin that could edit its own lock

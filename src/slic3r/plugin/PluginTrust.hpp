@@ -190,6 +190,7 @@ bool set_unconfined(const std::string& plugin_key, const std::string& sha256, co
 bool clear_unconfined(const std::string& plugin_key, std::string& error);
 // The plugin keys with an entry (any hash), for the global-off path and the Home line.
 std::vector<std::string> unconfined_plugin_keys();
+bool has_unconfined_entry(const std::string& plugin_key);
 
 // Local-network access (Windows: the helper also gets privateNetworkClientServer). Unknown when
 // no decision exists for this exact version (never asked, or the plugin was updated since), and

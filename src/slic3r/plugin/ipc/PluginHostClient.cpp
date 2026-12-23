@@ -12,6 +12,7 @@
 #include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
+#include <slic3r/GUI/I18N.hpp>
 #include <slic3r/plugin/HostedPluginImport.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
@@ -210,6 +211,38 @@ struct PluginHostClient::Impl
     mutable std::mutex                                              status_mutex;
     std::unordered_map<std::string, PluginHostClient::HelperSandboxStatus> sandbox_status;
 
+    // Running helpers started without the sandbox, from their spawn on (the handshake included), so
+    // "Use the sandbox again" and the global key stop them at once: a request, a slice of another
+    // plugin or a loop in the plugin does not delay it. Under status_mutex.
+    struct UnconfinedStop
+    {
+        std::uint64_t  generation{0};
+        HostStopHandle handle;
+        bool           stopped{false};
+    };
+    std::unordered_map<std::string, UnconfinedStop> unconfined_stops;
+
+    void register_unconfined_stop_locked(const Slot& slot)
+    {
+        std::lock_guard<std::mutex> lock(status_mutex);
+        UnconfinedStop&             entry = unconfined_stops[slot.plugin_key];
+        release_host_stop_handle(entry.handle);
+        entry.generation = slot.generation;
+        entry.handle     = host_stop_handle(slot.host);
+        entry.stopped    = false;
+    }
+    static std::string sandbox_choice_changed_error()
+    {
+        return _u8L("The plugin was stopped because its sandbox setting changed. Run it again.");
+    }
+    // The helper in this slot was stopped by the user's change of the sandbox setting.
+    bool stopped_by_sandbox_choice(const Slot& slot) const
+    {
+        std::lock_guard<std::mutex> lock(status_mutex);
+        const auto                  it = unconfined_stops.find(slot.plugin_key);
+        return it != unconfined_stops.end() && it->second.generation == slot.generation && it->second.stopped;
+    }
+
     void publish_status_locked(const Slot& slot, const SandboxReport& report)
     {
         if (slot.plugin_key.empty())
@@ -231,6 +264,11 @@ struct PluginHostClient::Impl
         const auto it = sandbox_status.find(slot.plugin_key);
         if (it != sandbox_status.end() && it->second.generation == slot.generation)
             sandbox_status.erase(it);
+        const auto stop = unconfined_stops.find(slot.plugin_key);
+        if (stop != unconfined_stops.end() && stop->second.generation == slot.generation) {
+            release_host_stop_handle(stop->second.handle);
+            unconfined_stops.erase(stop);
+        }
     }
     std::unordered_map<std::string, std::unique_ptr<Slot>> slots;
     Slot                                                   idle_slot;
@@ -717,6 +755,17 @@ struct PluginHostClient::Impl
         cur->data_dir      = current_data;
         cur->resources_dir = current_res;
         cur->sandbox_spec  = spec;
+        if (spec.unconfined) {
+            // First reachable for stop_unconfined_helpers(), then the choice is read once more: a
+            // switch back while this helper was starting is caught by one or the other, before any
+            // plugin code is sent to it.
+            register_unconfined_stop_locked(*cur);
+            if (!unconfined_effective(spec.plugin_key)) {
+                error = sandbox_choice_changed_error();
+                reset_child_locked();
+                return false;
+            }
+        }
 
         nlohmann::json hello = {
             {"type", k_type_hello},           {"protocol_version", k_protocol_version}, {"data_dir", cur->data_dir},
@@ -1380,6 +1429,18 @@ struct PluginHostClient::Impl
         }
         if (events.empty() && page_events.empty())
             return;
+        // A window event goes to a running helper without a new spec. One that runs without the
+        // sandbox must still have the user's choice for the plugin's current files.
+        if (existing != slots.end() && existing->second->host.valid() && existing->second->sandbox_spec.unconfined &&
+            !unconfined_effective(job.plugin_key)) {
+            BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << job.plugin_key
+                                    << " helper without the sandbox stopped (the choice no longer matches its files)";
+            cur = existing->second.get();
+            reset_child_locked();
+            events = nlohmann::json::array();
+            if (page_events.empty())
+                return;
+        }
         select_slot_locked(job.plugin_key);
         try {
             PluginAuditManager::instance().add_scoped_allowed_root(
@@ -1599,8 +1660,12 @@ struct PluginHostClient::Impl
             cancelled = is_cancelled_locked(job.request_id);
         }
         if (!ok) {
-            if (host_exceeded_job_memory_limit(cur->host))
-                error = "plugin host exceeded the 1 GiB job memory limit";
+            if (stopped_by_sandbox_choice(*cur))
+                error = sandbox_choice_changed_error();
+            else if (host_exceeded_job_memory_limit(cur->host))
+                error = "plugin host exceeded the " +
+                        std::to_string(host_job_memory_limit_bytes(cur->sandbox_spec.unconfined) / (1024ull * 1024ull * 1024ull)) +
+                        " GiB job memory limit";
             else
                 enrich_host_error(cur->host, error);
             reset_child_locked();
@@ -2165,6 +2230,9 @@ bool PluginHostClient::lifecycle_event_visible_to(const std::string& plugin_key,
     PluginInstallState state;
     if (PluginManager::instance().get_install_state(plugin_key, state))
         full_access = state.permissions.full_access;
+    // Without the sandbox (the user's choice) the plugin can read these paths itself.
+    if (!full_access)
+        full_access = unconfined_effective(plugin_key);
     PluginAuditManager& audit = PluginAuditManager::instance();
     for (const std::string& raw : paths) {
         std::string text = raw;
@@ -2385,16 +2453,26 @@ bool PluginHostClient::helper_runs_without_sandbox(const std::string& plugin_key
     return st.running && st.confinement == HostConfinement::Unconfined;
 }
 
-void PluginHostClient::stop_unconfined_helpers()
+void PluginHostClient::stop_unconfined_helpers(const std::string& plugin_key)
 {
     if (!m_impl)
         return;
     std::vector<std::string> keys;
     {
+        // Killed here, on the caller's thread: the worker may be inside a long request of this or
+        // another plugin. It finds the pipe closed and clears up; drop_helper covers a parked one.
         std::lock_guard<std::mutex> lock(m_impl->status_mutex);
-        for (const auto& [key, st] : m_impl->sandbox_status)
-            if (st.running && st.unconfined_spec)
-                keys.push_back(key);
+        for (auto& [key, entry] : m_impl->unconfined_stops) {
+            if (!plugin_key.empty() && key != plugin_key)
+                continue;
+            entry.stopped = true;
+            stop_host_tree(entry.handle);
+            // The badge must not outlive the process.
+            const auto st = m_impl->sandbox_status.find(key);
+            if (st != m_impl->sandbox_status.end() && st->second.generation == entry.generation)
+                m_impl->sandbox_status.erase(st);
+            keys.push_back(key);
+        }
     }
     for (const std::string& key : keys) {
         BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << key << " helper without the sandbox stopped (the mode was turned off)";
