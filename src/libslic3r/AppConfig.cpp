@@ -635,6 +635,12 @@ void AppConfig::set_defaults()
         set_bool("warn_low_memory_slicing", true);
     }
 
+    // The slice notice about infill that makes the printer vibrate (InfillVibration.hpp). Its "Don't show again" link and
+    // Preferences > Slicing switch it off.
+    if (get("warn_infill_vibration").empty()) {
+        set_bool("warn_infill_vibration", true);
+    }
+
     if (get("spoolman_enabled").empty()) {
         set_bool("spoolman_enabled", false);
     }
