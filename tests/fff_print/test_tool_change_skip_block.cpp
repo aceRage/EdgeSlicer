@@ -7,7 +7,7 @@
 // part's blocks dropped. Every extrusion that is left must be the one of the complete print: same tool, same start and
 // end, same Z, with the filament primed exactly (nothing still retracted, nothing primed twice).
 // By object also: a part skipped half way or near its end, and a printer that ignores the change to the loaded filament.
-// On the printers with two nozzles (H2D, H2C): the nozzle that prints must have the target temperature of the complete print too.
+// On the printers with two nozzles (H2D, H2C) or a hotend rack (H3C, P3C): the nozzle that prints must have the target temperature of the complete print too.
 // On all Bambu printers: the fans must run as in the complete print.
 // The skipping is simulated, it was not tried on a printer.
 
@@ -400,7 +400,7 @@ std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const Nozzl
     const std::string name     = plate.printer;
     const std::string filament = "Bambu PLA Basic @BBL " + name;
     const bool        two_nozzles = name == "H2D" || name == "H2C";
-    const bool        small_bed   = name == "X1C" || name == "P2S"; // 256 mm
+    const bool        small_bed   = name == "X1C" || name == "P2S" || name == "P3C"; // 256 mm
     REQUIRE(b.printers.select_preset_by_name("Bambu Lab " + (name == "X1C" ? "X1 Carbon" : name) + " 0.4 nozzle", true));
     REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL " + name, true));
     REQUIRE(b.filaments.select_preset_by_name(filament, true));
@@ -879,4 +879,157 @@ TEST_CASE("Only a fan that an object's label blocks change is set again, before 
     CHECK(added(fans, { a, "M106 S70\n", end, "M620 S1A\n", "M106 S0\n", "M621 S1A\n", b, end }) == Lines{ "M106 P1 S0\n" });
     // Lines that only some printers run, and comments.
     CHECK(added(fans, { a, "M622 J1\n", "M106 S1\n", "M623\n", "; M106 S2\n", end, b, end }).empty());
+}
+
+namespace {
+
+// The printers with a hotend rack (H3C, P3C): a hotend per filament. M104 I<filament> names one, M104 without I is for the
+// one that prints. The targets at every extrusion of a part, the lines of `skipped`'s blocks dropped as in run(). repeated: counts
+// the slicer's timed pre-heats ("N0 W") that follow another one of that hotend at the same temperature.
+struct HotendState
+{
+    std::string        part;
+    int                tool;
+    std::map<int, int> targets; // by filament
+};
+
+std::vector<HotendState> run_hotends(const std::vector<Line> &lines, const std::string &skipped, int filaments, int from_block = 1,
+                                     bool ignore_loaded = false, size_t *repeated = nullptr)
+{
+    std::vector<HotendState> out;
+    std::map<int, int>       targets, pre_heated;
+    int                      tool     = -1;
+    bool                     ignoring = false;
+    for (const Line &l : lines) {
+        if (!skipped.empty() && l.block == skipped && l.block_no >= from_block)
+            continue;
+        if (ignore_loaded && l.text.rfind("M620 S", 0) == 0)
+            ignoring = std::atoi(l.text.c_str() + 6) == tool;
+        if (ignoring) {
+            ignoring = l.text.rfind("M621", 0) != 0;
+            continue;
+        }
+        if (l.text[0] == 'T' && is_tool_change_line(l.text)) {
+            if (const int t = std::atoi(l.text.c_str() + 1); t < filaments)
+                tool = t;
+            continue;
+        }
+        std::istringstream words(l.text);
+        std::string        command, w;
+        words >> command;
+        if (command == "M104" || command == "M109") {
+            int  filament = tool, temperature = -1;
+            bool pre_heat = false;
+            while (words >> w) {
+                if (w[0] == 'I')
+                    filament = std::atoi(w.c_str() + 1);
+                else if (w[0] == 'S')
+                    temperature = std::atoi(w.c_str() + 1);
+                else if (w == "W")
+                    pre_heat = true;
+            }
+            if (temperature >= 0) {
+                if (repeated != nullptr && pre_heat && pre_heated.count(filament) > 0 && pre_heated[filament] == temperature)
+                    ++*repeated;
+                pre_heated.erase(filament);
+                if (pre_heat)
+                    pre_heated[filament] = temperature;
+                targets[filament] = temperature;
+            }
+        } else if (command == "G1" || command == "G2" || command == "G3") {
+            bool   xy = false;
+            double e  = 0.;
+            while (words >> w) {
+                xy |= w[0] == 'X' || w[0] == 'Y';
+                if (w[0] == 'E')
+                    e = std::atof(w.c_str() + 1);
+            }
+            if (xy && e > 0. && !l.part.empty())
+                out.push_back({ l.part, tool, targets });
+        }
+    }
+    return out;
+}
+
+// Whichever part is skipped, from whichever of its blocks: the hotend that prints has the target of the complete print. By
+// layer the idle ones too.
+void check_hotend_temperatures(const std::string &gcode, size_t parts, const NozzlePlate &plate, int filaments)
+{
+    const std::vector<Line>        lines = read_lines(gcode);
+    const std::vector<HotendState> full  = run_hotends(lines, "", filaments);
+    std::map<std::string, int>     blocks;
+    size_t                         pre_heats_in_blocks = 0;
+    for (const Line &l : lines)
+        if (!l.block.empty()) {
+            blocks[l.block] = l.block_no;
+            pre_heats_in_blocks += l.text.rfind("M104 I", 0) == 0 && l.text.find(" N0 W") != std::string::npos ? 1 : 0;
+        }
+    REQUIRE(blocks.size() == parts);
+    REQUIRE(!full.empty());
+    // By layer there is something to lose.
+    if (!plate.by_object)
+        CHECK(pre_heats_in_blocks > 0);
+
+    for (size_t i = 0; i < parts; ++i) {
+        const std::string        skipped = PART_NAMES[i];
+        const int                last    = blocks[skipped];
+        std::vector<HotendState> expected;
+        std::copy_if(full.begin(), full.end(), std::back_inserter(expected), [&](const HotendState &x) { return x.part != skipped; });
+        for (int from_block : std::set<int>{ 1, std::min(2, last), (last + 1) / 2, std::max(1, last - 1), last })
+            for (bool ignore_loaded : { false, true }) {
+                INFO("skipping '" << skipped << "' from its block " << from_block << " of " << last << (ignore_loaded ? ", loaded filament ignored" : ""));
+                std::vector<HotendState> left = run_hotends(lines, skipped, filaments, from_block, ignore_loaded);
+                left.erase(std::remove_if(left.begin(), left.end(), [&](const HotendState &x) { return x.part == skipped; }), left.end());
+                REQUIRE(left.size() == expected.size());
+                size_t wrong_tool = 0, wrong_printing = 0, wrong_idle = 0;
+                for (size_t x = 0; x < left.size(); ++x) {
+                    const HotendState &a = left[x], &b = expected[x];
+                    const auto         ta = a.targets.find(b.tool), tb = b.targets.find(b.tool);
+                    const bool         same = (ta == a.targets.end() ? -1 : ta->second) == (tb == b.targets.end() ? -1 : tb->second);
+                    wrong_tool += a.tool != b.tool ? 1 : 0;
+                    wrong_printing += same ? 0 : 1;
+                    wrong_idle += same && a.targets != b.targets ? 1 : 0;
+                }
+                CHECK(wrong_tool == 0);
+                CHECK(wrong_printing == 0);
+                // By object the skipped part's own pre-cools are dropped with its changes.
+                if (!plate.by_object)
+                    CHECK(wrong_idle == 0);
+            }
+    }
+}
+
+} // namespace
+
+TEST_CASE("Skipping a part of a plate for a hotend rack leaves the hotends their temperatures", "[ToolChangeSkip][BambuPreCool]")
+{
+    // With a prime tower no line but the pre-heat sets the temperature of the hotend that is taken next.
+    const std::vector<std::pair<const char *, std::vector<NozzlePart>>> plates = {
+        { "one filament each", { { 1, 1, 1.6, 20. }, { 2, 2, 1.6, 20. }, { 1, 1, 1.6, 20. } } },
+        { "two filaments in some parts", { { 1, 2, 1.6, 20. }, { 2, 2, 1.6 }, { 1, 1, 1.6, 20. } } },
+        { "three filaments", { { 1, 2, 1.6, 20. }, { 3, 1, 1.6, 20. }, { 2, 3, 1.6, 20. } } },
+    };
+    for (const char *printer : { "H3C", "P3C" })
+        for (const auto &[name, parts] : plates)
+            for (int mode = 0; mode < 3; ++mode)
+                DYNAMIC_SECTION(printer << (mode == 0 ? ", by layer, " : mode == 1 ? ", by layer with a prime tower, " : ", by object, ") << name)
+                {
+                    const int         filaments = std::string(name) == "three filaments" ? 3 : 2;
+                    const NozzlePlate plate{ printer, std::vector<int>(size_t(filaments), 1), mode == 2, mode == 1 };
+                    check_hotend_temperatures(slice_nozzle_parts(parts, plate), parts.size(), plate, filaments);
+                }
+}
+
+TEST_CASE("One object on a plate for a hotend rack: no pre-heat is repeated", "[ToolChangeSkip][BambuPreCool]")
+{
+    for (const char *printer : { "H3C", "P3C" })
+        for (bool tower : { false, true })
+            DYNAMIC_SECTION(printer << (tower ? ", prime tower" : ", no tower"))
+            {
+                size_t     repeated = 0;
+                const auto lines    = read_lines(slice_nozzle_parts({ { 1, 2, 1.6, 20. } }, { printer, { 1, 1 }, false, tower }));
+                CHECK(std::count_if(lines.begin(), lines.end(), [](const auto &l) { return l.text.rfind("M632", 0) == 0; }) > 0);
+                CHECK(!run_hotends(lines, "", 2, 1, false, &repeated).empty());
+                CHECK(repeated == 0);
+            }
 }
