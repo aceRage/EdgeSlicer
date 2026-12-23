@@ -945,7 +945,9 @@ TEST_CASE("Skipping a part of a Bambu plate leaves the others their pressure adv
                     o.by_object        = mode == 2;
                     const std::string gcode = slice_parts(parts, o);
                     check_pressure_advance(gcode, parts);
-                    check_skipping_overrides(gcode, parts.size(), o);
+                    // With a prime tower the blocks are neutral only for parts with their own retraction or z-hop.
+                    if (!o.tower || set != 0)
+                        check_skipping_overrides(gcode, parts.size(), o);
                     // By object the part's own changes stay in its blocks, as without the overrides.
                     if (o.by_object)
                         CHECK(changes_in_blocks(gcode) == changes_in_blocks(slice_parts(plain, o)));
