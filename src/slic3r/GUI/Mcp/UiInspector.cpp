@@ -1207,6 +1207,12 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
                 if (kind != "list")
                     node.note = options_note(choices->labels, kListedOptions);
                 node.selection = choices->selected;
+                // What a preset list says about the row it shows (the preset's description) is a hover text only.
+                if (auto* ours = dynamic_cast<::ComboBox*>(w); ours != nullptr && choices->selected >= 0) {
+                    const std::string tip = into_u8(ours->GetItemTooltip(unsigned(choices->selected)));
+                    if (!tip.empty() && tip != choices->labels[std::size_t(choices->selected)])
+                        node.note += "; row tooltip: " + tip;
+                }
             }
         } else if (holds_secret(w))
             node.note = "value withheld";
