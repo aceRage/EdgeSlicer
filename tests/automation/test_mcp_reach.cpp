@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -155,4 +156,96 @@ TEST_CASE("layer_z and layer_z_range pick the first layer whose top reaches the 
     CHECK(pick(R"({"layer_z_range": [0.8, 0.4]})").code == "invalid_argument");
     CHECK(pick(R"({"layer_z_range": [0.4, 3]})").code == "out_of_range");
     CHECK(pick(R"({"layer_z_range": "0.4"})").code == "invalid_argument");
+}
+
+// ---- set_layer_height_profile's check (review fix 2026-12-18) ------------------------------------
+// The rules on made-up limits here; profiles the app makes itself (Adaptive, Smooth, ...) and the layer series an
+// accepted profile slices to are in slic3rutils_tests (mcp_reach_tools_tests.cpp): they need all of libslic3r.
+
+namespace {
+
+std::string profile_rule(const std::vector<double>& profile, const LayerProfileLimits& limits)
+{
+    return check_layer_height_profile(profile, limits).rule;
+}
+
+} // namespace
+
+TEST_CASE("a layer height profile is checked rule by rule", "[McpReach][VLH]")
+{
+    LayerProfileLimits limits;
+    limits.object_height = 20.;
+    limits.min_height    = 0.08;
+    limits.max_height    = 0.28;
+
+    CHECK(profile_rule({0, 0.2, 20, 0.2}, limits).empty());
+    CHECK(check_layer_height_profile({0, 0.2, 20, 0.2}, limits).ok());
+    // Equal z next to each other is a step, as Adaptive writes the first layer's top.
+    CHECK(profile_rule({0, 0.2, 0.2, 0.2, 0.2, 0.1, 20, 0.28}, limits).empty());
+    // Within the tolerances.
+    CHECK(profile_rule({0.0009, 0.2, 20.0009, 0.08}, limits).empty());
+    CHECK(profile_rule({0, 0.27999, 20, 0.08001}, limits).empty());
+
+    SECTION("pair count")
+    {
+        CHECK(profile_rule({0, 0.2}, limits) == "pair_count");
+        CHECK(profile_rule({0, 0.2, 20}, limits) == "pair_count");
+        CHECK(profile_rule({}, limits) == "pair_count");
+    }
+    SECTION("finite numbers")
+    {
+        const double inf = std::numeric_limits<double>::infinity();
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        CHECK(profile_rule({0, 0.2, 20, inf}, limits) == "finite");
+        CHECK(profile_rule({0, nan, 20, 0.2}, limits) == "finite");
+        CHECK(profile_rule({0, 0.2, inf, 0.2}, limits) == "finite");
+    }
+    SECTION("first z at 0")
+    {
+        CHECK(profile_rule({0.5, 0.2, 20, 0.2}, limits) == "first_z");
+        CHECK(profile_rule({-0.5, 0.2, 20, 0.2}, limits) == "first_z");
+    }
+    SECTION("z never goes down")
+    {
+        CHECK(profile_rule({0, 0.2, 10, 0.2, 5, 0.2, 20, 0.2}, limits) == "ascending");
+        const LayerProfileCheck check = check_layer_height_profile({0, 0.2, 10, 0.2, 5, 0.2, 20, 0.2}, limits);
+        CHECK(check.message.find("pair 2") != std::string::npos);
+    }
+    SECTION("last z at the object's top")
+    {
+        CHECK(profile_rule({0, 0.2, 10, 0.2}, limits) == "last_z");
+        CHECK(profile_rule({0, 0.2, 20.01, 0.2}, limits) == "last_z");
+        const LayerProfileCheck check = check_layer_height_profile({0, 0.2, 10, 0.2}, limits);
+        CHECK(check.message.find("20.000") != std::string::npos);
+    }
+    SECTION("heights within min / max")
+    {
+        CHECK(profile_rule({0, 0.2, 20, 0}, limits) == "height");
+        CHECK(profile_rule({0, -0.2, 20, 0.2}, limits) == "height");
+        CHECK(profile_rule({0, 1e-9, 20, 0.2}, limits) == "height");
+        CHECK(profile_rule({0, 0.2, 20, 0.3}, limits) == "height");
+        CHECK(profile_rule({0, 0.07, 20, 0.2}, limits) == "height");
+        const LayerProfileCheck check = check_layer_height_profile({0, 0.2, 20, 0.3}, limits);
+        CHECK(check.message.find("0.080") != std::string::npos);
+        CHECK(check.message.find("0.280") != std::string::npos);
+    }
+}
+
+TEST_CASE("a layer height profile is capped at kMaxLayerProfilePairs pairs", "[McpReach][VLH]")
+{
+    LayerProfileLimits limits;
+    limits.object_height = 20.;
+    limits.min_height    = 0.08;
+    limits.max_height    = 0.28;
+    auto profile_of = [](std::size_t pairs) {
+        std::vector<double> profile;
+        for (std::size_t i = 0; i < pairs; ++i) {
+            profile.push_back(20. * double(i) / double(pairs - 1));
+            profile.push_back(0.2);
+        }
+        return profile;
+    };
+    CHECK(kMaxLayerProfilePairs == 20000);
+    CHECK(profile_rule(profile_of(kMaxLayerProfilePairs), limits).empty());
+    CHECK(profile_rule(profile_of(kMaxLayerProfilePairs + 1), limits) == "pair_count");
 }

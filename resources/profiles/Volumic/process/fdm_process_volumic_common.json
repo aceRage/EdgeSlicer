@@ -72,7 +72,7 @@
 	"wall_infill_order": "inner wall/outer wall/infill",
 	"infill_direction": "45",
 	"sparse_infill_density": "25%",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"infill_combination": "1",
 	"infill_combination_max_layer_height": "75%",
 	"infill_anchor": "20%",

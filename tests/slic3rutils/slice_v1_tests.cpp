@@ -319,6 +319,25 @@ TEST_CASE("slice_v1 send preview: force lets an empty toolhead through, as the s
     CHECK(s.problems.empty());
 }
 
+TEST_CASE("slice_v1 send preview: a nozzle that does not fit is a problem, force or not", "[SliceV1][U1Nozzle]")
+{
+    SliceV1::Sheet s       = u1_sheet();
+    s.filaments[0].nozzle  = 0.6;
+    s.filaments[0].misfit  = "filament 1 was sliced for a 0.6 mm nozzle, but toolhead 1 has a 0.4 mm one";
+    s.targets[0].nozzle    = 0.4;
+    SliceV1::check_toolheads(s, true);
+    CHECK_FALSE(s.can_send);
+    REQUIRE(s.problems.size() == 1);
+    CHECK(s.problems[0] == std::vector<std::string>{ s.filaments[0].misfit });
+    const json j = SliceV1::sheet_json(s);
+    CHECK(j["problems"][0]["code"] == "mapping");
+    CHECK(j["filaments"][0]["nozzle"] == 0.6);
+    CHECK(j["targets"][0]["nozzle"] == 0.4);
+    // Unknown sizes are left out, so a sheet without them reads as it always did.
+    CHECK_FALSE(j["filaments"][1].contains("nozzle"));
+    CHECK_FALSE(j["targets"][1].contains("nozzle"));
+}
+
 TEST_CASE("slice_v1 send preview: a filament with no toolhead or one past the last is refused", "[SliceV1]")
 {
     SliceV1::Sheet s = u1_sheet();

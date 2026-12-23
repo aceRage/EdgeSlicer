@@ -184,7 +184,7 @@
 	"bottom_surface_filament_id": "0",
 	"sparse_infill_filament_id": "0",
 	"sparse_infill_line_width": "0.45",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"sparse_infill_speed": "270",
 	"speed_limit_to_height": "[[100,150,100,6000],[150,200,80,5500],[200,250,60,5000]]",
 	"speed_limit_to_height_enable": "0",

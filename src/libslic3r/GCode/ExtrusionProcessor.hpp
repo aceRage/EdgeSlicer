@@ -326,10 +326,32 @@ std::vector<ExtendedPoint> estimate_points_properties(const POINTS              
                         if (keep[1])
                             keep[1] = !same_speed_and_fan(cut[1].distance, keep[0] ? cut[0].distance : curr.distance) ||
                                       !same_speed_and_fan(cut[1].distance, next.distance);
-                        // Two cuts closer together than min_spacing would leave a micro segment between them, so only the
-                        // first is kept.
-                        if (keep[0] && keep[1] && (cut[1].position - cut[0].position).norm() <= min_spacing)
-                            keep[1] = false;
+                        // Two cuts closer together than min_spacing would leave a micro segment between them, so only
+                        // one is kept: the one that matters more, so that the line prints the same whichever way it
+                        // runs. First comes a cut that slows down or turns the fan on, and of two such the one that
+                        // turns the fan on, then the slower one. Of two that print alike, the first is kept.
+                        if (keep[0] && keep[1] && (cut[1].position - cut[0].position).norm() <= min_spacing) {
+                            auto rank = [&](float distance) {
+                                return slower_or_cooled(distance, 0.f) ? 2 : 0;
+                            };
+                            const int   rank0  = rank(cut[0].distance);
+                            const int   rank1  = rank(cut[1].distance);
+                            const bool  fan0   = fan_on(cut[0].distance);
+                            const bool  fan1   = fan_on(cut[1].distance);
+                            const float speed0 = distance_to_speed(cut[0].distance);
+                            const float speed1 = distance_to_speed(cut[1].distance);
+                            const bool  second_matters_more =
+                                rank1 != rank0 ? rank1 > rank0 :
+                                rank1 == 2     ? (fan1 != fan0 ? fan1 : speed1 < speed0 - 1.f) :
+                                                 false;
+                            if (second_matters_more) {
+                                keep[0] = false;
+                                // Without the first cut, the second lies between the line's two ends.
+                                keep[1] = !same_speed_and_fan(cut[1].distance, curr.distance) ||
+                                          !same_speed_and_fan(cut[1].distance, next.distance);
+                            } else
+                                keep[1] = false;
+                        }
                     }
                     for (int k = 0; k < 2; ++k)
                         if (keep[k])
