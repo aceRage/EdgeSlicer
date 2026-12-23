@@ -18,6 +18,8 @@ namespace Slic3r {
 // The prime/wipe tower (erWipeTower) is never retimed in ANY mode, including Mode C: its
 // speed is set for purge adhesion between materials, not for the layer-time band, and a
 // factor in either direction risks a failed tower.
+// Custom G-code (tool change purges, prime lines, anything between the CUSTOM_GCODE tags) and moves
+// without XY (unretractions) keep their F words in every mode too.
 //
 // Why the whole print is buffered, not a window of layers: the solvers are global. The
 // neighbour band chains, t[i] <= t[i-1] / (1 - v) in both directions, so one short layer
@@ -64,6 +66,12 @@ public:
     explicit LayerTimeSpeedSmoothingFilter(const PrintConfig &config);
 
     bool enabled() const { return m_mode != ltssmOff; }
+    // The layers are parsed and rewritten, so the tags below are read and removed.
+    bool rewrites_layers() const { return this->enabled() && !m_spiral_mode; }
+
+    // Lines around a custom G-code block. Only written when rewrites_layers(), and never leave this stage.
+    static constexpr const char *CUSTOM_GCODE_START_TAG = ";_LTSS_CUSTOM_GCODE_START";
+    static constexpr const char *CUSTOM_GCODE_END_TAG   = ";_LTSS_CUSTOM_GCODE_END";
 
     // Buffer one cooled layer. When last_layer is false the G-code is held and the return
     // is empty. When last_layer is true, all buffered layers are solved and rewritten.
@@ -76,6 +84,9 @@ public:
     std::string process_layer(std::string &&gcode);
 
     void reset();
+
+    // The filament the next pipeline starts with. Its tool command goes straight to the file, so the layers don't name it.
+    void set_current_extruder(unsigned int extruder_id) { m_current_extruder = extruder_id; }
 
     // Per-nozzle process P4: the filament each G-code tool prints when the G-code names assigned tools.
     void set_output_tool_filaments(std::vector<int> tool_filaments) { m_output_tool_filaments = std::move(tool_filaments); }
@@ -97,6 +108,7 @@ private:
     std::string flush();
 
     const PrintConfig             &m_config;
+    unsigned int                   m_current_extruder = 0;
     std::vector<int>               m_output_tool_filaments;
     LayerTimeSpeedSmoothMode       m_mode;
     LayerTimeSlowdownScope         m_slowdown_scope;

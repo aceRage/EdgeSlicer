@@ -407,6 +407,9 @@ public:
     // Process a template through the placeholder parser, collect error messages to be reported
     // inside the generated string and after the G-code export finishes.
     std::string     placeholder_parser_process(const std::string &name, const std::string &templ, unsigned int current_extruder_id, const DynamicConfig *config_override = nullptr);
+    // Tag custom G-code inside a layer for the layer time speed smoothing, which leaves its speeds alone and removes the
+    // tags. Unchanged when that stage does not rewrite the layers.
+    std::string     tag_custom_gcode(std::string gcode) const;
     bool            enable_cooling_markers() const { return m_enable_cooling_markers; }
     std::string     extrusion_role_to_string_for_parser(const ExtrusionRole &);
 
@@ -882,6 +885,8 @@ private:
     std::unique_ptr<MinLayerTimePause::Sites>      m_min_layer_pause_sites;
     // After CoolingBuffer / before FanMover. Null when mode is Off (streaming, no extra buffer).
     std::unique_ptr<LayerTimeSpeedSmoothingFilter> m_layer_time_speed_smoothing;
+    // True while a layer pipeline runs: the G-code generated then goes through that stage, the rest straight to the file.
+    bool                                           m_in_layer_pipeline { false };
     std::unique_ptr<SpiralVase>                    m_spiral_vase;
     // Edge (consistent layer time): see consistent_layer_time_target(). Set in _do_export before the CoolingBuffer.
     float                                          m_consistent_layer_time_target { 0.f };
