@@ -87,8 +87,14 @@ struct FileMeta
 // The nozzle diameter the G-code's tool `tool` (0-based) was sliced for, by the slicer's own rule
 // (physical_extruder_for_filament). 0 when the file does not say.
 double      sliced_nozzle(const FileMeta& meta, int tool);
+// The flow type that tool was sliced with: "standard" | "high_flow"; "" when the file does not say.
+std::string sliced_flow(const FileMeta& meta, int tool);
 // The tools a .gcode file changes to (its T<n> lines, 0-based): the ones it prints with. Reads the whole file.
 std::set<int> used_tools(const std::string& path);
+// A .gcode written before the footer listed the amounts by tool says "0 g" for a tool that prints (its
+// project moved filaments). Such amounts are dropped: which filaments print is then not known. Reads the
+// whole file.
+void        check_amounts(FileMeta& meta, const std::string& path);
 
 // The slicer's own comment lines in the head and tail of a .gcode file ("; printer_model = ...",
 // "; nozzle_diameter = 0.4,0.4", "; filament_type = PLA;PETG", "; filament_colour = ...",

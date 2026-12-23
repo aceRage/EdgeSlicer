@@ -77,8 +77,12 @@ Plan plan(const PlateJob& plate, const Choice& choice)
     for (double d : plate.nozzles)
         if (std::isfinite(d) && d > 0) nozzles.push_back(d);
     json fil = json::array();
-    for (const Filament& f : plate.filaments)
+    for (const Filament& f : plate.filaments) {
         fil.push_back({ { "index", f.index }, { "type", f.type }, { "colour", f.colour }, { "grams", std::isfinite(f.grams) ? f.grams : 0.0 } });
+        if (f.tool >= 0) fil.back()["tool"] = f.tool;
+        if (std::isfinite(f.nozzle) && f.nozzle > 0) fil.back()["nozzle"] = f.nozzle;
+        if (!f.flow.empty()) fil.back()["flow"] = f.flow;
+    }
 
     std::string title = trim(plate.plate_name);
     if (title.empty()) title = trim(plate.project_title);
