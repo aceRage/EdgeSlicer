@@ -1,5 +1,7 @@
 #include <catch2/catch.hpp>
 
+#include "plain_wx_app.hpp"
+
 // Live UI-theme switching (GUI_App::apply_theme_live): the parts that do not need the slicer. What a
 // theme hands over is reset and reloaded as one (Theme::apply), and the colours UpdateDarkUI painted
 // on windows go back to what they were before the next theme is applied (WindowColourStash), because
@@ -75,17 +77,6 @@ ThemePack::Spec light_theme()
     spec.palette["panel_bg"]  = "#445566"; // #F8F8F8 and more, but not #FFFFFF
     spec.palette["window_bg"] = "#EEDDCC";
     return spec;
-}
-
-void ensure_wx_gui()
-{
-    if (wxApp::GetInstance() != nullptr)
-        return;
-    wxApp::SetInstance(new wxApp());
-    static wxChar  arg0[] = wxT("slic3rutils_tests");
-    static wxChar* argv[] = {arg0, nullptr};
-    static int     argc   = 1;
-    REQUIRE(wxEntryStart(argc, argv));
 }
 
 // What GUI_App::UpdateDarkUI does to a window in the light look, through the stash it keeps.
@@ -251,7 +242,7 @@ TEST_CASE("theme colour map: one themed colour stands for several stock ones", "
 
 TEST_CASE("window colour stash: theme A to theme B to Default leaves the stock colours", "[ThemeLive]")
 {
-    ensure_wx_gui();
+    PlainWxApp wx_app;
     ThemeDir themes;
     themes.save("live-a", dark_theme());
     themes.save("live-b", light_theme());
@@ -315,7 +306,7 @@ TEST_CASE("window colour stash: theme A to theme B to Default leaves the stock c
 
 TEST_CASE("window colour stash: a colour set by somebody else is left alone", "[ThemeLive]")
 {
-    ensure_wx_gui();
+    PlainWxApp wx_app;
     ThemeDir themes;
     themes.save("live-a", dark_theme());
     themes.save("live-b", light_theme());
@@ -343,7 +334,7 @@ TEST_CASE("window colour stash: a colour set by somebody else is left alone", "[
 
 TEST_CASE("window colour stash: a window that had no colour of its own gets that back", "[ThemeLive]")
 {
-    ensure_wx_gui();
+    PlainWxApp wx_app;
     auto* frame = new wxFrame(nullptr, wxID_ANY, "t");
     auto* panel = new wxPanel(frame);
     REQUIRE_FALSE(panel->UseBgCol());
@@ -365,7 +356,7 @@ TEST_CASE("window colour stash: a window that had no colour of its own gets that
 
 TEST_CASE("window colour stash: an entry goes with its window", "[ThemeLive]")
 {
-    ensure_wx_gui();
+    PlainWxApp wx_app;
     ThemeDir themes;
     themes.save("live-a", dark_theme());
 

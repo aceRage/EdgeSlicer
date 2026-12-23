@@ -17,7 +17,7 @@ json answer()
     return json::parse(R"({
         "filament_color": [14236203, 16119285], "filament_color_rgba": ["#D93A2B", "#F5F5F5"],
         "filament_color_multi": [{"colors": ["D93A2B"], "mode": 0, "nums": 1}, {"colors": ["F5F5F5"], "mode": 0, "nums": 1}],
-        "filament_type": ["PLA", "PETG"], "filament_weight": [6.5, 7.25], "filament_used_mm": [2193.2, 2238.8],
+        "filament_type": ["PLA", "PETG"], "filament_volume_type": ["high_flow", "standard"], "filament_weight": [6.5, 7.25], "filament_used_mm": [2193.2, 2238.8],
         "filament_weight_total": 13.75, "nozzle_info": ["0.4", "0.6", "0.4", "0.4"], "nozzle_diameters": ["0.4", "0.6", "0.4", "0.4"],
         "filament_extruder_map": {"0": "2", "1": "0"}, "filename": "a.gcode"})");
 }
@@ -32,6 +32,7 @@ TEST_CASE("Device page: two swapped filaments are listed by the G-code's tools",
     CHECK(a["filament_color"] == json({ 16119285, 14236203 }));
     CHECK(a["filament_color_multi"][0]["colors"][0] == "F5F5F5");
     CHECK(a["filament_type"] == json({ "PETG", "PLA" }));
+    CHECK(a["filament_volume_type"] == json({ "standard", "high_flow" }));
     CHECK(a["filament_weight"] == json({ 7.25, 6.5 }));
     CHECK(a["filament_used_mm"] == json({ 2238.8, 2193.2 }));
     CHECK(a["filament_extruder_map"] == json({ { "0", "0" }, { "1", "2" } })); // red (T1) was put on toolhead 3

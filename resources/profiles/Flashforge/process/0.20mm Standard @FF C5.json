@@ -45,7 +45,7 @@
     "seam_slope_conditional": "1",
     "seam_slope_inner_walls": "1",
     "small_perimeter_speed": "30",
-    "sparse_infill_pattern": "grid",
+    "sparse_infill_pattern": "crosshatch",
     "support_bottom_z_distance": "0.2",
     "support_interface_bottom_layers": "0",
     "support_interface_spacing": "0.2",
