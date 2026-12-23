@@ -684,8 +684,11 @@ TEST_CASE("Skipping an object on a Bambu printer leaves the acceleration near ov
                 bool keep = true;
                 for (const Move &m : read_moves(block))
                     keep &= !m.extrudes() || plate_of(m) != skipped;
-                if (keep)
-                    left += block;
+                // The comments stay: a line type may be named in the block that is dropped.
+                std::istringstream lines(block);
+                while (std::getline(lines, line))
+                    if (keep || line.rfind(";", 0) == 0)
+                        left += line + "\n";
                 block.clear();
                 in_block = false;
             }
