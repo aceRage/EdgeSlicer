@@ -24,13 +24,15 @@ public:
             m_retracted     = 0;
         }
         m_restart_extra = 0;
+        m_toolchange_extra_pending = false;
         m_absolute_E    = 0;
     }
 
     unsigned int id() const { return m_id; }
 
     double extrude(double dE);
-    double retract(double length, double restart_extra);
+    // toolchange: the retraction of a tool change. Its restart_extra is kept until the filament is unretracted.
+    double retract(double length, double restart_extra, bool toolchange = false);
     // extra: added to a non-zero unretract (Bambu Studio's extra_retract), counted as extruded.
     double unretract(double extra = 0.);
     double E() const { return m_share_extruder ? m_share_E : m_E; }
@@ -79,6 +81,8 @@ public:
     bool   use_firmware_retraction() const;
 
 private:
+    void   store_restart_extra(double restart_extra, bool toolchange);
+
     // Private constructor to create a key for a search in std::set.
     Extruder(unsigned int id) : m_id(id) {}
 
@@ -94,6 +98,8 @@ private:
     double       m_retracted;
     // When retracted, this value stores the extra amount of priming on deretraction.
     double       m_restart_extra;
+    // m_restart_extra is the one of a tool change that was not primed yet.
+    bool         m_toolchange_extra_pending;
     double       m_e_per_mm3;
 
     // BBS.

@@ -48,8 +48,8 @@ double Extruder::extrude(double dE)
    this method is a no-op.
    The restart_extra argument sets the extra length to be used for
    unretraction. Unless the length is zero, any restart_extra value supplied
-   will overwrite the previous one if any. */
-double Extruder::retract(double length, double restart_extra)
+   will overwrite the previous one if any, but see store_restart_extra(). */
+double Extruder::retract(double length, double restart_extra, bool toolchange)
 {
     // BBS
     if (m_share_extruder) {
@@ -67,7 +67,7 @@ double Extruder::retract(double length, double restart_extra)
         // (sets it only inside `to_retract > 0`, losing the extra after a wipe) or BambuStudio (its
         // `length + EPSILON >= retracted` guard still primes the extra with a zero length).
         if (length > EPSILON)
-            m_restart_extra = restart_extra;
+            this->store_restart_extra(restart_extra, toolchange);
         return to_retract;
     } else {
         // in case of relative E distances we always reset to 0 before any output
@@ -80,9 +80,21 @@ double Extruder::retract(double length, double restart_extra)
             m_retracted     += to_retract;
         }
         if (length > EPSILON)
-            m_restart_extra = restart_extra;
+            this->store_restart_extra(restart_extra, toolchange);
         return to_retract;
     }
+}
+
+// The first travel after a tool change retracts like any other. The filament is already retracted by the tool change
+// then, so that travel must not replace the tool change's extra length with its own before it was primed.
+// (Bambu Studio keeps it when the later retraction is the shorter one, PrusaSlicer when nothing is left to retract.)
+void Extruder::store_restart_extra(double restart_extra, bool toolchange)
+{
+    if (m_toolchange_extra_pending && !toolchange)
+        return;
+    m_restart_extra            = restart_extra;
+    // With no extra length for tool changes the travel's own one applies, as it always did.
+    m_toolchange_extra_pending = toolchange && restart_extra != 0.;
 }
 
 double Extruder::unretract(double extra)
@@ -95,6 +107,7 @@ double Extruder::unretract(double extra)
         this->extrude(dE);
         m_share_retracted     = 0.;
         m_restart_extra = 0.;
+        m_toolchange_extra_pending = false;
         return dE;
     } else {
         double dE = m_retracted + m_restart_extra;
@@ -103,6 +116,7 @@ double Extruder::unretract(double extra)
         this->extrude(dE);
         m_retracted     = 0.;
         m_restart_extra = 0.;
+        m_toolchange_extra_pending = false;
         return dE;
     }
 }
@@ -113,7 +127,9 @@ void Extruder::set_retracted(double retracted, double restart_extra)
 {
     if (retracted < - EPSILON)
         throw Slic3r::RuntimeError("Custom G-code reports negative z_retracted.");
-    if (restart_extra < - EPSILON)
+    // The extra length still pending, handed back as it was, may be negative (retract_restart_extra_toolchange).
+    const bool same_extra = std::abs(restart_extra - m_restart_extra) < EPSILON;
+    if (restart_extra < - EPSILON && !same_extra)
         throw Slic3r::RuntimeError("Custom G-code reports negative z_restart_extra.");
 
     // Custom G-code writes e_retracted through this setter. On SEMM the live retract
@@ -121,10 +137,14 @@ void Extruder::set_retracted(double retracted, double restart_extra)
     double &retracted_state = m_share_extruder ? m_share_retracted : m_retracted;
     if (retracted > EPSILON) {
         retracted_state = retracted;
-        m_restart_extra = restart_extra < EPSILON ? 0 : restart_extra;
+        if (!same_extra) {
+            m_restart_extra            = restart_extra < EPSILON ? 0 : restart_extra;
+            m_toolchange_extra_pending = false;
+        }
     } else {
-        retracted_state = 0;
-        m_restart_extra = 0;
+        retracted_state            = 0;
+        m_restart_extra            = 0;
+        m_toolchange_extra_pending = false;
     }
 }
 

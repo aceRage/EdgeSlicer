@@ -49,6 +49,7 @@ add_executable(${_TEST_NAME}_tests
 	test_gcode_file_header.cpp
 	test_tower_labels_and_order.cpp
 	test_tool_change_skip_block.cpp
+	test_toolchange_restart_extra.cpp
 	test_small_print_options.cpp
 	test_locked_zag_width_validation.cpp
 	test_preload_validate.cpp

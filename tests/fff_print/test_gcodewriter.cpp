@@ -1458,3 +1458,51 @@ TEST_CASE("A lifted nozzle keeps its height over a detour around a concave part"
     CHECK(count_descending_travels(out) == 0);
     CHECK(count_travels_after_descent(out) == 0);
 }
+
+TEST_CASE("The extra length of a tool change is kept until it is primed", "[GCodeWriter][Retraction]")
+{
+    GCodeWriter writer;
+    writer.config.single_extruder_multi_material.value    = false;
+    writer.config.use_relative_e_distances.value          = true;
+    writer.config.retraction_length.values                = {0.8, 0.8};
+    writer.config.retract_restart_extra.values            = {0.1, 0.1};
+    writer.config.retract_length_toolchange.values        = {3., 3.};
+    writer.config.retract_restart_extra_toolchange.values = {-0.8, 0.5};
+    writer.config.retract_before_wipe.values              = {0., 0.};
+    writer.set_extruders({0, 1});
+    writer.toolchange(0);
+    writer.retract_for_toolchange();
+    writer.toolchange(1);
+    writer.retract();
+    CHECK_THAT(writer.extruder()->unretract(), WithinAbs(0.8 + 0.1, 1e-9)); // first use of tool 1
+    writer.retract_for_toolchange();
+    writer.toolchange(0);
+
+    SECTION("a travel after the change") {
+        CHECK(writer.retract().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(3. - 0.8, 1e-9));
+        // The next travel primes its own again.
+        writer.retract();
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(0.8 + 0.1, 1e-9));
+    }
+    SECTION("a travel that retracts further than the change") {
+        writer.config.retraction_length.values = {4., 4.};
+        CHECK_FALSE(writer.retract().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(4. - 0.8, 1e-9));
+    }
+    SECTION("a tool changed away again before it printed") {
+        CHECK(writer.retract().empty());
+        CHECK(writer.retract_for_toolchange().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(3. - 0.8, 1e-9));
+    }
+    SECTION("custom G-code that changes the retraction only") {
+        writer.extruder()->set_retracted(2., writer.extruder()->restart_extra()); // negative, but not its own
+        CHECK(writer.retract().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(2. - 0.8, 1e-9));
+    }
+    SECTION("custom G-code that sets the extra length") {
+        writer.extruder()->set_retracted(3., 0.3);
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(3.3, 1e-9));
+        CHECK_THROWS(writer.extruder()->set_retracted(3., -0.3));
+    }
+}
