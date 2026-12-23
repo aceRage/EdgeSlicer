@@ -14,6 +14,7 @@
 #include "I18N.hpp"
 #include "GUI.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/RealisticEnvMaps.hpp"
 #include "libslic3r/Utils.hpp"
@@ -1641,6 +1642,10 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
                 wxGetApp().plater()->get_notification_manager()->bbl_close_seqprintinfo_notification();
         }
 
+        // Infill vibration notice: shown or closed at once for the plate sliced last.
+        if (param == INFILL_VIBRATION_WARN_CONFIG_KEY && wxGetApp().plater())
+            wxGetApp().plater()->sync_infill_vibration_notification();
+
         // Ultra: the archive's folder and retention only mean anything while it is on.
         if (param == "ultra_gcode_archive") {
             bool pbool = checkbox->GetValue();
@@ -2988,6 +2993,10 @@ wxWindow* PreferencesDialog::create_page_slicing()
         _L("If enabled, a dialog asks for the dimensions of a primitive shape before it is added."), 50, "enable_primitive_size_dialog"));
     add_row(sec, create_item_checkbox(_L("Show print-by-object caution notices"), row(sec),
         _L("Show the advisory notices suggesting auto-arrange, and the pre-slice caution, when Print sequence is set to \"By object\". Turn off here or via \"Do not show again\" on the notice itself."), 50, "show_print_by_object_caution"));
+    add_row(sec, create_item_checkbox(_L("Warn when infill can make the printer vibrate"), row(sec),
+        _L("After slicing, show a notice when Gyroid, Honeycomb or 3D Honeycomb sparse infill prints at 10000 mm/s² or more, "
+           "which can make the printer vibrate and get noisy. It is advice only and never stops a slice or a print."),
+        50, INFILL_VIBRATION_WARN_CONFIG_KEY));
     add_row(sec, create_item_checkbox(_L("Allow high/low temperature filament mixing"), row(sec), _L("If enabled, allows printing with both high-temperature and low-temperature filaments simultaneously."), 50, "allow_filament_temp_mixing",
         [this](bool new_val, bool old_val) -> bool {
             // Only confirm when turning ON; allow turning OFF without dialog.

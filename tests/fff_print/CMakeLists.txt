@@ -7,6 +7,7 @@ add_executable(${_TEST_NAME}_tests
 	test_extrusion_processor.cpp
 	test_height_slowdown.cpp
 	test_infill_retraction_mode.cpp
+	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
 	test_fill.cpp
 	test_lightning_regions.cpp
@@ -16,6 +17,8 @@ add_executable(${_TEST_NAME}_tests
 	test_small_area_infill_flow_compensation.cpp
 	test_gcode.cpp
 	test_cooling.cpp
+	test_filament_max_print_speed.cpp
+	test_adaptive_flow_table_gcode.cpp
 	test_layer_time_smoothing_custom_gcode.cpp
 	test_bambu_cooling.cpp
 	test_mass_limited_acceleration.cpp
@@ -180,6 +183,7 @@ add_executable(${_TEST_NAME}_tests
 	test_layer_time_smoothing_filament.cpp
 	test_layer_time_spread_gcode.cpp
 	test_consistent_layer_time.cpp
+	test_consistent_layer_time_dip.cpp
 	)
 # libslic3r_cgal links CGAL privately, so the GMP/MPFR libraries are needed at link time.
 # They are not propagated to this test target; find them under the deps prefix or the

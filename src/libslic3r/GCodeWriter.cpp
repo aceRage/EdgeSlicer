@@ -288,7 +288,7 @@ std::string GCodeWriter::set_temperature(unsigned int temperature, GCodeFlavor f
     return gcode.str();
 }
 
-std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, int tool) const
+int GCodeWriter::temperature_tool(int tool) const
 {
     // set tool to -1 to make sure we won't emit T parameter for single extruder or SEMM
     if (!this->multiple_extruders || m_single_extruder_multi_material)
@@ -296,7 +296,12 @@ std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, in
     // Per-nozzle process P4: the T a filament's temperature names is the tool the G-code names for it.
     if (tool >= 0)
         tool = int(this->output_tool(unsigned(tool)));
-    return set_temperature(temperature, this->config.gcode_flavor, wait, tool);
+    return tool;
+}
+
+std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, int tool) const
+{
+    return set_temperature(temperature, this->config.gcode_flavor, wait, this->temperature_tool(tool));
 }
 
 // BBS
