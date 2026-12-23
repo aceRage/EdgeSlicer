@@ -225,7 +225,8 @@ double calculate_infill_rotation_angle(const PrintObject* object,
             case 2: negvalue -= sin(negvalue * PI * 2.) / (PI * 4.); break; // n-joint, sinus, vertical start, lazy
             case 3: negvalue += sin(negvalue * PI * 2.) / (PI * 2.); break; // Z-joint, sinus, horizontal start
             case 4: negvalue += sin(negvalue * PI * 2.) / (PI * 4.); break; // z-joint, sinus, horizontal start, lazy
-            case 5: negvalue = asin(negvalue * 2. - 1.) / PI + 0.5; break;  // $-joint, arcsin
+            // EdgeSlicer: the last layer of a range can end past it (negvalue above 1), where asin() is not a number.
+            case 5: negvalue = asin(std::clamp(negvalue * 2. - 1., -1., 1.)) / PI + 0.5; break; // $-joint, arcsin
             case 6: negvalue = sin(negvalue * PI / 2.); break;              // L-joint, quarter of circle, horizontal start
             case 7: negvalue = 1. - cos(negvalue * PI / 2.); break;         // l-joint, quarter of circle, vertical start
             case 8: negvalue = 1. - pow(1. - negvalue, 2); break;           // U-joint, squared, x2
