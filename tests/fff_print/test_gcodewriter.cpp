@@ -1506,3 +1506,36 @@ TEST_CASE("The extra length of a tool change is kept until it is primed", "[GCod
         CHECK_THROWS(writer.extruder()->set_retracted(3., -0.3));
     }
 }
+
+TEST_CASE("One nozzle: the extra length of a tool change goes to the next filament", "[GCodeWriter][Retraction]")
+{
+    GCodeWriter writer;
+    writer.config.single_extruder_multi_material.value    = true;
+    writer.config.use_relative_e_distances.value          = true;
+    writer.config.retraction_length.values                = {0.8, 0.8};
+    writer.config.retract_restart_extra.values            = {0., 0.};
+    writer.config.retract_length_toolchange.values        = {5., 5.};
+    writer.config.retract_restart_extra_toolchange.values = {-3., 0.5};
+    writer.config.retract_before_wipe.values              = {0., 0.};
+    writer.set_extruders({0, 1});
+    const bool travel = GENERATE(false, true); // before the filament is unretracted: a travel, or the prime tower at once
+    CAPTURE(travel);
+
+    writer.toolchange(0);
+    for (int i = 0; i < 2; ++i) {
+        writer.retract_for_toolchange();
+        writer.toolchange(1);
+        if (travel)
+            CHECK(writer.retract().empty());
+        CHECK_THAT(writer.extruders()[0].restart_extra(), WithinAbs(-3., 1e-9));
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(5. - 3., 1e-9));
+        CHECK_THAT(writer.extruders()[0].restart_extra(), WithinAbs(0., 1e-9));
+        writer.retract_for_toolchange();
+        writer.toolchange(0);
+        if (travel)
+            CHECK(writer.retract().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(5. + 0.5, 1e-9));
+        writer.retract();
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(0.8, 1e-9));
+    }
+}

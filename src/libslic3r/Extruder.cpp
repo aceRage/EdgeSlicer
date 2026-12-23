@@ -7,6 +7,8 @@ namespace Slic3r {
 
 double Extruder::m_share_E = 0.;
 double Extruder::m_share_retracted = 0.;
+double Extruder::m_share_restart_extra = 0.;
+bool   Extruder::m_share_toolchange_extra_pending = false;
 
 Extruder::Extruder(unsigned int id, GCodeConfig *config, bool share_extruder) :
     m_id(id),
@@ -90,24 +92,27 @@ double Extruder::retract(double length, double restart_extra, bool toolchange)
 // (Bambu Studio keeps it when the later retraction is the shorter one, PrusaSlicer when nothing is left to retract.)
 void Extruder::store_restart_extra(double restart_extra, bool toolchange)
 {
-    if (m_toolchange_extra_pending && !toolchange)
+    bool &pending = m_share_extruder ? m_share_toolchange_extra_pending : m_toolchange_extra_pending;
+    if (pending && !toolchange)
         return;
-    m_restart_extra            = restart_extra;
+    (m_share_extruder ? m_share_restart_extra : m_restart_extra) = restart_extra;
     // With no extra length for tool changes the travel's own one applies, as it always did.
-    m_toolchange_extra_pending = toolchange && restart_extra != 0.;
+    pending = toolchange && restart_extra != 0.;
 }
 
 double Extruder::unretract(double extra)
 {
     // BBS
     if (m_share_extruder) {
-        double dE = m_share_retracted + m_restart_extra;
+        // The extra length goes with the retraction it was asked for: a tool change retracts with the old filament
+        // and unretracts with the new one.
+        double dE = m_share_retracted + m_share_restart_extra;
         if (dE != 0.)
             dE += extra;
         this->extrude(dE);
         m_share_retracted     = 0.;
-        m_restart_extra = 0.;
-        m_toolchange_extra_pending = false;
+        m_share_restart_extra = 0.;
+        m_share_toolchange_extra_pending = false;
         return dE;
     } else {
         double dE = m_retracted + m_restart_extra;
@@ -128,7 +133,9 @@ void Extruder::set_retracted(double retracted, double restart_extra)
     if (retracted < - EPSILON)
         throw Slic3r::RuntimeError("Custom G-code reports negative z_retracted.");
     // The extra length still pending, handed back as it was, may be negative (retract_restart_extra_toolchange).
-    const bool same_extra = std::abs(restart_extra - m_restart_extra) < EPSILON;
+    double    &pending_extra = m_share_extruder ? m_share_restart_extra : m_restart_extra;
+    bool      &pending       = m_share_extruder ? m_share_toolchange_extra_pending : m_toolchange_extra_pending;
+    const bool same_extra    = std::abs(restart_extra - pending_extra) < EPSILON;
     if (restart_extra < - EPSILON && !same_extra)
         throw Slic3r::RuntimeError("Custom G-code reports negative z_restart_extra.");
 
@@ -138,13 +145,13 @@ void Extruder::set_retracted(double retracted, double restart_extra)
     if (retracted > EPSILON) {
         retracted_state = retracted;
         if (!same_extra) {
-            m_restart_extra            = restart_extra < EPSILON ? 0 : restart_extra;
-            m_toolchange_extra_pending = false;
+            pending_extra = restart_extra < EPSILON ? 0 : restart_extra;
+            pending       = false;
         }
     } else {
-        retracted_state            = 0;
-        m_restart_extra            = 0;
-        m_toolchange_extra_pending = false;
+        retracted_state = 0;
+        pending_extra   = 0;
+        pending         = false;
     }
 }
 

@@ -209,6 +209,33 @@ TEST_CASE("Tool changer: a tool comes back with its extra length on restart", "[
     CHECK(read_feed(slice_two_filaments(none), none).lines == feed.lines);
 }
 
+TEST_CASE("One nozzle: every filament change primes the extra length of the filament that was retracted", "[ToolchangeRestartExtra]")
+{
+    Options o;
+    o.shared_nozzle = true;
+    o.tower         = GENERATE(Tower::None, Tower::Type1, Tower::Type2);
+    o.by_object     = GENERATE(false, true);
+    o.extra         = GENERATE(std::vector<double>{ -0.8, 0.5 }, std::vector<double>{ 0.5, 0.5 }, std::vector<double>{ -3., -3. });
+    if (o.tower != Tower::None && o.by_object)
+        return;
+    CAPTURE(int(o.tower), o.by_object, o.extra[0], o.extra[1]);
+
+    const Feed feed = read_feed(slice_two_filaments(o), o);
+    REQUIRE(feed.changes.size() >= 10);
+    double sum = 0.;
+    for (const Change &change : feed.changes) {
+        INFO("T" << change.from << " -> T" << change.to << (change.first ? ", first load" : ""));
+        CHECK(change.extra == Approx(o.extra[change.from]).margin(2e-3));
+        sum += o.extra[change.from];
+    }
+    CHECK(feed.unbalanced == 0);
+    CHECK(feed.unprinted - feed.left == Approx(sum).margin(0.05));
+
+    Options none = o;
+    none.extra   = { 0., 0. };
+    CHECK(read_feed(slice_two_filaments(none), none).lines == feed.lines);
+}
+
 TEST_CASE("Tool changer: the extra length on restart with absolute E", "[ToolchangeRestartExtra]")
 {
     Options o;

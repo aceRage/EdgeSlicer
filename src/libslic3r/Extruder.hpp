@@ -19,6 +19,8 @@ public:
         if (m_share_extruder) {
             m_share_E = 0.;
             m_share_retracted = 0.;
+            m_share_restart_extra = 0.;
+            m_share_toolchange_extra_pending = false;
         } else {
             m_E             = 0;
             m_retracted     = 0;
@@ -54,7 +56,7 @@ public:
     // matches retract()/unretract(). Edge keeps one static, not Orca's per-physical vector.
     double retracted() const { return m_share_extruder ? m_share_retracted : m_retracted; }
     // Get extra retraction planned after
-    double restart_extra() const { return m_restart_extra; }
+    double restart_extra() const { return m_share_extruder ? m_share_restart_extra : m_restart_extra; }
     // Setters for the PlaceholderParser.
     // Set current extruder position. Only applicable with absolute extruder addressing.
     void   set_position(double e) { m_E = e; }
@@ -107,6 +109,8 @@ private:
     bool          m_share_extruder;
     static double m_share_E;
     static double m_share_retracted;
+    static double m_share_restart_extra;
+    static bool   m_share_toolchange_extra_pending;
 };
 
 // Sort Extruder objects by the extruder id by default.
