@@ -232,6 +232,7 @@ add_executable(${_TEST_NAME}_tests
     imgui_decimal_separator_tests.cpp
     emboss_style_preview_tests.cpp
     printers_monitor_tests.cpp
+    profile_description_tests.cpp
     worklist_tests.cpp
     worklist_store_tests.cpp
     worklist_page_tests.cpp
