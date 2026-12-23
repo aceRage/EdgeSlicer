@@ -947,6 +947,54 @@ std::vector<HotendState> run_hotends(const std::vector<Line> &lines, const std::
     return out;
 }
 
+// Whichever part is skipped, from whichever of its blocks: the hotend that prints has the target of the complete print. By
+// layer the idle ones too.
+void check_hotend_temperatures(const std::string &gcode, size_t parts, const NozzlePlate &plate, int filaments)
+{
+    const std::vector<Line>        lines = read_lines(gcode);
+    const std::vector<HotendState> full  = run_hotends(lines, "", filaments);
+    std::map<std::string, int>     blocks;
+    size_t                         pre_heats_in_blocks = 0;
+    for (const Line &l : lines)
+        if (!l.block.empty()) {
+            blocks[l.block] = l.block_no;
+            pre_heats_in_blocks += l.text.rfind("M104 I", 0) == 0 && l.text.find(" N0 W") != std::string::npos ? 1 : 0;
+        }
+    REQUIRE(blocks.size() == parts);
+    REQUIRE(!full.empty());
+    // By layer there is something to lose.
+    if (!plate.by_object)
+        CHECK(pre_heats_in_blocks > 0);
+
+    for (size_t i = 0; i < parts; ++i) {
+        const std::string        skipped = PART_NAMES[i];
+        const int                last    = blocks[skipped];
+        std::vector<HotendState> expected;
+        std::copy_if(full.begin(), full.end(), std::back_inserter(expected), [&](const HotendState &x) { return x.part != skipped; });
+        for (int from_block : std::set<int>{ 1, std::min(2, last), (last + 1) / 2, std::max(1, last - 1), last })
+            for (bool ignore_loaded : { false, true }) {
+                INFO("skipping '" << skipped << "' from its block " << from_block << " of " << last << (ignore_loaded ? ", loaded filament ignored" : ""));
+                std::vector<HotendState> left = run_hotends(lines, skipped, filaments, from_block, ignore_loaded);
+                left.erase(std::remove_if(left.begin(), left.end(), [&](const HotendState &x) { return x.part == skipped; }), left.end());
+                REQUIRE(left.size() == expected.size());
+                size_t wrong_tool = 0, wrong_printing = 0, wrong_idle = 0;
+                for (size_t x = 0; x < left.size(); ++x) {
+                    const HotendState &a = left[x], &b = expected[x];
+                    const auto         ta = a.targets.find(b.tool), tb = b.targets.find(b.tool);
+                    const bool         same = (ta == a.targets.end() ? -1 : ta->second) == (tb == b.targets.end() ? -1 : tb->second);
+                    wrong_tool += a.tool != b.tool ? 1 : 0;
+                    wrong_printing += same ? 0 : 1;
+                    wrong_idle += same && a.targets != b.targets ? 1 : 0;
+                }
+                CHECK(wrong_tool == 0);
+                CHECK(wrong_printing == 0);
+                // By object the skipped part's own pre-cools are dropped with its changes.
+                if (!plate.by_object)
+                    CHECK(wrong_idle == 0);
+            }
+    }
+}
+
 } // namespace
 
 TEST_CASE("Skipping a part of a plate for a hotend rack leaves the hotends their temperatures", "[ToolChangeSkip][BambuPreCool]")
@@ -964,48 +1012,7 @@ TEST_CASE("Skipping a part of a plate for a hotend rack leaves the hotends their
                 {
                     const int         filaments = std::string(name) == "three filaments" ? 3 : 2;
                     const NozzlePlate plate{ printer, std::vector<int>(size_t(filaments), 1), mode == 2, mode == 1 };
-                    const std::vector<Line>        lines = read_lines(slice_nozzle_parts(parts, plate));
-                    const std::vector<HotendState> full  = run_hotends(lines, "", filaments);
-                    std::map<std::string, int>     blocks;
-                    size_t                         pre_heats_in_blocks = 0;
-                    for (const Line &l : lines)
-                        if (!l.block.empty()) {
-                            blocks[l.block] = l.block_no;
-                            pre_heats_in_blocks += l.text.rfind("M104 I", 0) == 0 && l.text.find(" N0 W") != std::string::npos ? 1 : 0;
-                        }
-                    REQUIRE(blocks.size() == parts.size());
-                    REQUIRE(!full.empty());
-                    // By layer there is something to lose.
-                    if (!plate.by_object)
-                        CHECK(pre_heats_in_blocks > 0);
-
-                    for (size_t i = 0; i < parts.size(); ++i) {
-                        const std::string        skipped = PART_NAMES[i];
-                        const int                last    = blocks[skipped];
-                        std::vector<HotendState> expected;
-                        std::copy_if(full.begin(), full.end(), std::back_inserter(expected), [&](const HotendState &x) { return x.part != skipped; });
-                        for (int from_block : std::set<int>{ 1, std::min(2, last), (last + 1) / 2, std::max(1, last - 1), last })
-                            for (bool ignore_loaded : { false, true }) {
-                                INFO("skipping '" << skipped << "' from its block " << from_block << " of " << last << (ignore_loaded ? ", loaded filament ignored" : ""));
-                                std::vector<HotendState> left = run_hotends(lines, skipped, filaments, from_block, ignore_loaded);
-                                left.erase(std::remove_if(left.begin(), left.end(), [&](const HotendState &x) { return x.part == skipped; }), left.end());
-                                REQUIRE(left.size() == expected.size());
-                                size_t wrong_tool = 0, wrong_printing = 0, wrong_idle = 0;
-                                for (size_t x = 0; x < left.size(); ++x) {
-                                    const HotendState &a = left[x], &b = expected[x];
-                                    const auto         ta = a.targets.find(b.tool), tb = b.targets.find(b.tool);
-                                    const bool         same = (ta == a.targets.end() ? -1 : ta->second) == (tb == b.targets.end() ? -1 : tb->second);
-                                    wrong_tool += a.tool != b.tool ? 1 : 0;
-                                    wrong_printing += same ? 0 : 1;
-                                    wrong_idle += same && a.targets != b.targets ? 1 : 0;
-                                }
-                                CHECK(wrong_tool == 0);
-                                CHECK(wrong_printing == 0);
-                                // By object the skipped part's own pre-cools are dropped with its changes.
-                                if (!plate.by_object)
-                                    CHECK(wrong_idle == 0);
-                            }
-                    }
+                    check_hotend_temperatures(slice_nozzle_parts(parts, plate), parts.size(), plate, filaments);
                 }
 }
 
