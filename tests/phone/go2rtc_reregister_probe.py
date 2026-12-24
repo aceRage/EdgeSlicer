@@ -38,6 +38,9 @@ Exit code 0 when every expectation holds.
 import base64, http.server, json, os, shutil, socket, socketserver, struct, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
 
+# No tray popups on the desktop of whoever runs this (RemoteHub.cpp, balloon()); events are stored as always.
+os.environ["SNORCA_NO_TRAY_NOTICES"] = "1"
+
 # A minimal 8x8 baseline JPEG.
 JPEG = bytes.fromhex(
     "ffd8ffe000104a46494600010100000100010000ffdb004300080606070605080707070909080a0c140d0c0b0b0c19"

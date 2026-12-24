@@ -41,6 +41,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# No tray popups on the desktop of whoever runs this (RemoteHub.cpp, balloon()); events are stored as always.
+os.environ["SNORCA_NO_TRAY_NOTICES"] = "1"
+
 opts = {a.split("=")[0]: a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--") and "=" in a}
 INSTALL = opts.get("--install")
 DD = opts.get("--datadir")

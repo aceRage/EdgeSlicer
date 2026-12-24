@@ -243,6 +243,10 @@ def rows(b):
     hub.plate_clear()
     w = hub.wait_reason(jid, "nozzle_not_checked", 60)
     L.check(w.get("reason") == "nozzle_not_checked", "the printer reports no sizes: held (%s)" % w)
+    # The notice is an event as always; SNORCA_NO_TRAY_NOTICES (gate_common) only keeps it off the desktop.
+    st, ev = g.http("http://127.0.0.1:%d/r/%s/events?since=0" % (b.inst.hub["port"], g.TOKEN))
+    told = [e.get("text", "") for e in (ev.get("events") or []) if "could not be checked" in e.get("text", "")]
+    L.check(st == 200 and len(told) == 1, "... and told once, as a stored event (%s %s)" % (st, told))
     hub.hold_still(jid, 20)
     b.nothing(mark)
     hub.post("/jobs/%s/remove" % jid, {"rev": hub.rev()})

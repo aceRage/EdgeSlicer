@@ -22,6 +22,9 @@ import zipfile
 
 from emu_proc import REPO, assert_loopback
 
+# No tray popups on the desktop of whoever runs this (RemoteHub.cpp, balloon()); events are stored as always.
+os.environ["SNORCA_NO_TRAY_NOTICES"] = "1"
+
 DEFAULT_EXE = r"C:\Dev\EdgeSlicerBuilds\current\EdgeSlicer.exe"
 DEFAULT_TEMPLATE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Temp", "snorca_hubtest", "dd_lan")
 TOKEN = "testtoken12345"
