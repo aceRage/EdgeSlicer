@@ -11,8 +11,13 @@
 #include "RemoteAccess.hpp"
 #include "RemoteHub.hpp"
 #include "RemoteSend.hpp"
+#include "DeviceManager.hpp"
+#include "SnapmakerLan.hpp"
+#include "slic3r/Utils/PrintHost.hpp"
+#include "slic3r/Utils/PrintHostDevices.hpp"
 #include "slic3r/Utils/WorkList.hpp"
 #include "slic3r/Utils/WorkListPage.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
 #include <boost/filesystem.hpp>
@@ -22,6 +27,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <map>
 #include <memory>
 #include <thread>
 
@@ -71,8 +77,95 @@ static bool is_bambu_id(const std::string& id)
     return WorkList::valid_target_id(id) && id.compare(0, 3, "sm:") != 0 && id.compare(0, 3, "ph:") != 0;
 }
 
-void add_plate(int plate, const Options& o, std::function<void(const Result&)> done)
+// PR 11: the printer the slicer has selected for the plate's model, as a Work List target.
+struct Selected
 {
+    std::string id, name;          // "" = none the Work List can address
+    bool        other_model { false }; // one is selected, but the plate was not sliced for it
+    bool        device_page { false }; // the U1 the Device tab is connected to (the Prepare tab's toolheads are its)
+    bool        takes_3mf { false };   // a Flashforge on its HTTP local API: its send uploads a .gcode.3mf
+};
+
+// GUI thread. Nothing is asked over the network: these are the slicer's own lists.
+static Selected selected_printer(PresetBundle& bundle, const std::string& model)
+{
+    Selected s;
+    if (bundle.use_bbl_network()) {
+        // The Device tab's Bambu printer.
+        DeviceManager* dm  = wxGetApp().getDeviceManager();
+        MachineObject* obj = dm ? dm->get_selected_machine() : nullptr;
+        if (obj == nullptr || obj->dev_id.empty()) return s;
+        s.other_model = obj->printer_type != bundle.printers.get_edited_preset().get_printer_type(&bundle);
+        if (!s.other_model) {
+            s.id   = obj->dev_id;
+            s.name = obj->dev_name;
+        }
+        return s;
+    }
+    auto take_lan = [&](const SnapmakerLan::Device& d) {
+        s.other_model = !WorkList::model_matches(model, d.model);
+        if (!s.other_model) {
+            s.id   = "sm:" + d.id;
+            s.name = d.name.empty() ? d.ip : d.name;
+        }
+    };
+    SnapmakerLan::Device lan;
+    const AppConfig*     app = wxGetApp().app_config;
+    if (app != nullptr && PrintHostDevices::send_flow_for(model, app->get("use_new_connect") == "true") == PrintHostDevices::SendFlow::SnapmakerConnect) {
+        // The U1 the Device tab is connected to: its LAN card, by address or (over the cloud) by serial.
+        std::shared_ptr<PrintHost> host;
+        wxGetApp().get_connect_host(host);
+        if (host) {
+            bool found = SnapmakerLan::device_for_host(host->get_host(), lan);
+            for (const DeviceInfo& d : app->get_devices()) {
+                if (found) break;
+                found = d.connected && !d.sn.empty() && SnapmakerLan::find(d.sn, lan);
+            }
+            if (!found) return s;
+            take_lan(lan);
+            s.device_page = !s.id.empty();
+            return s;
+        }
+        // Not connected: only a U1 saved by its address, below.
+    }
+    // A print host: the saved device the send dialog and the Device tab preselect.
+    try {
+        PrintHostDevices::migrate_from_presets(bundle);
+        const std::string                           key  = PrintHostDevices::current_model_key(bundle);
+        const std::vector<PrintHostDevices::Device> list = PrintHostDevices::devices(key);
+        if (list.empty()) return s;
+        const std::string               last = PrintHostDevices::last_used_id(key);
+        const PrintHostDevices::Device* pick = &list.front();
+        for (const PrintHostDevices::Device& d : list)
+            if (!last.empty() && d.id == last) pick = &d;
+        // A U1 saved by its address is the same printer as its LAN card, which can take the toolhead mapping.
+        if (SnapmakerLan::device_for_host(pick->address, lan) && WorkList::model_matches(model, lan.model)) {
+            take_lan(lan);
+            return s;
+        }
+        s.id   = "ph:" + pick->id;
+        s.name = pick->display_name();
+        // As Plater::send_gcode_legacy decides it.
+        s.takes_3mf = PrintHostDevices::host_type_enum(pick->host_type) == htFlashforge && !pick->serial.empty() && !pick->apikey.empty();
+    } catch (...) {}
+    return s;
+}
+
+// The toolheads the person chose on the Prepare tab ("Machine filament" of a filament slot), for the
+// filaments the plate uses: "<filament>:<toolhead>,...". Empty = none chosen.
+static std::string prepare_tab_toolheads(const std::vector<GcodeArchive::Filament>& used)
+{
+    std::map<int, int> chosen;
+    if (AppConfig* app = wxGetApp().app_config)
+        for (const auto& kv : app->get_filament_extruder_map_ref()) chosen[kv.first] = kv.second;
+    std::vector<int> filaments;
+    for (const GcodeArchive::Filament& f : used) filaments.push_back(f.index);
+    return WLA::toolheads_wire(chosen, filaments, SnapmakerLan::TOOLHEAD_COUNT);
+}
+
+void add_plate(int plate, const Options& options, std::function<void(const Result&)> done)
+{
+    Options o = options;
     auto refuse = [&](int status, const std::string& message) {
         Result r;
         r.status  = status;
@@ -100,6 +193,33 @@ void add_plate(int plate, const Options& o, std::function<void(const Result&)> d
 
     // What the plate says about itself: the same reading the G-code archive makes for a send.
     const GcodeArchive::Meta meta = GcodeArchive::meta_for_plate(plate, "upload");
+    bool gcode_3mf = o.format == Format::Gcode3mf;
+    if (o.format == Format::Auto) gcode_3mf = is_bambu_id(o.choice.printer_id) || bundle->is_bbl_vendor();
+    // What the sliced file itself says. A G-code opened for viewing may be another printer's: the model it
+    // was sliced for counts, not the preset that happens to be selected.
+    const WorkListPage::FileMeta file_meta = WorkListPage::read_file_meta(p->get_tmp_gcode_path());
+    if (!file_meta.printer_model.empty() && !meta.printer_model.empty() && !WorkList::model_matches(file_meta.printer_model, meta.printer_model)) {
+        refuse(409, "Not added to the Work List: this was sliced for " + file_meta.printer_model + ", and " + meta.printer_model + " is selected.");
+        return;
+    }
+    bool other_model = false;
+    if (o.selected_printer) {
+        const Selected sel     = selected_printer(*bundle, meta.printer_model);
+        o.choice.printer_id    = sel.id;
+        o.printer_name         = sel.name;
+        other_model            = sel.other_model;
+        if (o.format == Format::Auto) gcode_3mf |= sel.takes_3mf;
+        if (sel.device_page) {
+            o.choice.mapping_kind = "slots";
+            o.choice.mapping_wire = prepare_tab_toolheads(meta.filaments);
+        }
+    }
+    // A Snapmaker's end-of-print unload is the printer preset's, unless a dialog asked.
+    const DynamicPrintConfig& printer_config = bundle->printers.get_edited_preset().config;
+    if (is_snapmaker_toolchanger(printer_config) && !o.choice.options.contains("unload_at_end")) {
+        const ConfigOptionBool* unload = printer_config.option<ConfigOptionBool>("unload_filaments_at_end");
+        o.choice.options["unload_at_end"] = unload != nullptr && unload->value;
+    }
     WLA::PlateJob job;
     job.plate_index      = plate;
     job.plate_name       = meta.plate_name;
@@ -109,19 +229,25 @@ void add_plate(int plate, const Options& o, std::function<void(const Result&)> d
     job.bed_type         = meta.bed_type;
     job.estimated_time_s = meta.estimated_time_s;
     job.input_hash       = p->input_fingerprint();
-    bool gcode_3mf = o.format == Format::Gcode3mf;
-    if (o.format == Format::Auto) gcode_3mf = is_bambu_id(o.choice.printer_id) || bundle->is_bbl_vendor();
     // The nozzle and flow type each filament's tool was sliced for, as the file itself says (the send
     // reads the same): a U1's toolheads are checked against them.
-    const WorkListPage::FileMeta file_meta = gcode_3mf ? WorkListPage::FileMeta() : WorkListPage::read_file_meta(p->get_tmp_gcode_path());
     for (const GcodeArchive::Filament& f : meta.filaments) {
         const int tool = f.tool >= 0 ? f.tool : f.index;
-        job.filaments.push_back({ f.index, f.type, f.colour, f.grams, f.tool, WorkListPage::sliced_nozzle(file_meta, tool),
-                                  WorkListPage::sliced_flow(file_meta, tool) });
+        job.filaments.push_back({ f.index, f.type, f.colour, f.grams, f.tool, gcode_3mf ? 0. : WorkListPage::sliced_nozzle(file_meta, tool),
+                                  gcode_3mf ? std::string() : WorkListPage::sliced_flow(file_meta, tool) });
     }
     auto plan = std::make_shared<WLA::Plan>(WLA::plan(job, o.choice));
     if (plan->status != 200) { refuse(plan->status, "Not added to the Work List: " + plan->error); return; }
+    if (other_model && plan->note.empty()) plan->note = "The selected printer is another model.";
     const std::string where = WLA::where_text(*plan, o.printer_name);
+    // The hub may not take the selected printer (it does not know it yet, or it is a kind that is never a
+    // target): then the pool, as without one.
+    std::shared_ptr<WLA::Plan> pool;
+    if (o.selected_printer && !plan->to_pool) {
+        pool = std::make_shared<WLA::Plan>(WLA::plan(job, WLA::Choice{ std::string(), o.choice.options, std::string(), std::string() }));
+        if (pool->status != 200) pool.reset();
+        else pool->note = "The Work List cannot address " + (o.printer_name.empty() ? std::string("the selected printer") : o.printer_name) + ".";
+    }
 
     // The file, in the format this plate's send would upload.
     const std::string ext  = gcode_3mf ? ".gcode.3mf" : ".gcode";
@@ -158,9 +284,14 @@ void add_plate(int plate, const Options& o, std::function<void(const Result&)> d
         if (f && f.write(meta.thumbnail_png.data(), (std::streamsize) meta.thumbnail_png.size())) thumb = t.string();
     }
 
-    std::thread([plate, o, done, plan, where, dir, file, thumb]() {
+    std::thread([plate, o, done, plan = plan, pool, where = where, dir, file, thumb]() mutable {
         long long rev = -1;
-        const auto res = WLA::post_job(hub_call, [&](long long r) { return WLA::body(*plan, file.string(), thumb, r); }, rev);
+        auto      res = WLA::post_job(hub_call, [&](long long r) { return WLA::body(*plan, file.string(), thumb, r); }, rev);
+        if (pool && WLA::printer_refused(res.first, res.second)) {
+            plan  = pool;
+            where = WLA::where_text(*plan, std::string());
+            res   = WLA::post_job(hub_call, [&](long long r) { return WLA::body(*plan, file.string(), thumb, r); }, rev);
+        }
         // The hub copied the file into its own folder (or refused it): ours goes either way.
         boost::system::error_code ec;
         fs::remove_all(dir, ec);
@@ -176,6 +307,13 @@ void add_plate(int plate, const Options& o, std::function<void(const Result&)> d
         if (!RemoteAccess::post_to_app([plate, o, done, r]() { finish(plate, o, r, done); }))
             BOOST_LOG_TRIVIAL(warning) << "WorkList add: plate " << (plate + 1) << " -> " << r.status << " (the window was closing)";
     }).detach();
+}
+
+void add_to_selected(int plate)
+{
+    Options o;
+    o.selected_printer = true;
+    add_plate(plate, o);
 }
 
 void add_sliced_plates()
@@ -195,16 +333,17 @@ void add_sliced_plates()
         finish(-1, Options(), r, {});
         return;
     }
-    struct Tally { size_t next { 0 }; int added { 0 }; std::string first_error; };
+    struct Tally { size_t next { 0 }; int added { 0 }; std::string first_error, where; };
     auto tally = std::make_shared<Tally>();
     auto step  = std::make_shared<std::function<void()>>();
     // One plate at a time: each add reads the list's rev, so two at once would only race each other.
     *step = [todo, tally, step]() {
-        if (tally->next >= todo->size()) {
+        // The first refusal ends it (the hub is not running, the list is full ...): the next plates would
+        // only be exported to hear the same.
+        if (tally->next >= todo->size() || !tally->first_error.empty()) {
             Result r;
             r.status  = tally->added > 0 ? 200 : 409;
-            r.message = std::to_string(tally->added) + " of " + std::to_string(todo->size()) + " sliced plates added to the Work List.";
-            if (!tally->first_error.empty()) r.message += " " + tally->first_error;
+            r.message = WLA::all_plates_sentence(tally->added, todo->size(), tally->where, tally->first_error);
             notify(r);
             BOOST_LOG_TRIVIAL(warning) << "WorkList add: all sliced plates: " << r.message;
             *step = nullptr; // break the cycle
@@ -212,9 +351,13 @@ void add_sliced_plates()
         }
         const int plate = (*todo)[tally->next++];
         Options   o;
-        o.notify = false; // one notification at the end
+        o.selected_printer = true;
+        o.notify           = false; // one notification at the end
         add_plate(plate, o, [tally, step](const Result& r) {
-            if (r.status == 200) ++tally->added;
+            if (r.status == 200) {
+                ++tally->added;
+                if (tally->where.empty()) tally->where = r.where;
+            }
             else if (tally->first_error.empty()) tally->first_error = r.message;
             if (*step) (*step)();
         });

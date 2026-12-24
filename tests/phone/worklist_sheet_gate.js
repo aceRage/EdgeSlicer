@@ -64,6 +64,7 @@ const job = (id, state, printer, extra) => Object.assign({ id, title: 'Job ' + i
 const LIST = { rev: 7, paused: true, jobs: [
     job('j-u1', 'queued', 'sm:U1-GATE'),
     job('j-bbl', 'queued', '01P00AGATE01', { sliced_for: { printer_model: 'Bambu Lab P1S', nozzles: [0.4] } }),
+    job('j-fix', 'queued', 'sm:U1-GATE', { mapping: 'fixed' }),
     job('j-fail', 'failed', 'sm:U1-GATE', { attempt: { id: 'a1', printer: 'sm:U1-GATE', error: 'the printer refused the print start' } }),
     job('j-unk', 'unknown', 'sm:U1-GATE'),
     job('j-noz', 'queued', 'sm:U1-GATE', { compat: { state: 'mismatch', block: 'nozzle_mismatch', text: NOZZLE_TEXT, notes: [],
@@ -89,11 +90,14 @@ const SHIM = `(function(){
             var a = JSON.parse(m.slice(23));
             setTimeout(function() {
                 if (window.__sheetMode === 'hold') return;
+                // PR 11: a U1 is asked again with the picked toolheads. 'misfit': toolhead 1 has the wrong nozzle.
+                var head = a.mapping === '0:1' ? 't1' : 't0', bad = window.__sheetMode === 'misfit' && head === 't0';
                 window.__worklistSheet({ id: a.id, ok: true, printer: a.printer, sheet: {
-                    mapping_kind: 'toolheads', can_send: window.__sheetMode !== 'cannot',
+                    mapping_kind: 'toolheads', can_send: window.__sheetMode !== 'cannot' && !bad,
                     targets: [{ id: 't0', label: 'Toolhead 1', type: 'PLA', wire: '0', ready: true },
                               { id: 't1', label: 'Toolhead 2', type: 'PLA', wire: '1', ready: true }],
-                    filaments: [{ index: 0, type: 'PLA<img src=x onerror="window.__xss=1">', colour: '#ff0000', target: 't0' }],
+                    filaments: [{ index: 0, type: 'PLA<img src=x onerror="window.__xss=1">', colour: '#ff0000', target: head,
+                                 problems: bad ? ['toolhead 1 has a 0.4 mm nozzle'] : [] }],
                     warnings: window.__sheetMode === 'cannot' ? ['Toolhead 2 is empty.'] : [] } });
             }, 20);
         }
@@ -188,7 +192,13 @@ async function main() {
         // A redraw now must not take the sheet away.
         await js(`window.__list = JSON.parse(JSON.stringify(window.__list)); window.__list.rev = 8; window.__worklist({ ok: true, list: window.__list, printers: window.__printers }); 1`);
         check('a list read while the sheet is open does not close it', await js(`document.getElementById('start').open`));
+        n = (await js('window.__sent')).length;
         await js(`(function(){ var sel = document.querySelector('#start-sheet select'); sel.value = 't1'; sel.dispatchEvent(new Event('change')); return 1; })()`);
+        check('Start is off while a picked toolhead is checked', await js(`document.getElementById('start-go').disabled`));
+        await sleep(200);
+        const again = (await sentSince(n)).find(m => m.indexOf('worklist_start_preview:') === 0);
+        check('a picked toolhead is checked with the printer (mapping 0:1)', !!again && JSON.parse(again.slice(23)).mapping === '0:1', again);
+        check('... and Start is on again, the pick kept', await js(`!document.getElementById('start-go').disabled && document.querySelector('#start-sheet select').value === 't1'`));
         n = (await js('window.__sent')).length;
         await js(`document.getElementById('start-go').click(), 1`);
         await sleep(200);
@@ -213,6 +223,22 @@ async function main() {
         check('... and says why', (await js(`document.getElementById('start-msg').textContent`)).indexOf('Toolhead 2 is empty') >= 0);
         await js(`document.getElementById('start-cancel').click(), 1`);
         check('Cancel closes it', !(await js(`document.getElementById('start').open`)));
+
+        // ---- PR 11: toolheads chosen when the job was queued, and picking another one ----
+        await js(`window.__sheetMode = 'misfit', 1`);
+        await click('j-fix', 'Start');
+        await sleep(300);
+        check('the sheet says the toolheads were chosen when the job was queued', (await js(`document.getElementById('start-msg').textContent`)).indexOf('as chosen when the job was queued') >= 0);
+        await js(`document.getElementById('start-plate').click(), 1`);
+        check('a toolhead with the wrong nozzle keeps Start off and says so', await js(`document.getElementById('start-go').disabled && document.getElementById('start-sheet').textContent.indexOf('0.4 mm nozzle') >= 0`));
+        await js(`(function(){ var sel = document.querySelector('#start-sheet select'); sel.value = ''; sel.dispatchEvent(new Event('change')); return 1; })()`);
+        await sleep(100);
+        check('a filament without a toolhead keeps Start off', (await js(`document.getElementById('start-go').disabled`)) && (await js(`document.getElementById('start-msg').textContent`)).indexOf('needs a toolhead') >= 0);
+        await js(`(function(){ var sel = document.querySelector('#start-sheet select'); sel.value = 't1'; sel.dispatchEvent(new Event('change')); return 1; })()`);
+        await sleep(300);
+        check('picking one that fits puts Start on', await js(`!document.getElementById('start-go').disabled`));
+        await js(`document.getElementById('start-cancel').click(), 1`);
+        await js(`window.__sheetMode = 'ok', 1`);
 
         // ---- PR 6: compatibility ----
         const noz = await buttons('j-noz');

@@ -1871,6 +1871,8 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
                 p->mapping = SnapmakerLan::auto_match(p->file_filaments, p->toolheads);
             else if (!parse_mapping(wanted, p->file_filaments.size(), p->mapping, error))
                 return { 400, error };
+            else if (req.complete_mapping)
+                SnapmakerLan::complete_mapping(p->file_filaments, p->toolheads, p->mapping);
             for (const SnapmakerLan::FileFilament& f : p->file_filaments) {
                 if (!f.used || (size_t) f.index >= p->mapping.size()) continue;
                 if (p->mapping[f.index] < 0)

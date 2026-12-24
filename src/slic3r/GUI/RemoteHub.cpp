@@ -11306,6 +11306,13 @@ public:
     // may be gone by then, which is why it is looked up again rather than captured.
     void balloon(const std::string& title, const std::string& text, const std::string& severity)
     {
+        // Test harnesses only: a hub on an emulated printer must not put its notices on the desktop of whoever
+        // runs the gate. The event itself is stored and delivered as always (accept_event).
+        static const bool off = std::getenv("SNORCA_NO_TRAY_NOTICES") != nullptr;
+        if (off) {
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: tray notice not shown (SNORCA_NO_TRAY_NOTICES): " << title;
+            return;
+        }
         HubTaskBarIcon* self = this; // the concrete type: show_notification() is ours, not wxTaskBarIcon's
         const wxString t = wxString::FromUTF8(title), b = wxString::FromUTF8(text);
         const int      flags = severity == "error" ? wxICON_ERROR : severity == "warning" ? wxICON_WARNING : wxICON_INFORMATION;

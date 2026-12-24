@@ -18,6 +18,9 @@ Exit code 0 when every expectation holds. %APPDATA%\\EdgeSlicer is never touched
 """
 import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request, base64
 
+# No tray popups on the desktop of whoever runs this (RemoteHub.cpp, balloon()); events are stored as always.
+os.environ["SNORCA_NO_TRAY_NOTICES"] = "1"
+
 failures = []
 
 

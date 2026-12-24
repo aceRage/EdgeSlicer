@@ -22,6 +22,9 @@ import zipfile
 
 from emu_proc import REPO, assert_loopback
 
+# No tray popups on the desktop of whoever runs this (RemoteHub.cpp, balloon()); events are stored as always.
+os.environ["SNORCA_NO_TRAY_NOTICES"] = "1"
+
 DEFAULT_EXE = r"C:\Dev\EdgeSlicerBuilds\current\EdgeSlicer.exe"
 DEFAULT_TEMPLATE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Temp", "snorca_hubtest", "dd_lan")
 TOKEN = "testtoken12345"
@@ -180,7 +183,8 @@ class Instance:
 
     def start(self, timeout=600):
         env = dict(os.environ)
-        env.update({"SNORCA_PHONE_ACCESS": TOKEN, "SNORCA_NEW_INSTANCE": "1", "SNORCA_HIDDEN": "1"})
+        env.update({"SNORCA_PHONE_ACCESS": TOKEN, "SNORCA_NEW_INSTANCE": "1", "SNORCA_HIDDEN": "1",
+                    "EDGESLICER_NO_DISCOVERY": "1"})  # never find (and then probe) a real printer on this network
         for k in ("SNORCA_SEND_DRYRUN", "SNORCA_SDCP_PORT"):
             env.pop(k, None)
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP

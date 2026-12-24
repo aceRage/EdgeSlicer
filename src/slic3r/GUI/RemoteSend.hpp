@@ -67,6 +67,9 @@ struct Request
     // exactly one plate with that fingerprint).
     std::string worklist_job;
     std::string worklist_input_hash;
+    // Work List PR 11: `mapping` is what was chosen when the job was queued and may leave filaments out
+    // (SnapmakerLan::complete_mapping fills them in). The confirm sheet's own mapping never does.
+    bool        complete_mapping { false };
     // Work List PR 8b: an automatic start (the scheduler's ticket, trigger "auto"). For a Bambu
     // printer the window must already have the printer selected and connected (nothing is selected),
     // the send must be LAN-only start_local_print, and BambuReprint::auto_start_refusal() must pass

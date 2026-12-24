@@ -519,7 +519,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
     // ---- the confirm sheet (PR 5) ----
     // The job's own file is read back and matched against the printer (the same sheet a phone send
     // shows); the person checks it, ticks "The plate is clear" and starts. Nothing is sent before.
-    var starting = null, sheet = null, sheetChoice = {};
+    var starting = null, sheet = null, sheetChoice = {}, sheetPicked = false;
     function startPrinters(j) {
         var model = (j.target && j.target.model) || (j.sliced_for && j.sliced_for.printer_model);
         return printers.filter(function(p) {
@@ -552,13 +552,23 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
         if (c.state === 'mismatch') box.className = 'sheet-msg err';
     }
     function askSheet() {
-        sheet = null; sheetChoice = {}; $('start-sheet').textContent = ''; updateGo();
+        sheet = null; sheetChoice = {}; sheetPicked = false; $('start-sheet').textContent = ''; updateGo();
         showSheetCompat();
         var printer = $('start-printer').value;
         if (!printer) { sheetMsg('No printer of this model can be started from here.', true); return; }
         sheetMsg('Reading the printer\u2026', false);
         if (!post('worklist_start_preview:' + JSON.stringify({ id: starting.id, printer: printer })))
             sheetMsg('This page is not connected to EdgeSlicer.', true);
+    }
+    // A U1's sheet is checked again with the toolheads just picked: another one may have the wrong nozzle, or
+    // put right what the first choice got wrong. The other printers judge a picked slot when they start.
+    function recheckSheet(s) {
+        if (s.mapping_kind !== 'toolheads' || !starting) return;
+        var open = (s.filaments || []).some(function(f) { return !(sheetChoice.hasOwnProperty(f.index) ? sheetChoice[f.index] : f.target); });
+        if (open) { s.can_send = false; updateGo(); sheetMsg('Every filament needs a toolhead.', true); return; }
+        sheet = null; sheetPicked = true; updateGo();
+        sheetMsg('Checking the toolheads\u2026', false);
+        post('worklist_start_preview:' + JSON.stringify({ id: starting.id, printer: $('start-printer').value, mapping: sheetWire(s) }));
     }
     function openStart(j) {
         starting = j;
@@ -612,7 +622,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
                     var none = el('option', '', '(none)'); none.value = ''; sel.appendChild(none);
                     targets.forEach(function(x) { var o = el('option', '', x.label + (x.ready ? '' : ' (empty)')); o.value = x.id; sel.appendChild(o); });
                     sel.value = cur || '';
-                    sel.onchange = function() { sheetChoice[f.index] = sel.value; };
+                    sel.onchange = function() { sheetChoice[f.index] = sel.value; recheckSheet(s); };
                     tt.appendChild(sel);
                 } else {
                     var lt = targets.filter(function(x) { return x.id === cur; })[0];
@@ -625,6 +635,8 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
             box.appendChild(t);
         }
         var notes = [];
+        // Toolheads the job was queued with (the Prepare tab's, or a send dialog's) are what the sheet shows.
+        if (s.mapping_kind === 'toolheads' && !sheetPicked && starting && starting.mapping === 'fixed') notes.push('Toolheads as chosen when the job was queued.');
         (s.problems || []).forEach(function(p) { if (p && (p.filament === undefined || p.filament < 0)) notes.push(p.text || String(p)); });
         (s.warnings || []).forEach(function(w) { notes.push(typeof w === 'string' ? w : (w.text || '')); });
         if (s.can_send === false) sheetMsg(notes.join(' ') || 'This job cannot start on this printer as it is now.', true);
@@ -633,7 +645,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
     window.__worklistSheet = function(a) {
         if (!a || !starting || a.id !== starting.id || a.printer !== $('start-printer').value) return;
         if (!a.ok) { sheet = null; sheetMsg(a.error || 'The printer could not be read.', true); updateGo(); return; }
-        sheet = a.sheet || {};
+        sheet = a.sheet || {}; sheetChoice = {};
         renderSheet(sheet);
         updateGo();
     };
