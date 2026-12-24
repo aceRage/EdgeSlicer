@@ -4298,6 +4298,395 @@ TEST_CASE("Packaging: the installer's runtime ACL command adds, keeps and remove
     CHECK(plugin_ipc::remove_shared_runtime_acl((root / "missing").string(), report));
 }
 
+// ---- Two EdgeSlicers, two data folders, one install ----------------------------------------------
+namespace {
+struct AclRaceResult
+{
+    int refused = 0; // grant sessions that did not open
+    int lost    = 0; // sessions whose own ACE was missing somewhere in the shared tree
+    int stale   = 0; // sessions whose ACE was still somewhere in the shared tree after the close
+    std::string error;
+};
+
+// One EdgeSlicer's side: sandbox sessions for its own plugin, one after another, each with a read grant
+// on the shared folder. What a helper start needs is an ACE for its own package SID on every file.
+AclRaceResult run_acl_race_side(const fs::path& install, const char* stem, int rounds)
+{
+    ScopedDataDir           data(std::string("plugin-sandbox-race-") + stem);
+    CloseSandbox            close_guard;
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key        = unique_test_plugin_key(stem);
+    close_guard.plugin_key = spec.plugin_key;
+    spec.data_dir          = data.dir.string();
+    spec.extra_paths.push_back({install.string(), false, false});
+
+    std::vector<std::string> entries{install.string()};
+    for (fs::recursive_directory_iterator it(install), end; it != end; ++it)
+        entries.push_back(it->path().string());
+
+    AclRaceResult out;
+    for (int round = 0; round < rounds; ++round) {
+        std::string error;
+        if (!plugin_ipc::prepare_parent_sandbox(spec, error)) {
+            ++out.refused;
+            out.error = error;
+            continue;
+        }
+        LocalSid sid(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+        if (!std::all_of(entries.begin(), entries.end(), [&](const std::string& p) { return path_dacl_has_sid(p, sid.sid); }))
+            ++out.lost;
+        plugin_ipc::close_parent_sandbox();
+        if (std::any_of(entries.begin(), entries.end(), [&](const std::string& p) { return path_dacl_has_sid(p, sid.sid); }))
+            ++out.stale;
+    }
+    return out;
+}
+
+constexpr const char* k_acl_race_env    = "EDGE_TEST_ACL_RACE_DIR";
+constexpr int         k_acl_race_rounds = 25;
+
+bool wait_for_path(const fs::path& path, std::chrono::seconds limit)
+{
+    const auto                deadline = std::chrono::steady_clock::now() + limit;
+    boost::system::error_code ec;
+    while (!fs::exists(path, ec)) {
+        if (std::chrono::steady_clock::now() > deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+} // namespace
+
+// Hidden: started by the case below in a second process of this test program.
+TEST_CASE("AppContainer ACL race: the other EdgeSlicer", "[.][acl_race_child]")
+{
+    const char* dir = std::getenv(k_acl_race_env);
+    if (dir == nullptr || *dir == '\0')
+        SKIP("only for the two-process case");
+    const fs::path base(dir);
+    std::ofstream((base / "ready").string()) << "1";
+    REQUIRE(wait_for_path(base / "go", std::chrono::seconds(30)));
+    const AclRaceResult r = run_acl_race_side(base / "install", "Race_B", k_acl_race_rounds);
+    nlohmann::json      j = {{"refused", r.refused}, {"lost", r.lost}, {"stale", r.stale}, {"error", r.error}};
+    std::ofstream((base / "result.tmp").string()) << j.dump();
+    fs::rename(base / "result.tmp", base / "result.json");
+}
+
+TEST_CASE("AppContainer ACLs: two EdgeSlicers with two data folders do not lose each other's grants on one install",
+          "[PluginSandbox][windows][acl][acl_race][slow]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    ScopedTemporaryDir tmp("orca-acl-race");
+    const fs::path     base    = tmp.path();
+    const fs::path     install = base / "install";
+    for (int d = 0; d < 10; ++d) {
+        const fs::path sub = install / ("folder" + std::to_string(d));
+        fs::create_directories(sub);
+        for (int f = 0; f < 20; ++f)
+            std::ofstream((sub / ("file" + std::to_string(f) + ".dll")).string()) << "x";
+    }
+
+    wchar_t exe[MAX_PATH * 4] = {};
+    REQUIRE(::GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe))) > 0);
+    std::wstring line = L"\"" + std::wstring(exe) + L"\" [acl_race_child]";
+    REQUIRE(::SetEnvironmentVariableW(boost::nowide::widen(k_acl_race_env).c_str(), base.wstring().c_str()));
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    const BOOL started = ::CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    ::SetEnvironmentVariableW(boost::nowide::widen(k_acl_race_env).c_str(), nullptr);
+    REQUIRE(started);
+    struct Child
+    {
+        PROCESS_INFORMATION& pi;
+        ~Child()
+        {
+            if (::WaitForSingleObject(pi.hProcess, 60000) != WAIT_OBJECT_0)
+                ::TerminateProcess(pi.hProcess, 1); // our own child only
+            ::CloseHandle(pi.hThread);
+            ::CloseHandle(pi.hProcess);
+        }
+    } child{pi};
+    REQUIRE(wait_for_path(base / "ready", std::chrono::seconds(60)));
+    std::ofstream((base / "go").string()) << "1";
+
+    const AclRaceResult a = run_acl_race_side(install, "Race_A", k_acl_race_rounds);
+    REQUIRE(wait_for_path(base / "result.json", std::chrono::seconds(60)));
+    std::ifstream in((base / "result.json").string());
+    const auto    b = nlohmann::json::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    INFO("this process: refused " << a.refused << " lost " << a.lost << " stale " << a.stale << " " << a.error);
+    INFO("other process: " << b.dump());
+    CHECK(a.refused == 0);
+    CHECK(a.lost == 0);
+    CHECK(a.stale == 0);
+    CHECK(b.value("refused", -1) == 0);
+    CHECK(b.value("lost", -1) == 0);
+    CHECK(b.value("stale", -1) == 0);
+}
+
+namespace {
+// Another EdgeSlicer that holds a named lock: a thread of this process (a mutex belongs to a thread).
+class LockHolder
+{
+public:
+    explicit LockHolder(const std::wstring& name)
+    {
+        m_thread = std::thread([this, name] {
+            HANDLE mutex = ::CreateMutexExW(nullptr, name.c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
+            m_holding    = mutex != nullptr && ::WaitForSingleObject(mutex, 5000) == WAIT_OBJECT_0;
+            ::SetEvent(m_held);
+            ::WaitForSingleObject(m_let_go, 60000);
+            if (m_release && m_holding)
+                ::ReleaseMutex(mutex);
+            // Not released: the thread ends as the owner, as a killed EdgeSlicer does.
+            if (mutex)
+                ::CloseHandle(mutex);
+        });
+        ::WaitForSingleObject(m_held, 10000);
+    }
+    ~LockHolder()
+    {
+        let_go(true);
+        ::CloseHandle(m_held);
+        ::CloseHandle(m_let_go);
+    }
+    bool holding() const { return m_holding; }
+    void let_go(bool release)
+    {
+        if (!m_thread.joinable())
+            return;
+        m_release = release;
+        ::SetEvent(m_let_go);
+        m_thread.join();
+    }
+
+private:
+    HANDLE            m_held    = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE            m_let_go  = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::atomic<bool> m_holding{false};
+    std::atomic<bool> m_release{true};
+    std::thread       m_thread;
+};
+
+struct ScopedAclWait
+{
+    explicit ScopedAclWait(unsigned ms) { plugin_ipc::win_set_acl_wait_for_testing(ms); }
+    ~ScopedAclWait() { plugin_ipc::win_set_acl_wait_for_testing(0); }
+};
+
+double seconds_of(const std::function<void()>& what)
+{
+    const auto start = std::chrono::steady_clock::now();
+    what();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+} // namespace
+
+TEST_CASE("AppContainer ACL lock: a hung EdgeSlicer costs a bounded wait, a refused start and no lost cleanup",
+          "[PluginSandbox][windows][acl][acl_lock][slow]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    ScopedDataDir      data("plugin-sandbox-acl-lock");
+    ScopedTemporaryDir tmp("orca-acl-lock");
+    const fs::path     dir_a = tmp.path() / "a";
+    const fs::path     dir_b = tmp.path() / "b";
+    fs::create_directories(dir_a / "sub");
+    fs::create_directories(dir_b / "sub");
+    CloseSandbox close_a;
+    CloseSandbox close_b;
+    auto         make_spec = [&](const char* stem, const fs::path& dir) {
+        plugin_ipc::SandboxSpec spec;
+        spec.plugin_key = unique_test_plugin_key(stem);
+        spec.data_dir   = data.dir.string();
+        spec.extra_paths.push_back({dir.string(), false, false});
+        return spec;
+    };
+    const plugin_ipc::SandboxSpec spec_a = make_spec("Lock_A", dir_a);
+    const plugin_ipc::SandboxSpec spec_b = make_spec("Lock_B", dir_b);
+    close_a.plugin_key                   = spec_a.plugin_key;
+    close_b.plugin_key                   = spec_b.plugin_key;
+    std::string error;
+
+    SECTION("the folder lock")
+    {
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error));
+        LocalSid sid_a(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+        REQUIRE(path_dacl_has_sid((dir_a / "sub").string(), sid_a.sid));
+        const std::string journal = plugin_ipc::win_acl_journal_path_for_testing();
+
+        ScopedAclWait short_wait(400);
+        LockHolder    other(plugin_ipc::win_acl_edit_mutex_name_for_testing());
+        REQUIRE(other.holding());
+        // Close: gives up after one wait, not one per folder, and leaves the grant to the journal.
+        CHECK(seconds_of([] { plugin_ipc::close_parent_sandbox(); }) < 3.0);
+        CHECK(path_dacl_has_sid(dir_a.string(), sid_a.sid));
+        CHECK(journal_file_exists(journal));
+        // Start: refused, with the reason, and nothing granted.
+        bool ok = true;
+        CHECK(seconds_of([&] { ok = plugin_ipc::prepare_parent_sandbox(spec_b, error); }) < 3.0);
+        CHECK_FALSE(ok);
+        INFO(error);
+        CHECK(error.find("Another EdgeSlicer") != std::string::npos);
+        LocalSid sid_b(plugin_ipc::win_last_package_sid_string_for_testing().c_str());
+        CHECK_FALSE(path_dacl_has_sid(dir_b.string(), sid_b.sid));
+        // The installer's command says so too.
+        std::vector<std::string> report;
+        CHECK_FALSE(plugin_ipc::install_shared_runtime_acl(dir_b.string(), report));
+
+        // Free again: the next start works and first takes back what the close left.
+        other.let_go(true);
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_b, error));
+        CHECK(path_dacl_has_sid((dir_b / "sub").string(), sid_b.sid));
+        CHECK_FALSE(path_dacl_has_sid(dir_a.string(), sid_a.sid));
+        CHECK_FALSE(path_dacl_has_sid((dir_a / "sub").string(), sid_a.sid));
+        plugin_ipc::close_parent_sandbox();
+        CHECK_FALSE(path_dacl_has_sid(dir_b.string(), sid_b.sid));
+        CHECK_FALSE(journal_file_exists(journal));
+    }
+    SECTION("the folder lock of an EdgeSlicer that died")
+    {
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error)); // this process has the lock open from here on
+        LockHolder other(plugin_ipc::win_acl_edit_mutex_name_for_testing());
+        REQUIRE(other.holding());
+        other.let_go(false);
+        CHECK(plugin_ipc::prepare_parent_sandbox(spec_b, error));
+        plugin_ipc::close_parent_sandbox();
+        // Released afterwards: another thread gets it.
+        LockHolder next(plugin_ipc::win_acl_edit_mutex_name_for_testing());
+        CHECK(next.holding());
+    }
+    SECTION("the journal lock")
+    {
+        ScopedAclWait     short_wait(400);
+        const std::string journal = (data.dir / "plugin_host_acl" / "acl_journal.json").string();
+        LockHolder        other(plugin_ipc::win_acl_journal_mutex_name_for_testing(journal));
+        REQUIRE(other.holding());
+        bool ok = true;
+        CHECK(seconds_of([&] { ok = plugin_ipc::prepare_parent_sandbox(spec_b, error); }) < 3.0);
+        CHECK_FALSE(ok);
+        CHECK(error.find("Another EdgeSlicer") != std::string::npos);
+        other.let_go(true);
+        CHECK(plugin_ipc::prepare_parent_sandbox(spec_b, error));
+    }
+}
+
+TEST_CASE("AppContainer ACL lock: a sandboxed helper can neither open nor stand in for it",
+          "[PluginSandbox][windows][acl][acl_lock][Python]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    // The control: a lock every AppContainer may open, so a refusal below is about the permissions
+    // and not about the helper looking somewhere else.
+    const std::wstring   unique = std::to_wstring(::GetCurrentProcessId());
+    const std::wstring   open_name  = L"Global\\EdgeSlicer.test_open_" + unique;
+    const std::wstring   squat_name = L"Global\\EdgeSlicer.test_squat_" + unique;
+    PSECURITY_DESCRIPTOR sd         = nullptr;
+    REQUIRE(::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;WD)(A;;GA;;;AC)S:(ML;;NW;;;LW)", SDDL_REVISION_1, &sd, nullptr));
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength              = sizeof(sa);
+    sa.lpSecurityDescriptor = sd;
+    HANDLE control          = ::CreateMutexExW(&sa, open_name.c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
+    ::LocalFree(sd);
+    REQUIRE(control != nullptr);
+    struct CloseIt
+    {
+        HANDLE h;
+        ~CloseIt() { ::CloseHandle(h); }
+    } close_control{control};
+
+    ScopedDataDir data("plugin-sandbox-acl-lock-helper");
+    std::string   source = R"PY(# /// script
+# requires-python = ">=3.12"
+# requires-orca-api = "1.0.0"
+#
+# [tool.orcaslicer.plugin]
+# name = "Lock Probe"
+# type = "script"
+# ///
+import ctypes, orca
+from ctypes import wintypes
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.OpenMutexW.restype = wintypes.HANDLE
+k32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+k32.CreateMutexExW.restype = wintypes.HANDLE
+k32.CreateMutexExW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+kept = []
+def attempt(call):
+    ctypes.set_last_error(0)
+    h = call()
+    if not h:
+        return "err%d" % ctypes.get_last_error()
+    kept.append(h)
+    return "ok"
+class Echo(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "Echo"
+    def execute(self):
+        lock = r'''__LOCK__'''
+        out = [
+            "control=" + attempt(lambda: k32.OpenMutexW(0x00100001, False, r'''__CONTROL__''')),
+            "wait=" + attempt(lambda: k32.OpenMutexW(0x00100000, False, lock)),
+            "full=" + attempt(lambda: k32.OpenMutexW(0x00100001, False, lock)),
+            "read=" + attempt(lambda: k32.OpenMutexW(0x00020000, False, lock)),
+            "create=" + attempt(lambda: k32.CreateMutexExW(None, lock, 1, 0x001f0001)),
+            "squat=" + attempt(lambda: k32.CreateMutexExW(None, r'''__SQUAT__''', 1, 0x001f0001)),
+        ]
+        return orca.ExecutionResult.success("|".join(out))
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Echo)
+)PY";
+    source = replace_all(source, "__LOCK__", boost::nowide::narrow(plugin_ipc::win_acl_edit_mutex_name_for_testing()));
+    source = replace_all(source, "__CONTROL__", boost::nowide::narrow(open_name));
+    source = replace_all(source, "__SQUAT__", boost::nowide::narrow(squat_name));
+    write_plugin(data, "Sandbox_AclLock", source);
+
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "Sandbox_AclLock", error));
+    // Starting the helper took the lock, so it exists while the script runs.
+    const ScriptCompletion completion = wait_for_script(manager, "Sandbox_AclLock", "Echo");
+    INFO("lock probe: " << completion.result.message << " err=" << completion.error);
+    REQUIRE(completion.error.empty());
+    const std::string message = completion.result.message;
+    CHECK(message.find("control=ok") != std::string::npos);
+    CHECK(message.find("wait=err5") != std::string::npos); // ERROR_ACCESS_DENIED
+    CHECK(message.find("full=err5") != std::string::npos);
+    CHECK(message.find("read=err5") != std::string::npos);
+    // Creating the name gives the helper an object in its package's own namespace, or nothing. It owns and
+    // keeps whatever it got, so EdgeSlicer could not take the lock now if that were the real one.
+    HANDLE real = ::OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, plugin_ipc::win_acl_edit_mutex_name_for_testing().c_str());
+    REQUIRE(real != nullptr);
+    const DWORD real_wait = ::WaitForSingleObject(real, 10000); // another test process may be editing
+    if (real_wait == WAIT_OBJECT_0 || real_wait == WAIT_ABANDONED)
+        ::ReleaseMutex(real);
+    ::CloseHandle(real);
+    CHECK(real_wait == WAIT_OBJECT_0);
+    // A name the helper takes first is not the one EdgeSlicer sees (the helper still runs and holds it).
+    HANDLE squatted = ::OpenMutexW(READ_CONTROL, FALSE, squat_name.c_str());
+    const DWORD squat_error = ::GetLastError();
+    INFO("squat seen from EdgeSlicer: " << (squatted != nullptr) << " error " << squat_error);
+    CHECK(squatted == nullptr);
+    CHECK(squat_error == ERROR_FILE_NOT_FOUND);
+    if (squatted)
+        ::CloseHandle(squatted);
+    manager.unload_plugin("Sandbox_AclLock");
+}
+
 TEST_CASE("Packaging: an NTFS data folder keeps file permissions, a missing one is judged by its parent", "[PluginSandbox][windows]")
 {
     const fs::path tmp = fs::temp_directory_path();

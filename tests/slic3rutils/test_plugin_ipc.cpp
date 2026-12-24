@@ -457,6 +457,7 @@ TEST_CASE("Killing the host mid-execute fails the run and a later run respawns",
     manager.discover_plugins(/*async=*/false, /*clear=*/false);
     REQUIRE(load_and_wait(manager, "Ipc_Echo", error));
     const ScriptCompletion second = wait_for_script(manager, "Ipc_Echo", "Echo");
+    INFO("second run: " << second.error);
     CHECK(second.error.empty());
     CHECK(second.result.message == "ipc-ok");
 }

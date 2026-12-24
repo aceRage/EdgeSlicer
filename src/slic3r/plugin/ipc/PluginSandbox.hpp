@@ -355,7 +355,11 @@ void  close_parent_sandbox();
 // journal is deleted only after every grant in every session is removed.
 // Sweep skips a session whose recorded owner pid is still alive (same start
 // time), so two Edge processes sharing a data_dir do not revoke each other.
-// Journal load-modify-write is serialized with a per-path Local\\ mutex.
+// Journal load-modify-write is serialized with a per-path Local\\ mutex. The permission lists of the
+// folders themselves are changed under a second, PC-wide lock (Global\\EdgeSlicer.plugin_acl_edit,
+// always taken last), since EdgeSlicers with other data folders share the install and user folders.
+// Waiting for either is bounded: a start is then refused with a message, a close or sweep leaves the
+// rest in the journal, and a later start in the same EdgeSlicer (or the next one) finishes it.
 // Leftover package-SID ACEs are recorded even when RX is already present.
 // ALL APPLICATION PACKAGES RX (Program Files) is not journaled. A missing journal
 // directory is created; spawn fails only when no data dir is resolvable.
@@ -396,6 +400,11 @@ std::wstring             win_current_package_sid_string_for_testing();
 std::wstring             win_last_package_sid_string_for_testing();
 // Drop in-memory grant state without revoking or deleting the journal (crash simulation).
 void win_abandon_grants_for_testing();
+// The lock around every DACL edit, the lock of one journal file, and how long one start, close or
+// sweep waits for them (0: the built-in limits).
+std::wstring win_acl_edit_mutex_name_for_testing();
+std::wstring win_acl_journal_mutex_name_for_testing(const std::string& journal);
+void         win_set_acl_wait_for_testing(unsigned ms);
 bool win_path_has_low_integrity_label(const std::string& path);
 bool win_apply_low_integrity_label_for_testing(const std::string& path);
 // Restore the default (no Low ML ACE). Used after Edge writes hosted G-code out of plugin_data.

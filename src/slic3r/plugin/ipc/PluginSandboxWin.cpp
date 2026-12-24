@@ -250,6 +250,129 @@ constexpr long long k_slow_acl_step_ms = 250;
 
 bool acl_target_already_gone(DWORD rc) { return rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND; }
 
+// ---- One DACL edit at a time on this PC --------------------------------------------------------
+// Every grant and revoke reads a DACL, changes it and writes it back, and the write of an inheritable
+// ACE then rewrites every entry below the folder. The install folder, python, resources and folders
+// the user granted are shared by every EdgeSlicer, whatever its data folder: without a lock one of them
+// writes back a list (or walks the tree with one) that lacks the ACE another has just added, and that
+// one's helper cannot start (0xC0000022). One name for all folders, because the trees nest: a grant on
+// the install folder also rewrites python/ below it.
+//
+// Order: the journal lock (JournalFileLock), then this one. Nothing takes the journal lock while it
+// holds this one. It is held for one edit (read, write and the walk), never for a whole session.
+constexpr const wchar_t* k_acl_edit_mutex = L"Global\\EdgeSlicer.plugin_acl_edit";
+// SYNCHRONIZE | MUTEX_MODIFY_STATE for signed-in users: the elevated installer, a normal user and a
+// second Windows session share it. An AppContainer needs an ACE for its package, a capability or ALL
+// APPLICATION PACKAGES as well, and there is none; the label also keeps other low-integrity code out.
+constexpr const wchar_t* k_acl_edit_mutex_sddl = L"D:P(A;;0x100001;;;AU)(A;;0x1f0001;;;SY)(A;;0x1f0001;;;BA)S:(ML;;NWNRNX;;;ME)";
+
+// How long one operation may wait for other EdgeSlicers in all, however many folders it edits (its own
+// work on them does not count). A helper start that runs out of it is refused; a close or sweep leaves
+// the rest to the journal.
+constexpr DWORD    k_acl_wait_start_ms     = 15000;
+constexpr DWORD    k_acl_wait_close_ms     = 5000;
+constexpr DWORD    k_acl_wait_installer_ms = 30000;
+std::atomic<DWORD> g_acl_wait_for_testing_ms{0}; // 0 = the limits above
+
+struct AclWaitBudget
+{
+    static thread_local AclWaitBudget* s_current;
+
+    AclWaitBudget* const outer; // a budget inside another one (the sweep of a helper start) spends the outer one
+    DWORD                limit_ms;
+    long long            waited_ms = 0;
+    bool                 timed_out = false;
+
+    explicit AclWaitBudget(DWORD ms) : outer(s_current), limit_ms(ms)
+    {
+        if (const DWORD test_ms = g_acl_wait_for_testing_ms.load(std::memory_order_acquire))
+            limit_ms = test_ms;
+        if (outer == nullptr)
+            s_current = this;
+    }
+    ~AclWaitBudget()
+    {
+        if (outer == nullptr)
+            s_current = nullptr;
+    }
+    AclWaitBudget(const AclWaitBudget&)            = delete;
+    AclWaitBudget& operator=(const AclWaitBudget&) = delete;
+
+    DWORD left_ms() const { return waited_ms < limit_ms ? static_cast<DWORD>(limit_ms - waited_ms) : 0; }
+};
+thread_local AclWaitBudget* AclWaitBudget::s_current = nullptr;
+
+bool acl_wait_timed_out() { return AclWaitBudget::s_current != nullptr && AclWaitBudget::s_current->timed_out; }
+
+// Waits within the current budget. An abandoned lock (its owner died) is ours: every edit starts by
+// reading the current DACL, and the journal lists what the dead one granted.
+bool wait_for_acl_lock(HANDLE mutex, const char* what)
+{
+    AclWaitBudget  fallback(k_acl_wait_close_ms); // for an edit outside a start, close, sweep or install
+    AclWaitBudget& budget = *AclWaitBudget::s_current;
+    const auto     start  = std::chrono::steady_clock::now();
+    const DWORD    wait   = ::WaitForSingleObject(mutex, budget.left_ms());
+    const DWORD    err    = wait == WAIT_FAILED ? ::GetLastError() : ERROR_SUCCESS;
+    const auto     ms     = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    budget.waited_ms += ms;
+    if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) {
+        if (wait == WAIT_ABANDONED)
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer " << what << " lock: the EdgeSlicer that held it ended without releasing it";
+        if (ms >= k_slow_acl_step_ms)
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer " << what << " lock: waited " << ms << " ms for another EdgeSlicer";
+        return true;
+    }
+    if (wait == WAIT_TIMEOUT) {
+        if (!budget.timed_out) // once per operation
+            BOOST_LOG_TRIVIAL(error) << "AppContainer " << what << " lock: another EdgeSlicer still holds it after " << budget.limit_ms << " ms";
+        budget.timed_out = true;
+    } else {
+        BOOST_LOG_TRIVIAL(error) << "AppContainer " << what << " lock: wait failed (" << err << " " << win32_error_text(err) << ")";
+    }
+    return false;
+}
+
+// Opened once and kept for the life of the process.
+HANDLE acl_edit_mutex()
+{
+    static std::mutex           s_mutex;
+    static HANDLE               s_handle = nullptr;
+    std::lock_guard<std::mutex> lock(s_mutex);
+    if (s_handle != nullptr)
+        return s_handle;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(k_acl_edit_mutex_sddl, SDDL_REVISION_1, &sd, nullptr) || sd == nullptr) {
+        log_win32_failure("edit lock security descriptor", "", ::GetLastError());
+        return nullptr;
+    }
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength              = sizeof(sa);
+    sa.lpSecurityDescriptor = sd;
+    s_handle                = ::CreateMutexExW(&sa, k_acl_edit_mutex, 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
+    const DWORD err         = ::GetLastError();
+    ::LocalFree(sd);
+    if (s_handle == nullptr)
+        log_win32_failure("edit lock", "all plugin folders", err);
+    return s_handle;
+}
+
+struct AclEditLock
+{
+    HANDLE mutex  = nullptr;
+    bool   locked = false;
+
+    AclEditLock() : mutex(acl_edit_mutex()) { locked = mutex != nullptr && wait_for_acl_lock(mutex, "folder permission"); }
+    ~AclEditLock()
+    {
+        if (locked)
+            ::ReleaseMutex(mutex);
+    }
+    AclEditLock(const AclEditLock&)            = delete;
+    AclEditLock& operator=(const AclEditLock&) = delete;
+
+    bool ok() const { return locked; }
+};
+
 bool apply_dir_acl(PSID sid, const std::string& path, DWORD permissions, DWORD inheritance, ACCESS_MODE mode)
 {
     if (path.empty() || sid == nullptr)
@@ -271,6 +394,9 @@ bool apply_dir_acl(PSID sid, const std::string& path, DWORD permissions, DWORD i
     ea.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
     ea.Trustee.ptstrName   = static_cast<LPWSTR>(sid);
 
+    const AclEditLock lock;
+    if (!lock.ok())
+        return false;
     PACL                 prev = nullptr;
     PACL                 neu  = nullptr;
     PSECURITY_DESCRIPTOR sd   = nullptr;
@@ -362,6 +488,11 @@ bool apply_owner_aces(const std::string& path, DWORD inheritance)
     fill(0, user, TRUSTEE_IS_USER);
     fill(1, system, TRUSTEE_IS_WELL_KNOWN_GROUP);
 
+    const AclEditLock lock;
+    if (!lock.ok()) {
+        ::LocalFree(system);
+        return false;
+    }
     const std::wstring   wide = boost::nowide::widen(path);
     PACL                 prev = nullptr;
     PACL                 neu  = nullptr;
@@ -431,6 +562,11 @@ bool restore_dacl_sddl(const std::string& path, const std::wstring& sddl)
         const DWORD err = ::GetLastError();
         ::LocalFree(sd);
         log_win32_failure("DACL restore GetSecurityDescriptorDacl", path, err);
+        return false;
+    }
+    const AclEditLock lock;
+    if (!lock.ok()) {
+        ::LocalFree(sd);
         return false;
     }
     const std::wstring wide = boost::nowide::widen(path);
@@ -510,6 +646,9 @@ struct WinState
 
 std::vector<std::string>        g_known_journal_data_dirs;
 std::unordered_set<std::string> g_created_profile_keys; // CreateAppContainerProfile succeeded (not ALREADY_EXISTS)
+// Package SIDs whose close left grants in the journal. This process still runs, so a sweep would take
+// their sessions for live ones; with this it finishes them.
+std::unordered_set<std::string> g_unrevoked_sids;
 
 WinState     g_win;
 std::wstring g_last_package_sid; // last prepare SID; not cleared on close (tests)
@@ -1277,9 +1416,25 @@ bool persist_sessions_at(const boost::filesystem::path& path, const std::vector<
     return write_journal_file(path, sessions);
 }
 
+std::wstring journal_mutex_name(const boost::filesystem::path& journal)
+{
+    const std::wstring key  = win_path_key(journal);
+    std::uint64_t      hash = 14695981039346656037ull;
+    for (wchar_t c : key) {
+        hash ^= static_cast<unsigned char>(c & 0xff);
+        hash *= 1099511628211ull;
+        hash ^= static_cast<unsigned char>((static_cast<unsigned>(c) >> 8) & 0xff);
+        hash *= 1099511628211ull;
+    }
+    wchar_t name[80];
+    _snwprintf(name, 80, L"Local\\EdgeSlicer.acl_journal.%016llx", static_cast<unsigned long long>(hash));
+    return name;
+}
+
 // One writer per journal path. Named so two Edge processes sharing a data_dir
 // serialize load-modify-write. persist_sessions_at does not take this lock;
-// callers that already hold it must not re-enter.
+// callers that already hold it must not re-enter. It says nothing about the folders the journal
+// lists: other data folders have other journals (AclEditLock).
 struct JournalFileLock
 {
     HANDLE mutex  = nullptr;
@@ -1289,21 +1444,10 @@ struct JournalFileLock
     {
         if (journal.empty())
             return;
-        const std::wstring key  = win_path_key(journal);
-        std::uint64_t      hash = 14695981039346656037ull;
-        for (wchar_t c : key) {
-            hash ^= static_cast<unsigned char>(c & 0xff);
-            hash *= 1099511628211ull;
-            hash ^= static_cast<unsigned char>((static_cast<unsigned>(c) >> 8) & 0xff);
-            hash *= 1099511628211ull;
-        }
-        wchar_t name[80];
-        _snwprintf(name, 80, L"Local\\EdgeSlicer.acl_journal.%016llx", static_cast<unsigned long long>(hash));
-        mutex = ::CreateMutexW(nullptr, FALSE, name);
+        mutex = ::CreateMutexW(nullptr, FALSE, journal_mutex_name(journal).c_str());
         if (mutex == nullptr)
             return;
-        const DWORD wait = ::WaitForSingleObject(mutex, INFINITE);
-        locked           = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+        locked = wait_for_acl_lock(mutex, "ACL journal");
     }
 
     ~JournalFileLock()
@@ -1539,8 +1683,11 @@ bool give_entry_low_label(const std::string& path)
         PSID              user = nullptr;
         if (token_user_sid(user_buf, user)) {
             const std::wstring wide = boost::nowide::widen(path);
-            HANDLE h = ::CreateFileW(wide.c_str(), READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                                     OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            const AclEditLock  lock;
+            HANDLE h = !lock.ok() ? INVALID_HANDLE_VALUE :
+                                    ::CreateFileW(wide.c_str(), READ_CONTROL | WRITE_DAC,
+                                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                                  FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
             if (h != INVALID_HANDLE_VALUE) {
                 PACL                 prev = nullptr;
                 PACL                 neu  = nullptr;
@@ -1675,16 +1822,21 @@ void revoke_grants()
     leftover.reserve(g_win.grants.size());
     for (const auto& grant : g_win.grants) {
         const auto start = std::chrono::steady_clock::now();
-        if (!revoke_one_grant(g_win.sid, grant, GrantActionSource::Live))
+        // Out of time once: do not start on the other folders either, the journal keeps them.
+        if (acl_wait_timed_out() || !revoke_one_grant(g_win.sid, grant, GrantActionSource::Live))
             leftover.push_back(grant);
         const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
         if (ms >= k_slow_acl_step_ms)
             BOOST_LOG_TRIVIAL(warning) << "AppContainer ACL revoke took " << ms << " ms for " << grant.path;
     }
     g_win.grants = leftover;
-    if (leftover.empty())
+    if (leftover.empty()) {
+        g_unrevoked_sids.erase(sid_utf8);
         remove_session_from_journals(sid_utf8);
-    else if (!persist_acl_journal(g_win.sid))
+        return;
+    }
+    g_unrevoked_sids.insert(sid_utf8);
+    if (!persist_acl_journal(g_win.sid))
         BOOST_LOG_TRIVIAL(error) << "AppContainer ACL journal kept leftover grants but could not rewrite the file";
 }
 
@@ -1956,6 +2108,11 @@ bool ensure_shared_runtime_grant(const std::string& path)
         BOOST_LOG_TRIVIAL(warning) << "AppContainer: plugin runtime capability unavailable; per-plugin grant for " << path;
         return false;
     }
+    // Looked at under the lock: while another EdgeSlicer writes the ACE, the folder has it before the
+    // files below it do. The one that waited finds it there and does not walk the tree again.
+    const AclEditLock lock;
+    if (!lock.ok())
+        return false;
     if (shared_ace_state(path, sid) != SharedAce::None)
         return true;
     const auto start = std::chrono::steady_clock::now();
@@ -1972,14 +2129,21 @@ bool ensure_shared_runtime_grant(const std::string& path)
     return true;
 }
 
-// A shared root that now reaches a secret store: drop the permanent ACE written on it earlier.
-void withdraw_shared_runtime_grant(const std::string& path)
+// A shared root that now reaches a secret store: drop the permanent ACE written on it earlier. False
+// when it could not even look (the lock): the helper must not start then.
+bool withdraw_shared_runtime_grant(const std::string& path)
 {
     PSID sid = shared_runtime_sid();
-    if (path.empty() || sid == nullptr || shared_ace_state(path, sid) != SharedAce::Explicit)
-        return;
+    if (path.empty() || sid == nullptr)
+        return true;
+    const AclEditLock lock;
+    if (!lock.ok())
+        return false;
+    if (shared_ace_state(path, sid) != SharedAce::Explicit)
+        return true;
     if (apply_dir_acl(sid, path, k_acl_ro, k_acl_inherit, REVOKE_ACCESS))
         BOOST_LOG_TRIVIAL(warning) << "AppContainer: plugin runtime ACE removed from " << path << " (it now reaches a secret store)";
+    return true;
 }
 
 bool path_has_low_integrity_label(const std::string& path)
@@ -2109,7 +2273,7 @@ bool probe_win_sandbox(SandboxProbe& probe)
     return g_apis_ok;
 }
 
-bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
+static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
 {
     resolve_apis();
     if (!parent_acl_ops_allowed()) {
@@ -2229,7 +2393,11 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         if (ensure_shared_runtime_grant(path))
             shared_covered.push_back(path);
     for (const std::string& path : spec.shared_runtime_withdrawn)
-        withdraw_shared_runtime_grant(path);
+        if (!withdraw_shared_runtime_grant(path)) {
+            error = "AppContainer ACL lock failed for " + path;
+            clear_win_state();
+            return false;
+        }
     std::vector<std::string>       deferred_readonly;
     bool                           granting_deferred = false;
     auto grant_or_fail_inner = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low, bool own_storage) {
@@ -2291,7 +2459,8 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         // children with only the package SID, and an existing FILE_ALL_ACCESS ACE is
         // not replaced before the Low label.
         if (write) {
-            grant.original_dacl = capture_dacl_sddl(path);
+            const AclEditLock lock; // the captured DACL is the one the owner ACE is added to
+            grant.original_dacl = lock.ok() ? capture_dacl_sddl(path) : std::wstring();
             if (!grant.original_dacl.empty() && apply_owner_aces(path, k_acl_inherit))
                 grant.owner_inherit = true;
             else
@@ -2516,13 +2685,30 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
     return true;
 }
 
-void close_win_appcontainer() { clear_win_state(); }
+bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
+{
+    AclWaitBudget budget(k_acl_wait_start_ms);
+    if (open_win_grant_session(spec, error))
+        return true;
+    if (budget.timed_out)
+        error = "Another EdgeSlicer is changing the folder permissions of plugins and did not finish within " +
+                std::to_string(budget.limit_ms / 1000) +
+                " seconds, so the plugin was not started. Try again; if it stays like this, close the other EdgeSlicer. (" + error + ")";
+    return false;
+}
+
+void close_win_appcontainer()
+{
+    AclWaitBudget budget(k_acl_wait_close_ms);
+    clear_win_state();
+}
 
 void sweep_win_acl_journal()
 {
     if (!parent_acl_ops_allowed())
         return;
     resolve_apis();
+    AclWaitBudget     budget(k_acl_wait_close_ms);
     const std::string live_sid = boost::nowide::narrow(sid_to_string(g_win.sid));
     for (const auto& path : journal_paths_to_sweep()) {
         JournalFileLock lock(path);
@@ -2543,7 +2729,9 @@ void sweep_win_acl_journal()
                 leftover.push_back(std::move(session));
                 continue;
             }
-            if (session_owner_alive(session)) {
+            const bool own_leftover = session.owner_pid == ::GetCurrentProcessId() && session.package_sid != live_sid &&
+                                      g_unrevoked_sids.count(session.package_sid) != 0;
+            if (!own_leftover && session_owner_alive(session)) {
                 BOOST_LOG_TRIVIAL(info) << "AppContainer ACL journal skipped live owner pid " << session.owner_pid << " for "
                                         << session.package_sid;
                 leftover.push_back(std::move(session));
@@ -2573,6 +2761,10 @@ void sweep_win_acl_journal()
                     keep.push_back(grant);
                     continue;
                 }
+                if (acl_wait_timed_out()) {
+                    keep.push_back(grant);
+                    continue;
+                }
                 ++n_grants;
                 if (!grant_path_is_actionable(grant, GrantActionSource::Journal, &session)) {
                     BOOST_LOG_TRIVIAL(warning) << "AppContainer ACL journal skipped empty or journal-tree path: " << grant.path;
@@ -2592,6 +2784,8 @@ void sweep_win_acl_journal()
             if (!keep.empty()) {
                 session.grants = std::move(keep);
                 leftover.push_back(std::move(session));
+            } else if (own_leftover) {
+                g_unrevoked_sids.erase(session.package_sid);
             }
         }
         if (truncated)
@@ -2677,7 +2871,8 @@ bool install_shared_runtime_acl(const std::string& install_root, std::vector<std
         report.push_back("no such folder: " + install_root);
         return false;
     }
-    bool ok = true;
+    AclWaitBudget budget(k_acl_wait_installer_ms);
+    bool          ok = true;
     for (const std::string& path : roots) {
         std::string why;
         if (!volume_keeps_file_permissions(path, &why)) {
@@ -2687,6 +2882,12 @@ bool install_shared_runtime_acl(const std::string& install_root, std::vector<std
         }
         if (package_rx_kind(path, nullptr) == PackageRxKind::AllApplicationPackages) {
             report.push_back("readable by ALL APPLICATION PACKAGES already, nothing to add: " + path);
+            continue;
+        }
+        const AclEditLock lock; // before looking: another EdgeSlicer may be half way through this tree
+        if (!lock.ok()) {
+            report.push_back("another EdgeSlicer is changing folder permissions, nothing done: " + path);
+            ok = false;
             continue;
         }
         const SharedAce before = shared_ace_state(path, sid);
@@ -2712,8 +2913,15 @@ bool remove_shared_runtime_acl(const std::string& install_root, std::vector<std:
         report.push_back("plugin runtime capability unavailable on this Windows version: nothing to remove");
         return true;
     }
-    bool ok = true;
+    AclWaitBudget budget(k_acl_wait_installer_ms);
+    bool          ok = true;
     for (const std::string& path : install_tree_runtime_roots(install_root)) {
+        const AclEditLock lock;
+        if (!lock.ok()) {
+            report.push_back("another EdgeSlicer is changing folder permissions, nothing done: " + path);
+            ok = false;
+            continue;
+        }
         if (shared_ace_state(path, sid) != SharedAce::Explicit) {
             report.push_back("no explicit plugin runtime ACE: " + path);
             continue;
@@ -2865,6 +3073,12 @@ void win_abandon_grants_for_testing()
     g_win.owner_start = 0;
     release_win_handles();
 }
+
+std::wstring win_acl_edit_mutex_name_for_testing() { return k_acl_edit_mutex; }
+
+std::wstring win_acl_journal_mutex_name_for_testing(const std::string& journal) { return journal_mutex_name(journal); }
+
+void win_set_acl_wait_for_testing(unsigned ms) { g_acl_wait_for_testing_ms.store(ms, std::memory_order_release); }
 
 bool win_path_has_low_integrity_label(const std::string& path) { return path_has_low_integrity_label(path); }
 

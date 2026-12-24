@@ -212,7 +212,19 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
   granted it; sweep skips a session whose owner pid is still alive with the
   same process start time, so two instances sharing a `data_dir` do not
   revoke each other. Journal load-modify-write is serialized with a named
-  mutex (`Local\EdgeSlicer.acl_journal.<hash>`). Parent
+  mutex (`Local\EdgeSlicer.acl_journal.<hash>`), one per data folder. The
+  folders the journal lists are a different matter: the install, `python`,
+  `resources` and granted user folders are shared by every EdgeSlicer on the
+  PC, and a grant is a read, a change and a write of the permission list plus
+  a walk of the tree. Each such edit holds a second, PC-wide mutex
+  (`Global\EdgeSlicer.plugin_acl_edit`), taken after the journal's and never
+  the other way round; signed-in users and the elevated installer can open it,
+  a sandboxed helper cannot. The wait for the two is bounded per operation
+  (15 s for a helper start, 5 s for a close or sweep, 30 s for `--runtime-acl`):
+  a start is then refused with a message, a close or sweep keeps the grants in
+  the journal, and the next start of the same EdgeSlicer, or the sweep of a
+  later one, takes them back. EdgeSlicer versions from before this lock do not
+  take it. Parent
   `PluginManager::initialize` and CLI after `set_data_dir` (gcode-viewer /
   headless share that CLI sweep) revoke anything the journal still lists
   except the live session and sessions whose owner process is still alive.
