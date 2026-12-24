@@ -28,13 +28,14 @@ from PIL import Image, ImageDraw
 
 WALLS = ("Outer wall", "Inner wall", "Overhang wall")
 SKIP = ("Skirt", "Brim", "Prime tower", "Support", "Support interface", "Support transition", "Custom", "Flush", "Undefined", "Ironing")
-MIN_POOL_WIDTH = 0.4  # mm: a narrower gap between lines is no pool
+MIN_POOL_WIDTH = 0.6  # mm: a narrower gap between lines is no pool (0.8 mm lines leave such ones where they turn)
 WORD = re.compile(r"([XYZEIJF])(-?\d*\.?\d+)")
 
 
 class Layer:
     def __init__(self, z, height):
         self.z, self.height, self.lines, self.runs = z, height, [], []
+        self.tall = []  # (height, line): a coarse nozzle prints several layers of a finer one at once
 
 
 def parse(text):
@@ -49,6 +50,8 @@ def parse(text):
         nonlocal run
         if run is not None and layer is not None and len(run[3]) > 1:
             layer.lines.append((run[0], run[1], run[2], run[3]))
+            if "ridge" not in run[0] and run[0] != "Overhang wall":
+                layer.tall.append((run[4], layer.lines[-1]))
             if run[0] in WALLS:
                 layer.runs.append((run[0], run[3][0], run[3][-1], run[3]))
         run = None
@@ -89,7 +92,7 @@ def parse(text):
             if layer is not None and moved and de > 0:
                 if run is None or run[0] not in WALLS and run[0] != kind or abs(run[1] - width) > 1e-6 and run[0] not in WALLS:
                     close()
-                    run = [kind, width, tool, [(x, y)]]
+                    run = [kind, width, tool, [(x, y)], height]
                 if head in ("G2", "G3"):
                     cx, cy = x + v.get("I", 0.0), y + v.get("J", 0.0)
                     r, a0 = math.hypot(x - cx, y - cy), math.atan2(y - cy, x - cx)
@@ -114,6 +117,15 @@ def parse(text):
             close()
             tool = int(head[1:])
     close()
+    layers = [l for l in layers if l.z is not None]
+    for i, l in enumerate(layers):
+        l.height = l.z - (layers[i - 1].z if i else 0.0)
+        for h, line in l.tall:
+            for below in layers[:i]:
+                if below.z > l.z - h + 0.01:
+                    below.lines.append(line)
+                    if line[0] in WALLS:
+                        below.runs.append((line[0], line[3][0], line[3][-1], line[3]))
     return [l for l in layers if l.z is not None and any(n[0] not in SKIP for n in l.lines)]
 
 
@@ -209,6 +221,8 @@ def scan(layers, grid=0.05, z_from=0.0, solid=3):
         m = raster.draw(layer, lambda k: k not in SKIP)
         printed.append(shrink(grow(m, 0.12 / grid), 0.12 / grid))
     n = len(layers)
+    # A plate with a coarse nozzle has slabs of several layers: `solid` counts layers of the usual height.
+    step = min((l.height for l in layers if l.height > 0.01), default=0.2)
     air, count, outside = [], [], []
     for m in printed:
         labels, k = components(~m)
@@ -275,7 +289,8 @@ def scan(layers, grid=0.05, z_from=0.0, solid=3):
         gaps, loops, floor_bad, floor_all, sparse = [], 0, 0.0, 0.0, 0.0
         for a, i in pool["parts"]:
             mask = air[a] == i
-            near = grow(mask, 1.0 / grid)
+            # The two lines next to the pool: the far side of a thin letter holds nothing.
+            near = grow(mask, 0.8 / grid)
             for kind, first, last, points in layers[a].runs:
                 q = np.array([raster.px(p) for p in points]).round().astype(int)
                 if near[q[:, 1].clip(0, near.shape[0] - 1), q[:, 0].clip(0, near.shape[1] - 1)].any():
@@ -285,7 +300,7 @@ def scan(layers, grid=0.05, z_from=0.0, solid=3):
             floor_all += floor.sum() * grid ** 2
             top = grow(drawn(a - 1, WALLS + ("Top surface", "Gap infill")), 0.1 / grid)
             floor_bad += (floor & ~top).sum() * grid ** 2
-            for b in range(max(0, a - solid), a):
+            for b in (b for b in range(a) if layers[a - 1].z - layers[b].z < (solid - 0.5) * step):
                 sparse += (floor & drawn(b, ("Sparse infill",))).sum() * grid ** 2
         centre = np.argwhere(air[pool["parts"][-1][0]] == pool["parts"][-1][1]).mean(axis=0) * grid
         out.append({
@@ -358,11 +373,16 @@ def report(path, args):
 
 def self_test():
     """A 20 mm tray made by hand: 2 floor layers and 2 wall layers; then with a seam gap, a hole in the floor and a sparse floor."""
-    def tray(gap=0.0, hole=False, sparse=False, wall_break=False):
+    def tray(gap=0.0, hole=False, sparse=False, wall_break=False, slab=False):
         out = ["M83"]
         for i in range(5):
             z = 0.2 * (i + 1)
             out += [";LAYER_CHANGE", ";Z:%.1f" % z, ";HEIGHT:0.2", ";TYPE:Outer wall", ";WIDTH:0.5"]
+            if slab and i == 3:  # printed with the next layer
+                out += ["G1 X0.25 Y0.25", "G1 X0.5 Y0.25 E1"]
+                continue
+            if slab and i == 4:
+                out.append(";HEIGHT:0.4")
             for inset in (0.25, 0.7):
                 a, b = inset, 20 - inset
                 out += ["G1 X%g Y%g" % (a, a), "G1 X%g Y%g E1" % (b, a), "G1 X%g Y%g E1" % (b, b), "G1 X%g Y%g E1" % (a, b),
@@ -385,6 +405,7 @@ def self_test():
         ("a hole in the floor", tray(hole=True) == []),
         ("sparse infill below", [p["result"] for p in tray(sparse=True)] == ["FAIL: solid"]),
         ("a broken wall", tray(wall_break=True) == []),
+        ("a wall two layers high", [(p["result"], p["layers"]) for p in tray(slab=True)] == [("ok", 2)]),
     ]
     for name, ok in checks:
         print("%s: %s" % (name, "ok" if ok else "FAILED"))
