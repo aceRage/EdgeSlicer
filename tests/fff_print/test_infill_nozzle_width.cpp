@@ -137,12 +137,12 @@ TEST_CASE("Infill is as dense on each nozzle as on a printer with that nozzle on
 
     // The left half with the 0.4, the right half with the 0.8.
     const Halves small = slice_box(box_config("0.4,0.4", 2, options), 1, 2);
-    const Halves large = slice_box(box_config("0.8,0.8", 2, options), 1, 2);
+    // On mixed nozzles a width in mm is meant for the 0.4 and scaled for the other nozzle (nozzle_width_for()).
+    const Halves large = slice_box(box_config("0.8,0.8", 2, infill(pattern, width == "0.5" ? "1" : width)), 1, 2);
     const Halves mixed = slice_box(box_config("0.4,0.8", 2, options), 1, 2);
     REQUIRE(small.left > 200.);
     REQUIRE(large.right > 100.);
-    if (width != "0.5")
-        REQUIRE(small.right > 1.5 * large.right);
+    REQUIRE(small.right > 1.5 * large.right);
     CHECK(mixed.left == Approx(small.left).epsilon(0.06));
     CHECK(mixed.right == Approx(large.right).epsilon(0.06));
 
