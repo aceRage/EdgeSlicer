@@ -369,8 +369,11 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
 
     bool suppress_hyperlinks = false;
 
+    wxCoord next_top = 0; // as OnPaint() stacks the lines
     for (CtrlLine& line : ctrl_lines) {
         if (!line.is_visible) continue;
+        const wxCoord top = next_top;
+        next_top += line.height;
         if (line.not_in_bambu && is_point_in_rect(pos, line.rect_chip)) {
             tooltip = _L("Not shown in Bambu Studio. Shown because it differs from the system preset, the object overrides it, "
                          "or you opened it from search.");
@@ -381,6 +384,8 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
         if (line.is_focused) {
             if (!suppress_hyperlinks && !line.og_line.label_path.empty())
                 tooltip = OptionsGroup::get_url(line.og_line.label_path) + "\n\n";
+            if (!line.og_line.grey_note.IsEmpty())
+                tooltip += line.og_line.grey_note + "\n\n";
             tooltip += line.og_line.label_tooltip;
             // BBS: markdown tip
             focusedLine = &line;
@@ -417,6 +422,9 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
                 break;
             }
         }
+        // A greyed field shows no tooltip of its own: the mouse over it lands here.
+        if (tooltip.IsEmpty() && !line.og_line.grey_note.IsEmpty() && pos.y >= top && pos.y < next_top)
+            tooltip = line.og_line.grey_note;
         if (!tooltip.IsEmpty())
             break;
     }

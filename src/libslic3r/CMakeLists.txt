@@ -708,6 +708,8 @@ set(lisbslic3r_sources
     ToolSlots.hpp
     ConsistentLayerTime.cpp
     ConsistentLayerTime.hpp
+    ConsistentLayerTimeInfill.cpp
+    ConsistentLayerTimeInfill.hpp
     LayerTimeSpeedSmoothing.cpp
     LayerTimeSpeedSmoothing.hpp
     Print.cpp

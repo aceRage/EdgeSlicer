@@ -11104,6 +11104,14 @@ LayerResult GCode::process_layer(const Print& print,
         this->consistent_layer_time_acts() &&
         layer.id() + 1 >= size_t(std::max(1, m_config.consistent_layer_time_start_layer.value)))
         deferred_time_tower = int(layer_extruders.front());
+    // Edge (consistent layer time PR 10): the sparse infill the slice chose for this layer and the layer time it predicted
+    // (tower reserve included), to compare with the layer timer's t_raw. Only on layers the infill range planned.
+    if (object_layer != nullptr && object_layer->clt_infill_pred >= 0.f && this->consistent_layer_time_acts()) {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "; CLT_INFILL lines=%d density=%.0f pred=%.2f\n", object_layer->clt_infill_lines,
+                      double(object_layer->clt_infill_density), double(object_layer->clt_infill_pred));
+        gcode += buf;
+    }
     // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
     m_skirt_group_done.resize(print.skirt_brim_groups().size());
     for (unsigned int extruder_id : layer_extruders) {

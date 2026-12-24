@@ -3142,6 +3142,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                consistent_layer_time_tower))
     ((ConfigOptionInt,                 consistent_layer_time_tower_loops))
     ((ConfigOptionFloat,               consistent_layer_time_tower_min_speed))
+    // Edge: consistent layer time PR 10 (path 1), more sparse infill on short layers, chosen at slice time.
+    ((ConfigOptionInt,                 consistent_layer_time_infill_lines_max))
+    ((ConfigOptionPercent,             consistent_layer_time_infill_density_max))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.

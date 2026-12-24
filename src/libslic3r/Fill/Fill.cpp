@@ -22,6 +22,7 @@
 #include "../PrintConfig.hpp"
 #include "../Surface.hpp"
 #include "../calib.hpp"
+#include "../ConsistentLayerTimeInfill.hpp"
 
 #include "ExtrusionEntity.hpp"
 #include "Fill.hpp"
@@ -1559,6 +1560,10 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 }
                 // Orca: apply fill multiline only for sparse infill
                 params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
+                // Edge (consistent layer time PR 10): the layer's own sparse infill, chosen by PrintObject::infill().
+                if (params.extrusion_role == erInternalInfill && (layer.clt_infill_lines > 0 || layer.clt_infill_density > 0.f))
+                    consistent_layer_time_infill_override(region_config, layer.clt_infill_lines, layer.clt_infill_density,
+                                                          params.multiline, params.density);
                 // Orca: resolved, so the regions printing the same paths share a fill.
                 // EdgeSlicer: Default keeps EdgeSlicer's paths. Crossing prints the same paths as Default except for the
                 // octree patterns with more than one line, so elsewhere it is folded into Default.

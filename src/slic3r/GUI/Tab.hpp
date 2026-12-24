@@ -484,6 +484,7 @@ public:
     void            toggle_option(const std::string &opt_key, bool toggle, int opt_index = -1);
     void            toggle_line(const std::string &opt_key, bool toggle); // BBS: hide some line
     void            set_option_label(const std::string &opt_key, const wxString &label);
+    void            set_grey_note(const std::string &opt_key, const wxString &note);
 	wxSizer*		description_line_widget(wxWindow* parent, ogStaticText** StaticText, wxString text = wxEmptyString);
 	bool			current_preset_is_dirty() const;
 	bool			saved_preset_is_dirty() const;
@@ -641,6 +642,8 @@ public:
 	void		update_description_lines() override;
 	void		toggle_options() override;
 	void		update() override;
+	// An object, part or height range changed its own settings, or objects came or went: the fields that depend on them.
+	void		on_object_configs_changed();
 	void		clear_pages() override;
 	void		msw_rescale() override;
 	void		sys_color_changed() override;

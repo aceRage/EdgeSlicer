@@ -27,6 +27,7 @@
 #include "Time.hpp"
 #include "GCode.hpp"
 #include "ConsistentLayerTime.hpp"
+#include "ConsistentLayerTimeInfill.hpp"
 #include "GCode/PostProcessor.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
@@ -783,7 +784,7 @@ std::vector<Polygons> Print::get_extruder_unprintable_polygons() const
 
 // Called by Print::apply().
 // This method only accepts PrintConfig option keys.
-bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* new_config */, const std::vector<t_config_option_key> &opt_keys)
+bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys)
 {
     if (opt_keys.empty())
         return false;
@@ -1051,6 +1052,9 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "consistent_layer_time_dip",
         "consistent_layer_time_dip_min_wait",
         "consistent_layer_time_tower_min_speed",
+        // Edge (consistent layer time PR 10): chosen at slice time; they re-make the infill (below).
+        "consistent_layer_time_infill_lines_max",
+        "consistent_layer_time_infill_density_max",
         // Edge: minimum layer time pause position (G-code export only).
         "min_layer_time_pause_park",
         "min_layer_time_pause_park_x",
@@ -1062,6 +1066,26 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
     std::vector<PrintStep> steps;
     std::vector<PrintObjectStep> osteps;
     bool invalidated = false;
+
+    // Edge (consistent layer time PR 10): the extra sparse infill of short layers is chosen at slice time from the mode's
+    // target and a prediction of each layer's time (speeds, accelerations, retraction, the time tower). While the range is
+    // set, before or after this change, those keys re-make the infill too; its own keys always do.
+    {
+        const bool clt_infill = consistent_layer_time_infill_requested(m_config, nullptr) ||
+                                consistent_layer_time_infill_requested(new_config, nullptr);
+        for (const t_config_option_key &opt_key : opt_keys)
+            if ((opt_key.rfind("consistent_layer_time_infill_", 0) == 0) ||
+                (clt_infill && ((opt_key.rfind("consistent_layer_time", 0) == 0 &&
+                                 opt_key.rfind("consistent_layer_time_dip", 0) != 0) || // the dip takes no time
+                                opt_key.find("speed") != std::string::npos ||
+                                opt_key.find("acceleration") != std::string::npos || opt_key.find("retraction") != std::string::npos ||
+                                opt_key.find("prime_tower") != std::string::npos || opt_key.find("wipe_tower") != std::string::npos ||
+                                (opt_key.rfind("slow_down", 0) == 0) || opt_key == "enable_prime_tower" ||
+                                opt_key == "filament_adaptive_flow_table"))) {
+                osteps.emplace_back(posInfill);
+                break;
+            }
+    }
 
     for (const t_config_option_key &opt_key : opt_keys) {
         if (steps_gcode.find(opt_key) != steps_gcode.end()) {
@@ -3648,6 +3672,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             if (m_config.consistent_layer_time_wait.value == cltwPrimeTower && !this->has_wipe_tower())
                 warn(L("Consistent layer time waits away from the print: this print has no prime tower to wait over."),
                      "consistent_layer_time_wait");
+            // PR 10: the extra sparse infill of short layers, when it is set and cannot act.
+            if (const ConsistentLayerTimeInfillNotice notice = consistent_layer_time_infill_notice(*this); !notice.text.empty())
+                warn(notice.text, notice.opt_key);
         }
     }
 
