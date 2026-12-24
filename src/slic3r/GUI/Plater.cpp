@@ -30357,6 +30357,11 @@ void Plater::on_filaments_change(size_t num_filaments)
     // only update elements in plater
     update_filament_colors_in_full_config();
 
+    // A plate's manual filament_map made before this filament was added must cover it (the slice's manual
+    // grouping reads one value per used filament). Grow only: a deleted filament's entry is erased in on_filament_deleted.
+    if (const auto *nozzles = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter"))
+        get_partplate_list().fit_filament_maps(num_filaments, nozzles->values.size());
+
     const size_t old_num_filaments = sidebar().combos_filament().size();
     const bool auto_generate_before = MixedFilamentManager::auto_generate_enabled();
     const bool allow_auto_gradients = p->confirm_auto_generated_gradients(this, num_filaments);
