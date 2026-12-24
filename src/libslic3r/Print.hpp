@@ -25,6 +25,7 @@
 #include "MixedFilament.hpp"
 #include "ExtruderAreas.hpp"
 #include "ThinFeatures.hpp"
+#include "ResinWells.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "PrintMode.hpp"
 #include "libslic3r.h"
@@ -977,6 +978,8 @@ public:
     bool               curved_tops_clipped() const { return m_curved_tops_clipped; }
     // EdgeSlicer, thin feature notice: what the last wall step skipped or widened (ThinFeatures.hpp).
     const ThinFeatureSummary &thin_feature_summary() const { return m_thin_feature_summary; }
+    // Resin wells: what the last slicing step made.
+    const ResinWellsSummary  &resin_wells() const { return m_resin_wells; }
     void               set_curved_tops_clipped(bool clipped);
     const std::string &curved_tops_guard_inputs_used() const { return m_curved_tops_guard_inputs; }
     void               set_curved_tops_guard_inputs_used(std::string inputs);
@@ -1076,9 +1079,12 @@ private:
     void build_over_support_below();
     void clear_over_support_below();
 
-    // Omit the walls-only band from surface classification and top-shell projection.
-    size_t shell_layer_count() const;
-    void   validate_resin_rim() const;
+    // Resin wells (ResinWells.cpp). make: the end of the slicing step, cuts pockets into the layer outlines or adds a wall to
+    // them and notes the wells on the layers. warn: the object's one line about them, in posEstimateCurledExtrusions. solidify: the
+    // floors, at the end of shell discovery.
+    void make_resin_wells();
+    void warn_resin_wells();
+    void solidify_resin_well_floors();
 
     // Has any support (not counting the raft).
     void detect_surfaces_type();
@@ -1127,6 +1133,7 @@ private:
     bool                                    m_curved_tops_clipped { false };
     // EdgeSlicer, thin feature notice: written by make_perimeters() after its parallel loop.
     ThinFeatureSummary                      m_thin_feature_summary;
+    ResinWellsSummary                       m_resin_wells;
     std::string                             m_curved_tops_guard_inputs;
     // BBS
     std::shared_ptr<TreeSupportData>        m_tree_support_preview_cache;
@@ -1857,6 +1864,8 @@ public:
     const PrintConfig&          config() const { return m_config; }
     const PrintObjectConfig&    default_object_config() const { return m_default_object_config; }
     const PrintRegionConfig& default_region_config() const { return m_default_region_config; }
+    // Throws when resin wells are asked for and no object of the plate got one.
+    void                     check_resin_wells() const;
     const MixedFilamentManager& mixed_filament_manager() const { return m_mixed_filament_mgr; }
     MixedFilamentManager&       mixed_filament_manager()       { return m_mixed_filament_mgr; }
     ConstPrintObjectPtrsAdaptor objects() const { return ConstPrintObjectPtrsAdaptor(&m_objects); }

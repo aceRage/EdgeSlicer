@@ -82,6 +82,7 @@
 // "Use Bambu defaults" on the Prime tower group.
 #include "libslic3r/PrimeTowerDefaults.hpp"
 #include "libslic3r/FineDetail.hpp"
+#include "libslic3r/ResinWells.hpp"
 // The row's label, also its handle: a widget-only row has no option key for get_line() (TabPrint::tower_defaults_line).
 static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "GUI_Factories.hpp"
@@ -2707,6 +2708,14 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         }
     }
 
+    // Resin wells: a stored depth of 0 is from when it meant off; choosing a mode shows the depth it is cut with.
+    if (opt_key == "resin_well_mode" && dynamic_cast<TabPrint*>(this) != nullptr && m_config->opt_int("resin_rim_layers") <= 0 &&
+        m_config->opt_enum<ResinWellMode>("resin_well_mode") != ResinWellMode::Off) {
+        DynamicPrintConfig new_conf = *m_config;
+        new_conf.set_key_value("resin_rim_layers", new ConfigOptionInt(ResinWells::DEFAULT_DEPTH));
+        m_config_manipulation.apply(m_config, &new_conf);
+    }
+
     if (opt_key == "gcode_flavor" && m_type == Preset::TYPE_PRINTER) {
         if (auto printer_tab = dynamic_cast<TabPrinter*>(this))
             printer_tab->on_gcode_flavor_changed();
@@ -3807,6 +3816,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("undertop_surface_pattern", "fill-patterns#Infill of the top surface and bottom surface");
         optgroup->append_single_option_line("top_shell_layers");
         optgroup->append_single_option_line("top_shell_thickness");
+        optgroup->append_single_option_line("resin_well_mode");
         optgroup->append_single_option_line("resin_rim_layers");
         optgroup->append_single_option_line("resin_rim_wall_loops");
         optgroup->append_single_option_line("top_layer_direction", "strength_settings_infill#top-direction");
