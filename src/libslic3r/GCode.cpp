@@ -2176,6 +2176,28 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     const unsigned int prev_print_accel = gcodegen.writer().last_print_acceleration();
     gcode += tower_acceleration();
 
+    // Orca #18464: retract and lift for the tower's travel between its tool change and the layer finish like for
+    // any travel, with the filament that crosses and at the tower Z, but without a wipe: the wipe path is on
+    // the object. A change without ramming that follows retracts that filament further, so it stays retracted.
+    // Edge: lift() only queues the hop, and the tower travel after the placeholder is raw G-code, so the hop
+    // is emitted here. The lift is always straight: a spiral or slope would start from a position the writer
+    // does not track through that travel.
+    // Edge: a crossing before the change (a finish in front of it) and one after it (a finish or band fill behind
+    // it; a banded tower can have both) each get their own pair, built here in G-code order with the filament
+    // loaded at that point, and pasted once.
+    std::string crossing_retraction_before;
+    std::string crossing_deretraction_before;
+    std::string crossing_retraction_after;
+    std::string crossing_deretraction_after;
+    const auto retract_for_crossing = [&gcodegen](std::string &retraction, std::string &deretraction, bool deretract) {
+        gcodegen.m_wipe.reset_path();
+        retraction = gcodegen.retract(false, false, LiftType::NormalLift);
+        retraction += gcodegen.writer().apply_pending_lift();
+        deretraction = deretract ? gcodegen.unretract() : gcodegen.writer().unlift();
+    };
+    if (tcr.crossing_before_change)
+        retract_for_crossing(crossing_retraction_before, crossing_deretraction_before, is_ramming || !needs_toolchange);
+
     std::string toolchange_gcode_str;
     std::string tower_precool_str;
     std::string deretraction_str;
@@ -2252,6 +2274,8 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
             deretraction_str += gcodegen.unretract();
         }
     }
+    if (tcr.crossing_after_change)
+        retract_for_crossing(crossing_retraction_after, crossing_deretraction_after, true);
 
     // Insert the toolchange and deretraction gcode into the generated gcode.
 
@@ -2261,6 +2285,10 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     config.set_key_value("restore_layer_z_before_toolchange", new ConfigOptionString(restore_layer_z_str));
     // Edge (U1 tower pre-cool): WipeTower2::toolchange_Unload() writes [tower_precool_gcode] only where it may act.
     config.set_key_value("tower_precool_gcode", new ConfigOptionString(tower_precool_str));
+    config.set_key_value("wipe_tower_crossing_retraction_before_change", new ConfigOptionString(crossing_retraction_before));
+    config.set_key_value("wipe_tower_crossing_deretraction_before_change", new ConfigOptionString(crossing_deretraction_before));
+    config.set_key_value("wipe_tower_crossing_retraction_after_change", new ConfigOptionString(crossing_retraction_after));
+    config.set_key_value("wipe_tower_crossing_deretraction_after_change", new ConfigOptionString(crossing_deretraction_after));
     config.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
     config.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
     config.set_key_value("toolchange_z", new ConfigOptionFloat(z));

@@ -258,6 +258,13 @@ public:
 			return e_length;
 		}
 		bool force_travel = false;
+        // Orca #18464: set by WipeTower2 when a travel of its own across the tower, between the tool change and a
+        // layer finish (or band fill), needs a retraction; WipeTowerIntegration::append_tcr2 (GCode.cpp) fills in
+        // the placeholders around it. Edge: one flag per side of the change, each with its own placeholders, because
+        // a banded tower (wipe_tower_material_blocks) can join a result both in front of its change and behind it,
+        // and each crossing retracts the filament loaded there.
+        bool crossing_before_change = false; // [wipe_tower_crossing_(de)retraction_before_change], the old filament
+        bool crossing_after_change  = false; // [wipe_tower_crossing_(de)retraction_after_change], the new filament
 
         // Edge: with wall gaps on (WipeTower2), a point in the tower level with the gap the wall leaves
         // for this tool change, on the gap's side; in the frame of start_pos. The gap is cut at the

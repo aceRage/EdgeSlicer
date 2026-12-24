@@ -1403,6 +1403,17 @@ std::string GCodeWriter::lift(LiftType lift_type, bool spiral_vase)
     return "";
 }
 
+std::string GCodeWriter::apply_pending_lift()
+{
+    if (m_extruder == nullptr || std::abs(m_to_lift) <= EPSILON || std::abs(m_lifted) > EPSILON)
+        return "";
+    // Always a straight lift: the tower travel that follows is raw G-code, so a spiral or slope
+    // would start from a position the writer does not track through that travel.
+    m_lifted  = m_to_lift;
+    m_to_lift = 0.;
+    return this->_travel_to_z(m_pos(2) + m_lifted, "normal lift Z");
+}
+
 std::string GCodeWriter::unlift()
 {
     std::string gcode;

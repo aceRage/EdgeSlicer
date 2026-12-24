@@ -182,6 +182,9 @@ public:
     // speed (mm/s): when > 0, the unretract runs at it instead of the current extruder's deretraction speed.
     std::string unretract(double extra = 0., double speed = 0.);
     std::string lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
+    // Edge: emit a queued z-hop now as a straight lift. lift() only records the hop for the next writer
+    // travel; the Type 2 tower's crossing travel is raw G-code, so the hop has to land before it.
+    std::string apply_pending_lift();
     std::string unlift();
     // Edge (nozzle-change run-in): unlift() and unretract(extra) as one move, so the filament is restored while
     // the nozzle comes down; the feedrate keeps the Z part within its limit and the E part within `speed` (mm/s, 0:
