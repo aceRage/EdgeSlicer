@@ -2,13 +2,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <limits>
 #include <map>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Flow.hpp"
@@ -172,6 +177,197 @@ BridgeLines bridge_lines(const LayerRegion *region, int side = 0)
     return out;
 }
 
+// A 30x20x2mm deck on a 10x20x5mm block at one of its ends, so that it reaches 20mm out into the air.
+TriangleMesh cantilever_mesh()
+{
+    TriangleMesh mesh = make_cube(10., 20., 5.);
+    TriangleMesh deck = make_cube(30., 20., 2.);
+    deck.translate(0.f, 0.f, 5.f);
+    mesh.merge(deck);
+    return mesh;
+}
+
+void cantilever(Print &print, const DynamicPrintConfig &bridge_config)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "wall_loops",                 2 },
+        { "enable_support",             false },
+    });
+    config.apply(bridge_config);
+    init_and_process_print({ cantilever_mesh() }, print, config);
+}
+
+double wave_bridge_length(const LayerRegion &region)
+{
+    double length = 0.;
+    for (const ExtrusionEntity *entity : region.fills.entities) {
+        const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity);
+        if (fill == nullptr || ! fill->print_before_walls)
+            continue;
+        for_each_extrusion_path(*fill, [&length](const ExtrusionPath &path) {
+            if (path.role() == erBridgeInfill)
+                length += unscale<double>(path.length());
+        });
+    }
+    return length;
+}
+
+double other_bridge_length(const LayerRegion &region)
+{
+    double length = 0.;
+    for (const ExtrusionEntity *entity : region.fills.entities) {
+        const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity);
+        if (fill != nullptr && fill->print_before_walls)
+            continue;
+        if (fill != nullptr)
+            for_each_extrusion_path(*fill, [&length](const ExtrusionPath &path) {
+                if (path.role() == erBridgeInfill)
+                    length += unscale<double>(path.length());
+            });
+        else if (const auto *path = dynamic_cast<const ExtrusionPath *>(entity))
+            if (path->role() == erBridgeInfill)
+                length += unscale<double>(path->length());
+    }
+    return length;
+}
+
+// OrcaSlicer #18468 tests, ported from upstream tests/fff_print/test_bridge.cpp (410daf0d0a).
+
+DynamicPrintConfig cantilever_config(const DynamicPrintConfig &bridge_config)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "wall_loops",                 2 },
+        { "enable_support",             false },
+    });
+    config.apply(bridge_config);
+    return config;
+}
+
+// The cantilever, with the model kept so that the print can be applied again. Returns the config.
+DynamicPrintConfig cantilever_in(Print &print, Model &model, const DynamicPrintConfig &bridge_config)
+{
+    const DynamicPrintConfig config = cantilever_config(bridge_config);
+    init_print({ cantilever_mesh() }, print, model, config);
+    print.process();
+    return config;
+}
+
+// A 2mm high disc of 18mm radius on a 5mm high post of 5mm radius, with edges as coarse as those of most models.
+void cap_on_a_post(Print &print, const DynamicPrintConfig &bridge_config)
+{
+    TriangleMesh mesh = make_cylinder(5., 5., 2. * PI / 96.);
+    TriangleMesh cap  = make_cylinder(18., 2., 2. * PI / 96.);
+    cap.translate(0.f, 0.f, 5.f);
+    mesh.merge(cap);
+    init_and_process_print({ mesh }, print, cantilever_config(bridge_config));
+}
+
+// A nut trap 10mm across and 5mm deep below a 2mm roof with a round hole, partially bridged.
+void partially_bridged_nut_trap(Print &print, float hole_radius, const DynamicPrintConfig &bridge_config)
+{
+    TriangleMesh mesh;
+    auto add_walls = [&mesh](int sides, float distance, float z, float height) {
+        for (int i = 0; i < sides; ++ i) {
+            TriangleMesh wall = make_cube(24., 10., height);
+            wall.translate(-12.f, distance, z);
+            wall.rotate_z(float(2. * PI * i / sides));
+            mesh.merge(wall);
+        }
+    };
+    add_walls(6, 5.f, 0.f, 5.f);
+    add_walls(24, hole_radius, 5.f, 2.f);
+    DynamicPrintConfig config = cantilever_config(bridge_config);
+    config.set_deserialize_strict({ { "inner_wall_line_width", 0.45 }, { "outer_wall_line_width", 0.42 },
+                                    { "counterbore_hole_bridging", "partiallybridge" } });
+    config.apply(bridge_config);
+    init_and_process_print({ mesh }, print, config);
+}
+
+// The external bridge paths of a region, in the order they print.
+std::vector<const ExtrusionPath *> bridge_paths(const LayerRegion &region)
+{
+    std::vector<const ExtrusionPath *> out;
+    for_each_extrusion_path(region.fills, [&out](const ExtrusionPath &path) {
+        if (path.role() == erBridgeInfill)
+            out.emplace_back(&path);
+    });
+    return out;
+}
+
+// The G-code of each layer printed at `z`: one per object printed by object.
+std::vector<std::string> gcode_layers_at(const std::string &gcode, const std::string &z)
+{
+    std::vector<std::string> out;
+    const std::string        marker = "\n;Z:" + z + "\n";
+    for (size_t pos = gcode.find(marker); pos != std::string::npos; pos = gcode.find(marker, pos + 1)) {
+        const size_t end = gcode.find("\n;Z:", pos + marker.size());
+        out.emplace_back(gcode.substr(pos + 1, end == std::string::npos ? std::string::npos : end - pos));
+    }
+    return out;
+}
+
+// The moves of the ";TYPE:Bridge" blocks of some G-code: their extruded length in XY, the feed rate of each extrusion
+// in mm/s, whether they retract and whether they wipe.
+struct BridgeMoves
+{
+    double              length   = 0.;
+    std::vector<double> feedrates;
+    bool                retracts = false;
+    bool                wipes    = false;
+};
+
+BridgeMoves bridge_moves(const std::string &gcode)
+{
+    BridgeMoves        out;
+    bool               in_bridge = false;
+    double             x = 0., y = 0., feedrate = 0.;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";TYPE:", 0) == 0) {
+            in_bridge = line.rfind(";TYPE:Bridge", 0) == 0 && line.find("Internal") == std::string::npos;
+            continue;
+        }
+        if (in_bridge && line.find("WIPE_START") != std::string::npos)
+            out.wipes = true;
+        if (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0)
+            continue;
+        const std::string code = line.substr(0, line.find(';'));
+        double            nx = x, ny = y, e = 0.;
+        bool              moves = false;
+        std::istringstream words(code.substr(3));
+        for (std::string word; words >> word;) {
+            const double value = std::atof(word.c_str() + 1);
+            switch (word.front()) {
+            case 'X': nx = value; moves = true; break;
+            case 'Y': ny = value; moves = true; break;
+            case 'E': e = value; break;
+            case 'F': feedrate = value / 60.; break;
+            default: break;
+            }
+        }
+        if (in_bridge && ! moves && e < 0.)
+            out.retracts = true;
+        if (in_bridge && moves && e > 0.) {
+            out.length += std::hypot(nx - x, ny - y);
+            out.feedrates.emplace_back(feedrate);
+        }
+        x = nx;
+        y = ny;
+    }
+    return out;
+}
+
+// Position in a layer's G-code of its first line of a type, or npos.
+size_t first_type(const std::string &layer, const char *type)
+{
+    return layer.find(std::string(";TYPE:") + type + "\n");
+}
 } // namespace
 
 TEST_CASE("Default external bridge settings give identical G-code", "[Bridge][GCode]")
@@ -187,12 +383,20 @@ TEST_CASE("Default external bridge settings give identical G-code", "[Bridge][GC
         { "bridge_pattern", "rectilinear" },
         { "bridge_fill_order", "default" },
         { "bridge_global_fill", false },
+        { "cantilever_bridge_pattern", "same" },
+        { "thick_wave_bridges", true },
+        { "wave_bridge_speed", "7" },
     });
 
     const std::string unset = strip_volatile_gcode(slice({ TestMesh::bridge }, defaults));
     const std::string set   = strip_volatile_gcode(slice({ TestMesh::bridge }, explicit_defaults));
     REQUIRE_FALSE(unset.empty());
     CHECK(unset == set);
+
+    const std::string cantilever_unset = strip_volatile_gcode(slice({ cantilever_mesh() }, defaults));
+    const std::string cantilever_set   = strip_volatile_gcode(slice({ cantilever_mesh() }, explicit_defaults));
+    REQUIRE_FALSE(cantilever_unset.empty());
+    CHECK(cantilever_unset == cantilever_set);
 
     const std::string loops = strip_volatile_gcode(slice({ TestMesh::bridge }, [] {
         DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -418,4 +622,570 @@ TEST_CASE("A part override of the external bridge pattern slices only that part"
     CHECK_FALSE(other_right.loops);
     CHECK(std::abs(cross2(left_lines.direction, other_left.direction)) < 0.01);
     CHECK_THAT(left_lines.length, Catch::Matchers::WithinRel(other_left.length, 0.001));
+}
+
+TEST_CASE("A cantilever ledge prints as waves with Wave", "[Bridge]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "bridge_pattern", "rectilinear" }, { "cantilever_bridge_pattern", "wave" } });
+    Print print;
+    cantilever(print, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK(wave_bridge_length(*deck) > 100.);
+    CHECK(other_bridge_length(*deck) < 1.);
+}
+
+TEST_CASE("A cantilever ledge prints as waves with Auto", "[Bridge]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "bridge_pattern", "auto" } });
+    Print print;
+    cantilever(print, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK(wave_bridge_length(*deck) > 100.);
+    CHECK(other_bridge_length(*deck) < 1.);
+}
+
+TEST_CASE("A bridge held on both sides prints Rectilinear with Auto", "[Bridge]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "bridge_pattern", "auto" } });
+    Print print;
+    roofed_frame(print, config);
+    const LayerRegion *roof = roof_region(print);
+    REQUIRE(roof != nullptr);
+    CHECK(wave_bridge_length(*roof) == 0.);
+    CHECK(other_bridge_length(*roof) > 100.);
+}
+
+TEST_CASE("Default cantilever settings keep Rectilinear bridges", "[Bridge]")
+{
+    Print print;
+    cantilever(print, DynamicPrintConfig());
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK(wave_bridge_length(*deck) == 0.);
+    CHECK(other_bridge_length(*deck) > 100.);
+}
+
+TEST_CASE("One-way Rectilinear prints each bridge line on its own, from the same side", "[Bridge]")
+{
+    // The lines of a bridge with a hole, in the order they print.
+    auto lines_of = [](const char *pattern) {
+        DynamicPrintConfig config = bridge_fill_config(pattern);
+        config.set_deserialize_strict({ { "bridge_angle", 90 } });
+        Print print;
+        roofed_frame(print, config, true);
+        const LayerRegion *roof = roof_region(print);
+        REQUIRE(roof != nullptr);
+        std::vector<Lines> paths;
+        for (const ExtrusionPath *path : bridge_paths(*roof))
+            paths.emplace_back(path->polyline.lines());
+        return paths;
+    };
+    auto length_along_y = [](const std::vector<Lines> &paths) {
+        double sum = 0.;
+        for (const Lines &lines : paths)
+            for (const Line &line : lines)
+                if (std::abs(line.b.x() - line.a.x()) < SCALED_EPSILON)
+                    sum += unscale<double>(line.length());
+        return sum;
+    };
+
+    const std::vector<Lines> paths = lines_of("onewayrectilinear");
+    REQUIRE(paths.size() > 40);
+    const bool up    = paths.front().front().b.y() > paths.front().front().a.y();
+    const bool right = paths.back().front().a.x() > paths.front().front().a.x();
+    for (size_t i = 0; i < paths.size(); ++ i) {
+        REQUIRE(paths[i].size() == 1);
+        const Line &line = paths[i].front();
+        CHECK(std::abs(line.b.x() - line.a.x()) < SCALED_EPSILON);
+        CHECK((line.b.y() > line.a.y()) == up);
+        // Each beside the one before it, also across the hole.
+        if (i > 0)
+            CHECK((right ? line.a.x() - paths[i - 1].front().a.x() : paths[i - 1].front().a.x() - line.a.x()) > - SCALED_EPSILON);
+    }
+    // They are the lines of Rectilinear.
+    CHECK_THAT(length_along_y(paths), Catch::Matchers::WithinRel(length_along_y(lines_of("rectilinear")), 0.03));
+}
+
+TEST_CASE("One-way Rectilinear changes only the external bridges", "[Bridge]")
+{
+    // The volume of the fills of each role on each layer, and whether they keep their order.
+    auto other_fills = [](const DynamicPrintConfig &config) {
+        Print print;
+        roofed_frame(print, config);
+        std::map<std::tuple<double, ExtrusionRole, bool>, double> volumes;
+        for (const Layer *layer : print.objects().front()->layers())
+            for (const ExtrusionEntity *entity : layer->regions().front()->fills.entities) {
+                const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity);
+                REQUIRE(fill != nullptr);
+                if (fill->role() != erBridgeInfill)
+                    volumes[{ layer->print_z, fill->role(), fill->no_sort }] += fill->total_volume();
+            }
+        return volumes;
+    };
+    const auto unchanged = other_fills(bridge_fill_config("rectilinear"));
+    REQUIRE(! unchanged.empty());
+    CHECK(other_fills(bridge_fill_config("onewayrectilinear")) == unchanged);
+}
+
+TEST_CASE("Every line of a wave lies beside what was printed before it", "[Bridge][slow]")
+{
+    const char  *pattern = GENERATE("wave", "wavezigzag");
+    const char  *shape   = GENERATE("cantilever", "frame", "frame with a hole", "cap");
+    const double density = GENERATE(100., 125.);
+    CAPTURE(pattern, shape, density);
+
+    DynamicPrintConfig config = bridge_fill_config(pattern);
+    config.set_deserialize_strict({ { "bridge_density", density } });
+    Print print;
+    if (std::string(shape) == "cantilever")
+        cantilever(print, config);
+    else if (std::string(shape) == "cap")
+        cap_on_a_post(print, config);
+    else
+        roofed_frame(print, config, std::string(shape) != "frame");
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    // Round lines 1.09 times as thick as a thick bridge, laid at 0.8 times their width.
+    const Flow   wave    = Flow::bridging_flow(1.09f * deck->bridging_flow(frSolidInfill, true).width(),
+                                               deck->bridging_flow(frSolidInfill, true).nozzle_diameter());
+    const double spacing = 0.8 * wave.width() / (0.01 * density);
+    const bool   joined  = std::string(pattern) == "wavezigzag";
+
+    Lines       printed;
+    Polygons    covered;
+    double      farthest = 0.;
+    const auto &below    = deck->layer()->lower_layer->lslices;
+    for (const ExtrusionPath *path : bridge_paths(*deck)) {
+        CHECK_THAT(path->width, Catch::Matchers::WithinAbs(wave.width(), 0.001));
+        CHECK_THAT(path->mm3_per_mm, Catch::Matchers::WithinAbs(wave.mm3_per_mm(), 0.002));
+        const AABBTreeLines::LinesDistancer<Line> before(printed);
+        // A zigzag goes on from the line it has just printed.
+        if (! joined)
+            for (const Line &line : path->polyline.lines())
+                for (const Point &point : { line.a, line.midpoint(), line.b })
+                    if (std::none_of(below.begin(), below.end(), [&point](const ExPolygon &slice) { return slice.contains(point); }))
+                        farthest = std::max(farthest, printed.empty() ? 1e3 : unscale<double>(before.distance_from_lines<false>(point)));
+        append(printed, path->polyline.lines());
+        path->polygons_covered_by_width(covered, 0.f);
+    }
+    REQUIRE(printed.size() > 20);
+    CHECK(farthest < 1.1 * spacing);
+
+    // They fill the bridge.
+    ExPolygons bridge;
+    for (const Surface &surface : deck->fill_surfaces.surfaces)
+        if (surface.surface_type == stBottomBridge)
+            bridge.emplace_back(surface.expolygon);
+    CHECK(area(diff_ex(bridge, union_(covered))) < 0.03 * area(bridge));
+}
+
+TEST_CASE("The bridge pattern depends on whether a bridge is held from both sides", "[Bridge][slow]")
+{
+    using Row = std::tuple<const char *, const char *, const char *, bool, bool>;
+    const Row row = GENERATE(table<const char *, const char *, const char *, bool, bool>({
+        Row{ "frame",             "auto",        "rectilinear", false, false },
+        Row{ "cantilever",        "auto",        "rectilinear", false, true },
+        // A hole in the middle, whose walls hang in the air.
+        Row{ "frame with a hole", "auto",        "rectilinear", false, true },
+        Row{ "cantilever",        "auto",        "rectilinear", true,  false },
+        Row{ "frame",             "rectilinear", "wave",        false, false },
+        Row{ "cantilever",        "rectilinear", "wave",        false, true },
+        Row{ "cantilever",        "rectilinear", "auto",        false, true },
+        Row{ "cantilever",        "rectilinear", "auto",        true,  false },
+        Row{ "cantilever",        "wave",        "rectilinear", false, false },
+        Row{ "frame",             "wave",        "rectilinear", false, true },
+        Row{ "cantilever",        "rectilinear", "rectilinear", false, false },
+        Row{ "cantilever",        "rectilinear", "same",        false, false },
+        Row{ "cantilever",        "wave",        "same",        false, true },
+    }));
+    const std::string shape              = std::get<0>(row);
+    const char       *pattern            = std::get<1>(row);
+    const char       *cantilever_pattern = std::get<2>(row);
+    const bool        supports           = std::get<3>(row);
+    const bool        waves              = std::get<4>(row);
+    CAPTURE(shape, pattern, cantilever_pattern, supports);
+
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "cantilever_bridge_pattern", cantilever_pattern }, { "enable_support", supports } });
+    Print print;
+    if (shape == "cantilever")
+        cantilever(print, config);
+    else
+        roofed_frame(print, config, shape != "frame");
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK((wave_bridge_length(*deck) > 100.) == waves);
+    CHECK((other_bridge_length(*deck) > 100.) == ! waves);
+}
+
+TEST_CASE("The strips beside a counterbored hole print as straight lines", "[Bridge]")
+{
+    const float hole_radius = GENERATE(2.5f, 2.7f);
+    CAPTURE(hole_radius);
+
+    Print print;
+    partially_bridged_nut_trap(print, hole_radius, bridge_fill_config("auto"));
+    const LayerRegion *roof = roof_region(print);
+    REQUIRE(roof != nullptr);
+    // EdgeSlicer: only over the counterbore, inside the 5.8mm corners of the nut trap. Here the roof also hangs 1.3mm
+    // past the outer sides of the hexagon below, and those ledges, held on one side, are bridges that Auto prints as
+    // waves (upstream they are not bridge surfaces); this test is about the strips beside the hole.
+    double strip_waves = 0.;
+    for (const ExtrusionEntity *entity : roof->fills.entities)
+        if (const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity); fill != nullptr && fill->print_before_walls)
+            for_each_extrusion_path(*fill, [&strip_waves](const ExtrusionPath &path) {
+                if (path.role() == erBridgeInfill && unscaled(get_extents(path.polyline).center()).norm() < 6.)
+                    strip_waves += unscale<double>(path.length());
+            });
+    CHECK(strip_waves == 0.);
+    CHECK(other_bridge_length(*roof) > 50.);
+}
+
+TEST_CASE("The loops of the strips beside a counterbored hole start where they are held", "[Bridge][slow]")
+{
+    const char *pattern     = GENERATE("contourconcentric", "spiralinset");
+    const float hole_radius = GENERATE(2.3f, 2.5f, 2.7f);
+    CAPTURE(pattern, hole_radius);
+
+    Print print;
+    partially_bridged_nut_trap(print, hole_radius, bridge_fill_config(pattern));
+    const LayerRegion *roof = roof_region(print);
+    REQUIRE(roof != nullptr);
+    const AABBTreeLines::LinesDistancer<Line> support{ to_lines(roof->layer()->lower_layer->lslices) };
+    auto from_support = [&support](const Point &point) { return std::max(0., unscale<double>(support.distance_from_lines<true>(point))); };
+    size_t loops = 0;
+    for (const ExtrusionEntity *fill : roof->fills.entities)
+        if (fill->role() == erBridgeInfill)
+            for (const ExtrusionEntity *entity : dynamic_cast<const ExtrusionEntityCollection &>(*fill).entities) {
+                const Points points = entity->as_polyline().points;
+                // The short lines in the middle of a strip are no loops.
+                if (points.empty() || unscale<double>(entity->length()) < 10.)
+                    continue;
+                double nearest = std::numeric_limits<double>::max();
+                for (const Point &point : points)
+                    nearest = std::min(nearest, from_support(point));
+                CHECK(from_support(points.front()) < nearest + 0.3);
+                ++ loops;
+            }
+    CHECK(loops >= 2);
+}
+
+TEST_CASE("Partially bridged counterbore holes warn about loops", "[Bridge]")
+{
+    using Row = std::tuple<const char *, const char *, bool>;
+    const Row row = GENERATE(table<const char *, const char *, bool>({
+        Row{ "contourconcentric", "partiallybridge",  true },
+        Row{ "spiralinset",       "partiallybridge",  true },
+        Row{ "rectilinear",       "partiallybridge",  false },
+        Row{ "auto",              "partiallybridge",  false },
+        Row{ "contourconcentric", "none",             false },
+        Row{ "contourconcentric", "sacrificiallayer", false },
+    }));
+    const char *pattern     = std::get<0>(row);
+    const char *counterbore = std::get<1>(row);
+    const bool  warns       = std::get<2>(row);
+    CAPTURE(pattern, counterbore);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "use_relative_e_distances", 0 }, { "bridge_pattern", pattern }, { "counterbore_hole_bridging", counterbore } });
+    Print print;
+    Model model;
+    init_print({ TestMesh::cube_20x20x20 }, print, model, config);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string == "");
+    CHECK(std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &warning) { return warning.opt_key == "bridge_pattern"; }) == warns);
+}
+
+TEST_CASE("Waves are round unless Thick wave bridges is off", "[Bridge]")
+{
+    const bool thick_waves   = GENERATE(true, false);
+    const bool thick_bridges = GENERATE(false, true);
+    CAPTURE(thick_waves, thick_bridges);
+
+    DynamicPrintConfig config = bridge_fill_config("wave");
+    config.set_deserialize_strict({ { "thick_wave_bridges", thick_waves }, { "thick_bridges", thick_bridges } });
+    Print print;
+    cantilever(print, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    // Round lines 1.09 times as thick as a thick bridge, or the lines of the other external bridges.
+    const double expected = thick_waves ? 1.09 * deck->bridging_flow(frSolidInfill, true).width() :
+                                          deck->bridging_flow(frSolidInfill, thick_bridges).height();
+    // 0.436, 0.2 and 0.4 with the 0.4 nozzle and 0.2 layers of these tests, as upstream.
+    CHECK_THAT(expected, Catch::Matchers::WithinAbs(thick_waves ? 0.436 : (thick_bridges ? 0.4 : 0.2), 0.005));
+    for (const ExtrusionPath *path : bridge_paths(*deck))
+        CHECK_THAT(path->height, Catch::Matchers::WithinAbs(expected, 0.005));
+    CHECK(wave_bridge_length(*deck) > 500.);
+}
+
+TEST_CASE("A bridge that lies on another one is not printed as waves", "[Bridge]")
+{
+    const char *pattern = GENERATE("auto", "wave");
+    CAPTURE(pattern);
+
+    DynamicPrintConfig config = bridge_fill_config(pattern);
+    config.set_deserialize_strict({ { "enable_extra_bridge_layer", "external_bridge_only" } });
+    Print print;
+    cantilever(print, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK(wave_bridge_length(*deck) > 100.);
+    REQUIRE(deck->layer()->upper_layer != nullptr);
+    const LayerRegion &above = *deck->layer()->upper_layer->regions().front();
+    CHECK(wave_bridge_length(above) == 0.);
+    CHECK(other_bridge_length(above) > 100.);
+}
+
+TEST_CASE("Waves print before the walls that hold on to them", "[Bridge][GCode]")
+{
+    const char *pattern = GENERATE("rectilinear", "auto", "wave", "wavezigzag");
+    CAPTURE(pattern);
+
+    Print print;
+    cantilever(print, bridge_fill_config(pattern));
+    const std::vector<std::string> layers = gcode_layers_at(gcode(print), "5.2");
+    REQUIRE(layers.size() == 1);
+    const size_t bridge = first_type(layers.front(), "Bridge");
+    const size_t wall   = std::min(first_type(layers.front(), "Outer wall"), first_type(layers.front(), "Inner wall"));
+    REQUIRE(bridge != std::string::npos);
+    REQUIRE(wall != std::string::npos);
+    CHECK((bridge < wall) == (std::string(pattern) != "rectilinear"));
+}
+
+TEST_CASE("Waves print at their share of the external bridge speed", "[Bridge][GCode]")
+{
+    // Feed rates of the bridge lines of the layer in the air, in mm/s.
+    auto bridge_speeds = [](const char *pattern, const char *wave_speed) {
+        DynamicPrintConfig config = bridge_fill_config(pattern);
+        config.set_deserialize_strict({ { "bridge_speed", 40 }, { "wave_bridge_speed", wave_speed },
+                                        { "filament_max_volumetric_speed", 20 }, { "enable_overhang_speed", 0 },
+                                        { "slow_down_for_layer_cooling", 0 }, { "slow_down_layers", 0 } });
+        Print print;
+        cantilever(print, config);
+        const std::vector<std::string> layers = gcode_layers_at(gcode(print), "5.2");
+        REQUIRE(layers.size() == 1);
+        const BridgeMoves moves = bridge_moves(layers.front());
+        REQUIRE(moves.feedrates.size() > 20);
+        return moves.feedrates;
+    };
+    auto all_at = [](const std::vector<double> &speeds, double speed) {
+        return std::all_of(speeds.begin(), speeds.end(), [speed](double s) { return std::abs(s - speed) < 0.01; });
+    };
+    const std::vector<double> full = bridge_speeds("wave", "100%");
+    CHECK_THAT(full.front(), Catch::Matchers::WithinAbs(40., 0.01));
+    CHECK(all_at(full, 40.));
+    CHECK(all_at(bridge_speeds("wave", "50%"), 20.));
+    CHECK(all_at(bridge_speeds("wave", "2"), 2.));
+    CHECK(all_at(bridge_speeds("wavezigzag", "7"), 7.));
+    // The other external bridges keep the bridge speed.
+    CHECK(all_at(bridge_speeds("rectilinear", "50%"), 40.));
+}
+
+TEST_CASE("The waves of a straight ledge are straight lines", "[Bridge]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    DynamicPrintConfig config = bridge_fill_config("wave");
+    config.set_deserialize_strict({ { "wall_generator", wall_generator } });
+    Print print;
+    cantilever(print, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    // The ledge reaches out along X, so its lines run along Y, from wall to wall.
+    size_t lines = 0;
+    for (const ExtrusionPath *path : bridge_paths(*deck)) {
+        const BoundingBox box = get_extents(path->polyline);
+        CHECK(unscale<double>(box.size().x()) < 0.02);
+        CHECK(unscale<double>(box.size().y()) > 17.);
+        ++ lines;
+    }
+    CHECK(lines > 50);
+}
+
+TEST_CASE("Retractions do not wipe over bridge lines that print one by one", "[Bridge][GCode]")
+{
+    const char *pattern = GENERATE("wave", "onewayrectilinear");
+    CAPTURE(pattern);
+
+    DynamicPrintConfig config = bridge_fill_config(pattern);
+    config.set_deserialize_strict({ { "wipe", "1" }, { "wipe_distance", "2" }, { "retraction_length", "0.8" }, { "retraction_minimum_travel", "1" },
+                                    { "reduce_infill_retraction_mode", "Disabled" } });
+    Print print;
+    cantilever(print, config);
+    const std::string              text   = gcode(print);
+    const std::vector<std::string> layers = gcode_layers_at(text, "5.2");
+    REQUIRE(layers.size() == 1);
+    const BridgeMoves moves = bridge_moves(layers.front());
+    // The lines retract, and the rest of the print wipes.
+    CHECK(moves.length > 100.);
+    CHECK(moves.retracts);
+    CHECK_FALSE(moves.wipes);
+    CHECK(text.find("WIPE_START") != std::string::npos);
+}
+
+TEST_CASE("Bridges start from walls thinner than those of their layer", "[Bridge][slow]")
+{
+    // The walls of the roof or the ledge reach past the wall below, so the bridge itself does not touch it.
+    using Row = std::tuple<float, int>;
+    const Row   row        = GENERATE(table<float, int>({ Row{ 0.45f, 2 }, Row{ 0.8f, 2 }, Row{ 1.f, 3 }, Row{ 1.2f, 3 } }));
+    const float thickness  = std::get<0>(row);
+    const int   wall_loops = std::get<1>(row);
+    const bool  closed_box = GENERATE(false, true);
+    CAPTURE(thickness, wall_loops, closed_box);
+
+    TriangleMesh mesh = make_cube(thickness, 20., 5.);
+    if (closed_box) {
+        TriangleMesh opposite = make_cube(thickness, 20., 5.);
+        opposite.translate(20.f - thickness, 0.f, 0.f);
+        mesh.merge(opposite);
+        for (const float y : { 0.f, 20.f - thickness }) {
+            TriangleMesh side = make_cube(20., thickness, 5.);
+            side.translate(0.f, y, 0.f);
+            mesh.merge(side);
+        }
+    }
+    TriangleMesh deck = make_cube(20., 20., 2.);
+    deck.translate(0.f, 0.f, 5.f);
+    mesh.merge(deck);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "wall_loops", wall_loops }, { "enable_support", false },
+                                    { "inner_wall_line_width", 0.45 }, { "outer_wall_line_width", 0.42 }, { "bridge_pattern", "auto" } });
+    Print print;
+    init_and_process_print({ mesh }, print, config);
+    const LayerRegion *layer_region = roof_region(print);
+    REQUIRE(layer_region != nullptr);
+    if (closed_box) {
+        CHECK(wave_bridge_length(*layer_region) == 0.);
+        CHECK(other_bridge_length(*layer_region) > 500.);
+        return;
+    }
+    CHECK(wave_bridge_length(*layer_region) > 500.);
+    CHECK(other_bridge_length(*layer_region) == 0.);
+    // The first wave lies beside the wall, not at the free edge.
+    const std::vector<const ExtrusionPath *> paths = bridge_paths(*layer_region);
+    REQUIRE(! paths.empty());
+    const BoundingBox support = get_extents(layer_region->layer()->lower_layer->lslices);
+    CHECK(unscale<double>(get_extents(paths.front()->polyline).max.x() - support.max.x()) < 1.);
+}
+
+TEST_CASE("One-way Rectilinear starts a cantilever bridge where it is held", "[Bridge]")
+{
+    const float deck_position = GENERATE(0.f, -20.f);
+    CAPTURE(deck_position);
+
+    TriangleMesh mesh = make_cube(10., 20., 5.);
+    TriangleMesh deck = make_cube(30., 20., 2.);
+    deck.translate(deck_position, 0.f, 5.f);
+    mesh.merge(deck);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "enable_support", false }, { "bridge_angle", 180 } });
+    config.apply(bridge_fill_config("onewayrectilinear"));
+    Print print;
+    init_and_process_print({ mesh }, print, config);
+    const LayerRegion *layer_region = roof_region(print);
+    REQUIRE(layer_region != nullptr);
+    const BoundingBox support = get_extents(layer_region->layer()->lower_layer->lslices);
+    size_t lines = 0;
+    for (const ExtrusionPath *path : bridge_paths(*layer_region)) {
+        CHECK(support.contains(path->first_point()));
+        CHECK_FALSE(support.contains(path->last_point()));
+        ++ lines;
+    }
+    CHECK(lines > 30);
+}
+
+TEST_CASE("Auto follows the supports when they are turned on or off", "[Bridge]")
+{
+    const bool supports = GENERATE(false, true);
+    CAPTURE(supports);
+
+    DynamicPrintConfig config = bridge_fill_config("auto");
+    config.set_deserialize_strict({ { "enable_support", ! supports } });
+    Print print;
+    Model model;
+    config = cantilever_in(print, model, config);
+    config.set_deserialize_strict({ { "enable_support", supports } });
+    print.apply(model, config);
+    print.process();
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK((wave_bridge_length(*deck) > 100.) == ! supports);
+    CHECK((other_bridge_length(*deck) > 100.) == supports);
+}
+
+// EdgeSlicer regressions: the waves are printed in their own pass before the walls. A G-code path that ran the other
+// passes without it would drop them silently.
+
+// Length of the wave lines of the G-code layers at 5.2mm against that of the deck's waves.
+static void check_waves_in_gcode(Print &print)
+{
+    const std::vector<std::string> layers = gcode_layers_at(gcode(print), "5.2");
+    REQUIRE(! layers.empty());
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    const double waves = wave_bridge_length(*deck);
+    REQUIRE(waves > 100.);
+    for (const std::string &layer : layers) {
+        const BridgeMoves moves = bridge_moves(layer);
+        CHECK_THAT(moves.length, Catch::Matchers::WithinRel(waves, 0.03));
+        // Before the walls.
+        CHECK(first_type(layer, "Bridge") < std::min(first_type(layer, "Outer wall"), first_type(layer, "Inner wall")));
+    }
+}
+
+TEST_CASE("Waves print with infill first", "[Bridge][GCode]")
+{
+    const bool infill_first             = GENERATE(false, true);
+    const bool first_layer_infill_first = GENERATE(false, true);
+    CAPTURE(infill_first, first_layer_infill_first);
+
+    DynamicPrintConfig config = bridge_fill_config("wave");
+    config.set_deserialize_strict({ { "is_infill_first", infill_first }, { "first_layer_infill_first", first_layer_infill_first } });
+    Print print;
+    cantilever(print, config);
+    check_waves_in_gcode(print);
+}
+
+TEST_CASE("Waves print when printing by object", "[Bridge][GCode]")
+{
+    DynamicPrintConfig config = bridge_fill_config("wave");
+    config.set_deserialize_strict({ { "print_sequence", "by object" } });
+    Print print;
+    cantilever(print, config);
+    REQUIRE(print.config().print_sequence.value == PrintSequence::ByObject);
+    check_waves_in_gcode(print);
+}
+
+TEST_CASE("Thick waves take the nozzle of the bottom surface filament", "[Bridge][SurfaceFilaments][MixedNozzle]")
+{
+    // T0 0.4, T1 0.6: the bottom skins, external bridges included, print with filament 2.
+    DynamicPrintConfig config = cantilever_config(bridge_fill_config("wave"));
+    config.set_num_filaments(2);
+    config.set_deserialize_strict({
+        { "nozzle_diameter", "0.4,0.6" },
+        { "single_extruder_multi_material", "0" },
+        { "enable_prime_tower", "0" },
+        { "wall_filament", "1" },
+        { "sparse_infill_filament", "1" },
+        { "solid_infill_filament", "1" },
+        { "top_surface_filament", "1" },
+        { "bottom_surface_filament", "2" },
+    });
+    Print print;
+    init_and_process_print({ cantilever_mesh() }, print, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    const Flow thick = deck->bridging_flow(frSolidInfill, true, erBridgeInfill);
+    REQUIRE(thick.nozzle_diameter() == Approx(0.6));
+    const std::vector<const ExtrusionPath *> paths = bridge_paths(*deck);
+    REQUIRE(! paths.empty());
+    CHECK(wave_bridge_length(*deck) > 100.);
+    for (const ExtrusionPath *path : paths)
+        CHECK_THAT(path->width, Catch::Matchers::WithinAbs(1.09 * thick.width(), 0.001));
 }

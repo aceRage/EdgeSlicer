@@ -2133,6 +2133,12 @@ bool PrintObject::invalidate_state_by_config_options(
             // an edit that cannot change a single extrusion.
         } else if (opt_key == "enable_support") {
             steps.emplace_back(posSupportMaterial);
+            // Orca: with supports, Auto picks no waves for the bridges.
+            for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+                const PrintRegionConfig &config = this->printing_region(region_id).config();
+                if (config.bridge_pattern == ipAuto || config.cantilever_bridge_pattern == ipAuto)
+                    steps.emplace_back(posInfill);
+            }
             // Ultra (over-support surfaces / walls): the classifier reads has_support(), so turning
             // supports on or off changes bottom surface types AND wall roles. Re-slice for it, the
             // same way the soluble-interface case below already does.
@@ -2356,8 +2362,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_surface_global_fill"
             || opt_key == "internal_solid_infill_pattern"
             || opt_key == "bridge_pattern"
+            || opt_key == "cantilever_bridge_pattern"
             || opt_key == "bridge_fill_order"
             || opt_key == "bridge_global_fill"
+            || opt_key == "thick_wave_bridges"
             || opt_key == "external_fill_link_max_length"
             || opt_key == "infill_anchor"
             || opt_key == "infill_anchor_max"
@@ -2514,6 +2522,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "overhang_4_4_speed"
             || opt_key == "bridge_speed"
             || opt_key == "internal_bridge_speed"
+            || opt_key == "wave_bridge_speed"
             || opt_key == "outer_wall_speed"
             || opt_key == "small_perimeter_speed"
             || opt_key == "small_perimeter_threshold"

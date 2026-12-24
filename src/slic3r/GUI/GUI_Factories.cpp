@@ -193,7 +193,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
 std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CATEGORY_SETTINGS=
 {
     { L("Quality"), {{"ironing_type", "",8},{"ironing_flow", "",9},{"ironing_spacing", "",10},{"ironing_inset", "", 11},{"bridge_flow", "",11},{"make_overhang_printable", "",11},{"bridge_density", "", 1},
-                     {"bridge_pattern", "", 1},{"bridge_fill_order", "", 1},{"bridge_global_fill", "", 1},
+                     {"bridge_pattern", "", 1},{"cantilever_bridge_pattern", "", 1},{"bridge_fill_order", "", 1},{"bridge_global_fill", "", 1},{"thick_wave_bridges", "", 1},
                      {"zaa_enabled", "",12}, {"zaa_minimize_perimeter_height", "",13},
                      {"zaa_dont_alternate_fill_direction", "",14}, {"zaa_min_z", "",15},
                      {"zaa_speed_scaling", "",16}, {"zaa_max_segment_rate", "",16}
@@ -208,7 +208,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CAT
                     }},
     { L("Speed"), {{"outer_wall_speed", "",1},{"inner_wall_speed", "",2},{"sparse_infill_speed", "",3},{"top_surface_speed", "",4}, {"internal_solid_infill_speed", "",5},
                     {"enable_overhang_speed", "",6}, {"overhang_1_4_speed", "",7}, {"overhang_2_4_speed", "",8}, {"overhang_3_4_speed", "",9}, {"overhang_4_4_speed", "",10},
-                    {"bridge_speed", "",11}, {"gap_infill_speed", "",12}, {"internal_bridge_speed", "", 13},
+                    {"bridge_speed", "",11}, {"gap_infill_speed", "",12}, {"internal_bridge_speed", "", 13}, {"wave_bridge_speed", "", 14},
                     {"min_layer_time_pause", "", 14},
                     // Bambu Studio 02.09.01.70 GUI_Factories.cpp:116-117.
                     {"enable_height_slowdown", "", 15}, {"slowdown_start_height", "", 16}, {"slowdown_start_speed", "", 17}, {"slowdown_start_acc", "", 18},
