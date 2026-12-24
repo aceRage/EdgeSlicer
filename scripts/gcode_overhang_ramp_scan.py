@@ -466,6 +466,11 @@ def self_test():
         # 50, 100, 200 mm/s. The head has only 67 of the 100 mm/s at the second step, and the corner there is taken at 90.
         ('soft corner behind a hard one', wall((before, (54.5, 66.586)), late, ((55.0, 90), (55.5, 10))), None, 0),
         ('soft corner behind a hard one, no zone', wall((before,), late, ((55.0, 90), (55.5, 10))), None, 1),
+        # A corner at the step in front of a very short move. The slicer reads it from 0.05 mm on, which 0.0495 may have been.
+        ('corner in front of a 0.0495 mm move', wall((before,), turns=((55.0, 25), (55.0495, 90))), None, 0),
+        ('corner in front of a 0.045 mm move', wall((before,), turns=((55.0, 25), (55.045, 90))), None, 1),
+        ('corner behind a 0.1 mm move', wall((before,), turns=((55.1, 90),)), None, 1),
+        ('ends at a soft corner behind a short move', wall((before, (54.0, 55.2)), turns=((55.2, 12),)), None, 1),
         ('more flow', [line.replace('E0.03000', 'E0.04000') for line in good], wall(()), 1),
         ('arc written as straight moves', wall((before, after), arc='cut'), wall((), arc='arc'), 0),
         ('another line in front of an arc', [line.replace('X100.000 Y0.000', 'X100.000 Y0.030') for line in wall((before, after), arc='cut')],
