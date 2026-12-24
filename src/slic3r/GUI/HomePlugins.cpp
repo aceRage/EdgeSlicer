@@ -129,6 +129,9 @@ HomePlugins::HomePlugins(wxWindow* parent, SendFn send)
     , m_send(std::move(send))
 {
     auto refresh = [this, alive = m_alive](const std::string&) {
+        // At quit the plugins are unloaded by ~GUI_App, when there is no app to post to any more.
+        if (wxTheApp == nullptr)
+            return;
         wxGetApp().CallAfter([this, alive]() {
             if (!*alive)
                 return;
