@@ -322,6 +322,35 @@ TEST_CASE("Image Row walls: a box-projected stripe image alternates filaments al
     CHECK(s.tool_changes <= bound);
 }
 
+// Resin wells: a wall along a well must be one closed loop, so it is not cut into runs. Each of these layers prints it in one
+// filament; the layers below the well keep the image.
+TEST_CASE("Image Row walls: a wall along a resin well is not cut into runs", "[imagefill][ImageRow][walls][ResinWells]")
+{
+    Model                 model;
+    ModelVolume          *volume = make_cube_part(model, 30.);
+    const ImageFillParams p      = box_params(model, "bands3.png");
+    MixedFilamentManager  mgr;
+    bind_image_row_to_walls(mgr, *volume, p);
+
+    DynamicPrintConfig config = wall_test_config();
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    config.set_deserialize_strict({{"resin_well_mode", "lower_highest"}, {"resin_rim_layers", 3}});
+
+    GCodeProcessorResult result;
+    slice_to_result(model, config, result);
+    const std::vector<float> zs = wall_layer_zs(result);
+    REQUIRE(zs.size() > 10);
+    CHECK(wall_stats_at_z(result, zs[zs.size() / 2]).extruders.size() >= 2);
+    for (size_t i = zs.size() - 3; i < zs.size(); ++i) {
+        const LayerWallStats s = wall_stats_at_z(result, zs[i]);
+        INFO("z=" << zs[i] << " wall moves=" << s.moves << " transitions=" << s.transitions);
+        CHECK(s.moves > 0);
+        CHECK(s.extruders.size() == 1);
+        for (unsigned char e : s.extruders)
+            CHECK(size_t(e) < kWallColours.size());
+    }
+}
+
 // ================================================================================================
 // 2. A wrapped image on a cylinder: the runs follow the image around the loop.
 // ================================================================================================
