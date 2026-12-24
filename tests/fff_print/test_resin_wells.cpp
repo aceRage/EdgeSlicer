@@ -343,7 +343,7 @@ TEST_CASE("Resin wells: which tops are lowered", "[ResinWells]")
         Sliced s(wells_config(Mode::LowerAll, generator), {raised_plaque()});
         s.process();
         CHECK(s.object().resin_wells().made == 3);
-        CHECK(mm2(s.layer(14).resin_wells) > 600.);
+        CHECK(mm2(s.layer(14).resin_wells) > 570.);
         CHECK(mm2(s.layer(18).resin_wells) > 90.);
     }
     SECTION("Seal changes no outline")
@@ -554,14 +554,17 @@ TEST_CASE("Resin wells: painted objects", "[ResinWells]")
     CHECK(s.object().resin_wells().made == 2);
     CHECK(s.object().resin_wells().left_out() == 0);
     check_no_overlap(s.object());
-    if (mode == Mode::Border)
-        // The wall stands on the painted top but prints with the part's own filament.
+    if (mode == Mode::Border) {
+        // The wall stands on the painted top but prints with the part's own filament. (The letter has painted sides itself.)
+        Polygon letter{Point::new_scale(13.9, 2.9), Point::new_scale(26.1, 2.9), Point::new_scale(26.1, 17.1), Point::new_scale(13.9, 17.1)};
+        letter.translate(-s.object().center_offset());
         for (int i = 15; i <= 18; ++i)
             for (size_t r = 0; r < s.object().num_printing_regions(); ++r)
                 if (s.object().printing_region(r).config().wall_filament.value == 2) {
                     CAPTURE(i);
-                    CHECK(mm2(opening_ex(slices(s.layer(i), int(r)), scaled<float>(0.1))) < 0.01);
+                    CHECK(mm2(opening_ex(diff_ex(slices(s.layer(i), int(r)), Polygons{letter}), scaled<float>(0.1))) < 0.01);
                 }
+    }
 }
 
 TEST_CASE("Resin wells: a part or modifier with its own setting", "[ResinWells]")

@@ -792,9 +792,11 @@ void PrintObject::solidify_resin_well_floors()
         layer->resin_well_solid.clear();
     for (size_t i = 0; i < m_layers.size(); ++i) {
         const Layer &floor = *m_layers[i];
-        if (floor.resin_well_floors.empty())
+        if (floor.resin_well_floors.empty() || i + 1 == m_layers.size())
             continue;
         m_print->throw_if_canceled();
+        // The walls around the well stand on solid layers too.
+        const ExPolygons footing = union_ex(m_layers[i + 1]->resin_well_band);
         for (size_t k = i + 1; k-- > 0;) {
             Layer &layer = *m_layers[k];
             bool   any   = false;
@@ -806,12 +808,11 @@ void PrintObject::solidify_resin_well_floors()
                 any = true;
                 if (k == i)
                     retype(*layerm, floor.resin_well_floors, { stInternal, stInternalSolid }, stTop);
-                else
-                    retype(*layerm, floor.resin_well_floors, { stInternal }, stInternalSolid);
+                retype(*layerm, footing, { stInternal }, stInternalSolid);
             }
             if (!any)
                 break;
-            append(layer.resin_well_solid, floor.resin_well_floors);
+            append(layer.resin_well_solid, footing);
         }
     }
 }
