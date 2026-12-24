@@ -562,8 +562,26 @@ void PrintObject::make_perimeters()
     this->set_done(posPerimeters);
 }
 
+std::vector<double> PrintObject::sparse_infill_layout_widths() const
+{
+    std::vector<double> widths(this->num_printing_regions(), 0.);
+    for (size_t region_id = 0; region_id < widths.size(); ++ region_id) {
+        const PrintRegion       &region = this->printing_region(region_id);
+        const PrintRegionConfig &config = region.config();
+        if (config.sparse_infill_density > 0 && (config.sparse_infill_pattern == ipLightning || is_octree_infill_pattern(config.sparse_infill_pattern)))
+            widths[region_id] = region.sparse_infill_width(*this);
+    }
+    return widths;
+}
+
 void PrintObject::prepare_infill()
 {
+    // EdgeSlicer: the filament grouping of the last slice may have put a filament on a nozzle of another size since the octrees
+    // and the lightning trees were built (it rewrites filament_map, and Print::apply() keeps that map). The infill lines
+    // of a new pass take the new nozzle's width, so the trees have to be spaced for it as well.
+    if (this->is_step_done(posPrepareInfill) && ! this->is_step_done(posInfill) &&
+        m_sparse_infill_layout_widths != this->sparse_infill_layout_widths())
+        this->invalidate_step_from_worker(posPrepareInfill);
     if (! this->set_started(posPrepareInfill))
         return;
     m_print->set_status(25, L("Generating infill regions"));
@@ -797,6 +815,7 @@ void PrintObject::prepare_infill()
                         surface.surface_type = stBottom;
 
     det_dump_surfaces(*this, "3_prepare_infill_surfaces");
+    m_sparse_infill_layout_widths = this->sparse_infill_layout_widths();
     this->set_done(posPrepareInfill);
 }
 
