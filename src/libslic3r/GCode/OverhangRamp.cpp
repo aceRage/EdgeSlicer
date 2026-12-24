@@ -14,10 +14,12 @@ bool is_slowed(const OverhangRampMove &move) { return move.wall_speed - move.spe
 
 // The part of a zone on the fast side of a speed step: what the head needs from the squared speed `v2`, which it has at the
 // step, to the speed of the moves there, with the margin. Those are `first` and the moves after it with step 1, or before
-// it with step -1. It ends at the first corner that is taken at `slow`, the speed on the other side, or slower.
-double lead_length(const std::vector<OverhangRampMove> &moves, bool closed, size_t first, int step, double v2, double slow, double acceleration)
+// it with step -1. It ends at the first corner that is taken no faster than the head is at the step. That can be less than
+// the speed on the slow side: after several small steps the head is still behind.
+double lead_length(const std::vector<OverhangRampMove> &moves, bool closed, size_t first, int step, double v2, double acceleration)
 {
-    const int n      = int(moves.size());
+    const int    n          = int(moves.size());
+    const double step_speed = std::sqrt(v2) + EPSILON;
     double    walked = 0.;
     double    lead   = std::numeric_limits<double>::infinity();
     for (int k = 0; k < n && walked < lead; ++k) {
@@ -28,7 +30,7 @@ double lead_length(const std::vector<OverhangRampMove> &moves, bool closed, size
             i = (i + n) % n;
         }
         // The corner the head comes to before this move.
-        if (moves[step > 0 ? i : (i + 1) % n].corner_speed <= slow)
+        if (moves[step > 0 ? i : (i + 1) % n].corner_speed <= step_speed)
             return walked;
         if (std::isinf(lead)) {
             const double need = (moves[i].speed * moves[i].speed - v2) / (2. * acceleration);
@@ -108,8 +110,8 @@ std::vector<OverhangRampZone> overhang_ramp_zones(const std::vector<OverhangRamp
         const double change = moves[i].speed - moves[before].speed;
         if (std::abs(change) <= OVERHANG_RAMP_MIN_STEP || (!is_slowed(moves[i]) && !is_slowed(moves[before])))
             continue;
-        const double lead = change > 0. ? lead_length(moves, closed, i, 1, out2[before], moves[before].speed, acceleration) :
-                                          lead_length(moves, closed, before, -1, in2[i], moves[i].speed, acceleration);
+        const double lead = change > 0. ? lead_length(moves, closed, i, 1, out2[before], acceleration) :
+                                          lead_length(moves, closed, before, -1, in2[i], acceleration);
         if (lead <= 0.)
             continue; // the step is at such a corner
         const double start = ends[i] - (change > 0. ? OVERHANG_RAMP_PAD : lead);

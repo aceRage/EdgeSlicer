@@ -103,9 +103,9 @@ TEST_CASE("Overhang ramp zones hold a speed change made of small steps", "[Overh
     moves.push_back({ 50., 101., 200. });
     const auto zones = overhang_ramp_zones(moves, false, 2000., 0.42);
     REQUIRE(zones.size() == 1);
-    // The step to 101 mm/s is at 54.5. (200^2 - 101^2) / 4000 = 7.45 mm before it the head has to brake.
-    CHECK(zones[0].start < 54.5 - 7.45);
-    CHECK_THAT(zones[0].end, WithinAbs(54.5 + OVERHANG_RAMP_PAD, 1e-6));
+    // The step to 101 mm/s is at 55. (200^2 - 101^2) / 4000 = 7.45 mm before it the head has to brake.
+    CHECK(zones[0].start < 55. - 7.45);
+    CHECK_THAT(zones[0].end, WithinAbs(55. + OVERHANG_RAMP_PAD, 1e-6));
 }
 
 TEST_CASE("Overhang ramp zones end at a hard corner", "[OverhangRamp]")
@@ -130,6 +130,16 @@ TEST_CASE("Overhang ramp zones end at a hard corner", "[OverhangRamp]")
 
     // At the step itself nothing is left of the speed change: a wall that is slow from corner to corner has no zone.
     CHECK(overhang_ramp_zones({ { 50., 200., 200. }, { 20., 50., 200., 9. }, { 50., 200., 200., 9. } }, false, 2000., 0.42).empty());
+
+    // Taken no faster than the head is there, which can be slower than the wall is written: 50 mm/s, 0.5 mm at 100 behind a
+    // hard corner, then 200. The head leaves the 0.5 mm at sqrt(50^2 + 2 * 2000 * 0.5) = 67 mm/s.
+    const auto behind = [](double corner_speed) {
+        return overhang_ramp_zones({ { 50., 200., 200. }, { 20., 50., 200. }, { 0.5, 100., 200., 9. }, { 50., 200., 200., corner_speed } },
+                                   false, 2000., 0.42);
+    };
+    CHECK(behind(60.).size() == 1);
+    REQUIRE(behind(90.).size() == 2);
+    CHECK_THAT(behind(90.)[1].end, WithinAbs(70.5 + (200. * 200. - 4500.) / 4000. * OVERHANG_RAMP_MARGIN, 1e-6));
 
     // Across the first point of a loop, both ways round.
     const auto forward = overhang_ramp_zones({ { 40., 200., 200., 9. }, { 40., 200., 200. }, { 20., 50., 200. }, { 4., 200., 200. } }, true, 2000., 0.42);
@@ -459,8 +469,9 @@ struct ZoneCount
 };
 
 // The rules, for every outer wall above the first layer: the lower acceleration on both sides of every speed step of a slowed
-// stretch and on its fast side as long as the speed change needs, or up to a corner taken no faster than its slow side; and
-// nowhere else, but for the margins and short gaps.
+// stretch and on its fast side as long as the speed change needs, or up to a corner that ends the speed change; and
+// nowhere else, but for the margins and short gaps. Such a corner is one taken no faster than the head is, at the lower
+// acceleration, at the last step in front of it.
 ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool scarf = false)
 {
     struct Step
@@ -468,7 +479,9 @@ ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool
         double at;     // mm from the start of the wall
         double side;   // 1: the fast side is behind it, -1: in front of it
         double slow;   // mm/s
-        double corner; // mm to the first hard corner on the fast side
+        double head;   // the squared speed the head can have there
+        double first;  // mm to the corner that ends the speed change on the fast side, 1e9 without one
+        double last;   // mm to the one that ends the zone of this step
     };
     ZoneCount n;
     size_t    step_wrong = 0, too_long = 0, too_short = 0, first_layer = 0, other = 0;
@@ -506,57 +519,78 @@ ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool
                 corners[(i + count) % count] = overhang_ramp_corner_speed(direction(*before), direction(m), JERK);
             before = &m;
         }
+        // The squared speed the head can have where it leaves a move and (backwards) where it enters one.
+        std::vector<double> leave, enter;
+        for (const Move &m : wall)
+            leave.push_back(m.speed * m.speed);
+        enter = leave;
+        for (int k = 1; k < (closed ? 2 * count : count); ++k) {
+            const int i = k % count, r = count - 1 - k % count;
+            leave[i] = std::min(leave[i], leave[(i + count - 1) % count] + 2. * ramp * wall[i].length());
+            enter[r] = std::min(enter[r], enter[(r + 1) % count] + 2. * ramp * wall[r].length());
+        }
         std::vector<Step> steps;
         double            pos = 0.;
         for (int i = 0; i < count; ++i) {
-            const Move &m = wall[i], &prev = wall[(i + count - 1) % count];
+            const int   p = (i + count - 1) % count;
+            const Move &m = wall[i], &prev = wall[p];
             if ((i > 0 || closed) && std::abs(m.speed - prev.speed) > 1.02 && (slowed(m) || slowed(prev))) {
-                const bool up = m.speed > prev.speed;
-                Step       step{ pos, up ? 1. : -1., std::min(m.speed, prev.speed), 0. };
-                bool       hard = false;
-                for (int k = 0; k < count && !hard; ++k) {
-                    const int j = up ? i + k : i - 1 - k;
+                const bool   up   = m.speed > prev.speed;
+                const double head = up ? leave[p] : enter[i];
+                Step         step{ pos, up ? 1. : -1., std::min(m.speed, prev.speed), head, 1e9, 1e9 };
+                double       walked = 0., level = std::sqrt(head);
+                for (int k = 0; k < count && step.last == 1e9; ++k) {
+                    int j = up ? i + k : i - 1 - k;
                     if (!closed && (j < 0 || j >= count))
                         break;
-                    // The coordinates have three decimals: a corner near the limit counts as hard.
-                    hard = corners[((up ? j : j + 1) + count) % count] <= step.slow * 1.02;
-                    if (!hard)
-                        step.corner += wall[(j + count) % count].length();
+                    j                = (j + count) % count;
+                    const int   next = (j + 1) % count, last = (j + count - 1) % count;
+                    const Move &from = wall[up ? last : next];
+                    // The next speed step on the way: the head is faster by then.
+                    if (k > 0 && wall[j].speed > from.speed + 1.02)
+                        level = std::max(level, std::sqrt(up ? leave[last] : enter[next]));
+                    // The coordinates have three decimals: a corner near the limit is read as the slicer did, whichever way.
+                    const double corner = corners[up ? j : next];
+                    if (corner <= level * 1.02)
+                        step.first = std::min(step.first, walked);
+                    if (corner <= std::sqrt(head) * 0.98)
+                        step.last = walked;
+                    walked += wall[j].length();
                 }
-                if (!hard)
-                    step.corner = 1e9;
-                else if (step.corner < (own * own - step.slow * step.slow) / (2. * ramp))
+                if (step.first < (own * own - step.slow * step.slow) / (2. * ramp))
                     ++n.cut_leads;
                 ++n.steps;
-                if (i > 0 && step.corner > 0. && (m.acc > ramp || prev.acc > ramp))
+                if (i > 0 && step.first > 0. && (m.acc > ramp || prev.acc > ramp))
                     ++step_wrong;
                 steps.push_back(step);
             }
             pos += m.length();
         }
         n.with_zone += std::any_of(wall.begin(), wall.end(), [ramp](const Move &m) { return m.acc <= ramp; });
-        pos = 0.;
+        const std::vector<double> turns = closed ? std::vector<double>{ -total, 0., total } : std::vector<double>{ 0. };
+        pos                             = 0.;
         for (const Move &m : wall) {
             const int points = std::max(1, int(m.length() / 0.25));
             double    reach = 0., spare = 1e9;
             for (int k = 0; k <= points; ++k) {
                 double nearest = 1e9;
                 for (const Step &step : steps)
-                    for (double turn : closed ? std::vector<double>{ -total, 0., total } : std::vector<double>{ 0. }) {
+                    for (double turn : turns) {
                         // How far the point is on the fast side of the step, and how far beyond what it may reach.
                         const double at   = step.side * (pos + m.length() * k / points - step.at - turn);
-                        const double lead = std::min(std::max((own * own - step.slow * step.slow) / (2. * ramp) * OVERHANG_RAMP_MARGIN,
-                                                              OVERHANG_RAMP_PAD), step.corner);
+                        const double lead = std::min(std::max((own * own - step.head) / (2. * ramp) * OVERHANG_RAMP_MARGIN, OVERHANG_RAMP_PAD), step.last);
                         nearest = std::min(nearest, at > 0. ? at - lead : -at - OVERHANG_RAMP_PAD);
                     }
                 reach = std::max(reach, nearest);
             }
             for (const Step &step : steps)
-                for (double turn : closed ? std::vector<double>{ -total, 0., total } : std::vector<double>{ 0. }) {
+                for (double turn : turns) {
                     const double from = step.side * (pos - step.at - turn), to = step.side * (pos + m.length() - step.at - turn);
+                    // A last rise of less than 10 mm/s may be outside.
+                    const double target = std::max(step.slow, m.speed - 10.);
                     if (std::max(from, to) > 1e-6)
                         spare = std::min(spare, std::max(std::min(from, to), 0.) -
-                                                    std::min((m.speed * m.speed - step.slow * step.slow) / (2. * ramp), step.corner));
+                                                    std::min((target * target - step.slow * step.slow) / (2. * ramp), step.first));
                 }
             if (m.acc == ramp) {
                 ++n.in_zone;
@@ -564,7 +598,7 @@ ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool
                 // Moving to a point adds up to a quarter line width, and a gap can be closed.
                 if (reach > 0.11 + 0.5 * OVERHANG_RAMP_MIN_GAP)
                     ++too_long;
-            } else {
+            } else if (m.acc > ramp) { // an overhang wall's own can be lower
                 ++n.outside;
                 n.slowed_outside += slowed(m);
                 if (is_outer(m) && m.acc != normal)
@@ -657,10 +691,10 @@ TEST_CASE("Acceleration near overhangs leaves out the middle of a long overhang 
     CHECK(gentle > 2.);
     CHECK(gentle < 0.3 * slowed);
 
-    // A block that leans over on one side: that side is slow from corner to corner, and nothing changes speed but at the
-    // corners. They are taken at 9 mm/s.
+    // A narrow block that leans over: one side is slow from corner to corner, and the sides next to it are shorter than the
+    // 10 mm the speed change needs. It ends at their other corners, taken at 9 mm/s.
     indexed_triangle_set its;
-    its.vertices = { { 0, 0, 0 }, { 40, 0, 0 }, { 40, 20, 0 }, { 0, 20, 0 }, { 0, -8, 8 }, { 40, -8, 8 }, { 40, 20, 8 }, { 0, 20, 8 } };
+    its.vertices = { { 0, 0, 0 }, { 40, 0, 0 }, { 40, 8, 0 }, { 0, 8, 0 }, { 0, -8, 8 }, { 40, -8, 8 }, { 40, 0, 8 }, { 0, 0, 8 } };
     its.indices  = { { 0, 2, 1 }, { 0, 3, 2 }, { 4, 5, 6 }, { 4, 6, 7 }, { 0, 1, 5 }, { 0, 5, 4 }, { 1, 2, 6 }, { 1, 6, 5 },
                      { 2, 3, 7 }, { 2, 7, 6 }, { 3, 0, 4 }, { 3, 4, 7 } };
     const std::vector<Move> lean = read_moves(Test::slice({ TriangleMesh(its) }, plate_config(with({}, "2000"))));
