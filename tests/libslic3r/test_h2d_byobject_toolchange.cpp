@@ -1011,3 +1011,177 @@ TEST_CASE("H2D by layer: the layers print in the order of reorder_filaments_for_
     }
     CHECK(routines_differ >= 1);
 }
+
+// Printers with two extruders (H2D, H2D Pro, H2C, X2D): after a change the firmware is told how far the incoming filament is
+// retracted (M620.10 R, M983.3 R), and the slicer unretracts it by itself. Both must be what the extruder was left with: with
+// a prime tower the slicer unretracted by the outgoing filament's length instead, and between two filaments of one extruder
+// without a tower by what the incoming filament was once left with. These cases read the sliced plate back.
+namespace {
+
+struct ExtruderChange
+{
+    int                 filament;
+    double              parked;         // the incoming extruder's retraction when the change starts
+    std::vector<double> reported;       // M620.10 R, M983.3 R
+    double              unretract = 0.; // after the change, up to the first extrusion
+};
+
+// Two cubes, each with walls of filament 1 and infill of filament 2.
+std::vector<ExtruderChange> two_extruder_changes(const std::string &printer, const std::string &map, bool tower, bool by_object,
+                                                 double second_toolchange, bool old_template = false)
+{
+    PresetBundle     &b        = bbl_bundle();
+    const std::string at       = " @BBL " + (printer == "H2D Pro" ? std::string("H2DP") : printer);
+    const std::string filament = "Bambu PLA Basic" + at;
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab " + printer + " 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard" + at, true));
+    REQUIRE(b.filaments.find_preset(filament) != nullptr);
+    b.set_num_filaments(2, std::vector<std::string>{ "#E01919", "#1943E0" });
+    b.filament_presets     = { filament, filament };
+    DynamicPrintConfig cfg = b.full_config_secure();
+    cfg.set_deserialize_strict({
+        { "print_sequence", by_object ? "by object" : "by layer" },
+        { "enable_prime_tower", tower ? "1" : "0" },
+        { "wipe_tower_x", 150. },
+        { "wipe_tower_y", 220. },
+        { "filament_map_mode", "Manual" },
+        { "filament_map", map },
+        { "flush_volumes_matrix", "0,200,200,0" },
+    });
+    if (second_toolchange > 0.) {
+        // A filament may carry a value for each flow type.
+        const size_t        column = get_config_idx(cfg, ConfigFlowDomain::Filament, 1u);
+        std::vector<double> own(column + 1, ConfigOptionFloatsNullable::nil_value());
+        own[column] = second_toolchange;
+        cfg.set_key_value("filament_retract_length_toolchange", new ConfigOptionFloatsNullable(own));
+    }
+    if (old_template) {
+        std::string      &gcode       = cfg.option<ConfigOptionString>("change_filament_gcode")->value;
+        const std::string placeholder = "new_extruder_retracted_length";
+        for (size_t pos = gcode.find(placeholder); pos != std::string::npos; pos = gcode.find(placeholder))
+            gcode.replace(pos, placeholder.size(), "retract_length_toolchange[filament_map[next_filament_id]-1]");
+        REQUIRE(gcode.find("R{retract_length_toolchange[filament_map[next_filament_id]-1]}") != std::string::npos);
+    }
+
+    Print print;
+    Model model;
+    for (int i = 0; i < 2; ++i) {
+        TriangleMesh cube = Test::mesh(Test::TestMesh::cube_20x20x20);
+        cube.scale(Vec3f(0.5f, 0.5f, 0.1f));
+        ModelObject *object = model.add_object();
+        object->name        = "cube" + std::to_string(i);
+        object->add_volume(cube);
+        object->volumes.front()->config.set("extruder", 1);
+        for (const char *key : { "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" })
+            object->config.set(key, 2);
+        object->add_instance();
+        object->center_around_origin();
+        object->instances.front()->set_offset(Vec3d(80. + 110. * i, 100., 0.));
+        object->ensure_on_bed();
+    }
+    const std::string gcode = slice(print, model, cfg);
+    REQUIRE(config_value(gcode, "filament_map") == map);
+
+    const int                   extruder[2] = { map[0] - '0', map[2] - '0' };
+    std::vector<ExtruderChange> out;
+    std::map<int, double>       retracted; // by extruder
+    std::vector<std::string>    held;      // "; custom gcode start" blocks are a change when they hold "M620 S<f>A"
+    int                         tool = -1;
+    bool                        started = false, in_block = false, after_change = false;
+    const auto                  word = [](const std::string &line, const char *axis, double &value) {
+        const size_t pos = line.find(axis);
+        if (pos != std::string::npos)
+            value = std::atof(line.c_str() + pos + 2);
+        return pos != std::string::npos;
+    };
+    for (std::string line : body_lines(gcode)) {
+        double value = 0., xy = 0.;
+        line.erase(0, std::min(line.find_first_not_of(" \t"), line.size())); // the X2D's start G-code is indented
+        if (line.empty())
+            continue;
+        if (line[0] == 'T' && line.size() > 1 && line[1] >= '0' && line[1] <= '1' && (line.size() == 2 || line[2] == ' '))
+            tool = line[1] - '0';
+        if (!started) {
+            started = line == "; MACHINE_START_GCODE_END";
+            continue;
+        }
+        if (line == "; custom gcode start") {
+            in_block = true;
+            held.clear();
+        } else if (line == "; custom gcode end") {
+            in_block = false;
+            for (const std::string &h : held)
+                if (h.rfind("M620 S", 0) == 0 && h.find('A') != std::string::npos) {
+                    const int next = std::atoi(h.c_str() + 6);
+                    REQUIRE((next == 0 || next == 1));
+                    out.push_back({ next, retracted[extruder[next]], {}, 0. });
+                    after_change = true;
+                } else if ((h.rfind("M620.10 R", 0) == 0 || h.rfind("M983.3 ", 0) == 0) && word(h, " R", value)) {
+                    REQUIRE_FALSE(out.empty());
+                    out.back().reported.push_back(value);
+                }
+        } else if (in_block)
+            held.push_back(line);
+        else if (line.rfind("G1 ", 0) == 0 && word(line, " E", value)) {
+            REQUIRE((tool == 0 || tool == 1));
+            const bool extrudes = value > 0. && (word(line, " X", xy) || word(line, " Y", xy));
+            if (extrudes)
+                after_change = false;
+            else {
+                retracted[extruder[tool]] -= value;
+                if (after_change)
+                    out.back().unretract += value;
+            }
+        }
+    }
+    REQUIRE(out.size() > 5);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Two extruders: a change gives back what the incoming extruder was retracted by", "[H2DByObject][ExtruderRetraction]")
+{
+    const std::string printer   = GENERATE("H2D", "H2D Pro", "H2C", "X2D");
+    const std::string map       = GENERATE("1,2", "2,2"); // left and right; both on the right (on the H2C two rack nozzles)
+    const bool        tower     = GENERATE(true, false);
+    const bool        by_object = GENERATE(false, true);
+    if (tower && by_object)
+        return;
+    // The printer's 2 mm for both, or 5 mm for filament 2.
+    const double second = GENERATE(0., 5.);
+    if (second == 0. && by_object)
+        return;
+    CAPTURE(printer, map, tower, by_object, second);
+    const std::vector<ExtruderChange> changes = two_extruder_changes(printer, map, tower, by_object, second);
+
+    const double          toolchange[2] = { 2., second > 0. ? second : 2. };
+    std::map<int, double> left_with; // by extruder: what the filament that printed last on it was retracted by
+    int                   loaded = 1 - changes.front().filament;
+    for (size_t i = 0; i < changes.size(); ++i) {
+        const ExtruderChange &c = changes[i];
+        INFO("change " << i << " to filament " << c.filament + 1);
+        REQUIRE(c.filament != loaded);
+        left_with[map[2 * loaded]] = toolchange[loaded];
+        // Nothing on an extruder's first use.
+        const double expected = left_with[map[2 * c.filament]];
+        CHECK(c.parked == Approx(expected).margin(1e-3));
+        CHECK(c.reported.size() == 3);
+        for (double r : c.reported)
+            CHECK(r == Approx(expected).margin(1e-3));
+        CHECK(c.unretract == Approx(expected).margin(1e-3));
+        loaded = c.filament;
+    }
+}
+
+TEST_CASE("Two extruders: a change G-code that reports a fixed retraction keeps getting that one back", "[H2DByObject][ExtruderRetraction]")
+{
+    // The X2D's until now and the H2 series' before 2026, in saved projects: with a prime tower the same 2 mm at every change.
+    const std::string printer = GENERATE("X2D", "H2D");
+    CAPTURE(printer);
+    for (const ExtruderChange &c : two_extruder_changes(printer, "1,2", true, false, 0., true)) {
+        for (double r : c.reported)
+            CHECK(r == Approx(2.));
+        CHECK(c.unretract == Approx(2.).margin(1e-3));
+    }
+}
