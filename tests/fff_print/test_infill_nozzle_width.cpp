@@ -10,6 +10,7 @@
 
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Fill/Lightning/Generator.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/Model.hpp"
@@ -93,6 +94,19 @@ Halves sparse_length(const Print &print)
                             else if (x > 2.)
                                 out.right += 0.2;
                 }
+    return out;
+}
+
+// Every infill path of each layer, sparse and solid.
+std::vector<Polylines> fill_paths(const Print &print)
+{
+    std::vector<Polylines> out;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        out.emplace_back();
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+                entity->collect_polylines(out.back());
+    }
     return out;
 }
 
@@ -206,5 +220,36 @@ TEST_CASE("Infill follows a filament that the grouping of the last slice moved t
     REQUIRE(print.objects().front()->is_step_done(posPrepareInfill));
     REQUIRE_FALSE(print.objects().front()->is_step_done(posInfill));
     print.process();
-    CHECK(sparse_length(print).left == Approx(slice_box(moved, 3, 3).left).epsilon(0.001));
+
+    // Path by path what a slice that starts with the new map gives.
+    Print fresh;
+    Model fresh_model;
+    add_box(fresh_model, 3, 3);
+    fresh.apply(fresh_model, moved);
+    fresh.set_status_silent();
+    fresh.process();
+    CHECK(sparse_length(print).left == Approx(sparse_length(fresh).left).epsilon(0.001));
+    const std::vector<Polylines> paths       = fill_paths(print);
+    const std::vector<Polylines> fresh_paths = fill_paths(fresh);
+    REQUIRE(paths.size() == fresh_paths.size());
+    size_t different = 0;
+    for (size_t i = 0; i < paths.size(); ++ i)
+        if (paths[i] != fresh_paths[i])
+            ++ different;
+    CHECK(different == 0);
+}
+
+TEST_CASE("Lightning support is spaced for the nozzle of the support filament", "[Fill][InfillNozzleWidth][Support]")
+{
+    DynamicPrintConfig config = box_config("0.4,0.8", 2, infill("lightning", "110%"));
+    Print              print;
+    Model              model;
+    add_box(model, 1, 1);
+    model.objects.front()->config.set("support_filament", GENERATE(0, 1, 2));
+    print.apply(model, config);
+    std::vector<Polygons> none;
+    PrintObject          *object = print.get_object(0);
+    const FillLightning::Generator generator(object, none, none, []() {});
+    // 0 is the first filament, as for the width of the support lines.
+    CHECK(unscale<double>(generator.infilll_extrusion_width()) == Approx(object->config().support_filament.value == 2 ? 0.88 : 0.44));
 }
