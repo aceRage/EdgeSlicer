@@ -209,9 +209,14 @@ json app_state(AutomationRuntime& runtime)
         json filaments = json::array();
         for (const std::string& name : bundle->filament_presets)
             filaments.push_back(name);
+        // Edge: mixed (virtual) filaments count against the project's 64 too; `filament_total` is what the
+        // filament list shows (physical + enabled mixed), as the Texture-to-Multicolor dialog adds both.
+        const size_t mixed = bundle->mixed_filaments.enabled_count();
         state["presets"] = {{"printer", bundle->printers.get_selected_preset_name()},
                             {"process", bundle->prints.get_selected_preset_name()},
-                            {"filaments", std::move(filaments)}};
+                            {"filaments", std::move(filaments)},
+                            {"mixed_filaments", mixed},
+                            {"filament_total", bundle->mixed_filaments.total_filaments(bundle->filament_presets.size())}};
     }
 
     PartPlateList& plates = plater->get_partplate_list();
@@ -292,7 +297,7 @@ void register_app_tools(CommandCatalog& catalog)
         "`agent_test_mode` (on, and `refused`: how many operations it has refused since start: sends, printer control, "
         "requests to other hosts, discovery, program launches), `network_plugin` (loaded: never in agent test mode) and "
         "`config_folder` (presets, app configuration and logs). The project: current tab (index and title), name, path "
-        "and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, "
+        "and unsaved changes, selected printer/process/filament presets (with `mixed_filaments` and `filament_total`, physical plus mixed), plates (count, current), object count, "
         "whether it is slicing, and `view`: the tab, the camera (type, zoom, forward direction) and on the Preview the "
         "shown layers [first, last, count] with z [bottom, top] in mm. What is going on: open modal dialogs, outermost first, each with its id, title, class "
         "and whether it is shown; and running jobs. `memory`: the process's private bytes and heap live bytes (MB, Windows; "

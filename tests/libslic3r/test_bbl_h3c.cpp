@@ -12,7 +12,9 @@
 
 #include <boost/filesystem.hpp>
 
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 using namespace Slic3r;
 
@@ -492,3 +494,112 @@ TEST_CASE("H3C: a change into a hotend that already holds the filament flushes n
     CHECK(inside_span == 0);
     CHECK(inline_m632 == 0);
 }
+
+// Bambu Studio 20261118 H3C change_filament template (catch-up PR 4, A-H3C-2 / C6): M620.10 R and both M983.3 R read
+// new_extruder_retracted_length, how far the incoming filament is retracted. It must match what the slicer itself
+// unretracts after the change: the net E of the E-only moves between the change span and the first extrusion.
+// (Our writer keeps one shared retraction state on this single-extruder machine; Bambu Studio keeps one per rack
+// hotend. Keying only the placeholder by hotend would print R0 into an empty hotend and then unretract 2 mm.)
+TEST_CASE("H3C: M620.10 R / M983.3 R equal the slicer's own unretract after the change", "[BblH3C][HotendAsExtruder]")
+{
+    PresetBundle &b = h3c_bundle();
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab H3C 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H3C", true));
+    b.set_num_filaments(2, std::vector<std::string>{ "#E01919", "#1919E0" });
+    b.filament_presets = { "Bambu PLA Basic @BBL H3C", "Bambu PLA Basic @BBL H3C" };
+    DynamicPrintConfig cfg = b.full_config_secure();
+    REQUIRE(cfg.opt_bool("handle_hotend_as_extruder"));
+    // As the case above: a big flush between the two filaments puts them on two hotends.
+    cfg.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({ 0., 300., 300., 0. }));
+    const bool tower = GENERATE(true, false);
+    cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(tower));
+
+    Print print;
+    Model model;
+    for (int i = 0; i < 2; ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube" + std::to_string(i);
+        TriangleMesh cube = Test::mesh(Test::TestMesh::cube_20x20x20);
+        cube.scale(Vec3f(0.5f, 0.5f, 0.25f));
+        object->add_volume(std::move(cube));
+        object->add_instance();
+        object->center_around_origin();
+        object->instances.front()->set_offset(Vec3d(150. + 30. * i, 160., 0.));
+        object->ensure_on_bed();
+        object->volumes.front()->config.set("extruder", i + 1);
+    }
+    print.is_BBL_printer() = true;
+    print.apply(model, cfg);
+    print.validate();
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+
+    std::vector<std::string> lines;
+    for (size_t start = 0; start < gcode.size();) {
+        const size_t end = gcode.find('\n', start);
+        lines.emplace_back(gcode.substr(start, (end == std::string::npos ? gcode.size() : end) - start));
+        start = end == std::string::npos ? gcode.size() : end + 1;
+    }
+    auto r_of = [](const std::string &line) {
+        const size_t r = line.rfind(" R");
+        return r == std::string::npos ? -1. : std::atof(line.c_str() + r + 2);
+    };
+    auto word = [](const std::string &line, char axis, double &value) {
+        for (size_t p = line.find(' '); p != std::string::npos; p = line.find(' ', p + 1))
+            if (p + 1 < line.size() && line[p + 1] == axis) {
+                value = std::atof(line.c_str() + p + 2);
+                return true;
+            }
+        return false;
+    };
+
+    struct Change
+    {
+        std::vector<double> r620, r983;
+        double              unretract = 0.;
+    };
+    std::vector<Change> changes;
+    bool                in_span = false, after_span = false;
+    for (const std::string &line : lines) {
+        if (line == "; FilamentChangeGCodeStart") {
+            in_span    = true;
+            after_span = false;
+            changes.emplace_back();
+        } else if (line == "; FilamentChangeGCodeEnd") {
+            in_span    = false;
+            after_span = true;
+        } else if (in_span) {
+            if (line.rfind("M620.10 R", 0) == 0)
+                changes.back().r620.push_back(r_of(line));
+            else if (line.rfind("M983.3 ", 0) == 0 && line.find(" R") != std::string::npos)
+                changes.back().r983.push_back(r_of(line));
+        } else if (after_span && (line.rfind("G1 ", 0) == 0 || line.rfind("G0 ", 0) == 0)) {
+            double e = 0., xy = 0.;
+            if (!word(line, 'E', e))
+                continue;
+            if (word(line, 'X', xy) || word(line, 'Y', xy)) {
+                if (e > 0.)
+                    after_span = false; // the first extrusion
+            } else
+                changes.back().unretract += e;
+        }
+    }
+    INFO("prime tower " << tower);
+    REQUIRE(changes.size() > 5); // both cubes on every layer
+    size_t zeros = 0;
+    for (size_t i = 0; i < changes.size(); ++i) {
+        const Change &c = changes[i];
+        INFO("change " << i);
+        REQUIRE(c.r620.size() == 1);
+        REQUIRE(c.r983.size() == 2); // the normal and the power-loss-resume branch
+        CHECK(c.r983[0] == Approx(c.r620[0]));
+        CHECK(c.r983[1] == Approx(c.r620[0]));
+        CHECK(c.r620[0] == Approx(c.unretract).margin(1e-3));
+        if (c.r620[0] < 1e-3)
+            ++zeros;
+    }
+    // Only the first load comes from an unretracted extruder; every later change parks the outgoing filament
+    // with the tool change retraction.
+    CHECK(zeros <= 1);
+}
+

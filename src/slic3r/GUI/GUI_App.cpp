@@ -1072,6 +1072,13 @@ struct FileWildcards {
     std::vector<std::string_view> file_extensions;
 };
 
+// .fbx (Texture-to-Multicolor, Assimp) is offered only when the importer is built in.
+#ifdef SLIC3R_TEXTURE_IMPORT
+#define EDGE_FBX_WILDCARD ".fbx"sv,
+#else
+#define EDGE_FBX_WILDCARD
+#endif
+
 static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
     /* FT_STEP */ {"STEP files"sv, {".stp"sv, ".step"sv}},
     /* FT_STL */ {"STL files"sv, {".stl"sv}},
@@ -1084,11 +1091,11 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
 #ifdef __APPLE__
     /* FT_MODEL — keep in sync with zip_model_extensions() plus .zip */
     {"Supported files"sv,
-     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".drc"sv, ".usd"sv, ".usda"sv, ".usdc"sv,
+     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, EDGE_FBX_WILDCARD ".glb"sv, ".gltf"sv, ".drc"sv, ".usd"sv, ".usda"sv, ".usdc"sv,
       ".usdz"sv, ".abc"sv, ".ply"sv, ".zip"sv}},
 #else
     /* FT_MODEL — keep in sync with zip_model_extensions() plus .zip */
-    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".drc"sv, ".zip"sv}},
+    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, EDGE_FBX_WILDCARD ".glb"sv, ".gltf"sv, ".drc"sv, ".zip"sv}},
 #endif
     /* FT_ZIP */ {"ZIP files"sv, {".zip"sv}},
     /* FT_PROJECT */ {"Project files"sv, {".3mf"sv}},
@@ -1099,6 +1106,7 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
     /* FT_TEX */ {"Texture"sv, {".png"sv, ".svg"sv}},
     /* FT_SL1 */ {"Masked SLA files"sv, {".sl1"sv, ".sl1s"sv}},
 };
+#undef EDGE_FBX_WILDCARD
 
 // This function produces a Win32 file dialog file template mask to be consumed by wxWidgets on all platforms.
 // The function accepts a custom extension parameter. If the parameter is provided, the custom extension

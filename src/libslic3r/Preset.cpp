@@ -1323,6 +1323,7 @@ static std::vector<std::string> s_Preset_print_options {
      "consistent_layer_time_auto_percentile", "consistent_layer_time_max_time_increase",
      "consistent_layer_time_start_layer", "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown",
      "consistent_layer_time_wait", "consistent_layer_time_wait_retract",
+     "consistent_layer_time_dip", "consistent_layer_time_dip_min_wait",
      "consistent_layer_time_tower", "consistent_layer_time_tower_loops", "consistent_layer_time_tower_min_speed",
      "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
      "initial_layer_infill_speed", "only_one_wall_top", 
@@ -1375,6 +1376,7 @@ static std::vector<std::string> s_Preset_filament_options {
     "filament_nozzle_variants", // per-nozzle process P4: values per nozzle size / flow / tool
     /*"filament_colour", */ "default_filament_colour","required_nozzle_HRC","filament_diameter", "pellet_flow_coefficient", "filament_type", "filament_soluble", "filament_is_support",
     "filament_max_volumetric_speed", "filament_adaptive_volumetric_speed", "volumetric_speed_coefficients",
+    "filament_max_print_speed", "filament_adaptive_flow_table", // Edge
     "filament_flow_ratio", "filament_density", "filament_cost", "filament_z_offset", "filament_minimal_purge_on_wipe_tower",
     "nozzle_temperature", "nozzle_temperature_initial_layer",
     // BBS

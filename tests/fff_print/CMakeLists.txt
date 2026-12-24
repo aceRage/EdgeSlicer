@@ -7,15 +7,20 @@ add_executable(${_TEST_NAME}_tests
 	test_extrusion_processor.cpp
 	test_height_slowdown.cpp
 	test_infill_retraction_mode.cpp
+	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
 	test_overhang_ramp.cpp
 	test_fill.cpp
 	test_lightning_regions.cpp
+	test_octree_regions.cpp
+	test_infill_nozzle_width.cpp
 	test_narrow_solid_infill.cpp
 	test_flow.cpp
 	test_small_area_infill_flow_compensation.cpp
 	test_gcode.cpp
 	test_cooling.cpp
+	test_filament_max_print_speed.cpp
+	test_adaptive_flow_table_gcode.cpp
 	test_layer_time_smoothing_custom_gcode.cpp
 	test_bambu_cooling.cpp
 	test_mass_limited_acceleration.cpp
@@ -50,6 +55,7 @@ add_executable(${_TEST_NAME}_tests
 	test_gcode_file_header.cpp
 	test_tower_labels_and_order.cpp
 	test_tool_change_skip_block.cpp
+	test_toolchange_restart_extra.cpp
 	test_small_print_options.cpp
 	test_locked_zag_width_validation.cpp
 	test_preload_validate.cpp
@@ -102,6 +108,7 @@ add_executable(${_TEST_NAME}_tests
 	test_offset_layers.cpp
 	test_curved_tops.cpp
 	test_surface_filaments.cpp
+	test_paint_outer_wall.cpp
 	test_feature_filament_parts.cpp
 	test_overlap_carving.cpp
 	test_perimeters.cpp
@@ -178,6 +185,8 @@ add_executable(${_TEST_NAME}_tests
 	test_layer_time_smoothing_filament.cpp
 	test_layer_time_spread_gcode.cpp
 	test_consistent_layer_time.cpp
+	test_convex_hull_cache.cpp
+	test_consistent_layer_time_dip.cpp
 	)
 # libslic3r_cgal links CGAL privately, so the GMP/MPFR libraries are needed at link time.
 # They are not propagated to this test target; find them under the deps prefix or the

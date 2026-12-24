@@ -269,6 +269,9 @@ public:
 	// 1-based extruder identifier for this region and role.
 	unsigned int 				extruder(FlowRole role) const;
     Flow                        flow(const PrintObject &object, FlowRole role, double layer_height, bool first_layer = false) const;
+    // EdgeSlicer: the sparse infill line width flow() above resolves to past the first layer, unrounded. What the adaptive
+    // cubic, support cubic and lightning infill are spaced for. A mixed filament counts with its finest component's nozzle.
+    double                      sparse_infill_width(const PrintObject &object) const;
     // Average diameter of nozzles participating on extruding this region.
     coordf_t                    nozzle_dmr_avg(const PrintConfig &print_config) const;
     // Average diameter of nozzles participating on extruding this region.
@@ -306,7 +309,7 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
                                                   const DynamicPrintConfig *layer_range_config,
                                                   const ModelVolume        &volume,
                                                   size_t                    num_extruders);
-// The volume's own config sets a filament (extruder, wall, sparse or solid infill filament > 0).
+// The volume's own config sets a filament (extruder, or any feature filament the paint replaces, > 0).
 bool model_volume_sets_filament(const ModelVolume &volume);
 // A modifier with "Override paint" on that sets a filament: inside it its filament wins over colour painting.
 bool model_volume_overrides_paint(const ModelVolume &volume);
@@ -1087,9 +1090,11 @@ private:
     void discover_horizontal_shells();
     void combine_infill();
     void _generate_support_material();
-    std::pair<FillAdaptive::Octrees, FillAdaptive::Octrees> prepare_adaptive_infill_data(
+    FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
     FillLightning::GeneratorPtr prepare_lightning_infill_data();
+    // EdgeSlicer: PrintRegion::sparse_infill_width() of each region with adaptive cubic, support cubic or lightning infill, else 0.
+    std::vector<double>         sparse_infill_layout_widths() const;
     AdaptiveInfillFields prepare_adaptive_infill_fields() const;
 
     // BBS
@@ -1136,9 +1141,11 @@ private:
     std::vector<Polygons>                   m_over_support_below;
     coord_t                                 m_over_support_bridgeable = 0;
 
-    std::pair<FillAdaptive::Octrees, FillAdaptive::Octrees> m_adaptive_fill_octrees;
+    FillAdaptive::RegionOctrees             m_adaptive_fill_octrees;
     std::vector<BoundingBox>                m_separated_body_bboxes;
     FillLightning::GeneratorPtr m_lightning_generator;
+    // EdgeSlicer: sparse_infill_layout_widths() when the octrees and the lightning trees were built.
+    std::vector<double>                     m_sparse_infill_layout_widths;
     AdaptiveInfillFields m_adaptive_infill_fields;
 
     std::vector < VolumeSlices >            firstLayerObjSliceByVolume;

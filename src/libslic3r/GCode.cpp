@@ -3775,6 +3775,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_curr_print = print;
     m_overhang_layers_cache.valid = false;
     m_skirt_group_done.clear();
+    m_infill_vibration.reset();
 
     GCodeWriter::full_gcode_comment = print->config().gcode_comments;
     CNumericLocalesSetter locales_setter;
@@ -3907,6 +3908,10 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
             print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, rod_warning.string,
                                            PrintStateBase::SlicingByObjectGantryReach);
     }
+    // EDGE: infill that makes the printer vibrate, on any printer (Bambu Studio warns on the H3C and P3C only).
+    if (m_infill_vibration.found())
+        print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, m_infill_vibration.message(),
+                                       PrintStateBase::SlicingInfillVibration);
     m_processor.result().timelapse_warning_code        = m_timelapse_warning_code;
     m_processor.result().support_traditional_timelapse = m_support_traditional_timelapse;
 
@@ -5110,6 +5115,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             outer_wall_volumetric_speed = outer_wall_speed * outer_wall_flow.mm3_per_mm();
             if (outer_wall_volumetric_speed > filament_max_volumetric_speed)
                 outer_wall_volumetric_speed = filament_max_volumetric_speed;
+            // Edge: the wall is not printed faster than the filament's speed limit.
+            if (const double max_print_speed = m_filament_flow.max_print_speed_for(m_config, initial_non_support_extruder_id); max_print_speed > 0.)
+                outer_wall_volumetric_speed = std::min(outer_wall_volumetric_speed, float(max_print_speed * outer_wall_flow.mm3_per_mm()));
+            if (const double table_flow = m_filament_flow.table_max_flow(initial_non_support_extruder_id, m_config.layer_height); table_flow > 0.)
+                outer_wall_volumetric_speed = std::min(outer_wall_volumetric_speed, float(table_flow));
             this->placeholder_parser().set("outer_wall_volumetric_speed", new ConfigOptionFloat(outer_wall_volumetric_speed));
         }
 
@@ -11754,9 +11764,12 @@ LayerResult GCode::process_layer(const Print& print,
                 }
             }
             // Edge (consistent layer time PR 5, D10): over a Type 2 time tower the wait is a slow travel over it.
+            // Edge (consistent layer time PR 8): the nozzle temperature dip only with the time tower after the wait, so the
+            // paced loops run between the reheat and the part.
             gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, clt_target, clt_wait,
                                                       std::max(0., m_config.consistent_layer_time_wait_retract.value),
-                                                      deferred_time_tower >= 0 && print.wipe_tower_type() == WipeTowerType::Type2);
+                                                      deferred_time_tower >= 0 && print.wipe_tower_type() == WipeTowerType::Type2,
+                                                      deferred_time_tower >= 0);
         } else {
             double pause_target = 0.;
             for (const LayerToPrint &l : layers)
@@ -11916,8 +11929,36 @@ std::optional<Vec2d> GCode::time_tower_wait_point(const Print &print)
     return MinLayerTimePause::tower_wait_point(*m_min_layer_pause_sites, [this](const Vec2d &p) { return m_writer.can_reach(p); });
 }
 
+std::optional<MinLayerTimePause::Dip> GCode::consistent_layer_time_dip(const Print &print, unsigned int extruder_id) const
+{
+    const int dip = m_config.consistent_layer_time_dip.value;
+    // Design 8.4 (D12): v1 dips on other printers only; Bambu Lab after an owner hand test.
+    if (dip <= 0 || print.is_BBL_printer() || print.calib_mode() != CalibMode::Calib_None || m_print_mode.forced() ||
+        this->filament_in_first_layer_phase(extruder_id))
+        return std::nullopt;
+    const double cooling = PreCooling::extruder_variant_value(m_config, m_config.hotend_cooling_rate.values, extruder_id, 0.);
+    const double heating = PreCooling::extruder_variant_value(m_config, m_config.hotend_heating_rate.values, extruder_id, 0.);
+    if (!std::isfinite(cooling) || !std::isfinite(heating) || cooling <= 0. || heating <= 0.)
+        return std::nullopt;
+    const int print_temp = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, extruder_id);
+    // Never below the filament's lowest recommended temperature (a nozzle that comes back slower than the rate says
+    // must still extrude: Klipper and Marlin stop a print that extrudes below their minimum).
+    const int floor_temp = m_config.nozzle_temperature_range_low.values.empty() ? 0 : m_config.nozzle_temperature_range_low.get_at(extruder_id);
+    MinLayerTimePause::Dip out;
+    out.print = print_temp;
+    out.low   = std::max(print_temp - dip, std::max(floor_temp, 0));
+    if (print_temp <= 0 || out.low >= print_temp)
+        return std::nullopt;
+    const double degrees = double(print_temp - out.low);
+    out.lead     = float(degrees / heating);
+    // Long enough to cool down and heat back up at the printer's rates, and at least the setting.
+    out.min_wait = float(std::max(m_config.consistent_layer_time_dip_min_wait.value, degrees / cooling + degrees / heating));
+    out.tool     = m_writer.temperature_tool(int(extruder_id));
+    return out;
+}
+
 std::string GCode::min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                              ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle)
+                                              ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle, bool clt_dip)
 {
     // World (model) coordinates minus the plate origin are the bed coordinates the G-code is written in.
     const Vec2f offset_f = m_writer.get_xy_offset();
@@ -11988,6 +12029,10 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
     out += there;
     out += MinLayerTimePause::DWELL_TAG;
     out += dwell_args;
+    // Edge (consistent layer time PR 8): the nozzle temperature dip; the CoolingBuffer uses it when the wait is long enough.
+    if (clt_dip && clt_wait != cltwOff)
+        if (const std::optional<MinLayerTimePause::Dip> dip = this->consistent_layer_time_dip(print, extruder_id); dip)
+            out += MinLayerTimePause::dip_args(*dip);
     out += "\n";
     out += back;
     out += MinLayerTimePause::END_TAG;
@@ -13427,6 +13472,10 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             gcode += m_writer.set_jerk_xy(jerk);
         }
     }
+    // The writer's value, not acceleration_i: the machine limit is applied there. 0 = acceleration control is off, so the
+    // printer's own setting is in force and the slicer does not know it.
+    if (acceleration_i > 0 && path.role() == erInternalInfill)
+        m_infill_vibration.note(m_config.sparse_infill_pattern.value, m_writer.last_print_acceleration());
 
     if (ramp == nullptr)
         return this->_extrude_moves(std::move(gcode), path, description, this->path_speed(path, speed, height_slowdown), acceleration_i,
@@ -13767,6 +13816,12 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
     const bool speed_was_invalid = !(speed >= 1e-6);
     if (speed_was_invalid)
         speed = filament_max_volumetric_speed / _mm3_per_mm;
+    // Edge: the printing filament's own speed limit in mm/s, 0 = none (the default). Applied last, wherever a speed is
+    // settled or raised below.
+    const double filament_max_print_speed = m_filament_flow.max_print_speed_for(m_config, m_writer.extruder()->id());
+    const auto   cap_print_speed          = [filament_max_print_speed](double mm_s) {
+        return filament_max_print_speed > 0. ? std::min(mm_s, filament_max_print_speed) : mm_s;
+    };
     const auto _layer = layer_id();
     if (this->first_layer_path(path) || this->object_layer_over_raft()) {
         // BBS: for solid infill of initial layer, speed can be higher as long as
@@ -13871,6 +13926,7 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
         // cap speed with max_volumetric_speed anyway (even if user is not using autospeed)
         speed = std::min(speed, filament_max_volumetric_speed / _mm3_per_mm);
     }
+    speed = cap_print_speed(speed);
     // ORCA: resonance‑avoidance on short external perimeters
     {
         double ref_speed = speed; // stash the pre‑cap speed
@@ -13891,8 +13947,9 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
             if (m_resonance_avoidance && speed < m_config.max_resonance_avoidance_speed.value) {
                 const double ra_min = m_config.min_resonance_avoidance_speed.value;
                 const double ra_max = m_config.max_resonance_avoidance_speed.value;
-                const bool   max_within_volumetric_cap = filament_max_volumetric_speed <= 0 ||
-                                                       ra_max <= filament_max_volumetric_speed / _mm3_per_mm;
+                const bool   max_within_volumetric_cap = (filament_max_volumetric_speed <= 0 ||
+                                                        ra_max <= filament_max_volumetric_speed / _mm3_per_mm) &&
+                                                       ra_max <= cap_print_speed(ra_max);
                 if (speed < ra_min + (ra_max - ra_min) / 2 || !max_within_volumetric_cap)
                     speed = std::min(speed, ra_min);
                 else
@@ -13938,6 +13995,7 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
         if (filament_max_volumetric_speed > 0) {
             ref_speed = std::min(ref_speed, filament_max_volumetric_speed / _mm3_per_mm);
         }
+        ref_speed = cap_print_speed(ref_speed);
         if (sloped) {
             // As above: a scarf_joint_speed of 0 is the wall's own speed, not a reference speed of 0.
             const double scarf = m_config.scarf_joint_speed.get_abs_value(ref_speed);
@@ -14006,6 +14064,10 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
         if (height_slowdown.active)
             for (ProcessedPoint &point : new_points)
                 point.speed = std::min(point.speed, float(height_slowdown.max_speed));
+        // Edge: an overhang or bridge speed of its own may be above the filament's speed limit.
+        if (filament_max_print_speed > 0.)
+            for (ProcessedPoint &point : new_points)
+                point.speed = std::min(point.speed, float(filament_max_print_speed));
         variable_speed = std::any_of(new_points.begin(), new_points.end(), [speed](const ProcessedPoint& p) {
             return fabs(double(p.speed) - speed) > 1;
         }); // Ignore small speed variations (under 1mm/sec)
@@ -14079,7 +14141,7 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
         // Preferred fallback: this object/region's resolved outer wall speed, converted to mm/min.
         // Resolved the same variant-aware way as every other role speed above. If it is itself
         // unusable the writer's ladder falls through to the last valid emitted speed.
-        m_writer.set_guard_fallback_speed(this->process_flow_value(m_config.outer_wall_speed) * 60.);
+        m_writer.set_guard_fallback_speed(cap_print_speed(this->process_flow_value(m_config.outer_wall_speed)) * 60.);
 
         // The role speed was zero/denormal/NaN and the volumetric ceiling above stood in for it.
         // The writer guard will never fire for this path (F is now a large valid number), so

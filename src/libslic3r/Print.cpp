@@ -1049,6 +1049,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "consistent_layer_time_max_slowdown",
         "consistent_layer_time_wait",
         "consistent_layer_time_wait_retract",
+        "consistent_layer_time_dip",
+        "consistent_layer_time_dip_min_wait",
         "consistent_layer_time_tower_min_speed",
         // Edge: minimum layer time pause position (G-code export only).
         "min_layer_time_pause_park",
@@ -1187,6 +1189,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "filament_minimal_purge_on_wipe_tower"
             || opt_key == "filament_max_volumetric_speed"
             || opt_key == "filament_adaptive_volumetric_speed"
+            || opt_key == "filament_max_print_speed" // Edge: the tower's wall, brim and fill follow it too
+            || opt_key == "filament_adaptive_flow_table" // Edge: and the tower's flow follows the table
             || opt_key == "filament_loading_speed"
             || opt_key == "filament_loading_speed_start"
             || opt_key == "filament_unloading_speed"
@@ -1482,9 +1486,8 @@ void Print::append_model_object_extruders(const ModelObject &mo, std::vector<uns
 }
 
 // Edge: whether the colour paint takes over every feature filament of the object's regions. The painted regions
-// (generate_print_object_regions(), PrintApply.cpp) take the paint for the walls, the solid infill and the surfaces,
-// and for the sparse infill when the paint depth is unlimited, but keep:
-// - an outer wall filament of its own (outer_wall_filament > 0),
+// (generate_print_object_regions(), PrintApply.cpp) take the paint for the walls, the outer one included, the solid
+// infill and the surfaces, and for the sparse infill when the paint depth is unlimited, but keep:
 // - an ironing filament of its own,
 // - an explicit sparse infill filament (Orca #17314); any sparse_infill_filament set on the object, a volume, a
 //   material or a height range counts here, which may also catch one that a later "extruder" clears,
@@ -1511,11 +1514,9 @@ static bool paint_replaces_every_feature_filament(const PrintRegionConfig &defau
     const auto paint_replaces = [&](const PrintRegionConfig &config) {
         if (config.override_paint.value)
             return false;
-        if (config.wall_loops.value > 0 && config.outer_wall_filament.value > 0)
-            return false;
         if (config.ironing_type.value != IroningType::NoIroning && config.ironing_filament.value > 0)
             return false;
-        for (int id : { config.wall_filament.value, config.solid_infill_filament.value })
+        for (int id : { config.wall_filament.value, config.outer_wall_filament.value, config.solid_infill_filament.value })
             if (id > 0 && mixed_mgr.is_mixed(unsigned(id), num_physical))
                 return false;
         return ! (config.sparse_infill_density.value > 0 && explicit_sparse_infill);
@@ -3518,8 +3519,8 @@ static std::vector<unsigned int> used_mixed_filament_ids(const Print &print)
 }
 
 // Mixed color sublayer checks (design_mixed_color_sublayer.md D7-D9): a Ratio row's components share one nozzle
-// diameter; a single-nozzle printer is told what the sub-layers cost. Returns an error, or adds warnings.
-static StringObjectException validate_mixed_color_sublayer(const Print &print, const std::function<void(std::string, std::string)> &warn)
+// diameter. What the sub-layers cost is shown in the mixed filament dialog, not as a warning per filament.
+static StringObjectException validate_mixed_color_sublayer(const Print &print)
 {
     const PrintConfig          &cfg     = print.config();
     const MixedFilamentManager &mgr     = print.mixed_filament_manager();
@@ -3531,13 +3532,6 @@ static StringObjectException validate_mixed_color_sublayer(const Print &print, c
     std::vector<double> nozzle_by_filament(num_physical, 0.);
     for (size_t i = 0; i < num_physical; ++i)
         nozzle_by_filament[i] = nozzle_diameter_for_filament(cfg, unsigned(i + 1));
-    const bool single_nozzle = cfg.nozzle_diameter.size() == 1 || cfg.single_extruder_multi_material.value;
-
-    double max_object_height = 0.;
-    for (const PrintObject *object : print.objects())
-        max_object_height = std::max(max_object_height, unscale<double>(object->height()));
-    const double layer_height = std::max(0.01, print.default_object_config().layer_height.value);
-    const size_t layers       = size_t(std::ceil(max_object_height / layer_height));
 
     for (unsigned int id : used_mixed_filament_ids(print)) {
         const MixedFilament *mf = mgr.mixed_filament_from_id(id, num_physical);
@@ -3563,28 +3557,6 @@ static StringObjectException validate_mixed_color_sublayer(const Print &print, c
         // P3 (D9): on a plate that merges layers of different nozzle diameters the passes split the merged band
         // heights (PrintObject::adapt_local_z_ratio_plan_to_merge_bands); a band no pass can split is reported by
         // the perimeter step.
-        if (single_nozzle && components.size() >= 2) {
-            const size_t per_layer = mixed_ratio_toolchanges_per_layer(components.size(), mf->sublayer_bs_order, print.has_wipe_tower());
-            const size_t changes   = per_layer * layers;
-            double       flush     = 0.;
-            size_t       pairs     = 0;
-            const auto  &matrix    = cfg.flush_volumes_matrix.values;
-            for (size_t a = 0; a < components.size(); ++a)
-                for (size_t b = 0; b < components.size(); ++b) {
-                    if (a == b)
-                        continue;
-                    const size_t ia = components[a].extruder - 1, ib = components[b].extruder - 1;
-                    if (ia * num_physical + ib < matrix.size()) {
-                        flush += matrix[ia * num_physical + ib];
-                        ++pairs;
-                    }
-                }
-            const double flush_per_change = pairs > 0 ? flush / double(pairs) * cfg.flush_multiplier.value : 0.;
-            warn(Slic3r::format(L("Mixed filament %1% prints a sub-layer per filament on a single-nozzle printer: up to about %2% "
-                                  "extra filament changes (%3% per layer) and %4% mm3 of flush. Expect a much longer print."),
-                                id, changes, per_layer, int(std::lround(flush_per_change * double(changes)))),
-                 "enable_mixed_color_sublayer");
-        }
     }
     return {};
 }
@@ -3712,8 +3684,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             brim_filament > 0 && m_mixed_filament_mgr.is_mixed(unsigned(brim_filament), m_config.filament_diameter.size()))
             return { L("The brim filament cannot be a mixed filament."), object, "brim_filament_id" };
 
-    if (StringObjectException err = validate_mixed_color_sublayer(*this, [&warn](std::string msg, std::string key) { warn(std::move(msg), std::move(key)); });
-        !err.string.empty())
+    if (StringObjectException err = validate_mixed_color_sublayer(*this); !err.string.empty())
         return err;
 
     // Orca #17645: wide crossing walls overlap over a large area at every crossing.
@@ -4991,11 +4962,14 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     const std::string &pa_model = m_config.adaptive_pressure_advance_model.get_at(extruder_id);
                     const std::string  pa_error = AdaptivePAProcessor::validate_adaptive_pa_model(pa_model);
                     if (!pa_error.empty()) {
-                        // TRN %1% is the filament number as shown in the filament list, starting from 1; %2% names the invalid line.
+                        // TRN %1% is the filament number as shown in the filament list, starting from 1.
                         // one warning per filament, the notifications stack
-                        warn(Slic3r::format(L("The Adaptive Pressure Advance model of filament %1% contains invalid values.\n%2%"),
-                                            extruder_id + 1, pa_error),
-                             "adaptive_pressure_advance_model");
+                        std::string msg = Slic3r::format(L("Adaptive pressure advance of filament %1% is not set up, so its normal pressure advance is used."),
+                                                         extruder_id + 1);
+                        // Name the invalid line, unless the measurements are still the default zeros.
+                        if (pa_model.find_first_not_of("0., \t\r\n") != std::string::npos)
+                            msg += "\n" + pa_error;
+                        warn(msg, "adaptive_pressure_advance_model");
                     }
                 }
             }
