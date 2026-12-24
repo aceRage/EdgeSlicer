@@ -50,7 +50,7 @@ double overhang_ramp_corner_speed(const Vec2d &from, const Vec2d &to, double jer
 // The zones of a wall. A speed step of a slowed stretch (into it, inside it or out of it) has one: on the fast side the
 // length the printer needs at `acceleration` (mm/s2) to change between the speeds, with a margin, on the slow side the pad.
 // Where the speed is constant for long, slowed or not, there is none. A zone ends at a corner the printer takes no faster
-// than the slow side of the step: the speed change ends there, what follows is that corner's own.
+// than the head is at the step: the speed change ends there, what follows is that corner's own.
 // Sorted, apart from each other, inside the wall.
 // `closed`: the moves go round a loop, so a zone runs on across its first point (it is then returned as two).
 // `width`: the line width. A zone edge within a quarter of it from the end of a move is put there, so that no short move

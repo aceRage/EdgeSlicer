@@ -20,8 +20,8 @@ double lead_length(const std::vector<OverhangRampMove> &moves, bool closed, size
 {
     const int    n          = int(moves.size());
     const double step_speed = std::sqrt(v2) + EPSILON;
-    double    walked = 0.;
-    double    lead   = std::numeric_limits<double>::infinity();
+    double       walked     = 0.;
+    double       lead       = std::numeric_limits<double>::infinity();
     for (int k = 0; k < n && walked < lead; ++k) {
         int i = int(first) + step * k;
         if (i < 0 || i >= n) {
