@@ -48,6 +48,8 @@ public:
     wxWindow*   getWindow() override { return window; }
 
     void        set_context(const Context& context);
+    // "From a test": opens the max flowrate result, which writes the row into the preset itself.
+    std::function<void()> on_from_test;
 
 private:
     enum Column { ColHeight, ColFlow, ColSpeed, ColCount };
@@ -74,6 +76,7 @@ private:
     wxBoxSizer*              m_sizer{ nullptr };
     ::Label*                 m_speed_header{ nullptr };
     ::Button*                m_add{ nullptr };
+    ::Button*                m_from_test{ nullptr };
     std::vector<RowControls> m_rows;
     std::string              m_text;           // the option's text as it is in the preset, malformed or not
     AdaptiveFlowTable        m_table;          // m_text read

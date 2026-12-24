@@ -20,6 +20,7 @@ add_executable(${_TEST_NAME}_tests
 	test_cooling.cpp
 	test_filament_max_print_speed.cpp
 	test_adaptive_flow_table_gcode.cpp
+	test_max_flow_test_gcode.cpp
 	test_layer_time_smoothing_custom_gcode.cpp
 	test_bambu_cooling.cpp
 	test_mass_limited_acceleration.cpp

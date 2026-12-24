@@ -3551,6 +3551,40 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         ctx.code = LifecycleEvtCode::Ok;);
 }
 
+bool PresetCollection::update_user_preset(const std::string &name, const std::function<void(DynamicPrintConfig&)> &change)
+{
+    lock();
+    auto it = this->find_preset_internal(name);
+    if (it == m_presets.end() || it->name != name || it->is_system || it->is_default || it->is_external) {
+        unlock();
+        return false;
+    }
+    Preset &preset = *it;
+    change(preset.config);
+    preset.sync_info = "update";
+    unlock();
+    // Children of a preset without a parent of its own take its values, as in save_current_preset().
+    if (preset.inherits().empty())
+        for (Preset &child : m_presets)
+            if (&child != &preset && child.inherits() == name)
+                child.reload(preset);
+    for (Preset *copy : { &m_edited_preset, &m_saved_preset })
+        if (copy->name == name)
+            change(copy->config);
+    if (preset.is_project_embedded)
+        return true; // written with the project
+    Preset *parent = preset.inherits().empty() ? nullptr : this->find_preset2(preset.inherits(), false);
+    const bool saved = preset.save(parent != nullptr ? &parent->config : nullptr);
+    if (saved) {
+        preset.save_info();
+        EDGE_LIFECYCLE_FIRE(LifecycleEvent::PresetSaved,
+            ctx.name = name;
+            ctx.msg  = "overwrite";
+            ctx.code = LifecycleEvtCode::Ok;);
+    }
+    return saved;
+}
+
 // Ultra: see ProjectPresetPrinters. Kept apart from save_current_preset() so a later "carry the
 // project presets over to the new printer" step can reuse the same notion of a preset's printers.
 void PresetCollection::set_project_preset_printers(Preset &preset, ProjectPresetPrinters project_printers)
