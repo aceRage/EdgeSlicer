@@ -456,7 +456,7 @@ TEST_CASE("Own packages: nothing in the shared folder runs in a helper without t
     manager.unload_plugin(key);
 }
 
-TEST_CASE("Own packages: a wheel of a plugin without the sandbox is unpacked in its own folder", "[PluginUnconfined][UnconfinedPackages][Python][spawn][slow]")
+TEST_CASE("Own packages: a wheel plugin without the sandbox is unpacked in its own folder", "[PluginUnconfined][UnconfinedPackages][Python][spawn][slow]")
 {
     Plugins plugins;
     if (const std::string why = spawn_skip_reason(plugins); !why.empty())
@@ -466,20 +466,36 @@ TEST_CASE("Own packages: a wheel of a plugin without the sandbox is unpacked in 
     Allow             allow(1);
     PluginManager&    manager = PluginManager::instance();
     const std::string key     = "Upk_Wheel";
-    const fs::path    wheel   = data.plugins_dir() / key / "upk_side-1.0-py3-none-any.whl";
+    const fs::path    wheel   = data.plugins_dir() / key / (key + ".whl");
     fs::create_directories(wheel.parent_path());
     {
         py::gil_scoped_acquire gil;
         py::dict               scope;
         scope["__builtins__"] = py::module_::import("builtins");
         scope["name"]         = wheel.generic_string();
-        py::exec("import zipfile\nwith zipfile.ZipFile(name, 'w') as z:\n    z.writestr('upk_side.py', 'X = 1\\n')\n", scope);
+        scope["code"]         = source(key, "        out['file'] = __file__\n");
+        py::exec(R"PY(
+import zipfile
+with zipfile.ZipFile(name, "w") as z:
+    z.writestr("upk_wheel/__init__.py", code)
+    info = "upk_wheel-1.0.dist-info/"
+    z.writestr(info + "METADATA", "Metadata-Version: 2.1\nName: Upk Wheel\nVersion: 1.0\nImport-Name: upk_wheel\n")
+    z.writestr(info + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+    z.writestr(info + "RECORD", "upk_wheel/__init__.py,,\n")
+)PY",
+                 scope);
     }
-    install_and_load(manager, data, key, source(key, "        import upk_side\n        out['file'] = upk_side.__file__\n"));
-    CHECK(fs::path(run_json(manager, key)["file"].get<std::string>()).generic_string().find("plugin_data/" + key) != std::string::npos);
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
     std::string error;
+    REQUIRE(approve_plugin_for_test(key, error));
+    manager.load_plugin(key, /*skip_deps=*/true);
+    const bool loaded = manager.wait_for_plugin_load(key, std::chrono::seconds(150), error);
+    INFO(error);
+    REQUIRE(loaded);
+    CHECK(fs::path(run_json(manager, key)["file"].get<std::string>()).generic_string().find("plugin_data/" + key) != std::string::npos);
     REQUIRE(plugin_ipc::choose_unconfined(key, error));
     const std::string file = fs::path(run_json(manager, key)["file"].get<std::string>()).generic_string();
+    INFO(file);
     CHECK(file.find(plugin_private::folder(key, plugin_ipc::unconfined_choice_hash(key)).generic_string()) == 0);
     manager.unload_plugin(key);
 }
@@ -670,6 +686,7 @@ TEST_CASE("Plugin files: a folder that is not one has no hash, and leftovers mus
     ::CloseHandle(pi.hProcess);
     REQUIRE(fs::exists(root / "linked" / "code.py"));
     CHECK(plugin_trust::sha256_plugin_tree(root, error).empty());
+    INFO(error);
     CHECK_FALSE(error.empty());
     ::RemoveDirectoryW((root / "linked").wstring().c_str());
     CHECK(plugin_trust::sha256_plugin_tree(root, error).size() == 64);

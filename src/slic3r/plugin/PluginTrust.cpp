@@ -238,7 +238,8 @@ bool collect_tree_entries(const boost::filesystem::path& root, std::vector<TreeE
                     error = "cannot read symlink " + path.string() + ": " + ec.message();
                     return false;
                 }
-                const fs::path resolved = path.parent_path() / target;
+                // An absolute target replaces the folder; joined to it, it would look as if it were inside.
+                const fs::path resolved = target.is_absolute() ? target : path.parent_path() / target;
                 if (!path_stays_under_root(root, resolved)) {
                     error = "symlink escapes plugin root: " + path.string();
                     return false;
