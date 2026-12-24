@@ -440,6 +440,46 @@ TEST_CASE("Preset writes: consent is asked first, Allow covers a while, Always i
     clear_trust();
 }
 
+TEST_CASE("Preset writes: an unconfined plugin is not asked, but a turned-off card and the key checks stay",
+          "[PluginPresetWrites][PluginUnconfined]")
+{
+    // Unsandboxed mode (design 2.5): consent is treated as given; content checks stay.
+    ScopedDataDir data_dir_guard("preset-writes-unconfined");
+    ScopedFakeUi  fake;
+    clear_trust();
+
+    fake.ui.answer          = {false, false}; // would refuse, if it were asked
+    pp::PresetCall begin    = begin_call("process");
+    begin.unconfined        = true;
+    pp::PresetOutcome o     = pp::run_preset_call(begin);
+    REQUIRE(o.ok);
+    CHECK(fake.ui.asked == 0);
+    pp::PresetCall commit = commit_call("process", o.value.value("target_name", ""), {{"layer_height", "0.16"}});
+    commit.unconfined     = true;
+    REQUIRE(pp::run_preset_call(commit).ok);
+    CHECK(fake.ui.asked == 0);
+    CHECK(fake.ui.applies == 1);
+    // Nothing is stored.
+    CHECK(plugin_trust::network_access(plugin_trust::NetworkScope::Presets, k_plugin, "1.0") == plugin_trust::LanAccess::Unknown);
+
+    // Key checks stay: a secret or post-processing key is refused in the mode too.
+    pp::PresetCall secret = commit_call("process", o.value.value("target_name", ""), {{"post_process", "evil.exe"}});
+    secret.unconfined     = true;
+    CHECK_FALSE(pp::run_preset_call(secret).ok);
+
+    // Turned off on the card: refused without a question.
+    std::string error;
+    REQUIRE(plugin_trust::set_network_access(plugin_trust::NetworkScope::Presets, k_plugin, "1.0", false, error));
+    CHECK(refused(pp::run_preset_call(begin)));
+    CHECK(fake.ui.asked == 0);
+
+    // The same plugin in the sandbox is asked.
+    clear_trust();
+    REQUIRE_FALSE(pp::run_preset_call(begin_call("process")).ok);
+    CHECK(fake.ui.asked == 1);
+    clear_trust();
+}
+
 TEST_CASE("Preset writes: refused in a slicing step, while loading, without a window, and when flooding", "[PluginPresetWrites]")
 {
     ScopedDataDir data_dir_guard("preset-writes-contexts");

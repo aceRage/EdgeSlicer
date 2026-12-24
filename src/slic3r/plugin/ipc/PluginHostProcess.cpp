@@ -5,6 +5,7 @@
 #include "PluginHostProcess.hpp"
 #include "PluginSandbox.hpp"
 
+#include <libslic3r/Utils.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 
 #include <boost/dll/runtime_symbol_info.hpp>
@@ -240,8 +241,8 @@ bool win_env_entry_allowed(const wchar_t* entry)
 // but inside the AppContainer those stores come back without the roots the user's machine trusts,
 // so every HTTPS request from urllib failed with CERTIFICATE_VERIFY_FAILED (hosted plugin fixture,
 // 2026-12-01). EdgeSlicer writes the current user's ROOT and CA certificates as one PEM file into
-// the shared packages folder (read-only to the helper, so no plugin can change it for another)
-// and points SSL_CERT_FILE at it (Python also reads it next to the Windows stores). Written once
+// {data_dir}/python/ca (read-only to the helper, and no package is ever installed there, so no plugin
+// can change it for another) and points SSL_CERT_FILE at it (Python also reads it next to the Windows stores). Written once
 // per data folder. Empty on failure. Note: a root Windows fetches only on demand (not yet in the
 // local store) is in neither, for the helper as for any Python on this PC.
 std::wstring helper_ca_bundle_path()
@@ -250,18 +251,20 @@ std::wstring helper_ca_bundle_path()
     static std::wstring path;
     std::lock_guard<std::mutex> lock(mutex);
     try {
-        const std::string packages = Slic3r::PythonInterpreter::shared_packages_dir();
-        if (packages.empty())
+        const std::string ca_dir = Slic3r::PythonInterpreter::ca_dir();
+        if (Slic3r::data_dir().empty())
             return path = std::wstring();
         // Once per data folder: written again only when it is gone or the data folder changed.
         boost::system::error_code exists_ec;
-        const boost::filesystem::path wanted = boost::filesystem::path(packages) / "edgeslicer-ca-bundle.pem";
+        const boost::filesystem::path wanted = boost::filesystem::path(ca_dir) / "edgeslicer-ca-bundle.pem";
         if (!path.empty() && path == wanted.wstring() && boost::filesystem::exists(wanted, exists_ec))
             return path;
         path.clear();
         boost::system::error_code ec;
-        boost::filesystem::create_directories(packages, ec);
-        const boost::filesystem::path out = boost::filesystem::path(packages) / "edgeslicer-ca-bundle.pem";
+        boost::filesystem::create_directories(ca_dir, ec);
+        const boost::filesystem::path out = boost::filesystem::path(ca_dir) / "edgeslicer-ca-bundle.pem";
+        // Where it was until 2026-12-23: a package install could replace it.
+        boost::filesystem::remove(boost::filesystem::path(Slic3r::PythonInterpreter::shared_packages_dir()) / "edgeslicer-ca-bundle.pem", ec);
         std::string                   pem;
         std::size_t                   count = 0;
         for (const wchar_t* store_name : {L"ROOT", L"CA"}) {
@@ -300,8 +303,43 @@ std::wstring helper_ca_bundle_path()
     return path;
 }
 
-std::vector<std::wstring> scrubbed_helper_env_entries()
+// What a program the user starts would get, less what is EdgeSlicer's own: switches and tokens
+// (EDGE_MCP_TOKEN, SNORCA_*), and the printer settings a post-processing script is given
+// (SLIC3R_*, which can hold a print host's key). The same list on every system.
+bool env_name_is_edgeslicers_own(const std::string& upper_name)
 {
+    static const char* const prefixes[] = {"EDGE_",   "EDGESLICER", "SNORCA_",   "SNAPMAKER_", "ORCA_",
+                                           "SLIC3R_", "SENTRY_",    "WEBVIEW2_", "ULTRANET"};
+    for (const char* prefix : prefixes)
+        if (upper_name.rfind(prefix, 0) == 0)
+            return true;
+    return false;
+}
+
+std::vector<std::wstring> plain_helper_env_entries()
+{
+    std::vector<std::wstring> kept;
+    LPWCH                     strings = ::GetEnvironmentStringsW();
+    if (strings == nullptr)
+        return kept;
+    for (LPWCH p = strings; *p != L'\0'; p += std::wcslen(p) + 1) {
+        std::string name;
+        // Names are compared as ASCII; a leading '=' (cmd's per-drive folders) is part of the name.
+        for (const wchar_t* c = p; *c != L'\0' && (*c != L'=' || c == p); ++c)
+            name += *c < 0x80 ? static_cast<char>(std::towupper(static_cast<wint_t>(*c))) : '?';
+        if (!env_name_is_edgeslicers_own(name))
+            kept.emplace_back(p);
+    }
+    ::FreeEnvironmentStringsW(strings);
+    return kept;
+}
+
+// unconfined: the user's environment as it is (LOCALAPPDATA included: the rewrite below names the folder
+// of whichever plugin holds the AppContainer session), and Windows' own certificate stores.
+std::vector<std::wstring> scrubbed_helper_env_entries(bool unconfined)
+{
+    if (unconfined)
+        return plain_helper_env_entries();
     std::vector<std::wstring> kept;
     bool                      have_nousersite = false;
     LPWCH                     strings         = ::GetEnvironmentStringsW();
@@ -345,9 +383,9 @@ std::vector<std::wstring> scrubbed_helper_env_entries()
     return kept;
 }
 
-std::vector<wchar_t> scrubbed_helper_env_block()
+std::vector<wchar_t> scrubbed_helper_env_block(bool unconfined)
 {
-    const std::vector<std::wstring> kept = scrubbed_helper_env_entries();
+    const std::vector<std::wstring> kept = scrubbed_helper_env_entries(unconfined);
     std::vector<wchar_t>            block;
     for (const std::wstring& s : kept) {
         block.insert(block.end(), s.begin(), s.end());
@@ -457,7 +495,7 @@ void set_allow_helper_env_overrides_for_testing(bool allow) { g_allow_env_overri
 bool helper_env_overrides_allowed() { return g_allow_env_overrides.load(std::memory_order_acquire); }
 
 #ifdef _WIN32
-std::vector<std::wstring> win_scrubbed_helper_env_entries_for_testing() { return scrubbed_helper_env_entries(); }
+std::vector<std::wstring> win_scrubbed_helper_env_entries_for_testing(bool unconfined) { return scrubbed_helper_env_entries(unconfined); }
 #endif
 
 boost::filesystem::path helper_path()
@@ -632,9 +670,16 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     SandboxSpec granted = spec;
     prepare_spawn_spec(out, granted);
 
-    const bool sandbox_on = !sandbox_env_disable_requested() && !sandbox_env_force_unavailable();
+    // Unconfined (the user's choice) and the test-only env overrides start a plain helper: no
+    // grant session is opened, so none may be revoked on the way out either (holds_grants).
+    const bool sandbox_on = !spec.unconfined && !sandbox_env_disable_requested() && !sandbox_env_force_unavailable();
     if (sandbox_on && !prepare_parent_sandbox(granted, error))
         return false;
+    // Every failure below revokes only a session this spawn opened.
+    const auto close_parent_sandbox = [sandbox_on]() {
+        if (sandbox_on)
+            ::Slic3r::plugin_ipc::close_parent_sandbox();
+    };
 
     wchar_t     pipe_name[128];
     static LONG counter = 0;
@@ -660,11 +705,12 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
         return false;
     }
     // DoS cap, not a security boundary, and not plugin-configurable (that would be an escape).
-    constexpr SIZE_T                     k_plugin_host_job_process_memory = 1024ull * 1024ull * 1024ull;
+    // Unconfined: 4 GiB (D7), so a runaway plugin cannot exhaust the PC; it applies to each
+    // program the plugin starts too (they stay in this job, D18 a).
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
     jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-    jeli.ProcessMemoryLimit               = k_plugin_host_job_process_memory;
-    if (!spec.allow_exec) {
+    jeli.ProcessMemoryLimit               = static_cast<SIZE_T>(host_job_memory_limit_bytes(spec.unconfined));
+    if (!spec.allow_exec && !spec.unconfined) {
         jeli.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
         jeli.BasicLimitInformation.ActiveProcessLimit = 1;
     }
@@ -678,11 +724,13 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     // M4: no UI side channels. The helper has no windows of its own; it may not read or write
     // the clipboard, use global atoms, use other processes' USER handles, switch desktops,
     // change system parameters or display settings, or log the user off.
+    // Unconfined: none (D7): the plugin runs like a normal program, and programs it starts (an
+    // editor) need the clipboard and their own windows.
     JOBOBJECT_BASIC_UI_RESTRICTIONS ui{};
     ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_EXITWINDOWS |
                              JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD |
                              JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_WRITECLIPBOARD;
-    if (!::SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof(ui))) {
+    if (!spec.unconfined && !::SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof(ui))) {
         ::CloseHandle(job);
         ::CloseHandle(pipe);
         close_parent_sandbox();
@@ -708,7 +756,7 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     } else {
         si->cb = sizeof(STARTUPINFOW);
     }
-    std::vector<wchar_t> env_block = scrubbed_helper_env_block();
+    std::vector<wchar_t> env_block = scrubbed_helper_env_block(spec.unconfined);
     const BOOL           ok = ::CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, flags, env_block.data(), nullptr, si, &pi);
     if (!ok) {
         const DWORD err = ::GetLastError();
@@ -802,6 +850,8 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     out.job              = job;
     out.last_wait_status = 0;
     out.wait_reaped      = false;
+    out.holds_grants     = sandbox_on;
+    out.unconfined       = spec.unconfined;
     return true;
 }
 
@@ -833,6 +883,28 @@ void kill_host_pid(std::int64_t pid)
         ::TerminateProcess(h, 1);
         ::CloseHandle(h);
     }
+}
+
+HostStopHandle host_stop_handle(const SpawnedHost& host)
+{
+    HostStopHandle handle;
+    HANDLE         copy = nullptr;
+    if (host.job != nullptr && ::DuplicateHandle(::GetCurrentProcess(), static_cast<HANDLE>(host.job), ::GetCurrentProcess(), &copy, 0,
+                                                 FALSE, DUPLICATE_SAME_ACCESS))
+        handle.job = copy;
+    return handle;
+}
+
+bool stop_host_tree(const HostStopHandle& handle)
+{
+    return handle.job != nullptr && ::TerminateJobObject(static_cast<HANDLE>(handle.job), 1) != 0;
+}
+
+void release_host_stop_handle(HostStopHandle& handle)
+{
+    if (handle.job != nullptr)
+        ::CloseHandle(static_cast<HANDLE>(handle.job));
+    handle.job = nullptr;
 }
 
 namespace {
@@ -870,8 +942,12 @@ void close_host_impl(SpawnedHost& host, bool release_grants)
         host.job = nullptr;
     }
     host.pid = 0;
-    if (release_grants)
+    // Only the helper that opened the live grant session revokes it: a plain (unconfined or
+    // test-env) helper or a never-started SpawnedHost leaves another helper's grants alone.
+    if (release_grants && host.holds_grants)
         close_parent_sandbox();
+    host.holds_grants = false;
+    host.unconfined   = false;
 }
 } // namespace
 
@@ -924,7 +1000,18 @@ bool env_entry_allowed(const char* entry)
     return std::strncmp(entry, "LC_", 3) == 0 || std::strncmp(entry, "SSL_CERT_", 9) == 0;
 }
 
-std::vector<std::string> scrubbed_helper_env()
+// As plain_helper_env_entries on Windows: the user's environment less EdgeSlicer's own entries.
+bool env_entry_is_edgeslicers_own(const char* entry)
+{
+    static const char* const prefixes[] = {"EDGE_",   "EDGESLICER", "SNORCA_",   "SNAPMAKER_", "ORCA_",
+                                           "SLIC3R_", "SENTRY_",    "WEBVIEW2_", "ULTRANET"};
+    for (const char* prefix : prefixes)
+        if (std::strncmp(entry, prefix, std::strlen(prefix)) == 0)
+            return true;
+    return false;
+}
+
+std::vector<std::string> scrubbed_helper_env(bool unconfined)
 {
     std::vector<std::string> kept;
     bool                     have_nousersite = false;
@@ -934,13 +1021,13 @@ std::vector<std::string> scrubbed_helper_env()
     char** envp = environ;
 #endif
     for (char** e = envp; e && *e; ++e) {
-        if (!env_entry_allowed(*e))
+        if (unconfined ? env_entry_is_edgeslicers_own(*e) : !env_entry_allowed(*e))
             continue;
         kept.emplace_back(*e);
         if (std::strncmp(*e, "PYTHONNOUSERSITE=", 17) == 0)
             have_nousersite = true;
     }
-    if (!have_nousersite)
+    if (!have_nousersite && !unconfined)
         kept.emplace_back("PYTHONNOUSERSITE=1");
     return kept;
 }
@@ -952,6 +1039,7 @@ bool spawn_host_fork(SpawnedHost&                   out,
                      int                            errp[2],
                      int                            stderrp[2],
                      long                           maxfd,
+                     bool                           unconfined,
                      const std::string&             host_log_path,
                      std::string&                   error)
 {
@@ -975,7 +1063,7 @@ bool spawn_host_fork(SpawnedHost&                   out,
                                              const_cast<char*>(host_log_path.c_str()),
                                              nullptr};
     char**                   argv         = host_log_path.empty() ? argv_nolog : argv_log;
-    std::vector<std::string> env_keep     = scrubbed_helper_env();
+    std::vector<std::string> env_keep     = scrubbed_helper_env(unconfined);
     std::vector<char*>       envp;
     envp.reserve(env_keep.size() + 1);
     for (std::string& s : env_keep)
@@ -1161,7 +1249,7 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     if (maxfd < 0 || maxfd > 4096)
         maxfd = 4096;
 
-    if (!spawn_host_fork(out, helper, sv, watchdog, errp, stderrp, maxfd, out.host_log_path, error)) {
+    if (!spawn_host_fork(out, helper, sv, watchdog, errp, stderrp, maxfd, spec.unconfined, out.host_log_path, error)) {
         close_fd(sv[0]);
         close_fd(sv[1]);
         close_fd(watchdog[0]);
@@ -1172,6 +1260,8 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
         close_fd(stderrp[1]);
         return false;
     }
+    // The child skips Landlock/seccomp for an unconfined spec (it reads the flag from the hello).
+    out.unconfined = spec.unconfined;
     return true;
 }
 
@@ -1185,6 +1275,23 @@ void kill_host_pid(std::int64_t pid)
     ::kill(-p, SIGKILL);
     ::kill(p, SIGKILL);
 }
+
+HostStopHandle host_stop_handle(const SpawnedHost& host)
+{
+    HostStopHandle handle;
+    handle.pid = host.pid > 0 ? host.pid : 0;
+    return handle;
+}
+
+bool stop_host_tree(const HostStopHandle& handle)
+{
+    if (handle.pid <= 0)
+        return false;
+    kill_host_pid(handle.pid);
+    return true;
+}
+
+void release_host_stop_handle(HostStopHandle& handle) { handle.pid = 0; }
 
 void close_host(SpawnedHost& host)
 {
@@ -1212,6 +1319,7 @@ void close_host(SpawnedHost& host)
         host.pid = 0;
     }
     close_fd(host.stderr_read_fd);
+    host.unconfined = false;
 }
 
 // The sandbox is applied inside the child here; the parent holds no grant session.
@@ -1313,6 +1421,50 @@ void enrich_host_error(SpawnedHost& host, std::string& error)
         else
             error += " (" + extra + ")";
     }
+}
+
+std::uint64_t host_job_memory_limit_bytes(bool unconfined)
+{
+    constexpr std::uint64_t k_gib = 1024ull * 1024ull * 1024ull;
+    return unconfined ? 4 * k_gib : k_gib;
+}
+
+const char* host_confinement_name(HostConfinement confinement)
+{
+    switch (confinement) {
+    case HostConfinement::Confined: return "confined";
+    case HostConfinement::Unconfined: return "unconfined";
+    default: return "unknown";
+    }
+}
+
+HostConfinement observe_host_confinement(const SpawnedHost& host)
+{
+#ifdef _WIN32
+    HANDLE token = nullptr;
+    if (host.process == nullptr || !::OpenProcessToken(static_cast<HANDLE>(host.process), TOKEN_QUERY, &token))
+        return HostConfinement::Unknown;
+    DWORD      is_app = 0;
+    DWORD      len    = 0;
+    const BOOL ok     = ::GetTokenInformation(token, TokenIsAppContainer, &is_app, sizeof(is_app), &len);
+    ::CloseHandle(token);
+    if (!ok)
+        return HostConfinement::Unknown;
+    return is_app != 0 ? HostConfinement::Confined : HostConfinement::Unconfined;
+#elif defined(__linux__)
+    if (host.pid <= 0)
+        return HostConfinement::Unknown;
+    boost::nowide::ifstream in("/proc/" + std::to_string(host.pid) + "/status");
+    if (!in)
+        return HostConfinement::Unknown;
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (text.find("\nSeccomp:") == std::string::npos && text.rfind("Seccomp:", 0) != 0)
+        return HostConfinement::Unknown;
+    return proc_status_shows_seccomp_filter(text) ? HostConfinement::Confined : HostConfinement::Unconfined;
+#else
+    (void) host;
+    return HostConfinement::Unknown;
+#endif
 }
 
 bool host_exceeded_job_memory_limit(const SpawnedHost& host)

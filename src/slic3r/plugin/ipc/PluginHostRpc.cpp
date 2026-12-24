@@ -192,6 +192,7 @@ HostResult handle_host_call(const HostCall& call)
             ic.may_block_on_ui = call.may_block_on_ui;
             ic.during_load     = call.during_load;
             ic.cancelled       = call.cancelled;
+            ic.unconfined      = call.unconfined;
             const plugin_import::ImportOutcome outcome = plugin_import::run_import(ic);
             if (!outcome.ok)
                 return deny(outcome.error);
@@ -214,7 +215,12 @@ HostResult handle_host_call(const HostCall& call)
             oc.args            = call.args;
             oc.may_block_on_ui = call.may_block_on_ui;
             oc.during_load     = call.during_load;
-            oc.grant_covers    = [](const boost::filesystem::path& p) { return PluginAuditManager::instance().saved_grant_covers_path(p); };
+            oc.unconfined      = call.unconfined;
+            // Unconfined: any path but a secret store (the plugin could open it itself anyway).
+            if (call.unconfined)
+                oc.grant_covers = [](const boost::filesystem::path& p) { return !PluginAuditManager::instance().is_denied_path(p); };
+            else
+                oc.grant_covers = [](const boost::filesystem::path& p) { return PluginAuditManager::instance().saved_grant_covers_path(p); };
             oc.import_files    = [&call, &descriptor, &oc](const nlohmann::json& args, nlohmann::json& value, std::string& error) {
                 plugin_import::ImportCall ic;
                 ic.plugin_key      = call.plugin_key;
@@ -225,6 +231,7 @@ HostResult handle_host_call(const HostCall& call)
                 ic.may_block_on_ui = call.may_block_on_ui;
                 ic.during_load     = call.during_load;
                 ic.cancelled       = call.cancelled;
+                ic.unconfined      = call.unconfined;
                 const plugin_import::ImportOutcome outcome = plugin_import::run_import(ic);
                 value = outcome.value;
                 error = outcome.error;
@@ -250,6 +257,7 @@ HostResult handle_host_call(const HostCall& call)
             pc.args            = call.args;
             pc.may_block_on_ui = call.may_block_on_ui;
             pc.during_load     = call.during_load;
+            pc.unconfined      = call.unconfined;
             const plugin_preset::PresetOutcome outcome = plugin_preset::run_preset_call(pc);
             if (!outcome.ok)
                 return deny(outcome.error);
@@ -272,6 +280,12 @@ HostResult handle_host_call(const HostCall& call)
             std::string       parse_error;
             if (!permissions_from_json(call.args, requested, parse_error))
                 return deny("bad permission request: " + parse_error);
+            // Unconfined (the user's choice, D3 a): nothing to grant and nothing asked; nothing is
+            // stored, and no field of the request (full_access included) can change the mode.
+            if (call.unconfined) {
+                ok.value = nlohmann::json{{"granted", true}};
+                return ok;
+            }
             ok.value = nlohmann::json{{"granted", PluginAuditManager::instance().request_permissions(call.plugin_key, requested)}};
             return ok;
         }

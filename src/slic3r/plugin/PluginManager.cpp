@@ -17,6 +17,7 @@
 #include "PluginImportStaging.hpp"
 #include "HostedPluginImport.hpp"
 #include "PluginAuditManager.hpp"
+#include "PluginPrivatePackages.hpp"
 #include "PluginTrust.hpp"
 #include "host/PluginHostUi.hpp"
 #include "PyPluginTrampoline.hpp"
@@ -2280,6 +2281,14 @@ bool PluginManager::delete_installed_plugin_package(const PluginDescriptor& plug
 
     // Permanent uninstall of this exact plugin_key only — not host close or test teardown.
     plugin_ipc::delete_parent_sandbox_profile(plugin.plugin_key);
+    // Its "Run without the sandbox" choice goes with it: the same files installed again start in the
+    // sandbox and ask again.
+    {
+        std::string choice_error;
+        if (plugin_trust::has_unconfined_entry(plugin.plugin_key) && !plugin_trust::clear_unconfined(plugin.plugin_key, choice_error))
+            BOOST_LOG_TRIVIAL(warning) << "Plugin " << plugin.plugin_key << ": its no-sandbox choice could not be removed: " << choice_error;
+        plugin_private::sweep(); // its own packages; a helper still ending is swept after that
+    }
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);

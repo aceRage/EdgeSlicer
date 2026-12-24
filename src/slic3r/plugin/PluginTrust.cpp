@@ -10,6 +10,7 @@
 #include "PluginPreferences.hpp"
 
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/ZipWorkCleaner.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
 
@@ -30,6 +31,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstdint>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -236,7 +238,8 @@ bool collect_tree_entries(const boost::filesystem::path& root, std::vector<TreeE
                     error = "cannot read symlink " + path.string() + ": " + ec.message();
                     return false;
                 }
-                const fs::path resolved = path.parent_path() / target;
+                // An absolute target replaces the folder; joined to it, it would look as if it were inside.
+                const fs::path resolved = target.is_absolute() ? target : path.parent_path() / target;
                 if (!path_stays_under_root(root, resolved)) {
                     error = "symlink escapes plugin root: " + path.string();
                     return false;
@@ -244,12 +247,16 @@ bool collect_tree_entries(const boost::filesystem::path& root, std::vector<TreeE
                 entries.push_back(TreeEntry{std::move(rel), 'l', target.generic_string()});
                 continue;
             }
-            if (fs::is_directory(st)) {
+            // A junction (or any other reparse point used as a folder) leads out of the tree, and Python
+            // would follow it: what it leads to is not in the hash.
+            if (fs::is_directory(st) && !ZipWorkCleaner::is_link_or_reparse(path)) {
                 dirs.push_back(path);
                 continue;
             }
-            if (!fs::is_regular_file(st))
-                continue;
+            if (!fs::is_regular_file(st)) {
+                error = "the plugin folder holds something that is neither a file nor a folder: " + path.string();
+                return false;
+            }
             std::string       file_error;
             const std::string hash = sha256_file(path, file_error);
             if (hash.empty()) {
@@ -788,6 +795,37 @@ TrustStore load_trust_store()
             store.unsandboxed.push_back(UnsandboxedOverride{key, hash});
         }
     }
+    const auto allow_it    = user.find("allow_unconfined");
+    store.allow_unconfined = allow_it != user.end() && allow_it->is_boolean() && allow_it->get<bool>();
+    const auto unconfined_it = user.find("unconfined");
+    if (unconfined_it != user.end() && unconfined_it->is_array()) {
+        for (const nlohmann::json& entry : *unconfined_it) {
+            // Anything but the exact shape is ignored (fail closed: no entry = sandboxed).
+            if (!entry.is_object())
+                continue;
+            const auto key_it  = entry.find("plugin_key");
+            const auto hash_it = entry.find("sha256");
+            const auto mode_it = entry.find("mode");
+            if (key_it == entry.end() || !key_it->is_string() || hash_it == entry.end() || !hash_it->is_string() ||
+                mode_it == entry.end() || !mode_it->is_number_integer())
+                continue;
+            const std::string key  = key_it->get<std::string>();
+            const std::string hash = ascii_lower(hash_it->get<std::string>());
+            if (key.empty() || hash.size() != 64 || !is_hex_chars(hash))
+                continue;
+            UnconfinedChoice choice;
+            choice.plugin_key = key;
+            choice.sha256     = hash;
+            const auto version_it = entry.find("version");
+            if (version_it != entry.end() && version_it->is_string())
+                choice.version = version_it->get<std::string>();
+            const auto chosen_it = entry.find("chosen");
+            if (chosen_it != entry.end() && chosen_it->is_string())
+                choice.chosen = chosen_it->get<std::string>();
+            choice.mode = mode_it->get<int>();
+            store.unconfined.push_back(std::move(choice));
+        }
+    }
     // Network decisions (LAN 2026-12-01, localhost relay 2026-12-01): same shape, one list each.
     const auto read_decisions = [&user](const char* name, std::vector<LanDecision>& out) {
         const auto list_it = user.find(name);
@@ -876,6 +914,16 @@ bool save_trust_store(const TrustStore& store, std::string& error)
         if (!seen)
             unsandboxed.push_back(std::move(entry));
     }
+    nlohmann::json unconfined = nlohmann::json::array();
+    for (const UnconfinedChoice& item : store.unconfined) {
+        if (item.plugin_key.empty() || item.sha256.size() != 64 || !is_hex_chars(item.sha256))
+            continue;
+        unconfined.push_back({{"plugin_key", item.plugin_key},
+                              {"sha256", ascii_lower(item.sha256)},
+                              {"version", item.version},
+                              {"chosen", item.chosen},
+                              {"mode", item.mode}});
+    }
     const auto write_decisions = [](const std::vector<LanDecision>& items) {
         nlohmann::json list = nlohmann::json::array();
         for (const LanDecision& item : items) {
@@ -895,6 +943,8 @@ bool save_trust_store(const TrustStore& store, std::string& error)
         {"publishers", std::move(publishers)},
         {"pins", std::move(pins)},
         {"unsandboxed", std::move(unsandboxed)},
+        {"unconfined", std::move(unconfined)},
+        {"allow_unconfined", store.allow_unconfined},
         {"lan", std::move(lan)},
         {"localhost", std::move(localhost)},
         {"imports", std::move(imports)},
@@ -1092,6 +1142,122 @@ bool clear_unsandboxed(const std::string& plugin_key, std::string& error)
                                            [&plugin_key](const UnsandboxedOverride& item) { return item.plugin_key == plugin_key; }),
                             store.unsandboxed.end());
     return save_trust_store(store, error);
+}
+
+bool is_unconfined(const std::string& plugin_key, const std::string& sha256)
+{
+    if (plugin_key.empty())
+        return false;
+    const std::string hash = ascii_lower(sha256);
+    if (hash.size() != 64 || !is_hex_chars(hash))
+        return false;
+    const TrustStore store = load_trust_store();
+    if (store.user_file_corrupt)
+        return false;
+    for (const UnconfinedChoice& item : store.unconfined) {
+        if (item.plugin_key == plugin_key && item.sha256 == hash && item.mode == k_unconfined_mode)
+            return true;
+    }
+    return false;
+}
+
+bool unconfined_allowed()
+{
+    const TrustStore store = load_trust_store();
+    return !store.user_file_corrupt && store.allow_unconfined;
+}
+
+bool set_unconfined_allowed(bool allowed, std::string& error)
+{
+    error.clear();
+    std::lock_guard<std::mutex> lock(trust_mutex());
+    TrustStore                  store = load_trust_store();
+    if (store.user_file_corrupt) {
+        error = "trust.json is corrupt; reset it before saving";
+        return false;
+    }
+    if (store.allow_unconfined == allowed)
+        return true;
+    store.allow_unconfined = allowed;
+    return save_trust_store(store, error);
+}
+
+bool set_unconfined(const std::string& plugin_key, const std::string& sha256, const std::string& version, std::string& error)
+{
+    error.clear();
+    if (plugin_key.empty()) {
+        error = "the no-sandbox choice requires a plugin_key";
+        return false;
+    }
+    const std::string hash = ascii_lower(sha256);
+    if (hash.size() != 64 || !is_hex_chars(hash)) {
+        error = "the no-sandbox choice requires a SHA-256 plugin tree hash";
+        return false;
+    }
+    std::string chosen;
+    {
+        const std::time_t now = std::time(nullptr);
+        std::tm           utc{};
+#ifdef _WIN32
+        gmtime_s(&utc, &now);
+#else
+        gmtime_r(&now, &utc);
+#endif
+        char buf[32] = {};
+        if (std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &utc) > 0)
+            chosen = buf;
+    }
+    std::lock_guard<std::mutex> lock(trust_mutex());
+    TrustStore                  store = load_trust_store();
+    if (store.user_file_corrupt) {
+        error = "trust.json is corrupt; reset it before saving";
+        return false;
+    }
+    // One entry per plugin: a new choice replaces the old one (another hash never matches anyway).
+    store.unconfined.erase(std::remove_if(store.unconfined.begin(), store.unconfined.end(),
+                                          [&plugin_key](const UnconfinedChoice& item) { return item.plugin_key == plugin_key; }),
+                           store.unconfined.end());
+    UnconfinedChoice choice;
+    choice.plugin_key = plugin_key;
+    choice.sha256     = hash;
+    choice.version    = version;
+    choice.chosen     = chosen;
+    choice.mode       = k_unconfined_mode;
+    store.unconfined.push_back(std::move(choice));
+    return save_trust_store(store, error);
+}
+
+bool clear_unconfined(const std::string& plugin_key, std::string& error)
+{
+    error.clear();
+    std::lock_guard<std::mutex> lock(trust_mutex());
+    TrustStore                  store = load_trust_store();
+    if (store.user_file_corrupt) {
+        error = "trust.json is corrupt; reset it before saving";
+        return false;
+    }
+    store.unconfined.erase(std::remove_if(store.unconfined.begin(), store.unconfined.end(),
+                                          [&plugin_key](const UnconfinedChoice& item) { return item.plugin_key == plugin_key; }),
+                           store.unconfined.end());
+    return save_trust_store(store, error);
+}
+
+std::vector<std::string> unconfined_plugin_keys()
+{
+    std::vector<std::string> keys;
+    const TrustStore         store = load_trust_store();
+    if (store.user_file_corrupt)
+        return keys;
+    for (const UnconfinedChoice& item : store.unconfined)
+        if (std::find(keys.begin(), keys.end(), item.plugin_key) == keys.end())
+            keys.push_back(item.plugin_key);
+    return keys;
+}
+
+bool has_unconfined_entry(const std::string& plugin_key)
+{
+    const std::vector<std::string> keys = unconfined_plugin_keys();
+    return !plugin_key.empty() && std::find(keys.begin(), keys.end(), plugin_key) != keys.end();
 }
 
 namespace {

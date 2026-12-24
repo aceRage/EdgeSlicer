@@ -782,3 +782,45 @@ TEST_CASE("plugin import API: a hosted plugin downloads into its storage and imp
     CHECK(probe_field(probe.result.message, "import").rfind("PermissionError:", 0) == 0);
     CHECK(fx.ui.asks == asks);
 }
+
+TEST_CASE("plugin import API: an unconfined plugin is not asked, but a turned-off card and 3MF checks stay", "[PluginImport][PluginUnconfined]")
+{
+    // Unsandboxed mode (design 2.5): consent is treated as given; content checks stay.
+    Fixture        fx;
+    const fs::path a = fx.stl("a.stl");
+
+    pi::ImportCall unconfined = fx.call({a});
+    unconfined.unconfined     = true;
+    auto o                    = fx.run(unconfined);
+    REQUIRE(o.ok);
+    CHECK(o.value["imported"] == json::array({"a.stl"}));
+    CHECK(fx.ui.asks == 0);
+    REQUIRE(fx.ui.loads == 1);
+    CHECK_FALSE(fx.ui.last_load.asked);
+    // Nothing is stored: the same plugin back in the sandbox is asked again.
+    CHECK(plugin_trust::import_access("Import_Api", "1.0") == LanAccess::Unknown);
+    o = fx.run(fx.call({a}));
+    REQUIRE(o.ok);
+    CHECK(fx.ui.asks == 1);
+
+    // A 3MF is still asked about (how its settings land is a content check).
+    pi::ImportCall tmf = fx.call({fx.file("d.3mf", zip_bytes())});
+    tmf.unconfined     = true;
+    REQUIRE(fx.run(tmf).ok);
+    CHECK(fx.ui.asks == 2);
+
+    // "Turned off" on the card is honoured in the mode too.
+    std::string error;
+    REQUIRE(plugin_trust::set_import_access("Import_Api", "1.0", false, error));
+    CHECK(refused(fx.run(unconfined), "turned off"));
+    CHECK(fx.ui.asks == 2);
+    REQUIRE(plugin_trust::clear_import_access("Import_Api", error));
+
+    // Refused contexts stay refused.
+    pi::ImportCall loading = unconfined;
+    loading.during_load    = true;
+    CHECK_FALSE(fx.run(loading).ok);
+    pi::ImportCall slicing   = unconfined;
+    slicing.may_block_on_ui  = false;
+    CHECK_FALSE(fx.run(slicing).ok);
+}

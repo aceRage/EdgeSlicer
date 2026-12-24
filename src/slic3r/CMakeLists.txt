@@ -1393,6 +1393,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginDependencyLock.cpp
         plugin/PluginDependencyLock.hpp
         plugin/PluginDescriptor.hpp
+        plugin/PluginPrivatePackages.cpp
+        plugin/PluginPrivatePackages.hpp
         plugin/PluginHooks.cpp
         plugin/PluginHooks.hpp
         plugin/PluginManager.cpp
@@ -1572,6 +1574,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginFsUtils.cpp
     plugin/PluginConfig.cpp
     plugin/PluginLoader.cpp
+    plugin/PluginPrivatePackages.cpp              # file-local helpers like PluginDependencyLock.cpp's
     plugin/PluginHooks.cpp
     plugin/PluginManager.cpp
     plugin/PluginAuditManager.cpp

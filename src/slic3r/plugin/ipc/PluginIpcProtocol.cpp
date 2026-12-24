@@ -1,6 +1,7 @@
 #include "PluginIpcProtocol.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
+#include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 
 #include <boost/filesystem/operations.hpp>
@@ -23,6 +24,8 @@ namespace Slic3r::plugin_ipc {
 namespace {
 
 bool g_in_child_process = false;
+bool g_child_unconfined = false;
+std::string g_child_private_folder; // set once, before any plugin code runs
 
 } // namespace
 
@@ -924,6 +927,20 @@ bool stream_copy_regular_file(const std::string& from, const std::string& to, st
 bool in_child_process() { return g_in_child_process; }
 
 void set_in_child_process() { g_in_child_process = true; }
+
+bool child_unconfined() { return g_in_child_process && g_child_unconfined; }
+
+void set_child_unconfined(bool unconfined) { g_child_unconfined = g_in_child_process && unconfined; }
+
+void set_child_private_folder(const std::string& folder) { g_child_private_folder = folder; }
+
+std::string child_private_folder() { return child_unconfined() ? g_child_private_folder : std::string(); }
+
+bool in_child_private_folder(const boost::filesystem::path& path)
+{
+    const std::string own = child_private_folder();
+    return !own.empty() && is_inside_allowed_root(path, own);
+}
 
 namespace {
 std::mutex& helper_key_mutex()

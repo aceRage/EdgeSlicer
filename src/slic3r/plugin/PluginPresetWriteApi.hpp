@@ -195,6 +195,9 @@ struct PresetCall
     nlohmann::json args;
     bool           may_block_on_ui = true;  // false in a slicing step
     bool           during_load     = false; // the plugin is being imported
+    // The plugin runs without the sandbox by the user's choice (design 2.5): no question (an explicit
+    // "turned off" on its card is still honoured); key checks, system-preset rules and rate limits stay.
+    bool           unconfined      = false;
 };
 
 struct PresetOutcome

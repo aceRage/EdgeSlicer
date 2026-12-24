@@ -109,7 +109,9 @@ bool extract_zip_to_directory(const boost::filesystem::path& zip_path, const boo
 
 // Drop host-written import artifacts so the next load imports the hashed .py / .whl bytes:
 // removes `__whl_extracted__`, `__pycache__`, and loose `.pyc`/`.pyo` under `plugin_root`.
-void discard_stale_plugin_import_artifacts(const boost::filesystem::path& plugin_root);
+// False when one of them is still there afterwards (or the tree could not be read); `left` names it.
+// The tree hash skips these, so an import must not go ahead with them.
+bool discard_stale_plugin_import_artifacts(const boost::filesystem::path& plugin_root, std::string& left);
 
 // Read PEP 723 inline script metadata from a .py plugin file.
 // Populates metadata.dependencies and local identity fallbacks.

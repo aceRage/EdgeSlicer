@@ -89,13 +89,15 @@ bool was_declined(const std::string& plugin_key, const std::string& fingerprint)
 
 // Installs a plugin's dependencies: today's path for pinned + hashed lists; otherwise an existing
 // trusted lock, or resolve + consent + lock. Blocks (the consent dialog runs on the UI thread).
-bool install_plugin_dependencies(const PluginDescriptor& descriptor, std::string& error);
+// target_dir: where to install; empty = the shared packages folder.
+bool install_plugin_dependencies(const PluginDescriptor& descriptor, std::string& error, const std::string& target_dir = {});
 
 // Tests (no network, no GUI). Resolver: requirements in, uv compile output out. Consent: true =
-// OK. Installer: the locked requirement lines. Empty functions restore the real ones.
+// OK. Installer: the locked requirement lines and the target folder ("" = shared). Empty functions
+// restore the real ones.
 using Resolver  = std::function<bool(const std::vector<std::string>& requirements, std::string& compiled, std::string& error)>;
 using Consent   = std::function<bool(const std::string& plugin_name, const DependencyLock& lock)>;
-using Installer = std::function<bool(const std::vector<std::string>& lines, std::string& error)>;
+using Installer = std::function<bool(const std::vector<std::string>& lines, const std::string& target_dir, std::string& error)>;
 void set_resolver_for_testing(Resolver resolver);
 void set_consent_for_testing(Consent consent);
 void set_installer_for_testing(Installer installer);
