@@ -2122,9 +2122,11 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     // Edge: a tool change with no ram lays nothing at the tower before the change: the unload is only
     // a planner sync, and "Restore layer Z before toolchange" below would lift the nozzle straight
     // back up for the change. Stay at the layer's height; "Force restore layer Z" takes the nozzle
-    // down to the tower after the change, as for an in-place change.
-    const bool no_ram_before_change = !tcr.priming && new_extruder_id >= 0 && needs_toolchange && !is_ramming &&
-                                      gcodegen.prime_tower_takes_changes();
+    // down to the tower after the change, as for an in-place change. Not when the result lays tower extrusion
+    // in front of its change (the layer finish, or a banded tower's band fill, merged in front of it: both come
+    // from finish_layer_impl() and keep is_finish_first): that has to be printed on the tower, at its height.
+    const bool no_ram_before_change = !tcr.priming && !tcr.is_finish_first && new_extruder_id >= 0 && needs_toolchange &&
+                                      !is_ramming && gcodegen.prime_tower_takes_changes();
     const bool goes_down_before_change = will_go_down && !changes_in_place && !no_ram_before_change;
     if (travel_to_tower_now) {
         gcode += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
@@ -3771,6 +3773,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_curr_print = print;
     m_overhang_layers_cache.valid = false;
     m_skirt_group_done.clear();
+    m_infill_vibration.reset();
 
     GCodeWriter::full_gcode_comment = print->config().gcode_comments;
     CNumericLocalesSetter locales_setter;
@@ -3903,6 +3906,10 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
             print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, rod_warning.string,
                                            PrintStateBase::SlicingByObjectGantryReach);
     }
+    // EDGE: infill that makes the printer vibrate, on any printer (Bambu Studio warns on the H3C and P3C only).
+    if (m_infill_vibration.found())
+        print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, m_infill_vibration.message(),
+                                       PrintStateBase::SlicingInfillVibration);
     m_processor.result().timelapse_warning_code        = m_timelapse_warning_code;
     m_processor.result().support_traditional_timelapse = m_support_traditional_timelapse;
 
@@ -4342,6 +4349,8 @@ static BambuBedType to_bambu_bed_type(BedType type)
 
 // Defined further below; used to skip the automatic chamber M141/M191 when the start G-code sets it.
 static bool custom_gcode_sets_temperature(const std::string& gcode, const int mcode_set_temp_dont_wait, const int mcode_set_temp_and_wait, const bool include_g10, int& temp_out);
+// Defined further below; tells whether the slicer has to wait for the nozzle before the start G-code.
+static bool start_gcode_may_wait_for_nozzle(const std::string& gcode);
 
 void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGeneratorCallback thumbnail_cb)
 {
@@ -4451,6 +4460,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     m_layer_time_speed_smoothing.reset();
 
     m_writer.set_is_bbl_machine(is_bbl_printers);
+    m_writer.set_neutral_object_blocks(false); // on for the plates that need it, before their layers
 
     // Print by object: the filament -> nozzle grouping of a Bambu plate with two extruders or an H3C rack, and every
     // copy's chained tool ordering, are made by Print::process (Print::group_print_by_object / plan_print_by_object).
@@ -4743,12 +4753,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // inside the filter (no buffer / no F rewrite).
     // Edge (consistent layer time, design D13): ignored while consistent layer time acts, which replaces it. When the
     // mode does nothing (target 0, spiral vase, by object, more than one filament) the smoothing works as set.
-    if (m_config.layer_time_speed_smoothing.value != ltssmOff && !this->consistent_layer_time_acts())
+    if (m_config.layer_time_speed_smoothing.value != ltssmOff && !this->consistent_layer_time_acts()) {
         m_layer_time_speed_smoothing = make_unique<LayerTimeSpeedSmoothingFilter>(m_config);
+        m_layer_time_speed_smoothing->set_current_extruder(initial_extruder_id);
+    }
 
     // Orca: Initialise AdaptivePA processor filter
     m_pa_processor = std::make_unique<AdaptivePAProcessor>(*this, tool_ordering.all_extruders());
     m_pa_reset_in_band = false;
+    m_in_layer_pipeline = false;
 
     // Per-nozzle process P4: on a toolchanger whose filaments are put on other tools (filament_nozzle_assignment), the
     // G-code names the tools they print on: T<n>, M104 T<n>, the tool placeholders and the per-filament values
@@ -5100,6 +5113,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             outer_wall_volumetric_speed = outer_wall_speed * outer_wall_flow.mm3_per_mm();
             if (outer_wall_volumetric_speed > filament_max_volumetric_speed)
                 outer_wall_volumetric_speed = filament_max_volumetric_speed;
+            // Edge: the wall is not printed faster than the filament's speed limit.
+            if (const double max_print_speed = m_filament_flow.max_print_speed_for(m_config, initial_non_support_extruder_id); max_print_speed > 0.)
+                outer_wall_volumetric_speed = std::min(outer_wall_volumetric_speed, float(max_print_speed * outer_wall_flow.mm3_per_mm()));
+            if (const double table_flow = m_filament_flow.table_max_flow(initial_non_support_extruder_id, m_config.layer_height); table_flow > 0.)
+                outer_wall_volumetric_speed = std::min(outer_wall_volumetric_speed, float(table_flow));
             this->placeholder_parser().set("outer_wall_volumetric_speed", new ConfigOptionFloat(outer_wall_volumetric_speed));
         }
 
@@ -5477,12 +5495,20 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         }
 
         {
+            // Per-nozzle process P4: by the tools the G-code names, like the config block.
+            DynamicPrintConfig per_tool;
+            if (!m_writer.output_tools().empty())
+                filament_values_to_tool_space(per_tool, m_config, m_writer.output_tools());
+            auto list_of = [&per_tool](const ConfigOptionFloats& by_filament, const char* key) {
+                const ConfigOption* by_tool = per_tool.option(key);
+                return by_tool != nullptr ? by_tool->serialize() : by_filament.serialize();
+            };
             std::string filament_density_list = "; filament_density: ";
-            (filament_density_list += m_config.filament_density.serialize()) += '\n';
+            (filament_density_list += list_of(m_config.filament_density, "filament_density")) += '\n';
             file.writeln(filament_density_list);
 
             std::string filament_diameter_list = "; filament_diameter: ";
-            (filament_diameter_list += m_config.filament_diameter.serialize()) += '\n';
+            (filament_diameter_list += list_of(m_config.filament_diameter, "filament_diameter")) += '\n';
             file.writeln(filament_diameter_list);
 
             coordf_t max_height_z = -1;
@@ -5519,7 +5545,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             for (size_t idx = 0; idx < used_filaments.size(); ++idx) {
                 if (idx != 0)
                     out << ',';
-                out << used_filaments[idx] + 1;
+                out << m_writer.output_tool(used_filaments[idx]) + 1; // its own number unless it moved
             }
             file.writeln(out.str());
 
@@ -5628,6 +5654,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         this->_print_first_layer_bed_temperature(file, print, machine_start_gcode, true);
         // Set extruder(s) temperature before and after start G-code.
         this->_print_first_layer_extruder_temperatures(file, print, machine_start_gcode, initial_extruder_id, false);
+        // Then wait for the nozzle (nothing is written when the start G-code sets the temperature itself). Before the
+        // start G-code, not after it: a start G-code without a temperature may still print a prime line.
+        if (!is_bbl_printers && !start_gcode_may_wait_for_nozzle(machine_start_gcode))
+            this->_print_first_layer_extruder_temperatures(file, print, machine_start_gcode, initial_extruder_id, true);
     }
 
     // adds tag for processor
@@ -5970,8 +6000,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 // Reset the cooling buffer internal state (the current position, feed rate, accelerations).
                 m_cooling_buffer->reset(this->writer().get_position());
                 m_cooling_buffer->set_current_extruder(initial_extruder_id);
-                if (m_layer_time_speed_smoothing)
+                if (m_layer_time_speed_smoothing) {
                     m_layer_time_speed_smoothing->reset();
+                    m_layer_time_speed_smoothing->set_current_extruder(initial_extruder_id);
+                }
                 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
                 // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
                 // and export G-code into file.
@@ -6000,8 +6032,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                                             bambu_shared_printable_bbx(print));
                     }
                 }
-                this->process_layers(print, object_tower != nullptr ? *object_tower->tool_ordering : tool_ordering,
-                                     collect_layers_to_print(object, true, object_tower != nullptr ? object_tower->data.get() : nullptr),
+                std::vector<LayerToPrint> object_layers =
+                    collect_layers_to_print(object, true, object_tower != nullptr ? object_tower->data.get() : nullptr);
+                // Bambu printers drop a skipped object's label blocks whole: the next copy must find the filament and the
+                // retraction it starts from.
+                if (is_bbl_printers)
+                    this->plan_sequential_object_blocks(print, object, object_tower != nullptr, tool_ordering, object_layers);
+                this->process_layers(print, object_tower != nullptr ? *object_tower->tool_ordering : tool_ordering, std::move(object_layers),
                                      *print_object_instance_sequential_active - object.instances().data(), file, prime_extruder);
                 if (m_wipe_tower) {
                     // The tower ends with its block: nothing to purge (a copy's tower has no final purge, either type).
@@ -6090,6 +6127,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 }
                 print.throw_if_canceled();
             }
+            // Bambu printers drop a skipped object's label blocks whole. Without a prime tower a tool change comes between
+            // two objects: it must be outside their blocks, and the blocks must not change what it leaves behind.
+            m_writer.set_neutral_object_blocks(is_bbl_printers && !m_wipe_tower && tool_ordering.all_extruders().size() > 1);
+            m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
             // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
             // and export G-code into file.
@@ -6817,6 +6858,7 @@ void GCode::process_layers(const Print&                                         
 
     // The pipeline elements are joined using const references, thus no copying is performed.
     // Layer-time speed smoothing sits after CoolingBuffer and before FanMover in every variant.
+    m_in_layer_pipeline = true;
     if (m_spiral_vase && m_pressure_equalizer)
         tbb::parallel_pipeline(12, source & generator & spiral_mode & pressure_equalizer & cooling & layer_time_speed_smoothing & fan_mover &
                                        output);
@@ -6833,8 +6875,58 @@ void GCode::process_layers(const Print&                                         
             tbb::parallel_pipeline(12, source & generator & cooling & layer_time_speed_smoothing & fan_mover & pa_processor_filter & output);
         m_pa_reset_in_band = false;
     }
+    m_in_layer_pipeline = false;
     // The estimator's precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
+}
+
+// Print by object on a Bambu printer, before the layers of a copy: which of its tool changes go outside its label blocks,
+// with blocks that leave the filament as far retracted as they found it (GCodeWriter::set_neutral_object_blocks).
+//
+// A copy's own tool changes are in its blocks, so a skipped copy does not run them. Only its last one matters to the
+// others: the next copy is written for the filament it loads, with no tool change if it starts with that filament. So the
+// changes of the last layer that has one go outside the blocks, and are made even when the copy is skipped.
+void GCode::plan_sequential_object_blocks(const Print                     &print,
+                                          const PrintObject               &object,
+                                          bool                             has_own_tower,
+                                          const ToolOrdering              &tool_ordering,
+                                          const std::vector<LayerToPrint> &layers)
+{
+    // Its own prime tower takes the copy's tool changes, outside the blocks.
+    const bool neutral = !has_own_tower && m_writer.extruder() != nullptr && print.extruders().size() > 1;
+    m_writer.set_neutral_object_blocks(false);
+    m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
+    if (!neutral)
+        return;
+
+    // The last layer with a tool change, in the order process_layer() prints the filaments.
+    double       below_z = std::numeric_limits<double>::lowest();
+    unsigned int loaded  = m_writer.extruder()->id();
+    std::set<unsigned int> used { loaded };
+    for (const LayerToPrint &layer : layers) {
+        const LayerTools         &layer_tools = tool_ordering.tools_for_layer(layer.print_z());
+        std::vector<unsigned int> extruders   = layer_tools.extruders;
+        if (!layer_tools.fixed_extruder_order)
+            if (auto it = std::find(extruders.begin(), extruders.end(), loaded); it != extruders.end())
+                std::rotate(extruders.begin(), it, extruders.end());
+        for (unsigned int extruder : extruders)
+            if (extruder != loaded) {
+                loaded                                = extruder;
+                m_tool_changes_outside_blocks_above_z = below_z;
+                used.insert(extruder);
+            }
+        below_z = layer.print_z();
+    }
+    // The Local-Z passes change the filament outside the layer's order: all changes go outside the blocks.
+    if (!object.local_z_sublayer_plan().empty())
+        m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
+
+    // The blocks all start and end at one retraction, the longest of the copy's filaments.
+    double ends_retraction = 0.;
+    for (const Extruder &filament : m_writer.extruders())
+        if (used.count(filament.id()) > 0)
+            ends_retraction = std::max(ends_retraction, filament.retraction_length());
+    m_writer.set_neutral_object_blocks(true, ends_retraction);
 }
 
 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
@@ -6949,6 +7041,7 @@ void GCode::process_layers(const Print&              print,
 
     // The pipeline elements are joined using const references, thus no copying is performed.
     // Layer-time speed smoothing sits after CoolingBuffer and before FanMover in every variant.
+    m_in_layer_pipeline = true;
     if (m_spiral_vase && m_pressure_equalizer)
         tbb::parallel_pipeline(12, source & generator & spiral_mode & pressure_equalizer & cooling & layer_time_speed_smoothing & fan_mover &
                                        output);
@@ -6965,6 +7058,7 @@ void GCode::process_layers(const Print&              print,
             tbb::parallel_pipeline(12, source & generator & cooling & layer_time_speed_smoothing & fan_mover & pa_processor_filter & output);
         m_pa_reset_in_band = false;
     }
+    m_in_layer_pipeline = false;
     // The estimator's precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
 }
@@ -7132,7 +7226,8 @@ std::string GCode::placeholder_parser_process(const std::string&   name,
             }
         }
 
-        return output;
+        // The tower's own G-code holds the blocks tagged before it was put together.
+        return name == "tcr_rotated_gcode" ? output : this->tag_custom_gcode(std::move(output));
     } catch (std::runtime_error& err) {
         // Collect the names of failed template substitutions for error reporting.
         auto it = ppi.failed_templates.find(name);
@@ -7144,6 +7239,16 @@ std::string GCode::placeholder_parser_process(const std::string&   name,
         return std::string("\n!!!!! Failed to process the custom G-code template ") + name + "\n" + err.what() +
                "!!!!! End of an error report for the custom G-code template " + name + "\n\n";
     }
+}
+
+std::string GCode::tag_custom_gcode(std::string gcode) const
+{
+    if (gcode.empty() || !m_in_layer_pipeline || !m_layer_time_speed_smoothing || !m_layer_time_speed_smoothing->rewrites_layers())
+        return gcode;
+    if (gcode.back() != '\n')
+        gcode += '\n';
+    return std::string(LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_START_TAG) + "\n" + gcode +
+           LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_END_TAG + "\n";
 }
 
 // Parse the custom G-code, try to find mcode_set_temp_dont_wait and mcode_set_temp_and_wait or optionally G10 with temperature inside the
@@ -7214,6 +7319,34 @@ static bool custom_gcode_sets_temperature(
             ;
     }
     return temp_set_by_gcode;
+}
+
+// Whether a start G-code without M104 / M109 may still wait for the nozzle, or heat it, in a way the slicer can't see.
+// True for the wait commands of other firmwares, for calls of G-code stored on the printer, and for any line that is
+// not a G, M or T command (START_PRINT and the like).
+static bool start_gcode_may_wait_for_nozzle(const std::string& gcode)
+{
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        const size_t b = line.find_first_not_of(" \t\r");
+        // Empty lines, comments, and the commands for a host program (OctoPrint's @pause).
+        if (b == std::string::npos || line[b] == ';' || line[b] == '(' || line[b] == '%' || line[b] == '@')
+            continue;
+        const char letter = char(std::toupper(static_cast<unsigned char>(line[b])));
+        if ((letter != 'G' && letter != 'M' && letter != 'T') || b + 1 >= line.size() ||
+            !std::isdigit(static_cast<unsigned char>(line[b + 1])))
+            return true;
+        const int code = std::atoi(line.c_str() + b + 1);
+        if (letter == 'M' &&
+            (code == 6 ||                   // MakerBot, FlashForge, Dremel 3D20 / 3D40: wait for the tool to heat up
+             code == 116 || code == 133 ||  // RepRapFirmware, Repetier: wait for all heaters; MakerBot: wait for the tool
+             code == 98 || code == 32 ||    // RepRapFirmware: run a macro; run a file from the SD card
+             (code >= 810 && code <= 819))) // Marlin: run a stored macro
+            return true;
+        if (letter == 'G' && code == 65) // call a macro
+            return true;
+    }
+    return false;
 }
 
 // Print the machine envelope G-code for the Marlin firmware based on the "machine_max_xxx" parameters.
@@ -8265,7 +8398,7 @@ static std::string emit_custom_gcode_per_print_z(GCode&                   gcodeg
             if (gcode_type == CustomGCode::Template) // Template Custom Gcode
                 gcode += gcodegen.placeholder_parser_process("template_custom_gcode", config.template_custom_gcode, current_extruder_id);
             else // custom Gcode
-                gcode += custom_gcode->extra;
+                gcode += gcodegen.tag_custom_gcode(custom_gcode->extra);
         }
         gcode += "\n";
 #if 0
@@ -8384,6 +8517,11 @@ static Point find_start_point(ExtrusionLoop& loop, float start_angle)
 
 } // namespace Skirt
 
+static bool labels_objects_with_m486(GCodeFlavor flavor)
+{
+    return flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfRepRapFirmware;
+}
+
 // Orca: Klipper can't parse object names with spaces and other spetical characters
 std::string sanitize_instance_name(const std::string& name)
 {
@@ -8401,7 +8539,7 @@ std::string sanitize_instance_name(const std::string& name)
     return result;
 }
 
-inline std::string get_instance_name(const PrintObject* object, size_t inst_id)
+std::string get_instance_name(const PrintObject* object, size_t inst_id)
 {
     auto obj_name = sanitize_instance_name(object->model_object()->name);
     auto name     = obj_name + "_id_" + std::to_string(object->get_id()) + "_copy_" + std::to_string(inst_id);
@@ -11228,7 +11366,7 @@ LayerResult GCode::process_layer(const Print& print,
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
                                                           instance_name(instance) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_start_str(std::string("M486 S") + std::to_string(instance.unique_id) + "\n");
                         }
                     }
@@ -11297,7 +11435,7 @@ LayerResult GCode::process_layer(const Print& print,
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
                                                         instance_name(instance) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_end_str(std::string("M486 S-1\n"));
                         }
                     }
@@ -11407,7 +11545,7 @@ LayerResult GCode::process_layer(const Print& print,
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
                                                           instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             std::string str = std::string("M486 S") + std::to_string(inst.unique_id) + "\n";
                             m_writer.set_object_start_str(str);
                         }
@@ -11551,7 +11689,7 @@ LayerResult GCode::process_layer(const Print& print,
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
                                                         instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_end_str(std::string("M486 S-1\n"));
                         }
                     }
@@ -11624,9 +11762,12 @@ LayerResult GCode::process_layer(const Print& print,
                 }
             }
             // Edge (consistent layer time PR 5, D10): over a Type 2 time tower the wait is a slow travel over it.
+            // Edge (consistent layer time PR 8): the nozzle temperature dip only with the time tower after the wait, so the
+            // paced loops run between the reheat and the part.
             gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, clt_target, clt_wait,
                                                       std::max(0., m_config.consistent_layer_time_wait_retract.value),
-                                                      deferred_time_tower >= 0 && print.wipe_tower_type() == WipeTowerType::Type2);
+                                                      deferred_time_tower >= 0 && print.wipe_tower_type() == WipeTowerType::Type2,
+                                                      deferred_time_tower >= 0);
         } else {
             double pause_target = 0.;
             for (const LayerToPrint &l : layers)
@@ -11786,8 +11927,36 @@ std::optional<Vec2d> GCode::time_tower_wait_point(const Print &print)
     return MinLayerTimePause::tower_wait_point(*m_min_layer_pause_sites, [this](const Vec2d &p) { return m_writer.can_reach(p); });
 }
 
+std::optional<MinLayerTimePause::Dip> GCode::consistent_layer_time_dip(const Print &print, unsigned int extruder_id) const
+{
+    const int dip = m_config.consistent_layer_time_dip.value;
+    // Design 8.4 (D12): v1 dips on other printers only; Bambu Lab after an owner hand test.
+    if (dip <= 0 || print.is_BBL_printer() || print.calib_mode() != CalibMode::Calib_None || m_print_mode.forced() ||
+        this->filament_in_first_layer_phase(extruder_id))
+        return std::nullopt;
+    const double cooling = PreCooling::extruder_variant_value(m_config, m_config.hotend_cooling_rate.values, extruder_id, 0.);
+    const double heating = PreCooling::extruder_variant_value(m_config, m_config.hotend_heating_rate.values, extruder_id, 0.);
+    if (!std::isfinite(cooling) || !std::isfinite(heating) || cooling <= 0. || heating <= 0.)
+        return std::nullopt;
+    const int print_temp = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, extruder_id);
+    // Never below the filament's lowest recommended temperature (a nozzle that comes back slower than the rate says
+    // must still extrude: Klipper and Marlin stop a print that extrudes below their minimum).
+    const int floor_temp = m_config.nozzle_temperature_range_low.values.empty() ? 0 : m_config.nozzle_temperature_range_low.get_at(extruder_id);
+    MinLayerTimePause::Dip out;
+    out.print = print_temp;
+    out.low   = std::max(print_temp - dip, std::max(floor_temp, 0));
+    if (print_temp <= 0 || out.low >= print_temp)
+        return std::nullopt;
+    const double degrees = double(print_temp - out.low);
+    out.lead     = float(degrees / heating);
+    // Long enough to cool down and heat back up at the printer's rates, and at least the setting.
+    out.min_wait = float(std::max(m_config.consistent_layer_time_dip_min_wait.value, degrees / cooling + degrees / heating));
+    out.tool     = m_writer.temperature_tool(int(extruder_id));
+    return out;
+}
+
 std::string GCode::min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                              ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle)
+                                              ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle, bool clt_dip)
 {
     // World (model) coordinates minus the plate origin are the bed coordinates the G-code is written in.
     const Vec2f offset_f = m_writer.get_xy_offset();
@@ -11858,6 +12027,10 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
     out += there;
     out += MinLayerTimePause::DWELL_TAG;
     out += dwell_args;
+    // Edge (consistent layer time PR 8): the nozzle temperature dip; the CoolingBuffer uses it when the wait is long enough.
+    if (clt_dip && clt_wait != cltwOff)
+        if (const std::optional<MinLayerTimePause::Dip> dip = this->consistent_layer_time_dip(print, extruder_id); dip)
+            out += MinLayerTimePause::dip_args(*dip);
     out += "\n";
     out += back;
     out += MinLayerTimePause::END_TAG;
@@ -12069,6 +12242,10 @@ void GCode::append_full_config(const Print& print, std::string& str)
         // Plugin keys only when a job names a plugin or override, so OFF (and ON with
         // nothing selected) G-code headers stay byte-identical to main. Empty is not nil.
         if (ConfigBase::plugin_option_is_empty(key, cfg.option(key)))
+            continue;
+        // OrcaSlicer #18567: off is the default and keeps first-layer walls first, so a job that
+        // never turns it on keeps the config block it had before the key existed.
+        if (key == "first_layer_infill_first" && !cfg.opt_bool(key))
             continue;
         if (!is_gcode_full_config_banned(key) && !cfg.option(key)->is_nil()) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
@@ -12288,7 +12465,9 @@ std::string GCode::extrude_loop(
     // clip the path to avoid the extruder to get exactly on the first point of the loop;
     // if polyline was shorter than the clipping distance we'd get a null polyline, so
     // we discard it in that case
-    const double seam_gap    = scale_(m_config.seam_gap.get_abs_value(nozzle_diameter));
+    // Keep the validated wall closed. The same gap also trims both ends of a scarf joint.
+    const bool   rim_wall    = m_layer && m_layer->resin_rim && description == "perimeter";
+    const double seam_gap    = rim_wall ? 0. : scale_(m_config.seam_gap.get_abs_value(nozzle_diameter));
     const double clip_length = m_enable_loop_clipping && !enable_seam_slope ? seam_gap : 0;
 
     // get paths
@@ -12651,9 +12830,8 @@ std::string GCode::extrude_perimeters(const Print&                              
     for (const ObjectByExtruder::Island::Region& region : by_region)
         if (!region.perimeters.empty()) {
             m_config.apply(print.get_print_region(&region - &by_region.front()).config());
-            // BBS: for first layer, we always print wall firstly to get better bed adhesive force
-            // This behaviour is same with cura
-            const bool should_print = is_first_layer ? !is_infill_first : (m_config.is_infill_first == is_infill_first);
+            // BBS: walls first on the first layer for bed adhesion, unless the user asks otherwise
+            const bool should_print = is_first_layer && !m_config.first_layer_infill_first ? !is_infill_first : (m_config.is_infill_first == is_infill_first);
             if (!should_print)
                 continue;
 
@@ -13255,6 +13433,10 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             gcode += m_writer.set_jerk_xy(jerk);
         }
     }
+    // The writer's value, not acceleration_i: the machine limit is applied there. 0 = acceleration control is off, so the
+    // printer's own setting is in force and the slicer does not know it.
+    if (acceleration_i > 0 && path.role() == erInternalInfill)
+        m_infill_vibration.note(m_config.sparse_infill_pattern.value, m_writer.last_print_acceleration());
 
     // calculate effective extrusion length per distance unit (e_per_mm)
     // Historical get_at(0) is wrong for any multi-filament printer with different
@@ -13433,6 +13615,12 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
     const bool speed_was_invalid = !(speed >= 1e-6);
     if (speed_was_invalid)
         speed = filament_max_volumetric_speed / _mm3_per_mm;
+    // Edge: the printing filament's own speed limit in mm/s, 0 = none (the default). Applied last, wherever a speed is
+    // settled or raised below.
+    const double filament_max_print_speed = m_filament_flow.max_print_speed_for(m_config, m_writer.extruder()->id());
+    const auto   cap_print_speed          = [filament_max_print_speed](double mm_s) {
+        return filament_max_print_speed > 0. ? std::min(mm_s, filament_max_print_speed) : mm_s;
+    };
     const auto _layer = layer_id();
     if (this->first_layer_path(path) || this->object_layer_over_raft()) {
         // BBS: for solid infill of initial layer, speed can be higher as long as
@@ -13537,6 +13725,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         // cap speed with max_volumetric_speed anyway (even if user is not using autospeed)
         speed = std::min(speed, filament_max_volumetric_speed / _mm3_per_mm);
     }
+    speed = cap_print_speed(speed);
     // ORCA: resonance‑avoidance on short external perimeters
     {
         double ref_speed = speed; // stash the pre‑cap speed
@@ -13557,8 +13746,9 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             if (m_resonance_avoidance && speed < m_config.max_resonance_avoidance_speed.value) {
                 const double ra_min = m_config.min_resonance_avoidance_speed.value;
                 const double ra_max = m_config.max_resonance_avoidance_speed.value;
-                const bool   max_within_volumetric_cap = filament_max_volumetric_speed <= 0 ||
-                                                       ra_max <= filament_max_volumetric_speed / _mm3_per_mm;
+                const bool   max_within_volumetric_cap = (filament_max_volumetric_speed <= 0 ||
+                                                        ra_max <= filament_max_volumetric_speed / _mm3_per_mm) &&
+                                                       ra_max <= cap_print_speed(ra_max);
                 if (speed < ra_min + (ra_max - ra_min) / 2 || !max_within_volumetric_cap)
                     speed = std::min(speed, ra_min);
                 else
@@ -13604,6 +13794,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         if (filament_max_volumetric_speed > 0) {
             ref_speed = std::min(ref_speed, filament_max_volumetric_speed / _mm3_per_mm);
         }
+        ref_speed = cap_print_speed(ref_speed);
         if (sloped) {
             // As above: a scarf_joint_speed of 0 is the wall's own speed, not a reference speed of 0.
             const double scarf = m_config.scarf_joint_speed.get_abs_value(ref_speed);
@@ -13672,6 +13863,10 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         if (height_slowdown.active)
             for (ProcessedPoint &point : new_points)
                 point.speed = std::min(point.speed, float(height_slowdown.max_speed));
+        // Edge: an overhang or bridge speed of its own may be above the filament's speed limit.
+        if (filament_max_print_speed > 0.)
+            for (ProcessedPoint &point : new_points)
+                point.speed = std::min(point.speed, float(filament_max_print_speed));
         variable_speed = std::any_of(new_points.begin(), new_points.end(), [speed](const ProcessedPoint& p) {
             return fabs(double(p.speed) - speed) > 1;
         }); // Ignore small speed variations (under 1mm/sec)
@@ -13711,7 +13906,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         // Preferred fallback: this object/region's resolved outer wall speed, converted to mm/min.
         // Resolved the same variant-aware way as every other role speed above. If it is itself
         // unusable the writer's ladder falls through to the last valid emitted speed.
-        m_writer.set_guard_fallback_speed(this->process_flow_value(m_config.outer_wall_speed) * 60.);
+        m_writer.set_guard_fallback_speed(cap_print_speed(this->process_flow_value(m_config.outer_wall_speed)) * 60.);
 
         // The role speed was zero/denormal/NaN and the volumetric ceiling above stood in for it.
         // The writer guard will never fire for this path (F is now a large valid number), so
@@ -14566,6 +14761,8 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
 
     // if needed, write the gcode_label_objects_end then gcode_label_objects_start
     m_writer.add_object_change_labels(gcode);
+    // A block that moved the head in Z may have been skipped: name the Z in this travel.
+    const bool force_z = m_writer.take_object_block_z_left() || m_need_change_layer_lift_z;
 
     // use G1 because we rely on paths being straight (G0 may make round paths)
     if (travel.size() >= 2) {
@@ -14586,10 +14783,10 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
             for (size_t i = 1; i < travel.size(); ++i) {
                 const Vec2d dest2d = this->point_to_gcode(travel.points[i]);
                 if (i == 1 && layer_z_first) {
-                    gcode += m_writer.travel_to_xyz(Vec3d(dest2d.x(), dest2d.y(), m_nominal_z), comment, m_need_change_layer_lift_z);
+                    gcode += m_writer.travel_to_xyz(Vec3d(dest2d.x(), dest2d.y(), m_nominal_z), comment, force_z);
                     m_need_change_layer_lift_z = false;
                 } else if (i == travel.size() - 1 && (z != DBL_MAX || !layer_z_first)) {
-                    gcode += m_writer.travel_to_xyz(Vec3d(dest2d.x(), dest2d.y(), target_z), comment, m_need_change_layer_lift_z);
+                    gcode += m_writer.travel_to_xyz(Vec3d(dest2d.x(), dest2d.y(), target_z), comment, force_z && !layer_z_first);
                     m_need_change_layer_lift_z = false;
                 } else {
                     gcode += m_writer.travel_to_xy(dest2d, comment);
@@ -15362,11 +15559,26 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     // Ultra (H2C 3MF schema): record this filament entry for filament_sequence.json.
     this->record_filament_change(extruder_id);
 
+    // The last object's label block is still open (no prime tower, Bambu printer): it ends before the tool change, or
+    // skipping that object would drop the change too. The block does the retraction and wipe of any travel away from the
+    // object; what a tool change retracts more follows after the end label, so it is not lost with the block.
+    // By object, the copy's own tool changes stay in its block, but for the last ones (plan_sequential_object_blocks()).
+    const bool in_object_block    = m_writer.neutral_object_blocks() && !m_writer.is_object_end_str_empty();
+    const bool close_object_block = in_object_block && (by_object || print_z > m_tool_changes_outside_blocks_above_z + EPSILON);
+    const bool retract_in_two     = close_object_block && m_writer.extruder() != nullptr &&
+                                m_writer.object_block_start_retraction() + EPSILON < m_writer.extruder()->retract_length_toolchange();
+
     // prepend retraction on the current extruder
-    std::string gcode = this->retract(true, false);
+    std::string gcode = this->retract(!retract_in_two, false);
 
     // Always reset the extrusion path, even if the tool change retract is set to zero.
     m_wipe.reset_path();
+
+    if (close_object_block) {
+        m_writer.add_object_end_labels(gcode);
+        if (retract_in_two)
+            gcode += this->retract(true, false);
+    }
 
     // BBS: insert skip object label before change filament while by object
     if (by_object)
@@ -15644,6 +15856,8 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
 
     // We inform the writer about what is happening, but we may not use the resulting gcode.
     std::string toolchange_command = m_writer.toolchange(extruder_id);
+    if (in_object_block && !close_object_block)
+        m_writer.join_next_object_block();
     if (!custom_gcode_changes_tool(toolchange_gcode_parsed, m_writer.toolchange_prefix(), m_writer.output_tool(extruder_id)))
         gcode += toolchange_command;
     else {
@@ -15734,11 +15948,11 @@ std::string GCode::set_object_info(Print* print)
 {
     const auto gflavor = print->config().gcode_flavor.value;
     if (print->is_BBL_printer() ||
-        (gflavor != gcfKlipper && gflavor != gcfMarlinLegacy && gflavor != gcfMarlinFirmware && gflavor != gcfRepRapFirmware))
+        (gflavor != gcfKlipper && !labels_objects_with_m486(gflavor)))
         return "";
     std::ostringstream gcode;
-    // Orca: check if we are in pa calib mode
-    if (print->calib_mode() == CalibMode::Calib_PA_Pattern) {
+    // Only Klipper understands EXCLUDE_OBJECT_DEFINE.
+    if (print->calib_mode() == CalibMode::Calib_PA_Pattern && gflavor == gcfKlipper) {
         BoundingBoxf bbox_bed(print->config().printable_area.values);
         bbox_bed.offset(-25.0);
         Polygon polygon_bed;
@@ -15761,7 +15975,7 @@ std::string GCode::set_object_info(Print* print)
                 if (gflavor == gcfKlipper) {
                     gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
                           << " POLYGON=" << polygon_to_string(inst.get_convex_hull_2d(), print) << "\n";
-                } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                } else if (labels_objects_with_m486(gflavor)) {
                     gcode << "M486 S" << std::to_string(inst.unique_id);
                     if (gflavor == gcfRepRapFirmware)
                         gcode << " A"

@@ -127,6 +127,8 @@ set(lisbslic3r_sources
     ImageFill.hpp
     RealisticRenderSettings.cpp
     RealisticRenderSettings.hpp
+    RealisticEnvMaps.cpp
+    RealisticEnvMaps.hpp
     Showcase/ShowcaseScene.cpp
     Showcase/ShowcaseSurfaceColours.cpp
     Showcase/ShowcaseSurfaceColours.hpp
@@ -337,6 +339,7 @@ set(lisbslic3r_sources
     Fill/FillRectilinear.hpp
     Fill/AdaptiveInfillField.cpp
     Fill/AdaptiveInfillField.hpp
+    Fill/UnderTopInfill.hpp
     Fill/FillTpmsD.cpp
     Fill/FillTpmsD.hpp
     Fill/FillTpmsFK.cpp
@@ -417,6 +420,7 @@ set(lisbslic3r_sources
     GCode/ExtrusionProcessor.hpp
     GCode/FanMover.cpp
     GCode/FanMover.hpp
+    GCode/ObjectBlockFans.hpp
     GCode/LayerTimeSpeedSmoothingFilter.cpp
     GCode/LayerTimeSpeedSmoothingFilter.hpp
     GCode/LayerTimeSpread.cpp
@@ -567,6 +571,8 @@ set(lisbslic3r_sources
     CliOutput.hpp
     BambuExtruderMap.cpp
     BambuExtruderMap.hpp
+    AdaptiveFlowTable.cpp
+    AdaptiveFlowTable.hpp
     BambuFlowSupport.cpp
     BambuFlowSupport.hpp
     BambuDualNozzleSync.cpp
@@ -679,6 +685,8 @@ set(lisbslic3r_sources
     PrintMode.cpp
     PrintMode.hpp
     PrintBase.cpp
+    InfillVibration.cpp
+    InfillVibration.hpp
     MemoryGuardPolicy.hpp
     MemoryMode.cpp
     MemoryMode.hpp
@@ -778,6 +786,7 @@ set(lisbslic3r_sources
     Support/SupportLayer.hpp
     Support/SupportMaterial.cpp
     Support/SupportMaterial.hpp
+    Support/SupportGridInternal.hpp
     Support/SupportMergePlan.cpp
     Support/SupportMergePlan.hpp
     Support/SupportOverhangDetect.cpp

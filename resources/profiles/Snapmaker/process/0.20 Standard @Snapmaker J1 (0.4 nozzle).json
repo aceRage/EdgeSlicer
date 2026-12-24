@@ -14,6 +14,6 @@
   "outer_wall_jerk": "10",
   "outer_wall_speed": "100",
   "slowdown_for_curled_perimeters": "0",
-  "sparse_infill_pattern": "grid",
+  "sparse_infill_pattern": "crosshatch",
   "wall_generator": "classic"
 }

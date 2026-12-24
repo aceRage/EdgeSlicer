@@ -742,6 +742,17 @@ TEST_CASE("Manual filament change emits MANUAL_TOOL_CHANGE on Bambu Lab printers
     CHECK(gcode.find("M1020") == std::string::npos);
 }
 
+// Port OrcaSlicer #18413: Anycubic's Klipper port does not strip a ';' glued to ADVANCE=,
+// so it reads "0.04;" as not a number and sets pressure advance to 0.
+TEST_CASE("Klipper SET_PRESSURE_ADVANCE keeps a space before the comment", "[GCodeWriter][Klipper][PressureAdvance]")
+{
+    GCodeWriter writer;
+    writer.config.gcode_flavor.value = gcfKlipper;
+    const std::string out = writer.set_pressure_advance(0.04);
+    CHECK(out == "SET_PRESSURE_ADVANCE ADVANCE=0.04 ; Override pressure advance value\n");
+    CHECK(out.find("0.04;") == std::string::npos);
+}
+
 // Orca #11582 / #11616: power loss recovery follows the printer profile. Bambu Lab printers keep
 // the exact lines Bambu Studio writes (their profiles enable it), Marlin 2 gets M413, and
 // "printer configuration" or any other firmware gets nothing.
@@ -1446,4 +1457,85 @@ TEST_CASE("A lifted nozzle keeps its height over a detour around a concave part"
     const std::string out = gcode(print);
     CHECK(count_descending_travels(out) == 0);
     CHECK(count_travels_after_descent(out) == 0);
+}
+
+TEST_CASE("The extra length of a tool change is kept until it is primed", "[GCodeWriter][Retraction]")
+{
+    GCodeWriter writer;
+    writer.config.single_extruder_multi_material.value    = false;
+    writer.config.use_relative_e_distances.value          = true;
+    writer.config.retraction_length.values                = {0.8, 0.8};
+    writer.config.retract_restart_extra.values            = {0.1, 0.1};
+    writer.config.retract_length_toolchange.values        = {3., 3.};
+    writer.config.retract_restart_extra_toolchange.values = {-0.8, 0.5};
+    writer.config.retract_before_wipe.values              = {0., 0.};
+    writer.set_extruders({0, 1});
+    writer.toolchange(0);
+    writer.retract_for_toolchange();
+    writer.toolchange(1);
+    writer.retract();
+    CHECK_THAT(writer.extruder()->unretract(), WithinAbs(0.8 + 0.1, 1e-9)); // first use of tool 1
+    writer.retract_for_toolchange();
+    writer.toolchange(0);
+
+    SECTION("a travel after the change") {
+        CHECK(writer.retract().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(3. - 0.8, 1e-9));
+        // The next travel primes its own again.
+        writer.retract();
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(0.8 + 0.1, 1e-9));
+    }
+    SECTION("a travel that retracts further than the change") {
+        writer.config.retraction_length.values = {4., 4.};
+        CHECK_FALSE(writer.retract().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(4. - 0.8, 1e-9));
+    }
+    SECTION("a tool changed away again before it printed") {
+        CHECK(writer.retract().empty());
+        CHECK(writer.retract_for_toolchange().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(3. - 0.8, 1e-9));
+    }
+    SECTION("custom G-code that changes the retraction only") {
+        writer.extruder()->set_retracted(2., writer.extruder()->restart_extra()); // negative, but not its own
+        CHECK(writer.retract().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(2. - 0.8, 1e-9));
+    }
+    SECTION("custom G-code that sets the extra length") {
+        writer.extruder()->set_retracted(3., 0.3);
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(3.3, 1e-9));
+        CHECK_THROWS(writer.extruder()->set_retracted(3., -0.3));
+    }
+}
+
+TEST_CASE("One nozzle: the extra length of a tool change goes to the next filament", "[GCodeWriter][Retraction]")
+{
+    GCodeWriter writer;
+    writer.config.single_extruder_multi_material.value    = true;
+    writer.config.use_relative_e_distances.value          = true;
+    writer.config.retraction_length.values                = {0.8, 0.8};
+    writer.config.retract_restart_extra.values            = {0., 0.};
+    writer.config.retract_length_toolchange.values        = {5., 5.};
+    writer.config.retract_restart_extra_toolchange.values = {-3., 0.5};
+    writer.config.retract_before_wipe.values              = {0., 0.};
+    writer.set_extruders({0, 1});
+    const bool travel = GENERATE(false, true); // before the filament is unretracted: a travel, or the prime tower at once
+    CAPTURE(travel);
+
+    writer.toolchange(0);
+    for (int i = 0; i < 2; ++i) {
+        writer.retract_for_toolchange();
+        writer.toolchange(1);
+        if (travel)
+            CHECK(writer.retract().empty());
+        CHECK_THAT(writer.extruders()[0].restart_extra(), WithinAbs(-3., 1e-9));
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(5. - 3., 1e-9));
+        CHECK_THAT(writer.extruders()[0].restart_extra(), WithinAbs(0., 1e-9));
+        writer.retract_for_toolchange();
+        writer.toolchange(0);
+        if (travel)
+            CHECK(writer.retract().empty());
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(5. + 0.5, 1e-9));
+        writer.retract();
+        CHECK_THAT(writer.extruder()->unretract(), WithinAbs(0.8, 1e-9));
+    }
 }

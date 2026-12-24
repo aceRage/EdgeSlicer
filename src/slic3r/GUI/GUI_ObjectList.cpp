@@ -402,6 +402,11 @@ ObjectList::ObjectList(wxWindow* parent) :
 
 ObjectList::~ObjectList()
 {
+    // wxGTK's ~wxDataViewCtrl() calls CancelEditing() on the renderer of the column under the cursor, which
+    // sends EDITING_DONE whether or not an editor is open. By then this ObjectList is already destroyed and,
+    // during shutdown or GUI recreation, so is the Plater that owns it, so the handler must not run.
+    Unbind(wxEVT_DATAVIEW_ITEM_EDITING_DONE, &ObjectList::OnEditingDone, this);
+
     if (m_objects_model)
             m_objects_model->DecRef();
 }
@@ -1655,9 +1660,23 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
 
 void ObjectList::show_context_menu(const bool evt_context_menu)
 {
+    bool    height_pattern = false;
+    wxMenu* menu           = context_menu_for_selection(evt_context_menu, &height_pattern);
+    if (height_pattern)
+        show_height_pattern_menu(GetSelection());
+    else if (menu)
+        wxGetApp().plater()->PopupMenu(menu);
+}
+
+// The menu show_context_menu() pops up for the selection, built as for that popup (MCP gaps-08: object_menu lists it
+// without showing it). Null when no menu shows; *height_pattern is set for a Color Pattern row, whose menu is its own.
+wxMenu* ObjectList::context_menu_for_selection(const bool evt_context_menu, bool* height_pattern)
+{
+    if (height_pattern)
+        *height_pattern = false;
     // BBS Disable menu popup if current canvas is Preview
     if (wxGetApp().plater()->get_current_canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasPreview)
-        return;
+        return nullptr;
 
     wxMenu* menu {nullptr};
     Plater* plater = wxGetApp().plater();
@@ -1675,16 +1694,17 @@ void ObjectList::show_context_menu(const bool evt_context_menu)
         {
             const ItemType type = m_objects_model->GetItemType(item);
             if (type == itInfo && m_objects_model->GetInfoItemType(item) == InfoItemType::HeightPattern) {
-                show_height_pattern_menu(item);
-                return;
+                if (height_pattern)
+                    *height_pattern = true;
+                return nullptr;
             }
             if (!(type & (itPlate | itObject | itVolume | itInstance)))
-                return;
+                return nullptr;
             if (type & itVolume) {
                 int obj_idx, vol_idx;
                 get_selected_item_indexes(obj_idx, vol_idx, item);
                 if (obj_idx < 0 || vol_idx < 0)
-                    return;
+                    return nullptr;
                 const ModelVolume *volume = object(obj_idx)->volumes[vol_idx];
 
                 menu = volume->is_text() ? plater->text_part_menu() :
@@ -1707,9 +1727,7 @@ void ObjectList::show_context_menu(const bool evt_context_menu)
         else if (evt_context_menu)
             menu = plater->default_menu();
     }
-
-    if (menu)
-        plater->PopupMenu(menu);
+    return menu;
 }
 
 void ObjectList::extruder_editing()

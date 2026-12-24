@@ -4,6 +4,7 @@
 #include "libslic3r.h"
 #include "ExPolygon.hpp"
 #include "GCodeWriter.hpp"
+#include "InfillVibration.hpp"
 #include "Layer.hpp"
 #include "Point.hpp"
 #include "PlaceholderParser.hpp"
@@ -34,6 +35,7 @@
 
 #include <memory>
 #include <map>
+#include <limits>
 #include <optional>
 #include <unordered_map>
 #include <set>
@@ -334,6 +336,10 @@ bool height_slowdown_role(ExtrusionRole role);
 HeightSlowdown height_slowdown_limits(bool enabled, double start_height, double end_height, double start_speed, double end_speed,
                                       double start_acc, double end_acc, double print_z);
 
+// The exclude-object label for one instance, with the characters Klipper cannot parse replaced.
+// GCode::instance_name() caches the result per instance.
+std::string get_instance_name(const PrintObject *object, size_t inst_id);
+
 class GCode {
 
 public:
@@ -402,6 +408,9 @@ public:
     // Process a template through the placeholder parser, collect error messages to be reported
     // inside the generated string and after the G-code export finishes.
     std::string     placeholder_parser_process(const std::string &name, const std::string &templ, unsigned int current_extruder_id, const DynamicConfig *config_override = nullptr);
+    // Tag custom G-code inside a layer for the layer time speed smoothing, which leaves its speeds alone and removes the
+    // tags. Unchanged when that stage does not rewrite the layers.
+    std::string     tag_custom_gcode(std::string gcode) const;
     bool            enable_cooling_markers() const { return m_enable_cooling_markers; }
     std::string     extrusion_role_to_string_for_parser(const ExtrusionRole &);
 
@@ -594,8 +603,15 @@ private:
     std::optional<Vec2d> time_tower_wait_point(const Print &print);
     // Edge (consistent layer time PR 5, D10): tower_shuttle lets a wait over the time tower travel slowly over it with no
     // extrusion instead of standing (the DWELL tag line carries the span, CoolingBuffer writes the moves).
+    // Edge (consistent layer time PR 8): clt_dip lets the wait carry the nozzle temperature dip (the time tower is printed
+    // after it); consistent_layer_time_dip() decides whether it does.
     std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false);
+                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false,
+                                           bool clt_dip = false);
+    // The nozzle temperature dip for a consistent layer time wait of this extruder (filament), or none: dip 0, a Bambu
+    // Lab printer (design 8.4, v1), a calibration print, a print mode, the filament still at its first layer temperature,
+    // a hotend cooling or heating rate that is missing or 0, or no room above the filament's lowest temperature.
+    std::optional<MinLayerTimePause::Dip> consistent_layer_time_dip(const Print &print, unsigned int extruder_id) const;
     // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
     // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
     // and export G-code into file.
@@ -877,6 +893,8 @@ private:
     std::unique_ptr<MinLayerTimePause::Sites>      m_min_layer_pause_sites;
     // After CoolingBuffer / before FanMover. Null when mode is Off (streaming, no extra buffer).
     std::unique_ptr<LayerTimeSpeedSmoothingFilter> m_layer_time_speed_smoothing;
+    // True while a layer pipeline runs: the G-code generated then goes through that stage, the rest straight to the file.
+    bool                                           m_in_layer_pipeline { false };
     std::unique_ptr<SpiralVase>                    m_spiral_vase;
     // Edge (consistent layer time): see consistent_layer_time_target(). Set in _do_export before the CoolingBuffer.
     float                                          m_consistent_layer_time_target { 0.f };
@@ -928,6 +946,8 @@ private:
     std::pair<const PrintObject*, Point> m_last_obj_copy;
 
     int m_timelapse_warning_code = 0;
+    // The sparse infill of this export that makes the printer vibrate; read-only on the G-code. Fed by _extrude().
+    InfillVibrationCheck m_infill_vibration;
     bool m_support_traditional_timelapse = true;
     // BBS: this export gets Bambu's idle-nozzle pre-cooling (GCode/PreCoolingInjector); set in _do_export.
     bool m_pre_cooling_markers = false;
@@ -1011,6 +1031,11 @@ private:
         VecOfPoints              objects_instances_shift;
     } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
+    // Neutral object blocks (Bambu label blocks, GCodeWriter::set_neutral_object_blocks()): the tool changes above this
+    // print Z are written outside the blocks, the others stay in the block of the object that is printing.
+    double m_tool_changes_outside_blocks_above_z { std::numeric_limits<double>::lowest() };
+    void plan_sequential_object_blocks(const Print &print, const PrintObject &object, bool has_own_tower, const ToolOrdering &tool_ordering,
+                                       const std::vector<LayerToPrint> &layers);
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction
     // state on its (single-extruder-multi-material) H2C / H2D profiles. Tracked here for the change_filament

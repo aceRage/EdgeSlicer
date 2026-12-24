@@ -240,7 +240,10 @@ public:
         SlicingMixedLayeringTowerPlacement,
         // Consistent layer time PR 7: the automatic target refused in Low RAM mode, or turned into a ramp by the time
         // budget. Raised during export_gcode; appended, own id.
-        SlicingConsistentLayerTimeAuto
+        SlicingConsistentLayerTimeAuto,
+        // Sparse infill in a pattern that makes the printer vibrate, printed at a high acceleration (InfillVibration.hpp).
+        // Raised during export_gcode; appended, own id. The user can switch it off (slicing_warning_switched_off()).
+        SlicingInfillVibration
     };
 
     typedef size_t TimeStamp;
