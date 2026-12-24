@@ -715,6 +715,16 @@ std::string GCodeWriter::toolchange_prefix() const
            FLAVOR_IS(gcfSailfish)  ? "M108 T" : "T";
 }
 
+void GCodeWriter::set_filament_paths(std::function<size_t(unsigned int)> path_of_filament)
+{
+    m_path_of_filament = std::move(path_of_filament);
+    if (!m_path_of_filament)
+        return;
+    Extruder::reset_shared_retractions();
+    for (Extruder &e : m_extruders)
+        e.set_shared_retraction(m_path_of_filament(e.id()));
+}
+
 std::string GCodeWriter::toolchange(unsigned int extruder_id)
 {
     // set the new extruder
@@ -731,6 +741,8 @@ std::string GCodeWriter::toolchange(unsigned int extruder_id)
         throw SlicingError(msg);
     }
     m_extruder = &*it_extruder;
+    if (m_path_of_filament)
+        m_extruder->set_shared_retraction(m_path_of_filament(extruder_id));
     m_object_block_give_back = 0.;
 
     // return the toolchange command
@@ -1590,7 +1602,9 @@ void GCodeWriter::add_object_start_labels(std::string& gcode)
         if (m_neutral_object_blocks) {
             gcode += this->give_back_object_block_retraction();
             gcode += this->retract_at_object_block_end();
-            m_object_block_start_retracted = m_extruder != nullptr ? m_extruder->retracted() : 0.;
+            // What the block gives back is what it has to end retracted by: after a tool change, with its extra length.
+            m_object_block_start_extra     = m_extruder != nullptr ? m_extruder->toolchange_restart_extra() : 0.;
+            m_object_block_start_retracted = m_extruder != nullptr ? m_extruder->retracted() + m_object_block_start_extra : 0.;
             m_object_block_start_z         = this->physical_z();
         }
         gcode += m_gcode_label_objects_start;

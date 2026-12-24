@@ -785,7 +785,9 @@ void NotificationManager::PopNotification::render_close_button(ImGuiWrapper& img
 		ImGui::SetCursorPosY(0);
     else
         ImGui::SetCursorPosY(win_size.y / 2 - button_size.y);
-	if (imgui.button(button_text.c_str(), button_size.x, button_size.y))
+	const bool close_clicked = imgui.button(button_text.c_str(), button_size.x, button_size.y);
+	imgui.record_named_item("Close");
+	if (close_clicked)
 	{
 		close();
 	}
@@ -1336,7 +1338,9 @@ void NotificationManager::URLDownloadNotification::render_close_button_inner(ImG
 	ImVec2 button_size(button_pic_size.x * 1.25f, button_pic_size.y * 1.25f);
 	ImGui::SetCursorPosX(win_size.x - m_line_height * 2.75f);
 	ImGui::SetCursorPosY(win_size.y / 2 - button_size.y);
-	if (imgui.button(button_text.c_str(), button_size.x, button_size.y))
+	const bool close_clicked = imgui.button(button_text.c_str(), button_size.x, button_size.y);
+	imgui.record_named_item("Close");
+	if (close_clicked)
 	{
 		close();
 	}

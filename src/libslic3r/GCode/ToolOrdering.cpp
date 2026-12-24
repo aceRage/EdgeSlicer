@@ -1325,7 +1325,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                                 continue;
                             }
                             for (const ExtrusionEntity *e : island_coll->entities) {
-                                if (e != nullptr && image_row_wall_entity_is_claimed(*e, wall_ctx.split_first_inner)) {
+                                if (e != nullptr && image_row_wall_entity_is_claimed(*e, wall_ctx.split_first_inner) && ! layer->borders_resin_well(*e)) {
                                     for (int id : image_row_wall_entity_filaments(assets, wall_ctx, *e, layer->print_z, layer))
                                         add_id(id);
                                 } else {

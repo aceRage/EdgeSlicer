@@ -69,6 +69,14 @@ public:
     void                 apply_print_config(const PrintConfig &print_config);
     // Extruders are expected to be sorted in an increasing order.
     void                 set_extruders(std::vector<unsigned int> extruder_ids);
+    // Bambu printers with several filament paths: the path each filament is on, a hotend (H3C, P3C) or an extruder (H2D, H2C,
+    // X2D), asked again at every change to it. The filaments of a path then share their retraction, see
+    // Extruder::set_shared_retraction(). Unset: all filaments of a SEMM printer share one, others have one each.
+    // Set after set_extruders().
+    void                 set_filament_paths(std::function<size_t(unsigned int)> path_of_filament);
+    bool                 retraction_per_path() const { return bool(m_path_of_filament); }
+    // Only with set_filament_paths(): how far the path that `extruder_id` goes to is retracted.
+    double               retracted_in_path_of(unsigned int extruder_id) const { return Extruder::shared_retracted(m_path_of_filament(extruder_id)); }
     const std::vector<Extruder>& extruders() const { return m_extruders; }
     std::vector<unsigned int> extruder_ids() const { 
         std::vector<unsigned int> out; 
@@ -252,7 +260,7 @@ public:
     void join_next_object_block() { m_object_block_joined = true; }
     bool neutral_object_blocks() const { return m_neutral_object_blocks; }
     // How far the filament was retracted at the start of the block that is open (neutral blocks only).
-    double object_block_start_retraction() const { return m_object_block_start_retracted; }
+    double object_block_start_retraction() const { return m_object_block_start_retracted - m_object_block_start_extra; }
     // True once after a neutral block that left the head at another Z than it found it, with no z-hop pending that would
     // write the Z anyway: the next travel must name its Z, a printer that dropped the block is still at the old one.
     bool take_object_block_z_left() { bool left = m_object_block_z_left; m_object_block_z_left = false; return left; }
@@ -280,6 +288,7 @@ public:
     std::vector<int> m_output_tools;
 	// Extruders are sorted by their ID, so that binary search is possible.
     std::vector<Extruder> m_extruders;
+    std::function<size_t(unsigned int)> m_path_of_filament;
     bool            m_single_extruder_multi_material;
     Extruder*       m_extruder;
     unsigned int    m_last_acceleration;
@@ -339,6 +348,7 @@ public:
     std::string m_gcode_label_objects_end;
     bool        m_neutral_object_blocks { false };
     double      m_object_block_start_retracted { 0. };
+    double      m_object_block_start_extra { 0. };
     double      m_object_block_start_z { 0. };
     std::string give_back_object_block_retraction();
     double      m_object_block_give_back { 0. }; // retracted for the last block only, 0 once un-retracted or changed

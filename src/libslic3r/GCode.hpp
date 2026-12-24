@@ -1039,9 +1039,11 @@ private:
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction
     // state on its (single-extruder-multi-material) H2C / H2D profiles. Tracked here for the change_filament
-    // template only; the writer's own retract / unretract bookkeeping is unchanged.
+    // template only; the writer's own retract / unretract bookkeeping is unchanged. Not on the printers of
+    // track_retraction_per_path(), where the writer itself knows.
     std::vector<double> m_parked_retracted;
     double incoming_extruder_retracted_length(int previous_filament, unsigned int new_filament);
+    void track_retraction_per_path();
     // Ultra (H2C 3MF schema): the order filaments were entered, and the logical nozzle each
     // entry ran on. BambuStudio records these on GCode and copies them to GCodeProcessorResult
     // for Metadata/filament_sequence.json; the H2C reads the nozzle order from there.
