@@ -1544,7 +1544,11 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
             const std::optional<MinLayerTimePause::ShuttleSpan> span =
                 dwell == std::string_view::npos ? std::nullopt : MinLayerTimePause::parse_shuttle_span(block.substr(dwell, block.find('\n', dwell) - dwell));
             if (span) {
-                const std::string first = MinLayerTimePause::shuttle_wait_gcode(*span, float(result.wait));
+                // PR 8: timed with the nozzle temperature dip's lines, as they are written (the shuttle in two parts).
+                const std::optional<MinLayerTimePause::Dip> dip =
+                    MinLayerTimePause::parse_dip(block.substr(dwell, block.find('\n', dwell) - dwell));
+                const std::string first = MinLayerTimePause::shuttle_wait_gcode(*span, float(result.wait)).empty() ? std::string() :
+                                          MinLayerTimePause::wait_dwell_gcode(span, dip, float(result.wait), m_config.gcode_flavor.value);
                 if (! first.empty()) {
                     const double t_with  = double(this->estimate_layer_time(gcode, per_extruder_adjustments, true, &first));
                     const float  seconds = float(std::max(0., result.wait - (t_with - result.time)));
@@ -2011,16 +2015,20 @@ std::string CoolingBuffer::apply_layer_cooldown(
             const size_t dwell_len = dwell_pos == std::string_view::npos ? 0 :
                                      (dwell_nl == std::string_view::npos ? block.size() : dwell_nl + 1) - dwell_pos;
             std::string dwell;
-            if (line->clt_wait_state == 3) {
-                // Edge (consistent layer time PR 5, D10): the wait as a travel over the time tower, no extrusion.
-                if (dwell_pos != std::string_view::npos)
-                    if (const auto span = MinLayerTimePause::parse_shuttle_span(block.substr(dwell_pos, dwell_len)); span)
-                        dwell = MinLayerTimePause::shuttle_wait_gcode(*span, line->clt_wait);
-                if (dwell.empty())
-                    dwell = MinLayerTimePause::wait_gcode(line->clt_wait);
+            if (line->clt_wait_state == 1 || line->clt_wait_state == 3) {
+                // Edge (consistent layer time PR 5, D10): state 3, the wait as a travel over the time tower, no extrusion
+                // (a G4 when the span is too short). PR 8: with the nozzle temperature dip its DWELL line carries.
+                std::optional<MinLayerTimePause::ShuttleSpan> span;
+                std::optional<MinLayerTimePause::Dip>         dip;
+                if (dwell_pos != std::string_view::npos) {
+                    const std::string_view dwell_line = block.substr(dwell_pos, dwell_len);
+                    if (line->clt_wait_state == 3)
+                        span = MinLayerTimePause::parse_shuttle_span(dwell_line);
+                    dip = MinLayerTimePause::parse_dip(dwell_line);
+                }
+                dwell = MinLayerTimePause::wait_dwell_gcode(span, dip, line->clt_wait, m_config.gcode_flavor.value);
             } else
-                dwell = line->clt_wait_state == 1 ? MinLayerTimePause::wait_gcode(line->clt_wait) :
-                        line->clt_wait_state == 2 ? std::string() :
+                dwell = line->clt_wait_state == 2 ? std::string() :
                                                     MinLayerTimePause::dwell_gcode(line->pause_target, layer_time);
             if (! dwell.empty()) {
                 if (dwell_pos != std::string_view::npos) {

@@ -3960,6 +3960,9 @@ void TabPrint::build()
         optgroup->append_single_option_line("consistent_layer_time_max_slowdown");
         optgroup->append_single_option_line("consistent_layer_time_wait");
         optgroup->append_single_option_line("consistent_layer_time_wait_retract");
+        // Edge (consistent layer time PR 8): the nozzle temperature dip during long waits (opt-in).
+        optgroup->append_single_option_line("consistent_layer_time_dip");
+        optgroup->append_single_option_line("consistent_layer_time_dip_min_wait");
         // Edge (consistent layer time PR 4): the time tower.
         optgroup->append_single_option_line("consistent_layer_time_tower");
         optgroup->append_single_option_line("consistent_layer_time_tower_loops");
@@ -8695,6 +8698,8 @@ if (is_marlin_flavor)
         // first value, which the tower reads for every tool unless the profile lists one per tool or extruder variant
         // (Bambu Lab printers keep one per extruder variant: hidden there).
         optgroup->append_single_option_line("hotend_cooling_rate", "", 0);
+        // Edge (consistent layer time PR 8, design 7): the reheat of the nozzle temperature dip; first value, as above.
+        optgroup->append_single_option_line("hotend_heating_rate", "", 0);
         optgroup->append_single_option_line("tower_precool_max_time");
 
         m_pages.insert(m_pages.end() - n_after_single_extruder_MM, page);
@@ -9816,7 +9821,11 @@ void TabPrinter::toggle_options()
         const bool dwell = precool_field_use(*m_config, is_BBL_printer).tower_dwell;
         toggle_line("hotend_cooling_rate#0", !is_BBL_printer);
         toggle_line("tower_precool_max_time", !is_BBL_printer);
-        toggle_option("hotend_cooling_rate", dwell, 0);
+        // Edge (consistent layer time PR 8): both rates also time the nozzle temperature dip of consistent layer time
+        // (any other printer, single nozzle included), so they stay editable there.
+        toggle_line("hotend_heating_rate#0", !is_BBL_printer);
+        toggle_option("hotend_cooling_rate", !is_BBL_printer, 0);
+        toggle_option("hotend_heating_rate", !is_BBL_printer, 0);
         toggle_option("tower_precool_max_time", dwell);
     }
     wxString extruder_number;
