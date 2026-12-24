@@ -117,13 +117,10 @@ public:
     wxStaticText *m_auto_reslice_title    = {nullptr};
     // Disabled while Phong shading is off.
     ::ComboBox * m_env_map_combobox = {nullptr};
-    std::vector<std::string> m_env_map_choice_ids;
     wxString      m_auto_reslice_tooltip;
     void          update_auto_reslice_for_memory_mode(const std::string &memory_mode_value);
     // Enables the environment map choice as Phong shading is on.
     void update_env_map_rows();
-    // Shows each environment map's image in its entry of the drop-down list, at the dialog's scale.
-    void update_env_map_thumbnails();
 
     wxString m_developer_mode_def;
     wxString m_internal_developer_mode_def;

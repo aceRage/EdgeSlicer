@@ -1541,6 +1541,26 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     if (config->has("consistent_layer_time_wait"))
         toggle_field("consistent_layer_time_wait_retract",
                      consistent_layer_time && config->opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") != cltwOff);
+    // Edge (consistent layer time PR 8, design 7): the nozzle temperature dip, with the wait and the time tower, on a
+    // printer that is not a Bambu Lab one (v1, design 8.4) and has both hotend rates (Printer > Multimaterial > Advanced).
+    toggle_line("consistent_layer_time_dip", consistent_layer_time);
+    toggle_line("consistent_layer_time_dip_min_wait", consistent_layer_time);
+    if (config->has("consistent_layer_time_dip") && config->has("consistent_layer_time_wait") && config->has("consistent_layer_time_tower")) {
+        bool rates = false;
+        if (preset_bundle != nullptr) {
+            const DynamicPrintConfig &printer = preset_bundle->printers.get_edited_preset().config;
+            auto rate_set = [&printer](const char *key) {
+                const auto *opt = printer.option<ConfigOptionFloatsNullable>(key);
+                return opt != nullptr && !opt->values.empty() && std::isfinite(opt->values.front()) && opt->values.front() > 0.;
+            };
+            rates = rate_set("hotend_cooling_rate") && rate_set("hotend_heating_rate");
+        }
+        const bool dip = consistent_layer_time && !is_BBL_Printer && rates &&
+                         config->opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") != cltwOff &&
+                         config->opt_bool("consistent_layer_time_tower");
+        toggle_field("consistent_layer_time_dip", dip);
+        toggle_field("consistent_layer_time_dip_min_wait", dip && config->opt_int("consistent_layer_time_dip") > 0);
+    }
     if (config->has("layer_time_speed_smoothing")) {
         // Greyed only while the mode acts by these settings: in spiral vase, printing by object or with the automatic
         // target (0) in Low RAM mode it does nothing and the smoothing works as set. (A multi-filament plate, where the
