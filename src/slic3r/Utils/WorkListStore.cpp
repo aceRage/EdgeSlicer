@@ -1,4 +1,5 @@
 #include "WorkListStore.hpp"
+#include "WorkListCompat.hpp"
 #include "WorkListDispatch.hpp"
 
 #include <algorithm>
@@ -286,6 +287,14 @@ Reply Store::list(Time now) const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     return Reply{ 200, list_locked(now) };
+}
+
+Reply Store::list(Time now, const json& rows) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    json o = list_locked(now);
+    annotate_list(o, m_doc, rows, now);
+    return Reply{ 200, o };
 }
 
 Reply Store::history() const
@@ -602,7 +611,7 @@ void Store::finish_to_history_locked(size_t index, Time now)
     m_dry_runs.erase(id);
 }
 
-Reply Store::start(const std::string& id, const json& body, const json& printer_row, bool executor_available, Time now)
+Reply Store::start(const std::string& id, const json& body, const json& printer_row, bool executor_available, Time now, const json& rows)
 {
     if (!body.is_object()) return err(400, "bad_request", "The request must be a JSON object.");
     if (!wl_true(body, "confirm")) return err(400, "confirm_required", "Starting needs the confirm sheet's Start.");
@@ -617,7 +626,25 @@ Reply Store::start(const std::string& id, const json& body, const json& printer_
     const std::string asked = sval(body, "printer");
     if (printer.empty()) printer = asked;
     else if (!asked.empty() && asked != printer) return err(409, "wrong_printer", "This job is for another printer.");
-    if (printer.empty()) return err(400, "printer_required", "Pick the printer this job should start on.");
+    if (printer.empty()) {
+        // PR 6: a pool job resolves to a free, compatible printer of its model - but the plate tick
+        // is about one printer the person looked at, so the answer names it and the person starts
+        // there (the confirm sheet preselects the same one).
+        Reply r = err(400, "printer_required", "Pick the printer this job should start on.");
+        if (is_pool(job) && rows.is_array()) {
+            const Pool pool = resolve_pool(job, rows, m_doc, now);
+            if (!pool.printer.empty()) {
+                r.body["suggested"] = pool.printer;
+                r.body["error"]     = pool.text + " Check its plate and start the job on it.";
+            } else if (!pool.text.empty()) {
+                r.status        = 409;
+                r.body["code"]  = block_name(pool.block);
+                r.body["error"] = pool.text;
+            }
+            r.body["compat"] = pool_json(pool);
+        }
+        return r;
+    }
     if (!valid_target_id(printer)) return err(400, "not_a_target", "That printer cannot take Work List jobs.");
     if (!printer_row.is_object()) return err(404, "unknown_printer", "That printer is not known to this hub.");
     if (printer_row.contains("stale") && !(printer_row["stale"].is_boolean() && !printer_row["stale"].get<bool>()))
@@ -629,10 +656,18 @@ Reply Store::start(const std::string& id, const json& body, const json& printer_
         return err(409, "manual_only", "This printer cannot be started from the Work List. Use Hand off or Export.");
     if (!wl_true(body, "plate_clear"))
         return err(400, "plate_not_confirmed", "Tick \"The plate is clear\" after checking the printer's plate.");
+    // Another printer of a pool may take it now (PR 6): every refusal of a pool job names it.
+    auto suggest = [&](Reply r) {
+        if (is_pool(job) && rows.is_array()) {
+            const Pool pool = resolve_pool(job, rows, m_doc, now);
+            if (!pool.printer.empty() && pool.printer != printer) r.body["suggested"] = pool.printer;
+        }
+        return r;
+    };
     // The click supplies the plate token: offered only while the printer is idle / finished and watched.
     if (!can_confirm_plate(p)) {
         const Block b = !p.online ? Block::PrinterOffline : (state_busy(p.state) ? Block::PrinterBusy : Block::StatusUnknown);
-        return err(409, block_name(b), start_refusal_text(b));
+        return suggest(err(409, block_name(b), start_refusal_text(b)));
     }
     const std::string by    = sval(body, "by") == "phone" ? "phone" : "desktop";
     PlateToken        token = make_token(p, by, now);
@@ -644,8 +679,17 @@ Reply Store::start(const std::string& id, const json& body, const json& printer_
     ctx.dispatch_running   = dispatch_running_locked(now);
     ctx.executor_available = executor_available;
     if (ctx.dispatch_running) return err(409, block_name(Block::DispatchBusy), start_refusal_text(Block::DispatchBusy));
-    const Decision d = decide(job, p, rule, &token, Compat(), ctx, Trigger::Manual);
-    if (!d.start) return err(409, block_name(d.reason), start_refusal_text(d.reason));
+    // PR 6: the job against this printer, with the mapping the person picked on the sheet.
+    Job checked = job;
+    override_mapping(checked, body);
+    Report report = check_job(checked, p, loaded_from_row(printer_row), row_name(printer_row));
+    const Decision d = decide(job, p, rule, &token, report.compat(), ctx, Trigger::Manual);
+    if (!d.start) {
+        const bool compat_block = d.reason == Block::ModelMismatch || d.reason == Block::NozzleMismatch || d.reason == Block::FilamentMismatch;
+        Reply r = err(409, block_name(d.reason), compat_block && !report.text.empty() ? report.text : start_refusal_text(d.reason));
+        r.body["compat"] = report_json(report);
+        return suggest(r);
+    }
 
     const bool dry_run = wl_true(body, "dry_run");
     InFlight   f;
@@ -688,7 +732,7 @@ Reply Store::start(const std::string& id, const json& body, const json& printer_
     m_dry_runs.erase(job.id);
     m_inflight.push_back(f);
     return Reply{ 200, { { "ok", true }, { "ticket", f.ticket }, { "attempt", f.attempt_id }, { "printer", printer }, { "dry_run", dry_run },
-                         { "rev", m_doc.rev } } };
+                         { "rev", m_doc.rev }, { "compat", report_json(report) } } };
 }
 
 Reply Store::redeem(const json& body, Time now)

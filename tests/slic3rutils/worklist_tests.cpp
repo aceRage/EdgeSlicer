@@ -602,8 +602,13 @@ TEST_CASE("work list: pool matching (D8)", "[WorkList]")
     CHECK(nozzles_match({ 0.4 }, {}));          // not reported: not checked (D9)
     CHECK(nozzles_match({ 0.4, 0.4 }, { 0.4, 0.4 }));
     CHECK_FALSE(nozzles_match({ 0.4, 0.4 }, { 0.4, 0.8 }));
-    CHECK_FALSE(nozzles_match({ 0.4 }, { 0.4, 0.4 }));
-    CHECK_FALSE(nozzles_match({}, { 0.4 }));    // the file does not say: cannot tell
+    // PR 6: a one-nozzle file on a printer whose every nozzle is that diameter fits (a U1 reports
+    // four toolheads); a file that does not say is "not checked" (it never starts by itself:
+    // NozzleNotChecked), not a mismatch. worklist_compat_tests.cpp has the full table.
+    CHECK(nozzles_match({ 0.4 }, { 0.4, 0.4 }));
+    CHECK_FALSE(nozzles_match({ 0.6 }, { 0.4, 0.4 }));
+    CHECK(nozzles_match({}, { 0.4 }));
+    CHECK(nozzle_check({}, { 0.4 }) == Check::NotChecked);
     Job pj = pool_job("p");
     CHECK(lane_includes(pj, u1("sm:any")));
     Printer j1 = u1();

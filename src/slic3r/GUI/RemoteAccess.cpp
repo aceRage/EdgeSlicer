@@ -2305,6 +2305,26 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
                 n["target"] = e.target_temp;
                 p["nozzles"].push_back(n);
             }
+            // The Work List's nozzle check (PR 6): every nozzle diameter the printer reports - the
+            // rack's too - as BambuReprint's per-extruder check reads them, but as a set: which file
+            // extruder is which side is that check's business, right before a send.
+            {
+                nlohmann::json diameters = nlohmann::json::array();
+                for (const Nozzle& n : m->m_nozzle_data.nozzles)
+                    if (n.is_normal() && n.diameter > 0.f) diameters.push_back(std::round(n.diameter * 100.0) / 100.0);
+                if (diameters.empty())
+                    for (const Extder& e : m->m_extder_data.extders) {
+                        if (e.current_nozzle_type == ntUndefine || !(e.current_nozzle_diameter > 0.f)) {
+                            diameters = nlohmann::json::array(); // one unknown: no list at all
+                            break;
+                        }
+                        diameters.push_back(std::round(e.current_nozzle_diameter * 100.0) / 100.0);
+                    }
+                if (!diameters.empty()) {
+                    p["nozzle_diameters"] = diameters;
+                    p["nozzle_order"]     = m->m_extder_data.total_extder_count <= 1 && diameters.size() == 1 ? "extruder" : "any";
+                }
+            }
             // The cloud's picture of the running plate, when the cloud told us about this job (the
             // Device tab shows the same one). LAN-only and SD-card jobs have none.
             if (m->slice_info && m->is_in_printing() && !m->is_sdcard_printing()) {

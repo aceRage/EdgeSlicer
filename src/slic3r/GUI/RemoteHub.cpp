@@ -8609,17 +8609,23 @@ bool HubServer::worklist_watching()
 bool HubServer::instance_window(long pid, bool show) { return instance_post(pid, std::string("/api/window?show=") + (show ? "1" : "0")).first == 200; }
 bool HubServer::instance_quit(long pid, bool discard) { return instance_post(pid, std::string("/api/quit") + (discard ? "?discard=1" : "")).first == 200; }
 
+// One spelling of the model for the Work List's checks, as the Reprint list compares them: a Bambu
+// code ("C12", "O1C2-V2") becomes its name ("Bambu Lab P1S").
+static void worklist_canonical_row(json& row)
+{
+    if (!row.is_object()) return;
+    const std::string m = row.contains("model_key") && row["model_key"].is_string() && !row["model_key"].get<std::string>().empty()
+                              ? row["model_key"].get<std::string>()
+                              : (row.contains("model") && row["model"].is_string() ? row["model"].get<std::string>() : std::string());
+    row["model_key"] = GcodeArchive::canonical_model(m, GcodeArchive::model_names());
+}
+
 // Loopback-only: the slicer instances and the hub's own page (GET /hub/) talk to these.
 json HubServer::printer_row(const std::string& id)
 {
     for (json row : printers_json())
         if (row.is_object() && row.contains("id") && row["id"].is_string() && row["id"].get<std::string>() == id) {
-            // One spelling of the model for the Work List's checks, as the Reprint list compares
-            // them: a Bambu code ("C12") becomes its name ("Bambu Lab P1S").
-            const std::string m = row.contains("model_key") && row["model_key"].is_string() && !row["model_key"].get<std::string>().empty()
-                                      ? row["model_key"].get<std::string>()
-                                      : (row.contains("model") && row["model"].is_string() ? row["model"].get<std::string>() : std::string());
-            row["model_key"] = GcodeArchive::canonical_model(m, GcodeArchive::model_names());
+            worklist_canonical_row(row);
             return row;
         }
     return json();
@@ -8651,7 +8657,10 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
         // The tab is open: the printer rows are asked for watched status (Elegoo, Moonraker), so
         // "The plate is clear" and Start can be offered.
         m_watch_ms = now_millis();
-        out = m_worklist->list(now);
+        // PR 6: each waiting job checked against the printer rows (model, nozzle, filament; pools).
+        json rows = printers_json();
+        for (json& row : rows) worklist_canonical_row(row);
+        out = m_worklist->list(now, rows);
     } else if (route.kind == WorkList::Route::Kind::History) {
         out = m_worklist->history();
     } else if (route.kind == WorkList::Route::Kind::Payload) {
@@ -8697,7 +8706,9 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
                 for (const WorkList::Job& j : m_worklist->snapshot().jobs)
                     if (j.id == route.id) printer = j.target_printer;
             // The row is at most one poll (10 s) old: the open tab keeps the rows watched.
-            out = m_worklist->start(route.id, b, printer.empty() ? json() : printer_row(printer), worklist_executor_available(pid), now);
+            json rows = printers_json();
+            for (json& row : rows) worklist_canonical_row(row);
+            out = m_worklist->start(route.id, b, printer.empty() ? json() : printer_row(printer), worklist_executor_available(pid), now, rows);
             if (out.status == 200) {
                 const std::string ticket = out.body.value("ticket", std::string());
                 std::string       why;
