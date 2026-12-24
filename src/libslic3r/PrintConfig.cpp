@@ -6149,7 +6149,9 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("How fast an idle hotend cools, in degrees per second.\n"
                      "Tool changers with Enable pre-heating: the outgoing tool stays over the prime tower after its ram "
                      "for (print temperature - precooling target) / this rate seconds while it cools, at most the "
-                     "Maximum tower cool-down time, plus the filament's Travel time after ramming. 0 means no computed time.");
+                     "Maximum tower cool-down time, plus the filament's Travel time after ramming. 0 means no computed time.\n"
+                     "Consistent layer time's \"Cool the nozzle during long waits\" also reads it: a wait shorter than "
+                     "the time to cool down and heat back up keeps the print temperature.");
     def->sidetext = "°C/s"; // no translation, as "°C"
     def->min = 0;
     def->mode = comAdvanced;
@@ -6170,7 +6172,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(15.));
 
+    // Edge (consistent layer time PR 8, design 7): shown next to Hotend cooling rate on other printers; the nozzle
+    // temperature dip of consistent layer time times its reheat by it.
     def = this->add("hotend_heating_rate", coFloats);
+    def->label = L("Hotend heating rate");
+    def->tooltip = L("How fast the hotend heats up, in degrees per second. Consistent layer time's \"Cool the nozzle "
+                     "during long waits\" sets the print temperature back (dip / this rate) seconds before a wait ends. "
+                     "Too high a value makes the nozzle come back cooler than the print temperature; when unsure, use a "
+                     "lower value. 0 turns the dip off.");
+    def->sidetext = "°C/s"; // no translation, as "°C"
+    def->min = 0;
+    def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{ 2 });
 
@@ -8044,6 +8056,35 @@ void PrintConfigDef::init_fff_params()
     def->max = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
+
+    // Edge: consistent layer time PR 8 (design 6.4, D12). Opt-in: the only setting of the mode that can change the
+    // temperature the outer wall is printed at (design 6.6).
+    def = this->add("consistent_layer_time_dip", coInt);
+    def->label = L("Cool the nozzle during long waits");
+    def->category = L("Speed");
+    def->tooltip = L("Lower the nozzle temperature by this much while a layer waits over the prime tower, to reduce "
+                     "ooze, and set it back in time to be at the print temperature again when the wait ends. The time "
+                     "comes from the printer's Hotend cooling rate and Hotend heating rate; the printer is never told to "
+                     "wait for the temperature. Only for waits at least as long as \"Shortest wait to cool for\" and "
+                     "long enough to cool down and heat back up, only with the prime tower printed after the wait, and "
+                     "never below the filament's lowest recommended nozzle temperature. Not on Bambu Lab printers yet.\n"
+                     "Warning: if the heater is slower than the Hotend heating rate says, the wall printed after a long "
+                     "wait, the outer wall included, can start cooler than the print temperature. 0 = off.");
+    def->sidetext = "°C"; // no translation, as "°C"
+    def->min = 0;
+    def->max = 80;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("consistent_layer_time_dip_min_wait", coFloat);
+    def->label = L("Shortest wait to cool for");
+    def->category = L("Speed");
+    def->tooltip = L("With \"Cool the nozzle during long waits\": a shorter wait keeps the print temperature.");
+    def->sidetext = L("s");
+    def->min = 10;
+    def->max = 600;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(30));
 
     // Edge: consistent layer time PR 4. The single-filament time tower: with the mode on, a Bambu-style (Type 1)
     // prime tower is printed on every layer even with one filament, last in each controlled layer; its loops are

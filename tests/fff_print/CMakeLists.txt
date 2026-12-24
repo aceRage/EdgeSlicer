@@ -183,6 +183,7 @@ add_executable(${_TEST_NAME}_tests
 	test_layer_time_smoothing_filament.cpp
 	test_layer_time_spread_gcode.cpp
 	test_consistent_layer_time.cpp
+	test_consistent_layer_time_dip.cpp
 	)
 # libslic3r_cgal links CGAL privately, so the GMP/MPFR libraries are needed at link time.
 # They are not propagated to this test target; find them under the deps prefix or the

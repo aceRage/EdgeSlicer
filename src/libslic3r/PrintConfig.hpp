@@ -3154,6 +3154,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Edge: consistent layer time PR 3, the wait for the rest of the target.
     ((ConfigOptionEnum<ConsistentLayerTimeWait>, consistent_layer_time_wait))
     ((ConfigOptionFloat,               consistent_layer_time_wait_retract))
+    // Edge: consistent layer time PR 8, the nozzle temperature dip during long waits (opt-in).
+    ((ConfigOptionInt,                 consistent_layer_time_dip))
+    ((ConfigOptionFloat,               consistent_layer_time_dip_min_wait))
     // Edge: consistent layer time PR 4, the single-filament time tower (Type 1 prime tower).
     ((ConfigOptionBool,                consistent_layer_time_tower))
     ((ConfigOptionInt,                 consistent_layer_time_tower_loops))
