@@ -383,8 +383,9 @@ void register_view_tools(CommandCatalog& catalog)
         "layer_time_logarithmic, fan_speed, temperature, pressure_advance), as a click on that combo does, and remembers "
         "it for the \"Last used\" preference. Needs a sliced Preview (same not_sliced / not_ready rules as the layer "
         "fields).\n"
-        "- `user_mode` switches Simple / Advanced (the Process tab's pages), as Preferences does; develop is not offered. "
-        "It may be given alone. While Developer mode is on, user_mode reads back develop.\n"
+        "- `user_mode` switches Simple / Advanced / Developer (the Process tab's pages), as Preferences does. develop "
+        "turns Preferences > Developer mode on (from Simple it also picks Advanced, where the Developer lines show); "
+        "simple and advanced turn Developer mode off. It may be given alone and reads back simple, advanced or develop.\n"
         "- On Prepare, `gizmo` opens the Move, Rotate or Scale tool on the selection (`none` closes the open tool).\n"
         "The reply reads the view back as app_state's `view` gives it: tab, user_mode, camera (type, zoom) and on the "
         "Preview view_type plus layers [first, last, count] with z [bottom, top] in mm. The 3D view draws a moment later: "
@@ -398,7 +399,7 @@ void register_view_tools(CommandCatalog& catalog)
                                                     "from the top left ([0.5, 0.5] = the middle), as the wheel does with Zoom to mouse position."}}},
                        {"gizmo", enum_prop({"none", "move", "rotate", "scale"}, "Prepare only: the tool to open on the selection.")},
                        {"view_type", preview_view_type_enum_prop()},
-                       {"user_mode", enum_prop({"simple", "advanced"}, "App user mode: Simple or Advanced (Process pages).")},
+                       {"user_mode", enum_prop({"simple", "advanced", "develop"}, "App user mode: Simple, Advanced or Developer (Process pages).")},
                        {"layer", {{"type", "integer"}, {"minimum", 1}, {"description", "Preview: show layers up to this one (1-based)."}}},
                        {"layer_range", {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 1}}}, {"minItems", 2}, {"maxItems", 2},
                                         {"description", "Preview: [first, last] layers, 1-based."}}},
@@ -434,8 +435,8 @@ void register_view_tools(CommandCatalog& catalog)
                 if (!GCodeViewer::view_type_from_config_name(view_type, parsed))
                     fail("invalid_argument", "view_type is not a known Preview colour-by name");
             }
-            if (!user_mode.empty() && user_mode != "simple" && user_mode != "advanced")
-                fail("invalid_argument", "user_mode is simple or advanced");
+            if (!user_mode.empty() && user_mode != "simple" && user_mode != "advanced" && user_mode != "develop")
+                fail("invalid_argument", "user_mode is simple, advanced or develop");
             if (tab.empty() && gizmo.empty() && camera.empty() && fit.empty() && !zoomed && !layers && view_type.empty() &&
                 user_mode.empty())
                 fail("invalid_argument", "Give tab, or a camera, layer, view_type, user_mode or gizmo field");
@@ -457,9 +458,22 @@ void register_view_tools(CommandCatalog& catalog)
                                      need_canvas] {
                 json out = json::object();
                 if (!user_mode.empty()) {
-                    const int mode = user_mode == "advanced" ? int(comAdvanced) : int(comSimple);
-                    if (wxGetApp().get_mode_str() != user_mode)
+                    // Edge (MCP gaps-08): develop is Preferences > Developer mode on top of Advanced (save_mode(comDevelop)
+                    // sets both); simple / advanced turn the flag off, so a check can enter and leave Developer mode.
+                    const int mode = user_mode == "develop"  ? int(comDevelop) :
+                                     user_mode == "advanced" ? int(comAdvanced) :
+                                                               int(comSimple);
+                    const bool dev_before = wxGetApp().developer_mode_on();
+                    // Simple with the Developer flag on already reads simple: the flag still has to go.
+                    if (wxGetApp().get_mode_str() != user_mode || (mode != int(comDevelop) && dev_before)) {
+                        if (mode != int(comDevelop))
+                            wxGetApp().app_config->set_bool("developer_mode", false);
                         wxGetApp().save_mode(mode);
+                    }
+                    // The Work List tab comes and goes with Developer mode, as with the Preferences checkbox.
+                    if (dev_before != wxGetApp().developer_mode_on())
+                        if (MainFrame* mf = wxGetApp().mainframe)
+                            mf->update_worklist_tab();
                     out["user_mode"] = wxGetApp().get_mode_str();
                 }
                 if (!need_canvas)
