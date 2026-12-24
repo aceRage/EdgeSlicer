@@ -401,8 +401,10 @@ std::wstring             win_last_package_sid_string_for_testing();
 // Drop in-memory grant state without revoking or deleting the journal (crash simulation).
 void win_abandon_grants_for_testing();
 // The lock around every DACL edit, the lock of one journal file, and how long one start, close or
-// sweep waits for them (0: the built-in limits).
+// sweep waits for them (0: the built-in limits). A test that holds the first one for long gives it a name
+// of its own ("" = the real one), so it does not hold up test processes beside it.
 std::wstring win_acl_edit_mutex_name_for_testing();
+void         win_set_acl_edit_mutex_name_for_testing(const std::wstring& name);
 std::wstring win_acl_journal_mutex_name_for_testing(const std::string& journal);
 void         win_set_acl_wait_for_testing(unsigned ms);
 bool win_path_has_low_integrity_label(const std::string& path);

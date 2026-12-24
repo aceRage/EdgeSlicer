@@ -332,14 +332,21 @@ bool wait_for_acl_lock(HANDLE mutex, const char* what)
     return false;
 }
 
+std::mutex   g_acl_edit_mutex_guard;
+std::wstring g_acl_edit_mutex_name = k_acl_edit_mutex; // changed by tests only
+
 // Opened once and kept for the life of the process.
 HANDLE acl_edit_mutex()
 {
-    static std::mutex           s_mutex;
     static HANDLE               s_handle = nullptr;
-    std::lock_guard<std::mutex> lock(s_mutex);
-    if (s_handle != nullptr)
+    static std::wstring         s_name;
+    std::lock_guard<std::mutex> lock(g_acl_edit_mutex_guard);
+    if (s_handle != nullptr && s_name == g_acl_edit_mutex_name)
         return s_handle;
+    if (s_handle != nullptr)
+        ::CloseHandle(s_handle);
+    s_handle = nullptr;
+    s_name   = g_acl_edit_mutex_name;
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(k_acl_edit_mutex_sddl, SDDL_REVISION_1, &sd, nullptr) || sd == nullptr) {
         log_win32_failure("edit lock security descriptor", "", ::GetLastError());
@@ -348,7 +355,7 @@ HANDLE acl_edit_mutex()
     SECURITY_ATTRIBUTES sa{};
     sa.nLength              = sizeof(sa);
     sa.lpSecurityDescriptor = sd;
-    s_handle                = ::CreateMutexExW(&sa, k_acl_edit_mutex, 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
+    s_handle                = ::CreateMutexExW(&sa, s_name.c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
     const DWORD err         = ::GetLastError();
     ::LocalFree(sd);
     if (s_handle == nullptr)
@@ -2289,6 +2296,12 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
     const auto          prepare_start    = std::chrono::steady_clock::now();
     clear_win_state();
     sweep_win_acl_journal();
+    // Out of time already: stop before this start writes the journal. What the sweep could not take back
+    // may be this very plugin's, and a new session replaces the one with the same SID.
+    if (acl_wait_timed_out()) {
+        error = "AppContainer ACL lock timed out before the first grant";
+        return false;
+    }
     const long long revoke_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - prepare_start).count();
     struct PrepareTimer
@@ -3074,7 +3087,17 @@ void win_abandon_grants_for_testing()
     release_win_handles();
 }
 
-std::wstring win_acl_edit_mutex_name_for_testing() { return k_acl_edit_mutex; }
+std::wstring win_acl_edit_mutex_name_for_testing()
+{
+    std::lock_guard<std::mutex> lock(g_acl_edit_mutex_guard);
+    return g_acl_edit_mutex_name;
+}
+
+void win_set_acl_edit_mutex_name_for_testing(const std::wstring& name)
+{
+    std::lock_guard<std::mutex> lock(g_acl_edit_mutex_guard);
+    g_acl_edit_mutex_name = name.empty() ? std::wstring(k_acl_edit_mutex) : name;
+}
 
 std::wstring win_acl_journal_mutex_name_for_testing(const std::string& journal) { return journal_mutex_name(journal); }
 

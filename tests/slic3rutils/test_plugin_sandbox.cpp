@@ -4491,6 +4491,12 @@ TEST_CASE("AppContainer ACL lock: a hung EdgeSlicer costs a bounded wait, a refu
     const auto probe = plugin_ipc::probe_os_sandbox();
     if (!probe.appcontainer)
         SKIP("AppContainer unavailable: " + probe.reason);
+    // Its own lock: other test processes run beside this one and use the real one.
+    struct OwnLockName
+    {
+        OwnLockName() { plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L"Global\\EdgeSlicer.test_acl_edit_" + std::to_wstring(::GetCurrentProcessId())); }
+        ~OwnLockName() { plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L""); }
+    } own_lock_name;
     ScopedDataDir      data("plugin-sandbox-acl-lock");
     ScopedTemporaryDir tmp("orca-acl-lock");
     const fs::path     dir_a = tmp.path() / "a";
@@ -4517,7 +4523,8 @@ TEST_CASE("AppContainer ACL lock: a hung EdgeSlicer costs a bounded wait, a refu
         REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error));
         LocalSid sid_a(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
         REQUIRE(path_dacl_has_sid((dir_a / "sub").string(), sid_a.sid));
-        const std::string journal = plugin_ipc::win_acl_journal_path_for_testing();
+        const std::wstring package_a = plugin_ipc::win_current_package_sid_string_for_testing();
+        const std::string  journal = plugin_ipc::win_acl_journal_path_for_testing();
 
         ScopedAclWait short_wait(400);
         LockHolder    other(plugin_ipc::win_acl_edit_mutex_name_for_testing());
@@ -4532,8 +4539,7 @@ TEST_CASE("AppContainer ACL lock: a hung EdgeSlicer costs a bounded wait, a refu
         CHECK_FALSE(ok);
         INFO(error);
         CHECK(error.find("Another EdgeSlicer") != std::string::npos);
-        LocalSid sid_b(plugin_ipc::win_last_package_sid_string_for_testing().c_str());
-        CHECK_FALSE(path_dacl_has_sid(dir_b.string(), sid_b.sid));
+        CHECK(plugin_ipc::win_last_package_sid_string_for_testing() == package_a); // it did not get as far as a package
         // The installer's command says so too.
         std::vector<std::string> report;
         CHECK_FALSE(plugin_ipc::install_shared_runtime_acl(dir_b.string(), report));
@@ -4541,12 +4547,34 @@ TEST_CASE("AppContainer ACL lock: a hung EdgeSlicer costs a bounded wait, a refu
         // Free again: the next start works and first takes back what the close left.
         other.let_go(true);
         REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_b, error));
+        LocalSid sid_b(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
         CHECK(path_dacl_has_sid((dir_b / "sub").string(), sid_b.sid));
         CHECK_FALSE(path_dacl_has_sid(dir_a.string(), sid_a.sid));
         CHECK_FALSE(path_dacl_has_sid((dir_a / "sub").string(), sid_a.sid));
         plugin_ipc::close_parent_sandbox();
         CHECK_FALSE(path_dacl_has_sid(dir_b.string(), sid_b.sid));
         CHECK_FALSE(journal_file_exists(journal));
+    }
+    SECTION("the same plugin starts again while the lock is held")
+    {
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error));
+        LocalSid sid_a(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+        ScopedAclWait short_wait(400);
+        LockHolder    other(plugin_ipc::win_acl_edit_mutex_name_for_testing());
+        REQUIRE(other.holding());
+        plugin_ipc::close_parent_sandbox(); // leaves dir_a's grant to the journal
+        plugin_ipc::SandboxSpec again = spec_a;
+        again.extra_paths.clear();
+        again.extra_paths.push_back({dir_b.string(), false, false});
+        // Refused, and the journal still knows dir_a: this start has the same SID.
+        CHECK_FALSE(plugin_ipc::prepare_parent_sandbox(again, error));
+        CHECK(path_dacl_has_sid(dir_a.string(), sid_a.sid));
+        other.let_go(true);
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(again, error));
+        CHECK_FALSE(path_dacl_has_sid(dir_a.string(), sid_a.sid));
+        CHECK(path_dacl_has_sid(dir_b.string(), sid_a.sid));
+        plugin_ipc::close_parent_sandbox();
+        CHECK_FALSE(path_dacl_has_sid(dir_b.string(), sid_a.sid));
     }
     SECTION("the folder lock of an EdgeSlicer that died")
     {
@@ -4669,8 +4697,26 @@ class Pkg(orca.base):
     CHECK(message.find("read=err5") != std::string::npos);
     // Creating the name gives the helper an object in its package's own namespace, or nothing. It owns and
     // keeps whatever it got, so EdgeSlicer could not take the lock now if that were the real one.
-    HANDLE real = ::OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, plugin_ipc::win_acl_edit_mutex_name_for_testing().c_str());
+    HANDLE real = ::OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE | READ_CONTROL, FALSE, plugin_ipc::win_acl_edit_mutex_name_for_testing().c_str());
     REQUIRE(real != nullptr);
+    // What the lock on this PC really allows: signed-in users to wait and release, no package at all.
+    PSECURITY_DESCRIPTOR real_sd   = nullptr;
+    LPWSTR               real_text = nullptr;
+    const DWORD real_sd_rc = ::GetSecurityInfo(real, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, nullptr, nullptr,
+                                               nullptr, nullptr, &real_sd);
+    if (real_sd_rc == ERROR_SUCCESS)
+        ::ConvertSecurityDescriptorToStringSecurityDescriptorW(real_sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
+                                                               &real_text, nullptr);
+    const std::string real_sddl = real_text != nullptr ? boost::nowide::narrow(real_text) : std::string();
+    if (real_text != nullptr)
+        ::LocalFree(real_text);
+    if (real_sd != nullptr)
+        ::LocalFree(real_sd);
+    INFO("lock permissions: " << real_sd_rc << " " << real_sddl);
+    CHECK(real_sddl.find("(A;;0x100001;;;AU)") != std::string::npos);
+    CHECK(real_sddl.find(";;;AC)") == std::string::npos);
+    CHECK(real_sddl.find("S-1-15-") == std::string::npos);
+    CHECK(real_sddl.find(";;;ME)") != std::string::npos);
     const DWORD real_wait = ::WaitForSingleObject(real, 10000); // another test process may be editing
     if (real_wait == WAIT_OBJECT_0 || real_wait == WAIT_ABANDONED)
         ::ReleaseMutex(real);
