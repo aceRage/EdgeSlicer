@@ -192,6 +192,15 @@ Message parse_message(const std::string& raw)
                 body["quiet_hours"] = { { "start_min", a }, { "end_min", b } };
             }
         }
+        // PR 10: the hidden dispatcher switch (the page showed its warning first).
+        if (j.contains("hidden_dispatcher")) {
+            if (!j["hidden_dispatcher"].is_boolean()) return m;
+            body["hidden_dispatcher"] = j["hidden_dispatcher"];
+            if (j.contains("acknowledged")) {
+                if (!j["acknowledged"].is_boolean()) return m;
+                body["acknowledged"] = j["acknowledged"];
+            }
+        }
         if (body.size() == 1) return m;
         m.kind = Message::Kind::Settings;
         m.rev  = j["rev"].get<long long>();

@@ -241,6 +241,7 @@ add_executable(${_TEST_NAME}_tests
     worklist_cc1_tests.cpp
     worklist_bambu_tests.cpp
     worklist_phone_tests.cpp
+    worklist_dispatcher_tests.cpp
     moonraker_progress_tests.cpp
     printer_storage_tests.cpp
     elegoo_sdcp_files_tests.cpp

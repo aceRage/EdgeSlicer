@@ -38,6 +38,7 @@
 #include "slic3r/Utils/HubAnnounce.hpp"   // LAN discovery: the OS mDNS registration
 #include "slic3r/Utils/WorkListStore.hpp"   // the Work List's store and its /hub/worklist routes
 #include "slic3r/Utils/WorkListPhone.hpp"   // PR 9: the app's /r/<token>/worklist routes (D13)
+#include "slic3r/Utils/WorkListDispatcher.hpp" // PR 10: the hidden dispatcher's rules
 #include "slic3r/Utils/HubMoonrakerThumb.hpp" // a printer's own job picture when the archive has none
 #include "slic3r/Utils/HubMosaic.hpp"     // the TV wall's camera mosaic (one H.264 stream per page)       // SIGTERM/SIGINT/SIGHUP -> the tray's Quit, and the shutdown safety net
 
@@ -89,6 +90,7 @@
 #  include <iphlpapi.h>
 #  include <netioapi.h>
 #  include <windows.h>
+#  include <psapi.h>
 #  pragma comment(lib, "iphlpapi.lib")
 #else
 #  include <cerrno>
@@ -4780,6 +4782,8 @@ struct Instance
     bool        needs_attention { false };
     std::string attention_reason;
     bool        alive { false };
+    bool        dispatcher { false };            // Work List PR 10: a hidden dispatcher a hub started
+    bool        settled { true };                // a dispatcher: its start-up (the first-run check) has run
 };
 
 class HubServer
@@ -4848,8 +4852,15 @@ public:
     std::pair<int, std::string> instance_post(long pid, const std::string& sub, const std::string& form = std::string());
     // Work List PR 5: hand a Start's ticket to a slicer window (the one that asked, else any live one).
     // `only`: hand it to prefer_pid and to no other window (PR 8b, a Bambu automatic start).
-    bool worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why, bool only = false);
-    bool worklist_executor_available(long prefer_pid);
+    // PR 10: `exclude_dispatchers` keeps the hidden dispatcher out (a person's Start); `taken_by` gets
+    // the pid that took the ticket.
+    bool worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why, bool only = false, bool exclude_dispatchers = false,
+                           long* taken_by = nullptr);
+    bool worklist_executor_available(long prefer_pid, bool exclude_dispatchers = false);
+    // Work List PR 10: the hidden dispatcher (WorkListDispatcher.hpp). `full` after a printer poll
+    // (spawn / keep / quit decisions); otherwise only whether it is still running (every loop round).
+    void worklist_dispatcher_tick(bool full);
+    void worklist_dispatcher_ended_locked(long long now, const std::string& how);
     // A job is being sent or printing: the printer rows are asked for watched status.
     bool worklist_watching();
     // Work List PR 7: one scheduler tick after the printer poll (automatic starts, notifications).
@@ -5002,6 +5013,27 @@ private:
 
     std::mutex                     m_mutex;
     std::unique_ptr<WorkList::Store> m_worklist; // <datadir>/hub/worklist, made in start()
+    // Work List PR 10: the one hidden dispatcher this hub started (loop thread; m_wl_disp_mutex).
+    struct WlDispatcher
+    {
+        long                          pid { 0 };
+        void*                         process { nullptr }; // Windows: its handle, so only that process is ever stopped
+        WorkListDispatcher::Life      life;
+        std::vector<std::string>      tickets;     // the Work List tickets it took
+        std::string                   signature;   // what it was started for
+        std::string                   verdict;     // the last life verdict logged
+        std::uint64_t                 mem_registered { 0 }, mem_last { 0 }, mem_peak { 0 };
+    };
+    std::mutex                       m_wl_disp_mutex;
+    WlDispatcher                     m_wl_disp;
+    long long                        m_wl_disp_last_end { 0 };
+    int                              m_wl_disp_idle_runs { 0 };
+    std::string                      m_wl_disp_last_sig;
+    std::string                      m_wl_disp_last_spawn_verdict; // logged on change only
+    void*                            m_wl_disp_job { nullptr };    // Windows: kill-on-close job, so it never outlives the hub
+    // Follow-up on #1566: a dispatcher asked for attention (first-run setup, no printer...). No other
+    // is started until a window is opened on this PC (a person can fix it there) or the setting goes off.
+    std::string                      m_wl_disp_attention;
     std::string                    m_token;
     // The last few links this hub replaced. They authenticate nothing - they exist so a phone
     // that still has one is told what happened instead of getting a bare 404.
@@ -8217,6 +8249,8 @@ std::vector<Instance> HubServer::instances(bool probe)
             inst.hidden  = j.value("hidden", false);
             inst.needs_attention  = j.value("needs_attention", false);
             inst.attention_reason = j.value("attention_reason", "");
+            inst.dispatcher       = j.value("dispatcher", false);
+            inst.settled          = j.value("settled", !inst.dispatcher); // a dispatcher says so once its start-up ran
             inst.title   = j.value("title", "");
             inst.path    = j.value("path", "");
         } catch (...) {}
@@ -8277,6 +8311,7 @@ json HubServer::instances_json()
         ji["hidden"]  = inst.hidden;
         ji["needs_attention"]  = inst.needs_attention;
         ji["attention_reason"] = inst.attention_reason;
+        ji["dispatcher"]       = inst.dispatcher; // PR 10: the Work List's hidden sender, not a window to work in
         j["instances"].push_back(ji);
     }
     return j;
@@ -8574,20 +8609,27 @@ std::pair<int, std::string> HubServer::instance_post(long pid, const std::string
     return { status, body };
 }
 
-bool HubServer::worklist_executor_available(long prefer_pid)
+bool HubServer::worklist_executor_available(long prefer_pid, bool exclude_dispatchers)
 {
     for (const Instance& inst : instances(false))
-        if (inst.alive && inst.port > 0 && (prefer_pid <= 0 || inst.pid == prefer_pid)) return true;
+        if (inst.alive && inst.port > 0 && !(exclude_dispatchers && inst.dispatcher) &&
+            WorkListDispatcher::takes_tickets(inst.dispatcher, inst.settled, inst.needs_attention) && (prefer_pid <= 0 || inst.pid == prefer_pid))
+            return true;
     // The window that asked is gone: any other live window may execute it.
-    if (prefer_pid > 0) return worklist_executor_available(0);
+    if (prefer_pid > 0) return worklist_executor_available(0, exclude_dispatchers);
     return false;
 }
 
-bool HubServer::worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why, bool only)
+bool HubServer::worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why, bool only, bool exclude_dispatchers, long* taken_by)
 {
+    if (taken_by) *taken_by = 0;
     std::vector<long> order;
     for (const Instance& inst : instances(false))
         if (inst.alive && inst.port > 0) {
+            // PR 10: a person's Start never goes to the hidden dispatcher (it runs automatic starts only).
+            if (exclude_dispatchers && inst.dispatcher) continue;
+            // Follow-up on #1566: never one still starting up, or one that asked for attention.
+            if (!WorkListDispatcher::takes_tickets(inst.dispatcher, inst.settled, inst.needs_attention)) continue;
             if (inst.pid == prefer_pid) order.insert(order.begin(), inst.pid);
             else if (!only) order.push_back(inst.pid);
         }
@@ -8601,6 +8643,7 @@ bool HubServer::worklist_dispatch(long prefer_pid, const std::string& ticket, st
         const auto res = instance_post(pid, "/api/worklist/dispatch", "ticket=" + ticket);
         if (res.first == 202 || res.first == 200) {
             BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List dispatch taken by pid " << pid;
+            if (taken_by) *taken_by = pid;
             return true;
         }
         const json b = json::parse(res.second, nullptr, false);
@@ -8653,9 +8696,20 @@ void HubServer::worklist_auto_tick()
         std::string why;
         // PR 8b: a Bambu start goes only to the window that has the printer selected and connected.
         if (tick.only_pid > 0) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List automatic start only for pid " << tick.only_pid;
-        if (!worklist_dispatch(tick.only_pid, tick.ticket, why, tick.only_pid > 0)) {
+        long taken_by = 0;
+        if (!worklist_dispatch(tick.only_pid, tick.ticket, why, tick.only_pid > 0, false, &taken_by)) {
             BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start not delivered: " << why;
             m_worklist->dispatch_undelivered(tick.ticket, why, (WorkList::Time) std::time(nullptr));
+        } else {
+            // PR 10: the hidden dispatcher took it. Remembered, so that if it ends before it answers,
+            // the job is settled at once (Unknown and the lane paused once it had redeemed the ticket).
+            std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+            if (m_wl_disp.pid > 0 && taken_by == m_wl_disp.pid) {
+                m_wl_disp.tickets.push_back(tick.ticket);
+                m_wl_disp.life.last_work = (long long) std::time(nullptr);
+                BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List automatic start of job " << tick.job_id << " is sent by the hidden dispatcher pid "
+                                        << taken_by;
+            }
         }
     }
     for (json& e : m_worklist->take_notices()) {
@@ -8668,6 +8722,313 @@ void HubServer::worklist_auto_tick()
         e["instance"] = 0;
         try { accept_event(e); } catch (...) {}
     }
+}
+
+// ---- Work List PR 10: the hidden dispatcher ---------------------------------------------------------------
+// With the setting on (WorkList::Settings::hidden_dispatcher, PC only) and no EdgeSlicer window open,
+// the hub starts ONE hidden EdgeSlicer of its own for automatic jobs that wait only for a window
+// (WorkListDispatcher::jobs_needing_window). It is an ordinary executor: auto_tick still decides each
+// start on its fresh rows and writes Sending first; the process runs the executor path in the PR 8b
+// deny scope and takes automatic tickets only. It is tracked by its process handle; only that process
+// is ever stopped, by /api/quit first and by force only past its limits (WorkListDispatcher::
+// life_verdict). Its memory is logged when it comes up and when it ends.
+
+static std::uint64_t wl_process_memory(void* process, std::uint64_t* peak)
+{
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS pmc = {};
+    pmc.cb = sizeof(pmc);
+    if (process && ::GetProcessMemoryInfo((HANDLE) process, &pmc, sizeof(pmc))) {
+        if (peak) *peak = (std::uint64_t) pmc.PeakWorkingSetSize;
+        return (std::uint64_t) pmc.WorkingSetSize;
+    }
+#else
+    (void) process; (void) peak;
+#endif
+    return 0;
+}
+
+static std::string wl_mb(std::uint64_t bytes) { return bytes == 0 ? std::string("n/a") : std::to_string(bytes >> 20) + " MB"; }
+
+// Whether the process behind `process` (Windows: the handle we kept) still runs. Elsewhere only the pid.
+static bool wl_process_running(void* process, long pid)
+{
+#ifdef _WIN32
+    if (!process) return false;
+    return ::WaitForSingleObject((HANDLE) process, 0) == WAIT_TIMEOUT;
+#else
+    (void) process;
+    return pid_alive(pid);
+#endif
+}
+
+static int wl_local_minute(WorkList::Time now)
+{
+    std::time_t t = (std::time_t) now;
+    std::tm     lt {};
+#ifdef _WIN32
+    localtime_s(&lt, &t);
+#else
+    localtime_r(&t, &lt);
+#endif
+    return lt.tm_hour * 60 + lt.tm_min;
+}
+
+// The dispatcher is gone (it exited, was stopped, or crashed): every ticket it took and did not
+// answer is settled now - a redeemed one is Unknown and its lane paused (the send may have reached
+// the printer), one it never redeemed failed with nothing sent. Never re-sent by itself.
+void HubServer::worklist_dispatcher_ended_locked(long long now, const std::string& how)
+{
+    WlDispatcher& d = m_wl_disp;
+    if (d.pid <= 0) return;
+    unsigned long code = 0;
+#ifdef _WIN32
+    if (d.process) {
+        DWORD c = 0;
+        if (::GetExitCodeProcess((HANDLE) d.process, &c)) code = c;
+    }
+#endif
+    int open = 0;
+    for (const std::string& t : d.tickets)
+        if (m_worklist && m_worklist->ticket_open(t, (WorkList::Time) now)) {
+            ++open;
+            m_worklist->dispatch_undelivered(t, "The hidden EdgeSlicer that was sending this job stopped before it answered. Check the printer.",
+                                             (WorkList::Time) now);
+        }
+    const bool delivered = !d.tickets.empty() && open == 0;
+    BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher pid " << d.pid << " ended (" << how << ", exit code " << code << ") after "
+                            << (now - d.life.spawned) << " s; " << d.tickets.size() << " start(s) handed to it, " << open
+                            << " unanswered; memory at start " << wl_mb(d.mem_registered) << ", last " << wl_mb(d.mem_last) << ", peak "
+                            << wl_mb(d.mem_peak);
+    if (open > 0)
+        BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List: " << open
+                                   << " start(s) the hidden dispatcher had not answered are settled (Unknown and the lane paused if it had begun)";
+#ifdef _WIN32
+    if (d.process) ::CloseHandle((HANDLE) d.process);
+#endif
+    m_wl_disp_last_end  = now;
+    m_wl_disp_idle_runs = WorkListDispatcher::next_idle_runs(m_wl_disp_idle_runs, delivered);
+    m_wl_disp_last_sig  = d.signature;
+    d                   = WlDispatcher();
+}
+
+void HubServer::worklist_dispatcher_tick(bool full)
+{
+    if (!m_worklist) return;
+    const long long now = now_unix();
+    {
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        if (m_wl_disp.pid > 0 && !wl_process_running(m_wl_disp.process, m_wl_disp.pid)) worklist_dispatcher_ended_locked(now, "exited");
+    }
+    if (!full) return;
+
+    // Who is there: our dispatcher (registered yet?), a dispatcher an earlier hub started (its marker),
+    // and the windows a person can use, counting slicers that were started and have not registered.
+    instances_in_flight(); // prunes the recent spawns
+    long   mine = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        mine = m_wl_disp.pid;
+    }
+    bool     registered = false, orphan = false, hidden = true, attention = false;
+    std::string path, attention_reason;
+    int      windows = 0;
+    std::vector<Instance> live = instances(false);
+    for (const Instance& inst : live) {
+        if (inst.pid == mine && mine > 0) {
+            registered       = true;
+            hidden           = inst.hidden;
+            path             = inst.path;
+            attention        = inst.needs_attention;
+            attention_reason = inst.attention_reason;
+        } else if (inst.dispatcher) {
+            orphan = true;
+        } else {
+            ++windows;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto& s : m_recent_spawns)
+            if (s.first != mine && std::none_of(live.begin(), live.end(), [&](const Instance& i) { return i.pid == s.first; })) ++windows;
+    }
+
+    json rows = printers_json();
+    for (json& row : rows) worklist_canonical_row(row);
+    const WorkList::Time                 wnow = (WorkList::Time) now;
+    const WorkList::Store::DispatcherNeed need = m_worklist->dispatcher_need(rows, wnow, wl_local_minute(wnow));
+    const bool                           enabled = m_worklist->hidden_dispatcher_on();
+
+    // Follow-up on #1566: can a hidden EdgeSlicer work on this data dir at all? Not before the first-run
+    // setup is finished (it would stop at the wizard), and not after one asked for attention, until a
+    // window is opened here. The settings file is only read (shared, like the access codes).
+    std::string block;
+    if (enabled) {
+        std::string conf_text;
+        const bool  conf_read = read_whole_file_shared((fs::path(data_dir()) / (SLIC3R_APP_KEY ".conf")).string(), conf_text);
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        if (windows > 0) m_wl_disp_attention.clear(); // a person opened EdgeSlicer here: they can see to it
+        if (registered && attention && m_wl_disp_attention.empty()) {
+            m_wl_disp_attention = attention_reason.empty() ? std::string("it asked for attention") : attention_reason;
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List hidden dispatcher pid " << mine << " asked for attention (" << m_wl_disp_attention
+                                       << "); no other is started until an EdgeSlicer window is opened on this PC";
+        }
+        block = WorkListDispatcher::spawn_block(conf_read, conf_read && WorkListDispatcher::setup_finished(conf_text), m_wl_disp_attention);
+    } else {
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        m_wl_disp_attention.clear();
+    }
+    m_worklist->set_dispatcher_blocked(block);
+
+    std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+    WlDispatcher& d = m_wl_disp;
+    if (d.pid > 0) {
+        std::uint64_t peak = 0;
+        const std::uint64_t mem = wl_process_memory(d.process, &peak);
+        if (mem > 0) d.mem_last = mem;
+        if (peak > d.mem_peak) d.mem_peak = peak;
+        if (registered && d.life.registered <= 0) {
+            d.life.registered = now;
+            d.mem_registered  = mem;
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher pid " << d.pid << " is up after " << (now - d.life.spawned)
+                                    << " s, memory " << wl_mb(mem);
+        }
+        WorkListDispatcher::LifeInput in;
+        in.now       = now;
+        in.busy      = std::any_of(d.tickets.begin(), d.tickets.end(), [&](const std::string& t) { return m_worklist->ticket_open(t, wnow); });
+        in.has_work  = need.transient;
+        in.windows   = windows;
+        in.attention = attention;
+        in.owned     = !registered || (hidden && path.empty());
+        in.memory    = d.mem_last;
+        in.enabled   = enabled;
+        if (in.busy || need.transient) d.life.last_work = now;
+        const WorkListDispatcher::Verdict v = WorkListDispatcher::life_verdict(d.life, in);
+        const std::string key = std::string(WorkListDispatcher::act_name(v.act)) + ":" + v.reason;
+        if (key != d.verdict) {
+            d.verdict = key;
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher pid " << d.pid << ": " << WorkListDispatcher::act_name(v.act) << " ("
+                                    << v.reason << (attention && !attention_reason.empty() ? ": " + attention_reason : std::string()) << ")";
+        }
+        switch (v.act) {
+        case WorkListDispatcher::Act::Keep: break;
+        case WorkListDispatcher::Act::Disown:
+            // A person showed it or opened a project in it: it is theirs now, never stopped by the hub.
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List hidden dispatcher pid " << d.pid
+                                       << " was taken over by a person; the hub no longer manages it";
+#ifdef _WIN32
+            if (d.process) ::CloseHandle((HANDLE) d.process);
+#endif
+            m_wl_disp_last_end  = now;
+            m_wl_disp_idle_runs = WorkListDispatcher::next_idle_runs(m_wl_disp_idle_runs, false);
+            m_wl_disp_last_sig  = d.signature;
+            d                   = WlDispatcher();
+            break;
+        case WorkListDispatcher::Act::Quit: {
+            d.life.quit_asked = now;
+            const long pid    = d.pid;
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List asks the hidden dispatcher pid " << pid << " to quit (" << v.reason << "), memory "
+                                    << wl_mb(d.mem_last) << ", peak " << wl_mb(d.mem_peak);
+            // Off this thread: a slicer that does not answer must not hold up the hub's loop. The
+            // request goes to that pid's own loopback port only.
+            spawn([this, pid]() {
+                try { instance_quit(pid, true); } catch (...) {}
+            });
+            break;
+        }
+        case WorkListDispatcher::Act::Kill: {
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List stops the hidden dispatcher pid " << d.pid << " (" << v.reason << "), memory "
+                                       << wl_mb(d.mem_last) << ", peak " << wl_mb(d.mem_peak);
+#ifdef _WIN32
+            // Only the process this hub started: its own handle, never a pid looked up again.
+            if (d.process) {
+                ::TerminateProcess((HANDLE) d.process, 1);
+                ::WaitForSingleObject((HANDLE) d.process, 5000);
+            }
+            if (!wl_process_running(d.process, d.pid)) worklist_dispatcher_ended_locked(now, "stopped: " + v.reason);
+#else
+            // No handle to trust here: a pid may have been reused. It is asked to quit and its own
+            // limit (SELF_LIMIT_S) ends it.
+            const long pid = d.pid;
+            spawn([this, pid]() {
+                try { instance_quit(pid, true); } catch (...) {}
+            });
+#endif
+            break;
+        }
+        }
+        return;
+    }
+
+    WorkListDispatcher::SpawnInput in;
+    in.now     = now;
+    in.enabled = enabled;
+#ifdef _WIN32
+    in.supported = true;
+#else
+    in.supported = false;
+#endif
+    in.dispatch_off     = worklist_dispatch_off();
+    in.windows          = windows;
+    in.dispatcher_alive = orphan;
+    in.wanted           = need.jobs.empty() ? std::string() : need.signature;
+    in.last_end         = m_wl_disp_last_end;
+    in.idle_runs        = m_wl_disp_idle_runs;
+    in.last_signature   = m_wl_disp_last_sig;
+    in.blocked          = block;
+    const WorkListDispatcher::Spawn verdict = WorkListDispatcher::should_spawn(in);
+    if (verdict != WorkListDispatcher::Spawn::Yes) {
+        // Logged when it changes, and only once there is something to say (the setting is on).
+        const std::string key = enabled ? std::string(WorkListDispatcher::spawn_name(verdict)) + ":" + std::to_string(need.jobs.size()) : std::string();
+        if (key != m_wl_disp_last_spawn_verdict) {
+            m_wl_disp_last_spawn_verdict = key;
+            if (enabled && !need.jobs.empty())
+                BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher not started (" << WorkListDispatcher::spawn_name(verdict)
+                                        << (verdict == WorkListDispatcher::Spawn::Blocked ? ": " + block : std::string()) << ") for "
+                                        << need.jobs.size() << " job(s) that wait for a window";
+        }
+        return;
+    }
+    m_wl_disp_last_spawn_verdict.clear();
+    std::vector<std::string> args = { current_exe(), "--datadir", data_dir() };
+    std::vector<std::pair<std::string, std::string>> env { { "SNORCA_NEW_INSTANCE", "1" }, { "SNORCA_HIDDEN", "1" }, { ENV_HUB_CHILD, "1" },
+                                                           { WorkListDispatcher::ENV, "1" } };
+    void* process = nullptr;
+    void* job     = nullptr;
+#ifdef _WIN32
+    // Its own kill-on-close job: the dispatcher never outlives this hub (a send cut by that is found
+    // in Sending at the next hub start and becomes Unknown).
+    if (!m_wl_disp_job) {
+        HANDLE hj = ::CreateJobObjectW(nullptr, nullptr);
+        if (hj) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli = {};
+            jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            ::SetInformationJobObject(hj, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+            m_wl_disp_job = hj;
+        }
+    }
+    job = m_wl_disp_job;
+#endif
+    const long pid = spawn_process(args, env, false, job, &process);
+    if (pid <= 0) {
+        BOOST_LOG_TRIVIAL(error) << "RemoteHub: Work List could not start a hidden dispatcher";
+        m_wl_disp_last_end  = now; // the gap before trying again
+        m_wl_disp_idle_runs = WorkListDispatcher::next_idle_runs(m_wl_disp_idle_runs, false);
+        m_wl_disp_last_sig  = in.wanted;
+        return;
+    }
+    d.pid          = pid;
+    d.process      = process;
+    d.life.spawned = now;
+    d.signature    = in.wanted;
+    {
+        std::lock_guard<std::mutex> l2(m_mutex);
+        m_recent_spawns.emplace_back(pid, now); // counts against the instance cap until it registers
+    }
+    std::string ids;
+    for (const std::string& id : need.jobs) ids += (ids.empty() ? "" : ", ") + id;
+    BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List started a hidden dispatcher pid " << pid << " for " << need.jobs.size() << " job(s) ("
+                            << ids << "); no EdgeSlicer window was open";
 }
 
 bool HubServer::instance_window(long pid, bool show) { return instance_post(pid, std::string("/api/window?show=") + (show ? "1" : "0")).first == 200; }
@@ -8770,7 +9131,20 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
             break;
         }
         case WorkList::Route::Kind::Resume: out = m_worklist->resume_lane(percent_decode(route.id), b, "desktop"); break;
-        case WorkList::Route::Kind::Settings: out = m_worklist->set_settings(b, "desktop"); break;
+        case WorkList::Route::Kind::Settings:
+#ifndef _WIN32
+            // PR 10: the hidden dispatcher is Windows-only in this version (it is tracked and stopped by
+            // its process handle).
+            if (b.is_object() && b.contains("hidden_dispatcher") && b["hidden_dispatcher"].is_boolean() && b["hidden_dispatcher"].get<bool>()) {
+                out = WorkList::Reply{ 409, json{ { "error", "Starting a hidden EdgeSlicer for automatic jobs is not available on this system yet." },
+                                                  { "code", "not_available" } } };
+                break;
+            }
+#endif
+            out = m_worklist->set_settings(b, "desktop");
+            if (out.status == 200 && b.is_object() && b.contains("hidden_dispatcher"))
+                BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher setting " << (m_worklist->hidden_dispatcher_on() ? "on" : "off");
+            break;
         case WorkList::Route::Kind::Redeem: out = m_worklist->redeem(b, now); break;
         case WorkList::Route::Kind::Outcome: out = m_worklist->outcome(route.id, b, now); break;
         case WorkList::Route::Kind::HandOff: out = m_worklist->hand_off(route.id, b, now); break;
@@ -8802,11 +9176,13 @@ WorkList::Reply HubServer::worklist_start(const std::string& job_id, const json&
     // The row is at most one poll (10 s) old: the open tab (or the app's list) keeps the rows watched.
     json rows = printers_json();
     for (json& row : rows) worklist_canonical_row(row);
-    WorkList::Reply out = m_worklist->start(job_id, b, printer.empty() ? json() : printer_row(printer), worklist_executor_available(prefer_pid), now, rows);
+    // PR 10: a person's Start goes to a window a person can see, never to the hidden dispatcher.
+    WorkList::Reply out = m_worklist->start(job_id, b, printer.empty() ? json() : printer_row(printer), worklist_executor_available(prefer_pid, true), now,
+                                            rows);
     if (out.status == 200) {
         const std::string ticket = out.body.value("ticket", std::string());
         std::string       why;
-        if (!worklist_dispatch(prefer_pid, ticket, why)) {
+        if (!worklist_dispatch(prefer_pid, ticket, why, false, true)) {
             m_worklist->dispatch_undelivered(ticket, why, (WorkList::Time) std::time(nullptr));
             out = WorkList::Reply{ 503, json{ { "error", why }, { "code", "not_delivered" } } };
         } else {
@@ -9812,6 +10188,12 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
         for (const Instance& inst : instances(false))
             if (inst.pid == pid) target = inst;
         if (!target.alive) { respond_json(client, 404, json_error("no such slicer instance")); return; }
+        // Work List PR 10: the hidden dispatcher only sends Work List jobs; nobody works in it from the
+        // phone (it would be stopped under them). Its status stays readable.
+        if (target.dispatcher && sub != "/api/info") {
+            respond_json(client, 409, json_error("this hidden EdgeSlicer only sends Work List jobs; open a window to work"));
+            return;
+        }
         const std::string base = "http://127.0.0.1:" + std::to_string(target.port);
         // paint_v1 (H2): the tablet's paint for a session (/apply), and its spray (/spray, paint_v1_spray). Spooled like an upload - a painted object's
         // body is MBs and the proxy takes 64 KiB - then handed to the slicer, which reads it once and
@@ -10344,6 +10726,9 @@ void HubServer::loop(bool idle_exit)
         if (m_quit) break;
         flush_logs(); // the file sink buffers; keep hub.log readable while we run
         reap_go2rtc();
+        // Work List PR 10: a hidden dispatcher that ended (or crashed) mid-send is settled within a
+        // round, not after the send deadline.
+        try { worklist_dispatcher_tick(false); } catch (...) {}
         // A hub whose install folder was deleted under it (a scratch test copy that was removed)
         // would serve blank pages for days and be reused by the next slicer. Two stats every
         // SELF_CHECK_INTERVAL_S; when the executable or the web pages are gone on consecutive looks
@@ -10381,6 +10766,7 @@ void HubServer::loop(bool idle_exit)
                     if (changed > 0) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List followed " << changed << " job(s)";
                 } catch (...) {}
                 try { worklist_auto_tick(); } catch (...) {} // PR 7: automatic starts
+                try { worklist_dispatcher_tick(true); } catch (...) {} // PR 10: the hidden dispatcher
             }
             try { sweep_derived(); } catch (...) {}
             // Hub-driven Live Activity updates for the phones that turned them on: decided right
@@ -10401,7 +10787,11 @@ void HubServer::loop(bool idle_exit)
             std::lock_guard<std::mutex> lock(m_mutex);
             phone = m_phone;
         }
-        const bool busy = phone || !instances(false).empty();
+        // PR 10: with the hidden dispatcher switched on, armed automatic jobs (and sends or prints to
+        // follow) keep the hub up with no window open; it may start the dispatcher for them.
+        bool worklist_keeps = false;
+        try { worklist_keeps = m_worklist && m_worklist->keeps_hub((WorkList::Time) std::time(nullptr)); } catch (...) {}
+        const bool busy = phone || !instances(false).empty() || worklist_keeps;
         const auto now  = std::chrono::steady_clock::now();
         if (busy) idle_since = now;
         else if (now - idle_since > std::chrono::seconds(IDLE_EXIT_SECONDS)) {

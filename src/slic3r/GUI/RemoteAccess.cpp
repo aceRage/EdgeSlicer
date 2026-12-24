@@ -27,6 +27,7 @@
 #include "RemoteSend.hpp"
 #include "WorkListAddPlate.hpp"
 #include "slic3r/Utils/WorkListDispatch.hpp"
+#include "slic3r/Utils/WorkListDispatcher.hpp"
 #include "slic3r/Utils/WorkList.hpp"
 #include "RemoteSliceV1.hpp"
 #include "LibVGCode/LibVGCodeWrapper.hpp"
@@ -211,6 +212,42 @@ struct WlAutoDenyScope
     ~WlAutoDenyScope() { --s_deny_depth; }
 };
 
+bool RemoteAccess::dispatcher_marker()
+{
+    static const bool on = []() {
+        const char* v = std::getenv(WorkListDispatcher::ENV);
+        return v != nullptr && std::string(v) == "1";
+    }();
+    return on;
+}
+
+bool RemoteAccess::is_dispatcher() { return dispatcher_marker() && hidden(); }
+
+void RemoteAccess::dispatcher_self_check()
+{
+    if (!dispatcher_marker()) return;
+    static const long long started = (long long) std::time(nullptr);
+    static long long       last    = 0;
+    static bool            asked   = false;
+    const long long        now     = (long long) std::time(nullptr);
+    if (asked || now - last < 30) return;
+    last = now;
+    bool sending, hidden_now, project;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        sending    = m_send_running;
+        hidden_now = m_hidden;
+        project    = !m_path.empty();
+    }
+    if (!WorkListDispatcher::self_should_quit(now - started, sending, hidden_now, project)) return;
+    asked = true;
+    BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List hidden dispatcher ran " << (now - started)
+                               << " s, past its own limit; quitting (nothing is being sent)";
+    wxGetApp().CallAfter([]() {
+        if (wxGetApp().mainframe) wxGetApp().mainframe->request_quit(true);
+    });
+}
+
 RemoteAccess::Mode RemoteAccess::dialog_mode()
 {
     // Work List PR 8b: nothing approves a question during an automatic start, whatever else holds.
@@ -219,6 +256,9 @@ RemoteAccess::Mode RemoteAccess::dialog_mode()
         note_dialog_denied();
         return Mode::Background;
     }
+    // Work List PR 10: the hidden dispatcher answers nothing with Yes, ever (no Request mode, no agent
+    // test mode's open dialog that nobody would close).
+    if (RemoteAccess::get().is_dispatcher()) return Mode::Background;
     // MCP port: in agent test mode nothing answers a dialog on its own, not even one a phone-style
     // request opens. The dialog stays open, the MCP modal tracker lists it (app_state.dialogs) and the
     // agent decides. An answered dialog would also get no Exit on the tracker's hook, which would then
@@ -374,6 +414,10 @@ public:
         if (RemoteAccess::gui_closing())
             return;
         RemoteAccess::get().heartbeat_review(g_modal_depth);
+        // Work List PR 10: a hidden dispatcher's own time limit.
+        try {
+            RemoteAccess::get().dispatcher_self_check();
+        } catch (...) {}
         // The LAN reconnect tick rides here too. A LAN-mode Bambu printer's MQTT session used to be
         // re-established only by MonitorPanel::update, and only with a Bambu cloud login - so with
         // no account a dropped session stayed dropped until the user left the Device tab and came
@@ -455,6 +499,12 @@ void RemoteAccess::raise_attention(const std::string& reason, const char* kind)
         if (m_on) write_instance_file();
     }
     BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: needs attention (" << kind << "): " << reason;
+    // Work List PR 10: the hidden dispatcher never puts a window on the desktop; the hub sees the
+    // attention in its instance file and asks it to quit.
+    if (dispatcher_marker() && hidden()) {
+        BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: hidden dispatcher: the window is not shown; the hub will stop this instance";
+        return;
+    }
     if (hidden())
         show_window(reason);
 }
@@ -692,6 +742,12 @@ int RemoteAccess::port()
 }
 
 // <datadir>/hub/instances/<pid>.json — how the hub finds this instance (m_mutex held).
+void RemoteAccess::on_startup_settled()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_on) write_instance_file();
+}
+
 void RemoteAccess::write_instance_file()
 {
     boost::system::error_code ec;
@@ -707,6 +763,8 @@ void RemoteAccess::write_instance_file()
     j["path"]    = m_path;
     j["needs_attention"]  = m_needs_attention;
     j["attention_reason"] = m_attention_reason;
+    j["dispatcher"]       = dispatcher_marker(); // Work List PR 10: the hub's hidden sender
+    j["settled"]          = wxGetApp().startup_settled();
     boost::nowide::ofstream f((fs::path(RemoteHub::instances_dir()) / (std::to_string(wxGetProcessId()) + ".json")).string(), std::ios::trunc);
     f << j.dump(2);
 }
@@ -2924,6 +2982,20 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         r.body   = json_error("Work List sends are switched off in this window (EDGE_WORKLIST_NO_DISPATCH)");
         return r;
     }
+    // Follow-up on #1566: the hidden dispatcher takes nothing before its start-up has settled or while
+    // it asks for attention (the hub does not offer it then; this is the backstop).
+    if (is_dispatcher()) {
+        bool attention = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            attention = m_needs_attention;
+        }
+        if (attention || !wxGetApp().startup_settled()) {
+            r.status = 409;
+            r.body   = json_error("this hidden EdgeSlicer is not ready to send (still starting, or it needs a person)");
+            return r;
+        }
+    }
     Job job;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -2983,7 +3055,17 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         // dialog is answered with its do-nothing button and counted); a question that came up before
         // the send stops it (3b below).
         std::unique_ptr<RemoteAccess::DenyDialogsHere> deny;
-        if (trigger == "auto") deny = std::make_unique<RemoteAccess::DenyDialogsHere>();
+        // PR 10: in the hidden dispatcher every ticket runs in the deny scope, and it takes automatic
+        // ones only (the hub never hands it a person's Start; this is the second lock).
+        const bool dispatcher = RemoteAccess::dispatcher_marker();
+        if (trigger == "auto" || dispatcher) deny = std::make_unique<RemoteAccess::DenyDialogsHere>();
+        if (dispatcher && trigger != "auto") {
+            const std::string why = "Not sent: the hidden EdgeSlicer the Work List started only sends automatic starts. Start it from an open window.";
+            BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List job " << job_id << ": " << why;
+            report(dry_run ? "dry_run_failed" : "failed", why, json::object());
+            finish_job(jid, false, why, json::object());
+            return;
+        }
         const unsigned denied_before = RemoteAccess::dialogs_denied();
         if (trigger == "auto" && !dry_run) {
             WorkList::Block why = WorkList::Block::StatusUnknown;

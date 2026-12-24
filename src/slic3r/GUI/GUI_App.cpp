@@ -4451,6 +4451,7 @@ bool GUI_App::on_init_inner()
                                         std::to_string(Slic3r::startup_profile_uptime_ms()));
             if (mainframe)
                 mainframe->on_startup_settled();
+            RemoteAccess::get().on_startup_settled(); // Work List: the hub may now hand a hidden dispatcher tickets
         }
 
         // BBS

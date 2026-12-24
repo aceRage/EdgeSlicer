@@ -1,6 +1,7 @@
 #include "WorkListStore.hpp"
 #include "WorkListCompat.hpp"
 #include "WorkListDispatch.hpp"
+#include "WorkListDispatcher.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -288,9 +289,16 @@ json Store::list_locked(Time now) const
     // PR 7: why each automatic job waits, as the last scheduler tick saw it (memory only).
     for (json& row : o["jobs"]) {
         const auto w = m_auto_waits.find(row.value("id", std::string()));
-        if (w != m_auto_waits.end())
+        if (w != m_auto_waits.end()) {
             row["auto_wait"] = { { "reason", block_name(w->second.reason) }, { "printer_name", w->second.printer },
                                  { "text", wait_text(w->second.reason, w->second.printer) } };
+            // Follow-up on #1566: no window, and the hub cannot start a hidden EdgeSlicer for it either.
+            if (w->second.reason == Block::NeedsSlicer && m_doc.settings.hidden_dispatcher && !m_dispatcher_blocked.empty()) {
+                row["auto_wait"]["dispatcher_blocked"] = m_dispatcher_blocked;
+                row["auto_wait"]["text"] = "Waiting: no EdgeSlicer window is open, and the hidden one cannot start it: " + m_dispatcher_blocked +
+                                           ". Open EdgeSlicer on this PC once to fix that.";
+            }
+        }
     }
     o["plate_tokens"] = json::object();
     for (const auto& kv : m_doc.tokens) {
@@ -310,7 +318,9 @@ json Store::list_locked(Time now) const
     json quiet = nullptr;
     if (m_doc.settings.quiet.start_min >= 0)
         quiet = { { "start_min", m_doc.settings.quiet.start_min }, { "end_min", m_doc.settings.quiet.end_min } };
-    o["settings"]      = { { "stagger_s", m_doc.settings.stagger_s }, { "quiet_hours", quiet } };
+    o["settings"]      = { { "stagger_s", m_doc.settings.stagger_s }, { "quiet_hours", quiet },
+                           { "hidden_dispatcher", m_doc.settings.hidden_dispatcher } }; // PR 10
+    if (m_doc.settings.hidden_dispatcher && !m_dispatcher_blocked.empty()) o["dispatcher_blocked"] = m_dispatcher_blocked;
     o["last_start_at"] = m_doc.last_start_at;
     o["caps"]     = { { "open_jobs", open_jobs(m_doc) }, { "max_open_jobs", MAX_OPEN_JOBS }, { "payload_bytes", payload_bytes(m_doc) },
                       { "max_payload_bytes", MAX_PAYLOAD_BYTES } };
@@ -1146,9 +1156,22 @@ Reply Store::set_settings(const json& body, const std::string& source)
             return err(400, "bad_request", "The gap between automatic starts is 30 seconds at least, a day at most.");
         next.stagger_s = st;
     }
+    // PR 10: the hidden dispatcher. On needs the warning acknowledged (as the auto-start switch);
+    // off is always allowed.
+    if (body.contains("hidden_dispatcher")) {
+        if (!body["hidden_dispatcher"].is_boolean()) return err(400, "bad_request", "hidden_dispatcher must be true or false.");
+        const bool on = body["hidden_dispatcher"].get<bool>();
+        if (on && !(body.contains("acknowledged") && body["acknowledged"].is_boolean() && body["acknowledged"].get<bool>()))
+            return err(400, "acknowledge_required", "Starting a hidden EdgeSlicer for automatic jobs needs the warning acknowledged.");
+        next.hidden_dispatcher = on;
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     WL_CHECK_REV(body);
     const Settings before = m_doc.settings;
+    // Only what this request names changes (a concurrent change of another setting is kept).
+    if (!body.contains("quiet_hours")) next.quiet = m_doc.settings.quiet;
+    if (!body.contains("stagger_s")) next.stagger_s = m_doc.settings.stagger_s;
+    if (!body.contains("hidden_dispatcher")) next.hidden_dispatcher = m_doc.settings.hidden_dispatcher;
     m_doc.settings        = next;
     ++m_doc.rev;
     if (!save_locked()) {
@@ -1176,6 +1199,70 @@ bool Store::wants_watching(Time now) const
         }
     }
     return false;
+}
+
+// ---- PR 10: the hidden dispatcher ----------------------------------------------------------------------------
+
+bool Store::hidden_dispatcher_on() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_doc.settings.hidden_dispatcher;
+}
+
+Store::DispatcherNeed Store::dispatcher_need(const json& rows, Time now, int minute_of_day) const
+{
+    DispatcherNeed out;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<PrinterView> views;
+    if (rows.is_array())
+        for (const json& r : rows) {
+            if (!r.is_object()) continue;
+            const auto seen = m_state_seen.find(sval(r, "id"));
+            views.push_back(printer_view(r, now, seen == m_state_seen.end() ? 0 : seen->second.second));
+        }
+    Context ctx;
+    ctx.now                = now;
+    ctx.minute_of_day      = minute_of_day;
+    ctx.paused             = m_doc.paused;
+    ctx.quiet              = m_doc.settings.quiet;
+    ctx.dispatch_running   = false; // a dispatch in flight does not change whether a window is needed
+    ctx.last_start_at      = m_doc.last_start_at;
+    ctx.stagger_s          = m_doc.settings.stagger_s;
+    ctx.executor_available = false;
+    const AutoPlan plan    = plan_auto(m_doc, views, ctx);
+    out.jobs               = WorkListDispatcher::jobs_needing_window(m_doc, plan, views, now, minute_of_day);
+    out.signature          = WorkListDispatcher::signature(m_doc, out.jobs);
+    out.transient          = dispatch_running_locked(now) ||
+                    std::any_of(m_doc.jobs.begin(), m_doc.jobs.end(), [](const Job& j) { return j.state == State::Sending; }) ||
+                    std::any_of(m_auto_waits.begin(), m_auto_waits.end(),
+                                [](const std::pair<const std::string, AutoWait>& w) { return WorkListDispatcher::transient_wait(w.second.reason); });
+    return out;
+}
+
+bool Store::ticket_open(const std::string& ticket, Time now) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const InFlight& f : m_inflight)
+        if (f.ticket == ticket) return now - f.made <= (f.redeemed ? SEND_DEADLINE_S : TICKET_TTL_S);
+    return false;
+}
+
+void Store::set_dispatcher_blocked(const std::string& why)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_dispatcher_blocked = why;
+}
+
+std::string Store::dispatcher_blocked() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_dispatcher_blocked;
+}
+
+bool Store::keeps_hub(Time now) const
+{
+    if (!hidden_dispatcher_on()) return false;
+    return wants_watching(now);
 }
 
 Store::AutoTick Store::auto_tick(const json& rows, bool executor_available, Time now, int minute_of_day)

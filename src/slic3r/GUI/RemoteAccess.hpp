@@ -117,6 +117,16 @@ public:
         DenyDialogsHere();
         ~DenyDialogsHere();
     };
+    // Work List PR 10: this process is the hidden dispatcher a hub started (WorkListDispatcher::ENV
+    // in its environment). marker: set at start, never changes. is_dispatcher(): the marker and still
+    // hidden - while it holds, every dialog gets its do-nothing answer (never Request mode's Yes),
+    // attention never shows the window, and only automatic Work List tickets are executed. A person
+    // who shows the window takes it over: it behaves like any window from then on.
+    static bool     dispatcher_marker();
+    bool            is_dispatcher();
+    // The dispatcher's own limit (a hub that lost track of it): quits past SELF_LIMIT_S when it is not
+    // sending and still hidden with no project. GUI thread (the heartbeat), every 30 s.
+    void            dispatcher_self_check();
     static bool     deny_dialogs();      // GUI thread: inside a denied call right now
     static unsigned dialogs_denied();    // any thread: how many dialogs a denied call answered, ever
     static void     note_dialog_denied(); // GUI thread, by the dialog answer sites
@@ -153,6 +163,9 @@ public:
     // Arrange / orient jobs (PR D) end here, from the UI job worker's finalize on the GUI thread.
     // state: done | error | cancelled. Unlike finish_job it never touches the send / control flags.
     void finish_plate_job(int id, const std::string& state, const std::string& error, const nlohmann::json& result);
+    // GUI_App: start-up has settled (the first-run check ran). The instance file says so, and the hub
+    // hands a hidden dispatcher Work List tickets only from then on (follow-up on #1566).
+    void on_startup_settled();
 
 private:
     RemoteAccess() = default;

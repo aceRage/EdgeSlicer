@@ -19,6 +19,8 @@
 // PR 7: the per-printer auto-start switch (offered for U1 / Moonraker only) asks first and sends the
 // person's acknowledgement; turning it off needs no dialog; a paused lane offers Resume lane; quiet
 // hours go out as minutes of the day; an automatic job says why it is waiting.
+// PR 10: "Start while closed" is Off by default; turning it on asks first (Turn on stays off until
+// "I understand" is ticked) and sends the acknowledgement; Cancel sends nothing; off needs no dialog.
 //
 // Run: node tests/phone/worklist_sheet_gate.js     (skips, exit 0, when no Chromium is found)
 'use strict';
@@ -297,6 +299,29 @@ async function main() {
         ms = (await sentSince(n)).filter(m => m.indexOf('worklist_settings:') === 0);
         const qs = ms.length ? JSON.parse(ms[0].slice(18)) : {};
         check('... and sends the times as minutes of the day', qs.quiet_hours && qs.quiet_hours.start_min === 1320 && qs.quiet_hours.end_min === 420, JSON.stringify(ms));
+        check('Start while closed shows Off by default', (await js(`document.getElementById('hdisp').textContent`)) === 'Start while closed: Off' &&
+            (await js(`document.getElementById('hdisp').getAttribute('aria-pressed')`)) === 'false');
+        n = (await js('window.__sent')).length;
+        await js(`document.getElementById('hdisp').click(), 1`);
+        check('... turning it on opens the warning first', await js(`document.getElementById('hdispdlg').open`));
+        check('... Turn on stays off until "I understand" is ticked', await js(`document.getElementById('hdisp-go').disabled`));
+        await js(`document.getElementById('hdisp-cancel').click(), 1`);
+        check('... Cancel sends nothing', !(await sentSince(n)).some(m => m.indexOf('worklist_settings:') === 0) && !(await js(`document.getElementById('hdispdlg').open`)));
+        await js(`document.getElementById('hdisp').click(), 1`);
+        await js(`(function(){ var c = document.getElementById('hdisp-ok'); c.checked = true; c.onchange(); return 1; })()`);
+        check('... ticking enables Turn on', !(await js(`document.getElementById('hdisp-go').disabled`)));
+        await js(`document.getElementById('hdisp-go').click(), 1`);
+        ms = (await sentSince(n)).filter(m => m.indexOf('worklist_settings:') === 0);
+        const hd = ms.length ? JSON.parse(ms[0].slice(18)) : {};
+        check('... and sends hidden_dispatcher with the acknowledgement', ms.length === 1 && hd.hidden_dispatcher === true && hd.acknowledged === true && !('quiet_hours' in hd), JSON.stringify(ms));
+        await js(`window.__list = JSON.parse(JSON.stringify(window.__list)); window.__list.settings.hidden_dispatcher = true; window.__worklist({ ok: true, list: window.__list, printers: window.__printers }); 1`);
+        check('the switch shows On when the hub says so', (await js(`document.getElementById('hdisp').textContent`)) === 'Start while closed: On' &&
+            (await js(`document.getElementById('hdisp').getAttribute('aria-pressed')`)) === 'true');
+        n = (await js('window.__sent')).length;
+        await js(`document.getElementById('hdisp').click(), 1`);
+        ms = (await sentSince(n)).filter(m => m.indexOf('worklist_settings:') === 0);
+        const hoff = ms.length ? JSON.parse(ms[0].slice(18)) : {};
+        check('turning it off sends at once, no dialog, no acknowledgement', hoff.hidden_dispatcher === false && !('acknowledged' in hoff) && !(await js(`document.getElementById('hdispdlg').open`)), JSON.stringify(ms));
         check('nothing on the page ever sends a start by itself', !(await js('window.__sent')).some(m => m.indexOf('worklist_start:') === 0 && JSON.parse(m.slice(15)).id === 'j-auto'));
         check('no uncaught exception along the way', exceptions().length === 0, JSON.stringify(exceptions().map(e => e.params.exceptionDetails.text)));
         await cdp.send('Browser.close').catch(() => {});
