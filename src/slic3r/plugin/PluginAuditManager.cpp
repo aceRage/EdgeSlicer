@@ -35,6 +35,7 @@
 #include <slic3r/plugin/PluginImportStaging.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
+#include <slic3r/plugin/PluginPrivatePackages.hpp>
 #include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
 #include <slic3r/plugin/ipc/PluginLocalhostRelay.hpp>
 #include <string>
@@ -2691,6 +2692,13 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
             return report_denied(mgr, event_name, decision, targets.empty() ? std::string() : targets.front());
         return 0;
     }
+
+    // A plugin imported in EdgeSlicer's own process has its packages in a secret store of the
+    // sandboxed ones (PluginPrivatePackages.hpp). Its imports read them; nothing here writes there.
+    if (event_type == AuditEventCategory::FsRead && !targets.empty() &&
+        std::all_of(targets.begin(), targets.end(),
+                    [](const std::string& target) { return plugin_private::in_app_folder(boost::filesystem::path(target)); }))
+        return 0;
 
     // A denied path (secrets, certificates, config files -- see is_denied_path) is an
     // unconditional block: checked before the running-operation check below, so no granted

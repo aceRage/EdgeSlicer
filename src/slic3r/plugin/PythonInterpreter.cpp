@@ -555,6 +555,10 @@ std::vector<std::string> PythonInterpreter::find_startup_hook_files(const std::s
 bool PythonInterpreter::add_shared_packages_with_gil(std::string& error)
 {
     namespace fs = boost::filesystem;
+    if (!plugin_ipc::in_child_process()) {
+        error = "EdgeSlicer itself does not import from the shared packages";
+        return false;
+    }
     if (m_shared_packages_added.load(std::memory_order_acquire))
         return true;
     if (m_private_packages_only.load(std::memory_order_acquire)) {
@@ -918,14 +922,11 @@ bool PythonInterpreter::initialize()
             BOOST_LOG_TRIVIAL(warning) << "Failed to capture asyncio event loop class at interpreter init";
         }
 
-        // The app adds the shared packages now (after the audit hook). The helper waits until
-        // run_child() has applied the OS sandbox (H1).
+        // No packages folder here. The sandboxed helper adds the shared one once run_child() has
+        // applied the OS sandbox (H1). EdgeSlicer's own process never does: any plugin's requirement
+        // can put a module there, and it would run with the user's rights. A plugin imported in this
+        // process brings its packages in a folder of its own (plugin_loader::load).
         m_shared_packages_added.store(false, std::memory_order_release);
-        if (!in_helper) {
-            std::string path_error;
-            if (!add_shared_packages_with_gil(path_error))
-                BOOST_LOG_TRIVIAL(warning) << path_error;
-        }
 
         // Persist Python stderr (plugin tracebacks, including uncaught
         // background-thread exceptions) to <data_dir>/log/python_*.log.
@@ -1085,7 +1086,7 @@ int PythonInterpreter::join_non_daemon_threads(std::chrono::milliseconds timeout
     }
 }
 
-bool PythonInterpreter::add_plugin_sys_path(const std::string& path, std::string& error)
+bool PythonInterpreter::add_plugin_sys_path(const std::string& path, std::string& error, bool append)
 {
     if (!m_initialized.load(std::memory_order_acquire)) {
         error = "Python interpreter not initialized";
@@ -1098,13 +1099,13 @@ bool PythonInterpreter::add_plugin_sys_path(const std::string& path, std::string
         return false;
     }
 
-    return add_plugin_sys_path_locked(path, error);
+    return add_plugin_sys_path_locked(path, error, append);
 }
 
-bool PythonInterpreter::add_plugin_sys_path_locked(const std::string& path, std::string& error)
+bool PythonInterpreter::add_plugin_sys_path_locked(const std::string& path, std::string& error, bool append)
 {
     bool inserted = false;
-    if (!add_sys_path_entry(boost::filesystem::path(path), error, &inserted))
+    if (!add_sys_path_entry(boost::filesystem::path(path), error, &inserted, append))
         return false;
 
     auto users = m_plugin_path_users.find(path);
@@ -1565,8 +1566,8 @@ PyObject* PythonInterpreter::load_module_from_whl(const std::string& file_path,
         return nullptr;
     }
 
-    // plugin_root is Landlock/AppContainer read-only. Extract under storage (writable
-    // plugin_data) the same way PluginLoader does for dependency wheels.
+    // plugin_root is Landlock/AppContainer read-only. Extract where PluginLoader extracts the
+    // dependency wheels (wheel_extract_root).
     fs::path extract_dir = (extract_root.empty() ? whl_path.parent_path() : fs::path(extract_root)) /
                            "__whl_extracted__" / pkg_name;
 

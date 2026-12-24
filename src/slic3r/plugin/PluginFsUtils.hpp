@@ -101,10 +101,14 @@ bool is_ignored_plugin_directory(const boost::filesystem::path& path);
 // uses one as its folder or plugin id.
 bool is_reserved_plugin_directory_name(const std::string& name);
 bool is_safe_relative_path(const boost::filesystem::path& path);
-// Filesystem-safe plugin id: [A-Za-z0-9_.-], no leading '.', no '..', no '__' prefix.
+// Filesystem-safe plugin id: [A-Za-z0-9_.-], no leading or trailing '.', no '..', no '__' prefix.
 // The `test.` prefix (case-insensitive) is reserved for the test harness and is rejected, as are
 // the reserved folder names (is_reserved_plugin_directory_name).
 bool is_valid_plugin_id(const std::string& id);
+// Folders named after these two ids (plugin_data/<id>) are one folder on this system: Windows and macOS
+// ignore case, Windows a trailing dot too. Plugin ids themselves are compared exactly, so two plugins can
+// have such ids, and each would hold a grant on the other's data.
+bool plugin_ids_share_a_folder(const std::string& a, const std::string& b);
 bool extract_zip_to_directory(const boost::filesystem::path& zip_path, const boost::filesystem::path& destination, std::string& error);
 
 // Drop host-written import artifacts so the next load imports the hashed .py / .whl bytes:

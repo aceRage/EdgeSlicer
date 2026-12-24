@@ -75,6 +75,7 @@ bool volume_keeps_file_permissions(const std::string&, std::string*) { return tr
 #include "PluginIpcProtocol.hpp"
 
 #include <libslic3r/Utils.hpp>
+#include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 
 #include <boost/filesystem.hpp>
@@ -152,23 +153,46 @@ bool plugin_key_is_test_only(const std::string& plugin_key)
     return plugin_key.size() >= 5 && plugin_key.compare(0, 5, "test.") == 0;
 }
 
+// Test-only keys (`test.…`, only when the test harness enables the hook) use a distinct moniker
+// prefix so they cannot collide with a shipping `EdgeSlicer.ph.*` profile.
+constexpr const wchar_t* k_profile_prefix      = L"EdgeSlicer.ph.";
+constexpr const wchar_t* k_test_profile_prefix = L"EdgeSlicer.t.";
+
+// Windows derives the AppContainer SID from the profile name, and every file grant goes to that SID:
+// two plugins with one name would have each other's grants. So the name is a cryptographic digest of
+// the plugin key. CreateAppContainerProfile allows 64 characters, of which the longer prefix takes 14;
+// all 64 hex digits of SHA-256 do not fit. 48 digits (192 bits) do, and leave no practical way to find
+// two keys with one name (about 2^96 tries).
+constexpr size_t k_profile_digest_hex = 48;
+// Names up to December 2026 were a 64-bit FNV-1a hash of the key: see legacy_profile_name().
+constexpr size_t k_legacy_profile_digest_hex = 16;
+
+const wchar_t* profile_prefix(const std::string& plugin_key)
+{
+    return plugin_key_is_test_only(plugin_key) ? k_test_profile_prefix : k_profile_prefix;
+}
+
+// Empty when SHA-256 is not available: the caller must refuse, not fall back to anything weaker.
 std::wstring profile_name(const std::string& plugin_key)
 {
-    // Fixed-length name so two long keys cannot truncate to the same profile.
-    // Test-only keys (`test.…`, only when the test harness enables the hook) use a
-    // distinct moniker prefix so they cannot collide with a shipping `EdgeSlicer.ph.*`
-    // profile even if the FNV hashes match.
+    const std::string digest = plugin_trust::sha256_hex(reinterpret_cast<const unsigned char*>(plugin_key.data()), plugin_key.size());
+    if (digest.size() < k_profile_digest_hex)
+        return {};
+    return profile_prefix(plugin_key) + boost::nowide::widen(digest.substr(0, k_profile_digest_hex));
+}
+
+// The name an earlier version gave this plugin's profile. For cleaning up only: two keys with one
+// FNV-1a hash are easy to make, so no helper may be started under such a name.
+std::wstring legacy_profile_name(const std::string& plugin_key)
+{
     std::uint64_t hash = 14695981039346656037ull;
     for (unsigned char c : plugin_key) {
         hash ^= static_cast<std::uint64_t>(c);
         hash *= 1099511628211ull;
     }
-    wchar_t buf[48];
-    if (plugin_key_is_test_only(plugin_key))
-        swprintf(buf, 48, L"EdgeSlicer.t.%016llx", static_cast<unsigned long long>(hash));
-    else
-        swprintf(buf, 48, L"EdgeSlicer.ph.%016llx", static_cast<unsigned long long>(hash));
-    return buf;
+    wchar_t digits[k_legacy_profile_digest_hex + 1];
+    swprintf(digits, std::size(digits), L"%016llx", static_cast<unsigned long long>(hash));
+    return std::wstring(profile_prefix(plugin_key)) + digits;
 }
 
 // Low IL (S-1-16-4096) + no-write-up. AppContainer hosts run at low integrity; a medium
@@ -657,11 +681,13 @@ bool path_is_acl_journal_tree(const std::string& path)
     return false;
 }
 
+// A name profile_name() or legacy_profile_name() could have made. The old form stays accepted, so that
+// grants an earlier version left in the journal are still revoked and its profiles still deleted.
 bool is_edgeslicer_profile_name(const std::wstring& name)
 {
-    auto matches = [&](const wchar_t* prefix, size_t prefix_n) {
-        constexpr size_t k_hex_n = 16;
-        if (name.size() != prefix_n + k_hex_n)
+    auto matches = [&](const wchar_t* prefix) {
+        const size_t prefix_n = std::wcslen(prefix);
+        if (name.size() != prefix_n + k_profile_digest_hex && name.size() != prefix_n + k_legacy_profile_digest_hex)
             return false;
         if (::_wcsnicmp(name.c_str(), prefix, prefix_n) != 0)
             return false;
@@ -673,7 +699,7 @@ bool is_edgeslicer_profile_name(const std::wstring& name)
         }
         return true;
     };
-    return matches(L"EdgeSlicer.ph.", 14) || matches(L"EdgeSlicer.t.", 13);
+    return matches(k_profile_prefix) || matches(k_test_profile_prefix);
 }
 
 bool sid_is_well_known_appcontainer_group(const std::string& sid) { return sid == "S-1-15-2-1" || sid == "S-1-15-2-2"; }
@@ -2153,8 +2179,12 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
     g_win.owner_start           = process_start_filetime(::GetCurrentProcess());
 
     const std::wstring name = profile_name(spec.plugin_key);
-    PSID               sid  = nullptr;
-    HRESULT            hr = p_CreateProfile(name.c_str(), L"EdgeSlicer plugin host", L"OS sandbox for edge-plugin-host", nullptr, 0, &sid);
+    if (name.empty()) {
+        error = "cannot name the plugin's AppContainer: SHA-256 is not available";
+        return false;
+    }
+    PSID    sid = nullptr;
+    HRESULT hr  = p_CreateProfile(name.c_str(), L"EdgeSlicer plugin host", L"OS sandbox for edge-plugin-host", nullptr, 0, &sid);
     if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
         hr = p_DeriveSid(name.c_str(), &sid);
     } else if (SUCCEEDED(hr) && sid != nullptr && !spec.plugin_key.empty()) {
@@ -2853,26 +2883,32 @@ std::string win_acl_journal_path_for_testing()
     return acl_journal_path_for(Slic3r::data_dir()).string();
 }
 
-// Permanent uninstall of this exact plugin_key only. close/sweep/test teardown must not
-// call this for a profile they did not create in this process.
-void delete_win_appcontainer_profile(const std::string& plugin_key)
+static void delete_profile_named(const std::wstring& name, const std::string& plugin_key)
 {
     resolve_apis();
-    if (!p_DeleteProfile || plugin_key.empty())
+    if (!p_DeleteProfile || name.empty() || plugin_key.empty())
         return;
-    const std::wstring name = profile_name(plugin_key);
-    const HRESULT      hr   = p_DeleteProfile(name.c_str());
+    const HRESULT hr = p_DeleteProfile(name.c_str());
     if (SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND) ||
         hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
         return;
     BOOST_LOG_TRIVIAL(warning) << "DeleteAppContainerProfile failed for " << plugin_key;
 }
 
+// Permanent uninstall of this exact plugin_key only. close/sweep/test teardown must not
+// call this for a profile they did not create in this process.
+void delete_win_appcontainer_profile(const std::string& plugin_key)
+{
+    delete_profile_named(profile_name(plugin_key), plugin_key);
+    // The one an earlier version used for it, if any (deleting a missing profile succeeds).
+    delete_profile_named(legacy_profile_name(plugin_key), plugin_key);
+}
+
 void delete_win_test_created_appcontainer_profile(const std::string& plugin_key)
 {
     if (g_created_profile_keys.erase(plugin_key) == 0)
         return;
-    delete_win_appcontainer_profile(plugin_key);
+    delete_profile_named(profile_name(plugin_key), plugin_key);
 }
 
 void set_test_only_plugin_keys_for_testing(bool enable) { g_test_only_plugin_keys.store(enable, std::memory_order_release); }
@@ -2885,8 +2921,12 @@ bool win_create_appcontainer_profile_for_testing(const std::string& plugin_key, 
         return false;
     }
     const std::wstring name = profile_name(plugin_key);
-    PSID               sid  = nullptr;
-    HRESULT            hr = p_CreateProfile(name.c_str(), L"EdgeSlicer plugin host", L"OS sandbox for edge-plugin-host", nullptr, 0, &sid);
+    if (name.empty()) {
+        error = "SHA-256 is not available";
+        return false;
+    }
+    PSID    sid = nullptr;
+    HRESULT hr  = p_CreateProfile(name.c_str(), L"EdgeSlicer plugin host", L"OS sandbox for edge-plugin-host", nullptr, 0, &sid);
     if (sid != nullptr)
         ::FreeSid(sid);
     if (SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
@@ -2903,8 +2943,10 @@ bool win_appcontainer_profile_exists_for_testing(const std::string& plugin_key)
     if (plugin_key.empty())
         return false;
     const std::wstring name = profile_name(plugin_key);
-    namespace fs            = boost::filesystem;
-    auto folder_exists      = [](const fs::path& path) {
+    if (name.empty())
+        return false;
+    namespace fs       = boost::filesystem;
+    auto folder_exists = [](const fs::path& path) {
         boost::system::error_code ec;
         return fs::exists(path, ec) && !ec;
     };
@@ -2960,6 +3002,10 @@ std::wstring win_appcontainer_localappdata_path()
 }
 
 std::wstring win_appcontainer_profile_name(const std::string& plugin_key) { return profile_name(plugin_key); }
+
+std::wstring win_legacy_appcontainer_profile_name_for_testing(const std::string& plugin_key) { return legacy_profile_name(plugin_key); }
+
+bool win_is_plugin_profile_name_for_testing(const std::wstring& name) { return is_edgeslicer_profile_name(name); }
 
 void* win_security_capabilities() { return g_win.ready ? g_win.attr_list : nullptr; }
 

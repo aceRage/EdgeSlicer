@@ -92,8 +92,9 @@ missing, unsigned macOS helper, and so on) Edge **does not** silently fall back.
   Preferences > Python plugins > "Allow plugins on the early slicing steps (unsandboxed)";
   off by default, so a pipeline plugin then only post-processes the G-code in the helper.
 - Landing changes (review H1, H5, M1, M2, M4, M8): Python starts with `site` off and the
-  shared packages join `sys.path` only after the audit hook (app) or the OS sandbox
-  (helper); OS grants are narrowed around EdgeSlicer's secret stores
+  shared packages join `sys.path` only in the helper, after the OS sandbox (EdgeSlicer's own
+  process never has them, see "Python packages" below); OS grants are narrowed around
+  EdgeSlicer's secret stores
   (`PluginAuditManager::secret_store_paths()`), and `trust.json` is no longer granted (the
   helper checks the tree hash Edge sends); the Linux helper gets `/dev/null` stdio, only
   null/zero/random/urandom from `/dev`, no TIOCSTI/TIOCLINUX and signals only to itself;
@@ -155,8 +156,10 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
 - Linux: `setpgid` in parent and child, `kill(-pid, SIGKILL)` on host kill, `setsid` denied.
   Edge is **not** a subreaper (no reap path; orphans would become Edge zombies). Init reaps.
 - Windows: the Job object kills every assigned process; `ACTIVE_PROCESS=1` stops them spawning.
-  AppContainer profile names are a fixed-length FNV hash of `plugin_key` (no truncation
-  collisions). Directory ACLs are granted at the folder with inheritance (not a recursive
+  AppContainer profile names are `EdgeSlicer.ph.` plus the first 48 hex digits (192 bits) of the
+  SHA-256 of `plugin_key`: Windows derives the package SID, and so every file grant, from the
+  name, and allows 64 characters, so all 64 digits do not fit. See "Profile names of earlier
+  versions" below. Directory ACLs are granted at the folder with inheritance (not a recursive
   walk). Every **read-only** grant (helper dir, `resources_dir`, `python_home`, packages,
   `plugin_root`, extras) first checks whether the package half of the AppContainer access
   check already allows `FILE_GENERIC_READ|FILE_GENERIC_EXECUTE`: the DACL is walked for
@@ -311,8 +314,50 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
   restricted to `SOCK_STREAM` so a `SOCK_DGRAM` pair cannot `sendto()` journald. `AF_UNIX`
   `socket()` stays denied. Landlock ABI < 6 reports `degraded` (missing abstract-unix and
   signal scopes).
-- `.whl` plugin entries extract under `plugin_data/<key>/__whl_extracted__`, not
-  read-only `plugin_root`.
+- `.whl` plugin entries extract under `plugin_data/<key>/__whl_extracted__` in the sandboxed
+  helper, not read-only `plugin_root`.
+
+## Profile names of earlier versions
+
+Until December 2026 a profile name was a 64-bit FNV-1a hash of the plugin key (16 hex digits). Two
+keys with one such hash are easy to make, and would have shared one AppContainer and its grants.
+
+- Nothing starts a helper under an old name any more, so no process of this version has an old SID.
+- Grants an earlier version left behind (a crash) are in the ACL journal with their old profile
+  name. The sweep at start-up and before every helper start accepts both forms and revokes them. A
+  session whose EdgeSlicer still runs is left alone, as before.
+- The old profiles themselves hold no grant. They stay until the plugin is removed
+  (`delete_parent_sandbox_profile` deletes both names) or EdgeSlicer is uninstalled
+  (`--remove-plugin-profiles`): an older EdgeSlicer of the same Windows user may still use them.
+- What a plugin wrote to its container's own `%LOCALAPPDATA%` (`Packages\<name>\AC`) is not carried
+  over; that folder was only ever a scratch place. Its storage folder is not affected.
+
+## Data folders
+
+`plugin_data/<plugin_key>` is granted read-write to that plugin's helper. Plugin keys are compared
+exactly, folder names are not: on Windows and macOS `Foo` and `foo` are one folder, and Windows drops
+a trailing dot. A key may not end in a dot, a package whose key names the data folder of another
+installed plugin is not installed, and two such plugins that are there already do not load.
+
+## Python packages
+
+| Where the plugin's code runs | Folder on `sys.path` |
+|---|---|
+| Sandboxed helper | `python/packages/<abi>`, shared by all of them |
+| Helper without the sandbox | its own, `python/packages_private/<key>-<hash16>/<abi>` |
+| EdgeSlicer's own process | its own, `python/packages_private/<key>-<hash16>.app/<abi>` |
+
+Any plugin's requirement can put a module into the shared folder, so nothing with the user's rights
+imports from it; `PythonInterpreter::add_shared_packages_to_sys_path` refuses outside the helper.
+EdgeSlicer's process runs plugin code only for a plugin signed by a shipped publisher key while the
+early slicing steps are allowed. If such a plugin declares dependencies they are installed twice: into
+the shared folder for its scripts and post-process steps (which run in the sandboxed helper), and
+into its own for the in-process import. If the second fails the plugin is not loaded. Its wheels are
+unpacked there too, not in `plugin_data`, which its sandboxed helper can write to. The folder goes
+behind the standard library, is readable and not writable for plugin code in the process, and is
+deleted at a later start once the plugin or that version of its files is gone. Plugins in that
+process share one interpreter, so one can see modules another has imported; all of them come from
+a shipped publisher.
 
 ## Running a plugin without the sandbox (the user's choice)
 

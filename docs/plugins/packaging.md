@@ -84,7 +84,7 @@ no path, so an elevated caller cannot point it elsewhere.
 
 Uninstall (NSIS, after the hub closer, before the files are deleted):
 - `--remove-plugin-profiles`: deletes this user's `EdgeSlicer.ph.*` / `EdgeSlicer.t.*` AppContainer
-  profiles (registry mapping + `%LOCALAPPDATA%\Packages\<name>`). Skipped on a silent uninstall,
+  profiles, with today's names and those of earlier versions (registry mapping + `%LOCALAPPDATA%\Packages\<name>`). Skipped on a silent uninstall,
   which is what an upgrade runs, so the new version keeps them. Other Windows users' profiles stay
   (each user's own hive); they are harmless and recreated on demand.
 - `--runtime-acl remove`: drops the explicit ACE, in case the folder outlives the uninstall.

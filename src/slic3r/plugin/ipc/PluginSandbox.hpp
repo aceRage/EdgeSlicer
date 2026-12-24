@@ -275,7 +275,8 @@ bool install_shared_runtime_acl(const std::string& install_root, std::vector<std
 // remove: drop that ACE where it is explicit (the folder, python/, resources/). Uninstall only.
 bool remove_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report);
 // Delete this Windows user's EdgeSlicer plugin AppContainer profiles (monikers EdgeSlicer.ph.* and
-// EdgeSlicer.t.*): their registry mappings and %LOCALAPPDATA%\Packages folders. A real uninstall
+// EdgeSlicer.t.*, those of earlier versions included): their registry mappings and
+// %LOCALAPPDATA%\Packages folders. A real uninstall
 // only (the installer skips it on the silent uninstall an upgrade runs). Returns how many it deleted.
 int delete_all_plugin_appcontainer_profiles(std::vector<std::string>& report);
 // False when the volume holding `path` keeps no file permissions (FAT32 / exFAT): an AppContainer
@@ -327,8 +328,8 @@ void  close_parent_sandbox();
 // The path is resolved once at grant time and stored on the session; close/revoke never
 // re-reads the global. An explicit DACL excludes the package SID and ALL APPLICATION
 // PACKAGES. Sweep accepts only SIDs that match a derived `EdgeSlicer.ph.*` /
-// test `EdgeSlicer.t.*` profile name stored on the session (empty profile_name
-// is rejected). ACE revoke and Low-label restore on a recorded grant path are
+// test `EdgeSlicer.t.*` profile name stored on the session, today's or an earlier
+// version's form (empty profile_name is rejected). ACE revoke and Low-label restore on a recorded grant path are
 // allowed for that session's python_home / helper / resources / data_dir even when
 // those paths sit outside this process's current roots (moved install, portable
 // copy, test binary vs GUI). Hosted `fs_readwrite` trees (`<dir>/*`) get package-SID
@@ -360,7 +361,7 @@ void  close_parent_sandbox();
 // directory is created; spawn fails only when no data dir is resolvable.
 void sweep_stale_parent_sandbox_grants();
 // Windows: DeleteAppContainerProfile for this exact plugin_key on **permanent uninstall**
-// only. Never general cleanup, never close_host, never test teardown of a pre-existing
+// only (also under the name an earlier version gave it). Never general cleanup, never close_host, never test teardown of a pre-existing
 // profile. No-op elsewhere, if the profile is missing, or while a host still uses it.
 void delete_parent_sandbox_profile(const std::string& plugin_key);
 // Test-only: DeleteAppContainerProfile iff this process's CreateAppContainerProfile
@@ -373,8 +374,12 @@ void set_test_only_plugin_keys_for_testing(bool enable);
 #ifdef _WIN32
 // Named-pipe SECURITY_ATTRIBUTES that lets the AppContainer SID connect. nullptr when unused.
 void* parent_sandbox_pipe_security_attributes();
-// Fixed-length FNV-1a profile name (no truncation collisions). Tests cover the hash.
+// Fixed-length profile name: a prefix and 192 bits of the key's SHA-256. Empty when SHA-256 is not available.
 std::wstring win_appcontainer_profile_name(const std::string& plugin_key);
+// The name before that (64-bit FNV-1a), which is only cleaned up after, and the check that says which
+// profile names are EdgeSlicer's.
+std::wstring win_legacy_appcontainer_profile_name_for_testing(const std::string& plugin_key);
+bool         win_is_plugin_profile_name_for_testing(const std::wstring& name);
 // Named-pipe SECURITY_DESCRIPTOR used for AppContainer IPC. DACL grants GENERIC_ALL to the
 // package SID, the current process TokenUser, and SYSTEM (not BA: a non-elevated token has
 // Administrators as deny-only, so the user/groups check fails). SACL is Low IL + no-write-up.

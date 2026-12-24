@@ -21,7 +21,7 @@ Windows named pipe.
 
 | Workload | Where it runs |
 |---|---|
-| Import / `load_plugin` (capabilities, metadata) | **Out of process** since D3 (2026-11-20): the helper imports the plugin and returns its capability list; Edge keeps proxies. Exception: a plugin signed by a shipped publisher key, with the early slicing steps allowed, is imported in-process (`src/slic3r/plugin/HostedPluginImport.hpp`). |
+| Import / `load_plugin` (capabilities, metadata) | **Out of process** since D3 (2026-11-20): the helper imports the plugin and returns its capability list; Edge keeps proxies. Exception: a plugin signed by a shipped publisher key, with the early slicing steps allowed, is imported in-process (`src/slic3r/plugin/HostedPluginImport.hpp`), with its Python packages from a folder of its own (`phase8-os-sandbox.md`, "Python packages"). |
 | Script execute | **Out of process** via the helper |
 | `psGCodePostProcess` execute | **Out of process** via the helper |
 | Early slicing steps (`posSlice` … `psSkirtBrim`) | **In-process**, unsandboxed, live `Print` / `PrintObject`, only for the signed in-process plugins above (D2). A hosted plugin runs on `posSlice` **out of process** through a checked copy of the layers (`docs/plugins/phase6-pipeline.md`, proxied layer geometry) and is not run on the later early steps. |

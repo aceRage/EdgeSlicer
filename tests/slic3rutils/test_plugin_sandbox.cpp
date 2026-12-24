@@ -1261,7 +1261,7 @@ TEST_CASE("spawn fails fast when the helper exits before connecting", "[PluginSa
     CHECK(error.find("exit code 42") != std::string::npos);
 }
 
-TEST_CASE("AppContainer profile names are a fixed-length FNV hash", "[PluginSandbox][windows]")
+TEST_CASE("AppContainer profile names are a prefix and 192 bits of the key's SHA-256", "[PluginSandbox][windows]")
 {
     const auto a     = plugin_ipc::win_appcontainer_profile_name("alpha");
     const auto b     = plugin_ipc::win_appcontainer_profile_name("beta");
@@ -1270,8 +1270,10 @@ TEST_CASE("AppContainer profile names are a fixed-length FNV hash", "[PluginSand
     CHECK(a != b);
     CHECK(long1 != long2);
     CHECK(a.size() == long1.size());
-    CHECK(a.find(L"EdgeSlicer.ph.") == 0);
-    CHECK(a.size() == 14 + 16);
+    // SHA-256("alpha") = 8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+    CHECK(a == L"EdgeSlicer.ph.8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda");
+    // The limit of CreateAppContainerProfile.
+    CHECK(a.size() <= 64);
     plugin_ipc::set_test_only_plugin_keys_for_testing(false);
     CHECK(plugin_ipc::win_appcontainer_profile_name("test.alpha").find(L"EdgeSlicer.ph.") == 0);
     plugin_ipc::set_test_only_plugin_keys_for_testing(true);
@@ -1281,8 +1283,39 @@ TEST_CASE("AppContainer profile names are a fixed-length FNV hash", "[PluginSand
     } reset;
     const auto t = plugin_ipc::win_appcontainer_profile_name("test.alpha");
     CHECK(t.find(L"EdgeSlicer.t.") == 0);
-    CHECK(t.size() == 13 + 16);
+    CHECK(t.size() == 13 + 48);
     CHECK(t.find(L"EdgeSlicer.ph.") == std::wstring::npos);
+}
+
+TEST_CASE("AppContainer profile names: two keys that shared the old name have two now", "[PluginSandbox][windows]")
+{
+    // A published pair of strings with one 64-bit FNV-1a hash.
+    const std::string one = "8yn0iYCKYHlIj4-BwPqk", two = "GReLUrM4wMqfg9yzV3KQ";
+    CHECK(plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(one) ==
+          plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(two));
+    CHECK(plugin_ipc::win_appcontainer_profile_name(one) != plugin_ipc::win_appcontainer_profile_name(two));
+}
+
+TEST_CASE("AppContainer profile names: today's form and the old one are EdgeSlicer's, nothing near them is", "[PluginSandbox][windows]")
+{
+    const auto ours = [](const std::wstring& name) { return plugin_ipc::win_is_plugin_profile_name_for_testing(name); };
+    CHECK(plugin_ipc::win_legacy_appcontainer_profile_name_for_testing("alpha") == L"EdgeSlicer.ph.8ac625bb85ed202b");
+    for (const std::wstring prefix : {L"EdgeSlicer.ph.", L"EdgeSlicer.t."}) {
+        for (const std::size_t digits : {std::size_t(16), std::size_t(48)}) {
+            const std::wstring name = prefix + std::wstring(digits, L'a');
+            CHECK(ours(name));
+            CHECK_FALSE(ours(name + L"a"));
+            CHECK_FALSE(ours(name.substr(0, name.size() - 1)));
+            CHECK_FALSE(ours(name.substr(0, name.size() - 1) + L"g"));
+            CHECK_FALSE(ours(L"x" + name));
+        }
+        CHECK_FALSE(ours(prefix));
+        CHECK_FALSE(ours(prefix + std::wstring(32, L'a')));
+        CHECK_FALSE(ours(prefix + std::wstring(64, L'a')));
+    }
+    CHECK_FALSE(ours(L""));
+    CHECK_FALSE(ours(L"EdgeSlicer.px." + std::wstring(48, L'a')));
+    CHECK_FALSE(ours(L"Microsoft.WindowsCalculator_8wekyb3d8bbwe"));
 }
 
 namespace {
@@ -3292,6 +3325,157 @@ TEST_CASE("AppContainer sweep revokes python_home and helper ACEs outside this p
     CHECK_FALSE(path_dacl_has_sid(foreign_python.string(), package.sid));
     CHECK_FALSE(path_dacl_has_sid(foreign_helper.string(), package.sid));
     CHECK_FALSE(journal_file_exists(journal));
+}
+
+namespace {
+
+using DeriveSid_fn = HRESULT(WINAPI*)(PCWSTR, PSID*);
+
+// The SID Windows derives from a profile name; the profile need not exist.
+std::wstring sid_of_profile_name(const std::wstring& name)
+{
+    HMODULE    userenv = ::LoadLibraryW(L"userenv.dll");
+    const auto derive  = userenv ? reinterpret_cast<DeriveSid_fn>(::GetProcAddress(userenv, "DeriveAppContainerSidFromAppContainerName")) :
+                                   nullptr;
+    PSID       sid     = nullptr;
+    if (derive == nullptr || FAILED(derive(name.c_str(), &sid)) || sid == nullptr)
+        return {};
+    LPWSTR       text = nullptr;
+    std::wstring out;
+    if (::ConvertSidToStringSidW(sid, &text) && text != nullptr) {
+        out = text;
+        ::LocalFree(text);
+    }
+    ::FreeSid(sid);
+    return out;
+}
+
+bool add_inheritable_read(const std::string& path, PSID sid)
+{
+    std::wstring         wide = boost::nowide::widen(path);
+    PACL                 prev = nullptr, next = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (::GetNamedSecurityInfoW(wide.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &prev, nullptr, &sd) != ERROR_SUCCESS)
+        return false;
+    EXPLICIT_ACCESSW ea{};
+    ea.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+    ea.grfAccessMode        = SET_ACCESS;
+    ea.grfInheritance       = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    ea.Trustee.TrusteeForm  = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType  = TRUSTEE_IS_UNKNOWN;
+    ea.Trustee.ptstrName    = static_cast<LPWSTR>(sid);
+    const bool ok = ::SetEntriesInAclW(1, &ea, prev, &next) == ERROR_SUCCESS &&
+                    ::SetNamedSecurityInfoW(wide.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, next, nullptr) == ERROR_SUCCESS;
+    if (next)
+        ::LocalFree(next);
+    ::LocalFree(sd);
+    return ok;
+}
+
+} // namespace
+
+TEST_CASE("AppContainer sweep revokes what an earlier version granted under the old profile name", "[PluginSandbox][windows][acl]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+
+    ScopedDataDir      data("plugin-sandbox-old-name");
+    const std::string  key      = unique_test_plugin_key("Old_Name");
+    const std::wstring old_name = plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(key);
+    const std::wstring old_sid  = sid_of_profile_name(old_name);
+    REQUIRE_FALSE(old_sid.empty());
+    CHECK(old_sid != sid_of_profile_name(plugin_ipc::win_appcontainer_profile_name(key)));
+    LocalSid package(old_sid.c_str());
+    REQUIRE(package.sid != nullptr);
+
+    // The plugin's storage and a file in it, as an earlier version left them when it was killed.
+    const fs::path storage = data.plugins_dir() / "plugin_data" / key;
+    fs::create_directories(storage);
+    std::ofstream((storage / "note.txt").string()) << "x";
+    REQUIRE(add_inheritable_read(storage.string(), package.sid));
+    REQUIRE(path_dacl_has_sid(storage.string(), package.sid));
+    REQUIRE(path_dacl_has_sid((storage / "note.txt").string(), package.sid));
+    write_acl_journal(nlohmann::json::array({
+        {{"package_sid", boost::nowide::narrow(old_sid)},
+         {"profile_name", boost::nowide::narrow(old_name)},
+         {"data_dir", data.dir.string()},
+         {"python_home", ""},
+         {"helper_dir", ""},
+         {"resources_dir", ""},
+         {"grants", nlohmann::json::array({{{"path", storage.string()},
+                                            {"permissions", 1179817},
+                                            {"inheritance", 3},
+                                            {"write", false},
+                                            {"low_label", false},
+                                            {"existing", false},
+                                            {"original_label", ""}}})}},
+    }));
+    const std::string journal = plugin_ipc::win_acl_journal_path_for_testing();
+    REQUIRE(journal_file_exists(journal));
+
+    // Starting the plugin again under its new name takes the old grant off, as start-up does.
+    SECTION("at start-up") { plugin_ipc::sweep_stale_parent_sandbox_grants(); }
+    SECTION("when the plugin starts")
+    {
+        CloseSandbox            close_guard;
+        plugin_ipc::SandboxSpec spec;
+        spec.plugin_key        = key;
+        close_guard.plugin_key = key;
+        spec.data_dir          = data.dir.string();
+        std::string error;
+        const bool  ok = plugin_ipc::prepare_parent_sandbox(spec, error);
+        INFO(error);
+        REQUIRE(ok);
+        CHECK(plugin_ipc::win_current_package_sid_string_for_testing() == sid_of_profile_name(plugin_ipc::win_appcontainer_profile_name(key)));
+    }
+    CHECK_FALSE(path_dacl_has_sid(storage.string(), package.sid));
+    CHECK_FALSE(path_dacl_has_sid((storage / "note.txt").string(), package.sid));
+    CHECK_FALSE(journal_file_exists(journal));
+}
+
+TEST_CASE("AppContainer: a helper runs under the SID of its plugin's new profile name", "[PluginSandbox][windows][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    if (!test_os_sandbox_will_apply())
+        SKIP("OS sandbox is not applied in this environment: " + plugin_ipc::probe_os_sandbox().reason);
+    ScopedDataDir data("plugin-sandbox-token-sid");
+    fs::create_directories(data.plugins_dir());
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key  = unique_test_plugin_key("Token_Sid");
+    spec.data_dir    = data.dir.string();
+    spec.python_home = PythonInterpreter::bundled_python_home();
+    spec.plugin_root = data.plugins_dir().string();
+    ScopedSpawnedHost spawned;
+    spawned.sandbox_plugin_key = spec.plugin_key;
+    CloseSandbox close_guard{spec.plugin_key};
+    std::string  error;
+    const bool   ok = plugin_ipc::spawn_host(spawned.host, spec, error);
+    INFO("spawn error: " << error);
+    REQUIRE(ok);
+
+    HANDLE token = nullptr;
+    REQUIRE(::OpenProcessToken(static_cast<HANDLE>(spawned.host.process), TOKEN_QUERY, &token));
+    alignas(TOKEN_APPCONTAINER_INFORMATION) unsigned char buffer[512];
+    DWORD                                                 size  = 0;
+    const BOOL                                            read  = ::GetTokenInformation(token, TokenAppContainerSid, buffer, sizeof(buffer), &size);
+    LPWSTR                                                text  = nullptr;
+    std::wstring                                          actual;
+    if (read) {
+        const PSID sid = reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(buffer)->TokenAppContainer;
+        if (sid != nullptr && ::ConvertSidToStringSidW(sid, &text) && text != nullptr) {
+            actual = text;
+            ::LocalFree(text);
+        }
+    }
+    ::CloseHandle(token);
+
+    const std::string digest = plugin_trust::sha256_hex(reinterpret_cast<const unsigned char*>(spec.plugin_key.data()), spec.plugin_key.size());
+    REQUIRE(digest.size() == 64);
+    CHECK_FALSE(actual.empty());
+    CHECK(actual == sid_of_profile_name(L"EdgeSlicer.t." + boost::nowide::widen(digest.substr(0, 48))));
+    CHECK(actual != sid_of_profile_name(plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(spec.plugin_key)));
 }
 
 TEST_CASE("AppContainer sweep keeps the journal session when a revoke fails", "[PluginSandbox][windows][acl]")
