@@ -34,14 +34,14 @@ MARGIN = 1.25
 PAD = 1.0
 MIN_GAP = 5.0  # two zones nearer to each other are one
 MIN_CORNER_MOVE = 0.05
-SNAP = 0.11  # a quarter line width: how far a zone edge moves to the end of a move
+ROUNDING = 0.0015  # how far the length of a move with three decimals can be from the slicer's own
 OUTER = 'Outer wall'
 WALLS = (OUTER, 'Overhang wall')
 WORD = re.compile(r'([XYZEFIJ])([-+]?(?:\d+\.?\d*|\.\d+))')
 
 
 class Move:
-    __slots__ = ('x0', 'y0', 'x1', 'y1', 'z', 'e', 'speed', 'acc', 'role', 'layer', 'wall', 'length', 'line', 'obj', 'arc', 'd0', 'd1')
+    __slots__ = ('x0', 'y0', 'x1', 'y1', 'z', 'e', 'speed', 'acc', 'role', 'layer', 'wall', 'length', 'line', 'obj', 'arc', 'd0', 'd1', 'width')
 
     def __init__(self, **k):
         for n, v in k.items():
@@ -68,7 +68,7 @@ def directions(x0, y0, x1, y1, w, cmd):
             q = math.hypot(ex, ey) or 1.0
             return (turn * j / r, -turn * i / r), (-turn * ey / q, turn * ex / q)
     length = math.hypot(x1 - x0, y1 - y0)
-    d = ((x1 - x0) / length, (y1 - y0) / length) if length >= MIN_CORNER_MOVE else None
+    d = ((x1 - x0) / length, (y1 - y0) / length) if length >= MIN_CORNER_MOVE - ROUNDING else None
     return d, d
 
 
@@ -76,7 +76,7 @@ def parse(lines):
     """The XY moves in order and the config block. Moves with no travel between them have the same .wall number."""
     moves, config = [], {}
     x = y = z = e = f = 0.0
-    acc = 0
+    acc, width = 0, 0.42
     layer, wall = -1, 0
     role = ''
     obj = None
@@ -96,6 +96,8 @@ def parse(lines):
                 role = line[6:]
             elif line.startswith('; FEATURE: '):
                 role = line[11:]
+            elif line.startswith((';WIDTH:', '; LINE_WIDTH: ')):
+                width = float(line.split(':', 1)[1])
             elif line.startswith(';LAYER_CHANGE') or line.startswith('; CHANGE_LAYER'):
                 layer += 1
                 wall += 1
@@ -141,7 +143,7 @@ def parse(lines):
                 wall += 1
             d0, d1 = directions(x, y, nx, ny, w, cmd)
             moves.append(Move(x0=x, y0=y, x1=nx, y1=ny, z=nz, e=de, speed=f / 60, acc=acc, role=role, layer=layer, wall=wall,
-                              length=length, line=number, obj=obj, arc=arc, d0=d0, d1=d1))
+                              length=length, line=number, obj=obj, arc=arc, d0=d0, d1=d1, width=width))
         x, y, z = nx, ny, nz
     return moves, config
 
@@ -188,21 +190,33 @@ def corner_jerk(config):
     return max(number(config, 'machine_max_jerk_x'), number(config, 'machine_max_jerk_y'))
 
 
+def corner_speed(change, jerk):
+    """The highest speed at a corner. change: the length of the difference of the two directions."""
+    if change <= 1e-6:
+        return math.inf
+    half = math.sqrt(max(0.0, 1 - min(change, 2.0) ** 2 / 4))
+    # The faster one of the classic jerk rule and Klipper's junction deviation.
+    return jerk * max(math.sqrt(2) / change, math.sqrt((math.sqrt(2) - 1) * half / max(1 - half, 1e-12)))
+
+
 def corner_speeds(wall, closed, jerk):
-    """Per move, the highest speed at which the printer takes the corner at its start."""
-    out = [math.inf] * len(wall)
-    before = next((m.d1 for m in reversed(wall) if m.d1), None) if closed else None
-    for i, m in enumerate(wall):
-        if not m.d0:
-            continue
-        if before and jerk > 0:
-            change = math.hypot(m.d0[0] - before[0], m.d0[1] - before[1])
-            if change > 1e-6:
-                half = math.sqrt(max(0.0, 1 - change * change / 4))
-                # The faster one of the classic jerk rule and Klipper's junction deviation.
-                out[i] = jerk * max(math.sqrt(2) / change, math.sqrt((math.sqrt(2) - 1) * half / max(1 - half, 1e-12)))
-        before = m.d1
-    return out
+    """Per move, the lowest and the highest value of the speed at which the printer takes the corner at its start. The slicer
+    has more decimals than the file: on a short move the third one turns the direction by some degrees, and a move of about
+    MIN_CORNER_MOVE can be one the slicer reads as a corner or not."""
+    low, high = [math.inf] * len(wall), [0.0] * len(wall)
+    for shortest in (MIN_CORNER_MOVE - ROUNDING, MIN_CORNER_MOVE + ROUNDING):
+        moves = [(i, m) for i, m in enumerate(wall) if m.d0 and m.length >= shortest]
+        speeds = {}
+        for k, (i, m) in enumerate(moves):
+            if jerk > 0 and (k or closed):
+                before = moves[k - 1][1]
+                change = math.hypot(m.d0[0] - before.d1[0], m.d0[1] - before.d1[1])
+                error = ROUNDING * (1 / m.length + 1 / before.length)
+                speeds[i] = corner_speed(change + error, jerk), corner_speed(change - error, jerk)
+        for i in range(len(wall)):
+            a, b = speeds.get(i, (math.inf, math.inf))
+            low[i], high[i] = min(low[i], a), max(high[i], b)
+    return low, high
 
 
 def speed_steps(wall, closed, slowed, corners, ramp):
@@ -236,11 +250,11 @@ def speed_steps(wall, closed, slowed, corners, ramp):
                     a, b = (j - 1) % n if up else (j + 1) % n, j % n
                     if wall[b].speed > wall[a].speed + STEP + 0.02:
                         level = max(level, math.sqrt(leave[a] if up else enter[a]))
-                corner = corners[j % n if up else (j + 1) % n]
-                # Rounded coordinates: a corner near the limit is given to the slicer's reading, whichever it was.
-                if corner <= level * 1.02 and walked < must:
+                corner = j % n if up else (j + 1) % n
+                # A corner so near the limit that the rounding decides is given to the slicer's reading, whichever it was.
+                if corners[0][corner] <= math.sqrt(level ** 2 + 4 * ramp * ROUNDING) and walked < must:
                     must, cut = walked, True
-                if corner <= own * 0.98:
+                if corners[1][corner] <= math.sqrt(max(own ** 2 - 4 * ramp * ROUNDING, 0.0)):
                     hard = walked
                     break
                 if may is None:
@@ -257,7 +271,7 @@ def speed_steps(wall, closed, slowed, corners, ramp):
     return steps
 
 
-def allowed_zones(steps, total, closed):
+def allowed_zones(steps, total, closed, snap):
     zones = []
     for at, side, _, may, _, _ in steps:
         if may <= 0:
@@ -266,7 +280,7 @@ def allowed_zones(steps, total, closed):
         zones += [(start + turn, end + turn) for turn in ((-total, 0.0, total) if closed else (0.0,))]
     merged = []
     for start, end in sorted(zones):
-        if merged and start - merged[-1][1] < MIN_GAP + 2 * SNAP:
+        if merged and start - merged[-1][1] < MIN_GAP + 2 * snap:
             merged[-1][1] = max(merged[-1][1], end)
         else:
             merged.append([start, end])
@@ -299,7 +313,9 @@ def check_walls(moves, ramp, jerk, first_layer=0):
         closed = math.hypot(wall[0].x0 - wall[-1].x1, wall[0].y0 - wall[-1].y1) < 0.5
         corners = corner_speeds(wall, closed, jerk)
         steps = speed_steps(wall, closed, slowed, corners, ramp)
-        zones = allowed_zones(steps, total, closed)
+        # A zone edge moves to the end of a move within a quarter of the line width.
+        snap = 0.25 * max(m.width for m in wall) + 2 * ROUNDING
+        zones = allowed_zones(steps, total, closed, snap)
         count['zoned'] += any(m.acc <= ramp for m in wall)
         count['steps'] += len(steps)
         count['cut_leads'] += sum(step[5] for step in steps)
@@ -313,7 +329,7 @@ def check_walls(moves, ramp, jerk, first_layer=0):
             n = max(1, int(m.length / 0.25))
             points = [pos + m.length * k / n for k in range(n + 1)]
             if m.acc == ramp and not never_own:
-                if any(all(p < start - SNAP or p > end + SNAP for start, end in zones) for p in points):
+                if any(all(p < start - snap or p > end + snap for start, end in zones) for p in points):
                     bad.append(('long', m))
             elif m.acc > ramp:
                 spare = 1e9
