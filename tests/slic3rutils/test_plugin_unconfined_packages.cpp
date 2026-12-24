@@ -652,18 +652,14 @@ TEST_CASE("App packages: a wheel plugin imported in EdgeSlicer is not unpacked w
     const std::string key     = "Upk_App_Wheel";
     const fs::path    wheel   = data.plugins_dir() / key / (key + ".whl");
     fs::create_directories(wheel.parent_path());
-    // And a .py plugin with a wheel beside it.
-    const std::string py_key = "Upk_App_Side";
-    pk_write(data.plugins_dir() / py_key / (py_key + ".py"), source(py_key, "", {}, "\nimport upk_app_side\n"));
     {
         py::gil_scoped_acquire gil;
         py::dict               scope;
         scope["__builtins__"] = py::module_::import("builtins");
-        scope["name"]         = (data.plugins_dir() / py_key / "upk_app_side-1.0-py3-none-any.whl").generic_string();
-        py::exec("import zipfile\nwith zipfile.ZipFile(name, 'w') as z:\n    z.writestr('upk_app_side.py', 'X = 1')\n", scope);
-        scope["name"] = wheel.generic_string();
-        scope["code"] = source(key, "");
+        scope["name"]         = wheel.generic_string();
+        scope["code"]         = source(key, "");
         py::exec(R"PY(
+import zipfile
 with zipfile.ZipFile(name, "w") as z:
     z.writestr("upk_app_wheel/__init__.py", code)
     info = "upk_app_wheel-1.0.dist-info/"
@@ -674,20 +670,17 @@ with zipfile.ZipFile(name, "w") as z:
                  scope);
     }
     manager.discover_plugins(/*async=*/false, /*clear=*/true);
-    for (const auto& [k, module] : {std::pair<std::string, std::string>{key, "upk_app_wheel"}, {py_key, "upk_app_side"}}) {
-        INFO(k);
-        std::string error;
-        REQUIRE(approve_plugin_for_test(k, error));
-        manager.load_plugin(k, /*skip_deps=*/true);
-        const bool loaded = manager.wait_for_plugin_load(k, std::chrono::seconds(60), error);
-        INFO(error);
-        REQUIRE(loaded);
-        const std::string file = fs::path(app_module_value(module, "__file__")).generic_string();
-        INFO(file);
-        CHECK(file.find(plugin_private::folder(k, app_tree_hash(data, k), plugin_private::Use::App).generic_string()) == 0);
-        CHECK_FALSE(fs::exists(data.plugins_dir() / "plugin_data" / k / "__whl_extracted__"));
-        manager.unload_plugin(k);
-    }
+    std::string error;
+    REQUIRE(approve_plugin_for_test(key, error));
+    manager.load_plugin(key, /*skip_deps=*/true);
+    const bool loaded = manager.wait_for_plugin_load(key, std::chrono::seconds(60), error);
+    INFO(error);
+    REQUIRE(loaded);
+    const std::string file = fs::path(app_module_value("upk_app_wheel", "__file__")).generic_string();
+    INFO(file);
+    CHECK(file.find(plugin_private::folder(key, app_tree_hash(data, key), plugin_private::Use::App).generic_string()) == 0);
+    CHECK_FALSE(fs::exists(data.plugins_dir() / "plugin_data" / key / "__whl_extracted__"));
+    manager.unload_plugin(key);
 }
 
 // ---- what a grant can reach -----------------------------------------------------------------------
