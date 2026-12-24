@@ -74,6 +74,7 @@ class ModelWipeTower;
 class Print;
 class SLAPrint;
 class TriangleSelector;
+struct TexturedMesh;
 //BBS: add Preset
 class Preset;
 class BBLProject;
@@ -1908,6 +1909,11 @@ public:
     // Showcase tab: the per-plate presentation scenes and their images (Metadata/showcase/ in the
     // 3MF). A plain value member like image_assets: no object id, not part of undo/redo.
     Showcase::Project showcase;
+
+    // Texture-to-Multicolor: FBX (Assimp) textured mesh captured at import; consumed by
+    // TextureImportDialog in Plater. glTF/OBJ keep the existing cgltf + ObjColorDialog path in v1
+    // and do not set this field.
+    std::shared_ptr<TexturedMesh> texture_mesh;
 
     //makerlab information
     std::string mk_name;

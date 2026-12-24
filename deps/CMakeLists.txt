@@ -372,6 +372,7 @@ endif()
 
 include(OCCT/OCCT.cmake)
 include(OpenCV/OpenCV.cmake)
+include(Assimp/Assimp.cmake)
 
 option(EDGE_PYTHON_PLUGINS "Build bundled CPython 3.12 for the Python plugin runtime" OFF)
 if (EDGE_PYTHON_PLUGINS)
@@ -392,6 +393,7 @@ set(_dep_list
     dep_OpenVDB
     dep_OpenCSG
     dep_OpenCV
+    dep_Assimp
     dep_CGAL
     dep_GLFW
     dep_OCCT
