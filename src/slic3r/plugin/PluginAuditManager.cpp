@@ -1204,7 +1204,12 @@ PluginAuditManager::PluginFolderReach PluginAuditManager::plugin_folder_reach(co
         try {
             if (!plugin_key.empty())
                 own = PluginManager::instance().get_storage_dir(plugin_key);
-        } catch (...) {}
+        } catch (...) {
+            // Not registered (being installed or removed): a local plugin's folder has its key's name.
+            const fs::path name(plugin_key);
+            if (name.has_filename() && !name.has_parent_path() && !name.has_root_path() && plugin_key != "." && plugin_key != "..")
+                own = plugin_data / name;
+        }
         return !own.empty() && is_inside_allowed_root(path, own) ? PluginFolderReach::Any : PluginFolderReach::NoAccess;
     }
     if (is_ultranet_plugins_target(path, plugins) || is_ultranet_plugins_target(path, fs::path(data) / "python"))
