@@ -165,11 +165,19 @@ Route parse_route(const std::string& method, const std::string& rest)
         else if (verb == "requeue") r.kind = Route::Kind::Requeue;
         else if (verb == "printed") r.kind = Route::Kind::Printed;
         else return Route();
-    } else if (post && rest.compare(0, 10, "/printers/") == 0 && rest.size() > 22 &&
-               rest.compare(rest.size() - 12, 12, "/plate_clear") == 0) {
-        r.id = rest.substr(10, rest.size() - 22);
+    } else if (post && rest == "/settings") {
+        r.kind = Route::Kind::Settings; // PR 7
+    } else if (post && rest.compare(0, 10, "/printers/") == 0) {
+        // printers/<id>/plate_clear, PR 7: printers/<id>/rule, printers/<id>/resume
+        const size_t slash = rest.find_last_of('/');
+        if (slash <= 10) return Route();
+        const std::string verb = rest.substr(slash + 1);
+        r.id                   = rest.substr(10, slash - 10);
         if (r.id.empty() || r.id.size() > 400 || r.id.find('/') != std::string::npos) return Route();
-        r.kind = Route::Kind::PlateClear;
+        if (verb == "plate_clear") r.kind = Route::Kind::PlateClear;
+        else if (verb == "rule") r.kind = Route::Kind::Rule;
+        else if (verb == "resume") r.kind = Route::Kind::Resume;
+        else return Route();
     }
     return r;
 }
@@ -227,6 +235,17 @@ void Store::load(Time now)
             if (r.dropped_jobs > 0)
                 m_notice = std::to_string(r.dropped_jobs) + " job(s) in the Work List file could not be read and were left out.";
             const int unknown = recover_after_restart(m_doc);
+            // PR 7: a stagger stamp from the future (a clock set back) starts the gap fresh.
+            if (m_doc.last_start_at > now + CLOCK_SKEW_S) m_doc.last_start_at = now;
+            // An automatic send interrupted by the stop: its lane waits for a person (design 9).
+            for (const Job& j : m_doc.jobs)
+                if (j.state == State::Unknown && j.attempt.trigger == "auto" && !j.attempt.printer.empty()) {
+                    Rule& rl = m_doc.rules[j.attempt.printer];
+                    if (!rl.lane_paused) {
+                        rl.lane_paused       = true;
+                        rl.lane_pause_reason = "An automatic send was interrupted when the hub stopped.";
+                    }
+                }
             if (unknown > 0) {
                 if (!m_notice.empty()) m_notice += " ";
                 m_notice += std::to_string(unknown) +
@@ -261,6 +280,13 @@ json Store::list_locked(Time now) const
     for (const auto& kv : m_doc.rules)
         o["rules"][kv.first] = { { "auto_start", kv.second.auto_start }, { "lane_paused", kv.second.lane_paused },
                                  { "lane_pause_reason", kv.second.lane_pause_reason } };
+    // PR 7: why each automatic job waits, as the last scheduler tick saw it (memory only).
+    for (json& row : o["jobs"]) {
+        const auto w = m_auto_waits.find(row.value("id", std::string()));
+        if (w != m_auto_waits.end())
+            row["auto_wait"] = { { "reason", block_name(w->second.reason) }, { "printer_name", w->second.printer },
+                                 { "text", wait_text(w->second.reason, w->second.printer) } };
+    }
     o["plate_tokens"] = json::object();
     for (const auto& kv : m_doc.tokens) {
         const PlateToken& t       = kv.second;
@@ -276,7 +302,11 @@ json Store::list_locked(Time now) const
         if (d != m_dry_runs.end()) row["dry_run"] = d->second;
     }
     o["dispatch_running"] = dispatch_running_locked(now);
-    o["settings"] = { { "stagger_s", m_doc.settings.stagger_s } };
+    json quiet = nullptr;
+    if (m_doc.settings.quiet.start_min >= 0)
+        quiet = { { "start_min", m_doc.settings.quiet.start_min }, { "end_min", m_doc.settings.quiet.end_min } };
+    o["settings"]      = { { "stagger_s", m_doc.settings.stagger_s }, { "quiet_hours", quiet } };
+    o["last_start_at"] = m_doc.last_start_at;
     o["caps"]     = { { "open_jobs", open_jobs(m_doc) }, { "max_open_jobs", MAX_OPEN_JOBS }, { "payload_bytes", payload_bytes(m_doc) },
                       { "max_payload_bytes", MAX_PAYLOAD_BYTES } };
     if (!m_notice.empty()) o["notice"] = m_notice;
@@ -710,10 +740,15 @@ Reply Store::start(const std::string& id, const json& body, const json& printer_
         a.printer    = printer;
         a.started_at = now;
         a.file       = job.payload_name;
+        a.trigger       = "manual";
+        a.token_created = token.created;
+        a.token_by      = token.by;
         EventArgs ea;
         ea.attempt = a;
         ea.now     = now;
-        const Job before = job;
+        const Job  before      = job;
+        const Time before_last = m_doc.last_start_at;
+        m_doc.last_start_at    = now; // the stagger counts from every start (PR 7)
         if (!apply(job, Event::Dispatch, ea)) return err(409, "not_startable", "This job cannot be started now.");
         token.used             = true;
         const auto old_token   = m_doc.tokens.find(printer);
@@ -722,7 +757,8 @@ Reply Store::start(const std::string& id, const json& body, const json& printer_
         m_doc.tokens[printer]  = token;
         ++m_doc.rev;
         if (!save_locked()) {
-            job = before;
+            job                 = before;
+            m_doc.last_start_at = before_last;
             if (had_token) m_doc.tokens[printer] = saved;
             else m_doc.tokens.erase(printer);
             --m_doc.rev;
@@ -761,6 +797,9 @@ Reply Store::redeem(const json& body, Time now)
     const std::string path = it->payload_name.empty() ? std::string() : ustr(upath(job_dir(it->id)) / upath(it->payload_name));
     return Reply{ 200, { { "ok", true }, { "job", job_to_json(*it) }, { "printer", f->printer }, { "attempt", f->attempt_id },
                          { "dry_run", f->dry_run }, { "overrides", f->overrides }, { "payload_path", path },
+                         { "trigger", f->automatic ? "auto" : "manual" },
+                         { "token_snapshot", { { "job", f->token_snapshot.job }, { "job_id", f->token_snapshot.job_id },
+                                               { "state", f->token_snapshot.state } } },
                          { "payload_name", it->payload_name }, { "payload_size", it->payload_size }, { "payload_sha256", it->payload_sha256 } } };
 }
 
@@ -790,6 +829,20 @@ Reply Store::outcome_locked(const std::string& id, const json& body, Time now)
     else return err(400, "bad_result", "result must be sent, failed, lost or dry_run.");
     if (!apply(*it, e, ea)) return err(409, "not_sending", "The job is no longer being sent.");
     it->attempt.error = error;
+    // PR 7: an automatic send is tried once. Whatever went wrong, its lane waits for a person.
+    if (it->attempt.trigger == "auto" && e != Event::SendOk) {
+        const bool lost = e == Event::SendLost;
+        pause_lane_locked(it->attempt.printer, lost ? "An automatic send may or may not have reached the printer: check it."
+                                                    : "An automatic send failed: " + (error.empty() ? std::string("no reason given") : error));
+        notice_locked(lost ? "error" : "failed", "error", lost ? "Work List: check the printer" : "Work List: automatic start failed",
+                      (lost ? "The send of \"" + it->title + "\" may have reached the printer. Check it, then mark the job." 
+                            : "\"" + it->title + "\" did not start: " + (error.empty() ? std::string("no reason given") : error)) +
+                          " Automatic starts on this printer wait until you resume its lane.",
+                      lost ? "worklist_unknown" : "worklist_failed", &*it, it->attempt.printer);
+    } else if (it->attempt.trigger == "auto") {
+        notice_locked("started", "info", "Work List: started", "\"" + it->title + "\" started by itself.", "worklist_started", &*it,
+                      it->attempt.printer);
+    }
     if (e == Event::SendOk) {
         it->attempt.sent_at = now;
         const std::string file = sval(body, "file");
@@ -816,7 +869,9 @@ void Store::dispatch_undelivered(const std::string& ticket, const std::string& w
     auto f = std::find_if(m_inflight.begin(), m_inflight.end(), [&](const InFlight& x) { return x.ticket == ticket; });
     if (f == m_inflight.end()) return;
     const std::string id = f->job_id, attempt = f->attempt_id;
-    outcome_locked(id, { { "attempt", attempt }, { "result", f->dry_run ? "dry_run_failed" : "failed" }, { "error", why } }, now);
+    // A window that redeemed the ticket may have begun the send although its answer did not arrive.
+    const char* result = f->dry_run ? "dry_run_failed" : (f->redeemed ? "lost" : "failed");
+    outcome_locked(id, { { "attempt", attempt }, { "result", result }, { "error", why } }, now);
 }
 
 Reply Store::payload(const std::string& id) const
@@ -891,6 +946,14 @@ int Store::observe_printers(const json& rows, Time now)
                 if (!p.id.empty()) printers[p.id] = p;
             }
     std::lock_guard<std::mutex> lock(m_mutex);
+    // PR 7: when each printer's state began (only watched, online rows are facts; anything else
+    // forgets it, so a finished printer seen again starts its cooldown fresh).
+    for (const auto& kv : printers) {
+        const Printer& p = kv.second;
+        if (!p.watched || !p.online || p.state.empty()) { m_state_seen.erase(p.id); continue; }
+        auto it = m_state_seen.find(p.id);
+        if (it == m_state_seen.end() || it->second.first != p.state) m_state_seen[p.id] = { p.state, now };
+    }
     int  changed = 0;
     bool tokens_changed = false;
     // Tickets nobody redeemed: nothing left the PC, the attempt failed.
@@ -919,6 +982,7 @@ int Store::observe_printers(const json& rows, Time now)
             ea.now = now;
             if (apply(j, Event::SendLost, ea)) {
                 j.attempt.error = "No word from the EdgeSlicer window that was sending it. Check the printer.";
+                if (j.attempt.trigger == "auto") pause_lane_locked(j.attempt.printer, "An automatic send got no answer: check the printer.");
                 ++changed;
             }
         }
@@ -938,8 +1002,10 @@ int Store::observe_printers(const json& rows, Time now)
             continue;
         } else if (f == Follow::Failed && apply(j, Event::PrinterFailed, ea)) {
             j.attempt.error = "The printer reported the print as failed.";
+            pause_lane_locked(j.attempt.printer, "The last print failed."); // D14
             ++changed;
         } else if (f == Follow::Cancelled && apply(j, Event::PrinterCancelled, ea)) {
+            pause_lane_locked(j.attempt.printer, "The last print was cancelled."); // D14
             ++changed;
         }
         ++i;
@@ -956,6 +1022,244 @@ int Store::observe_printers(const json& rows, Time now)
         save_locked();
     }
     return changed;
+}
+
+// ---- PR 7: automatic starts ---------------------------------------------------------------------------------
+
+void Store::pause_lane_locked(const std::string& printer, const std::string& why)
+{
+    if (!valid_target_id(printer)) return;
+    Rule& r = m_doc.rules[printer];
+    if (r.lane_paused) return; // the first reason stays: it is the one a person has to look at
+    r.lane_paused       = true;
+    r.lane_pause_reason = why;
+}
+
+void Store::notice_locked(const std::string& kind, const std::string& severity, const std::string& title, const std::string& text,
+                          const std::string& code, const Job* job, const std::string& printer)
+{
+    json e = { { "kind", kind }, { "severity", severity }, { "title", title }, { "text", text }, { "code", code },
+               { "printer", { { "id", printer } } } };
+    if (job) e["job"] = job->title.empty() ? job->id : job->title;
+    if (m_outbox.size() < 200) m_outbox.push_back(e);
+}
+
+std::vector<json> Store::take_notices()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<json>           out;
+    out.swap(m_outbox);
+    return out;
+}
+
+Reply Store::set_rule(const std::string& printer_id, const json& body, const json& printer_row, const std::string& source, Time now)
+{
+    // D13: the auto-start switch is the PC's alone; a token / app route never reaches it.
+    if (source != "desktop") return err(403, "pc_only", "Automatic start can only be switched at the PC.");
+    if (!body.is_object() || !body.contains("auto_start") || !body["auto_start"].is_boolean())
+        return err(400, "bad_request", "auto_start must be true or false.");
+    if (!valid_target_id(printer_id)) return err(400, "not_a_target", "That printer cannot take Work List jobs.");
+    const bool on = body["auto_start"].get<bool>();
+    if (on) {
+        if (!wl_true(body, "acknowledged"))
+            return err(400, "acknowledge_required", "Read and accept the warning before switching automatic start on.");
+        if (!printer_row.is_object()) return err(404, "unknown_printer", "That printer is not known to this hub.");
+        const Printer p = printer_from_row(printer_row, now);
+        if (p.id != printer_id) return err(404, "unknown_printer", "That printer is not known to this hub.");
+        if (!auto_rollout(p))
+            return err(409, "manual_only", "This version starts only Snapmaker U1 and Moonraker / Klipper printers by itself; this one stays manual.");
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    WL_CHECK_REV(body);
+    Rule& r = m_doc.rules[printer_id];
+    if (r.auto_start == on) return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev }, { "auto_start", on } } };
+    const Rule before = r;
+    r.auto_start      = on;
+    ++m_doc.rev;
+    if (!save_locked()) {
+        m_doc.rules[printer_id] = before;
+        --m_doc.rev;
+        return err(500, "write_failed", "The Work List could not be saved.");
+    }
+    return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev }, { "auto_start", on } } };
+}
+
+Reply Store::resume_lane(const std::string& printer_id, const json& body, const std::string& source)
+{
+    if (source != "desktop") return err(403, "pc_only", "A paused lane can only be resumed at the PC in this version.");
+    if (!body.is_object()) return err(400, "bad_request", "The request must be a JSON object.");
+    if (!valid_target_id(printer_id)) return err(400, "not_a_target", "That printer cannot take Work List jobs.");
+    std::lock_guard<std::mutex> lock(m_mutex);
+    WL_CHECK_REV(body);
+    auto it = m_doc.rules.find(printer_id);
+    if (it == m_doc.rules.end() || !it->second.lane_paused) return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev } } };
+    const Rule before = it->second;
+    it->second.lane_paused = false;
+    it->second.lane_pause_reason.clear();
+    ++m_doc.rev;
+    if (!save_locked()) {
+        it->second = before;
+        --m_doc.rev;
+        return err(500, "write_failed", "The Work List could not be saved.");
+    }
+    return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev } } };
+}
+
+Reply Store::set_settings(const json& body, const std::string& source)
+{
+    if (source != "desktop") return err(403, "pc_only", "The Work List's schedule can only be changed at the PC.");
+    if (!body.is_object()) return err(400, "bad_request", "The request must be a JSON object.");
+    Settings next;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        next = m_doc.settings;
+    }
+    if (body.contains("quiet_hours")) {
+        const json& q = body["quiet_hours"];
+        if (q.is_null()) next.quiet = QuietHours();
+        else {
+            const Time a = wl_int(q, "start_min", -1), b = wl_int(q, "end_min", -1);
+            if (a < 0 || a >= 1440 || b < 0 || b >= 1440 || a == b)
+                return err(400, "bad_request", "Quiet hours need a start and an end minute of the day (0-1439), not the same.");
+            next.quiet = QuietHours{ (int) a, (int) b };
+        }
+    }
+    if (body.contains("stagger_s")) {
+        const Time st = wl_int(body, "stagger_s", -1);
+        if (st < DEFAULT_STAGGER_S || st > 24 * 3600)
+            return err(400, "bad_request", "The gap between automatic starts is 30 seconds at least, a day at most.");
+        next.stagger_s = st;
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    WL_CHECK_REV(body);
+    const Settings before = m_doc.settings;
+    m_doc.settings        = next;
+    ++m_doc.rev;
+    if (!save_locked()) {
+        m_doc.settings = before;
+        --m_doc.rev;
+        return err(500, "write_failed", "The Work List could not be saved.");
+    }
+    return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev } } };
+}
+
+bool Store::wants_watching(Time now) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (dispatch_running_locked(now)) return true;
+    for (const Job& j : m_doc.jobs)
+        if (j.state == State::Sending || j.state == State::Printing) return true;
+    if (m_doc.paused) return false;
+    for (const Job& j : m_doc.jobs) {
+        if (!j.auto_start || !is_waiting(j.state) || j.hold) continue;
+        if (!j.target_printer.empty()) {
+            const auto r = m_doc.rules.find(j.target_printer);
+            if (r != m_doc.rules.end() && r->second.auto_start) return true;
+        } else if (std::any_of(m_doc.rules.begin(), m_doc.rules.end(), [](const std::pair<const std::string, Rule>& r) { return r.second.auto_start; })) {
+            return true; // a pool job: any printer with the switch on may be of its model
+        }
+    }
+    return false;
+}
+
+Store::AutoTick Store::auto_tick(const json& rows, bool executor_available, Time now, int minute_of_day)
+{
+    AutoTick out;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<PrinterView> views;
+    if (rows.is_array())
+        for (const json& r : rows) {
+            if (!r.is_object()) continue;
+            const std::string id   = sval(r, "id");
+            const auto        seen = m_state_seen.find(id);
+            views.push_back(printer_view(r, now, seen == m_state_seen.end() ? 0 : seen->second.second));
+        }
+    Context ctx;
+    ctx.now                = now;
+    ctx.minute_of_day      = minute_of_day;
+    ctx.paused             = m_doc.paused;
+    ctx.quiet              = m_doc.settings.quiet;
+    ctx.dispatch_running   = dispatch_running_locked(now);
+    ctx.last_start_at      = m_doc.last_start_at;
+    ctx.stagger_s          = m_doc.settings.stagger_s;
+    ctx.executor_available = executor_available;
+    const AutoPlan plan    = plan_auto(m_doc, views, ctx);
+
+    // What each automatic job waits on (the list overlay), and one notification per job and reason.
+    auto name_of = [&](const std::string& id) {
+        for (const PrinterView& v : views)
+            if (v.p.id == id) return v.name;
+        return id;
+    };
+    m_auto_waits.clear();
+    for (const auto& kv : plan.waits) {
+        AutoWait w = kv.second;
+        m_auto_waits[kv.first] = AutoWait{ w.reason, w.printer.empty() ? std::string() : name_of(w.printer) };
+        const auto last = m_notified.find(kv.first);
+        const Block before = last == m_notified.end() ? Block::None : last->second;
+        // Only what was told is remembered: a reason that flickers through "status not known" or
+        // "stagger" and back is not told twice.
+        if (should_notify(before, w.reason)) {
+            const auto jit = std::find_if(m_doc.jobs.begin(), m_doc.jobs.end(), [&](const Job& j) { return j.id == kv.first; });
+            if (jit != m_doc.jobs.end())
+                notice_locked("error", "warning", w.reason == Block::PlateNotCleared ? "Work List: plate clear needed" : "Work List: job waiting",
+                              "\"" + jit->title + "\": " + wait_text(w.reason, name_of(w.printer)), std::string("worklist_") + block_name(w.reason),
+                              &*jit, w.printer);
+            m_notified[kv.first] = w.reason;
+        }
+    }
+    for (auto it = m_notified.begin(); it != m_notified.end();)
+        it = plan.waits.count(it->first) ? std::next(it) : m_notified.erase(it);
+    if (!plan.has_pick) return out;
+
+    auto jit = std::find_if(m_doc.jobs.begin(), m_doc.jobs.end(), [&](const Job& j) { return j.id == plan.pick.job_id; });
+    auto tit = m_doc.tokens.find(plan.pick.printer);
+    if (jit == m_doc.jobs.end() || tit == m_doc.tokens.end()) return out; // plan_auto never picks without both
+    Job&       job       = *jit;
+    PlateToken& token    = tit->second;
+    InFlight   f;
+    f.ticket         = WorkListDispatch::new_ticket();
+    f.job_id         = job.id;
+    f.printer        = plan.pick.printer;
+    f.made           = now;
+    f.overrides      = plan.pick.overrides;
+    f.attempt_id     = WorkListDispatch::new_ticket().substr(0, 12);
+    f.automatic      = true;
+    f.token_snapshot = token.snapshot;
+    Attempt a;
+    a.id            = f.attempt_id;
+    a.printer       = plan.pick.printer;
+    a.started_at    = now;
+    a.file          = job.payload_name;
+    a.trigger       = "auto";
+    a.token_created = token.created;
+    a.token_by      = token.by;
+    EventArgs ea;
+    ea.attempt = a;
+    ea.now     = now;
+    const Job        before_job   = job;
+    const PlateToken before_token = token;
+    const Time       before_last  = m_doc.last_start_at;
+    if (!apply(job, Event::Dispatch, ea)) return out;
+    // Written down before anything leaves the PC (design 4.3): Sending, the spent token, the stagger.
+    token.used          = true;
+    m_doc.last_start_at = now;
+    ++m_doc.rev;
+    if (!save_locked()) {
+        job                 = before_job;
+        token               = before_token;
+        m_doc.last_start_at = before_last;
+        --m_doc.rev;
+        return out;
+    }
+    m_dry_runs.erase(job.id);
+    m_auto_waits.erase(job.id);
+    m_notified.erase(job.id);
+    m_inflight.push_back(f);
+    out.ticket  = f.ticket;
+    out.job_id  = job.id;
+    out.printer = f.printer;
+    return out;
 }
 
 } // namespace WorkList

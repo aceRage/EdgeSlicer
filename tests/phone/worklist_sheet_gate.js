@@ -16,6 +16,9 @@
 // PR 6: a nozzle mismatch dims Start and says why in words; "not checked" shows as a badge and
 // leaves Start on; a pool job's sheet preselects the printer the hub resolved it to and labels a
 // busy candidate.
+// PR 7: the per-printer auto-start switch (offered for U1 / Moonraker only) asks first and sends the
+// person's acknowledgement; turning it off needs no dialog; a paused lane offers Resume lane; quiet
+// hours go out as minutes of the day; an automatic job says why it is waiting.
 //
 // Run: node tests/phone/worklist_sheet_gate.js     (skips, exit 0, when no Chromium is found)
 'use strict';
@@ -47,9 +50,9 @@ function check(label, cond, extra) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const PRINTERS = [
-    { id: 'sm:U1-GATE', name: 'U1 Lab', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true },
-    { id: '01P00AGATE01', name: 'P1S cloud', model: 'Bambu Lab P1S', kind: 'bambu', online: true, state: 'idle', can_send: false },
-    { id: 'sm:U1-GATE2', name: 'U1 Two', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true },
+    { id: 'sm:U1-GATE', name: 'U1 Lab', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true, can_auto: true },
+    { id: '01P00AGATE01', name: 'P1S cloud', model: 'Bambu Lab P1S', kind: 'bambu', online: true, state: 'idle', can_send: false, can_auto: false },
+    { id: 'sm:U1-GATE2', name: 'U1 Two', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true, can_auto: true },
 ];
 const NOZZLE_TEXT = 'U1 Lab has a 0.6 mm nozzle; the file needs 0.4 mm.';
 const FIL_NOTE = 'Filament not checked: U1 Lab does not report its loaded filament.';
@@ -68,7 +71,10 @@ const LIST = { rev: 7, paused: true, jobs: [
         block: '', text: 'Next free: U1 Two.', candidates: [
             { id: 'sm:U1-GATE', name: 'U1 Lab', eligible: false, reason: 'printer_busy', text: 'busy', compat: { state: 'ok' } },
             { id: 'sm:U1-GATE2', name: 'U1 Two', eligible: true, reason: '', text: '', compat: { state: 'ok' } }] } }),
-], plate_tokens: {} };
+    job('j-auto', 'blocked', 'sm:U1-GATE2', { start: 'auto', not_before: 1800000000,
+        auto_wait: { reason: 'plate_not_cleared', printer_name: 'U1 Two', text: 'Waiting for someone to confirm the plate of U1 Two is clear.' } }),
+], plate_tokens: {}, settings: { stagger_s: 30, quiet_hours: null },
+    rules: { 'sm:U1-GATE2': { auto_start: true, lane_paused: true, lane_pause_reason: 'An automatic send failed: HTTP 500.' } } };
 
 const SHIM = `(function(){
     window.__sent = []; window.__list = ${JSON.stringify(LIST)}; window.__printers = ${JSON.stringify(PRINTERS)};
@@ -244,6 +250,52 @@ async function main() {
         check('Hand off asks first', (await sentSince(n)).length === 0 && await js(`document.getElementById('confirm').open`));
         await js(`document.getElementById('confirm-yes').click(), 1`);
         check('... then sends worklist_handoff:<rev>:<id>', (await sentSince(n)).some(m => /^worklist_handoff:\d+:j-bbl$/.test(m)));
+
+        // ---- PR 7: automatic start ----
+        check('an automatic job shows why it waits', (await js(`document.querySelector('[data-job="j-auto"]').textContent`)).indexOf('Waiting for someone to confirm the plate of U1 Two is clear.') >= 0);
+        check('... and an Auto chip', await js(`Array.prototype.some.call(document.querySelectorAll('[data-job="j-auto"] .chip'), function(c) { return c.textContent === 'Auto'; })`));
+        await js(`document.getElementById('v-lanes').click(), 1`);
+        await sleep(300);
+        const sw = name => js(`(function(){ var l = document.querySelector('section.lane[aria-label="Printer ${name}"]'); if (!l) return null;
+            var b = l.querySelector('button.autosw'); return b ? { t: b.textContent, d: b.disabled, on: b.getAttribute('aria-checked') } : null; })()`);
+        const clickIn = (name, sel) => js(`(function(){ var l = document.querySelector('section.lane[aria-label="Printer ${name}"]'); var b = l && l.querySelector('${sel}');
+            if (!b) return false; b.click(); return true; })()`);
+        const u1sw = await sw('U1 Lab');
+        check('a U1 lane has an auto-start switch, off by default', !!u1sw && !u1sw.d && u1sw.on === 'false', JSON.stringify(u1sw));
+        const bsw = await sw('P1S cloud');
+        check('a Bambu lane has the switch dimmed (manual in this version)', !!bsw && bsw.d, JSON.stringify(bsw));
+        n = (await js('window.__sent')).length;
+        await clickIn('U1 Lab', 'button.autosw');
+        await sleep(100);
+        check('turning it on asks first', await js(`document.getElementById('autoon').open`) && (await sentSince(n)).length === 0);
+        check('... Turn on stays off until "I understand" is ticked', await js(`document.getElementById('autoon-go').disabled`));
+        await js(`(function(){ var c = document.getElementById('autoon-ok'); c.checked = true; c.onchange(); return 1; })()`);
+        check('... and on once it is', !(await js(`document.getElementById('autoon-go').disabled`)));
+        await js(`document.getElementById('autoon-go').click(), 1`);
+        let ms = (await sentSince(n)).filter(m => m.indexOf('worklist_rule:') === 0);
+        const on = ms.length ? JSON.parse(ms[0].slice(14)) : {};
+        check('... then sends worklist_rule for that printer with the acknowledgement', on.printer === 'sm:U1-GATE' && on.auto_start === true && on.acknowledged === true && typeof on.rev === 'number', JSON.stringify(ms));
+        const twosw = await sw('U1 Two');
+        check('a printer with the switch on shows it on', !!twosw && twosw.on === 'true', JSON.stringify(twosw));
+        n = (await js('window.__sent')).length;
+        await clickIn('U1 Two', 'button.autosw');
+        await sleep(100);
+        ms = (await sentSince(n)).filter(m => m.indexOf('worklist_rule:') === 0);
+        const off = ms.length ? JSON.parse(ms[0].slice(14)) : {};
+        check('turning it off sends at once, without an acknowledgement', off.printer === 'sm:U1-GATE2' && off.auto_start === false && !('acknowledged' in off) && !(await js(`document.getElementById('autoon').open`)), JSON.stringify(ms));
+        check('a paused lane says so', (await js(`document.querySelector('section.lane[aria-label="Printer U1 Two"]').textContent`)).indexOf('Lane paused: An automatic send failed: HTTP 500.') >= 0);
+        n = (await js('window.__sent')).length;
+        await clickIn('U1 Two', '.lpause button');
+        check('Resume lane sends worklist_resume:<rev>:<printer>', (await sentSince(n)).some(m => /^worklist_resume:\d+:sm:U1-GATE2$/.test(m)), JSON.stringify(await sentSince(n)));
+        n = (await js('window.__sent')).length;
+        await js(`document.getElementById('quiet').click(), 1`);
+        check('Quiet hours opens its dialog', await js(`document.getElementById('quietdlg').open`));
+        await js(`(function(){ document.getElementById('quiet-on').checked = true; document.getElementById('quiet-from').value = '22:00';
+            document.getElementById('quiet-to').value = '07:00'; document.getElementById('quiet-save').click(); return 1; })()`);
+        ms = (await sentSince(n)).filter(m => m.indexOf('worklist_settings:') === 0);
+        const qs = ms.length ? JSON.parse(ms[0].slice(18)) : {};
+        check('... and sends the times as minutes of the day', qs.quiet_hours && qs.quiet_hours.start_min === 1320 && qs.quiet_hours.end_min === 420, JSON.stringify(ms));
+        check('nothing on the page ever sends a start by itself', !(await js('window.__sent')).some(m => m.indexOf('worklist_start:') === 0 && JSON.parse(m.slice(15)).id === 'j-auto'));
         check('no uncaught exception along the way', exceptions().length === 0, JSON.stringify(exceptions().map(e => e.params.exceptionDetails.text)));
         await cdp.send('Browser.close').catch(() => {});
     } finally {

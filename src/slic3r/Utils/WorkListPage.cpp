@@ -92,7 +92,11 @@ Message parse_message(const std::string& raw)
         if (!j.contains("id") || !j["id"].is_string() || !plain_id(j["id"].get<std::string>())) return m;
         if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;
         json body = { { "rev", j["rev"] } };
-        // Only what the tab edits in this PR. Never a start rule, a mapping or a payload.
+        // Only what the tab edits. Never a state, a mapping or a payload. PR 7: the start rule.
+        if (j.contains("start")) {
+            if (!j["start"].is_string() || (j["start"] != "manual" && j["start"] != "auto")) return m;
+            body["start"] = j["start"];
+        }
         if (j.contains("hold")) {
             if (!j["hold"].is_boolean()) return m;
             body["hold"] = j["hold"];
@@ -138,6 +142,60 @@ Message parse_message(const std::string& raw)
         m.kind = kind;
         m.rev  = rev;
         m.id   = rest.substr(a + 1);
+        return m;
+    }
+    // PR 7: a lane resumed after a failure: <rev>:<printer id> (the id may carry colons).
+    if (raw.compare(0, 16, "worklist_resume:") == 0) {
+        const std::string rest = raw.substr(16);
+        const size_t      a    = rest.find(':');
+        long long         rev  = 0;
+        if (a == std::string::npos || !parse_rev(rest.substr(0, a), rev) || !WorkList::valid_target_id(rest.substr(a + 1))) return m;
+        m.kind = Message::Kind::Resume;
+        m.rev  = rev;
+        m.id   = rest.substr(a + 1);
+        m.body = { { "rev", rev } };
+        return m;
+    }
+    // PR 7: a printer's auto-start switch.
+    if (raw.compare(0, 14, "worklist_rule:") == 0) {
+        const json j = json::parse(raw.substr(14), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return m;
+        if (!j.contains("printer") || !j["printer"].is_string() || !WorkList::valid_target_id(j["printer"].get<std::string>())) return m;
+        if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;
+        if (!j.contains("auto_start") || !j["auto_start"].is_boolean()) return m;
+        json body = { { "rev", j["rev"] }, { "auto_start", j["auto_start"] } };
+        if (j.contains("acknowledged")) {
+            if (!j["acknowledged"].is_boolean()) return m;
+            body["acknowledged"] = j["acknowledged"];
+        }
+        m.kind = Message::Kind::Rule;
+        m.id   = j["printer"].get<std::string>();
+        m.rev  = j["rev"].get<long long>();
+        m.body = body;
+        return m;
+    }
+    // PR 7: quiet hours.
+    if (raw.compare(0, 18, "worklist_settings:") == 0) {
+        const json j = json::parse(raw.substr(18), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return m;
+        if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;
+        json body = { { "rev", j["rev"] } };
+        if (j.contains("quiet_hours")) {
+            const json& q = j["quiet_hours"];
+            if (q.is_null()) body["quiet_hours"] = nullptr;
+            else {
+                if (!q.is_object() || !q.contains("start_min") || !q.contains("end_min") || !q["start_min"].is_number_integer() ||
+                    !q["end_min"].is_number_integer())
+                    return m;
+                const long long a = q["start_min"].get<long long>(), b = q["end_min"].get<long long>();
+                if (a < 0 || a >= 1440 || b < 0 || b >= 1440 || a == b) return m;
+                body["quiet_hours"] = { { "start_min", a }, { "end_min", b } };
+            }
+        }
+        if (body.size() == 1) return m;
+        m.kind = Message::Kind::Settings;
+        m.rev  = j["rev"].get<long long>();
+        m.body = body;
         return m;
     }
     if (raw.compare(0, 16, "worklist_export:") == 0) {
@@ -537,7 +595,7 @@ json page_rows(const json& rows, long long now)
         std::string state = !p.online ? "offline" : stale || p.state.empty() ? "unknown" : p.state;
         out.push_back({ { "id", id }, { "name", name }, { "model", model }, { "kind", p.kind }, { "online", p.online }, { "state", state },
                         { "plate_offered", !stale && WorkList::can_confirm_plate(p) },
-                        { "can_send", WorkList::capability(p).can_send } });
+                        { "can_send", WorkList::capability(p).can_send }, { "can_auto", WorkList::auto_rollout(p) } });
     }
     return out;
 }

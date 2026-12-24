@@ -266,6 +266,13 @@ void WorkListPanel::OnScriptMessage(wxWebViewEvent& evt)
     }
     case WLP::Message::Kind::Requeue: call("requeue", "POST", "/jobs/" + m.id + "/requeue", json{ { "rev", m.rev } }); break;
     case WLP::Message::Kind::Printed: call("printed", "POST", "/jobs/" + m.id + "/printed", json{ { "rev", m.rev } }); break;
+    // PR 7: the auto-start switch (the page showed the enable warning first), a paused lane, quiet hours.
+    case WLP::Message::Kind::Rule:
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: automatic start " << (m.body.value("auto_start", false) ? "on" : "off") << " asked for " << m.id;
+        call("rule", "POST", "/printers/" + encode_segment(m.id) + "/rule", m.body);
+        break;
+    case WLP::Message::Kind::Resume: call("resume", "POST", "/printers/" + encode_segment(m.id) + "/resume", m.body); break;
+    case WLP::Message::Kind::Settings: call("settings", "POST", "/settings", m.body); break;
     case WLP::Message::Kind::Invalid:
         if (raw.compare(0, 9, "worklist_") == 0)
             BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: refused message \"" << raw.substr(0, 80) << "\"";

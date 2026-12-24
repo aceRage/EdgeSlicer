@@ -88,7 +88,7 @@ TEST_CASE("work list store: routes", "[WorkList]")
     CHECK(parse_route("GET", "/jobs/abc/payload").kind == Route::Kind::Payload);
     CHECK(parse_route("POST", "/jobs/abc/payload").kind == Route::Kind::None);
     CHECK(parse_route("GET", "/jobs/abc/start").kind == Route::Kind::None);
-    // There is no dispatch or rule route (the rules are PR 7).
+    // There is no dispatch route; the PR 7 rule route is per printer (/printers/<id>/rule), never /rules.
     for (const char* bad : { "/jobs/abc/dispatch", "/rules", "/jobs/../x", "/jobs/a b", "/printers//plate_clear",
                              "/printers/a/b/plate_clear", "/jobs/abc/move/x", "/nothing" })
         CHECK(parse_route("POST", bad).kind == Route::Kind::None);

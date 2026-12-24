@@ -27,6 +27,7 @@
 #include "RemoteSend.hpp"
 #include "WorkListAddPlate.hpp"
 #include "slic3r/Utils/WorkListDispatch.hpp"
+#include "slic3r/Utils/WorkList.hpp"
 #include "RemoteSliceV1.hpp"
 #include "LibVGCode/LibVGCodeWrapper.hpp"
 #include <boost/format.hpp>
@@ -2926,6 +2927,43 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
             const auto res = hub_post("/jobs/" + job_id + "/outcome", o);
             if (res.first != 200) BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List outcome not taken by the hub: " << res.first;
         };
+        // 1b. Work List PR 7: an automatic start is re-checked here, against this window's own live
+        // row for the printer, right before anything is sent (design 4.3): online, watched and
+        // fresh, not busy, no error, and its last job still the one the plate confirmation saw. A
+        // printer that changed in between is not sent to: the attempt fails, nothing left the PC.
+        const std::string trigger = t.value("trigger", std::string("manual"));
+        BOOST_LOG_TRIVIAL(info) << "RemoteAccess: Work List send of job " << job_id << " (attempt " << attempt << ") on " << printer
+                                << ", trigger " << trigger << (dry_run ? ", dry run" : "");
+        if (trigger == "auto" && !dry_run) {
+            WorkList::Block why = WorkList::Block::StatusUnknown;
+            std::string     words;
+            try {
+                const ApiResponse pr   = api_printers(-1, true);
+                const json        rows = json::parse(pr.body, nullptr, false);
+                const WorkList::Time now = (WorkList::Time) std::time(nullptr);
+                if (rows.is_object() && rows.contains("printers") && rows["printers"].is_array())
+                    for (const json& row : rows["printers"])
+                        if (row.is_object() && row.value("id", std::string()) == printer) {
+                            const json ts = t.value("token_snapshot", json::object());
+                            const WorkList::Snapshot snap{ ts.value("job", std::string()), ts.value("job_id", std::string()),
+                                                           ts.value("state", std::string()) };
+                            why = WorkList::executor_recheck(WorkList::printer_from_row(row, now), snap, now);
+                        }
+            } catch (...) {}
+            if (why != WorkList::Block::None) {
+                switch (why) {
+                case WorkList::Block::PrinterOffline: words = "the printer went offline"; break;
+                case WorkList::Block::PrinterBusy: words = "the printer is busy"; break;
+                case WorkList::Block::NeedsAttention: words = "the printer reports an error"; break;
+                case WorkList::Block::PlateNotCleared: words = "the printer printed something since the plate was confirmed"; break;
+                default: words = "this window could not see the printer's current status"; break;
+                }
+                BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List automatic start of job " << job_id << " not sent: " << words;
+                report("failed", "Not sent: at the last check " + words + ".", json::object());
+                finish_job(jid, false, "Work List: not sent - " + words, json::object());
+                return;
+            }
+        }
         // 2. The send the job asks for.
         const WorkListDispatch::SendPlan plan = WorkListDispatch::send_plan(jobj, printer, t.value("overrides", json::object()), dry_run);
         RemoteSend::Request req;

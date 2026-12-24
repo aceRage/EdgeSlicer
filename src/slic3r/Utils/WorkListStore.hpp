@@ -17,6 +17,7 @@
 // (tests/slic3rutils/worklist_store_tests.cpp). Nothing here sends a print.
 
 #include "WorkList.hpp"
+#include "WorkListAuto.hpp"
 
 #include <map>
 #include <mutex>
@@ -42,7 +43,9 @@ struct Route
 {
     enum class Kind { None, List, History, Add, Edit, Move, Remove, Pause, PlateClear,
                       // PR 5
-                      Start, Redeem, Outcome, Payload, HandOff, Requeue, Printed };
+                      Start, Redeem, Outcome, Payload, HandOff, Requeue, Printed,
+                      // PR 7
+                      Rule, Resume, Settings };
     Kind        kind { Kind::None };
     std::string id;
 };
@@ -129,6 +132,39 @@ public:
 
     static constexpr Time TICKET_TTL_S = 60;
 
+    // ---- PR 7: automatic starts (Moonraker / U1 LAN) ----------------------------------------------
+
+    // POST printers/<id>/rule: {rev, auto_start: bool, acknowledged?: true}. The per-printer
+    // auto-start switch (D13: set at the PC only). `source` is who asks: anything but "desktop"
+    // (the loopback control plane the PC's own tab uses) is refused, so a token / app route can
+    // never switch a printer on. Turning it on needs `acknowledged` (the enable dialog's warning was
+    // shown and accepted) and a printer of a type this version starts by itself (auto_rollout);
+    // turning it off is always allowed.
+    Reply set_rule(const std::string& printer_id, const nlohmann::json& body, const nlohmann::json& printer_row, const std::string& source,
+                   Time now);
+    // POST printers/<id>/resume: {rev}. A person looked at the printer after a failed, cancelled or
+    // doubtful print: the lane runs again (D14). The plate still has to be confirmed again.
+    Reply resume_lane(const std::string& printer_id, const nlohmann::json& body, const std::string& source);
+    // POST settings: {rev, quiet_hours?: {start_min, end_min} | null, stagger_s?}. PC only, as rules.
+    Reply set_settings(const nlohmann::json& body, const std::string& source);
+
+    struct AutoTick
+    {
+        std::string ticket, job_id, printer; // a start to hand to a slicer window ("" = none this tick)
+    };
+    // One scheduler tick (design 4.2): plans with plan_auto() on the hub's printer rows, and on a go
+    // writes the job Sending with a new attempt (trigger auto, the token that authorised it), spends
+    // the plate token and stamps the stagger - all in one save, before the ticket leaves this call.
+    // A failed save starts nothing. `minute_of_day` is local time (quiet hours).
+    AutoTick auto_tick(const nlohmann::json& rows, bool executor_available, Time now, int minute_of_day);
+    // Notifications the hub should send (design 9): RemoteNotify-shaped events without the printer's
+    // name ({kind, severity, title, text, code, job, printer: {id}}). Each is handed out once.
+    std::vector<nlohmann::json> take_notices();
+    // Whether the hub's background poll must watch the printers for the Work List: a dispatch in
+    // flight, a job sending or printing, or an armed automatic job (not paused, its printer's rule
+    // on) - otherwise the rows would never be fresh enough to start one.
+    bool wants_watching(Time now) const;
+
     // For tests and the hub's own log.
     Document           snapshot() const;
     std::string        notice() const;
@@ -146,6 +182,9 @@ private:
     void        drop_payload(const std::string& id);
     std::string new_job_id();
     bool        dispatch_running_locked(Time now) const;
+    void        pause_lane_locked(const std::string& printer, const std::string& why);
+    void        notice_locked(const std::string& kind, const std::string& severity, const std::string& title, const std::string& text,
+                              const std::string& code, const Job* job, const std::string& printer);
     void        finish_to_history_locked(size_t index, Time now);
     Reply       outcome_locked(const std::string& id, const nlohmann::json& body, Time now);
 
@@ -156,6 +195,9 @@ private:
         bool           dry_run { false }, redeemed { false };
         nlohmann::json overrides = nlohmann::json::object();
         Time           made { 0 };
+        // PR 7: an automatic start - the executor re-checks the printer against the token's snapshot.
+        bool           automatic { false };
+        Snapshot       token_snapshot;
     };
     std::vector<InFlight> m_inflight;
     // The last dry run's word per job (memory only, shown on the row).
@@ -167,6 +209,13 @@ private:
     std::vector<HistoryRow> m_history;
     std::string             m_notice;
     unsigned                m_seq { 0 };
+    // PR 7, memory only: when each printer's current state was first seen (the cooldown after a
+    // finished print), why each automatic job waits (the list overlay; never written, so a poll
+    // never bumps rev), what each job was last notified for, and the notices not yet sent.
+    std::map<std::string, std::pair<std::string, Time>> m_state_seen;
+    std::map<std::string, AutoWait>                     m_auto_waits;
+    std::map<std::string, Block>                        m_notified;
+    std::vector<nlohmann::json>                         m_outbox;
 };
 
 } // namespace WorkList

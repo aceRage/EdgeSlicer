@@ -284,6 +284,13 @@ Capability capability(const Printer& p)
     return c;
 }
 
+bool auto_rollout(const Printer& p)
+{
+    if (!capability(p).can_auto) return false;
+    if (p.kind == "snapmaker") return true;
+    return p.kind == "printhost" && (p.host_type == "moonraker" || p.host_type == "klipper");
+}
+
 // ---- plate token ----------------------------------------------------------------------------------------
 
 const char* token_verdict_name(TokenVerdict v)
@@ -455,7 +462,7 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     if (autostart) {
         if (ctx.paused) return Decision::no(Block::WorkListPaused);
         if (!job.auto_start) return Decision::no(Block::ManualStart);
-        if (!cap.can_auto) return Decision::no(Block::ManualOnly);
+        if (!cap.can_auto || !auto_rollout(p)) return Decision::no(Block::ManualOnly);
         if (!rule.auto_start) return Decision::no(Block::AutoStartOff);
     }
     if (rule.lane_paused) return Decision::no(Block::LanePaused);
@@ -478,10 +485,12 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     if ((!p.nozzles_by_toolhead && !nozzles_match(job.nozzles, p.nozzles, p.nozzles_unordered)) || compat.nozzle == Check::Mismatch)
         return Decision::no(Block::NozzleMismatch);
     if (compat.filament == Check::Mismatch) return Decision::no(Block::FilamentMismatch);
-    // A file that does not say its nozzle never starts by itself on a printer that does say (PR 6).
-    if (autostart && job.nozzles.empty() && !p.nozzles.empty()) return Decision::no(Block::NozzleNotChecked);
-    if (compat.filament == Check::NotChecked && autostart && !(rule.start_without_slot_data && job.filaments.size() <= 1))
-        return Decision::no(Block::FilamentNotChecked);
+    // PR 7: an automatic start needs every check done. A file or a printer that does not say its
+    // nozzle, a printer that lists no slots: a person's Start only (the brief: any "not checked"
+    // blocks auto-start; start_without_slot_data does not pass it in this version).
+    if (autostart && (job.nozzles.empty() || p.nozzles.empty() || compat.nozzle != Check::Ok))
+        return Decision::no(Block::NozzleNotChecked);
+    if (autostart && compat.filament != Check::Ok) return Decision::no(Block::FilamentNotChecked);
     // D9: colour exact (or as the job says) for an automatic start; a person's Start shows the sheet.
     if (autostart && compat.colour == Check::Mismatch) return Decision::no(Block::FilamentMismatch);
     if (autostart && compat.colour == Check::NotChecked) return Decision::no(Block::FilamentNotChecked);
@@ -499,6 +508,19 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     if (ctx.dispatch_running) return Decision::no(Block::DispatchBusy);
     if (autostart && ctx.last_start_at > 0 && now - ctx.last_start_at < ctx.stagger_s) return Decision::no(Block::Stagger);
     return Decision::go();
+}
+
+Block executor_recheck(const Printer& p, const Snapshot& s, Time now)
+{
+    if (!p.online) return Block::PrinterOffline;
+    if (!p.watched) return Block::StatusUnknown;
+    if (p.status_at <= 0 || p.status_at > now + CLOCK_SKEW_S || now - p.status_at > STATUS_FRESH_S) return Block::StatusUnknown;
+    if (state_busy(p.state)) return Block::PrinterBusy;
+    if (p.state.empty()) return Block::StatusUnknown;
+    if (p.has_error) return Block::NeedsAttention;
+    // Anything printed since the plate was confirmed (here or from another PC) changes the last job.
+    if (!(snapshot_of(p) == s)) return Block::PlateNotCleared;
+    return Block::None;
 }
 
 // ---- order and lanes ---------------------------------------------------------------------------------------
@@ -730,7 +752,8 @@ json job_to_json(const Job& j)
     o["attempt"] = { { "id", j.attempt.id }, { "printer", j.attempt.printer }, { "started_at", j.attempt.started_at },
                      { "archive_id", j.attempt.archive_id }, { "history_uid", j.attempt.history_uid },
                      { "file", j.attempt.file }, { "seen_printing", j.attempt.seen_printing }, { "sent_at", j.attempt.sent_at },
-                     { "error", j.attempt.error } };
+                     { "error", j.attempt.error }, { "trigger", j.attempt.trigger }, { "token_created", j.attempt.token_created },
+                     { "token_by", j.attempt.token_by } };
     o["source"]      = j.source;
     o["input_hash"]  = j.input_hash;
     o["note"]        = j.note;
@@ -808,6 +831,9 @@ bool job_from_json(const json& in, Job& j)
         j.attempt.seen_printing = bool_of(a, "seen_printing", false);
         j.attempt.sent_at       = int_of(a, "sent_at", 0);
         j.attempt.error         = str_of(a, "error");
+        j.attempt.trigger       = str_of(a, "trigger") == "auto" ? "auto" : "manual";
+        j.attempt.token_created = int_of(a, "token_created", 0);
+        j.attempt.token_by      = str_of(a, "token_by");
     }
     j.source      = str_of(in, "source", "desktop") == "phone" ? "phone" : "desktop";
     j.input_hash  = str_of(in, "input_hash");
@@ -856,6 +882,7 @@ json document_to_json(const Document& d)
     json q = json::object();
     if (d.settings.quiet.start_min >= 0) q = { { "start_min", d.settings.quiet.start_min }, { "end_min", d.settings.quiet.end_min } };
     o["settings"] = { { "stagger_s", d.settings.stagger_s }, { "quiet_hours", q } };
+    o["last_start_at"] = d.last_start_at;
     return o;
 }
 
@@ -874,6 +901,7 @@ ParseResult parse_document(const std::string& text)
     Document& d = r.doc;
     d.rev       = std::max(0LL, int_of(j, "rev", 0));
     d.paused    = bool_of(j, "paused", true);
+    d.last_start_at = std::max(0LL, int_of(j, "last_start_at", 0));
     for (const json& jj : j["jobs"]) {
         Job job;
         if (!job_from_json(jj, job) ||
