@@ -142,12 +142,17 @@ TEST_CASE("H1: a module planted in the shared packages is out of reach of the ap
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    // The data folder the interpreter started with, when this case runs first: the one an app process
-    // that did add the shared folder would have on its path.
     const ScopedDataDir& data = plugin_system.python_data_dir;
     write_text(fs::path(PythonInterpreter::shared_packages_dir()) / "edge_h1_probe.py", "VALUE = 42\n");
     {
         py::gil_scoped_acquire gil;
+        // The interpreter keeps the sys.path of its first start in this process, so a shared folder on it
+        // could be an earlier case's: plant the module there too.
+        for (const py::handle entry : py::list(py::module_::import("sys").attr("path"))) {
+            const fs::path dir(py::str(entry).cast<std::string>());
+            if (dir.generic_string().find("python/packages/") != std::string::npos)
+                write_text(dir / "edge_h1_probe.py", "VALUE = 42\n");
+        }
         py::module_::import("importlib").attr("invalidate_caches")();
         CHECK(py::module_::import("importlib.util").attr("find_spec")("edge_h1_probe").is_none());
         CHECK_THROWS_AS(py::module_::import("edge_h1_probe"), py::error_already_set);

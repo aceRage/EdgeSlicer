@@ -3434,6 +3434,37 @@ TEST_CASE("AppContainer sweep revokes what an earlier version granted under the 
     CHECK_FALSE(journal_file_exists(journal));
 }
 
+TEST_CASE("AppContainer: removing a plugin deletes the profile an earlier version made for it", "[PluginSandbox][windows][OldProfile]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    using Create_fn = HRESULT(WINAPI*)(PCWSTR, PCWSTR, PCWSTR, PSID_AND_ATTRIBUTES, DWORD, PSID*);
+    using Delete_fn = HRESULT(WINAPI*)(PCWSTR);
+    HMODULE    userenv = ::LoadLibraryW(L"userenv.dll");
+    const auto create  = reinterpret_cast<Create_fn>(::GetProcAddress(userenv, "CreateAppContainerProfile"));
+    const auto remove  = reinterpret_cast<Delete_fn>(::GetProcAddress(userenv, "DeleteAppContainerProfile"));
+    REQUIRE(create != nullptr);
+    REQUIRE(remove != nullptr);
+
+    // Only ever this run's own test key.
+    const std::string  key  = unique_test_plugin_key("Old_Profile");
+    const std::wstring name = plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(key);
+    REQUIRE(name.find(L"EdgeSlicer.t.") == 0);
+    const auto make = [&] {
+        PSID          sid = nullptr;
+        const HRESULT hr  = create(name.c_str(), L"EdgeSlicer test", L"EdgeSlicer test", nullptr, 0, &sid);
+        if (sid != nullptr)
+            ::FreeSid(sid);
+        return hr;
+    };
+    REQUIRE(make() == S_OK);
+    CHECK(make() == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
+    plugin_ipc::delete_parent_sandbox_profile(key);
+    CHECK(make() == S_OK); // it was gone
+    CHECK(SUCCEEDED(remove(name.c_str())));
+}
+
 TEST_CASE("AppContainer: a helper runs under the SID of its plugin's new profile name", "[PluginSandbox][windows][spawn][slow]")
 {
     if (!plugin_ipc::helper_exists())

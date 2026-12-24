@@ -818,8 +818,8 @@ bool PythonInterpreter::initialize()
             search.push_back((python_lib / "lib-dynload").string());
             search.push_back(python_home);
 #endif
-            // The shared packages are NOT a start-up search path (H1): they are appended to sys.path
-            // later, after the audit hook (app) or the OS sandbox (helper).
+            // The shared packages are NOT a start-up search path (H1): the sandboxed helper appends them
+            // to sys.path later, after the OS sandbox; EdgeSlicer's own process never does.
             bool paths_ok = true;
             for (const std::string& p : search) {
                 boost::system::error_code ec;
