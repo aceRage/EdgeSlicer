@@ -1548,6 +1548,7 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     // The extra unretract of a contact change's pre-extrusion (tower interface features), here or after the side scrape.
     double             side_scrape_extra_unretract   = 0.;
     const std::string& change_filament_gcode = gcodegen.config().change_filament_gcode.value;
+    std::string        toolchange_command;
     //        m_max_layer_z = std::max(m_max_layer_z, tcr.print_z);
     if (!change_filament_gcode.empty()) {
         DynamicConfig config;
@@ -1790,6 +1791,13 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         // Farthest-point timelapse, case B: here, before the travel to the tower and the unretract (see above).
         toolchange_gcode_str += case_b_timelapse();
 
+        // The filament to unretract is the one in the new hotend, not the one just parked in the old hotend. As in Bambu
+        // Studio, the travel to the tower retracts it too, when the change left it unretracted.
+        if (gcodegen.writer().retraction_per_hotend() && new_extruder_id >= 0 && gcodegen.writer().need_toolchange(new_extruder_id)) {
+            toolchange_command = gcodegen.writer().toolchange(new_extruder_id);
+            gcodegen.m_wipe.reset_path();
+        }
+
         // move to start_pos for wiping after toolchange
         std::string start_pos_str;
         // Edge (nozzle-change run-in): without the side scrape the head goes to the run-in start outside the wall
@@ -1868,7 +1876,6 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         gcodegen.writer().set_position(position);
     }
 
-    std::string toolchange_command;
     if (tcr.priming || (new_extruder_id >= 0 && gcodegen.writer().need_toolchange(new_extruder_id)))
         toolchange_command = gcodegen.writer().toolchange(new_extruder_id);
     if (new_extruder_id >= 0)
@@ -12275,6 +12282,7 @@ void GCode::append_full_config(const Print& print, std::string& str)
 void GCode::set_extruders(const std::vector<unsigned int>& extruder_ids)
 {
     m_writer.set_extruders(extruder_ids);
+    this->track_retraction_per_hotend();
 
     // enable wipe path generation if any extruder has wipe enabled
     m_wipe.enable = false;
@@ -15680,6 +15688,8 @@ std::string GCode::reset_adaptive_pa(double pa)
 // extruder's is returned (0 before its first use). Called once per tool change, before the tool changes.
 double GCode::incoming_extruder_retracted_length(int previous_filament, unsigned int new_filament)
 {
+    if (m_writer.retraction_per_hotend())
+        return m_writer.retracted_in_hotend_of(new_filament);
     const std::vector<int> &fmap = m_config.filament_map.values;
     auto slot = [&fmap](int filament) -> size_t {
         return filament >= 0 && size_t(filament) < fmap.size() && fmap[size_t(filament)] >= 1 ? size_t(fmap[size_t(filament)] - 1) : size_t(0);
@@ -15692,6 +15702,42 @@ double GCode::incoming_extruder_retracted_length(int previous_filament, unsigned
     }
     const size_t s = slot(int(new_filament));
     return s < m_parked_retracted.size() ? m_parked_retracted[s] : 0.;
+}
+
+// Bambu Studio Extruder::retracted_slot_id() (handle_hotend_as_extruder: H3C, P3C). A change there swaps the hotend, and the
+// filament stays in it as it was parked: what is unretracted after the change is what the incoming hotend's own filament was
+// retracted by, nothing on the first use of a hotend. Two filaments in one hotend still share the retraction.
+// The change_filament_gcode has to tell the firmware the same length ({new_extruder_retracted_length}). One that does not
+// (a project saved with an older one says retract_length_toolchange at every change) keeps the one shared retraction it fits.
+void GCode::track_retraction_per_hotend()
+{
+    m_writer.set_hotend_of_filament({});
+    if (!m_config.single_extruder_multi_material || !hotend_as_extruder(m_config) ||
+        m_config.change_filament_gcode.value.find("new_extruder_retracted_length") == std::string::npos)
+        return;
+    const auto hotend_of = [this](unsigned int filament) {
+        const int key = this->nozzle_key_for_filament(int(filament));
+        return key >= 1000 ? size_t(key - 1000) : size_t(0);
+    };
+    m_writer.set_hotend_of_filament(hotend_of);
+
+    // Bambu Studio Extruder::filament_toolchange_override(): PVA's own tool change retraction is for a hotend that keeps it.
+    // Sharing a hotend it is unloaded at every change, and its shorter restart would be missing on the next filament.
+    std::map<size_t, size_t> filaments_in;
+    for (const Extruder &e : m_writer.extruders())
+        ++filaments_in[hotend_of(e.id())];
+    for (const Extruder &e : m_writer.extruders()) {
+        const unsigned int f = e.id();
+        if (filaments_in[hotend_of(f)] < 2 || f >= m_config.filament_type.size() || m_config.filament_type.get_at(f) != "PVA" ||
+            m_curr_print == nullptr)
+            continue;
+        const auto printer_value = [&](const char *key, ConfigOptionFloats &own) {
+            if (const auto *opt = m_curr_print->full_print_config().option<ConfigOptionFloats>(key); opt != nullptr && f < own.size())
+                own.values[f] = opt->get_at(f);
+        };
+        printer_value("retract_length_toolchange", m_writer.config.retract_length_toolchange);
+        printer_value("retract_restart_extra_toolchange", m_writer.config.retract_restart_extra_toolchange);
+    }
 }
 
 std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait)
