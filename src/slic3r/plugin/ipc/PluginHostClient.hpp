@@ -158,6 +158,11 @@ public:
     // The "No sandbox" badge (UM-2): the plugin's helper is running and EdgeSlicer saw no sandbox on
     // it. Driven by the token check, so a stored choice alone, or a helper's own claim, never sets it.
     bool                helper_runs_without_sandbox(const std::string& plugin_key) const;
+    // Called (any thread, no lock held) when a helper that EdgeSlicer did not see confined starts or
+    // stops, and when a plugin with a stored no-sandbox choice starts a confined one: the badges and
+    // the "runs in the sandbox again" notice follow it. One listener; empty removes it.
+    static void         set_sandbox_status_listener(std::function<void(const std::string& plugin_key)> listener);
+
     // Global key turned off (all), or a choice taken back (one plugin): the unconfined helper and the
     // programs it started are killed at once, whatever the worker is doing; the next use starts it with
     // the current spec (sandboxed). Change the key or the choice first. Any thread; never waits for a

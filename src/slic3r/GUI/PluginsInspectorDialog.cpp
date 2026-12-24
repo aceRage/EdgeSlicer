@@ -4,6 +4,7 @@
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
+#include "PluginSandboxDialog.hpp"
 #include "PluginsInspectorLogic.hpp"
 
 #include "slic3r/GUI/Widgets/WebView.hpp"
@@ -16,6 +17,8 @@
 #include "slic3r/plugin/host/PluginHostUi.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <boost/uuid/random_generator.hpp>
+#include <boost/uuid/uuid_io.hpp>
 
 #include <stdexcept>
 
@@ -150,6 +153,8 @@ void PluginsInspectorDialog::send_plugin()
     if (PluginManager::instance().try_get_plugin_descriptor(m_plugin_key, descriptor)) {
         SetTitle(wxString::Format(_L("Plugin: %s"), from_u8(descriptor.name.empty() ? descriptor.plugin_key : descriptor.name)));
         payload["data"] = build_inspector_plugin_payload(descriptor);
+        m_sandbox_token = boost::uuids::to_string(boost::uuids::random_generator()());
+        payload["data"]["sandbox"]["token"] = m_sandbox_token;
     } else {
         payload["data"] = nlohmann::json::object();
         payload["error"] = into_u8(_L("This plugin is no longer installed."));
@@ -214,6 +219,28 @@ void PluginsInspectorDialog::mutate_permission(const nlohmann::json& payload)
     show_status(wxString::Format(_L("Permissions saved for \"%s\"."), plugin_name), "success");
 }
 
+void PluginsInspectorDialog::change_sandbox(const nlohmann::json& payload)
+{
+    if (m_sandbox_token.empty() || payload.value("token", std::string()) != m_sandbox_token ||
+        payload.value("plugin_key", std::string()) != m_plugin_key) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugins inspector: a sandbox request that did not come from the inspector page was ignored";
+        return;
+    }
+    if (payload.value("command", std::string()) != "plugin_use_sandbox") {
+        // The answer may come after the packages are installed; this window may be closed by then.
+        PluginSandboxUi::ask_run_without_sandbox(this, m_plugin_key, [](const std::string& error) {
+            if (s_live != nullptr && !error.empty())
+                s_live->show_status(from_u8(error), "error");
+        });
+        return;
+    }
+    std::string error;
+    PluginSandboxUi::use_sandbox_again(m_plugin_key, error);
+    if (!error.empty())
+        show_status(from_u8(error), "error");
+    send_plugin();
+}
+
 void PluginsInspectorDialog::handle_config(const nlohmann::json& payload)
 {
     const std::string command = payload.value("command", std::string());
@@ -246,6 +273,8 @@ void PluginsInspectorDialog::on_message(wxWebViewEvent& evt)
             send_plugin();
         else if (command == "mutate_plugin_permission")
             mutate_permission(msg);
+        else if (command == "plugin_no_sandbox" || command == "plugin_use_sandbox")
+            change_sandbox(msg);
         else if (command == "plugin_config_get" || command == "plugin_config_save" || command == "plugin_config_restore" ||
                  command == "capability_config_get" || command == "capability_config_save" ||
                  command == "capability_config_restore")

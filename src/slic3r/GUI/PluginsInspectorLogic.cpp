@@ -2,6 +2,7 @@
 
 #include "I18N.hpp"
 #include "PluginPermissionValidation.hpp"
+#include "PluginSandboxDialog.hpp"
 
 #include <algorithm>
 #include <string>
@@ -14,6 +15,8 @@
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
+#include <slic3r/plugin/ipc/PluginHostClient.hpp>
+#include <slic3r/plugin/ipc/PluginSandbox.hpp>
 
 namespace Slic3r { namespace GUI {
 namespace {
@@ -66,6 +69,23 @@ bool filesystem_grant_is_ultranet(const std::string& value)
 
 } // namespace
 
+HomeTab::PluginSandboxView plugin_sandbox_view(const std::string& plugin_key)
+{
+    using Seen = HomeTab::PluginSandboxView::Seen;
+    HomeTab::PluginSandboxView view;
+    const auto status   = plugin_ipc::PluginHostClient::instance().helper_sandbox_status(plugin_key);
+    view.running        = status.running;
+    view.by_choice      = status.unconfined_spec;
+    view.seen           = status.confinement == plugin_ipc::HostConfinement::Confined   ? Seen::Confined :
+                          status.confinement == plugin_ipc::HostConfinement::Unconfined ? Seen::Unconfined :
+                                                                                          Seen::Unknown;
+    view.report_applied = status.report.applied;
+    view.switch_offered = plugin_ipc::unconfined_switch_available(plugin_key);
+    view.choice_counts  = view.switch_offered && plugin_ipc::unconfined_effective(plugin_key);
+    view.preparing      = PluginSandboxUi::preparing(plugin_key);
+    return view;
+}
+
 nlohmann::json build_permissions_payload(const PluginPermissions& permissions)
 {
     nlohmann::json payload;
@@ -97,6 +117,25 @@ nlohmann::json build_inspector_plugin_payload(const PluginDescriptor& descriptor
         payload["permissions"] = build_permissions_payload(state.permissions);
     else
         payload["permissions"] = build_permissions_payload(PluginPermissions{});
+
+    // The page has no string table of its own: the texts come with the state, translated.
+    HomeTab::PluginView view;
+    HomeTab::apply_sandbox_view(view, plugin_sandbox_view(descriptor.plugin_key));
+    payload["sandbox"] = {
+        {"no_sandbox", view.no_sandbox},
+        {"unavailable", view.sandbox_unavailable},
+        {"choice", view.sandbox_choice},
+        {"text",
+         {{"title", _u8L("Sandbox")},
+          {"badge", _u8L("No sandbox")},
+          {"badge_unavailable", _u8L("Sandbox unavailable (Run anyway)")},
+          {"run", _u8L("Run without the sandbox...")},
+          {"back", _u8L("Use the sandbox again")},
+          {"preparing", _u8L("Installing its Python packages...")},
+          {"help_offer", _u8L("This plugin runs in the sandbox: it reaches only its own folder and what you allow here.")},
+          {"help_chosen", _u8L("This plugin runs without the sandbox. It can read and change any of your files and use the network, like any "
+                               "program you run. The permissions below do not limit it.")}}},
+    };
 
     std::vector<PluginCapabilityId> ids;
     for (const auto& cap : PluginManager::instance().get_plugin_capabilities(descriptor.plugin_key,

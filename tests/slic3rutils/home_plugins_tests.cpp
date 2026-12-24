@@ -104,6 +104,130 @@ TEST_CASE("home plugins: preset access (preset writes) reaches the card", "[Home
     CHECK(plugin_card(v)["preset_access"] == "");
 }
 
+TEST_CASE("home plugins: the sandbox badges follow the running helper, not the stored choice", "[HomePlugins][PluginUnconfined]")
+{
+    using Seen = PluginSandboxView::Seen;
+    PluginView v = sample_view();
+    CHECK(plugin_card(v)["no_sandbox"] == false);
+    CHECK(plugin_card(v)["sandbox_unavailable"] == false);
+    CHECK(plugin_card(v)["sandbox_choice"] == "");
+
+    PluginSandboxView s;
+    s.switch_offered = true;
+    apply_sandbox_view(v, s);
+    CHECK(plugin_card(v)["sandbox_choice"] == "offer");
+    CHECK(plugins_without_sandbox({v}) == 0);
+
+    // Chosen, no helper yet: the menu and the line know, the badge does not claim it.
+    s.choice_counts = true;
+    apply_sandbox_view(v, s);
+    CHECK(plugin_card(v)["sandbox_choice"] == "chosen");
+    CHECK(plugin_card(v)["no_sandbox"] == false);
+    CHECK(plugins_without_sandbox({v}) == 1);
+
+    // Chosen, but the helper that runs is still the sandboxed one.
+    s.running = true;
+    s.seen    = Seen::Confined;
+    apply_sandbox_view(v, s);
+    CHECK_FALSE(v.no_sandbox);
+    CHECK_FALSE(v.sandbox_unavailable);
+
+    s.by_choice = true;
+    s.seen      = Seen::Unconfined;
+    apply_sandbox_view(v, s);
+    CHECK(plugin_card(v)["no_sandbox"] == true);
+    CHECK(plugin_card(v)["sandbox_unavailable"] == false);
+
+    // Option turned off or files changed while it still runs: the badge stays until the helper is gone.
+    s.switch_offered = false;
+    s.choice_counts  = false;
+    apply_sandbox_view(v, s);
+    CHECK(v.no_sandbox);
+    CHECK(v.sandbox_choice.empty());
+    CHECK(plugins_without_sandbox({v}) == 1);
+    s.running = false;
+    apply_sandbox_view(v, s);
+    CHECK_FALSE(v.no_sandbox);
+    CHECK(plugins_without_sandbox({v}) == 0);
+
+    // "Run anyway": its own badge, never "No sandbox"; the stored override alone shows none.
+    PluginSandboxView anyway;
+    anyway.running = true;
+    anyway.seen    = Seen::Unconfined;
+    apply_sandbox_view(v, anyway);
+    CHECK(v.sandbox_unavailable);
+    CHECK_FALSE(v.no_sandbox);
+    anyway.seen           = Seen::Unknown; // macOS: EdgeSlicer cannot look, the helper's report counts
+    anyway.report_applied = true;
+    apply_sandbox_view(v, anyway);
+    CHECK_FALSE(v.sandbox_unavailable);
+    anyway.report_applied = false;
+    apply_sandbox_view(v, anyway);
+    CHECK(v.sandbox_unavailable);
+    v                     = sample_view();
+    v.running_unsandboxed = true;
+    CHECK(plugin_card(v)["sandbox_unavailable"] == false);
+
+    PluginSandboxView waiting;
+    waiting.switch_offered = waiting.preparing = true;
+    apply_sandbox_view(v, waiting);
+    CHECK(plugin_card(v)["sandbox_choice"] == "preparing");
+    CHECK(plugins_without_sandbox({v}) == 0); // sandboxed until its packages are in place
+
+    v.sandbox_choice = "always";
+    CHECK(plugin_card(v)["sandbox_choice"] == "");
+}
+
+TEST_CASE("home plugins: \"No sandbox\" comes first in a title, and a plugin's own title never says it", "[HomePlugins][PluginUnconfined]")
+{
+    const std::string mark = "Kein Sandkasten";
+    CHECK(plugin_title("Model Search", false, mark) == "Model Search");
+    CHECK(plugin_title("Model Search", true, mark) == mark + " - Model Search");
+    CHECK(plugin_title(std::string(300, 'x'), true, mark).rfind(mark + " - ", 0) == 0);
+    for (const char* fake : {"No sandbox - Model Search", "NO  SANDBOX: Model Search", "No\tsandbox | Model Search", "kein sandkasten - Model Search",
+                             "No sNo sandboxandbox - Model Search", "no-sandbox Model Search"}) {
+        INFO(fake);
+        CHECK(plugin_title(fake, false, mark) == "Model Search");
+    }
+    CHECK(plugin_title("Model Search - no sandbox", false, mark).find("sandbox") == std::string::npos);
+    CHECK(plugin_title("No sandbox", false, mark).empty());
+    CHECK(plugin_title("", true, mark) == mark);
+}
+
+TEST_CASE("home plugins: the line above the cards counts plugins without the sandbox", "[HomePlugins][PluginUnconfined]")
+{
+    PluginView running = sample_view(), chosen = sample_view(), boxed = sample_view(), nameless = sample_view();
+    running.no_sandbox      = true;
+    chosen.sandbox_choice   = "chosen";
+    boxed.sandbox_choice    = "offer";
+    nameless.plugin_key     = "";
+    nameless.no_sandbox     = true;
+    CHECK(plugins_message({running, chosen, boxed, nameless}, false, "")["no_sandbox_count"] == 2);
+    CHECK(plugins_message({boxed}, false, "")["no_sandbox_count"] == 0);
+}
+
+TEST_CASE("home plugins: the sandbox question only comes up in a visible window, on the UI thread", "[HomePlugins][PluginUnconfined]")
+{
+    SandboxQuestionContext ok;
+    ok.ui_thread    = true;
+    ok.window_shown = true;
+    CHECK(may_ask_about_sandbox(ok));
+    CHECK_FALSE(may_ask_about_sandbox({}));
+
+    SandboxQuestionContext worker = ok;
+    worker.ui_thread              = false;
+    CHECK_FALSE(may_ask_about_sandbox(worker));
+    SandboxQuestionContext hidden = ok;
+    hidden.window_shown           = false;
+    CHECK_FALSE(may_ask_about_sandbox(hidden));
+    SandboxQuestionContext hub = ok;
+    hub.hub_managed            = true;
+    CHECK_FALSE(may_ask_about_sandbox(hub));
+    SandboxQuestionContext closing = ok;
+    closing.closing                = true;
+    CHECK_FALSE(may_ask_about_sandbox(closing));
+}
+
 TEST_CASE("home plugins: a card carries display fields only", "[HomePlugins]")
 {
     const json card = plugin_card(sample_view());

@@ -733,7 +733,17 @@ void HomePanel::send_init()
     s["source_local"]         = _u8L("Local file");
     s["source_catalog"]       = _u8L("Catalog");
     s["in_process_pipeline"]  = _u8L("Early slicing steps run unsandboxed in-process");
-    s["running_unsandboxed"]  = _u8L("Running unsandboxed");
+    s["sandbox_unavailable"]  = _u8L("Sandbox unavailable (Run anyway)");
+    s["no_sandbox"]           = _u8L("No sandbox");
+    s["no_sandbox_next"]      = _u8L("No sandbox at next use");
+    s["no_sandbox_preparing"] = _u8L("Installing its Python packages...");
+    s["no_sandbox_run"]       = _u8L("Run without the sandbox...");
+    s["no_sandbox_back"]      = _u8L("Use the sandbox again");
+    // TRN %s is a number.
+    s["no_sandbox_many"]      = _u8L("%s plugins run without the sandbox");
+    s["no_sandbox_one"]       = _u8L("1 plugin runs without the sandbox");
+    s["review"]               = _u8L("Review");
+    s["show_all"]             = _u8L("Show all");
     s["revoke_unsandboxed"]   = _u8L("Revoke unsandboxed run");
     s["lan_allowed"]          = _u8L("Local network allowed");
     s["lan_allow"]            = _u8L("Allow local network access");

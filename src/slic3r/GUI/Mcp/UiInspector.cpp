@@ -22,6 +22,7 @@
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/PersonOnly.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
@@ -1607,6 +1608,13 @@ void refuse_refused_field(const std::string& option)
                           {{"code", "refused_key"}, {"key", option}, {"class", cls}});
 }
 
+// A control only the person at the computer may use (PersonOnly.hpp): nothing is queued.
+void refuse_person_only(const wxWindow* w)
+{
+    if (const std::string why = person_only_reason(w); !why.empty())
+        throw ToolFailure(why, {{"code", "person_only"}});
+}
+
 } // namespace
 
 const UiTarget& UiInspector::input_target(const std::string& ref)
@@ -1672,6 +1680,7 @@ json UiInspector::click(const std::string& ref)
         throw ToolFailure(std::string("widget_click does not click a list row yet; it clicks ") + kSupported, {{"code", "unsupported"}});
 
     wxWindow* w = usable_window(*t);
+    refuse_person_only(w);
 
     const wxWeakRef<wxWindow> weak(w);
     if (t->page >= 0) {
@@ -1795,6 +1804,7 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
                               kSupported,
                           {{"code", "unsupported"}});
     wxWindow* w = usable_window(t);
+    refuse_person_only(w);
     if (commit != "focus" && commit != "enter" && commit != "none")
         throw ToolFailure("commit is focus (default), enter or none", {{"code", "invalid_arguments"}});
 

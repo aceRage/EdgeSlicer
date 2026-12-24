@@ -45,6 +45,10 @@
 #include "ZipCleanup.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginImportCleanup.hpp"
+#include "PersonOnly.hpp"
+#include "PluginSandboxDialog.hpp"
+#include "slic3r/plugin/PluginPreferences.hpp"
+#include "slic3r/plugin/ipc/PluginSandbox.hpp"
 #endif
 #include "format.hpp"
 #include "libslic3r/ZipOpen.hpp"
@@ -1549,6 +1553,14 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
 
 
      //// save config 
+#ifdef EDGE_PYTHON_PLUGINS
+    // Turned on by the person at the computer only; off by anyone.
+    if (param == plugin_prefs::k_allow_unconfined)
+        mark_person_only(checkbox,
+                         "Allowing plugins to run without the sandbox is a choice for the person at the computer; it cannot be made "
+                         "through this endpoint. Turning it off can.",
+                         [checkbox] { return !checkbox->GetValue(); });
+#endif
     auto reentry_guard = std::make_shared<bool>(false);
     checkbox->Bind(wxEVT_TOGGLEBUTTON, [this, checkbox, param, confirm_cb, reentry_guard](wxCommandEvent &e) {
         if (*reentry_guard)
@@ -1568,6 +1580,17 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         }
         app_config->set_bool(param, checkbox->GetValue());
         app_config->save();
+
+#ifdef EDGE_PYTHON_PLUGINS
+        // Off takes effect at once: helpers running without the sandbox are stopped.
+        if (param == plugin_prefs::k_allow_unconfined)
+            PluginSandboxUi::allow_changed(checkbox->GetValue());
+        // Turning these off stops the helpers that must not run any more; the rest waits for the restart.
+        if (param == plugin_prefs::k_enable_python_plugins)
+            PluginSandboxUi::plugins_enabled_changed(checkbox->GetValue());
+        if (param == plugin_prefs::k_allow_unsigned_plugins)
+            PluginSandboxUi::allow_unsigned_changed(checkbox->GetValue());
+#endif
 
         if (param == "allow_filament_temp_mixing" && wxGetApp().plater())
             wxGetApp().plater()->notify_filament_usage_changed();
@@ -3171,6 +3194,14 @@ wxWindow* PreferencesDialog::create_page_advanced()
         _L("A plugin you approved on this computer but that no shipped publisher key signs. Only applies to signed "
            "release builds; developer builds always allow them."),
         50, "python_plugins_allow_unsigned"), true);
+    if (plugin_ipc::unconfined_platform_supported())
+        add_row(sec, create_item_checkbox(
+            _L("Allow plugins to run without the sandbox"), row(sec),
+            _L("Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A plugin you switch runs like a normal "
+               "program on this computer: it can read and change your files, your printers' access codes and your sign-in data, use "
+               "the network, and start other programs. Off: every plugin runs in the sandbox."),
+            50, plugin_prefs::k_allow_unconfined,
+            [this](bool new_val, bool) { return new_val && PluginSandboxUi::confirm_allow(this); }), true);
 #endif
 
     // Support: lets a user raise the log level without a developer build. Same app_config key and the

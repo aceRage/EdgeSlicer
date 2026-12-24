@@ -163,6 +163,7 @@
 #include "slic3r/Utils/VendorConnector.hpp"
 #include "HomePanel.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
+#include "PluginSandboxDialog.hpp"
 #include "PluginsInspectorDialog.hpp"
 #include "slic3r/plugin/host/PluginHostUi.hpp"
 #endif
@@ -4367,6 +4368,7 @@ bool GUI_App::on_init_inner()
         if (plugin_prefs::enabled(plugin_prefs::k_enable_python_plugins)) {
             PluginManager& plugin_mgr = PluginManager::instance();
             plugin_mgr.initialize();
+            PluginSandboxUi::start();
             plugin_mgr.discover_plugins(false, true);
             // Sidecar enabled=true is the startup auto-load list. Discovery alone leaves the
             // module unloaded, so Enable from Home would be the only way a restart restored it.

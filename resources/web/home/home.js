@@ -47,6 +47,7 @@
     sort: { recent: 'newest', library: 'newest', history: 'newest', vendors: 'newest', vaults: 'newest', plugins: 'name' },
     pluginsEnabled: false,
     plug: null,         // the last 'plugins' message
+    plugReview: false,  // Plugins: only those that run without the sandbox (the line's Review button)
     lib: null,          // the last 'library' message
     libThumbs: {},
     libAsked: new Set(),
@@ -1503,14 +1504,24 @@
       error: String(msg.error || ''),
       catalog: !!msg.catalog,
       host_fallback: !!msg.host_fallback,
+      no_sandbox_count: Number(msg.no_sandbox_count) || 0,
     };
+    if (!state.plug.no_sandbox_count) state.plugReview = false;
     $('plug-catalog').hidden = !state.plug.catalog;
     if (state.section === 'plugins') renderPlugins();
     stopSpin();
   }
 
+  function withoutSandbox(p) { return !!(p.no_sandbox || p.sandbox_unavailable || p.sandbox_choice === 'chosen'); }
+
   function pluginCard(p) {
     const badges = [];
+    // First, so it is never the badge that is cut off. "No sandbox" is what EdgeSlicer sees of the
+    // running helper; a choice whose helper is not running yet says so in words.
+    if (p.no_sandbox) badges.push({ text: t('no_sandbox', 'No sandbox'), cls: 'warn' });
+    else if (p.sandbox_choice === 'chosen') badges.push({ text: t('no_sandbox_next', 'No sandbox at next use') });
+    else if (p.sandbox_choice === 'preparing') badges.push({ text: t('no_sandbox_preparing', 'Installing its Python packages...') });
+    if (p.sandbox_unavailable) badges.push({ text: t('sandbox_unavailable', 'Sandbox unavailable (Run anyway)'), cls: 'warn' });
     if (p.trust) badges.push({ text: p.trust, cls: 'plug-trust' }); // Phase 5 slot
     if (p.error) badges.push({ text: t('plugin_error', 'Error'), cls: 'warn' });
     else if (p.loading) badges.push({ text: t('loading', 'Loading...') });
@@ -1522,7 +1533,6 @@
     else if (p.run_state === 'failure') badges.push({ text: t('plugin_run_fail', 'Run failed'), cls: 'warn' });
     if (p.update_available) badges.push({ text: t('update_available', 'Update available'), cls: 'warn' });
     if (p.in_process_pipeline) badges.push({ text: t('in_process_pipeline', 'Early slicing steps run unsandboxed in-process'), cls: 'warn' });
-    if (p.running_unsandboxed) badges.push({ text: t('running_unsandboxed', 'Running unsandboxed'), cls: 'warn' });
     if (p.lan_access === 'allowed') badges.push({ text: t('lan_allowed', 'Local network allowed'), cls: 'warn' });
     if (p.localhost_access === 'allowed') badges.push({ text: t('localhost_allowed', 'Localhost allowed'), cls: 'warn' });
     if (p.import_access === 'allowed') badges.push({ text: t('imports_allowed', 'Imports allowed'), cls: 'warn' });
@@ -1573,13 +1583,20 @@
     if (p.can_run) menu.push({ label: t('run_script', 'Run'), run: () => post('plugin_run', { key: p.plugin_key }) });
     if (p.running_unsandboxed) menu.push({ label: t('revoke_unsandboxed', 'Revoke unsandboxed run'),
       run: () => post('plugin_clear_unsandboxed', { key: p.plugin_key }) });
+    // Only asks: EdgeSlicer shows its own question, and only that turns the sandbox off.
+    if (p.sandbox_choice === 'offer') menu.push({ label: t('no_sandbox_run', 'Run without the sandbox...'),
+      run: () => post('plugin_no_sandbox', { key: p.plugin_key }) });
+    else if (p.sandbox_choice === 'chosen') menu.push({ label: t('no_sandbox_back', 'Use the sandbox again'),
+      run: () => post('plugin_use_sandbox', { key: p.plugin_key }) });
+    // Without the sandbox the plugin reaches both networks directly: nothing to allow.
+    const boxed = p.sandbox_choice !== 'chosen';
     if (p.lan_access === 'allowed') menu.push({ label: t('lan_revoke', 'Revoke local network access'),
       run: () => post('plugin_lan_revoke', { key: p.plugin_key }) });
-    else menu.push({ label: t('lan_allow', 'Allow local network access'),
+    else if (boxed) menu.push({ label: t('lan_allow', 'Allow local network access'),
       run: () => post('plugin_lan_allow', { key: p.plugin_key }) });
     if (p.localhost_access === 'allowed') menu.push({ label: t('localhost_revoke', 'Revoke localhost access'),
       run: () => post('plugin_localhost_revoke', { key: p.plugin_key }) });
-    else menu.push({ label: t('localhost_allow', 'Allow localhost access'),
+    else if (boxed) menu.push({ label: t('localhost_allow', 'Allow localhost access'),
       run: () => post('plugin_localhost_allow', { key: p.plugin_key }) });
     // Plugin imports: Revoke turns them off; "Ask before imports" goes back to a question each time.
     if (p.import_access === 'denied') menu.push({ label: t('import_ask', 'Ask before imports'),
@@ -1632,6 +1649,7 @@
       $('plug-empty-install').hidden = true;
       err.hidden = true;
       if ($('plug-host-fallback')) $('plug-host-fallback').hidden = true;
+      $('plug-nosandbox').hidden = true;
       $('plug-status').textContent = '';
       return;
     }
@@ -1644,6 +1662,12 @@
       if (fallbackText)
         fallbackText.textContent = t('host_fallback', 'Plugin host helper is missing; scripts and post-process run in-process.');
     }
+    const bare = plug.no_sandbox_count;
+    $('plug-nosandbox').hidden = !bare;
+    $('plug-nosandbox-text').textContent = bare === 1 ? t('no_sandbox_one', '1 plugin runs without the sandbox')
+      : t('no_sandbox_many', '%s plugins run without the sandbox').replace('%s', String(bare));
+    $('plug-nosandbox-review').textContent = state.plugReview ? t('show_all', 'Show all') : t('review', 'Review');
+    $('plug-nosandbox-review').setAttribute('aria-pressed', state.plugReview ? 'true' : 'false');
     if (plug.loading && !plug.items.length) {
       emptyText.textContent = t('loading', 'Loading...');
       empty.hidden = false;
@@ -1651,7 +1675,7 @@
       $('plug-status').textContent = '';
       return;
     }
-    const shown = sortBy(plug.items.filter((p) => matches(
+    const shown = sortBy(plug.items.filter((p) => (!state.plugReview || withoutSandbox(p)) && matches(
       [p.name, p.author, p.description, p.plugin_key].concat(p.types || []), state.search)),
       state.sort.plugins, (p) => p.name || p.plugin_key || '', () => 0);
     for (const p of shown) grid.appendChild(pluginCard(p));
@@ -2369,6 +2393,7 @@
   $('plug-install').addEventListener('click', () => post('plugin_install'));
   $('plug-empty-install').addEventListener('click', () => post('plugin_install'));
   $('plug-catalog').addEventListener('click', () => post('plugin_catalog'));
+  $('plug-nosandbox-review').addEventListener('click', () => { state.plugReview = !state.plugReview; renderPlugins(); });
   $('vault-empty-add').addEventListener('click', openAddVault);
   $('vault-add-folder').addEventListener('click', () => { closeAddVault(); post('library_add_folder'); });
   $('vault-add-webdav').addEventListener('click', () => { closeAddVault(); openVaultEditor(null, { kind: 'webdav', title: $('vault-add-webdav').querySelector('b').textContent }); });

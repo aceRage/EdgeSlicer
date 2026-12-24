@@ -23,6 +23,57 @@ json sanitize_plugin_card(json card)
     return card;
 }
 
+void apply_sandbox_view(PluginView& view, const PluginSandboxView& sandbox)
+{
+    using Seen = PluginSandboxView::Seen;
+    // A helper started without the sandbox is shown as such unless EdgeSlicer saw it confined.
+    view.no_sandbox = sandbox.running && sandbox.by_choice && sandbox.seen != Seen::Confined;
+    view.sandbox_unavailable = sandbox.running && !sandbox.by_choice &&
+                               (sandbox.seen == Seen::Unconfined || (sandbox.seen == Seen::Unknown && !sandbox.report_applied));
+    view.sandbox_choice = !sandbox.switch_offered ? "" : sandbox.choice_counts ? "chosen" : sandbox.preparing ? "preparing" : "offer";
+}
+
+std::string plugin_title(const std::string& title, bool no_sandbox, const std::string& mark)
+{
+    // One space for any run of white space, so that "No  sandbox" is found too.
+    std::string own;
+    for (const char c : title) {
+        const bool space = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+        if (!space)
+            own += c;
+        else if (!own.empty() && own.back() != ' ')
+            own += ' ';
+    }
+    const auto lower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(Slic3r::ascii_tolower(c)); });
+        return s;
+    };
+    for (const std::string& word : {lower(mark), std::string("no sandbox"), std::string("no-sandbox")}) {
+        if (word.empty())
+            continue;
+        for (std::size_t at; (at = lower(own).find(word)) != std::string::npos;)
+            own.erase(at, word.size());
+    }
+    const char* const edge = " -:|";
+    const std::size_t from = own.find_first_not_of(edge);
+    own                    = from == std::string::npos ? std::string() : own.substr(from, own.find_last_not_of(" ") - from + 1);
+    if (!no_sandbox)
+        return own;
+    return own.empty() ? mark : mark + " - " + own;
+}
+
+int plugins_without_sandbox(const std::vector<PluginView>& items)
+{
+    return static_cast<int>(std::count_if(items.begin(), items.end(), [](const PluginView& v) {
+        return !v.plugin_key.empty() && (v.no_sandbox || v.sandbox_unavailable || v.sandbox_choice == "chosen");
+    }));
+}
+
+bool may_ask_about_sandbox(const SandboxQuestionContext& ctx)
+{
+    return ctx.ui_thread && ctx.window_shown && !ctx.hub_managed && !ctx.closing;
+}
+
 json plugin_card(const PluginView& view)
 {
     json card;
@@ -40,6 +91,10 @@ json plugin_card(const PluginView& view)
     card["trust"]               = view.trust; // Phase 5: host fills Signed / Approved locally / Untrusted
     card["in_process_pipeline"] = view.in_process_pipeline;
     card["running_unsandboxed"] = view.running_unsandboxed;
+    card["no_sandbox"]          = view.no_sandbox;
+    card["sandbox_unavailable"] = view.sandbox_unavailable;
+    card["sandbox_choice"]      = (view.sandbox_choice == "offer" || view.sandbox_choice == "chosen" || view.sandbox_choice == "preparing") ?
+                                       view.sandbox_choice : "";
     card["lan_access"]          = (view.lan_access == "allowed" || view.lan_access == "denied") ? view.lan_access : "";
     card["localhost_access"] = (view.localhost_access == "allowed" || view.localhost_access == "denied") ? view.localhost_access : "";
     card["import_access"]    = (view.import_access == "allowed" || view.import_access == "denied") ? view.import_access : "";
@@ -81,7 +136,8 @@ json plugins_message(const std::vector<PluginView>& items, bool loading, const s
             {"loading", loading},
             {"error", error},
             {"catalog", false}, // Phase 11 placeholder
-            {"host_fallback", host_fallback}};
+            {"host_fallback", host_fallback},
+            {"no_sandbox_count", plugins_without_sandbox(items)}};
 }
 
 bool is_listed_plugin_key(const std::string& key, const std::vector<std::string>& listed)
