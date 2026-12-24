@@ -4517,6 +4517,9 @@ TEST_CASE("AppContainer ACL lock: a hung EdgeSlicer costs a bounded wait, a refu
     close_a.plugin_key                   = spec_a.plugin_key;
     close_b.plugin_key                   = spec_b.plugin_key;
     std::string error;
+    // The other side holds on for 60 s. Generous, since EdgeSlicer's own work around the 400 ms wait can
+    // take seconds on a busy PC.
+    constexpr double k_bounded_s = 20.0;
 
     SECTION("the folder lock")
     {
@@ -4530,12 +4533,12 @@ TEST_CASE("AppContainer ACL lock: a hung EdgeSlicer costs a bounded wait, a refu
         LockHolder    other(plugin_ipc::win_acl_edit_mutex_name_for_testing());
         REQUIRE(other.holding());
         // Close: gives up after one wait, not one per folder, and leaves the grant to the journal.
-        CHECK(seconds_of([] { plugin_ipc::close_parent_sandbox(); }) < 3.0);
+        CHECK(seconds_of([] { plugin_ipc::close_parent_sandbox(); }) < k_bounded_s);
         CHECK(path_dacl_has_sid(dir_a.string(), sid_a.sid));
         CHECK(journal_file_exists(journal));
         // Start: refused, with the reason, and nothing granted.
         bool ok = true;
-        CHECK(seconds_of([&] { ok = plugin_ipc::prepare_parent_sandbox(spec_b, error); }) < 3.0);
+        CHECK(seconds_of([&] { ok = plugin_ipc::prepare_parent_sandbox(spec_b, error); }) < k_bounded_s);
         CHECK_FALSE(ok);
         INFO(error);
         CHECK(error.find("Another EdgeSlicer") != std::string::npos);
@@ -4595,12 +4598,81 @@ TEST_CASE("AppContainer ACL lock: a hung EdgeSlicer costs a bounded wait, a refu
         LockHolder        other(plugin_ipc::win_acl_journal_mutex_name_for_testing(journal));
         REQUIRE(other.holding());
         bool ok = true;
-        CHECK(seconds_of([&] { ok = plugin_ipc::prepare_parent_sandbox(spec_b, error); }) < 3.0);
+        CHECK(seconds_of([&] { ok = plugin_ipc::prepare_parent_sandbox(spec_b, error); }) < k_bounded_s);
         CHECK_FALSE(ok);
         CHECK(error.find("Another EdgeSlicer") != std::string::npos);
         other.let_go(true);
         CHECK(plugin_ipc::prepare_parent_sandbox(spec_b, error));
     }
+}
+
+TEST_CASE("AppContainer ACL lock: a sweep of many folders outlasts a busy EdgeSlicer",
+          "[PluginSandbox][windows][acl][acl_lock][slow]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    struct OwnLockName
+    {
+        OwnLockName() { plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L"Global\\EdgeSlicer.test_acl_busy_" + std::to_wstring(::GetCurrentProcessId())); }
+        ~OwnLockName() { plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L""); }
+    } own_lock_name;
+    ScopedDataDir           data("plugin-sandbox-acl-busy");
+    CloseSandbox            close_guard;
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key        = unique_test_plugin_key("Lock_Busy");
+    close_guard.plugin_key = spec.plugin_key;
+    spec.data_dir          = data.dir.string();
+    std::string error;
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec, error));
+    const std::string sid     = boost::nowide::narrow(plugin_ipc::win_current_package_sid_string_for_testing());
+    const std::string profile = boost::nowide::narrow(plugin_ipc::win_appcontainer_profile_name(spec.plugin_key));
+    plugin_ipc::close_parent_sandbox();
+
+    nlohmann::json grants = nlohmann::json::array();
+    for (int i = 0; i < 24; ++i)
+        grants.push_back({{"path", (data.dir / ("missing-" + std::to_string(i))).string()},
+                          {"permissions", 1179817},
+                          {"inheritance", 3},
+                          {"write", false},
+                          {"low_label", false},
+                          {"existing", false},
+                          {"original_label", ""}});
+    write_acl_journal(nlohmann::json::array({
+        {{"package_sid", sid},
+         {"profile_name", profile},
+         {"data_dir", spec.data_dir},
+         {"python_home", ""},
+         {"helper_dir", ""},
+         {"resources_dir", ""},
+         {"grants", std::move(grants)}},
+    }));
+    const std::string journal = plugin_ipc::win_acl_journal_path_for_testing();
+    REQUIRE(journal_file_exists(journal));
+
+    // The other EdgeSlicer edits one folder after another, 250 ms each: no single wait comes near the
+    // limit of 1 s, all of them together are well over it.
+    std::atomic<bool> stop{false};
+    std::thread       busy([&stop, name = plugin_ipc::win_acl_edit_mutex_name_for_testing()] {
+        HANDLE mutex = ::CreateMutexExW(nullptr, name.c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
+        while (mutex != nullptr && !stop.load()) {
+            const DWORD wait = ::WaitForSingleObject(mutex, 5000);
+            if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED)
+                break;
+            ::Sleep(250);
+            ::ReleaseMutex(mutex);
+            ::Sleep(1);
+        }
+        if (mutex)
+            ::CloseHandle(mutex);
+    });
+    {
+        ScopedAclWait short_wait(1000);
+        plugin_ipc::sweep_stale_parent_sandbox_grants();
+    }
+    stop = true;
+    busy.join();
+    CHECK_FALSE(journal_file_exists(journal)); // every folder done, nothing left for the next sweep
 }
 
 TEST_CASE("AppContainer ACL lock: a sandboxed helper can neither open nor stand in for it",

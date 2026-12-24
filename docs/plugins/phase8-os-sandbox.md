@@ -219,11 +219,12 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
   a walk of the tree. Each such edit holds a second, PC-wide mutex
   (`Global\EdgeSlicer.plugin_acl_edit`), taken after the journal's and never
   the other way round; signed-in users and the elevated installer can open it,
-  a sandboxed helper cannot. The wait for the two is bounded per operation
-  (15 s for a helper start, 5 s for a close or sweep, 30 s for `--runtime-acl`):
-  a start is then refused with a message, a close or sweep keeps the grants in
-  the journal, and the next start of the same EdgeSlicer, or the sweep of a
-  later one, takes them back. EdgeSlicer versions from before this lock do not
+  a sandboxed helper cannot. The wait for the two is bounded: 15 s in all for a
+  helper start, 5 s in all for a close, 30 s in all for `--runtime-acl`, and 5 s
+  for each folder in a sweep, which may have hundreds. A start
+  is then refused with a message, a close or sweep keeps the grants in the
+  journal, and the next start of the same EdgeSlicer, or the sweep of a later
+  one, takes them back. EdgeSlicer versions from before this lock do not
   take it. Parent
   `PluginManager::initialize` and CLI after `set_data_dir` (gcode-viewer /
   headless share that CLI sweep) revoke anything the journal still lists

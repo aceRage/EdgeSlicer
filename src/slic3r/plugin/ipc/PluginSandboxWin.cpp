@@ -268,7 +268,8 @@ constexpr const wchar_t* k_acl_edit_mutex_sddl = L"D:P(A;;0x100001;;;AU)(A;;0x1f
 
 // How long one operation may wait for other EdgeSlicers in all, however many folders it edits (its own
 // work on them does not count). A helper start that runs out of it is refused; a close or sweep leaves
-// the rest to the journal.
+// the rest to the journal. A sweep of its own may have hundreds of folders to do, so there the limit is
+// for each wait: many short ones for a busy EdgeSlicer are fine, one that hangs still ends the sweep.
 constexpr DWORD    k_acl_wait_start_ms     = 15000;
 constexpr DWORD    k_acl_wait_close_ms     = 5000;
 constexpr DWORD    k_acl_wait_installer_ms = 30000;
@@ -280,10 +281,11 @@ struct AclWaitBudget
 
     AclWaitBudget* const outer; // a budget inside another one (the sweep of a helper start) spends the outer one
     DWORD                limit_ms;
+    const bool           each_wait; // the limit is for one wait, not for all of them together
     long long            waited_ms = 0;
     bool                 timed_out = false;
 
-    explicit AclWaitBudget(DWORD ms) : outer(s_current), limit_ms(ms)
+    explicit AclWaitBudget(DWORD ms, bool each = false) : outer(s_current), limit_ms(ms), each_wait(each)
     {
         if (const DWORD test_ms = g_acl_wait_for_testing_ms.load(std::memory_order_acquire))
             limit_ms = test_ms;
@@ -320,6 +322,8 @@ bool wait_for_acl_lock(HANDLE mutex, const char* what)
             BOOST_LOG_TRIVIAL(warning) << "AppContainer " << what << " lock: the EdgeSlicer that held it ended without releasing it";
         if (ms >= k_slow_acl_step_ms)
             BOOST_LOG_TRIVIAL(warning) << "AppContainer " << what << " lock: waited " << ms << " ms for another EdgeSlicer";
+        if (budget.each_wait)
+            budget.waited_ms = 0;
         return true;
     }
     if (wait == WAIT_TIMEOUT) {
@@ -2721,7 +2725,7 @@ void sweep_win_acl_journal()
     if (!parent_acl_ops_allowed())
         return;
     resolve_apis();
-    AclWaitBudget     budget(k_acl_wait_close_ms);
+    AclWaitBudget     budget(k_acl_wait_close_ms, /*each=*/true);
     const std::string live_sid = boost::nowide::narrow(sid_to_string(g_win.sid));
     for (const auto& path : journal_paths_to_sweep()) {
         JournalFileLock lock(path);
