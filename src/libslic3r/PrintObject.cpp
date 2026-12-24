@@ -1765,10 +1765,12 @@ static int separated_body_at(const Layer &layer, const Point &point)
 
 // Orca: The object mesh in the octree frame split by separated body. Each connected component goes to the body
 // most of its sampled triangles lie on, sampled a layer height inside the solid at the layer nearest to them.
+// EdgeSlicer: the mesh stands on the raft, as the printed layers do; slice_z is measured from the bottom of the object.
 static std::vector<indexed_triangle_set> split_mesh_by_body(const PrintObject &object, const indexed_triangle_set &mesh, size_t num_bodies)
 {
     const Eigen::Matrix3d             to_object = FillAdaptive::transform_to_world().toRotationMatrix();
     const double                      inset     = object.config().layer_height.value;
+    const double                      raft_z    = object.slicing_parameters().object_print_z_min;
     std::vector<indexed_triangle_set> bodies(num_bodies);
     for (const indexed_triangle_set &component : its_split(mesh)) {
         std::vector<size_t> votes(num_bodies, 0);
@@ -1779,7 +1781,8 @@ static std::vector<indexed_triangle_set> split_mesh_by_body(const PrintObject &o
                         d = component.vertices[tri[2]].cast<double>();
             const Vec3d  normal = (b - a).cross(d - a);
             const double area2  = normal.norm();
-            const Vec3d  c = to_object * ((a + b + d) / 3. - (area2 > 0. ? Vec3d(normal * (inset / area2)) : Vec3d::Zero()));
+            Vec3d        c = to_object * ((a + b + d) / 3. - (area2 > 0. ? Vec3d(normal * (inset / area2)) : Vec3d::Zero()));
+            c.z() -= raft_z;
             size_t lo = 0, hi = object.layer_count();
             while (lo < hi) {
                 const size_t mid = (lo + hi) / 2;
@@ -1824,7 +1827,10 @@ FillAdaptive::RegionOctrees PrintObject::prepare_adaptive_infill_data(
     indexed_triangle_set mesh = this->model_object()->raw_indexed_triangle_set();
     // Rotate mesh and build octree on it with axis-aligned (standart base) cubes.
     auto to_octree = transform_to_octree().toRotationMatrix();
-    its_transform(mesh, to_octree * this->trafo_centered(), true);
+    // EdgeSlicer: lifted by the raft, as the bridging surfaces below and the layers that are filled (print_z) are.
+    Transform3d to_print = this->trafo_centered();
+    to_print.translation().z() += this->slicing_parameters().object_print_z_min;
+    its_transform(mesh, to_octree * to_print, true);
 
     // Triangulate internal bridging surfaces.
     std::vector<std::vector<Vec3d>> overhangs(std::max(surfaces_w_layer.size(), size_t(1)));
