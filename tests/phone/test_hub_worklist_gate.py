@@ -20,6 +20,14 @@ What it checks:
   W10 EDGE_WORKLIST_NO_DISPATCH=1 switches Start off (409 dispatch_off)
   W9  models compare in one spelling: a file sliced for "Bambu Lab P1S" goes to a row whose model is
       the code C12, a file sliced for another Bambu model does not
+  W11 the app's token routes (PR 9, feature work_list): /pair lists work_list and /api the routes; the
+      phone's list has printers + phone {actions, pc_only} and no address; the auto-start switch,
+      Resume lane, quiet hours, adding a file, Hand off and It printed are 403 pc_only and change
+      nothing; the executor's routes (redeem, outcome, payload) are 404; hold / move / pause / plate
+      clear (by phone) work; an edit of the start rule is refused; a stale rev answers the phone's
+      list; Start from the phone is checked like the PC's (no window here: needs_slicer, nothing
+      sent, never a dry run); a wrong token reaches nothing
+  W12 a job whose send is in doubt (Unknown) cannot be removed or queued again from the phone
 
 usage: test_hub_worklist_gate.py --install=<install dir> --datadir=<scratch dir, wiped>
 """
@@ -41,6 +49,7 @@ if not INSTALL or not DD:
 EXE = os.path.join(INSTALL, "EdgeSlicer.exe")
 HUB = os.path.join(DD, "hub")
 HUB_JSON = os.path.join(HUB, "hub.json")
+TOKEN = "wl9gatetoken0001"  # this scratch hub's own phone token (never a real one)
 WL = os.path.join(HUB, "worklist")
 
 U1 = "sm:GATE-WL-U1"          # fresh, idle
@@ -144,6 +153,9 @@ STL = os.path.join(FILES, "model.stl")
 with open(STL, "w", encoding="utf-8") as f:
     f.write("solid x\nendsolid x\n")
 seed_printers()
+# Phone access on, with this gate's own token, so the token routes (W11) can be reached on loopback.
+with open(os.path.join(HUB, "settings.json"), "w", encoding="utf-8") as f:
+    json.dump({"phone": True, "token": TOKEN, "remote_on": False, "notify": {"destinations": []}}, f)
 
 
 def job(target, model="Snapmaker U1"):
@@ -274,6 +286,100 @@ try:
     check(st == 200, "... and so does one whose file names the code (%s %s)" % (st, s.get("code")))
     st, s = post("/jobs", {"rev": s.get("rev"), "file": GCODE, "job": job({"printer": P1S}, "Bambu Lab X1 Carbon")})
     check(st == 409 and s.get("code") == "model_mismatch", "an X1C file does not (%s %s)" % (st, s.get("code")))
+
+    print("W11 the app's token routes (PR 9)")
+    PUB = "http://127.0.0.1:%d/r/%s" % (hj["port"], TOKEN)
+    PH = {"Content-Type": "application/json"}
+
+    def pget(sub, base=None):
+        st, b = http((base or PUB) + sub)
+        try:
+            return st, json.loads(b)
+        except Exception:  # noqa
+            return st, {}
+
+    def ppost(sub, d, headers=None, base=None):
+        st, b = http((base or PUB) + sub, "POST", headers or PH, body(d))
+        try:
+            return st, json.loads(b)
+        except Exception:  # noqa
+            return st, {}
+
+    st, pr = pget("/pair")
+    check(st == 200 and "work_list" in (pr.get("features") or []), "/pair lists work_list (%s)" % st)
+    st, api = pget("/api")
+    check(st == 200 and any(x.get("path") == "/worklist" for x in api.get("routes", [])), "/api lists /worklist (%s)" % st)
+    st, _ = pget("/worklist", "http://127.0.0.1:%d/r/%s" % (hj["port"], "not" + TOKEN))
+    check(st in (401, 403, 404), "a wrong token reaches nothing (%s)" % st)
+    st, PL = pget("/worklist")
+    check(st == 200 and isinstance(PL.get("jobs"), list) and PL.get("rev") is not None, "GET /worklist (%s)" % st)
+    ph = PL.get("phone") or {}
+    check("start" in ph.get("actions", []) and "auto_start" in ph.get("pc_only", []) and "auto_start" not in ph.get("actions", []),
+          "... phone {actions, pc_only} (%s)" % ph)
+    prs = {p.get("id"): p for p in PL.get("printers", [])}
+    check(U1 in prs and prs[U1].get("plate_offered") is True and U1_BUSY in prs and prs[U1_BUSY].get("plate_offered") is False,
+          "... printers with plate_offered (%s)" % sorted(prs))
+    check(U1_OLD in prs and prs[U1_OLD].get("plate_offered") is False, "... a stale row offers no plate confirmation")
+    check("192.0.2." not in json.dumps(PL) and "gate_plate_1" not in json.dumps(PL) and DD.replace("\\", "/") not in json.dumps(PL).replace("\\\\", "/"),
+          "... no address, no file name, no path in the phone's list")
+    st, hi = pget("/worklist/history")
+    check(st == 200 and isinstance(hi.get("rows"), list), "GET /worklist/history (%s)" % st)
+
+    # The PC's own routes: 403 pc_only, and nothing changes.
+    rev0 = PL.get("rev")
+    U1E = urllib.parse.quote(U1, safe="")
+    for sub, d in (("/worklist/printers/%s/rule" % U1E, {"rev": rev0, "auto_start": True, "acknowledged": True}),
+                   ("/worklist/printers/%s/resume" % U1E, {"rev": rev0}),
+                   ("/worklist/settings", {"rev": rev0, "quiet_hours": None, "stagger_s": 1}),
+                   ("/worklist/jobs", {"rev": rev0, "file": GCODE, "job": job({"printer": U1})}),
+                   ("/worklist/jobs/%s/handoff" % id2, {"rev": rev0}),
+                   ("/worklist/jobs/%s/printed" % id2, {"rev": rev0})):
+        st, s = ppost(sub, d)
+        check(st == 403 and s.get("code") == "pc_only", "POST %s is 403 pc_only (%s %s)" % (sub.split("/worklist")[1], st, s.get("code")))
+    for sub in ("/worklist/tickets/redeem", "/worklist/jobs/%s/outcome" % id2):
+        st, _ = ppost(sub, {"ticket": "0" * 32, "attempt": "x", "result": "sent"})
+        check(st == 404, "POST %s is 404 on the token plane (%s)" % (sub.split("/worklist")[1], st))
+    st, _ = pget("/worklist/jobs/%s/payload" % id2)
+    check(st == 404, "the job's file path is never served to the phone (%s)" % st)
+    _, L = get()
+    check(L.get("rev") == rev0 and not (L.get("rules", {}).get(U1) or {}).get("auto_start"),
+          "... nothing changed: same rev, the switch is off (%s -> %s)" % (rev0, L.get("rev")))
+
+    # What the phone may do.
+    st, e = ppost("/worklist/jobs/" + id2, {"rev": rev0, "hold": True})
+    check(st == 200 and e.get("job", {}).get("hold") is True, "hold from the phone (%s %s)" % (st, e.get("code")))
+    st, e = ppost("/worklist/jobs/" + id2, {"rev": e.get("rev"), "start": "auto"})
+    check(st == 403 and e.get("code") == "pc_only", "the start rule is the PC's (%s %s)" % (st, e.get("code")))
+    st, e = ppost("/worklist/jobs/" + id2, {"rev": 1, "hold": False})
+    check(st == 409 and e.get("code") == "stale" and "printers" in (e.get("list") or {}),
+          "a stale rev answers the phone's list (%s %s)" % (st, e.get("code")))
+    _, PL = pget("/worklist")
+    st, e = ppost("/worklist/jobs/" + id2, {"rev": PL.get("rev"), "hold": False})
+    check(st == 200 and e.get("job", {}).get("hold") is False, "release from the phone (%s)" % st)
+    st, _ = http(PUB + "/worklist/jobs/" + id2, "POST", {"Content-Type": "text/plain"}, body({"rev": e.get("rev"), "hold": True}))
+    check(st == 415, "a non-JSON body is 415 (%s)" % st)
+    st, e = ppost("/worklist/pause", {"paused": False})
+    check(st == 200 and e.get("paused") is False, "Running from the phone (%s)" % st)
+    st, e = ppost("/worklist/pause", {"paused": True})
+    check(st == 200 and e.get("paused") is True, "Paused from the phone (%s)" % st)
+    st, e = ppost("/worklist/printers/%s/plate_clear" % U1E, {})
+    check(st == 200, "Plate is clear from the phone (%s %s)" % (st, e.get("code")))
+    _, L = get()
+    check((L.get("plate_tokens", {}).get(U1) or {}).get("by") == "phone", "... the token says the phone (%s)" % L.get("plate_tokens", {}).get(U1))
+    st, e = ppost("/worklist/printers/%s/plate_clear" % urllib.parse.quote(U1_BUSY, safe=""), {})
+    check(st == 409 and e.get("code") == "plate_not_offered", "... refused on a printing printer (%s %s)" % (st, e.get("code")))
+    st, e = ppost("/worklist/jobs/%s/start" % id2, {"rev": L.get("rev"), "plate_clear": True, "printer": U1})
+    check(st == 400 and e.get("code") == "confirm_required", "a phone Start needs the confirm (%s %s)" % (st, e.get("code")))
+    st, e = ppost("/worklist/jobs/%s/start" % id2, {"rev": L.get("rev"), "confirm": True, "plate_clear": True, "printer": U1,
+                                                    "dry_run": True, "instance_pid": 1})
+    check(st == 409 and e.get("code") == "needs_slicer" and "ticket" not in e,
+          "a phone Start is checked like the PC's: no window, needs_slicer, no ticket (%s %s)" % (st, e.get("code")))
+    _, L = get()
+    j2 = [j for j in L.get("jobs", []) if j["id"] == id2]
+    check(j2 and j2[0].get("state") in ("queued", "blocked", "ready") and "dry_run" not in j2[0],
+          "... nothing sent, and never a dry run (%s)" % (j2[0] if j2 else None))
+    st, e = ppost("/worklist/jobs/%s/move" % id2, {"rev": L.get("rev"), "before": ""})
+    check(st == 200, "move from the phone (%s %s)" % (st, e.get("code")))
 finally:
     stop_hub(proc, hj)
 
@@ -312,6 +418,15 @@ try:
     check(bool(L.get("notice")), "... with a notice")
     with open(os.path.join(WL, "worklist.json"), encoding="utf-8") as f:
         check(any(j["id"] == id2 and j["state"] == "unknown" for j in json.load(f)["jobs"]), "... written back to the file")
+
+    print("W12 a job in doubt is settled at the PC")
+    PUB = "http://127.0.0.1:%d/r/%s" % (hj["port"], TOKEN)
+    for verb in ("remove", "requeue"):
+        st, b = http(PUB + "/worklist/jobs/%s/%s" % (id2, verb), "POST", {"Content-Type": "application/json"}, body({"rev": L.get("rev")}))
+        s = json.loads(b) if b else {}
+        check(st == 403 and s.get("code") == "pc_only", "phone %s of an Unknown job is 403 pc_only (%s %s)" % (verb, st, s.get("code")))
+    st, b = http(ADM, headers=H)
+    check(any(j["id"] == id2 and j["state"] == "unknown" for j in json.loads(b).get("jobs", [])), "... it is still Unknown")
 finally:
     stop_hub(proc, hj)
 

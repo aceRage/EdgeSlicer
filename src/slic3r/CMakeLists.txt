@@ -1179,6 +1179,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/WorkListCompat.hpp
     Utils/WorkListAuto.cpp
     Utils/WorkListAuto.hpp
+    Utils/WorkListPhone.cpp
+    Utils/WorkListPhone.hpp
     Utils/HubHandover.hpp
     Utils/HubQuit.hpp
     Utils/WebLoadRetry.hpp
