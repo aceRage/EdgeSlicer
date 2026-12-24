@@ -461,6 +461,8 @@ TEST_CASE("Resin wells: an error only when the whole plate has none", "[ResinWel
             CHECK(e.objectId() == s.object().id().id);
             CHECK(std::string(e.what()).find("No resin well") != std::string::npos);
         }
+        // The error says it all: no second line.
+        CHECK(wells_notice(s.object()).empty());
     }
     Sliced s(config, {make_cube(20, 20, 3), plate()}, [](Model &model) {
         model.objects.back()->add_volume(box(5, 5, 2.2, 17, 15, 4), ModelVolumeType::NEGATIVE_VOLUME);

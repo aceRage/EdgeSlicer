@@ -759,6 +759,18 @@ void PrintObject::make_resin_wells()
 
 void PrintObject::warn_resin_wells()
 {
+    // The only object that asks for wells and gets none: Print::check_resin_wells() stops the slice and says why.
+    const auto asks = [](const PrintObject *object) {
+        for (size_t i = 0; i < object->num_printing_regions(); ++i)
+            if (object->printing_region(i).config().resin_well_mode.value != ResinWellMode::Off)
+                return true;
+        return false;
+    };
+    if (m_resin_wells.enabled && !m_resin_wells.vase && m_resin_wells.made == 0) {
+        const auto objects = this->print()->objects();
+        if (std::none_of(objects.begin(), objects.end(), [&](const PrintObject *other) { return other != this && asks(other); }))
+            return;
+    }
     if (const std::string notice = m_resin_wells.notice(); !notice.empty())
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, notice, PrintStateBase::SlicingResinWells);
 }
