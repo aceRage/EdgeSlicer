@@ -63,10 +63,13 @@ Slic3r::SVG draw_two_overhangs_to_svg(size_t ts_layer, const ExPolygons& overhan
 
 namespace Slic3r::FillLightning {
 
-// EdgeSlicer: whether two regions get the same trees.
-static bool same_lightning_settings(const PrintRegionConfig &a, const PrintRegionConfig &b)
+// EdgeSlicer: whether two regions get the same trees. The same width setting may be another width on another nozzle.
+static bool same_lightning_settings(const PrintObject &print_object, const PrintRegion &region_a, const PrintRegion &region_b)
 {
-    return a.sparse_infill_density == b.sparse_infill_density && a.sparse_infill_line_width == b.sparse_infill_line_width &&
+    const PrintRegionConfig &a = region_a.config();
+    const PrintRegionConfig &b = region_b.config();
+    return a.sparse_infill_density == b.sparse_infill_density &&
+           region_a.sparse_infill_width(print_object) == region_b.sparse_infill_width(print_object) &&
            a.fill_multiline == b.fill_multiline && a.lightning_overhang_angle == b.lightning_overhang_angle &&
            a.lightning_prune_angle == b.lightning_prune_angle &&
            a.lightning_straightening_angle == b.lightning_straightening_angle;
@@ -74,16 +77,16 @@ static bool same_lightning_settings(const PrintRegionConfig &a, const PrintRegio
 
 std::unique_ptr<Generator> Generator::for_regions(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback)
 {
-    std::unique_ptr<Generator>                                  first;
-    std::vector<std::pair<const PrintRegionConfig*, Generator*>> built;
+    std::unique_ptr<Generator>                             first;
+    std::vector<std::pair<const PrintRegion*, Generator*>> built;
     for (size_t region_id = 0; region_id < print_object.num_printing_regions(); ++region_id) {
-        const PrintRegionConfig &config = print_object.printing_region(region_id).config();
-        if (config.sparse_infill_pattern != ipLightning || config.sparse_infill_density <= 0)
+        const PrintRegion &region = print_object.printing_region(region_id);
+        if (region.config().sparse_infill_pattern != ipLightning || region.config().sparse_infill_density <= 0)
             continue;
-        auto it = std::find_if(built.begin(), built.end(), [&config](const auto &b) { return same_lightning_settings(*b.first, config); });
+        auto it = std::find_if(built.begin(), built.end(), [&print_object, &region](const auto &b) { return same_lightning_settings(print_object, *b.first, region); });
         if (it == built.end()) {
-            auto generator = std::make_unique<Generator>(print_object, config, throw_on_cancel_callback);
-            it = built.emplace(built.end(), &config, generator.get());
+            auto generator = std::make_unique<Generator>(print_object, region, throw_on_cancel_callback);
+            it = built.emplace(built.end(), &region, generator.get());
             if (first)
                 first->m_other_generators.emplace_back(std::move(generator));
             else
@@ -101,29 +104,18 @@ const Generator& Generator::for_region(int print_object_region_id) const
     return idx < m_generator_of_region.size() && m_generator_of_region[idx] ? *m_generator_of_region[idx] : *this;
 }
 
-Generator::Generator(const PrintObject &print_object, const PrintRegionConfig &region_config, const std::function<void()> &throw_on_cancel_callback)
+Generator::Generator(const PrintObject &print_object, const PrintRegion &region, const std::function<void()> &throw_on_cancel_callback)
 {
-    const PrintConfig         &print_config         = print_object.print()->config();
     const PrintObjectConfig   &object_config        = print_object.config();
-    const std::vector<double> &nozzle_diameters     = print_config.nozzle_diameter.values;
-    double                     max_nozzle_diameter  = *std::max_element(nozzle_diameters.begin(), nozzle_diameters.end());
+    const PrintRegionConfig   &region_config        = region.config();
     const int                  n_multiline          = region_config.fill_multiline.value;
-//    const int                  infill_extruder      = region_config.infill_extruder.value;
-    const double               default_infill_extrusion_width = Flow::auto_extrusion_width(FlowRole::frInfill, float(max_nozzle_diameter));
     // Note: There's not going to be a layer below the first one, so the 'initial layer height' doesn't have to be taken into account.
     const double               layer_thickness      = scaled<double>(object_config.layer_height.value);
 
-    m_infill_extrusion_width = scaled<float>(region_config.sparse_infill_line_width.get_abs_value(max_nozzle_diameter));
-    // Orca: fix lightning infill divide by zero when infill line width is set to 0.
-    // firstly attempt to set it to the default line width. If that is not provided either, set it to a sane default
-    // based on the nozzle diameter.
-    if (m_infill_extrusion_width < EPSILON)
-        m_infill_extrusion_width = scaled<float>(
-            object_config.line_width.get_abs_value(max_nozzle_diameter) < EPSILON ?
-            default_infill_extrusion_width :
-            object_config.line_width.get_abs_value(max_nozzle_diameter)
-        );
-    
+    // EdgeSlicer: of the nozzle that prints the region's infill, not of the largest one. Never 0: an infill line width of 0
+    // is the default line width, and if that is 0 too, a width based on the nozzle diameter.
+    m_infill_extrusion_width = scaled<float>(region.sparse_infill_width(print_object));
+
     m_supporting_radius = coord_t(m_infill_extrusion_width) * 100 * n_multiline / region_config.sparse_infill_density;
 
     // OrcaSlicer #13848: user angles (default 45 deg; 45 * PI / 180 == PI / 4 exactly in double).
@@ -143,22 +135,21 @@ Generator::Generator(PrintObject* m_object, std::vector<Polygons>& contours, std
     const PrintConfig         &print_config         = m_object->print()->config();
     const PrintObjectConfig   &object_config        = m_object->config();
     const PrintRegionConfig   &region_config        = m_object->shared_regions()->all_regions.front()->config();
-    const std::vector<double> &nozzle_diameters     = print_config.nozzle_diameter.values;
-    double                     max_nozzle_diameter  = *std::max_element(nozzle_diameters.begin(), nozzle_diameters.end());
-//    const int                  infill_extruder      = region_config.infill_extruder.value;
-    const double               default_infill_extrusion_width = Flow::auto_extrusion_width(FlowRole::frInfill, float(max_nozzle_diameter));
+    // EdgeSlicer: these are support lines, so the nozzle of the support filament, as in support_material_flow().
+    const double               nozzle_diameter      = nozzle_diameter_for_filament(print_config, object_config.support_filament.value);
+    const double               default_infill_extrusion_width = Flow::auto_extrusion_width(FlowRole::frInfill, float(nozzle_diameter));
     // Note: There's not going to be a layer below the first one, so the 'initial layer height' doesn't have to be taken into account.
     const double               layer_thickness      = scaled<double>(object_config.layer_height.value);
 
-    m_infill_extrusion_width = scaled<float>(region_config.sparse_infill_line_width.get_abs_value(max_nozzle_diameter));
+    m_infill_extrusion_width = scaled<float>(region_config.sparse_infill_line_width.get_abs_value(nozzle_diameter));
     // Orca: fix lightning infill divide by zero when infill line width is set to 0.
     // firstly attempt to set it to the default line width. If that is not provided either, set it to a sane default
     // based on the nozzle diameter.
     if (m_infill_extrusion_width < EPSILON)
         m_infill_extrusion_width = scaled<float>(
-            object_config.line_width.get_abs_value(max_nozzle_diameter) < EPSILON ?
+            object_config.line_width.get_abs_value(nozzle_diameter) < EPSILON ?
             default_infill_extrusion_width :
-            object_config.line_width.get_abs_value(max_nozzle_diameter)
+            object_config.line_width.get_abs_value(nozzle_diameter)
         );
     //m_supporting_radius: against to the density of lightning, failures may happen if set to high density
     //higher density lightning makes support harder, more time-consuming on computing and printing, but more reliable on supporting overhangs
