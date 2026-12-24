@@ -312,6 +312,15 @@ modules:
         sha256: 5466a341f9c692ef7a958a6881311be597f8e1ce345984cf78414f54793dea4c
         dest: external-packages/EXPAT
 
+      # Assimp 5.4.3 - FBX import for Texture-to-Multicolor (deps/Assimp/Assimp.cmake; the
+      # SDK's CMake is >= 3.22, so the 5.4.3 branch of that file applies). Without it the
+      # sandbox cannot download it and orca_deps dies, as it did for Manifold.
+      # url/sha256 must stay in step with deps/Assimp/Assimp.cmake.
+      - type: file
+        url: https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.tar.gz
+        dest: external-packages/Assimp
+        sha256: 66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb
+
       # QuadriFlow and NanoSVG are the other two deps that FLATPAK=ON does *not* satisfy
       # from the SDK. deps/CMakeLists.txt only find_package()s ZLIB, PNG, EXPAT, CURL,
       # JPEG, Freetype and OpenSSL, so everything else has to be staged here.

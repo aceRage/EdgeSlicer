@@ -3404,6 +3404,13 @@ void Tab::on_presets_changed()
                     plater->sidebar().update_filament_tool_buttons();
             });
         }
+        // Whatever the layout check decided (a project opened for another printer keeps its plates' maps): no plate map
+        // may name an extruder this printer lacks or miss a filament (an H2C manual map on a P3C, user report on 2.4.9.14).
+        {
+            PresetBundle &bundle  = *wxGetApp().preset_bundle;
+            const auto   *nozzles = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+            wxGetApp().plater()->get_partplate_list().fit_filament_maps(bundle.filament_presets.size(), nozzles != nullptr ? nozzles->values.size() : 1);
+        }
         // Per-nozzle process P7 first: the processes that fit a nozzle depend on the size it carries in this project.
         // Owner bugs 2026-11-06: another printer model (startup included) gets its remembered nozzles back (rack slots, sizes,
         // flow types). The sidebar was updated above, before they were back: the nozzle UI, filament lists and Tabs follow.
