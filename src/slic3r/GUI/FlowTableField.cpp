@@ -144,8 +144,13 @@ void FlowTableField::rebuild()
     m_from_test->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         // The dialog changes the preset, which rebuilds these rows.
         later([this]() {
-            if (on_from_test)
-                on_from_test();
+            // Saving can rebuild the whole page, and this field with it.
+            const std::weak_ptr<bool> alive = m_alive;
+            if (const auto open = on_from_test)
+                open();
+            // The page scrolls to whatever has the focus, and a rebuilt button lost it.
+            if (!alive.expired() && m_from_test != nullptr)
+                m_from_test->SetFocus();
         });
     });
     auto* buttons = new wxBoxSizer(wxHORIZONTAL);
