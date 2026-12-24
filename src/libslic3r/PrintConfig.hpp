@@ -2350,6 +2350,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloats,              top_surface_acceleration))
     ((ConfigOptionFloats,              initial_layer_acceleration))
     ((ConfigOptionFloatsOrPercents,     bridge_acceleration))
+    ((ConfigOptionFloatsOrPercents,     overhang_ramp_acceleration))
     ((ConfigOptionFloats,              travel_acceleration))
     // Snapmaker #937 / #980: first-layer travel override; 0 keeps the initial layer acceleration.
     ((ConfigOptionFloatOrPercent,      first_layer_travel_acceleration))
