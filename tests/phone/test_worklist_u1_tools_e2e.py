@@ -69,7 +69,7 @@ class Bench:
     def add(self, printer=SM, start="manual"):
         t0 = time.time()
         while True:  # the printer's row appears after the hub's first poll of it
-            st, a = self.inst.call("/plates/0/worklist", "POST", urllib.parse.urlencode({"printer": printer, "notify": "0"}), timeout=320)
+            st, a = self.inst.worklist(printer=printer, notify="0")
             if st == 200 or "not known to this hub" not in str(a.get("error")) or time.time() - t0 > 60:
                 break
             time.sleep(5)
@@ -149,8 +149,8 @@ def rows(b):
         pass
     L.check([f.get("tool") for f in side.get("filaments", [])] == [1, 0] and side.get("mapping") == "0:0,1:2",
             "its archive record names the tools and the mapping (%s %s)" % (side.get("filaments"), side.get("mapping")))
-    mark = b.toolheads(FITTING)
-    u1.mapped(emu, mark, b.inst.reprint(rec), 0, 1)  # a reprint of it goes to the right toolheads too
+    mark = b.toolheads(MOVED)
+    u1.mapped(emu, mark, b.inst.reprint(rec), 2, 0)  # a reprint replays that mapping, by tool too
 
     L.row("W3", "the sheet's own mapping")
     mark = b.toolheads([slot(WHITE, 0.4), slot(RED, 0.4), slot(WHITE, 0.4), slot(RED, 0.6)])
@@ -297,13 +297,18 @@ def main():
     class Inst(g.Instance):
         reprint = u1.DirectInstance.reprint
 
+        def worklist(self, **form):
+            """POST /api/plates/0/worklist on the instance's own loopback port: the hub does not proxy it (PC only)."""
+            f = json.load(open(os.path.join(self.dd, "hub", "instances", "%d.json" % self.pid), encoding="utf-8"))
+            return g.http("http://127.0.0.1:%d/api/plates/0/worklist" % f["port"], "POST", urllib.parse.urlencode(form), timeout=320)
+
     inst = Inst(u1.EXE, DD, u1.FIXTURE)
     try:
         emu_p.start()
         emu = Emulator(emu_p.control)
         inst.start()
         L.row("setup", "open and slice")
-        st, a = inst.call("/plates/0/worklist", "POST", "printer=selected&notify=0", timeout=60)
+        st, a = inst.worklist(printer="selected", notify="0")
         L.check(st == 409 and "not sliced" in a.get("error", ""), "an unsliced plate is not queued, and said in one line (%s %s)" % (st, a.get("error")))
         inst.open_and_slice(L, opened, u1.PRESET)
         if not L.fails:
