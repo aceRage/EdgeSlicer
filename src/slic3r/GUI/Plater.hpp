@@ -522,6 +522,8 @@ public:
     bool is_flowrate_calib() const;
     void calib_temp(const Calib_Params& params);
     void calib_max_vol_speed(const Calib_Params& params);
+    // Opens filament slot 1's preset in the Filament tab, asking about unsaved edits of another slot first. False = cancelled.
+    bool calib_bind_filament_tab_to_slot_1();
     void calib_retraction(const Calib_Params& params);
     void calib_temp_retraction(const Calib_Params& params);
     void calib_VFA(const Calib_Params& params);

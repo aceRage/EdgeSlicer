@@ -38,6 +38,7 @@
 #include "libslic3r/format.hpp"
 #include "Time.hpp"
 #include "GCode/ExtrusionProcessor.hpp"
+#include "GCode/OverhangRamp.hpp"
 #include "GCode/PreCoolingInjector.hpp"
 #include "GCode/HeadCollisionCheck.hpp"
 #include "HeadClearance.hpp"
@@ -45,6 +46,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <chrono>
 #include <iostream>
 #include <numeric>
@@ -1546,6 +1548,7 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     // The extra unretract of a contact change's pre-extrusion (tower interface features), here or after the side scrape.
     double             side_scrape_extra_unretract   = 0.;
     const std::string& change_filament_gcode = gcodegen.config().change_filament_gcode.value;
+    std::string        toolchange_command;
     //        m_max_layer_z = std::max(m_max_layer_z, tcr.print_z);
     if (!change_filament_gcode.empty()) {
         DynamicConfig config;
@@ -1788,6 +1791,13 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         // Farthest-point timelapse, case B: here, before the travel to the tower and the unretract (see above).
         toolchange_gcode_str += case_b_timelapse();
 
+        // The filament to unretract is the one in the new hotend, not the one just parked in the old hotend. As in Bambu
+        // Studio, the travel to the tower retracts it too, when the change left it unretracted.
+        if (gcodegen.writer().retraction_per_path() && new_extruder_id >= 0 && gcodegen.writer().need_toolchange(new_extruder_id)) {
+            toolchange_command = gcodegen.writer().toolchange(new_extruder_id);
+            gcodegen.m_wipe.reset_path();
+        }
+
         // move to start_pos for wiping after toolchange
         std::string start_pos_str;
         // Edge (nozzle-change run-in): without the side scrape the head goes to the run-in start outside the wall
@@ -1866,7 +1876,6 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         gcodegen.writer().set_position(position);
     }
 
-    std::string toolchange_command;
     if (tcr.priming || (new_extruder_id >= 0 && gcodegen.writer().need_toolchange(new_extruder_id)))
         toolchange_command = gcodegen.writer().toolchange(new_extruder_id);
     if (new_extruder_id >= 0)
@@ -10355,7 +10364,8 @@ LayerResult GCode::process_layer(const Print& print,
                                         if (e == nullptr)
                                             continue;
                                         std::vector<std::unique_ptr<ExtrusionEntityCollection>> split;
-                                        if (image_row_wall_entity_is_claimed(*e, wall_ctx->split_first_inner)) {
+                                        // A wall along a resin well is not cut into runs (ToolOrdering does the same).
+                                        if (image_row_wall_entity_is_claimed(*e, wall_ctx->split_first_inner) && ! layer.borders_resin_well(*e)) {
                                             const ExtrusionEntity* to_split = e;
                                             ExtrusionLoop          seam_loop;
                                             if (const auto* loop = dynamic_cast<const ExtrusionLoop*>(e)) {
@@ -10387,7 +10397,7 @@ LayerResult GCode::process_layer(const Print& print,
                                 untouched->no_sort = filtered_extrusions->no_sort;
                                 for (const ExtrusionEntity* e : filtered_extrusions->entities) {
                                     std::vector<std::unique_ptr<ExtrusionEntityCollection>> split;
-                                    if (e != nullptr && image_row_wall_entity_is_claimed(*e, wall_ctx->split_first_inner)) {
+                                    if (e != nullptr && image_row_wall_entity_is_claimed(*e, wall_ctx->split_first_inner) && ! layer.borders_resin_well(*e)) {
                                         const ExtrusionEntity* to_split = e;
                                         ExtrusionLoop          seam_loop;
                                         if (const auto* loop = dynamic_cast<const ExtrusionLoop*>(e)) {
@@ -12279,6 +12289,7 @@ void GCode::append_full_config(const Print& print, std::string& str)
 void GCode::set_extruders(const std::vector<unsigned int>& extruder_ids)
 {
     m_writer.set_extruders(extruder_ids);
+    this->track_retraction_per_path();
 
     // enable wipe path generation if any extruder has wipe enabled
     m_wipe.enable = false;
@@ -12472,9 +12483,9 @@ std::string GCode::extrude_loop(
     // clip the path to avoid the extruder to get exactly on the first point of the loop;
     // if polyline was shorter than the clipping distance we'd get a null polyline, so
     // we discard it in that case
-    // Keep the validated wall closed. The same gap also trims both ends of a scarf joint.
-    const bool   rim_wall    = m_layer && m_layer->resin_rim && description == "perimeter";
-    const double seam_gap    = rim_wall ? 0. : scale_(m_config.seam_gap.get_abs_value(nozzle_diameter));
+    // A wall along a resin well is closed, so the seam is no leak. The same gap also trims both ends of a scarf joint.
+    const bool   well_wall   = m_layer && ! m_layer->resin_well_band.empty() && description == "perimeter" && m_layer->borders_resin_well(loop);
+    const double seam_gap    = well_wall ? 0. : scale_(m_config.seam_gap.get_abs_value(nozzle_diameter));
     const double clip_length = m_enable_loop_clipping && !enable_seam_slope ? seam_gap : 0;
 
     // get paths
@@ -12603,10 +12614,22 @@ std::string GCode::extrude_loop(
     const char *circle_end   = circle_compensation ? "; Slow Down End\n" : "";
     m_circle_compensation_speed = circle_compensation ? m_config.circle_compensation_speed.get_at(m_writer.extruder()->id()) : -1.;
 
+    // EdgeSlicer, acceleration near overhangs: the zones of the whole loop, before its first move is written.
+    const auto plan_ramp = [this, &speed_for_path](const std::vector<const ExtrusionPath *> &wall, bool closed) {
+        std::vector<double> speeds;
+        for (const ExtrusionPath *path : wall)
+            speeds.push_back(speed_for_path(*path));
+        return this->plan_overhang_ramp(wall, speeds, closed);
+    };
+
     if (!enable_seam_slope) {
+        std::vector<const ExtrusionPath *> wall;
+        for (const ExtrusionPath &path : paths)
+            wall.push_back(&path);
+        const std::vector<OverhangRampPath> ramp = plan_ramp(wall, true);
         for (ExtrusionPaths::iterator path = paths.begin(); path != paths.end(); ++path) {
             gcode += circle_start;
-            gcode += this->_extrude(*path, description, speed_for_path(*path));
+            gcode += this->_extrude(*path, description, speed_for_path(*path), ramp.empty() ? nullptr : &ramp[path - paths.begin()]);
             gcode += circle_end;
             // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
             // as we have already set the PA value to the average flow over the totality of the path
@@ -12644,9 +12667,13 @@ std::string GCode::extrude_loop(
         new_loop.clip_slope(seam_gap);
 
         // Then extrude it
-        for (const auto& p : new_loop.get_all_paths()) {
+        // The joint lays the seam's stretch twice, so the wall is not a closed line: its zones do not run on across the start.
+        const std::vector<const ExtrusionPath *> wall = new_loop.get_all_paths();
+        const std::vector<OverhangRampPath>      ramp = plan_ramp(wall, false);
+        const OverhangRampPath                  *ramp_path = ramp.empty() ? nullptr : ramp.data();
+        for (const auto& p : wall) {
             gcode += circle_start;
-            gcode += this->_extrude(*p, description, speed_for_path(*p));
+            gcode += this->_extrude(*p, description, speed_for_path(*p), ramp_path == nullptr ? nullptr : ramp_path++);
             gcode += circle_end;
             // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
             // as we have already set the PA value to the average flow over the totality of the path
@@ -12768,8 +12795,13 @@ std::string GCode::extrude_multi_path(ExtrusionMultiPath multipath, std::string 
         m_multi_flow_segment_path_average_mm3_per_mm = weighted_sum_mm3_per_mm / total_multipath_length;
     // Orca: end of multipath average mm3_per_mm value calculation
 
+    std::vector<const ExtrusionPath *> wall;
+    for (const ExtrusionPath &path : multipath.paths)
+        wall.push_back(&path);
+    const std::vector<OverhangRampPath> ramp      = this->plan_overhang_ramp(wall, std::vector<double>(wall.size(), speed), false);
+    const OverhangRampPath             *ramp_path = ramp.empty() ? nullptr : ramp.data();
     for (ExtrusionPath path : multipath.paths) {
-        gcode += this->_extrude(path, description, speed);
+        gcode += this->_extrude(path, description, speed, ramp_path == nullptr ? nullptr : ramp_path++);
         // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
         // as we have already set the PA value to the average flow over the totality of the path
         // in the first extrude move.
@@ -12807,7 +12839,8 @@ std::string GCode::extrude_path(ExtrusionPath path, std::string description, dou
     m_multi_flow_segment_path_pa_set             = false;
     m_multi_flow_segment_path_average_mm3_per_mm = 0;
     //    description += ExtrusionEntity::role_to_string(path.role());
-    std::string gcode = this->_extrude(path, description, speed);
+    const std::vector<OverhangRampPath> ramp = this->plan_overhang_ramp({ &path }, { speed }, false);
+    std::string gcode = this->_extrude(path, description, speed, ramp.empty() ? nullptr : ramp.data());
     if (m_wipe.enable) {
         if (path.z_contoured()) {
             m_wipe.update_path({path}, true, m_nominal_z);
@@ -13258,7 +13291,17 @@ HeightSlowdown GCode::height_slowdown_for(const ExtrusionPath &path)
                                   this->process_flow_value(m_config.slowdown_end_acc), m_layer->print_z);
 }
 
-std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_description, double speed)
+double GCode::sloped_path_z(const ExtrusionPathSloped &path, double z_ratio) const
+{
+    const auto height = path.height;
+    // Ultra: offset-layers shift (fraction of the layer height)
+    const auto z_offset = path.z_offset;
+    return lerp(m_nominal_z + z_offset * height - height, m_nominal_z + z_offset * height, z_ratio);
+}
+
+// Writes a path in three steps: this function travels to it and sets the acceleration, path_speed() decides its speeds,
+// _extrude_moves() writes the extrusion.
+std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_description, double speed, const OverhangRampPath *ramp)
 {
     std::string gcode;
 
@@ -13267,12 +13310,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
 
     const ExtrusionPathSloped* sloped = dynamic_cast<const ExtrusionPathSloped*>(&path);
 
-    const auto get_sloped_z = [&sloped, this](double z_ratio) {
-        const auto height = sloped->height;
-        // Ultra: offset-layers shift (fraction of the layer height)
-        const auto z_offset = sloped->z_offset;
-        return lerp(m_nominal_z + z_offset * height - height, m_nominal_z + z_offset * height, z_ratio);
-    };
+    const auto get_sloped_z = [&sloped, this](double z_ratio) { return this->sloped_path_z(*sloped, z_ratio); };
 
     // ZAA (Z contouring). The path's BASE Z is the nominal layer Z plus the offset-layers shift;
     // the contour deltas stored on the path are relative to exactly that base, so the two compose
@@ -13447,6 +13485,16 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             jerk = std::min(jerk, height_slowdown.max_speed);
     }
 
+    // EdgeSlicer, acceleration near overhangs: the path may start inside a zone.
+    const unsigned int path_acceleration = acceleration_i;
+    if (ramp != nullptr) {
+        if (ramp->in_zone.front())
+            acceleration_i = std::min(acceleration_i, ramp->acceleration);
+        if (ramp->restate)
+            m_writer.invalidate_acceleration();
+    }
+    const size_t acceleration_pos = gcode.size();
+
     if (!skip_accel_jerk_switch_for_short_pointillism) {
         if (m_writer.get_gcode_flavor() == gcfKlipper) {
             gcode += m_writer.set_accel_and_jerk(acceleration_i, jerk);
@@ -13460,6 +13508,168 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
     // printer's own setting is in force and the slicer does not know it.
     if (acceleration_i > 0 && path.role() == erInternalInfill)
         m_infill_vibration.note(m_config.sparse_infill_pattern.value, m_writer.last_print_acceleration());
+
+    if (ramp == nullptr)
+        return this->_extrude_moves(std::move(gcode), path, description, this->path_speed(path, speed, height_slowdown), acceleration_i,
+                                    nullptr, path_acceleration, false);
+    // The speeds were decided with the wall's zones.
+    const bool ramp_changed_acceleration = gcode.size() != acceleration_pos;
+    return this->_extrude_moves(std::move(gcode), path, description, ramp->speed, acceleration_i, ramp, path_acceleration,
+                                ramp_changed_acceleration);
+}
+
+// EdgeSlicer: overhang_ramp_acceleration. Decides the speeds of an outer wall before it is written and cuts the zones into
+// it, in which _extrude() writes the lower acceleration. Speeds, flow and line stay as they are.
+std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector<const ExtrusionPath *> &paths, const std::vector<double> &speeds,
+                                                               bool closed)
+{
+    const FloatOrPercent setting     = this->process_flow_value(m_config.overhang_ramp_acceleration);
+    const double         default_acc = this->process_flow_value(m_config.default_acceleration);
+    if (!(setting.value > 0.) || !(default_acc > 0.) || m_layer == nullptr || m_config.spiral_mode || this->object_layer_over_raft())
+        return {};
+    if (std::none_of(paths.begin(), paths.end(), [](const ExtrusionPath *path) { return is_external_perimeter(path->role()); }) ||
+        std::any_of(paths.begin(), paths.end(), [this](const ExtrusionPath *path) {
+            return path->is_force_no_extrusion() || path->inset_idx == k_pointillism_path_inset_marker || this->first_layer_path(*path);
+        }))
+        return {};
+
+    // As in _extrude(), whose speeds and accelerations are read here.
+    m_config.apply(m_calib_config);
+    // The wall prints at the default acceleration when it has none of its own: a percentage is of that one then.
+    const double outer_wall_acc = this->process_flow_value(m_config.outer_wall_acceleration);
+    const double wall_acc       = outer_wall_acc > 0. ? outer_wall_acc : default_acc;
+    const auto   bridge_fop     = this->process_flow_value(m_config.bridge_acceleration);
+    const double bridge_acc     = bridge_fop.percent ? bridge_fop.value * 0.01 * outer_wall_acc : bridge_fop.value;
+    const unsigned int acceleration = (unsigned int) floor((setting.percent ? setting.value * 0.01 * wall_acc : setting.value) + 0.5);
+    if (acceleration == 0 || acceleration >= std::max(wall_acc, bridge_acc > 0. ? bridge_acc : default_acc))
+        return {};
+
+    std::vector<OverhangRampPath> out(paths.size());
+    std::vector<double>           own_speed(paths.size()); // of an outer wall path, else 0
+    for (size_t i = 0; i < paths.size(); ++i) {
+        out[i].speed        = this->path_speed(*paths[i], speeds[i], this->height_slowdown_for(*paths[i]));
+        out[i].acceleration = acceleration;
+        out[i].in_zone      = { 0 };
+        own_speed[i]        = is_external_perimeter(paths[i]->role()) ? out[i].speed.speed : 0.;
+    }
+
+    // Every move of the wall, at the speed _extrude_moves() writes it.
+    std::vector<OverhangRampMove> moves;
+    std::vector<size_t>           first_move;
+    double                        width = 0.;
+    for (size_t i = 0; i < paths.size(); ++i) {
+        const ExtrusionPath &path  = *paths[i];
+        const PathSpeed     &speed = out[i].speed;
+        width                      = std::max(width, double(path.width));
+        double cap                 = std::numeric_limits<double>::max();
+        if (path.z_contoured() && path.z_contour->curved_top)
+            cap = curved_tops_speed_cap(*path.z_contour);
+        // An overhang wall has a speed of its own: it is slow against the outer wall it belongs to.
+        double wall_speed = own_speed[i];
+        if (path.role() == erOverhangPerimeter) {
+            for (size_t j = i; j-- > 0 && wall_speed == 0.;)
+                wall_speed = own_speed[j];
+            for (size_t j = i + 1; j < paths.size() && wall_speed == 0.; ++j)
+                wall_speed = own_speed[j];
+        } else if (wall_speed == 0.)
+            wall_speed = speed.speed;
+        wall_speed = std::min(wall_speed, cap);
+
+        first_move.push_back(moves.size());
+        const auto add_move = [&moves, wall_speed](const Point &a, const Point &b, double mm_s) {
+            const double length = unscale<double>((b - a).cast<double>().norm());
+            moves.push_back({ length, length < EPSILON ? wall_speed : mm_s, wall_speed });
+        };
+        if (speed.variable) {
+            // A change of 1 mm/s or less is not written there.
+            double last = std::min(double(speed.points.front().speed), cap);
+            for (size_t k = 1; k < speed.points.size(); ++k) {
+                const double mm_s = std::min(double(speed.points[k - 1].speed), cap);
+                if (std::abs(mm_s - std::min(speed.speed, cap)) <= 1.)
+                    last = std::min(speed.speed, cap);
+                else if (std::abs(mm_s - last) > 1.)
+                    last = mm_s;
+                add_move(speed.points[k - 1].p, speed.points[k].p, last);
+            }
+        } else
+            for (size_t k = 1; k < path.polyline.points.size(); ++k)
+                add_move(path.polyline.points[k - 1], path.polyline.points[k], std::min(speed.speed, cap));
+    }
+    first_move.push_back(moves.size());
+
+    const std::vector<OverhangRampZone> zones = overhang_ramp_zones(moves, closed, acceleration, width);
+    if (zones.empty())
+        return out;
+    // A Bambu printer drops the G-code of a skipped object whole, and the acceleration written in it: a wall with a zone
+    // says which acceleration it starts with.
+    out.front().restate = this->is_BBL_Printer();
+    out.back().last     = true;
+
+    double pos  = 0.;
+    size_t zone = 0; // the first zone that does not end before the move
+    for (size_t i = 0; i < paths.size(); ++i) {
+        const bool                        variable = out[i].speed.variable;
+        const std::vector<ProcessedPoint> old_points = std::move(out[i].speed.points);
+        const Points                     &line       = paths[i]->polyline.points;
+        std::vector<ProcessedPoint>       new_points;
+        std::vector<char>                 in_zone;
+        std::vector<double>               cut_off;
+        if (variable)
+            new_points.push_back(old_points.front());
+        else
+            out[i].points.push_back(line.front());
+        for (size_t m = first_move[i]; m < first_move[i + 1]; ++m) {
+            const size_t k      = m - first_move[i] + 1;
+            const double length = moves[m].length;
+            const Point  a      = variable ? old_points[k - 1].p : line[k - 1];
+            const Point  b      = variable ? old_points[k].p : line[k];
+            while (zone < zones.size() && zones[zone].end <= pos + EPSILON)
+                ++zone;
+            const auto add_point = [&](const Point &p, bool cut) {
+                if (!variable)
+                    out[i].points.push_back(p);
+                else if (cut)
+                    // The speed of the move it cuts, and an overlap that leaves the overhang fan as it is over that move.
+                    new_points.push_back({ p, old_points[k - 1].speed, std::max(old_points[k - 1].overlap, old_points[k].overlap) });
+                else
+                    new_points.push_back(old_points[k]);
+            };
+            // The zone edges inside the move cut it.
+            size_t z      = zone;
+            bool   inside = z < zones.size() && zones[z].start <= pos + EPSILON;
+            while (z < zones.size()) {
+                const double edge = inside ? zones[z].end : zones[z].start;
+                if (edge >= pos + length - EPSILON)
+                    break;
+                in_zone.push_back(inside);
+                cut_off.push_back(pos + length - edge);
+                add_point(a + ((b - a).cast<double>() * ((edge - pos) / length)).cast<coord_t>(), true);
+                if (inside)
+                    ++z;
+                inside = !inside;
+            }
+            in_zone.push_back(inside);
+            cut_off.push_back(0.);
+            add_point(b, false);
+            pos += length;
+        }
+        out[i].speed.points = std::move(new_points);
+        if (std::adjacent_find(in_zone.begin(), in_zone.end(), std::not_equal_to<char>()) == in_zone.end()) {
+            // One acceleration all along: the path is written as it is, with its arcs.
+            in_zone.resize(1, 0);
+            out[i].points.clear();
+        }
+        out[i].in_zone = std::move(in_zone);
+        out[i].cut_off = std::move(cut_off);
+    }
+    return out;
+}
+
+// The speeds and the flow a path prints with: its own speed after every cap, and the points where an overhang changes it.
+// Writes no G-code. `speed` is the caller's, -1 for the speed of the path's role.
+GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, const HeightSlowdown &height_slowdown)
+{
+    const ExtrusionPathSloped *sloped = dynamic_cast<const ExtrusionPathSloped *>(&path);
 
     // calculate effective extrusion length per distance unit (e_per_mm)
     // Historical get_at(0) is wrong for any multi-filament printer with different
@@ -13906,6 +14116,40 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         }
     }
 
+    PathSpeed out;
+    out.speed                         = speed;
+    out.setting                       = speed_setting;
+    out.was_invalid                   = speed_was_invalid;
+    out.mm3_per_mm                    = _mm3_per_mm;
+    out.e_per_mm                      = e_per_mm;
+    out.filament_max_volumetric_speed = filament_max_volumetric_speed;
+    out.variable                      = variable_speed;
+    out.overhang_fan_active           = path_overhang_fan_active;
+    out.points                        = std::move(new_points);
+    return out;
+}
+
+// Appends the extrusion of a path to `gcode`: the head is at its first point, the acceleration is set.
+std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, const std::string &description, const PathSpeed &path_speed,
+                                  unsigned int acceleration_i, const OverhangRampPath *ramp, unsigned int path_acceleration,
+                                  bool ramp_changed_acceleration)
+{
+    const ExtrusionPathSloped *sloped       = dynamic_cast<const ExtrusionPathSloped *>(&path);
+    const auto                 get_sloped_z = [&sloped, this](double z_ratio) { return this->sloped_path_z(*sloped, z_ratio); };
+    const bool                 zaa_contoured = path.z_contoured();
+    const double               zaa_base_z    = m_nominal_z + double(path.z_offset) * double(path.height);
+    const bool                 curved_top    = zaa_contoured && path.z_contour->curved_top;
+
+    const double                       speed                         = path_speed.speed;
+    const char                        *speed_setting                 = path_speed.setting;
+    const bool                         speed_was_invalid             = path_speed.was_invalid;
+    const double                       _mm3_per_mm                   = path_speed.mm3_per_mm;
+    const double                       e_per_mm                      = path_speed.e_per_mm;
+    const double                       filament_max_volumetric_speed = path_speed.filament_max_volumetric_speed;
+    const bool                         variable_speed                = path_speed.variable;
+    const bool                         path_overhang_fan_active      = path_speed.overhang_fan_active;
+    const std::vector<ProcessedPoint> &new_points                    = path_speed.points;
+
     double F = speed * 60; // convert mm/sec to mm/min
     // EdgeSlicer, curved tops: every conformal move also moves Z, and a printer's Z axis is far
     // slower than XY (Elegoo Centauri Carbon: 20 mm/s, 100-500 mm/s2), so the role speed would only be
@@ -13929,7 +14173,9 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         // Preferred fallback: this object/region's resolved outer wall speed, converted to mm/min.
         // Resolved the same variant-aware way as every other role speed above. If it is itself
         // unusable the writer's ladder falls through to the last valid emitted speed.
-        m_writer.set_guard_fallback_speed(cap_print_speed(this->process_flow_value(m_config.outer_wall_speed)) * 60.);
+        const double max_print_speed  = m_filament_flow.max_print_speed_for(m_config, m_writer.extruder()->id());
+        const double outer_wall_speed = this->process_flow_value(m_config.outer_wall_speed);
+        m_writer.set_guard_fallback_speed((max_print_speed > 0. ? std::min(outer_wall_speed, max_print_speed) : outer_wall_speed) * 60.);
 
         // The role speed was zero/denormal/NaN and the volumetric ceiling above stood in for it.
         // The writer guard will never fire for this path (F is now a large valid number), so
@@ -14011,7 +14257,8 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         // TODO: is issued before the overhang perimeter role change is triggered
         // TODO: because for some reason (maybe path segmentation upstream?) there is a short path extruded
         // TODO: with the overhang speed and flow before the role change is flagged in the path.role() function.
-        if (role_change)
+        // EdgeSlicer, acceleration near overhangs: or the acceleration the PA depends on changes here.
+        if (role_change || ramp_changed_acceleration)
             evaluate_adaptive_pa = true;
     }
     // Orca: End of dynamic PA trigger flag segment
@@ -14170,6 +14417,32 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         append_role_based_fan_marker(erIroning, "_IRONING"sv, ironing_fan_speed >= 0 && path.role() == erIroning);
     };
 
+    // EdgeSlicer, acceleration near overhangs: the acceleration for the next move of the path, in a zone or outside. The
+    // PA of the adaptive model depends on it, so its tag follows (RC:0 OV:0, the wall goes on at its own speed there).
+    const auto set_ramp_acceleration = [&](bool in_zone, bool pa_tag) {
+        const unsigned int acceleration = in_zone ? std::min(path_acceleration, ramp->acceleration) : path_acceleration;
+        gcode += m_writer.get_gcode_flavor() == gcfKlipper ? m_writer.set_accel_and_jerk(acceleration, 0.) :
+                                                             m_writer.set_print_acceleration(acceleration);
+        if (acceleration == acceleration_i)
+            return;
+        acceleration_i = acceleration;
+        if (pa_tag && !is_pa_calib && _mm3_per_mm > 0 && EXTRUDER_CONFIG(adaptive_pressure_advance) && enable_pressure_advance) {
+            const double flow = m_multi_flow_segment_path_average_mm3_per_mm > 0 && !EXTRUDER_CONFIG(adaptive_pressure_advance_overhangs) ?
+                                    m_multi_flow_segment_path_average_mm3_per_mm : _mm3_per_mm;
+            gcode += Slic3r::format(";%1%T%2% MM3MM:%3% ACCEL:%4% BR:%5% RC:0 OV:0\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change),
+                                    m_writer.extruder()->id(), float_to_string_decimal_point(flow, 6), acceleration_i, is_bridge(path.role()) ? 1 : 0);
+        }
+    };
+    const bool ramp_cuts_path = ramp != nullptr && ramp->in_zone.size() > 1;
+    // The height and the flow of a scarf joint at the end of a move. The flow of a move is that of its end: a piece cut off
+    // it keeps it.
+    const auto sloped_ratios = [&sloped](double path_length, double cut_off, double total_length) {
+        ExtrusionPathSloped::Slope ratios = sloped->interpolate(path_length / total_length);
+        if (cut_off > 0.)
+            ratios.e_ratio = sloped->interpolate((path_length + cut_off) / total_length).e_ratio;
+        return ratios;
+    };
+
     if (!variable_speed) {
         // F is mm per minute.
         if ((std::abs(writer().get_current_speed() - F) > EPSILON) || (std::abs(_mm3_per_mm - m_last_mm3_mm) > EPSILON)) {
@@ -14234,11 +14507,18 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             // BBS: use G1 if not enable arc fitting or has no arc fitting result or in spiral_mode mode or we are doing sloped extrusion
             // Attention: G2 and G3 is not supported in spiral_mode mode
             // ZAA: a contoured path carries per-point Z, which an arc move cannot express.
+            // EdgeSlicer, acceleration near overhangs: a zone edge inside the path is a point of its straight moves.
             if (!m_config.enable_arc_fitting || path.polyline.fitting_result.empty() || m_config.spiral_mode || sloped != nullptr ||
-                zaa_contoured) {
+                zaa_contoured || ramp_cuts_path) {
                 double path_length  = 0.;
                 double total_length = sloped == nullptr ? 0. : path.polyline.length() * SCALING_FACTOR;
-                for (const Line& line : path.polyline.lines()) {
+                size_t ramp_move    = 0;
+                double cut_off      = 0.;
+                for (const Line& line : ramp_cuts_path ? Polyline(ramp->points).lines() : path.polyline.lines()) {
+                    if (ramp_cuts_path) {
+                        cut_off = ramp->cut_off[ramp_move];
+                        set_ramp_acceleration(ramp->in_zone[ramp_move++], true);
+                    }
                     std::string  flow_description;
                     const double line_length     = line.length() * SCALING_FACTOR;
                     if (line_length < EPSILON)
@@ -14307,7 +14587,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
                                                path.is_force_no_extrusion());
                     } else {
                         // Sloped extrusion
-                        const auto [z_ratio, e_ratio] = sloped->interpolate(path_length / total_length);
+                        const auto [z_ratio, e_ratio] = sloped_ratios(path_length, cut_off, total_length);
                         Vec2d dest2d                  = this->point_to_gcode(line.b);
                         Vec3d dest3d(dest2d(0), dest2d(1), get_sloped_z(z_ratio));
                         m_writer.extrude_to_xyz(gcode, dest3d, dE * e_ratio,
@@ -14428,6 +14708,8 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
             if (line_length < EPSILON)
                 continue;
             path_length += line_length;
+            if (ramp_cuts_path)
+                set_ramp_acceleration(ramp->in_zone[i - 1], true);
             double new_speed = pre_processed_point.speed * 60.0;
             // EdgeSlicer, curved tops: the overhang speeds are worked out from the role speed, so the
             // curved paths' cap (see F above) applies to them too.
@@ -14528,7 +14810,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
                 m_writer.extrude_to_xy(gcode, p, dE, GCodeWriter::full_gcode_comment ? (flow_description.empty() ? description : flow_description) : "");
             } else {
                 // Sloped extrusion
-                const auto [z_ratio, e_ratio] = sloped->interpolate(path_length / total_length);
+                const auto [z_ratio, e_ratio] = sloped_ratios(path_length, ramp_cuts_path ? ramp->cut_off[i - 1] : 0., total_length);
                 Vec3d dest3d(p(0), p(1), get_sloped_z(z_ratio));
                 m_writer.extrude_to_xyz(gcode, dest3d, dE * e_ratio,
                                         GCodeWriter::full_gcode_comment ? (flow_description.empty() ? description : flow_description) : "");
@@ -14541,6 +14823,9 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
     if (m_enable_cooling_markers) {
         gcode += ";_EXTRUDE_END\n";
     }
+    // The wall is done: what follows finds the acceleration the wall leaves without the setting.
+    if (ramp != nullptr && ramp->last)
+        set_ramp_acceleration(false, false);
 
     if (path.role() != ExtrusionRole::erGapFill) {
         m_last_notgapfill_extrusion_role = path.role();
@@ -15417,15 +15702,16 @@ std::string GCode::reset_adaptive_pa(double pa)
     return {};
 }
 
-// BBS: Bambu Studio GCodeWriter::get_extruder_retracted_length(new_filament), read by the H2C / H2D change_filament
-// templates as M620.10 R / M983.3 R (how far the incoming extruder's filament is retracted). Bambu Studio's
-// H2C / H2D / H2D Pro profiles are single-extruder-multi-material, so it keeps one retraction state per extruder
-// (filament_map), shared by the filaments on it. Edge's profiles for them are not (single_extruder_multi_material
-// 0 from fdm_machine_common), so the per-extruder state is kept here whatever that option says: the retraction
-// the outgoing filament is left with (after the tool change retraction) becomes its extruder's, and the incoming
-// extruder's is returned (0 before its first use). Called once per tool change, before the tool changes.
+// BBS: Bambu Studio GCodeWriter::get_extruder_retracted_length(new_filament), read by the change_filament templates of the
+// H2 series, X2D, H3C and P3C as M620.10 R / M983.3 R (how far the incoming filament is retracted): what the writer will
+// unretract after the change, see track_retraction_per_path(). For a template of any other printer that reads it, the
+// per-extruder state is kept here: the retraction the outgoing filament is left with (after the tool change retraction)
+// becomes its extruder's, and the incoming extruder's is returned (0 before its first use). Called once per tool change,
+// before the tool changes.
 double GCode::incoming_extruder_retracted_length(int previous_filament, unsigned int new_filament)
 {
+    if (m_writer.retraction_per_path())
+        return m_writer.retracted_in_path_of(new_filament);
     const std::vector<int> &fmap = m_config.filament_map.values;
     auto slot = [&fmap](int filament) -> size_t {
         return filament >= 0 && size_t(filament) < fmap.size() && fmap[size_t(filament)] >= 1 ? size_t(fmap[size_t(filament)] - 1) : size_t(0);
@@ -15438,6 +15724,52 @@ double GCode::incoming_extruder_retracted_length(int previous_filament, unsigned
     }
     const size_t s = slot(int(new_filament));
     return s < m_parked_retracted.size() ? m_parked_retracted[s] : 0.;
+}
+
+// Bambu Studio Extruder::retracted_slot_id(): what is unretracted after a change is what the path of the incoming filament
+// was retracted by when it was left, nothing on its first use. The path is
+// - on the H3C and P3C (handle_hotend_as_extruder) the hotend: a change swaps it, and the filament stays in it as parked;
+// - on the H2D, H2C and X2D the extruder (filament_map). The nozzles of the H2C's rack are all on its right extruder, which
+//   changes the filament for them like for any two filaments on one extruder.
+// Two filaments on one path share the retraction.
+// The change_filament_gcode has to tell the firmware the same length ({new_extruder_retracted_length}). One that does not
+// (a project saved with an older one says retract_length_toolchange at every change) keeps what it was made for: one shared
+// retraction (H3C), one per filament (H2D, H2C, X2D).
+void GCode::track_retraction_per_path()
+{
+    m_writer.set_filament_paths({});
+    if (m_config.change_filament_gcode.value.find("new_extruder_retracted_length") == std::string::npos)
+        return;
+    if (this->is_bbl_multi_extruder()) {
+        m_writer.set_filament_paths(
+            [this](unsigned int filament) { return size_t(std::max(0, this->logical_extruder_for_filament(int(filament)))); });
+        return;
+    }
+    if (!m_config.single_extruder_multi_material || !hotend_as_extruder(m_config))
+        return;
+    const auto hotend_of = [this](unsigned int filament) {
+        const int key = this->nozzle_key_for_filament(int(filament));
+        return key >= 1000 ? size_t(key - 1000) : size_t(0);
+    };
+    m_writer.set_filament_paths(hotend_of);
+
+    // Bambu Studio Extruder::filament_toolchange_override(): PVA's own tool change retraction is for a hotend that keeps it.
+    // Sharing a hotend it is unloaded at every change, and its shorter restart would be missing on the next filament.
+    std::map<size_t, size_t> filaments_in;
+    for (const Extruder &e : m_writer.extruders())
+        ++filaments_in[hotend_of(e.id())];
+    for (const Extruder &e : m_writer.extruders()) {
+        const unsigned int f = e.id();
+        if (filaments_in[hotend_of(f)] < 2 || f >= m_config.filament_type.size() || m_config.filament_type.get_at(f) != "PVA" ||
+            m_curr_print == nullptr)
+            continue;
+        const auto printer_value = [&](const char *key, ConfigOptionFloats &own) {
+            if (const auto *opt = m_curr_print->full_print_config().option<ConfigOptionFloats>(key); opt != nullptr && f < own.size())
+                own.values[f] = opt->get_at(f);
+        };
+        printer_value("retract_length_toolchange", m_writer.config.retract_length_toolchange);
+        printer_value("retract_restart_extra_toolchange", m_writer.config.retract_restart_extra_toolchange);
+    }
 }
 
 std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait)

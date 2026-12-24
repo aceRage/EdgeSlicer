@@ -4,6 +4,8 @@
 #include "libslic3r.h"
 #include "Point.hpp"
 
+#include <vector>
+
 namespace Slic3r {
 
 class GCodeConfig;
@@ -18,15 +20,11 @@ public:
         // BBS
         if (m_share_extruder) {
             m_share_E = 0.;
-            m_share_retracted = 0.;
-            m_share_restart_extra = 0.;
-            m_share_toolchange_extra_pending = false;
+            reset_shared_retractions();
         } else {
             m_E             = 0;
-            m_retracted     = 0;
         }
-        m_restart_extra = 0;
-        m_toolchange_extra_pending = false;
+        m_own_retraction = {};
         m_absolute_E    = 0;
     }
 
@@ -53,15 +51,27 @@ public:
     double position() const { return m_E; }
     // Get current retraction value. Only non-negative values.
     // SEMM (m_share_extruder) reads the shared scalar so custom G-code e_retracted
-    // matches retract()/unretract(). Edge keeps one static, not Orca's per-physical vector.
-    double retracted() const { return m_share_extruder ? m_share_retracted : m_retracted; }
+    // matches retract()/unretract().
+    double retracted() const { return retraction().retracted; }
     // Get extra retraction planned after
-    double restart_extra() const { return m_share_extruder ? m_share_restart_extra : m_restart_extra; }
+    double restart_extra() const { return retraction().restart_extra; }
+    // The extra length of a tool change that was not primed yet, 0 otherwise.
+    double toolchange_restart_extra() const
+    {
+        return retraction().toolchange_extra_pending ? this->restart_extra() : 0.;
+    }
     // Setters for the PlaceholderParser.
     // Set current extruder position. Only applicable with absolute extruder addressing.
     void   set_position(double e) { m_E = e; }
     // Sets current retraction value & restart extra filament amount if retracted > 0.
     void   set_retracted(double retracted, double restart_extra);
+    // The filaments of a SEMM printer share one retraction, those of other printers have one each. Between them are the Bambu
+    // printers with several filament paths: the filaments of one path share a retraction, and the other paths keep theirs.
+    // `slot`: which path this filament is on, its hotend (H3C, P3C) or its extruder (H2D, H2C, X2D).
+    void   set_shared_retraction(size_t slot);
+    // No filament of any slot is retracted: a new print. (reset() does it for a SEMM printer only.)
+    static void reset_shared_retractions() { m_shared_retractions.assign(m_shared_retractions.size(), Retraction()); }
+    static double shared_retracted(size_t slot) { return slot < m_shared_retractions.size() ? m_shared_retractions[slot].retracted : 0.; }
     
     double filament_diameter() const;
     double filament_crossection() const { return this->filament_diameter() * this->filament_diameter() * 0.25 * PI; }
@@ -96,21 +106,29 @@ private:
     double       m_E;
     // Current state of the extruder tachometer, used to output the extruded_volume() and used_filament() statistics.
     double       m_absolute_E;
-    // Current positive amount of retraction.
-    double       m_retracted;
-    // When retracted, this value stores the extra amount of priming on deretraction.
-    double       m_restart_extra;
-    // m_restart_extra is the one of a tool change that was not primed yet.
-    bool         m_toolchange_extra_pending;
     double       m_e_per_mm3;
+
+    struct Retraction
+    {
+        // Current positive amount of retraction.
+        double retracted { 0. };
+        // When retracted, this value stores the extra amount of priming on deretraction.
+        double restart_extra { 0. };
+        // restart_extra is the one of a tool change that was not primed yet.
+        bool   toolchange_extra_pending { false };
+    };
+    // This filament's, unless it shares one: see set_shared_retraction().
+    Retraction        m_own_retraction;
+    Retraction       &retraction() { return m_share_retraction ? m_shared_retractions[m_shared_retraction] : m_own_retraction; }
+    const Retraction &retraction() const { return m_share_retraction ? m_shared_retractions[m_shared_retraction] : m_own_retraction; }
 
     // BBS.
     // Create shared E and retraction data for single extruder multi-material machine
     bool          m_share_extruder;
     static double m_share_E;
-    static double m_share_retracted;
-    static double m_share_restart_extra;
-    static bool   m_share_toolchange_extra_pending;
+    bool          m_share_retraction;
+    size_t        m_shared_retraction { 0 };
+    static std::vector<Retraction> m_shared_retractions;
 };
 
 // Sort Extruder objects by the extruder id by default.

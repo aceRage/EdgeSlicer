@@ -953,7 +953,11 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                 config->option<ConfigOptionPercent>("top_surface_density")->value < 100 && config->opt_int("top_shell_layers") > 2);
     toggle_field("bottom_surface_pattern", has_bottom_shell);
     toggle_field("top_surface_density", has_top_shell_layers);
-    toggle_line("resin_rim_wall_loops", config->opt_int("resin_rim_layers") > 0);
+    {
+        const ResinWellMode wells = config->opt_enum<ResinWellMode>("resin_well_mode");
+        toggle_field("resin_rim_layers", wells == ResinWellMode::LowerHighest || wells == ResinWellMode::LowerBackdrop || wells == ResinWellMode::LowerAll);
+        toggle_field("resin_rim_wall_loops", wells != ResinWellMode::Off);
+    }
     toggle_field("bottom_surface_density", has_bottom_shell);
     toggle_field("top_layer_direction", has_top_shell);
     toggle_field("bottom_layer_direction", has_bottom_shell);
@@ -1033,7 +1037,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     bool have_default_acceleration = process_flow_float("default_acceleration", 0) > 0;
 
     for (auto el : {"outer_wall_acceleration", "inner_wall_acceleration", "initial_layer_acceleration",
-        "first_layer_travel_acceleration", "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
+        "first_layer_travel_acceleration", "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "overhang_ramp_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
         toggle_field(el, have_default_acceleration);
 
     // Marlin 2 plans with the junction deviation once the printer's machine value is above zero: the

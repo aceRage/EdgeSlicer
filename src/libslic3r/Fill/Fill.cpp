@@ -243,6 +243,12 @@ double calculate_infill_rotation_angle(const PrintObject* object,
             case 15: negvalue = _negative ? 0. : 1.; break;                 // #-joint, vertical at the end angle
             }
             angle = Geometry::deg2rad(angle_start + angle_add * negvalue);
+            // EdgeSlicer: a repeat ("*2") of a range shorter than its layer can start where it ends, which divides by zero. The
+            // layer then gets the angle at the end of the range. The fillers take the angle as a float.
+            if (!std::isfinite(float(angle))) {
+                const bool falls = fill_form == 9 || fill_form == 11; // the u- and q-joints end at the start angle
+                angle = Geometry::deg2rad(angle_start + (falls == _negative ? angle_add : 0.));
+            }
         }
     } else {
         rotate_angles.deserialize(template_string);
@@ -350,6 +356,9 @@ struct SurfaceFillParams
     // EdgeSlicer: overhang, prune and straightening angle of lightning infill, so that regions with their own trees are
     // not merged. Zero for every other pattern.
     std::array<float, 3> lightning_angles {};
+    // EdgeSlicer: the line width the octree or the lightning trees of the region are spaced for. On a layer that a mixed
+    // filament prints with a coarser component its region is not merged with one that is spaced for that nozzle.
+    float                layout_width { 0.f };
 
     // Orca: corner smoothing factor in the range [0, 1].
     double      smooth_factor { 0. };
@@ -421,6 +430,7 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_interior_density);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_gradient);
 		RETURN_COMPARE_NON_EQUAL(lightning_angles);
+		RETURN_COMPARE_NON_EQUAL(layout_width);
         RETURN_COMPARE_NON_EQUAL(smooth_factor);
         RETURN_COMPARE_NON_EQUAL(center_of_surface_pattern);
         RETURN_COMPARE_NON_EQUAL(separated_infills);
@@ -464,6 +474,7 @@ struct SurfaceFillParams
                 this->adaptive_infill_interior_density == rhs.adaptive_infill_interior_density   &&
                 this->adaptive_infill_gradient == rhs.adaptive_infill_gradient &&
                 this->lightning_angles      == rhs.lightning_angles &&
+                this->layout_width          == rhs.layout_width &&
                 this->smooth_factor         == rhs.smooth_factor &&
                 this->center_of_surface_pattern == rhs.center_of_surface_pattern &&
                 this->separated_infills     == rhs.separated_infills &&
@@ -1470,6 +1481,13 @@ static InfillPattern bridge_pattern(const ExPolygon &bridge, const LayerRegion &
     }
 }
 
+// EdgeSlicer, resin wells: whether `surface` touches `area`, the floor of a well or the solid layers below it.
+static bool touches_resin_well(const Surface &surface, const ExPolygons &area)
+{
+    return ! area.empty() &&
+           ! intersection_ex(surface.expolygon, ClipperUtils::clip_clipper_polygons_with_subject_bbox(area, get_extents(surface.expolygon).inflated(SCALED_EPSILON))).empty();
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -1534,10 +1552,13 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     if (surface.is_external() && !is_bridge) {
                         if (surface.is_top()) {
                             params.pattern = region_config.top_surface_pattern.value;
-                            params.density = float(region_config.top_surface_density);
+                            // The floor of a resin well is always closed.
+                            params.density = touches_resin_well(surface, layer.resin_well_floors) ?
+                                100.f : float(region_config.top_surface_density);
                         } else { // Surface is bottom
                             params.pattern = region_config.bottom_surface_pattern.value;
-                            params.density = float(region_config.bottom_surface_density);
+                            // A bottom just below a resin well is part of its floor.
+                            params.density = touches_resin_well(surface, layer.resin_well_solid) ? 100.f : float(region_config.bottom_surface_density);
                         }
                     } else if (surface.is_solid_infill()) {
                         if (region_config.undertop_surface_pattern.value != ipCount && region_config.top_shell_layers > 2 &&
@@ -1558,6 +1579,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     }
                 }
                 // Always set: params is reused from one surface to the next.
+                params.layout_width = params.pattern == ipLightning || is_octree_infill_pattern(params.pattern) ?
+                                          float(layerm.region().sparse_infill_width(*layer.object())) : 0.f;
                 params.lightning_angles = {};
                 if (params.pattern == ipLightning)
                     params.lightning_angles = {float(region_config.lightning_overhang_angle), float(region_config.lightning_prune_angle),
@@ -2082,9 +2105,14 @@ void Layer::set_outlook_range(LockRegionParam &lock_param)
         // solid infill under them, bridges - becomes skin, and is re-typed to stInternal so the
         // sparse infill (rather than the solid fills) is what draws it.
         ExPolygons non_internal;
+        Surfaces   well_floors; // the solid floors of resin wells stay solid
         for (const Surface &surface : layerm.fill_surfaces.surfaces)
-            if (surface.surface_type != stInternal)
-                non_internal.push_back(surface.expolygon);
+            if (surface.surface_type != stInternal) {
+                if (! this->resin_well_solid.empty() && ! intersection_ex(surface.expolygon, this->resin_well_solid).empty())
+                    well_floors.push_back(surface);
+                else
+                    non_internal.push_back(surface.expolygon);
+            }
         if (non_internal.empty())
             continue;
 
@@ -2093,6 +2121,8 @@ void Layer::set_outlook_range(LockRegionParam &lock_param)
 
         layerm.fill_surfaces.keep_type(stInternal);
         layerm.fill_surfaces.append(std::move(non_internal), stInternal);
+        for (Surface &surface : well_floors)
+            layerm.fill_surfaces.surfaces.push_back(std::move(surface));
     }
 }
 
@@ -2129,8 +2159,6 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 {
 	for (LayerRegion *layerm : m_regions)
 		layerm->fills.clear();
-    if (resin_rim)
-        return;
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
 //	this->export_region_fill_surfaces_to_svg_debug("10_fill-initial");
@@ -2316,6 +2344,8 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 
 			if(surface_fill.params.bridge && surface_fill.surface.is_external() && surface_fill.params.density > 99.0){
 				params.density = layerm->region().config().bridge_density.get_abs_value(1.0);
+				if (params.density < 1.f && touches_resin_well(surface_fill.surface, this->resin_well_solid))
+					params.density = 1.f;
 				params.dont_adjust = true;
 			}
             if(surface_fill.surface.is_internal_bridge()){
@@ -2326,7 +2356,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             // EdgeSlicer: only when the object sits on the bed (no raft), as the elephant foot compensation itself.
             const float elefant_density = float(f->print_object_config->elefant_foot_layers_density.get_abs_value(1.0));
             if (!is_approx(elefant_density, 1.0f) && surface_fill.surface.is_solid_infill() &&
-                f->print_object_config->raft_layers.value == 0) {
+                f->print_object_config->raft_layers.value == 0 && ! touches_resin_well(surface_fill.surface, this->resin_well_solid)) {
                 const size_t elefant_layers = size_t(std::max(f->print_object_config->elefant_foot_compensation_layers.value, 1));
                 if (f->layer_id > 0 && f->layer_id <= elefant_layers)
                     // Orca #13523: the second layer gets the set density and the following layers get linearly
@@ -2600,10 +2630,6 @@ static constexpr uint8_t IRON_SOLID  = 4;
 // Create ironing extrusions over top surfaces.
 void Layer::make_ironing()
 {
-    // AllSolid can iron the entire slice even when there are no fill surfaces.
-    if (resin_rim)
-        return;
-
 	// LayerRegion::slices contains surfaces marked with SurfaceType.
 	// Here we want to collect top surfaces extruded with the same extruder.
 	// A surface will be ironed with the same extruder to not contaminate the print with another material leaking from the nozzle.
@@ -2709,7 +2735,7 @@ void Layer::make_ironing()
 			    (config.ironing_type == IroningType::AllSolid ||
 				    ((config.top_shell_layers > 0 || (this->object()->print()->config().spiral_mode && config.bottom_shell_layers > 1)) &&
 					    (config.ironing_type == IroningType::TopSurfaces ||
-					        (config.ironing_type == IroningType::TopmostOnly && is_top_fill_layer()))))) {
+					        (config.ironing_type == IroningType::TopmostOnly && (layerm->layer()->upper_layer == nullptr || ! layerm->layer()->resin_well_floors.empty())))))) {
 				// EdgeSlicer: ironing follows the filament of the surface it irons (ironing_filament_1based(): the
 				// ironing filament when one is set, else the top surface filament on top surfaces, the bottom
 				// surface filament on bottom surfaces and the solid infill's on internal solid infill). One entry
@@ -2815,6 +2841,7 @@ void Layer::make_ironing()
 				const PrintRegionConfig  &region_config   = ironing_params.layerm->region().config();
 				bool					  iron_everything = region_config.ironing_type == IroningType::AllSolid;
 				bool					  iron_completely = iron_everything;
+				const size_t			  polys_before    = polys.size();
 				// EdgeSlicer: this entry irons only the surfaces whose filament it is. All of them (one filament
 				// for the whole region, always the case outside "All solid layers"): exactly as before.
 				const uint8_t             surfaces        = ironing_params.surfaces;
@@ -2846,6 +2873,12 @@ void Layer::make_ironing()
 						     (all_surfaces || (surfaces & IRON_BOTTOM) != 0)))
 							// stBottomBridge is not being ironed on purpose, as it would likely destroy the bridges.
 							polygons_append(polys, surface.expolygon);
+				}
+				// Topmost only: below the last layer, only the floors of resin wells.
+				if (region_config.ironing_type == IroningType::TopmostOnly && this->upper_layer != nullptr) {
+					const Polygons tops(polys.begin() + polys_before, polys.end());
+					polys.erase(polys.begin() + polys_before, polys.end());
+					polygons_append(polys, intersection(tops, to_polygons(this->resin_well_floors)));
 				}
 				if (iron_everything && ! iron_completely && (all_surfaces || (surfaces & IRON_SOLID) != 0)) {
 					// Add solid fill surfaces. This may not be ideal, as one will not iron perimeters touching these

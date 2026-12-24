@@ -112,6 +112,7 @@ public:
     // the merged band height in merged_height (> 0) so the walls and gap fill are sized for the whole band,
     // clear_extrusions = false to add a second patch's walls to the first's, and lower_slices_override for the
     // layer under the band (overhangs are judged against what the band rests on, not the swallowed step below).
+    // Slices along a resin well get walls of their own settings, see resin_well below.
     void    make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap,
                             double merged_height = 0., bool clear_extrusions = true, const ExPolygons *lower_slices_override = nullptr);
     // Bambu Studio 2.9.1 (LayerRegion.cpp:69): offset the circular contours and holes of `slices` by the
@@ -138,6 +139,9 @@ public:
     void    simplify_infill_extrusion_entity() { simplify_entity_collection(&fills); }
     void    simplify_wall_extrusion_entity() { simplify_entity_collection(&perimeters); }
 private:
+    // One pass of the perimeter generator. resin_well: these slices border a well, so they get at least two walls on every layer.
+    void    generate_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap,
+                                double merged_height, const ExPolygons *lower_slices_override, bool resin_well);
     void    simplify_entity_collection(ExtrusionEntityCollection* entity_collection);
     void    simplify_path(ExtrusionPath* path);
     void    simplify_multi_path(ExtrusionMultiPath* multipath);
@@ -239,10 +243,16 @@ public:
     static bool             is_perimeter_compatible(const PrintRegion& a, const PrintRegion& b);
     // Orca #17382: moves a strip of the regions supported next to a bridge of another region to the bridge to anchor on.
     void                    anchor_bridges_in_neighbours();
-    // Set from the object's layer vector, not id() (which includes the raft). The rim still has
-    // its original full contours for wall generation, but it is not a roof over the layer below.
-    bool                    resin_rim { false };
-    bool                    is_top_fill_layer() const { return !resin_rim && (!upper_layer || upper_layer->resin_rim); }
+    // Resin wells (ResinWells.hpp), written by PrintObject::make_resin_wells() in the slicing step, empty without wells:
+    // the voids of this layer that are filled with resin, that area grown by the wall around it, and the part of this
+    // layer that is the floor of a well.
+    ExPolygons              resin_wells;
+    Polygons                resin_well_band;
+    ExPolygons              resin_well_floors;
+    // The floors of the wells above, down to the top shell thickness: solid whatever the fill settings say (posPrepareInfill).
+    ExPolygons              resin_well_solid;
+    // Whether a wall runs along a resin well, so it must end where it starts.
+    bool                    borders_resin_well(const ExtrusionEntity &entity) const;
     void                    make_perimeters();
     // Phony version of make_fills() without parameters for Perl integration only.
     void                    make_fills() { this->make_fills(nullptr); }

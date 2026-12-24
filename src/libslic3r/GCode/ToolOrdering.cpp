@@ -1325,7 +1325,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                                 continue;
                             }
                             for (const ExtrusionEntity *e : island_coll->entities) {
-                                if (e != nullptr && image_row_wall_entity_is_claimed(*e, wall_ctx.split_first_inner)) {
+                                if (e != nullptr && image_row_wall_entity_is_claimed(*e, wall_ctx.split_first_inner) && ! layer->borders_resin_well(*e)) {
                                     for (int id : image_row_wall_entity_filaments(assets, wall_ctx, *e, layer->print_z, layer))
                                         add_id(id);
                                 } else {
@@ -2425,10 +2425,17 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
 
     auto nozzle_list = build_default_nozzle_list(print_config, extruder_nums);
 
+    // A hand-set map made before a filament was added, or for a printer with more extruders, made whole (BambuStudio
+    // indexes it unchecked with every used filament).
+    auto manual_filament_map_input = [&]() {
+        return complete_manual_filament_map(print->filament_map_input(), filament_nums, used_filaments, print_config.master_extruder_id.value,
+                                            extruder_nums);
+    };
+
     if (mode == FilamentMapMode::fmmManual && !has_multiple_nozzle) {
         // The map the plate asked for, not config().filament_map: an earlier pass of this slice (or the
         // previous slice) overwrote that with its computed result.
-        auto manual_filament_map = print->filament_map_input();
+        auto manual_filament_map = manual_filament_map_input();
         std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
         auto result = LayeredNozzleGroupResult::create(manual_filament_map, nozzle_list, used_filaments);
         return result ? *result : LayeredNozzleGroupResult();
@@ -2463,13 +2470,14 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         const bool hand_set = mode == FilamentMapMode::fmmManual ||
                               (mode == FilamentMapMode::fmmNozzleManual && has_multiple_nozzle && has_used_rack_pins(print_config, used_filaments));
         if (has_multiple_nozzle && hand_set) {
-            auto manual_filament_map = print->filament_map_input();
+            const std::vector<int> manual_one_based = manual_filament_map_input();
+            auto manual_filament_map = manual_one_based;
             std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
             // R1: a by-object plate of an automatic map is grouped on its own map (group_by_plate_map); the filaments the pin rules
             // bar from their extruder there move, exactly as Print::group_print_by_object and the reach check move them (rack_pin_filament_map
             // over the print's filaments). A no-op on a hand-set map, without pins and on printers without a rack.
             if (rack_pins_follow_grouping(print_config)) {
-                std::vector<int> one_based = rack_pin_filament_map(print_config, print->extruders(), print->filament_map_input());
+                std::vector<int> one_based = rack_pin_filament_map(print_config, print->extruders(), manual_one_based);
                 if (one_based.size() == manual_filament_map.size())
                     std::transform(one_based.begin(), one_based.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
             }
@@ -2481,7 +2489,8 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
             }
             // calc_filament_group_for_manual_multi_nozzle indexes the map with every used filament
             // and the per-extruder unprintable list with the map value (BambuStudio does the same,
-            // unchecked); a short map or a value other than left/right is a group error, not a crash.
+            // unchecked). complete_manual_filament_map covers every used filament and puts all of them on extruder 0 of a
+            // one-extruder machine, so only a value other than left/right on a two-extruder machine is left: a group error, not a crash.
             for (auto fid : used_filaments)
                 if (fid >= manual_filament_map.size() || (manual_filament_map[fid] != 0 && manual_filament_map[fid] != 1))
                     throw Slic3r::RuntimeError(std::string("Group error in manual mode. Please check nozzle count or regroup."));
@@ -2537,6 +2546,21 @@ FlushOrderCacheKey make_flush_order_cache_key(const std::vector<unsigned int> &e
     key.filaments.erase(std::unique(key.filaments.begin(), key.filaments.end()), key.filaments.end());
     key.initial_extruder = initial_extruder_id.value_or(~0u);
     return key;
+}
+
+// Declared in ToolOrdering.hpp (exposed for unit testing).
+std::vector<int> complete_manual_filament_map(std::vector<int> map, size_t filament_count, const std::vector<unsigned int>& used_filaments,
+                                              int master_extruder, size_t extruder_count)
+{
+    size_t size = filament_count;
+    for (unsigned int f : used_filaments)
+        size = std::max(size, size_t(f) + 1);
+    const int extruders = int(std::max<size_t>(extruder_count, 1));
+    if (map.size() < size)
+        map.resize(size, std::clamp(master_extruder, 1, extruders));
+    if (extruders == 1)
+        std::fill(map.begin(), map.end(), 1);
+    return map;
 }
 
 // Declared in ToolOrdering.hpp (exposed for unit testing).

@@ -9,9 +9,11 @@ add_executable(${_TEST_NAME}_tests
 	test_infill_retraction_mode.cpp
 	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
+	test_overhang_ramp.cpp
 	test_fill.cpp
 	test_lightning_regions.cpp
 	test_octree_regions.cpp
+	test_infill_nozzle_width.cpp
 	test_narrow_solid_infill.cpp
 	test_flow.cpp
 	test_small_area_infill_flow_compensation.cpp
@@ -19,6 +21,7 @@ add_executable(${_TEST_NAME}_tests
 	test_cooling.cpp
 	test_filament_max_print_speed.cpp
 	test_adaptive_flow_table_gcode.cpp
+	test_max_flow_test_gcode.cpp
 	test_layer_time_smoothing_custom_gcode.cpp
 	test_bambu_cooling.cpp
 	test_mass_limited_acceleration.cpp
@@ -111,7 +114,7 @@ add_executable(${_TEST_NAME}_tests
 	test_overlap_carving.cpp
 	test_perimeters.cpp
 	test_first_layer_infill_first.cpp
-	test_resin_rim.cpp
+	test_resin_wells.cpp
 	test_counterbore_bridging.cpp
 	test_extra_perimeters.cpp
 	test_seam_position.cpp
@@ -183,6 +186,7 @@ add_executable(${_TEST_NAME}_tests
 	test_layer_time_smoothing_filament.cpp
 	test_layer_time_spread_gcode.cpp
 	test_consistent_layer_time.cpp
+	test_convex_hull_cache.cpp
 	test_consistent_layer_time_dip.cpp
 	)
 # libslic3r_cgal links CGAL privately, so the GMP/MPFR libraries are needed at link time.

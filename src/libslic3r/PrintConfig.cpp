@@ -10,6 +10,7 @@
 #include "GCode/WipeTowerEstimate.hpp"
 #include "Format/BambuKeyAliases.hpp"
 #include "ToolSlots.hpp"
+#include "ResinWells.hpp"
 #include "ConsistentLayerTime.hpp"
 #include <algorithm>
 #include <cmath>
@@ -231,6 +232,16 @@ static t_config_enum_values s_keys_map_UnderTopInfillScope{
     {"topmost", int(UnderTopInfillScope::TopmostOnly)},
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(UnderTopInfillScope)
+
+static t_config_enum_values s_keys_map_ResinWellMode{
+    {"off", int(ResinWellMode::Off)},
+    {"seal", int(ResinWellMode::Seal)},
+    {"lower_highest", int(ResinWellMode::LowerHighest)},
+    {"lower_backdrop", int(ResinWellMode::LowerBackdrop)},
+    {"lower_all", int(ResinWellMode::LowerAll)},
+    {"border", int(ResinWellMode::Border)},
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ResinWellMode)
 
 static t_config_enum_values s_keys_map_AdaptiveInfillMode{
     { "disabled",       int(AdaptiveInfillMode::Disabled) },
@@ -5076,6 +5087,20 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->ratio_over = "outer_wall_acceleration";
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{50, true} });
+
+    // EdgeSlicer: GCode::plan_overhang_ramp().
+    def = this->add("overhang_ramp_acceleration", coFloatsOrPercents);
+    def->label = L("Acceleration near overhangs");
+    def->tooltip = L("Lower acceleration for the outer wall just before, through and just after a stretch that prints slower because it "
+                     "overhangs. The printer then changes speed more gently there, which can reduce ripples and uneven extrusion next to "
+                     "overhangs and holes. Speeds do not change. On shiny filament the longer speed change can show as a change in gloss. "
+                     "If the value is expressed as a percentage (e.g. 30%), it will be calculated based on the outer wall acceleration. "
+                     "0 turns it off. Try 2,000 mm/s².");
+    def->sidetext = L("mm/s² or %");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->ratio_over = "outer_wall_acceleration";
+    def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{0, false} });
 
     def = this->add("sparse_infill_acceleration", coFloatsOrPercents);
     def->label = L("Sparse infill");
@@ -11483,26 +11508,41 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->set_default_value(new ConfigOptionInt(4));
 
+    def = this->add("resin_well_mode", coEnum);
+    def->label = L("Resin wells");
+    def->category = L("Strength");
+    def->tooltip = L("Make flat areas hold poured resin. The walls around each well are at least two lines wide and have no seam gap, "
+                     "and its floor is solid. Set it on the whole object, or on one part to fill only that part.\n"
+                     "Seal recesses: only tighten the recesses the model already has. Also done with every other choice.\n"
+                     "Lower the highest tops: cut a pocket into each flat top at the full height of the object or part, for example "
+                     "the letters.\n"
+                     "Lower the backdrop: cut a pocket into each flat top below that. What stands on it stays.\n"
+                     "Lower all tops: both.\n"
+                     "Border: add a wall along the outer edge and around holes, from the backdrop up to the top of the object.\n"
+                     "Areas that can't hold resin are left as they are. Printed walls can still leak: test with water or a thin first "
+                     "coat.");
+    def->enum_keys_map = &ConfigOptionEnum<ResinWellMode>::get_enum_values();
+    def->enum_values = {"off", "seal", "lower_highest", "lower_backdrop", "lower_all", "border"};
+    def->enum_labels = {L("Off"), L("Seal recesses"), L("Lower the highest tops"), L("Lower the backdrop"), L("Lower all tops"), L("Border")};
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ResinWellMode>(ResinWellMode::Off));
+
     def = this->add("resin_rim_layers", coInt);
-    def->label = L("Resin rim height");
+    def->label = L("Well depth");
     def->category = L("Strength");
     def->sidetext = L("layers");
-    def->tooltip = L("Lower the solid top shell by this many layers and print only walls above it. The object height stays the same. "
-                     "Unlike Top surface density 0%, which leaves only the last layer as walls over ordinary solid infill, "
-                     "the rim can be several layers deep and the layer below it is printed as a real top surface "
-                     "(top pattern, ironing and shell thickness move down with it). "
-                     "Use a flat, uniform top with 100% top surface density. Rim walls use zero seam gap. "
-                     "Check the preview and test for leaks before pouring resin. "
-                     "Set to 0 to disable.");
+    def->tooltip = L("How many layers the \"Lower\" choices of Resin wells cut into a top. The object keeps its height. "
+                     "A well is cut less deep where fewer than three solid layers would remain below it. 0 uses 3 layers.");
     def->min = 0;
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionInt(0));
+    // Without a mode the depth does nothing, so a project that stores neither key has no wells.
+    def->set_default_value(new ConfigOptionInt(ResinWells::DEFAULT_DEPTH));
 
     def = this->add("resin_rim_wall_loops", coInt);
-    def->label = L("Resin rim wall loops");
+    def->label = L("Well wall loops");
     def->category = L("Strength");
-    def->tooltip = L("Number of wall loops on the rim only. Set to 0 to use Wall loops. One wall on top surfaces and "
-                     "alternating extra walls do not change the rim.");
+    def->tooltip = L("Number of walls around a resin well, at least 2. The wall left or added at an outer edge is this many lines wide. "
+                     "Set to 0 to use Wall loops.");
     def->min = 0;
     def->max = 1000;
     def->mode = comAdvanced;
@@ -11544,7 +11584,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Density of top surface layer. A value of 100% creates a fully solid, smooth top layer. "
                      "Reducing this value results in a textured top surface, according to the chosen top surface pattern. "
                      "A value of 0% will result in only the walls on the top layer being created. "
-                     "For walls-only layers more than one layer deep, with a real top surface below them, use Resin rim height. "
+                     "For walls-only layers more than one layer deep, with a real top surface below them, use Resin wells. "
                      "Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.");
     def->sidetext = ("%");
     def->min = 0;
@@ -13708,6 +13748,7 @@ const std::vector<std::string>& process_flow_variant_options()
         "top_surface_acceleration",
         "initial_layer_acceleration",
         "bridge_acceleration",
+        "overhang_ramp_acceleration",
         "travel_acceleration",
         "initial_layer_travel_acceleration",
         "sparse_infill_acceleration",

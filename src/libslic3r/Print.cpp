@@ -895,6 +895,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "first_layer_travel_jerk",
         "top_surface_acceleration",
         "bridge_acceleration",
+        "overhang_ramp_acceleration",
         "travel_acceleration",
         "sparse_infill_acceleration",
         "internal_solid_infill_acceleration",
@@ -7496,6 +7497,30 @@ static std::string shared_pass_note(const MixedLayeringSharedPlan &plan)
         .str();
 }
 
+// Resin wells: areas that don't work are left out with a line per object. Only a plate that asks for wells and gets none at all stops.
+void Print::check_resin_wells() const
+{
+    const PrintObject *asked = nullptr;
+    for (const PrintObject *object : m_objects) {
+        const ResinWellsSummary &wells = object->resin_wells();
+        if (!wells.enabled)
+            continue;
+        if (wells.vase || wells.made > 0)
+            return;
+        if (asked == nullptr)
+            asked = object;
+    }
+    if (asked == nullptr)
+        return;
+    const std::string reasons = asked->resin_wells().reasons();
+    throw SlicingError(reasons.empty() ?
+                           _u8L("No resin well could be made on this plate: there is no flat top or recess for the chosen Resin wells mode. "
+                                "Choose another mode, or set Resin wells to Off.") :
+                           // TRN %1% lists the areas left out, e.g. "2 too narrow, 1 sloped top".
+                           Slic3r::format(_u8L("No resin well could be made on this plate (%1%). Choose another mode, or set Resin wells to Off."), reasons),
+                       asked->id().id);
+}
+
 void Print::process(long long *time_cost_with_cache, bool use_cache)
 {
     long long start_time = 0, end_time = 0;
@@ -7739,18 +7764,25 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 obj->make_perimeters();   // slices first unless posSlice is already done
                 hook_after(obj, was_done, posPerimeters, SlicingPipelineStepPlugin::posPerimeters);
             }, [](PrintObject *obj) {
-                if (obj->set_started(posSlice))
+                if (obj->set_started(posSlice)) {
+                    // The wells came with the layers.
+                    if (const PrintObject *src = obj->get_shared_object())
+                        obj->m_resin_wells = src->m_resin_wells;
                     obj->set_done(posSlice);
+                }
                 if (obj->set_started(posPerimeters))
                     obj->set_done(posPerimeters);
             });
+        this->check_resin_wells();
         for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 const bool was_done = obj->is_step_done(posEstimateCurledExtrusions);
                 obj->estimate_curled_extrusions();
                 hook_after(obj, was_done, posEstimateCurledExtrusions, SlicingPipelineStepPlugin::posEstimateCurledExtrusions);
             }, [](PrintObject *obj) {
-                if (obj->set_started(posEstimateCurledExtrusions))
+                if (obj->set_started(posEstimateCurledExtrusions)) {
+                    obj->warn_resin_wells();
                     obj->set_done(posEstimateCurledExtrusions);
+                }
             });
         for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 if (m_pipeline_plugin_active) {

@@ -134,13 +134,19 @@ TEST_CASE("only project and model files are read", "[McpFileRules]")
     CHECK(read_code("C:\\m\\run.py", FileUse::ImportModel) == "unsupported_type");
     CHECK(read_code("C:\\m\\pack.zip", FileUse::ImportModel) == "unsupported_type");
     CHECK(read_code("C:\\m\\cube.3mf.exe") == "unsupported_type");
-    // An OBJ's mtllib line names another file, which the reader would look for on any machine it names.
-    CHECK(read_code("C:\\m\\cube.obj", FileUse::ImportModel) == "unsupported_type");
     CHECK(read_code("C:\\m\\cube.zip.amf", FileUse::ImportModel) == "unsupported_type");
     CHECK(read_code("C:\\m\\cube.svg", FileUse::ImportModel) == "unsupported_type");
-    CHECK(read_code("C:\\m\\cube.gltf", FileUse::ImportModel) == "unsupported_type");
-    for (const char* ok : {"cube.stl", "cube.STL", "cube.3mf", "cube.amf", "cube.step", "cube.stp"})
+    // OBJ / glTF / GLB (and FBX with Assimp) are read; the files they name are taken only from the model's folder.
+    for (const char* ok : {"cube.stl", "cube.STL", "cube.3mf", "cube.amf", "cube.step", "cube.stp", "cube.obj", "cube.OBJ",
+                           "cube.gltf", "cube.glb"})
         CHECK(read_code(std::string("C:\\m\\") + ok, FileUse::ImportModel) == "");
+    // A project is still only a .3mf.
+    CHECK(read_code("C:\\m\\cube.obj", FileUse::OpenProject) == "unsupported_type");
+#ifdef SLIC3R_TEXTURE_IMPORT
+    CHECK(read_code("C:\\m\\scan.fbx", FileUse::ImportModel) == "");
+#else
+    CHECK(read_code("C:\\m\\scan.fbx", FileUse::ImportModel) == "unsupported_type");
+#endif
     // The platform is named, as in every case here: left out, it is the one the test runs on, where a drive path is
     // not a full path unless that is Windows.
     CHECK(check_read_path("C:\\m\\cube.zip", FileUse::ImportModel, true).message.find(".stl") != std::string::npos);

@@ -162,6 +162,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Field.cpp
     GUI/FlowTableField.cpp
     GUI/FlowTableField.hpp
+    GUI/MaxFlowResultDialog.cpp
+    GUI/MaxFlowResultDialog.hpp
     GUI/Field.hpp
     GUI/FilamentColorUtils.cpp
     GUI/FilamentColorUtils.hpp
@@ -1327,6 +1329,14 @@ set(SLIC3R_GUI_SOURCES
 
 add_subdirectory(GUI/DeviceTab)
 
+# Texture-to-Multicolor dialog: only with the Assimp FBX import (see the top-level CMakeLists).
+if (SLIC3R_TEXTURE_IMPORT)
+    list(APPEND SLIC3R_GUI_SOURCES
+            GUI/TextureImportDialog.cpp
+            GUI/TextureImportDialog.hpp
+        )
+endif ()
+
 if (WIN32)
     list(APPEND SLIC3R_GUI_SOURCES
             GUI/dark_mode/dark_mode.hpp
@@ -1638,6 +1648,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/SupportGroupsDialog.cpp                   # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/TabButton.cpp                             # TAB_BUTTON_* colours clash
     GUI/WipeTowerDialog.cpp                       # #define style leaks into neighbours
+    GUI/TextureImportDialog.cpp                   # large Texture-to-Multicolor dialog; keep out of unity batches
     GUI/QuadRemeshDialog.cpp                      # CFG_* constants also in RemeshDialog.cpp / FillBedDialog.cpp
     GUI/ScaleToVolumeDialog.cpp                   # CFG_SECTION / mm_str() also in FillBedDialog.cpp
     GUI/filamentsync/PlaterPreview.cpp            # g_* style constants also in filamentsync/FilamentColorMapBox.cpp

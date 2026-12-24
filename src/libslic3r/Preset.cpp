@@ -1266,7 +1266,7 @@ static std::vector<std::string> s_Preset_print_options {
     "process_nozzle_line_widths", "line_width_nozzle_diameter", // per-nozzle process P6: widths per nozzle
     "layer_height", "initial_layer_print_height", "wall_loops", "alternate_extra_wall", "slice_closing_radius", "spiral_mode", "enable_order_independent_overlap_carving", "spiral_mode_smooth", "spiral_mode_max_xy_smoothing", "spiral_starting_flow_ratio", "spiral_finishing_flow_ratio", "slicing_mode",
     "top_shell_layers", "top_shell_thickness", "top_surface_density", "bottom_surface_density", "bottom_shell_layers", "bottom_shell_thickness",
-    "resin_rim_layers", "resin_rim_wall_loops",
+    "resin_well_mode", "resin_rim_layers", "resin_rim_wall_loops",
     "top_color_penetration_layers", "bottom_color_penetration_layers",
     "extra_perimeters_on_overhangs", "ensure_vertical_shell_thickness", "reduce_crossing_wall", "detect_thin_wall", "offset_layers", "detect_overhang_wall", "unsupported_wall_last", "overhang_reverse", "overhang_reverse_threshold","overhang_reverse_internal_only", "wall_direction",
     "seam_position", "staggered_inner_seams", "seam_prefer_part_joints", "wall_sequence", "is_infill_first", "first_layer_infill_first", "sparse_infill_density","fill_multiline", "sparse_infill_strategy", "adaptive_infill_mode", "adaptive_infill_interior_density", "adaptive_infill_gradient", "gyroid_optimized", "sparse_infill_pattern", "sparse_infill_smooth_factor", "lateral_lattice_angle_1", "lateral_lattice_angle_2", "infill_overhang_angle", "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle", "top_surface_pattern", "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction", "bottom_surface_expansion", "bottom_surface_expansion_margin", "bottom_surface_expansion_direction", "undertop_surface_pattern", "bottom_surface_pattern", "top_surface_fill_order", "bottom_surface_fill_order", "top_surface_global_fill", "bottom_surface_global_fill",
@@ -1337,7 +1337,7 @@ static std::vector<std::string> s_Preset_print_options {
      "default_jerk", "outer_wall_jerk", "inner_wall_jerk", "infill_jerk", "top_surface_jerk", "initial_layer_jerk","travel_jerk","first_layer_travel_jerk","default_junction_deviation",
      "top_solid_infill_flow_ratio","bottom_solid_infill_flow_ratio","only_one_wall_first_layer", "only_one_wall_bottom", "print_flow_ratio", "seam_gap",
      "role_based_wipe_speed", "wipe_speed", "accel_to_decel_enable", "accel_to_decel_factor", "wipe_on_loops", "wipe_inward", "wipe_inward_distance", "wipe_before_external_loop", "retract_after_outer_wall",
-     "bridge_density","internal_bridge_density", "bridge_pattern", "cantilever_bridge_pattern", "thick_wave_bridges", "bridge_fill_order", "bridge_global_fill", "precise_outer_wall", "bridge_acceleration",
+     "bridge_density","internal_bridge_density", "bridge_pattern", "cantilever_bridge_pattern", "thick_wave_bridges", "bridge_fill_order", "bridge_global_fill", "precise_outer_wall", "bridge_acceleration", "overhang_ramp_acceleration",
      "sparse_infill_acceleration", "internal_solid_infill_acceleration", "tree_support_auto_brim", 
      "tree_support_brim_width", "gcode_comments", "gcode_label_objects",
      "initial_layer_travel_speed", "exclude_object", "exclude_object_tolerance", "slow_down_layers", "infill_anchor", "infill_anchor_max","initial_layer_min_bead_width",
@@ -3549,6 +3549,40 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         ctx.name = new_name;
         ctx.msg  = preset_existed ? "overwrite" : "new";
         ctx.code = LifecycleEvtCode::Ok;);
+}
+
+bool PresetCollection::update_user_preset(const std::string &name, const std::function<void(DynamicPrintConfig&)> &change)
+{
+    lock();
+    auto it = this->find_preset_internal(name);
+    if (it == m_presets.end() || it->name != name || it->is_system || it->is_default || it->is_external) {
+        unlock();
+        return false;
+    }
+    Preset &preset = *it;
+    change(preset.config);
+    preset.sync_info = "update";
+    unlock();
+    // Children of a preset without a parent of its own take its values, as in save_current_preset().
+    if (preset.inherits().empty())
+        for (Preset &child : m_presets)
+            if (&child != &preset && child.inherits() == name)
+                child.reload(preset);
+    for (Preset *copy : { &m_edited_preset, &m_saved_preset })
+        if (copy->name == name)
+            change(copy->config);
+    if (preset.is_project_embedded)
+        return true; // written with the project
+    Preset *parent = preset.inherits().empty() ? nullptr : this->find_preset2(preset.inherits(), false);
+    const bool saved = preset.save(parent != nullptr ? &parent->config : nullptr);
+    if (saved) {
+        preset.save_info();
+        EDGE_LIFECYCLE_FIRE(LifecycleEvent::PresetSaved,
+            ctx.name = name;
+            ctx.msg  = "overwrite";
+            ctx.code = LifecycleEvtCode::Ok;);
+    }
+    return saved;
 }
 
 // Ultra: see ProjectPresetPrinters. Kept apart from save_current_preset() so a later "carry the

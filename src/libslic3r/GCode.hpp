@@ -1039,9 +1039,11 @@ private:
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction
     // state on its (single-extruder-multi-material) H2C / H2D profiles. Tracked here for the change_filament
-    // template only; the writer's own retract / unretract bookkeeping is unchanged.
+    // template only; the writer's own retract / unretract bookkeeping is unchanged. Not on the printers of
+    // track_retraction_per_path(), where the writer itself knows.
     std::vector<double> m_parked_retracted;
     double incoming_extruder_retracted_length(int previous_filament, unsigned int new_filament);
+    void track_retraction_per_path();
     // Ultra (H2C 3MF schema): the order filaments were entered, and the logical nozzle each
     // entry ran on. BambuStudio records these on GCode and copies them to GCodeProcessorResult
     // for Metadata/filament_sequence.json; the H2C reads the nozzle order from there.
@@ -1100,7 +1102,43 @@ private:
     // the highest-temperature filament of a compatible mixed first layer (e.g. PLA + TPU).
     int get_bed_temperature_max(const Print& print, const bool is_first_layer) const;
 
-    std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
+    struct OverhangRampPath;
+    std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1,
+                         const OverhangRampPath *ramp = nullptr);
+    // The speeds and the flow a path prints with (path_speed()), as _extrude_moves() writes them.
+    struct PathSpeed
+    {
+        double                      speed { 0. };                 // mm/s, the path's own speed after every cap
+        const char                 *setting { nullptr };          // the option it was read from, for the feedrate guard
+        bool                        was_invalid { false };        // that option held no usable speed
+        double                      mm3_per_mm { 0. };
+        double                      e_per_mm { 0. };
+        double                      filament_max_volumetric_speed { 0. };
+        bool                        variable { false };           // laid point by point, at the speeds of `points`
+        bool                        overhang_fan_active { false };
+        std::vector<ProcessedPoint> points;                       // a point's speed is that of the move leaving it
+    };
+    PathSpeed   path_speed(const ExtrusionPath &path, double speed, const HeightSlowdown &height_slowdown);
+    std::string _extrude_moves(std::string gcode, const ExtrusionPath &path, const std::string &description, const PathSpeed &path_speed,
+                               unsigned int acceleration_i, const OverhangRampPath *ramp, unsigned int path_acceleration,
+                               bool ramp_changed_acceleration);
+    // Acceleration near overhangs (overhang_ramp_acceleration): one path of an outer wall, with its speeds decided before
+    // the wall is written and the zones of the lower acceleration cut into its moves.
+    struct OverhangRampPath
+    {
+        PathSpeed         speed;
+        unsigned int      acceleration { 0 }; // mm/s^2, in the zones; a path with a lower one keeps its own
+        std::vector<char> in_zone;            // per move; a single entry is for the whole path
+        std::vector<double> cut_off;          // per move, mm from its end to the end of the move it was cut from
+        Points            points;             // a constant-speed path the zones cut: laid as straight moves over these
+        bool              restate { false };  // write the acceleration even if the writer thinks it is in force
+        bool              last { false };     // the wall ends here: back to the path's own acceleration
+    };
+    // One entry per path, `speeds` as passed to _extrude(); empty when the setting is off or does not apply.
+    std::vector<OverhangRampPath> plan_overhang_ramp(const std::vector<const ExtrusionPath *> &paths, const std::vector<double> &speeds,
+                                                     bool closed);
+    // The Z of a scarf joint's path where it has risen by z_ratio of the layer height.
+    double      sloped_path_z(const ExtrusionPathSloped &path, double z_ratio) const;
     bool _needSAFC(const ExtrusionPath &path);
 
     // The acceleration of first-layer travels: Bambu Studio 2.9.1's initial_layer_travel_acceleration when it is set
