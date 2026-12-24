@@ -240,6 +240,12 @@ double calculate_infill_rotation_angle(const PrintObject* object,
             case 15: negvalue = _negative ? 0. : 1.; break;                 // #-joint, vertical at the end angle
             }
             angle = Geometry::deg2rad(angle_start + angle_add * negvalue);
+            // EdgeSlicer: a repeat ("*2") of a range shorter than its layer can start where it ends, which divides by zero. The
+            // layer then gets the angle at the end of the range. The fillers take the angle as a float.
+            if (!std::isfinite(float(angle))) {
+                const bool falls = fill_form == 9 || fill_form == 11; // the u- and q-joints end at the start angle
+                angle = Geometry::deg2rad(angle_start + (falls == _negative ? angle_add : 0.));
+            }
         }
     } else {
         rotate_angles.deserialize(template_string);
