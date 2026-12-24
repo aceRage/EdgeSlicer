@@ -1404,6 +1404,13 @@ std::vector<ExtrusionEntityCollection *> split_top_infill_by_image_row(const Ima
 
 } // namespace
 
+// EdgeSlicer, resin wells: whether `surface` touches `area`, the floor of a well or the solid layers below it.
+static bool touches_resin_well(const Surface &surface, const ExPolygons &area)
+{
+    return ! area.empty() &&
+           ! intersection_ex(surface.expolygon, ClipperUtils::clip_clipper_polygons_with_subject_bbox(area, get_extents(surface.expolygon).inflated(SCALED_EPSILON))).empty();
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -1469,11 +1476,12 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         if (surface.is_top()) {
                             params.pattern = region_config.top_surface_pattern.value;
                             // The floor of a resin well is always closed.
-                            params.density = ! layer.resin_well_floors.empty() && ! intersection_ex(surface.expolygon, layer.resin_well_floors).empty() ?
+                            params.density = touches_resin_well(surface, layer.resin_well_floors) ?
                                 100.f : float(region_config.top_surface_density);
                         } else { // Surface is bottom
                             params.pattern = region_config.bottom_surface_pattern.value;
-                            params.density = float(region_config.bottom_surface_density);
+                            // A bottom just below a resin well is part of its floor.
+                            params.density = touches_resin_well(surface, layer.resin_well_solid) ? 100.f : float(region_config.bottom_surface_density);
                         }
                     } else if (surface.is_solid_infill()) {
                         if (region_config.undertop_surface_pattern.value != ipCount && region_config.top_shell_layers > 2 &&
@@ -2239,6 +2247,8 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 
 			if(surface_fill.params.bridge && surface_fill.surface.is_external() && surface_fill.params.density > 99.0){
 				params.density = layerm->region().config().bridge_density.get_abs_value(1.0);
+				if (params.density < 1.f && touches_resin_well(surface_fill.surface, this->resin_well_solid))
+					params.density = 1.f;
 				params.dont_adjust = true;
 			}
             if(surface_fill.surface.is_internal_bridge()){
@@ -2249,7 +2259,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             // EdgeSlicer: only when the object sits on the bed (no raft), as the elephant foot compensation itself.
             const float elefant_density = float(f->print_object_config->elefant_foot_layers_density.get_abs_value(1.0));
             if (!is_approx(elefant_density, 1.0f) && surface_fill.surface.is_solid_infill() &&
-                f->print_object_config->raft_layers.value == 0) {
+                f->print_object_config->raft_layers.value == 0 && ! touches_resin_well(surface_fill.surface, this->resin_well_solid)) {
                 const size_t elefant_layers = size_t(std::max(f->print_object_config->elefant_foot_compensation_layers.value, 1));
                 if (f->layer_id > 0 && f->layer_id <= elefant_layers)
                     // Orca #13523: the second layer gets the set density and the following layers get linearly

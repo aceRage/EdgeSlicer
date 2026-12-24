@@ -307,7 +307,7 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         const Polygons    near_wells = offset(wells, scaled<float>(ResinWells::TOLERANCE_MM));
         SurfaceCollection along, apart;
         for (const Surface &surface : slices.surfaces)
-            (intersection_ex(surface.expolygon, near_wells).empty() ? apart : along).surfaces.push_back(surface);
+            (intersection_ex(surface.expolygon, ClipperUtils::clip_clipper_polygons_with_subject_bbox(near_wells, get_extents(surface.expolygon).inflated(SCALED_EPSILON))).empty() ? apart : along).surfaces.push_back(surface);
         if (!along.empty()) {
             this->generate_perimeters(along, compatible_regions, fill_surfaces, fill_no_overlap, merged_height, lower_slices_override, true);
             if (!apart.empty())

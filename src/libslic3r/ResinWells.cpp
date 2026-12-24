@@ -7,6 +7,7 @@
 #include "Layer.hpp"
 #include "Model.hpp"
 #include "Print.hpp"
+#include "TriangleMeshSlicer.hpp"
 #include "format.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -16,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <tuple>
 #include <utility>
 
 namespace Slic3r {
@@ -47,6 +49,12 @@ std::string ResinWellsSummary::notice() const
     if (vase)
         return _u8L("Resin wells are off for this object: spiral vase prints a single wall.");
     const bool switched_off = zaa_off || curved_tops_off || offset_layers_off;
+    // A counterbored hole is no failed well. It is only named where it explains why there is none.
+    if (made > 0 && drained > 0) {
+        ResinWellsSummary rest = *this;
+        rest.drained           = 0;
+        return rest.notice();
+    }
     if (made > 0 && left_out() == 0 && shallower == 0 && thin_walls == 0 && !switched_off)
         return {};
 
@@ -109,6 +117,46 @@ static bool any_overlap(const ExPolygon &a, const ExPolygons &b) { return !b.emp
 
 namespace {
 
+// The polygons of a layer with their extents, to work on what lies around one small shape instead of on the whole layer. Keeps
+// pointers: the shapes must outlive it.
+class Nearby
+{
+public:
+    Nearby() = default;
+    explicit Nearby(const ExPolygons &shapes)
+    {
+        for (const ExPolygon &shape : shapes) {
+            this->add(shape.contour);
+            for (const Polygon &hole : shape.holes)
+                this->add(hole);
+        }
+    }
+    explicit Nearby(const Polygons &shapes)
+    {
+        for (const Polygon &shape : shapes)
+            this->add(shape);
+    }
+    bool     empty() const { return m_polygons.empty(); }
+    // Good for clipping anything inside `bbox`.
+    Polygons around(const BoundingBox &bbox) const
+    {
+        const BoundingBox box = bbox.inflated(scaled(0.1));
+        Polygons          out;
+        for (const auto &[extents, polygon] : m_polygons)
+            if (box.contains(extents))
+                out.push_back(*polygon);
+            else if (box.overlap(extents))
+                if (Polygon part = ClipperUtils::clip_clipper_polygon_with_subject_bbox(*polygon, box); !part.empty())
+                    out.push_back(std::move(part));
+        return out;
+    }
+    Polygons around(const ExPolygon &shape) const { return this->around(get_extents(shape)); }
+
+private:
+    void add(const Polygon &polygon) { m_polygons.emplace_back(get_extents(polygon), &polygon); }
+    std::vector<std::pair<BoundingBox, const Polygon *>> m_polygons;
+};
+
 struct UnionFind
 {
     std::vector<int> parent;
@@ -132,9 +180,20 @@ std::vector<std::vector<AirPocket>> air_pockets(const std::vector<ExPolygons> &o
 {
     const size_t                        n = outlines.size();
     std::vector<std::vector<AirPocket>> out(n);
-    for (size_t i = 0; i < n; ++i) {
+    std::vector<Nearby>                 nearby(n);
+    std::vector<char>                   same(n + 1, 0); // the outlines are those of the layer below, so are the pockets
+    const auto                          cancel = [&throw_on_cancel]() {
         if (throw_on_cancel)
             throw_on_cancel();
+    };
+    for (size_t i = 0; i < n; ++i) {
+        cancel();
+        nearby[i] = Nearby(outlines[i]);
+        if (i > 0 && outlines[i] == outlines[i - 1]) {
+            same[i] = 1;
+            out[i]  = out[i - 1];
+            continue;
+        }
         if (std::all_of(outlines[i].begin(), outlines[i].end(), [](const ExPolygon &e) { return e.holes.empty(); }))
             continue;
         Polygons contours;
@@ -150,10 +209,15 @@ std::vector<std::vector<AirPocket>> air_pockets(const std::vector<ExPolygons> &o
             }
     }
 
-    // The air of layer `i` over or under `pocket`, that is of the neighbour layer `i`: calls `visit` for each pocket of that
-    // layer it reaches and returns whether it also reaches the outside.
-    auto reach = [&outlines, &out](const AirPocket &pocket, size_t i, auto &&visit) -> bool {
-        ExPolygons air = opening_ex(diff_ex(ExPolygons{ pocket.area }, outlines[i]), TOL);
+    // The air of the neighbour layer `i` over or under pocket `k` of layer `from`: calls `visit` for each pocket of that layer
+    // it reaches and returns whether it also reaches the outside.
+    auto reach = [&nearby, &out, &same](size_t from, size_t k, size_t i, auto &&visit) -> bool {
+        if (same[std::max(from, i)]) {
+            visit(out[i][k]);
+            return false;
+        }
+        const AirPocket &pocket = out[from][k];
+        ExPolygons       air    = opening_ex(diff_ex(ExPolygons{ pocket.area }, nearby[i].around(pocket.bbox)), TOL);
         if (air.empty())
             return false;
         Polygons closed;
@@ -165,30 +229,36 @@ std::vector<std::vector<AirPocket>> air_pockets(const std::vector<ExPolygons> &o
         return !opening_ex(diff_ex(air, closed), TOL).empty();
     };
 
-    for (size_t i = 1; i < n; ++i)
-        for (AirPocket &pocket : out[i]) {
+    for (size_t i = 1; i < n; ++i) {
+        cancel();
+        for (size_t k = 0; k < out[i].size(); ++k) {
             bool       tight   = true;
-            const bool outside = reach(pocket, i - 1, [&tight](const AirPocket &below) { tight &= below.tight; });
-            pocket.tight       = tight && !outside;
+            const bool outside = reach(i, k, i - 1, [&tight](const AirPocket &below) { tight &= below.tight; });
+            out[i][k].tight    = tight && !outside;
         }
-    for (size_t i = n; i-- > 0;)
-        for (AirPocket &pocket : out[i]) {
+    }
+    for (size_t i = n; i-- > 0;) {
+        cancel();
+        for (size_t k = 0; k < out[i].size(); ++k) {
             bool open = i + 1 == n;
             if (!open)
-                open = reach(pocket, i + 1, [&open](const AirPocket &above) { open |= above.open; }) || open;
-            pocket.open = open;
+                open = reach(i, k, i + 1, [&open](const AirPocket &above) { open |= above.open; }) || open;
+            out[i][k].open = open;
         }
+    }
 
     UnionFind bodies;
     for (std::vector<AirPocket> &layer : out)
         for (AirPocket &pocket : layer)
             pocket.body = bodies.add();
-    for (size_t i = 1; i < n; ++i)
-        for (AirPocket &pocket : out[i])
-            reach(pocket, i - 1, [&bodies, &pocket](const AirPocket &below) {
+    for (size_t i = 1; i < n; ++i) {
+        cancel();
+        for (size_t k = 0; k < out[i].size(); ++k)
+            reach(i, k, i - 1, [&bodies, &pocket = out[i][k]](const AirPocket &below) {
                 if (below.holds_resin() == pocket.holds_resin())
                     bodies.unite(below.body, pocket.body);
             });
+    }
     for (std::vector<AirPocket> &layer : out)
         for (AirPocket &pocket : layer)
             pocket.body = bodies.find(pocket.body);
@@ -201,10 +271,8 @@ static std::vector<ExPolygons> level_tops(const PrintObject &object)
 {
     static const double min_z = std::cos(Geometry::deg2rad(0.5));
 
-    std::vector<double> slice_z;
-    for (const Layer *layer : object.layers())
-        slice_z.push_back(layer->slice_z);
-    std::vector<Polygons> found(slice_z.size());
+    const std::vector<float> slice_z = zs_from_layers(object.layers());
+    std::vector<Polygons>    found(slice_z.size());
     for (const ModelVolume *volume : object.model_object()->volumes) {
         // The floor of a recess cut by a negative volume is that volume's underside.
         if (!volume->is_model_part() && !volume->is_negative_volume())
@@ -212,6 +280,7 @@ static std::vector<ExPolygons> level_tops(const PrintObject &object)
         const Transform3d           trafo = object.trafo_centered() * volume->get_matrix();
         const double                sign  = (trafo.linear().determinant() < 0. ? -1. : 1.) * (volume->is_negative_volume() ? -1. : 1.);
         const indexed_triangle_set &its   = volume->mesh().its;
+        const std::vector<stl_vertex> sliced = transform_mesh_vertices_for_slicing(its, trafo);
         for (const stl_triangle_vertex_indices &face : its.indices) {
             Vec3d v[3];
             for (int k = 0; k < 3; ++k)
@@ -220,12 +289,17 @@ static std::vector<ExPolygons> level_tops(const PrintObject &object)
             const double length = normal.norm();
             if (length <= 0. || normal.z() < min_z * length)
                 continue;
-            const auto it = std::lower_bound(slice_z.begin(), slice_z.end(), (v[0].z() + v[1].z() + v[2].z()) / 3.);
-            if (it == slice_z.begin())
+            // The slicer's own rule and rounding: a top face right on a slicing plane is the top of that slice. The corners of a
+            // turned face may lie on both sides of the plane, so a face that close counts for both layers.
+            const double z     = (double(sliced[face[0]].z()) + double(sliced[face[1]].z()) + double(sliced[face[2]].z())) / 3.;
+            const auto   below = [&slice_z](double z) { return size_t(std::upper_bound(slice_z.begin(), slice_z.end(), float(z)) - slice_z.begin()); };
+            const size_t last  = below(z + EPSILON);
+            if (last == 0)
                 continue;
             Polygon triangle({ Point::new_scale(v[0].x(), v[0].y()), Point::new_scale(v[1].x(), v[1].y()), Point::new_scale(v[2].x(), v[2].y()) });
             triangle.make_counter_clockwise();
-            found[size_t(it - slice_z.begin()) - 1].push_back(std::move(triangle));
+            for (size_t i = std::max<size_t>(below(z - EPSILON), 1); i <= last; ++i)
+                found[i - 1].push_back(triangle);
         }
     }
     std::vector<ExPolygons> out(found.size());
@@ -239,11 +313,12 @@ static std::vector<ExPolygons> level_tops(const PrintObject &object)
 static void change_slices(LayerRegion &layerm, const Polygons &cut, const ExPolygons &add)
 {
     const ExPolygons near_add = add.empty() ? ExPolygons() : offset_ex(add, scaled<float>(0.01));
+    const Nearby     all_cuts(cut);
     Surfaces         kept;
     ExPolygons       changed;
     for (Surface &surface : layerm.slices.surfaces)
-        if (!cut.empty() && !intersection_ex(ExPolygons{ surface.expolygon }, cut).empty()) {
-            for (ExPolygon &rest : diff_ex(ExPolygons{ surface.expolygon }, cut))
+        if (const Polygons cuts = all_cuts.around(surface.expolygon); !cuts.empty() && !intersection_ex(ExPolygons{ surface.expolygon }, cuts).empty()) {
+            for (ExPolygon &rest : diff_ex(ExPolygons{ surface.expolygon }, cuts))
                 // No hair lines where the pocket's edge runs along the outline.
                 if (!offset_ex(rest, -TOL).empty())
                     changed.push_back(std::move(rest));
@@ -362,9 +437,12 @@ void PrintObject::make_resin_wells()
     };
 
     const std::vector<ExPolygons> level = level_tops(*this);
+    std::vector<Nearby>           near_level;
+    for (const ExPolygons &tops : level)
+        near_level.emplace_back(tops);
     // Whether most of `area` is a level top on layer `i`. Anything else is one step of a slope.
-    const auto is_level = [&level](const ExPolygon &area, size_t i) {
-        return !level[i].empty() && area_of(intersection_ex(ExPolygons{ area }, level[i])) > 0.5 * std::abs(area.area());
+    const auto is_level = [&near_level](const ExPolygon &area, size_t i) {
+        return !near_level[i].empty() && area_of(intersection_ex(ExPolygons{ area }, near_level[i].around(area))) > 0.5 * std::abs(area.area());
     };
 
     // Regions with the same settings make wells together, so the borders between parts and colours don't matter.
@@ -427,6 +505,7 @@ void PrintObject::make_resin_wells()
             if (exposed[i].empty())
                 continue;
             const ExPolygons pools = resin_areas(i + 1);
+            const Nearby     near_pools(pools);
             for (size_t g = 0; g < groups.size(); ++g) {
                 const ExPolygons own = slices_of(groups[g].regions, i);
                 if (own.empty())
@@ -434,7 +513,7 @@ void PrintObject::make_resin_wells()
                 for (ExPolygon &area : opening_ex(intersection_ex(exposed[i], own), TOL)) {
                     if (offset_ex(area, -scaled<float>(0.1)).empty())
                         continue;
-                    const bool recess = !pools.empty() && area_of(intersection_ex(ExPolygons{ area }, pools)) > 0.5 * std::abs(area.area());
+                    const bool recess = !pools.empty() && area_of(intersection_ex(ExPolygons{ area }, near_pools.around(area))) > 0.5 * std::abs(area.area());
                     if (is_level(area, i))
                         tops.push_back({ i, g, { std::move(area) }, recess });
                     else if (!recess)
@@ -461,6 +540,16 @@ void PrintObject::make_resin_wells()
         };
 
         // Lower: a pocket in the top, with a wall along the outside and holes. Whatever stands on the top stays.
+        // The outline less its walls, and less the edge of the floor, for a pocket of some depth: the same for all tops of a
+        // layer that belong together.
+        struct Room
+        {
+            ExPolygons walls, floor;
+            Nearby     near_walls, near_floor;
+            bool       has_floor{ false };
+        };
+        std::map<std::pair<size_t, int>, Room> rooms; // per group and depth, of the layer rooms_layer
+        size_t                                 rooms_layer = num_layers;
         for (const Top &top : tops) {
             const Group &group = groups[top.group];
             if (group.mode == ResinWellMode::Border || !wanted(top))
@@ -471,23 +560,40 @@ void PrintObject::make_resin_wells()
                 }))
                 continue;
             cancel();
+            if (rooms_layer != top.layer) {
+                rooms.clear();
+                rooms_layer = top.layer;
+            }
             const auto pocket_of = [&](int depth, bool with_floor) -> ExPolygons {
-                const size_t bottom = top.layer + 1 - size_t(depth);
-                ExPolygons   walls  = outline[top.layer];
-                coord_t      wall   = ring_width(group.regions, top.layer);
-                for (size_t i = bottom; i < top.layer; ++i) {
-                    if (!(outline[i] == outline[i + 1]))
-                        walls = intersection_ex(walls, outline[i]);
-                    wall = std::max(wall, ring_width(group.regions, i));
+                const size_t bottom    = top.layer + 1 - size_t(depth);
+                const auto [it, added] = rooms.try_emplace({ top.group, depth });
+                Room &room             = it->second;
+                if (added) {
+                    cancel();
+                    ExPolygons walls = outline[top.layer];
+                    coord_t    wall  = ring_width(group.regions, top.layer);
+                    for (size_t i = bottom; i < top.layer; ++i) {
+                        if (!(outline[i] == outline[i + 1]))
+                            walls = intersection_ex(walls, outline[i]);
+                        wall = std::max(wall, ring_width(group.regions, i));
+                    }
+                    room.walls      = offset_ex(walls, -float(wall));
+                    room.near_walls = Nearby(room.walls);
                 }
-                ExPolygons pocket = intersection_ex(offset_ex(walls, -float(wall)), top.area);
-                if (with_floor && !pocket.empty()) {
+                if (with_floor && !room.has_floor) {
+                    cancel();
                     ExPolygons floor = outline[bottom - 1];
                     for (int k = 2; k <= MIN_FLOOR_LAYERS; ++k)
                         if (!(outline[bottom - k] == outline[bottom - k + 1]))
                             floor = intersection_ex(floor, outline[bottom - k]);
-                    pocket = intersection_ex(pocket, offset_ex(floor, -float(line_width(top.layer))));
+                    room.floor      = offset_ex(floor, -float(line_width(top.layer)));
+                    room.near_floor = Nearby(room.floor);
+                    room.has_floor  = true;
                 }
+                const BoundingBox bbox   = get_extents(top.area);
+                ExPolygons        pocket = intersection_ex(top.area, room.near_walls.around(bbox));
+                if (with_floor && !pocket.empty())
+                    pocket = intersection_ex(pocket, room.near_floor.around(bbox));
                 return pocket.empty() ? pocket : opening_ex(pocket, min_pool);
             };
             const double full = area_of(pocket_of(1, false));
@@ -688,14 +794,17 @@ void PrintObject::make_resin_wells()
         const ExPolygons beneath = all_active ? ExPolygons() : slices_of(active, i - 1);
         const ExPolygons pools   = resin_areas(i);
         const double     speck   = 0.01 * double(line) * double(line);
+        const Nearby     near_here(here), near_beneath(beneath), near_pools(pools), near_outline(outline[i]), near_below(outline[i - 1]);
         for (const AirPocket &pocket : air[i]) {
             if (!pocket.open)
                 continue;
             Body            &body = bodies[pocket.body];
             const ExPolygons area{ pocket.area };
+            // Room for the offsets below.
+            const BoundingBox around = pocket.bbox.inflated(4 * line);
             body.resin = pocket.holds_resin();
-            body.asked = body.asked || all_active || area_of(intersection_ex(offset_ex(area, float(line)), here)) > speck ||
-                         area_of(intersection_ex(area, beneath)) > speck;
+            body.asked = body.asked || all_active || area_of(intersection_ex(offset_ex(area, float(line)), near_here.around(around))) > speck ||
+                         area_of(intersection_ex(area, near_beneath.around(around))) > speck;
             const bool wide = holds_width(area, coord_t(0.98 * line));
             body.wide |= wide;
             if (!wide)
@@ -705,12 +814,12 @@ void PrintObject::make_resin_wells()
                     ExPolygons past = diff_ex(offset_ex(area, 0.9f * float(ResinWells::wall_width(
                                                                           m_layers[i]->get_region(int(active.front()))->flow(frExternalPerimeter),
                                                                           m_layers[i]->get_region(int(active.front()))->flow(frPerimeter), 2))),
-                                              outline[i]);
-                    body.thin_wall = !opening_ex(diff_ex(past, pools), TOL).empty();
+                                              near_outline.around(around));
+                    body.thin_wall = !past.empty() && !opening_ex(diff_ex(past, near_pools.around(around)), TOL).empty();
                 }
             } else if (!body.floor)
                 // A recess with a hole in its floor, not just a hole.
-                for (const ExPolygon &floor : opening_ex(intersection_ex(area, outline[i - 1]), 0.5f * float(line)))
+                for (const ExPolygon &floor : opening_ex(intersection_ex(area, near_below.around(around)), 0.5f * float(line)))
                     body.floor |= is_level(floor, i - 1);
         }
     }
@@ -739,9 +848,12 @@ void PrintObject::make_resin_wells()
         layer.resin_well_band = offset(layer.resin_wells, float(ring_width(regions, i)) + scaled<float>(TOLERANCE_MM));
         append(m_layers[i - 1]->resin_well_floors, opening_ex(intersection_ex(layer.resin_wells, outline[i - 1]), TOL));
     }
-    for (const auto &[layer, pool] : asked)
-        if (area_of(intersection_ex(pool, m_layers[layer]->resin_wells)) < 0.5 * area_of(pool))
+    std::map<size_t, Nearby> near_wells;
+    for (const auto &[layer, pool] : asked) {
+        const auto it = near_wells.try_emplace(layer, m_layers[layer]->resin_wells).first;
+        if (area_of(intersection_ex(pool, it->second.around(get_extents(pool)))) < 0.5 * area_of(pool))
             ++m_resin_wells.not_closed;
+    }
 
     if (m_resin_wells.made > 0) {
         // They would lift the walls or the floor out of the layer: off for this object (read through resin_wells()).
@@ -774,7 +886,9 @@ void PrintObject::solidify_resin_well_floors()
         for (Surface &surface : layerm.fill_surfaces.surfaces) {
             ExPolygons in;
             if (std::find(from.begin(), from.end(), surface.surface_type) != from.end())
-                in = opening_ex(intersection_ex(ExPolygons{ surface.expolygon }, area), 2.f * TOL);
+                in = opening_ex(intersection_ex(ExPolygons{ surface.expolygon },
+                                                ClipperUtils::clip_clipper_polygons_with_subject_bbox(area, get_extents(surface.expolygon).inflated(SCALED_EPSILON))),
+                                2.f * TOL);
             if (in.empty()) {
                 out.push_back(surface);
                 continue;
@@ -820,7 +934,11 @@ void PrintObject::solidify_resin_well_floors()
 
 bool Layer::borders_resin_well(const ExtrusionEntity &entity) const
 {
-    return !this->resin_well_band.empty() && !intersection_pl(entity.as_polylines(), this->resin_well_band).empty();
+    if (this->resin_well_band.empty())
+        return false;
+    const Polylines lines = entity.as_polylines();
+    const Polygons  band  = ClipperUtils::clip_clipper_polygons_with_subject_bbox(this->resin_well_band, get_extents(lines).inflated(SCALED_EPSILON));
+    return !band.empty() && !intersection_pl(lines, band).empty();
 }
 
 } // namespace Slic3r

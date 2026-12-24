@@ -1077,7 +1077,7 @@ private:
     void clear_over_support_below();
 
     // Resin wells (ResinWells.cpp). make: the end of the slicing step, cuts pockets into the layer outlines or adds a wall to
-    // them and notes the wells on the layers. warn: the object's one line about them, while posSlice is active. solidify: the
+    // them and notes the wells on the layers. warn: the object's one line about them, in posEstimateCurledExtrusions. solidify: the
     // floors, at the end of shell discovery.
     void make_resin_wells();
     void warn_resin_wells();

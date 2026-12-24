@@ -405,7 +405,10 @@ TEST_CASE("Resin wells: holes, slopes, thin strokes and thin plates are left out
             model.objects.front()->add_volume(box(24, 5, 2.2, 36, 15, 4), ModelVolumeType::NEGATIVE_VOLUME);
         });
         two.process();
-        CHECK(wells_notice(two.object()) == "Resin wells: 1 made, 1 left out (1 with a hole in the floor).");
+        // It is an ordinary counterbored hole then: no line about it.
+        CHECK(two.object().resin_wells().made == 1);
+        CHECK(two.object().resin_wells().drained == 1);
+        CHECK(wells_notice(two.object()).empty());
     }
     SECTION("Strokes too thin for two walls and a pool")
     {
@@ -823,4 +826,265 @@ TEST_CASE("Resin wells: settings on the object and a part survive a project file
     CHECK_FALSE(loaded.objects.front()->volumes.front()->config.has("resin_well_mode"));
     CHECK(mode_of(loaded.objects.front()->volumes.back()->config) == Mode::Seal);
     CHECK(loaded.objects.front()->volumes.back()->config.option("resin_rim_layers")->getInt() == 5);
+}
+
+TEST_CASE("Resin wells: a flat top right on a slicing plane", "[ResinWells]")
+{
+    const auto on_plane = [](double layer_height, int k) { return 0.2 + (k + 0.5) * layer_height; };
+    // The last layer that has the whole plate.
+    const auto plate_top = [](const PrintObject &object) {
+        int top = -1;
+        for (int i = 0; i < int(object.layer_count()); ++i)
+            if (get_extents(object.get_layer(i)->lslices).size().x() > scaled(39.9))
+                top = i;
+        return top;
+    };
+    SECTION("The top of the object")
+    {
+        const std::pair<double, double> c = GENERATE(std::make_pair(0.2, 2.5), std::make_pair(0.2, 0.9), std::make_pair(0.2, 3.5), std::make_pair(0.16, 3.0),
+                                                     std::make_pair(0.08, 2.0), std::make_pair(0.08, 4.0));
+        const Mode mode = GENERATE(Mode::LowerHighest, Mode::LowerAll);
+        CAPTURE(c.first, c.second);
+        auto config = wells_config(mode);
+        config.set_deserialize_strict({{"layer_height", c.first}});
+        Sliced s(config, {box(0, 0, 0, 40, 20, c.second)});
+        REQUIRE_NOTHROW(s.process());
+        CHECK(s.object().resin_wells().made == 1);
+        CHECK(s.object().resin_wells().sloped == 0);
+        CHECK(mm2(s.object().layers().back()->resin_wells) > 600.);
+    }
+    SECTION("The letters are lowered, not the backdrop")
+    {
+        TriangleMesh mesh = plate();
+        mesh.merge(letter_o(14, 3, 3, 3.5));
+        Sliced s(wells_config(Mode::LowerHighest), {mesh});
+        s.process();
+        CHECK(s.object().resin_wells().left_out() == 0);
+        const int top = plate_top(s.object());
+        REQUIRE(top + 1 < int(s.object().layer_count()));
+        CHECK_THAT(mm2(s.layer(top - 1).lslices), Catch::WithinAbs(800., 100.));
+        CHECK(mm2(s.layer(top - 1).resin_wells) < 100.);
+        CHECK(mm2(s.object().layers().back()->resin_wells) > 6. * 8. + 40.);
+    }
+    SECTION("A backdrop, over many heights")
+    {
+        const double layer_height = GENERATE(0.2, 0.16, 0.08);
+        const int    first        = layer_height < 0.1 ? 20 : 8;
+        std::vector<double> heights;
+        for (int k = first; k < first + 14; ++k)
+            heights.push_back(on_plane(layer_height, k));
+        // Next to a plane, and no multiple of anything.
+        for (double off : {-0.001, -0.00001, 0.00001, 0.001})
+            heights.push_back(on_plane(layer_height, first + 3) + off);
+        for (double h : {2.33, 2.41, 3.07})
+            heights.push_back(h);
+        auto config = wells_config(Mode::LowerBackdrop);
+        config.set_deserialize_strict({{"layer_height", layer_height}, {"sparse_infill_density", "0%"}});
+        for (double h : heights) {
+            CAPTURE(layer_height, h);
+            TriangleMesh mesh = box(0, 0, 0, 40, 20, h);
+            mesh.merge(letter_o(14, 3, h, h + 1.));
+            Sliced s(config, {mesh});
+            REQUIRE_NOTHROW(s.process());
+            CHECK(s.object().resin_wells().made == 2);
+            CHECK(s.object().resin_wells().left_out() == 0);
+            const int top = plate_top(s.object());
+            REQUIRE(top > 3);
+            // Three layers deep, down from the plate's own last layer.
+            CHECK(mm2(s.layer(top).resin_wells) > 540.);
+            CHECK(mm2(s.layer(top - 2).resin_wells) > 540.);
+            CHECK(s.layer(top - 3).resin_wells.empty());
+        }
+    }
+    SECTION("On a turned model")
+    {
+        // The corners of the top end up a rounding error apart.
+        TriangleMesh mesh = box(0, 0, 0, 40, 20, 2.5);
+        mesh.merge(letter_o(14, 3, 2.5, 3.5));
+        mesh.rotate_x(0.7f);
+        mesh.rotate_y(0.4f);
+        Sliced s(wells_config(Mode::LowerBackdrop), {mesh}, [](Model &model) {
+            ModelObject &object = *model.objects.front();
+            const Transform3d back(Eigen::AngleAxisd(-double(0.7f), Vec3d::UnitX()) * Eigen::AngleAxisd(-double(0.4f), Vec3d::UnitY()));
+            object.volumes.front()->set_transformation(Geometry::Transformation(back * object.volumes.front()->get_matrix()));
+            object.invalidate_bounding_box();
+            object.ensure_on_bed();
+        });
+        s.process();
+        CHECK(s.object().resin_wells().sloped == 0);
+        CHECK(s.object().resin_wells().made >= 1);
+    }
+}
+
+TEST_CASE("Resin wells: regions share walls only with the same number of them", "[ResinWells]")
+{
+    PrintRegionConfig off = PrintRegionConfig::defaults();
+    off.wall_loops.value  = 3;
+    const auto with       = [&off](Mode mode, int own) {
+        PrintRegionConfig config           = off;
+        config.resin_well_mode.value       = mode;
+        config.resin_rim_wall_loops.value  = own;
+        return PrintRegion(config);
+    };
+    const PrintRegion plain(off);
+    // Off: what is stored for the wells means nothing.
+    CHECK(Layer::is_perimeter_compatible(plain, with(Mode::Off, 5)));
+    // A mode alone changes no wall, so a modifier does not cut the object in two.
+    CHECK(Layer::is_perimeter_compatible(plain, with(Mode::Border, 0)));
+    CHECK_FALSE(Layer::is_perimeter_compatible(plain, with(Mode::Border, 5)));
+    CHECK_FALSE(Layer::is_perimeter_compatible(with(Mode::Seal, 2), with(Mode::Seal, 5)));
+    CHECK(Layer::is_perimeter_compatible(with(Mode::Seal, 5), with(Mode::LowerAll, 5)));
+}
+
+TEST_CASE("Resin wells: a floor near the bed is solid too", "[ResinWells]")
+{
+    const auto fill_volume = [](const Layer &layer) {
+        double volume = 0.;
+        for (const LayerRegion *region : layer.regions())
+            volume += region->fills.total_volume();
+        return volume;
+    };
+    // The floor of this recess is the first layer, or the first three.
+    const double from   = GENERATE(0.2, 0.6);
+    const auto   recess = [from](Model &model) { model.objects.front()->add_volume(box(5, 5, from, 35, 15, 4), ModelVolumeType::NEGATIVE_VOLUME); };
+    const auto   volume = [&](Mode mode, const char *key, const char *value, int layer) {
+        auto config = wells_config(mode);
+        config.set_deserialize_strict({{"elefant_foot_compensation_layers", 2}});
+        config.set_deserialize_strict({{key, value}});
+        Sliced s(config, {plate()}, recess);
+        s.process();
+        return fill_volume(s.layer(layer));
+    };
+    CAPTURE(from);
+    CHECK_THAT(volume(Mode::Seal, "bottom_surface_density", "40%", 0), Catch::WithinRel(volume(Mode::Seal, "bottom_surface_density", "100%", 0), 0.01));
+    CHECK(volume(Mode::Off, "bottom_surface_density", "40%", 0) < 0.8 * volume(Mode::Off, "bottom_surface_density", "100%", 0));
+    if (from > 0.5)
+        CHECK_THAT(volume(Mode::Seal, "elefant_foot_layers_density", "50%", 1), Catch::WithinRel(volume(Mode::Seal, "elefant_foot_layers_density", "100%", 1), 0.01));
+}
+
+TEST_CASE("Resin wells: with a raft, elephant foot compensation or variable layers", "[ResinWells]")
+{
+    const char *generator = GENERATE("classic", "arachne");
+    CAPTURE(generator);
+    // The top three layers of a plate are a pocket with two closed walls on a solid floor.
+    const auto check_plate = [](const PrintObject &object) {
+        CHECK(object.resin_wells().made == 1);
+        CHECK(object.resin_wells().left_out() == 0);
+        const int count = int(object.layer_count());
+        for (int i = count - 3; i < count; ++i) {
+            CAPTURE(i);
+            const Layer &layer = *object.get_layer(i);
+            CHECK(mm2(layer.resin_wells) > 650.);
+            CHECK(mm2(intersection_ex(layer.lslices, layer.resin_wells)) < 0.01);
+            CHECK(loops(*layer.get_region(0)) == 2);
+        }
+        CHECK(object.get_layer(count - 4)->resin_wells.empty());
+        CHECK(has_fill(*object.get_layer(count - 4), erTopSolidInfill));
+    };
+    SECTION("Raft")
+    {
+        auto config = wells_config(Mode::LowerHighest, generator);
+        config.set_deserialize_strict({{"raft_layers", 2}});
+        Sliced s(config, {box(0, 0, 0, 40, 20, 2.)});
+        s.process();
+        CHECK(s.layer(0).id() > 0);
+        check_plate(s.object());
+    }
+    SECTION("Elephant foot, also on the layers of the pocket")
+    {
+        auto config = wells_config(Mode::LowerHighest, generator);
+        config.set_deserialize_strict({{"elefant_foot_compensation", 0.2}, {"elefant_foot_compensation_layers", GENERATE(1, 6)}});
+        Sliced s(config, {box(0, 0, 0, 40, 20, 1.2)});
+        s.process();
+        check_plate(s.object());
+    }
+    SECTION("Variable layer height")
+    {
+        Sliced s(wells_config(Mode::LowerBackdrop, generator), {raised_plaque()},
+                 [](Model &model) { model.objects.front()->layer_height_profile.set({0., 0.2, 1.6, 0.2, 2.4, 0.1, 3.8, 0.1}); });
+        s.process();
+        const PrintObject &object = s.object();
+        CHECK(object.resin_wells().made == 2);
+        CHECK(object.resin_wells().left_out() == 0);
+        REQUIRE(object.layer_count() > 22);
+        int deep = 0;
+        for (const Layer *layer : object.layers())
+            if (mm2(layer->resin_wells) > 500.) {
+                ++deep;
+                CHECK(layer->height < 0.15);
+            }
+        CHECK(deep == 3);
+    }
+}
+
+TEST_CASE("Resin wells: new walls on the same slices", "[ResinWells]")
+{
+    // Two parts with their own filaments, a border and its two wells.
+    auto config = wells_config(Mode::Border, GENERATE("classic", "arachne"));
+    config.set_num_extruders(2);
+    config.set_num_filaments(2);
+    config.set_deserialize_strict({{"nozzle_diameter", "0.4,0.4"}, {"filament_diameter", "1.75,1.75"}, {"enable_prime_tower", 0}});
+    Sliced s(config, {plate()}, [](Model &model) {
+        model.objects.front()->add_volume(letter_o(14, 3, 3, 3.8))->config.set("extruder", 2);
+        model.objects.front()->volumes.front()->config.set("extruder", 1);
+    });
+    s.process();
+    struct Region
+    {
+        size_t loops;
+        double slices, walls, fills, wells;
+    };
+    const auto state = [&s]() {
+        std::vector<Region> out;
+        for (const Layer *layer : s.object().layers())
+            for (size_t r = 0; r < layer->region_count(); ++r) {
+                const LayerRegion &region = *layer->get_region(int(r));
+                out.push_back({loops(region), mm2(slices(*layer, int(r))), region.perimeters.total_volume(), region.fills.total_volume(), mm2(layer->resin_wells)});
+            }
+        return out;
+    };
+    const std::vector<Region> before = state();
+    for (const char *sequence : {"outer wall/inner wall", "inner wall/outer wall"}) {
+        s.config.set_deserialize_strict({{"wall_sequence", sequence}});
+        s.print.apply(s.model, s.config);
+        CHECK(s.object().is_step_done(posSlice));
+        CHECK_FALSE(s.object().is_step_done(posPerimeters));
+        s.process();
+        CHECK(s.object().resin_wells().made == 2);
+        const std::vector<Region> after = state();
+        REQUIRE(after.size() == before.size());
+        for (size_t i = 0; i < after.size(); ++i) {
+            CAPTURE(sequence, i);
+            CHECK(after[i].loops == before[i].loops);
+            CHECK_THAT(after[i].slices, Catch::WithinAbs(before[i].slices, 0.01));
+            CHECK_THAT(after[i].walls, Catch::WithinAbs(before[i].walls, 0.02 + 0.01 * before[i].walls));
+            CHECK_THAT(after[i].fills, Catch::WithinAbs(before[i].fills, 0.02 + 0.01 * before[i].fills));
+            CHECK_THAT(after[i].wells, Catch::WithinAbs(before[i].wells, 0.01));
+        }
+    }
+}
+
+TEST_CASE("Resin wells: the wall at the resin is a closed loop in a thin rim", "[ResinWells]")
+{
+    // Arachne puts open lines in the middle of a rim whose width is no whole number of lines. The one at the resin is closed.
+    const double left = GENERATE(0.5, 0.7, 0.9, 1.1, 1.3), right = GENERATE(0.9, 1.6);
+    CAPTURE(left, right);
+    Sliced s(wells_config(Mode::Seal), {box(0, 0, 0, 24, 16, 2)}, [left, right](Model &model) {
+        model.objects.front()->add_volume(box(left, left, 1, 24 - right, 16 - right, 4), ModelVolumeType::NEGATIVE_VOLUME);
+    });
+    s.process();
+    CHECK(s.object().resin_wells().made == 1);
+    for (int i = 5; i < int(s.object().layer_count()); ++i) {
+        CAPTURE(i);
+        const ExPolygons &wells = s.layer(i).resin_wells;
+        REQUIRE(wells.size() == 1);
+        const Polygons rim    = offset(wells, scaled<float>(0.6));
+        const Point    centre = get_extents(wells).center();
+        int            closed = 0;
+        const ExtrusionEntityCollection flat = s.layer(i).get_region(0)->perimeters.flatten();
+        for (const ExtrusionEntity *entity : flat.entities)
+            if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity))
+                closed += loop->polygon().contains(centre) && diff_pl(entity->as_polylines(), rim).empty();
+        CHECK(closed >= 1);
+    }
 }
