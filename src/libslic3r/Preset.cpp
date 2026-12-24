@@ -1323,6 +1323,7 @@ static std::vector<std::string> s_Preset_print_options {
      "consistent_layer_time_auto_percentile", "consistent_layer_time_max_time_increase",
      "consistent_layer_time_start_layer", "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown",
      "consistent_layer_time_wait", "consistent_layer_time_wait_retract",
+     "consistent_layer_time_dip", "consistent_layer_time_dip_min_wait",
      "consistent_layer_time_tower", "consistent_layer_time_tower_loops", "consistent_layer_time_tower_min_speed",
      "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
      "initial_layer_infill_speed", "only_one_wall_top", 
@@ -1336,7 +1337,7 @@ static std::vector<std::string> s_Preset_print_options {
      "default_jerk", "outer_wall_jerk", "inner_wall_jerk", "infill_jerk", "top_surface_jerk", "initial_layer_jerk","travel_jerk","first_layer_travel_jerk","default_junction_deviation",
      "top_solid_infill_flow_ratio","bottom_solid_infill_flow_ratio","only_one_wall_first_layer", "only_one_wall_bottom", "print_flow_ratio", "seam_gap",
      "role_based_wipe_speed", "wipe_speed", "accel_to_decel_enable", "accel_to_decel_factor", "wipe_on_loops", "wipe_inward", "wipe_inward_distance", "wipe_before_external_loop", "retract_after_outer_wall",
-     "bridge_density","internal_bridge_density", "precise_outer_wall", "bridge_acceleration",
+     "bridge_density","internal_bridge_density", "bridge_pattern", "bridge_fill_order", "bridge_global_fill", "precise_outer_wall", "bridge_acceleration",
      "sparse_infill_acceleration", "internal_solid_infill_acceleration", "tree_support_auto_brim", 
      "tree_support_brim_width", "gcode_comments", "gcode_label_objects",
      "initial_layer_travel_speed", "exclude_object", "exclude_object_tolerance", "slow_down_layers", "infill_anchor", "infill_anchor_max","initial_layer_min_bead_width",
@@ -1375,6 +1376,7 @@ static std::vector<std::string> s_Preset_filament_options {
     "filament_nozzle_variants", // per-nozzle process P4: values per nozzle size / flow / tool
     /*"filament_colour", */ "default_filament_colour","required_nozzle_HRC","filament_diameter", "pellet_flow_coefficient", "filament_type", "filament_soluble", "filament_is_support",
     "filament_max_volumetric_speed", "filament_adaptive_volumetric_speed", "volumetric_speed_coefficients",
+    "filament_max_print_speed", "filament_adaptive_flow_table", // Edge
     "filament_flow_ratio", "filament_density", "filament_cost", "filament_z_offset", "filament_minimal_purge_on_wipe_tower",
     "nozzle_temperature", "nozzle_temperature_initial_layer",
     // BBS

@@ -1481,7 +1481,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                             params.pattern = region_config.internal_solid_infill_pattern.value;
                         params.density = 100.f;
                     } else {
-                        if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
+                        if (surface.is_external() && (region_config.bridge_pattern != ipRectilinear || region_config.bridge_global_fill))
+                            params.pattern = region_config.bridge_pattern.value;
+                        else if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
                             params.pattern = ipMonotonic;
                         else
                             params.pattern = ipRectilinear;
@@ -1535,7 +1537,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 // region's either.
                 if (is_solid_infill(params.extrusion_role))
                     params.image_row_filament_id = int(image_row_configured_virtual_id(*layer.object(), region_config));
-                // Orca: forced fill order applies only to top/bottom surfaces filled with a
+                // Orca: forced fill order applies only to top/bottom surfaces and bridges filled with a
                 // center-based pattern; everything else stays at Default to keep batching together.
                 params.fill_order = SurfaceFillOrder::Default;
                 // Edge: params is reused from the surface before; global fill is set for top/bottom surfaces only,
@@ -1547,10 +1549,14 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.fill_order = region_config.top_surface_fill_order.value;
                     else if (params.extrusion_role == erBottomSurface)
                         params.fill_order = region_config.bottom_surface_fill_order.value;
+                    else if (params.extrusion_role == erBridgeInfill)
+                        // Orca: never Default, whose shortest path may lay a loop in the air before those that hold it.
+                        params.fill_order = region_config.bridge_fill_order == SurfaceFillOrder::Outward ? SurfaceFillOrder::Outward : SurfaceFillOrder::Inward;
                 }
                 if (is_global_fill_pattern(params.pattern) &&
                     ((params.extrusion_role == erTopSolidInfill && region_config.top_surface_global_fill) ||
-                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill))) {
+                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill) ||
+                     (params.extrusion_role == erBridgeInfill && region_config.bridge_global_fill))) {
                     // Orca: a fill order already prints rings and spirals along their own path, across the holes.
                     if (params.pattern == ipMonotonicLine || params.pattern == ipRectilinear || params.pattern == ipAlignedRectilinear)
                         params.global_fill = true;
@@ -2037,7 +2043,7 @@ static int infill_body(const Layer &layer, const SurfaceFill &fill, const ExPoly
 }
 
 // friend to Layer
-void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const FillAdaptive::Octrees* support_fill_octrees, FillLightning::Generator* lightning_generator)
+void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator)
 {
 	for (LayerRegion *layerm : m_regions)
 		layerm->fills.clear();
@@ -2074,7 +2080,7 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
             const PrintRegionConfig &zaa_rcfg = this->regions()[surface_fill.region_id]->region().config();
             f->dont_alternate_fill_direction = zaa_rcfg.zaa_enabled && zaa_rcfg.zaa_dont_alternate_fill_direction;
         }
-        const FillAdaptive::Octrees *octrees = surface_fill.params.pattern == ipSupportCubic ? support_fill_octrees : adaptive_fill_octrees;
+        const FillAdaptive::Octrees *octrees = fill_octrees ? fill_octrees->for_region(m_regions[surface_fill.region_id]->region().print_object_region_id()) : nullptr;
         f->adaptive_infill_field   = this->object()->adaptive_infill_field(surface_fill.params.adaptive_infill_mode);
         f->print_config        = &this->object()->print()->config();
         f->print_object_config = &this->object()->config();
@@ -2322,7 +2328,7 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
  * - For lightning/adaptive patterns, the respective generators are wired so their
  *   polylines match the final infill layout.
  */
-Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdaptive::Octrees* adaptive_fill_octrees, const FillAdaptive::Octrees* support_fill_octrees,  FillLightning::Generator* lightning_generator) const
+Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator) const
 {
     LockRegionParam skin_inner_param;
     std::vector<SurfaceFill> surface_fills = group_fills(*this, skin_inner_param);
@@ -2382,7 +2388,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
             const PrintRegionConfig &zaa_rcfg = this->regions()[surface_fill.region_id]->region().config();
             f->dont_alternate_fill_direction = zaa_rcfg.zaa_enabled && zaa_rcfg.zaa_dont_alternate_fill_direction;
         }
-        const FillAdaptive::Octrees *octrees = surface_fill.params.pattern == ipSupportCubic ? support_fill_octrees : adaptive_fill_octrees;
+        const FillAdaptive::Octrees *octrees = fill_octrees ? fill_octrees->for_region(m_regions[surface_fill.region_id]->region().print_object_region_id()) : nullptr;
         f->adaptive_infill_field   = this->object()->adaptive_infill_field(surface_fill.params.adaptive_infill_mode);
         f->print_config        = &this->object()->print()->config();
         f->print_object_config = &this->object()->config();

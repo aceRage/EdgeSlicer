@@ -81,8 +81,8 @@ struct CostEstimate
     double flush_g { 0. };
 };
 
-// Same counting as Print::validate's single-nozzle warning: mixed_ratio_toolchanges_per_layer() (doubled with a
-// prime tower), the flush per change averaged over the ordered component pairs of the flush matrix times the
+// This line is the only place the cost is shown (no slicing warning): mixed_ratio_toolchanges_per_layer() (doubled
+// with a prime tower), the flush per change averaged over the ordered component pairs of the flush matrix times the
 // multiplier, grams from the components' mean density.
 CostEstimate estimate_cost(const CostInput &in);
 
