@@ -269,6 +269,9 @@ public:
 	// 1-based extruder identifier for this region and role.
 	unsigned int 				extruder(FlowRole role) const;
     Flow                        flow(const PrintObject &object, FlowRole role, double layer_height, bool first_layer = false) const;
+    // EdgeSlicer: the sparse infill line width flow() above resolves to past the first layer, unrounded. What the adaptive
+    // cubic, support cubic and lightning infill are spaced for. A mixed filament counts with its finest component's nozzle.
+    double                      sparse_infill_width(const PrintObject &object) const;
     // Average diameter of nozzles participating on extruding this region.
     coordf_t                    nozzle_dmr_avg(const PrintConfig &print_config) const;
     // Average diameter of nozzles participating on extruding this region.
@@ -1090,6 +1093,8 @@ private:
     FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
     FillLightning::GeneratorPtr prepare_lightning_infill_data();
+    // EdgeSlicer: PrintRegion::sparse_infill_width() of each region with adaptive cubic, support cubic or lightning infill, else 0.
+    std::vector<double>         sparse_infill_layout_widths() const;
     AdaptiveInfillFields prepare_adaptive_infill_fields() const;
 
     // BBS
@@ -1139,6 +1144,8 @@ private:
     FillAdaptive::RegionOctrees             m_adaptive_fill_octrees;
     std::vector<BoundingBox>                m_separated_body_bboxes;
     FillLightning::GeneratorPtr m_lightning_generator;
+    // EdgeSlicer: sparse_infill_layout_widths() when the octrees and the lightning trees were built.
+    std::vector<double>                     m_sparse_infill_layout_widths;
     AdaptiveInfillFields m_adaptive_infill_fields;
 
     std::vector < VolumeSlices >            firstLayerObjSliceByVolume;

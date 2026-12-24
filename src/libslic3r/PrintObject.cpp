@@ -667,8 +667,26 @@ void PrintObject::validate_resin_rim() const
     }
 }
 
+std::vector<double> PrintObject::sparse_infill_layout_widths() const
+{
+    std::vector<double> widths(this->num_printing_regions(), 0.);
+    for (size_t region_id = 0; region_id < widths.size(); ++ region_id) {
+        const PrintRegion       &region = this->printing_region(region_id);
+        const PrintRegionConfig &config = region.config();
+        if (config.sparse_infill_density > 0 && (config.sparse_infill_pattern == ipLightning || is_octree_infill_pattern(config.sparse_infill_pattern)))
+            widths[region_id] = region.sparse_infill_width(*this);
+    }
+    return widths;
+}
+
 void PrintObject::prepare_infill()
 {
+    // EdgeSlicer: the filament grouping of the last slice may have put a filament on a nozzle of another size since the octrees
+    // and the lightning trees were built (it rewrites filament_map, and Print::apply() keeps that map). The infill lines
+    // of a new pass take the new nozzle's width, so the trees have to be spaced for it as well.
+    if (this->is_step_done(posPrepareInfill) && ! this->is_step_done(posInfill) &&
+        m_sparse_infill_layout_widths != this->sparse_infill_layout_widths())
+        this->invalidate_step_from_worker(posPrepareInfill);
     if (! this->set_started(posPrepareInfill))
         return;
     m_print->set_status(25, L("Generating infill regions"));
@@ -902,6 +920,7 @@ void PrintObject::prepare_infill()
                         surface.surface_type = stBottom;
 
     det_dump_surfaces(*this, "3_prepare_infill_surfaces");
+    m_sparse_infill_layout_widths = this->sparse_infill_layout_widths();
     this->set_done(posPrepareInfill);
 }
 
@@ -1765,10 +1784,12 @@ static int separated_body_at(const Layer &layer, const Point &point)
 
 // Orca: The object mesh in the octree frame split by separated body. Each connected component goes to the body
 // most of its sampled triangles lie on, sampled a layer height inside the solid at the layer nearest to them.
+// EdgeSlicer: the mesh stands on the raft, as the printed layers do; slice_z is measured from the bottom of the object.
 static std::vector<indexed_triangle_set> split_mesh_by_body(const PrintObject &object, const indexed_triangle_set &mesh, size_t num_bodies)
 {
     const Eigen::Matrix3d             to_object = FillAdaptive::transform_to_world().toRotationMatrix();
     const double                      inset     = object.config().layer_height.value;
+    const double                      raft_z    = object.slicing_parameters().object_print_z_min;
     std::vector<indexed_triangle_set> bodies(num_bodies);
     for (const indexed_triangle_set &component : its_split(mesh)) {
         std::vector<size_t> votes(num_bodies, 0);
@@ -1779,7 +1800,8 @@ static std::vector<indexed_triangle_set> split_mesh_by_body(const PrintObject &o
                         d = component.vertices[tri[2]].cast<double>();
             const Vec3d  normal = (b - a).cross(d - a);
             const double area2  = normal.norm();
-            const Vec3d  c = to_object * ((a + b + d) / 3. - (area2 > 0. ? Vec3d(normal * (inset / area2)) : Vec3d::Zero()));
+            Vec3d        c = to_object * ((a + b + d) / 3. - (area2 > 0. ? Vec3d(normal * (inset / area2)) : Vec3d::Zero()));
+            c.z() -= raft_z;
             size_t lo = 0, hi = object.layer_count();
             while (lo < hi) {
                 const size_t mid = (lo + hi) / 2;
@@ -1824,7 +1846,10 @@ FillAdaptive::RegionOctrees PrintObject::prepare_adaptive_infill_data(
     indexed_triangle_set mesh = this->model_object()->raw_indexed_triangle_set();
     // Rotate mesh and build octree on it with axis-aligned (standart base) cubes.
     auto to_octree = transform_to_octree().toRotationMatrix();
-    its_transform(mesh, to_octree * this->trafo_centered(), true);
+    // EdgeSlicer: lifted by the raft, as the bridging surfaces below and the layers that are filled (print_z) are.
+    Transform3d to_print = this->trafo_centered();
+    to_print.translation().z() += this->slicing_parameters().object_print_z_min;
+    its_transform(mesh, to_octree * to_print, true);
 
     // Triangulate internal bridging surfaces.
     std::vector<std::vector<Vec3d>> overhangs(std::max(surfaces_w_layer.size(), size_t(1)));

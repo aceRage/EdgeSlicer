@@ -1035,6 +1035,14 @@ TEST_CASE("Infill rotation template of a one-time and set-up instructions ends",
         { "+30, 90!",            { 30, 90, 120, 150, 180, 210 } },
         { "10*0, +20!, +5",      { 30, 35, 15, 15, 15, 15 } },
         { "0/2, 90N2",           { 0, 0, 90, 90, 0, 0 } },
+        // On the second layer the repeated range of half a layer starts where it ends. The layer gets the angle at the end of
+        // the range: the full turn, or none for a reversed ("-") or falling ("u") joint, and the full turn for both.
+        { "+30*2/0.5#",          { 60, 30, 90 } },
+        { "+30*2/-0.5#",         { -30, 0 } },
+        { "+30*2u0.5#",          { 30, 0, 60 } },
+        { "+30*2u-0.5#",         { 120, 30, 150 } },
+        { "-90%*0/0.5'!,5*2n-0.5#, -0%*2l-%,5n-3\"", { 5, 5, 5, 5, 5, 5 } },
+        { "-5*0u0.5B, +30*20.5#,T!", { 55, 25, -35, -15 } },
     };
     std::vector<std::string> templates;
     for (const auto &e : expected)
@@ -1057,6 +1065,11 @@ TEST_CASE("Every infill rotation template ends", "[Fill][RotationTemplate]")
 {
     std::mt19937 rng(20261222);
     auto pick = [&rng](const std::vector<const char *> &from) { return std::string(from[rng() % from.size()]); };
+    // The parts of an instruction. One draw per statement: compilers order the draws within an expression differently.
+    const std::vector<std::vector<const char *>> parts = {
+        {"", "+", "-"}, {"0", "5", "30", "90", "22.5"}, {"", "", "%"}, {"", "", "*", "*0", "*2", "*3"},
+        {"", "", "/", "N", "n", "Z", "z", "$", "$", "L", "l", "U", "u", "Q", "q", "~", "^", "|", "#"}, {"", "", "-"},
+        {"", "", "1", "3", "0.5", "12"}, {"", "", "mm", "cm", "m", "%", "#", "'", "\"", "B", "T"}, {"", "", "!", "!", "*"}};
     std::vector<std::string> templates;
     // Instructions as the template field lets them through ...
     for (int i = 0; i < 2500; ++i) {
@@ -1067,9 +1080,8 @@ TEST_CASE("Every infill rotation template ends", "[Fill][RotationTemplate]")
             if (rng() % 8 == 0)
                 t += pick({"B", "T", "B!", "T!", "#2", "#3!"});
             else
-                t += pick({"", "+", "-"}) + pick({"0", "5", "30", "90", "22.5"}) + pick({"", "", "%"}) + pick({"", "", "*", "*0", "*2"}) +
-                     pick({"", "", "/", "N", "n", "Z", "z", "$", "$", "L", "l", "U", "u", "Q", "q", "~", "^", "|", "#"}) + pick({"", "", "-"}) +
-                     pick({"", "", "1", "3", "0.5", "12"}) + pick({"", "", "mm", "cm", "m", "%", "#", "'", "\"", "B", "T"}) + pick({"", "", "!", "!", "*"});
+                for (const std::vector<const char *> &part : parts)
+                    t += pick(part);
         }
         templates.push_back(std::move(t));
     }
@@ -1085,13 +1097,10 @@ TEST_CASE("Every infill rotation template ends", "[Fill][RotationTemplate]")
     const auto run = angles_of_templates(templates);
     INFO("never ends: " << (run->done.load() < templates.size() ? templates[run->done.load()] : std::string("none")));
     REQUIRE(run->done.load() == templates.size());
+    // The fillers take the angle as a float.
     size_t not_finite = 0;
     for (size_t i = 0; i < templates.size(); ++i) {
-        // A repeated range ("*2") shorter than a layer can end up empty.
-        const size_t star = templates[i].find('*');
-        if (star != std::string::npos && star + 1 < templates[i].size() && templates[i][star + 1] > '0' && templates[i][star + 1] <= '9')
-            continue;
-        if (std::any_of(run->angles[i].begin(), run->angles[i].end(), [](double a) { return ! std::isfinite(a); })) {
+        if (std::any_of(run->angles[i].begin(), run->angles[i].end(), [](double a) { return ! std::isfinite(float(a)); })) {
             UNSCOPED_INFO("not an angle: " << templates[i]);
             ++not_finite;
         }
