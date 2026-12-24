@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+
+#include "libslic3r/libslic3r.h"
 
 namespace Slic3r {
 
@@ -9,37 +12,58 @@ namespace {
 
 bool is_slowed(const OverhangRampMove &move) { return move.wall_speed - move.speed >= OVERHANG_RAMP_MIN_SLOWDOWN - 1e-3; }
 
-// The length the printer needs from the end of a slowed stretch, left at the squared speed `v2`, to the wall's speed:
-// through the moves after `last` with step 1, or backwards through those before it with step -1.
-double lead_length(const std::vector<OverhangRampMove> &moves, bool closed, size_t last, int step, double v2, double acceleration)
+// The part of a zone on the fast side of a speed step: what the head needs from the squared speed `v2`, which it has at the
+// step, to the speed of the moves there, with the margin. Those are `first` and the moves after it with step 1, or before
+// it with step -1. It ends at the first corner that is taken at `slow`, the speed on the other side, or slower.
+double lead_length(const std::vector<OverhangRampMove> &moves, bool closed, size_t first, int step, double v2, double slow, double acceleration)
 {
     const int n      = int(moves.size());
-    double    length = 0.;
-    for (int k = 1; k < n; ++k) {
-        int i = int(last) + step * k;
+    double    walked = 0.;
+    double    lead   = std::numeric_limits<double>::infinity();
+    for (int k = 0; k < n && walked < lead; ++k) {
+        int i = int(first) + step * k;
         if (i < 0 || i >= n) {
             if (!closed)
                 break;
             i = (i + n) % n;
         }
-        if (is_slowed(moves[i]))
-            break; // the next stretch: its own zone goes on from here
-        const double need = (moves[i].speed * moves[i].speed - v2) / (2. * acceleration);
-        if (need <= moves[i].length)
-            return length + std::max(need, 0.);
-        length += moves[i].length;
-        v2 += 2. * acceleration * moves[i].length;
+        // The corner the head comes to before this move.
+        if (moves[step > 0 ? i : (i + 1) % n].corner_speed <= slow)
+            return walked;
+        if (std::isinf(lead)) {
+            const double need = (moves[i].speed * moves[i].speed - v2) / (2. * acceleration);
+            if (need <= moves[i].length)
+                lead = std::max(OVERHANG_RAMP_MARGIN * (walked + std::max(need, 0.)), OVERHANG_RAMP_PAD);
+            v2 += 2. * acceleration * moves[i].length;
+        }
+        walked += moves[i].length;
     }
-    return length;
+    return std::isinf(lead) ? std::max(OVERHANG_RAMP_MARGIN * walked, OVERHANG_RAMP_PAD) : lead;
 }
 
 } // namespace
 
-std::vector<OverhangRampZone> overhang_ramp_zones(const std::vector<OverhangRampMove> &moves, bool closed, double acceleration, double width)
+double overhang_ramp_corner_speed(const Vec2d &from, const Vec2d &to, double jerk)
+{
+    const double change = (to - from).norm(); // 2 * sin(turn / 2)
+    if (change < 1e-6)
+        return std::numeric_limits<double>::infinity();
+    // Jerk: the speed of either axis may change by that much at once. At most, for a turn that both axes share.
+    const double by_jerk = std::sqrt(2.) / change;
+    // Junction deviation, as Klipper derives it from the square corner velocity.
+    const double cos_half = std::sqrt(std::max(0., 1. - 0.25 * change * change));
+    const double by_deviation = std::sqrt((std::sqrt(2.) - 1.) * cos_half / std::max(1. - cos_half, 1e-12));
+    return jerk * std::max(by_jerk, by_deviation);
+}
+
+std::vector<OverhangRampZone> overhang_ramp_zones(const std::vector<OverhangRampMove> &all_moves, bool closed, double acceleration, double width)
 {
     std::vector<OverhangRampZone> zones;
-    const size_t                  n = moves.size();
-    if (n == 0 || !(acceleration > 0.) || std::none_of(moves.begin(), moves.end(), is_slowed))
+    // Moves of no length have no speed.
+    std::vector<OverhangRampMove> moves;
+    std::copy_if(all_moves.begin(), all_moves.end(), std::back_inserter(moves), [](const OverhangRampMove &move) { return move.length > EPSILON; });
+    const size_t n = moves.size();
+    if (!(acceleration > 0.) || std::none_of(moves.begin(), moves.end(), is_slowed))
         return zones;
 
     // The ends of the moves.
@@ -47,15 +71,6 @@ std::vector<OverhangRampZone> overhang_ramp_zones(const std::vector<OverhangRamp
     for (size_t i = 0; i < n; ++i)
         ends[i + 1] = ends[i] + moves[i].length;
     const double total = ends.back();
-
-    // Start behind a move at the wall's own speed, so that no stretch is cut in two by the start of a loop.
-    size_t first = 0;
-    if (closed) {
-        while (first < n && is_slowed(moves[first]))
-            ++first;
-        if (first == n)
-            return { { 0., total } };
-    }
 
     // The squared speed the head can have, at `acceleration`, where it leaves a move and (backwards) where it enters one: a
     // short, faster move after a slow stretch is not printed at its full speed. Twice round a loop.
@@ -87,31 +102,25 @@ std::vector<OverhangRampZone> overhang_ramp_zones(const std::vector<OverhangRamp
             zones.push_back({ start, end });
     };
 
-    for (size_t k = 0; k < n;) {
-        if (!is_slowed(moves[(first + k) % n])) {
-            ++k;
+    // The speed steps: at the start of each move, but for the first one of an open wall.
+    for (size_t i = closed ? 0 : 1; i < n; ++i) {
+        const size_t before = (i + n - 1) % n;
+        const double change = moves[i].speed - moves[before].speed;
+        if (std::abs(change) <= OVERHANG_RAMP_MIN_STEP || (!is_slowed(moves[i]) && !is_slowed(moves[before])))
             continue;
-        }
-        const size_t from   = first + k;
-        size_t       to     = from; // the last move of the stretch
-        double       length = 0.;
-        for (; k < n && is_slowed(moves[(first + k) % n]); ++k) {
-            to = first + k;
-            length += moves[to % n].length;
-        }
-        const double start = ends[from % n] - OVERHANG_RAMP_MARGIN * lead_length(moves, closed, from % n, -1, in2[from % n], acceleration);
-        const double end   = ends[from % n] + length + OVERHANG_RAMP_MARGIN * lead_length(moves, closed, to % n, 1, out2[to % n], acceleration);
-        if (!closed)
-            add(start, end);
-        else if (end - start >= total)
+        const double lead = change > 0. ? lead_length(moves, closed, i, 1, out2[before], moves[before].speed, acceleration) :
+                                          lead_length(moves, closed, before, -1, in2[i], moves[i].speed, acceleration);
+        if (lead <= 0.)
+            continue; // the step is at such a corner
+        const double start = ends[i] - (change > 0. ? OVERHANG_RAMP_PAD : lead);
+        const double end   = ends[i] + (change > 0. ? lead : OVERHANG_RAMP_PAD);
+        if (closed && end - start >= total)
             return { { 0., total } };
-        else {
-            add(start, end);
-            if (start < 0.)
-                add(start + total, total);
-            if (end > total)
-                add(0., end - total);
-        }
+        add(start, end);
+        if (closed && start < 0.)
+            add(start + total, total);
+        if (closed && end > total)
+            add(0., end - total);
     }
 
     std::sort(zones.begin(), zones.end(), [](const OverhangRampZone &a, const OverhangRampZone &b) { return a.start < b.start; });

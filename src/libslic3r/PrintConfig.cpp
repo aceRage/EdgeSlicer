@@ -5020,11 +5020,11 @@ void PrintConfigDef::init_fff_params()
     // EdgeSlicer: GCode::plan_overhang_ramp().
     def = this->add("overhang_ramp_acceleration", coFloatsOrPercents);
     def->label = L("Acceleration near overhangs");
-    def->tooltip = L("Lower acceleration for the outer wall just before, through and just after a stretch that prints slower because it "
-                     "overhangs. The printer then changes speed more gently there, which can reduce ripples and uneven extrusion next to "
+    def->tooltip = L("Lower acceleration for the outer wall where it slows down for an overhang and where it speeds up again after it. "
+                     "The printer then changes speed more gently there, which can reduce ripples and uneven extrusion next to "
                      "overhangs and holes. Speeds do not change. On shiny filament the longer speed change can show as a change in gloss. "
                      "If the value is expressed as a percentage (e.g. 30%), it will be calculated based on the outer wall acceleration. "
-                     "0 turns it off. Try 2,000 mm/s².");
+                     "0 turns it off. Try 2,000 mm/s². Anything below 500 mm/s² counts as 500 mm/s².");
     def->sidetext = L("mm/s² or %");
     def->min = 0;
     def->mode = comAdvanced;

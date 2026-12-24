@@ -13508,8 +13508,10 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
     const double wall_acc       = outer_wall_acc > 0. ? outer_wall_acc : default_acc;
     const auto   bridge_fop     = this->process_flow_value(m_config.bridge_acceleration);
     const double bridge_acc     = bridge_fop.percent ? bridge_fop.value * 0.01 * outer_wall_acc : bridge_fop.value;
-    const unsigned int acceleration = (unsigned int) floor((setting.percent ? setting.value * 0.01 * wall_acc : setting.value) + 0.5);
-    if (acceleration == 0 || acceleration >= std::max(wall_acc, bridge_acc > 0. ? bridge_acc : default_acc))
+    const double       own_acc      = std::max(wall_acc, bridge_acc > 0. ? bridge_acc : default_acc);
+    const unsigned int acceleration = (unsigned int) floor(
+        std::max(setting.percent ? setting.value * 0.01 * wall_acc : setting.value, OVERHANG_RAMP_MIN_ACCELERATION) + 0.5);
+    if (acceleration >= own_acc)
         return {};
 
     std::vector<OverhangRampPath> out(paths.size());
@@ -13521,8 +13523,21 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
         own_speed[i]        = is_external_perimeter(paths[i]->role()) ? out[i].speed.speed : 0.;
     }
 
+    // The speed the printer takes a 90 degree corner at, not lower than it is. 0 when it is not known.
+    double corner_jerk = 0.;
+    if (this->process_flow_value(m_config.default_jerk) > 0.)
+        corner_jerk = std::max(this->process_flow_value(m_config.default_jerk), this->process_flow_value(m_config.outer_wall_jerk));
+    else
+        for (const std::vector<double> *limits : { &m_config.machine_max_jerk_x.values, &m_config.machine_max_jerk_y.values })
+            for (double limit : *limits)
+                corner_jerk = std::max(corner_jerk, limit);
+    if (const std::vector<double> &deviation = m_config.machine_max_junction_deviation.values;
+        m_writer.get_gcode_flavor() == gcfMarlinFirmware && !deviation.empty() && deviation.front() > 0.)
+        corner_jerk = std::sqrt(own_acc * deviation.front() / (std::sqrt(2.) - 1.));
+
     // Every move of the wall, at the speed _extrude_moves() writes it.
     std::vector<OverhangRampMove> moves;
+    std::vector<Vec2d>            directions; // per move, zero for one too short to have one
     std::vector<size_t>           first_move;
     double                        width = 0.;
     for (size_t i = 0; i < paths.size(); ++i) {
@@ -13544,9 +13559,11 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
         wall_speed = std::min(wall_speed, cap);
 
         first_move.push_back(moves.size());
-        const auto add_move = [&moves, wall_speed](const Point &a, const Point &b, double mm_s) {
-            const double length = unscale<double>((b - a).cast<double>().norm());
-            moves.push_back({ length, length < EPSILON ? wall_speed : mm_s, wall_speed });
+        const auto add_move = [&moves, &directions, wall_speed](const Point &a, const Point &b, double mm_s) {
+            const Vec2d  move   = unscale(b) - unscale(a);
+            const double length = move.norm();
+            moves.push_back({ length, mm_s, wall_speed });
+            directions.push_back(length < OVERHANG_RAMP_MIN_CORNER_MOVE ? Vec2d(Vec2d::Zero()) : Vec2d(move / length));
         };
         if (speed.variable) {
             // A change of 1 mm/s or less is not written there.
@@ -13564,6 +13581,19 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
                 add_move(path.polyline.points[k - 1], path.polyline.points[k], std::min(speed.speed, cap));
     }
     first_move.push_back(moves.size());
+
+    // The corners: each between two moves with a direction, across the first point of a loop too.
+    if (corner_jerk > 0.) {
+        const auto has_direction = [](const Vec2d &direction) { return direction != Vec2d::Zero(); };
+        const auto last          = std::find_if(directions.rbegin(), directions.rend(), has_direction);
+        Vec2d      from          = closed && last != directions.rend() ? *last : Vec2d(Vec2d::Zero());
+        for (size_t m = 0; m < moves.size(); ++m)
+            if (has_direction(directions[m])) {
+                if (has_direction(from))
+                    moves[m].corner_speed = overhang_ramp_corner_speed(from, directions[m], corner_jerk);
+                from = directions[m];
+            }
+    }
 
     const std::vector<OverhangRampZone> zones = overhang_ramp_zones(moves, closed, acceleration, width);
     if (zones.empty())
@@ -14386,7 +14416,7 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
     };
 
     // EdgeSlicer, acceleration near overhangs: the acceleration for the next move of the path, in a zone or outside. The
-    // PA of the adaptive model depends on it, so its tag follows (RC:0 OV:0, the wall goes on at its own speed there).
+    // PA of the adaptive model depends on it, so its tag follows (RC:0 OV:0, the wall goes on at the speed it has there).
     const auto set_ramp_acceleration = [&](bool in_zone, bool pa_tag) {
         const unsigned int acceleration = in_zone ? std::min(path_acceleration, ramp->acceleration) : path_acceleration;
         gcode += m_writer.get_gcode_flavor() == gcfKlipper ? m_writer.set_accel_and_jerk(acceleration, 0.) :
