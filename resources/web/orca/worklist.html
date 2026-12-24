@@ -681,7 +681,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
             var rl = ruleOf(p.id), on = !!(rl && rl.auto_start);
             var sw = el('button', 'autosw', on ? 'Auto-start: on' : 'Auto-start: off');
             sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(on));
-            if (!p.can_auto && !on) { sw.disabled = true; sw.title = 'This printer type starts only by hand in this version (Snapmaker U1 and Moonraker / Klipper printers can start by themselves).'; }
+            if (!p.can_auto && !on) { sw.disabled = true; sw.title = p.auto_why || 'This printer type starts only by hand in this version (Snapmaker U1 and Moonraker / Klipper printers can start by themselves).'; }
             else sw.title = on ? 'Jobs set to start automatically start on this printer by themselves. Click to turn it off.' : 'Let jobs set to start automatically start on this printer by themselves.';
             sw.onclick = function() {
                 if (on) post('worklist_rule:' + JSON.stringify({ printer: p.id, rev: rev(), auto_start: false }));

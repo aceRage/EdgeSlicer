@@ -3020,8 +3020,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         const std::string kind = p->kind;
         sink.done = [this, jid, report, dry_run, max_pct, kind](bool ok, const std::string& error, const nlohmann::json& res) {
             // Past the start of the transfer, a failure may still have reached the printer.
-            const bool transfer_started = (res.is_object() && (res.value("uploaded", false) || res.value("reused_file", false))) ||
-                                          (kind == "bambu" && max_pct->load() > 5);
+            const bool transfer_started = WorkListDispatch::send_in_doubt(res, kind, max_pct->load());
             const bool dry = dry_run || (res.is_object() && res.value("dry_run", false));
             report(dry ? (ok ? "dry_run" : "dry_run_failed") : WorkListDispatch::outcome_word(ok, false, transfer_started), error, res);
             finish_job(jid, ok, error, res);

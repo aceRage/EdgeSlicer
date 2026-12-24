@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <random>
+#include <set>
 #include <sstream>
 
 #include <boost/filesystem.hpp>
@@ -234,12 +235,16 @@ void Store::load(Time now)
             m_doc = std::move(r.doc);
             if (r.dropped_jobs > 0)
                 m_notice = std::to_string(r.dropped_jobs) + " job(s) in the Work List file could not be read and were left out.";
+            std::set<std::string> was_sending; // PR 8: a person's send interrupted by the stop
+            for (const Job& j : m_doc.jobs)
+                if (j.state == State::Sending) was_sending.insert(j.id);
             const int unknown = recover_after_restart(m_doc);
             // PR 7: a stagger stamp from the future (a clock set back) starts the gap fresh.
             if (m_doc.last_start_at > now + CLOCK_SKEW_S) m_doc.last_start_at = now;
             // An automatic send interrupted by the stop: its lane waits for a person (design 9).
+            // PR 8: so does a person's send that this restart made Unknown.
             for (const Job& j : m_doc.jobs)
-                if (j.state == State::Unknown && j.attempt.trigger == "auto" && !j.attempt.printer.empty()) {
+                if (j.state == State::Unknown && (j.attempt.trigger == "auto" || was_sending.count(j.id)) && !j.attempt.printer.empty()) {
                     Rule& rl = m_doc.rules[j.attempt.printer];
                     if (!rl.lane_paused) {
                         rl.lane_paused       = true;
@@ -842,6 +847,15 @@ Reply Store::outcome_locked(const std::string& id, const json& body, Time now)
     } else if (it->attempt.trigger == "auto") {
         notice_locked("started", "info", "Work List: started", "\"" + it->title + "\" started by itself.", "worklist_started", &*it,
                       it->attempt.printer);
+    } else if (e == Event::SendLost) {
+        // PR 8: a person's send in doubt (an Elegoo start that timed out after the upload, a start
+        // refused after the file went up) pauses the lane as well: nothing more goes to that
+        // printer, by hand or by itself, until a person has looked at it and resumed the lane.
+        pause_lane_locked(it->attempt.printer, "A send may or may not have reached the printer: check it.");
+        notice_locked("error", "error", "Work List: check the printer",
+                      "The send of \"" + it->title + "\" may have reached the printer. Check it, then mark the job. "
+                      "Nothing more is sent to this printer until you resume its lane.",
+                      "worklist_unknown", &*it, it->attempt.printer);
     }
     if (e == Event::SendOk) {
         it->attempt.sent_at = now;
@@ -982,7 +996,9 @@ int Store::observe_printers(const json& rows, Time now)
             ea.now = now;
             if (apply(j, Event::SendLost, ea)) {
                 j.attempt.error = "No word from the EdgeSlicer window that was sending it. Check the printer.";
-                if (j.attempt.trigger == "auto") pause_lane_locked(j.attempt.printer, "An automatic send got no answer: check the printer.");
+                // PR 8: a person's send in doubt pauses the lane too (as outcome_locked does).
+                pause_lane_locked(j.attempt.printer, j.attempt.trigger == "auto" ? "An automatic send got no answer: check the printer."
+                                                                                 : "A send got no answer: check the printer.");
                 ++changed;
             }
         }
@@ -1067,7 +1083,7 @@ Reply Store::set_rule(const std::string& printer_id, const json& body, const jso
         const Printer p = printer_from_row(printer_row, now);
         if (p.id != printer_id) return err(404, "unknown_printer", "That printer is not known to this hub.");
         if (!auto_rollout(p))
-            return err(409, "manual_only", "This version starts only Snapmaker U1 and Moonraker / Klipper printers by itself; this one stays manual.");
+            return err(409, "manual_only", manual_only_reason(p));
     }
     std::lock_guard<std::mutex> lock(m_mutex);
     WL_CHECK_REV(body);

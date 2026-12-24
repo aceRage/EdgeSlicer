@@ -595,7 +595,8 @@ json page_rows(const json& rows, long long now)
         std::string state = !p.online ? "offline" : stale || p.state.empty() ? "unknown" : p.state;
         out.push_back({ { "id", id }, { "name", name }, { "model", model }, { "kind", p.kind }, { "online", p.online }, { "state", state },
                         { "plate_offered", !stale && WorkList::can_confirm_plate(p) },
-                        { "can_send", WorkList::capability(p).can_send }, { "can_auto", WorkList::auto_rollout(p) } });
+                        { "can_send", WorkList::capability(p).can_send }, { "can_auto", WorkList::auto_rollout(p) },
+                        { "auto_why", WorkList::manual_only_reason(p) } });
     }
     return out;
 }

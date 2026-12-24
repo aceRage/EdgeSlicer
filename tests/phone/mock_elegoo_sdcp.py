@@ -43,6 +43,11 @@ colour here is made up. Nothing here talks to a real printer: it binds 127.0.0.1
                                     (Data.Filename "/local/<name>"); Ack 1 while printing or paused,
                                     Ack 2 for a file never uploaded
     GET /mock/print?state=complete|idle|...  walks the print on (the file name stays shown)
+  Work List PR 8, a start in doubt:
+    GET /mock/start?answer=0|1      answer=0: a Cmd 128 is recorded in "starts" with ack null and never
+                                    answered (no Ack, no status change), as a printer whose answer was
+                                    lost; everything else keeps answering. answer=1 (and /mock/reset):
+                                    as before
 
 usage: mock_elegoo_sdcp.py --port P [--video-port V] [--host 127.0.0.1] [--http-port 0]
        (prints "READY <port>", runs until killed)
@@ -66,7 +71,7 @@ STATS = {"connections_total": 0, "open": 0, "max_open": 0, "commands": [], "ping
 FILES = {}    # name -> {"size", "md5"}: files the upload completed (Work List PR 5)
 UPLOADS = {}  # uuid -> {"name", "total", "md5", "data": bytearray}
 UPSTATS = {"uploads": 0, "starts": []}
-FLAGS = {"refuse": False, "limit": 4, "mute": False, "video_refuse": 0, "video_port": 0}
+FLAGS = {"refuse": False, "limit": 4, "mute": False, "video_refuse": 0, "video_port": 0, "start_answer": True}
 VIDEO = {"requests": 0, "streaming": 0}
 
 
@@ -299,9 +304,12 @@ class Handler(socketserver.StreamRequestHandler):
         if base == "/mock/reset":
             with LOCK:
                 STATS.update(commands=[], pings=0, hooks=0, connections_total=STATS["open"], max_open=STATS["open"])
-                FLAGS.update(refuse=False, limit=4, mute=False)
+                FLAGS.update(refuse=False, limit=4, mute=False, start_answer=True)
             STATE.update(fresh_state())
             return http_reply(self.wfile, 200, {"reset": True})
+        if base == "/mock/start":
+            FLAGS["start_answer"] = q.get("answer", "1") == "1"
+            return http_reply(self.wfile, 200, {"start_answer": FLAGS["start_answer"]})
         if base == "/mock/print":
             set_print(q.get("state", "idle"))
             broadcast(status_frame())
@@ -453,6 +461,11 @@ class Handler(socketserver.StreamRequestHandler):
                         fname = fname[len("/local/"):]
                     with LOCK:
                         known = fname in FILES
+                    if not FLAGS["start_answer"]:
+                        # PR 8: the answer is lost (recorded, never sent; the printer stays idle).
+                        with LOCK:
+                            UPSTATS["starts"].append([fname, None])
+                        continue
                     if STATE["machine"] == 1 or STATE["print"] in (13, 6, 5, 16):
                         ack = 1
                     elif not known:

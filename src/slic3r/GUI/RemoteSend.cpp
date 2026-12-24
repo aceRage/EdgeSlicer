@@ -2546,10 +2546,17 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
     }
     std::string error;
     sink.progress(1, "uploading " + p->upload.upload_path.string());
+    // Work List PR 8: a host that uploads and starts in one call (Elegoo Link on a CC1 sends Cmd 128
+    // once the file is in) may have started the print although the call failed - a start timeout
+    // is no proof it did not. Once bytes went out, such a failure is in doubt (WorkListDispatch::
+    // send_in_doubt), never a plain "failed" that a person could queue and send again.
+    const bool one_step_start = p->upload.post_action == PrintHostPostUploadAction::StartPrint && !p->two_step;
+    std::atomic<bool> bytes_out { false };
     const bool ok = p->host->upload(
         p->upload,
         [&](Http::Progress prog, bool& cancel) {
             cancel = false;
+            if (prog.ulnow > 0) bytes_out.store(true);
             if (prog.ultotal > 0) {
                 const size_t pct = prog.ulnow * 100 / prog.ultotal;
                 sink.progress((int) std::min<size_t>(95, pct * 95 / 100), "uploading " + std::to_string(pct) + "%");
@@ -2557,7 +2564,11 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
         },
         [&](wxString e) { error = e.ToUTF8().data(); },
         [&](wxString tag, wxString status) { if (tag == "resolve") result["resolved"] = std::string(status.ToUTF8().data()); });
-    if (!ok) { sink.done(false, error.empty() ? "upload failed" : error, result); return; }
+    if (!ok) {
+        if (one_step_start && bytes_out.load()) result["start_in_doubt"] = true;
+        sink.done(false, error.empty() ? "upload failed" : error, result);
+        return;
+    }
     result["uploaded"] = true;
     archive_sent(p, p->upload.source_path.string(), result);
     deduct_spoolman(p, result);

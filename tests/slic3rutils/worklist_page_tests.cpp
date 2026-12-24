@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include "slic3r/Utils/WorkList.hpp"
 #include "slic3r/Utils/WorkListPage.hpp"
 #include "libslic3r/miniz_extension.hpp"
 
@@ -334,7 +335,9 @@ TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkLis
     const json out = page_rows(rows, now);
     REQUIRE(out.size() == 6);
     CHECK(out[0] == json({ { "id", "sm:U1-1" }, { "name", "U1 left" }, { "model", "Snapmaker U1" }, { "kind", "" }, { "online", true },
-                           { "state", "idle" }, { "plate_offered", true }, { "can_send", false }, { "can_auto", false } })); // PR 7: can_auto
+                           { "state", "idle" }, { "plate_offered", true }, { "can_send", false }, { "can_auto", false },
+                           { "auto_why", Slic3r::WorkList::manual_only_reason(Slic3r::WorkList::printer_from_row(rows[0], now)) } })); // PR 7: can_auto; PR 8: auto_why
+    CHECK_FALSE(out[0]["auto_why"].get<std::string>().empty());
     CHECK(out[1]["state"] == "printing");
     CHECK(out[1]["plate_offered"] == false);
     CHECK(out[2]["state"] == "unknown");
