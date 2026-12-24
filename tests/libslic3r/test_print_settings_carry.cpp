@@ -567,7 +567,8 @@ std::unique_ptr<PresetBundle> vendor_bundle(const std::string &vendor)
 bool deliberate(const std::string &reason)
 {
     return reason.rfind("printer-coupled", 0) == 0 || reason.rfind("nozzle geometry", 0) == 0 ||
-           reason.rfind("variant entries without a counterpart", 0) == 0 || reason.rfind("conflict:", 0) == 0;
+           reason.rfind("variant entries without a counterpart", 0) == 0 || reason.rfind("conflict:", 0) == 0 ||
+           reason.rfind("off on the previous printer", 0) == 0;
 }
 
 } // namespace
@@ -778,13 +779,14 @@ TEST_CASE("Print settings carry: accelerations and travel stay with the printer 
     {
         for (const char *key : { "default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration", "travel_acceleration",
                                  "initial_layer_acceleration", "initial_layer_travel_acceleration", "first_layer_travel_acceleration",
-                                 "top_surface_acceleration", "bridge_acceleration", "overhang_ramp_acceleration", "sparse_infill_acceleration",
+                                 "top_surface_acceleration", "bridge_acceleration", "sparse_infill_acceleration",
                                  "internal_solid_infill_acceleration", "travel_speed", "travel_speed_z", "initial_layer_travel_speed",
                                  "travel_jerk", "first_layer_travel_jerk" }) {
             INFO(key);
             CHECK(print_carry_is_motion_key(key));
         }
-        for (const char *key : { "outer_wall_speed", "sparse_infill_pattern", "sparse_infill_density", "wall_loops", "initial_layer_speed" }) {
+        for (const char *key : { "outer_wall_speed", "sparse_infill_pattern", "sparse_infill_density", "wall_loops", "initial_layer_speed",
+                                 "overhang_ramp_acceleration" }) {
             INFO(key);
             CHECK_FALSE(print_carry_is_motion_key(key));
         }
@@ -842,4 +844,142 @@ TEST_CASE("Print settings carry: accelerations and travel stay with the printer 
         }
         bbl->prints.discard_current_changes();
     }
+}
+
+// Owner hand test 2026-12-24 (#1636): "Acceleration near overhangs" went back to 0 on a switch to another printer model.
+namespace {
+
+const char *RAMP = "overhang_ramp_acceleration";
+
+std::vector<FloatOrPercent> ramp_values(const DynamicPrintConfig &config)
+{
+    const auto *opt = config.option<ConfigOptionFloatsOrPercents>(RAMP);
+    REQUIRE(opt != nullptr);
+    REQUIRE_FALSE(opt->values.empty());
+    return opt->values;
+}
+
+void check_ramp(const DynamicPrintConfig &config, const FloatOrPercent &expected)
+{
+    for (const FloatOrPercent &v : ramp_values(config)) {
+        CHECK(v.percent == expected.percent);
+        CHECK(v.value == expected.value);
+    }
+}
+
+void set_ramp(DynamicPrintConfig &config, const FloatOrPercent &value)
+{
+    auto *opt = config.option<ConfigOptionFloatsOrPercents>(RAMP, true);
+    opt->values.assign(std::max<size_t>(1, opt->values.size()), value);
+}
+
+void select_printer(PresetBundle &bundle, const char *printer, const char *process)
+{
+    REQUIRE(bundle.printers.select_preset_by_name(printer, true));
+    bundle.update_compatible(PresetSelectCompatibleType::Always);
+    REQUIRE(bundle.prints.select_preset_by_name(process, true));
+}
+
+} // namespace
+
+TEST_CASE("Print settings carry: acceleration near overhangs stays on over a printer switch", "[Preset][PrintSettingsCarry][OverhangRamp]")
+{
+    auto bbl       = vendor_bundle("BBL");
+    auto snapmaker = vendor_bundle("Snapmaker");
+    struct Target { PresetBundle *bundle; const char *printer; const char *process; };
+    const std::vector<Target> targets { { bbl.get(), "Bambu Lab H2D 0.4 nozzle", "0.20mm Standard @BBL H2D" },
+                                        { bbl.get(), "Bambu Lab H3C 0.4 nozzle", "0.20mm Standard @BBL H3C" },
+                                        { snapmaker.get(), "Snapmaker U1 (0.4 nozzle)", "0.20mm Standard @Snapmaker U1 (0.4 nozzle)" },
+                                        { bbl.get(), "Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BBL X1C" } };
+    for (const FloatOrPercent &value : { FloatOrPercent{ 2000., false }, FloatOrPercent{ 30., true } }) {
+        select_printer(*bbl, "Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BBL X1C");
+        set_ramp(bbl->prints.get_edited_preset().config, value);
+        PrintSettingsCarry carry = bbl->capture_print_settings_carry();
+        for (const Target &t : targets) {
+            INFO(t.printer);
+            select_printer(*t.bundle, t.printer, t.process);
+            check_ramp(t.bundle->prints.get_edited_preset().config, { 0., false });
+            const double outer = first(t.bundle->prints.get_edited_preset().config, "outer_wall_acceleration");
+            t.bundle->apply_print_settings_carry(carry);
+            check_ramp(t.bundle->prints.get_edited_preset().config, value);
+            // Marked as a change of the preset, so a project saved now names it.
+            CHECK(contains(t.bundle->prints.current_dirty_options(), RAMP));
+            // The printer's own accelerations still stay.
+            CHECK(first(t.bundle->prints.get_edited_preset().config, "outer_wall_acceleration") == outer);
+            // On to the next printer from here, as the user would.
+            carry = t.bundle->capture_print_settings_carry();
+            t.bundle->prints.discard_current_changes();
+        }
+    }
+}
+
+TEST_CASE("Print settings carry: acceleration near overhangs per flow type", "[Preset][PrintSettingsCarry][OverhangRamp]")
+{
+    const FloatOrPercent off{ 0., false }, on{ 2000., false }, other{ 1500., false };
+    DynamicPrintConfig   src, dst;
+    src.set_key_value("process_flow_support", new ConfigOptionStrings({ "standard" }));
+    dst.set_key_value("process_flow_support", new ConfigOptionStrings({ "standard", "high_flow" }));
+    src.set_key_value(RAMP, new ConfigOptionFloatsOrPercents{ on });
+    dst.set_key_value(RAMP, new ConfigOptionFloatsOrPercents{ off, off });
+
+    SECTION("a flow type the previous printer lacks is switched on too")
+    {
+        std::map<std::string, std::string> kept;
+        const auto changed = carry_print_settings(dst, src, true, nullptr, &kept, false);
+        check_ramp(dst, on);
+        CHECK(contains(changed, RAMP));
+        CHECK(kept.count(RAMP) == 0);
+    }
+    SECTION("off for one flow type stays off for that one")
+    {
+        src.set_key_value("process_flow_support", new ConfigOptionStrings({ "standard", "high_flow" }));
+        src.set_key_value(RAMP, new ConfigOptionFloatsOrPercents{ on, off });
+        dst.set_key_value(RAMP, new ConfigOptionFloatsOrPercents{ off, other });
+        carry_print_settings(dst, src, true, nullptr, nullptr, false);
+        CHECK(ramp_values(dst)[0].value == 2000.);
+        CHECK(ramp_values(dst)[1].value == 0.);
+    }
+    SECTION("off on the previous printer does not switch it off in the new printer's own preset")
+    {
+        src.set_key_value(RAMP, new ConfigOptionFloatsOrPercents{ off });
+        dst.set_key_value(RAMP, new ConfigOptionFloatsOrPercents{ other, other });
+        for (const bool same_model : { false, true }) {
+            const auto changed = carry_print_settings(dst, src, true, nullptr, nullptr, same_model);
+            check_ramp(dst, other);
+            CHECK_FALSE(contains(changed, RAMP));
+        }
+    }
+}
+
+TEST_CASE("A project with acceleration near overhangs keeps it when opened and on the next printer", "[Preset][PrintSettingsCarry][OverhangRamp]")
+{
+    const FloatOrPercent value{ 2000., false };
+    DynamicPrintConfig   project;
+    {
+        auto bbl = vendor_bundle("BBL");
+        select_printer(*bbl, "Bambu Lab H3C 0.4 nozzle", "0.20mm Standard @BBL H3C");
+        set_ramp(bbl->prints.get_edited_preset().config, value);
+        bbl->prints.update_dirty();
+        project = bbl->full_config_secure();
+    }
+    // The project names it as changed; what it does not name goes back to the profile when it is opened.
+    const auto *different = project.option<ConfigOptionStrings>("different_settings_to_system");
+    REQUIRE(different != nullptr);
+    REQUIRE_FALSE(different->values.empty());
+    CHECK(different->values.front().find(RAMP) != std::string::npos);
+
+    auto bundle = vendor_bundle("BBL");
+    const t_config_option_keys file_keys = project.keys();
+    DynamicPrintConfig         config;
+    config.apply(FullPrintConfig::defaults());
+    config += std::move(project);
+    bundle->load_config_model("overhang_ramp_project.3mf", std::move(config), Semver(), &file_keys);
+    REQUIRE(bundle->printers.get_edited_preset().config.opt_string("printer_model") == "Bambu Lab H3C");
+    check_ramp(bundle->prints.get_edited_preset().config, value);
+
+    const PrintSettingsCarry carry = bundle->capture_print_settings_carry();
+    select_printer(*bundle, "Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BBL X1C");
+    bundle->apply_print_settings_carry(carry);
+    check_ramp(bundle->prints.get_edited_preset().config, value);
+    check_ramp(bundle->full_config_secure(), value);
 }

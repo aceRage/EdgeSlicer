@@ -14141,7 +14141,9 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
         // Preferred fallback: this object/region's resolved outer wall speed, converted to mm/min.
         // Resolved the same variant-aware way as every other role speed above. If it is itself
         // unusable the writer's ladder falls through to the last valid emitted speed.
-        m_writer.set_guard_fallback_speed(cap_print_speed(this->process_flow_value(m_config.outer_wall_speed)) * 60.);
+        const double max_print_speed  = m_filament_flow.max_print_speed_for(m_config, m_writer.extruder()->id());
+        const double outer_wall_speed = this->process_flow_value(m_config.outer_wall_speed);
+        m_writer.set_guard_fallback_speed((max_print_speed > 0. ? std::min(outer_wall_speed, max_print_speed) : outer_wall_speed) * 60.);
 
         // The role speed was zero/denormal/NaN and the volumetric ceiling above stood in for it.
         // The writer guard will never fire for this path (F is now a large valid number), so
