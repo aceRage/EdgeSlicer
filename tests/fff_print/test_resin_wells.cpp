@@ -135,7 +135,7 @@ double covered_by(const Layer &layer, const ExPolygons &area, SurfaceType type)
 
 std::string wells_notice(const PrintObject &object)
 {
-    for (const PrintStateBase::Warning &w : object.step_state_with_warnings(posSlice).warnings)
+    for (const PrintStateBase::Warning &w : object.step_state_with_warnings(posEstimateCurledExtrusions).warnings)
         if (w.message_id == int(PrintStateBase::SlicingResinWells))
             return w.message;
     return {};
@@ -475,6 +475,32 @@ TEST_CASE("Resin wells: an error only when the whole plate has none", "[ResinWel
     }
     CHECK(made == 1);
     CHECK(lines == 1);
+}
+
+TEST_CASE("Resin wells: the line about an object follows the other objects on the plate", "[ResinWells]")
+{
+    const auto config = wells_config(Mode::Seal);
+    Sliced     s(config, {make_cube(20, 20, 3)});
+    CHECK_THROWS_WITH(s.process(), Catch::Contains("No resin well"));
+    CHECK(wells_notice(s.object()).empty());
+
+    // A second object with a well: no error any more, and the first one, not sliced again, gets its line.
+    Model        model(s.model);
+    ModelObject *other = model.add_object();
+    other->add_volume(plate());
+    other->add_volume(box(5, 5, 2.2, 17, 15, 4), ModelVolumeType::NEGATIVE_VOLUME);
+    other->add_instance()->set_offset(Vec3d(60, 0, 0));
+    s.print.apply(model, config);
+    REQUIRE(s.print.objects().size() == 2);
+    s.process();
+    for (const PrintObject *object : s.print.objects())
+        CHECK(wells_notice(*object).empty() == (object->resin_wells().made > 0));
+
+    // Without it the error is back.
+    model.delete_object(size_t(1));
+    s.print.apply(model, config);
+    REQUIRE(s.print.objects().size() == 1);
+    CHECK_THROWS_WITH(s.process(), Catch::Contains("No resin well"));
 }
 
 TEST_CASE("Resin wells: a border goes from the backdrop to the object's top", "[ResinWells]")

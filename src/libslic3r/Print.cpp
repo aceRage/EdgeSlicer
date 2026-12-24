@@ -7754,11 +7754,9 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 hook_after(obj, was_done, posPerimeters, SlicingPipelineStepPlugin::posPerimeters);
             }, [](PrintObject *obj) {
                 if (obj->set_started(posSlice)) {
-                    // The wells came with the layers, and so does the line about them.
-                    if (const PrintObject *src = obj->get_shared_object()) {
+                    // The wells came with the layers.
+                    if (const PrintObject *src = obj->get_shared_object())
                         obj->m_resin_wells = src->m_resin_wells;
-                        obj->warn_resin_wells();
-                    }
                     obj->set_done(posSlice);
                 }
                 if (obj->set_started(posPerimeters))
@@ -7770,8 +7768,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 obj->estimate_curled_extrusions();
                 hook_after(obj, was_done, posEstimateCurledExtrusions, SlicingPipelineStepPlugin::posEstimateCurledExtrusions);
             }, [](PrintObject *obj) {
-                if (obj->set_started(posEstimateCurledExtrusions))
+                if (obj->set_started(posEstimateCurledExtrusions)) {
+                    obj->warn_resin_wells();
                     obj->set_done(posEstimateCurledExtrusions);
+                }
             });
         for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 if (m_pipeline_plugin_active) {

@@ -1535,6 +1535,7 @@ void PrintObject::generate_support_material()
 void PrintObject::estimate_curled_extrusions()
 {
     if (this->set_started(posEstimateCurledExtrusions)) {
+        this->warn_resin_wells();
         const auto &regions = this->print()->m_print_regions;
         // The rule this step always had: curled lines exist only when some region has overhang speed on
         // (its first value). Kept as it was so the G-code does not move.
