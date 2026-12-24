@@ -18,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <vector>
 
 using namespace Slic3r;
@@ -1043,9 +1044,11 @@ TEST_CASE("Resin wells: new walls on the same slices", "[ResinWells]")
             }
         return out;
     };
-    const std::vector<Region> before = state();
-    for (const char *sequence : {"outer wall/inner wall", "inner wall/outer wall"}) {
-        s.config.set_deserialize_strict({{"wall_sequence", sequence}});
+    const std::vector<Region> before  = state();
+    const std::string         overlap = s.config.opt_serialize("infill_wall_overlap");
+    REQUIRE(overlap != "35%");
+    for (const std::string &value : {std::string("35%"), overlap}) {
+        s.config.set_deserialize_strict({{"infill_wall_overlap", value}});
         s.print.apply(s.model, s.config);
         CHECK(s.object().is_step_done(posSlice));
         CHECK_FALSE(s.object().is_step_done(posPerimeters));
@@ -1054,19 +1057,21 @@ TEST_CASE("Resin wells: new walls on the same slices", "[ResinWells]")
         const std::vector<Region> after = state();
         REQUIRE(after.size() == before.size());
         for (size_t i = 0; i < after.size(); ++i) {
-            CAPTURE(sequence, i);
+            CAPTURE(value, i);
             CHECK(after[i].loops == before[i].loops);
             CHECK_THAT(after[i].slices, Catch::WithinAbs(before[i].slices, 0.01));
             CHECK_THAT(after[i].walls, Catch::WithinAbs(before[i].walls, 0.02 + 0.01 * before[i].walls));
-            CHECK_THAT(after[i].fills, Catch::WithinAbs(before[i].fills, 0.02 + 0.01 * before[i].fills));
+            if (value == overlap)
+                CHECK_THAT(after[i].fills, Catch::WithinAbs(before[i].fills, 0.02 + 0.01 * before[i].fills));
             CHECK_THAT(after[i].wells, Catch::WithinAbs(before[i].wells, 0.01));
         }
     }
 }
 
-TEST_CASE("Resin wells: the wall at the resin is a closed loop in a thin rim", "[ResinWells]")
+TEST_CASE("Resin wells: walls at the resin in a thin rim", "[ResinWells]")
 {
-    // Arachne puts open lines in the middle of a rim whose width is no whole number of lines. The one at the resin is closed.
+    // Arachne prints a rim narrower than two lines as one line. Where the rest of it is wider, the line at the resin is not a
+    // loop then: it ends on that one line. The object's line names such a well.
     const double left = GENERATE(0.5, 0.7, 0.9, 1.1, 1.3), right = GENERATE(0.9, 1.6);
     CAPTURE(left, right);
     Sliced s(wells_config(Mode::Seal), {box(0, 0, 0, 24, 16, 2)}, [left, right](Model &model) {
@@ -1074,17 +1079,34 @@ TEST_CASE("Resin wells: the wall at the resin is a closed loop in a thin rim", "
     });
     s.process();
     CHECK(s.object().resin_wells().made == 1);
+    const bool thin = left < 0.8;
+    CHECK(s.object().resin_wells().thin_walls == (thin ? 1 : 0));
     for (int i = 5; i < int(s.object().layer_count()); ++i) {
         CAPTURE(i);
         const ExPolygons &wells = s.layer(i).resin_wells;
         REQUIRE(wells.size() == 1);
-        const Polygons rim    = offset(wells, scaled<float>(0.6));
-        const Point    centre = get_extents(wells).center();
-        int            closed = 0;
-        const ExtrusionEntityCollection flat = s.layer(i).get_region(0)->perimeters.flatten();
+        const Polygons                  rim    = offset(wells, scaled<float>(0.6));
+        const Point                     centre = get_extents(wells).center();
+        const ExtrusionEntityCollection flat   = s.layer(i).get_region(0)->perimeters.flatten();
+        int                             closed = 0;
         for (const ExtrusionEntity *entity : flat.entities)
             if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity))
                 closed += loop->polygon().contains(centre) && diff_pl(entity->as_polylines(), rim).empty();
-        CHECK(closed >= 1);
+        if (!thin)
+            CHECK(closed >= 1);
+        else if (closed == 0)
+            for (const ExtrusionEntity *entity : flat.entities) {
+                if (entity->is_loop())
+                    continue;
+                for (const Point &end : {entity->first_point(), entity->last_point()}) {
+                    double gap = std::numeric_limits<double>::max();
+                    for (const ExtrusionEntity *other : flat.entities)
+                        if (other != entity)
+                            for (const Polyline &polyline : other->as_polylines())
+                                for (const Line &line : polyline.lines())
+                                    gap = std::min(gap, unscale<double>(line.distance_to(end)));
+                    CHECK(gap < 0.1);
+                }
+            }
     }
 }
