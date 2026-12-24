@@ -1793,7 +1793,7 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
 
         // The filament to unretract is the one in the new hotend, not the one just parked in the old hotend. As in Bambu
         // Studio, the travel to the tower retracts it too, when the change left it unretracted.
-        if (gcodegen.writer().retraction_per_hotend() && new_extruder_id >= 0 && gcodegen.writer().need_toolchange(new_extruder_id)) {
+        if (gcodegen.writer().retraction_per_path() && new_extruder_id >= 0 && gcodegen.writer().need_toolchange(new_extruder_id)) {
             toolchange_command = gcodegen.writer().toolchange(new_extruder_id);
             gcodegen.m_wipe.reset_path();
         }
@@ -12282,7 +12282,7 @@ void GCode::append_full_config(const Print& print, std::string& str)
 void GCode::set_extruders(const std::vector<unsigned int>& extruder_ids)
 {
     m_writer.set_extruders(extruder_ids);
-    this->track_retraction_per_hotend();
+    this->track_retraction_per_path();
 
     // enable wipe path generation if any extruder has wipe enabled
     m_wipe.enable = false;
@@ -15679,17 +15679,16 @@ std::string GCode::reset_adaptive_pa(double pa)
     return {};
 }
 
-// BBS: Bambu Studio GCodeWriter::get_extruder_retracted_length(new_filament), read by the H2C / H2D change_filament
-// templates as M620.10 R / M983.3 R (how far the incoming extruder's filament is retracted). Bambu Studio's
-// H2C / H2D / H2D Pro profiles are single-extruder-multi-material, so it keeps one retraction state per extruder
-// (filament_map), shared by the filaments on it. Edge's profiles for them are not (single_extruder_multi_material
-// 0 from fdm_machine_common), so the per-extruder state is kept here whatever that option says: the retraction
-// the outgoing filament is left with (after the tool change retraction) becomes its extruder's, and the incoming
-// extruder's is returned (0 before its first use). Called once per tool change, before the tool changes.
+// BBS: Bambu Studio GCodeWriter::get_extruder_retracted_length(new_filament), read by the change_filament templates of the
+// H2 series, X2D, H3C and P3C as M620.10 R / M983.3 R (how far the incoming filament is retracted): what the writer will
+// unretract after the change, see track_retraction_per_path(). For a template of any other printer that reads it, the
+// per-extruder state is kept here: the retraction the outgoing filament is left with (after the tool change retraction)
+// becomes its extruder's, and the incoming extruder's is returned (0 before its first use). Called once per tool change,
+// before the tool changes.
 double GCode::incoming_extruder_retracted_length(int previous_filament, unsigned int new_filament)
 {
-    if (m_writer.retraction_per_hotend())
-        return m_writer.retracted_in_hotend_of(new_filament);
+    if (m_writer.retraction_per_path())
+        return m_writer.retracted_in_path_of(new_filament);
     const std::vector<int> &fmap = m_config.filament_map.values;
     auto slot = [&fmap](int filament) -> size_t {
         return filament >= 0 && size_t(filament) < fmap.size() && fmap[size_t(filament)] >= 1 ? size_t(fmap[size_t(filament)] - 1) : size_t(0);
@@ -15704,22 +15703,32 @@ double GCode::incoming_extruder_retracted_length(int previous_filament, unsigned
     return s < m_parked_retracted.size() ? m_parked_retracted[s] : 0.;
 }
 
-// Bambu Studio Extruder::retracted_slot_id() (handle_hotend_as_extruder: H3C, P3C). A change there swaps the hotend, and the
-// filament stays in it as it was parked: what is unretracted after the change is what the incoming hotend's own filament was
-// retracted by, nothing on the first use of a hotend. Two filaments in one hotend still share the retraction.
+// Bambu Studio Extruder::retracted_slot_id(): what is unretracted after a change is what the path of the incoming filament
+// was retracted by when it was left, nothing on its first use. The path is
+// - on the H3C and P3C (handle_hotend_as_extruder) the hotend: a change swaps it, and the filament stays in it as parked;
+// - on the H2D, H2C and X2D the extruder (filament_map). The nozzles of the H2C's rack are all on its right extruder, which
+//   changes the filament for them like for any two filaments on one extruder.
+// Two filaments on one path share the retraction.
 // The change_filament_gcode has to tell the firmware the same length ({new_extruder_retracted_length}). One that does not
-// (a project saved with an older one says retract_length_toolchange at every change) keeps the one shared retraction it fits.
-void GCode::track_retraction_per_hotend()
+// (a project saved with an older one says retract_length_toolchange at every change) keeps what it was made for: one shared
+// retraction (H3C), one per filament (H2D, H2C, X2D).
+void GCode::track_retraction_per_path()
 {
-    m_writer.set_hotend_of_filament({});
-    if (!m_config.single_extruder_multi_material || !hotend_as_extruder(m_config) ||
-        m_config.change_filament_gcode.value.find("new_extruder_retracted_length") == std::string::npos)
+    m_writer.set_filament_paths({});
+    if (m_config.change_filament_gcode.value.find("new_extruder_retracted_length") == std::string::npos)
+        return;
+    if (this->is_bbl_multi_extruder()) {
+        m_writer.set_filament_paths(
+            [this](unsigned int filament) { return size_t(std::max(0, this->logical_extruder_for_filament(int(filament)))); });
+        return;
+    }
+    if (!m_config.single_extruder_multi_material || !hotend_as_extruder(m_config))
         return;
     const auto hotend_of = [this](unsigned int filament) {
         const int key = this->nozzle_key_for_filament(int(filament));
         return key >= 1000 ? size_t(key - 1000) : size_t(0);
     };
-    m_writer.set_hotend_of_filament(hotend_of);
+    m_writer.set_filament_paths(hotend_of);
 
     // Bambu Studio Extruder::filament_toolchange_override(): PVA's own tool change retraction is for a hotend that keeps it.
     // Sharing a hotend it is unloaded at every change, and its shorter restart would be missing on the next filament.
