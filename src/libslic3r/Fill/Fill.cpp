@@ -353,6 +353,9 @@ struct SurfaceFillParams
     // EdgeSlicer: overhang, prune and straightening angle of lightning infill, so that regions with their own trees are
     // not merged. Zero for every other pattern.
     std::array<float, 3> lightning_angles {};
+    // EdgeSlicer: the line width the octree or the lightning trees of the region are spaced for. On a layer that a mixed
+    // filament prints with a coarser component its region is not merged with one that is spaced for that nozzle.
+    float                layout_width { 0.f };
 
     // Orca: corner smoothing factor in the range [0, 1].
     double      smooth_factor { 0. };
@@ -424,6 +427,7 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_interior_density);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_gradient);
 		RETURN_COMPARE_NON_EQUAL(lightning_angles);
+		RETURN_COMPARE_NON_EQUAL(layout_width);
         RETURN_COMPARE_NON_EQUAL(smooth_factor);
         RETURN_COMPARE_NON_EQUAL(center_of_surface_pattern);
         RETURN_COMPARE_NON_EQUAL(separated_infills);
@@ -467,6 +471,7 @@ struct SurfaceFillParams
                 this->adaptive_infill_interior_density == rhs.adaptive_infill_interior_density   &&
                 this->adaptive_infill_gradient == rhs.adaptive_infill_gradient &&
                 this->lightning_angles      == rhs.lightning_angles &&
+                this->layout_width          == rhs.layout_width &&
                 this->smooth_factor         == rhs.smooth_factor &&
                 this->center_of_surface_pattern == rhs.center_of_surface_pattern &&
                 this->separated_infills     == rhs.separated_infills &&
@@ -1491,6 +1496,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     }
                 }
                 // Always set: params is reused from one surface to the next.
+                params.layout_width = params.pattern == ipLightning || is_octree_infill_pattern(params.pattern) ?
+                                          float(layerm.region().sparse_infill_width(*layer.object())) : 0.f;
                 params.lightning_angles = {};
                 if (params.pattern == ipLightning)
                     params.lightning_angles = {float(region_config.lightning_overhang_angle), float(region_config.lightning_prune_angle),
