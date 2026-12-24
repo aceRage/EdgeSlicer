@@ -135,6 +135,7 @@ static const std::pair<Block, const char*> BLOCK_NAMES[] = {
     { Block::Stagger, "stagger" },
     { Block::Cooldown, "cooldown" },
     { Block::NozzleNotChecked, "nozzle_not_checked" },
+    { Block::NotSelected, "not_selected" },
 };
 
 const char* block_name(Block b)
@@ -208,6 +209,21 @@ Printer printer_from_row(const json& row, Time now)
         const bool code     = bool_of(row, "access_code_set", false);
         const bool sdcard   = bool_of(row, "sdcard", false);
         p.bambu_lan_route   = lan_mode || (code && sdcard);
+        // PR 8b. Absent = false / unknown: a row that does not say is not a case that starts by itself.
+        p.bambu_lan_mode    = lan_mode;
+        p.bambu_access_code = code;
+        p.bambu_storage     = sdcard;
+        p.bambu_has_ams     = bool_of(row, "has_ams", false);
+        p.bambu_ams_mapping = bool_of(row, "ams_mapping", false);
+        p.bambu_extruders   = (int) int_of(row, "extruder_count", 0);
+        p.bambu_nozzle_rack_known = row.contains("nozzle_rack") && row["nozzle_rack"].is_boolean();
+        p.bambu_nozzle_rack = bool_of(row, "nozzle_rack", false);
+        p.bambu_full_report = bool_of(row, "full_report", false);
+        p.bambu_nozzle_type_known = bool_of(row, "nozzle_type_known", false);
+        p.bambu_selected_by_executor = bool_of(row, "selected", false) && int_of(row, "instance", 0) > 0;
+        // A firmware update, a calibration or a filament load / unload: the printer is moving or
+        // cannot take a job, whatever its print state word says (BambuReprint refuses these too).
+        if (bool_of(row, "device_busy", false)) p.state = "preparing";
     }
     // The nozzle diameters (PR 6), from the first source that names every one of them. A list with a
     // nozzle missing is no list: it would compare the wrong extruders (unknown is never a match).
@@ -284,10 +300,36 @@ Capability capability(const Printer& p)
     return c;
 }
 
+std::string bambu_manual_reason(const Printer& p)
+{
+    if (p.kind != "bambu") return "Not a Bambu Lab printer.";
+    // Order: the first thing the owner would have to change.
+    if (!p.bambu_lan_mode)
+        return "This Bambu Lab printer is bound to a Bambu account. The Work List starts a Bambu printer by itself only in "
+               "LAN-only mode (its own network connection from this PC, never the cloud). Start its jobs by hand.";
+    if (!p.bambu_access_code) return "Enter this printer's access code on the PC (Device tab) first. Until then its jobs start by hand.";
+    if (p.bambu_extruders <= 0 || !p.bambu_nozzle_rack_known)
+        return "This printer has not reported its nozzles to an EdgeSlicer window yet. Select it on the Device tab, then try again.";
+    if (p.bambu_nozzle_rack)
+        return "A Bambu Lab H2C picks its nozzles from the rack when the print starts, so the Work List cannot check the nozzle a "
+               "job will use. Start its jobs by hand.";
+    if (p.bambu_extruders > 1)
+        return "On a two-nozzle Bambu Lab printer the Work List cannot yet check which side each filament was sliced for. Start "
+               "its jobs by hand.";
+    if (!p.bambu_nozzle_type_known)
+        return "This printer has not reported its nozzle type (stainless or hardened), so the Work List cannot check the filament "
+               "is safe for it. Set the nozzle on the printer or the Device tab; until then its jobs start by hand.";
+    if (!p.bambu_has_ams || !p.bambu_ams_mapping)
+        return "This printer has no AMS that maps slots, and an external spool cannot be checked slot by slot. Start its jobs by hand.";
+    if (!p.bambu_storage) return "This printer reports no usable SD card or storage. A LAN print is uploaded to it first.";
+    return std::string();
+}
+
 bool auto_rollout(const Printer& p)
 {
     if (!capability(p).can_auto) return false;
     if (p.kind == "snapmaker") return true;
+    if (p.kind == "bambu") return bambu_manual_reason(p).empty(); // PR 8b
     return p.kind == "printhost" && (p.host_type == "moonraker" || p.host_type == "klipper");
 }
 
@@ -297,8 +339,12 @@ std::string manual_only_reason(const Printer& p)
     if (p.kind == "printhost" && p.host_type == "elegoolink")
         return "An Elegoo Centauri Carbon does not report its nozzle size, and its CANVAS trays cannot be checked slot by slot, so the "
                "Work List cannot check a job against it. Start its jobs by hand.";
-    if (p.kind == "bambu") return "Bambu Lab printers start only by hand in this version.";
-    return "This printer type starts only by hand in this version (Snapmaker U1 and Moonraker / Klipper printers can start by themselves).";
+    if (p.kind == "bambu") {
+        const std::string why = bambu_manual_reason(p);
+        return why.empty() ? std::string("This Bambu Lab printer starts only by hand.") : why;
+    }
+    return "This printer type starts only by hand in this version (Snapmaker U1, Moonraker / Klipper printers and Bambu Lab printers "
+           "in LAN-only mode can start by themselves).";
 }
 
 // ---- plate token ----------------------------------------------------------------------------------------
@@ -488,6 +534,10 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     if (p.state.empty()) return Decision::no(Block::StatusUnknown);
     if ((p.state == "failed" || p.state == "cancelled") && p.has_error) return Decision::no(Block::PrinterBusy);
     if (p.has_error) return Decision::no(Block::NeedsAttention);
+    // PR 8b: a Bambu printer is sent to by itself only through the window whose live LAN session this
+    // row is, and only while that window has it selected: the send never selects (and so never
+    // connects, or switches a Device tab to) another printer (D2).
+    if (autostart && p.kind == "bambu" && !p.bambu_selected_by_executor) return Decision::no(Block::NotSelected);
 
     // Rule 6: compatibility (section 5). Job-specific blocks come before the printer-wide plate
     // wait, so that a later job may pass them (D10).
@@ -499,6 +549,10 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     // nozzle, a printer that lists no slots: a person's Start only (the brief: any "not checked"
     // blocks auto-start; start_without_slot_data does not pass it in this version).
     if (autostart && (job.nozzles.empty() || p.nozzles.empty() || compat.nozzle != Check::Ok))
+        return Decision::no(Block::NozzleNotChecked);
+    // PR 8b: on a Bambu printer only one nozzle against one nozzle is a fact the hub can check (an
+    // unordered set says nothing about which extruder holds which).
+    if (autostart && p.kind == "bambu" && (p.nozzles.size() != 1 || job.nozzles.size() != 1))
         return Decision::no(Block::NozzleNotChecked);
     if (autostart && compat.filament != Check::Ok) return Decision::no(Block::FilamentNotChecked);
     // D9: colour exact (or as the job says) for an automatic start; a person's Start shows the sheet.

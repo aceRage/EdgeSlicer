@@ -185,7 +185,7 @@ TEST_CASE("work list auto: only U1 and Moonraker printers start by themselves in
     b.kind            = "bambu";
     b.bambu_lan_route = true;
     CHECK(capability(b).can_auto);
-    CHECK_FALSE(auto_rollout(b));
+    CHECK_FALSE(auto_rollout(b)); // PR 8b: a LAN route alone is not enough (worklist_bambu_tests.cpp)
 
     // decide() says ManualOnly for them, even with every switch on.
     Document     d    = armed({ auto_job("e1", "ph:cc1") });

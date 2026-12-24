@@ -79,6 +79,8 @@ enum class Block {
     Cooldown,           // the printer turned finished less than FINISHED_COOLDOWN_S ago
     // PR 6
     NozzleNotChecked,   // the file does not say which nozzle it was sliced for (automatic starts only)
+    // PR 8b
+    NotSelected,        // a Bambu printer no EdgeSlicer window has selected and connected (automatic starts only)
 };
 
 const char* block_name(Block b);
@@ -113,6 +115,21 @@ struct Printer
     // mapping says which), so the check goes filament by filament (WorkListCompat), never by position.
     bool        nozzles_by_toolhead { false };
     bool        bambu_lan_route { false }; // a Bambu row with a usable LAN route (design 4.1)
+    // PR 8b: what an automatic Bambu start needs to know about the row (RemoteAccess::api_printers).
+    bool        bambu_lan_mode { false };    // LAN-only mode (not bound to a Bambu account): the send is start_local_print
+    bool        bambu_access_code { false }; // the access code is entered on this PC
+    bool        bambu_storage { false };     // SD card / storage usable
+    bool        bambu_has_ams { false };
+    bool        bambu_ams_mapping { false }; // the printer maps AMS slots (is_support_ams_mapping)
+    int         bambu_extruders { 0 };       // 0 = not reported yet
+    bool        bambu_nozzle_rack { false }; // H2C: the printer picks nozzles from its rack at print time
+    bool        bambu_nozzle_rack_known { false };
+    bool        bambu_full_report { false }; // a full report (AMS / spools) arrived on the current session
+    bool        bambu_nozzle_type_known { false }; // the first extruder reported its nozzle type (hardness)
+    // The window whose live session this row is (the hub's `instance`) has the printer selected:
+    // only that window may send to it by itself (D2: an automatic start never switches a window's
+    // selected printer, so the Device tab is never changed under a person).
+    bool        bambu_selected_by_executor { false };
 };
 
 // Reads `watched` and `status_at` when the row carries them (PR 2 adds them to every row); a Bambu
@@ -143,7 +160,14 @@ Capability capability(const Printer& p);
 // PR 8 (2026-12-19) looked at the Elegoo CC1 and keeps it manual: its SDCP status names no nozzle
 // diameter and a CANVAS tray is not a slot-by-slot verified mapping, so two of the automatic-start
 // checks can never be Ok on it (any "not checked" blocks; gates are never loosened).
+//
+// PR 8b (2026-12-19) adds Bambu Lab printers in LAN-only mode, and only the cases every check can be
+// made for: one extruder, no nozzle rack, an AMS that maps slots, the access code entered and the
+// storage usable (bambu_auto_case). Bound to a Bambu account (cloud), two extruders (H2D / H2C: the
+// job does not say which side each filament was sliced for), a rack, no AMS: by hand, with the reason.
 bool auto_rollout(const Printer& p);
+// PR 8b: "" when a Bambu row is a case the scheduler may start by itself, else the reason in words.
+std::string bambu_manual_reason(const Printer& p);
 // Why a printer cannot be started by itself in this version, in words for the switch and the
 // refusal ("" when auto_rollout(p) holds).
 std::string manual_only_reason(const Printer& p);

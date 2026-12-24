@@ -233,7 +233,8 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
         dispatch_busy: 'Another job is being sent.',
         stagger: 'Waiting a moment after the last start.',
         cooldown: 'Waiting a minute after the last print finished.',
-        nozzle_not_checked: 'Nozzle not checked: the file does not say which nozzle it was sliced for.'
+        nozzle_not_checked: 'Nozzle not checked: the file does not say which nozzle it was sliced for.',
+        not_selected: 'Waiting: select this printer on an EdgeSlicer window’s Device tab so the Work List can send to it by itself.'
     };
     // What the hub says when a Start is refused, beyond the block reasons (PR 5).
     var START_CODES = {
@@ -681,7 +682,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
             var rl = ruleOf(p.id), on = !!(rl && rl.auto_start);
             var sw = el('button', 'autosw', on ? 'Auto-start: on' : 'Auto-start: off');
             sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(on));
-            if (!p.can_auto && !on) { sw.disabled = true; sw.title = p.auto_why || 'This printer type starts only by hand in this version (Snapmaker U1 and Moonraker / Klipper printers can start by themselves).'; }
+            if (!p.can_auto && !on) { sw.disabled = true; sw.title = p.auto_why || 'This printer type starts only by hand in this version (Snapmaker U1, Moonraker / Klipper printers and Bambu Lab printers in LAN-only mode can start by themselves).'; }
             else sw.title = on ? 'Jobs set to start automatically start on this printer by themselves. Click to turn it off.' : 'Let jobs set to start automatically start on this printer by themselves.';
             sw.onclick = function() {
                 if (on) post('worklist_rule:' + JSON.stringify({ printer: p.id, rev: rev(), auto_start: false }));

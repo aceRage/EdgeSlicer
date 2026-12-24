@@ -191,8 +191,34 @@ bool RemoteAccess::auto_confirm() { return s_auto_confirm_depth > 0; }
 RemoteAccess::AutoConfirmScope::AutoConfirmScope() { ++s_auto_confirm_depth; }
 RemoteAccess::AutoConfirmScope::~AutoConfirmScope() { --s_auto_confirm_depth; }
 
+// Work List PR 8b: the deny scope (RemoteAccess.hpp, DenyDialogsHere).
+static int                   s_deny_depth = 0;   // GUI thread only
+static thread_local int      t_deny_requests = 0; // on the worker thread that asked
+static std::atomic<unsigned> s_dialogs_denied { 0 };
+RemoteAccess::DenyDialogsHere::DenyDialogsHere() { ++t_deny_requests; }
+RemoteAccess::DenyDialogsHere::~DenyDialogsHere() { --t_deny_requests; }
+bool     RemoteAccess::deny_dialogs() { return s_deny_depth > 0; }
+unsigned RemoteAccess::dialogs_denied() { return s_dialogs_denied.load(); }
+void     RemoteAccess::note_dialog_denied()
+{
+    ++s_dialogs_denied;
+    BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: a question came up during a Work List automatic start; not shown, answered with "
+                                  "its do-nothing button";
+}
+struct WlAutoDenyScope
+{
+    WlAutoDenyScope() { ++s_deny_depth; }
+    ~WlAutoDenyScope() { --s_deny_depth; }
+};
+
 RemoteAccess::Mode RemoteAccess::dialog_mode()
 {
+    // Work List PR 8b: nothing approves a question during an automatic start, whatever else holds.
+    // Every site that asks is about to show or answer something: count it (the executor refuses then).
+    if (s_deny_depth > 0) {
+        note_dialog_denied();
+        return Mode::Background;
+    }
     // MCP port: in agent test mode nothing answers a dialog on its own, not even one a phone-style
     // request opens. The dialog stays open, the MCP modal tracker lists it (app_state.dialogs) and the
     // agent decides. An answered dialog would also get no Exit on the tracker's hook, which would then
@@ -320,7 +346,9 @@ protected:
         for (const ClassRule& r : k_class_rules)
             if (cls == r.cls) { rule = &r; break; }
         const bool affirmative = mode == RemoteAccess::Mode::Request;
-        const int  answer      = rule ? rule->answer : default_answer(style_of(dlg), affirmative);
+        // Work List PR 8b: inside an automatic start no class rule approves anything either.
+        const bool denied = RemoteAccess::deny_dialogs(); // counted by dialog_mode() above
+        const int  answer      = rule && !denied ? rule->answer : default_answer(style_of(dlg), denied ? false : affirmative);
         RemoteAccess::get().note_attention(cls + (title.empty() ? "" : " \"" + title + "\""), answer_name(answer));
         BOOST_LOG_TRIVIAL(warning) << "hidden-mode dialog answered " << answer_name(answer) << ": " << cls << " \"" << title << "\"";
         if (rule && rule->human)
@@ -506,6 +534,12 @@ static void post_via_wx(std::function<void()> f) { wxGetApp().CallAfter(std::mov
 
 MainCallResult RemoteAccess::call_on_main(std::function<void()> fn, int timeout_ms)
 {
+    // Work List PR 8b: a worker thread inside DenyDialogsHere asks for GUI work with dialogs denied.
+    if (t_deny_requests > 0)
+        fn = [inner = std::move(fn)]() {
+            WlAutoDenyScope deny;
+            inner();
+        };
     return call_and_wait(gui_gate(), post_via_wx, std::move(fn), std::chrono::milliseconds(timeout_ms));
 }
 
@@ -2333,6 +2367,17 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
                 if (u.compare(0, 8, "https://") == 0 && u.size() < 4096) p["cover_url"] = u;
             }
             p["selected"] = (selected == m);
+            // Work List PR 8b: what an automatic start needs to know beyond the send capabilities -
+            // the extruders and the H2C rack (which nozzle a job uses), whether a full report (AMS,
+            // spools) arrived on this session, and whether the printer is updating, calibrating or
+            // changing filament (busy whatever its print state word says, as BambuReprint refuses it).
+            p["extruder_count"] = m->m_extder_data.total_extder_count;
+            p["nozzle_rack"]    = m->has_nozzle_rack();
+            p["full_report"]    = m->m_full_report_seen;
+            // The first extruder's nozzle type (hardness): BambuReprint passes an unreported one for a
+            // person's send; an automatic start needs it (auto_start_refusal), so the hub waits for it.
+            p["nozzle_type_known"] = !m->m_extder_data.extders.empty() && m->m_extder_data.extders[0].current_nozzle_type != ntUndefine;
+            p["device_busy"]    = m->is_in_upgrading() || m->is_system_printing() || m->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE;
             RemoteSend::describe_bambu(m, p);    // kind, send capabilities, option defaults
             RemoteControl::describe_bambu(m, p); // can_pause / can_resume / can_stop, stage, print error
             j["printers"].push_back(p);
@@ -2934,6 +2979,12 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         const std::string trigger = t.value("trigger", std::string("manual"));
         BOOST_LOG_TRIVIAL(info) << "RemoteAccess: Work List send of job " << job_id << " (attempt " << attempt << ") on " << printer
                                 << ", trigger " << trigger << (dry_run ? ", dry run" : "");
+        // PR 8b: nothing the GUI is asked for during an automatic start may approve a question (any
+        // dialog is answered with its do-nothing button and counted); a question that came up before
+        // the send stops it (3b below).
+        std::unique_ptr<RemoteAccess::DenyDialogsHere> deny;
+        if (trigger == "auto") deny = std::make_unique<RemoteAccess::DenyDialogsHere>();
+        const unsigned denied_before = RemoteAccess::dialogs_denied();
         if (trigger == "auto" && !dry_run) {
             WorkList::Block why = WorkList::Block::StatusUnknown;
             std::string     words;
@@ -2983,6 +3034,13 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         req.nozzle_offset_cali = plan.nozzle_offset_cali;
         req.worklist_job       = job_id;
         req.worklist_input_hash = jobj.value("input_hash", std::string());
+        if (trigger == "auto") { // PR 8b: what the hub verified, for the executor's last check
+            const json ov = t.value("overrides", json::object());
+            req.worklist_auto     = true;
+            req.worklist_verified = ov.is_object() && ov.contains("verified") && ov["verified"].is_array() ? ov["verified"] : json::array();
+            const json opts       = jobj.value("options", json::object());
+            req.worklist_colour_ignore = opts.is_object() && opts.value("colour_match", std::string()) == "ignore";
+        }
         GcodeArchive::Record payload;
         payload.path = t.value("payload_path", std::string());
         payload.file = t.value("payload_name", std::string());
@@ -3005,6 +3063,21 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
             finish_job(jid, false, why, json::object());
             return;
         }
+        // 3b. PR 8b: an automatic start that raised a question, or a Bambu one that would not go over
+        // the printer's own LAN connection (start_local_print, no cloud fallback), is not sent.
+        if (trigger == "auto") {
+            std::string why;
+            if (RemoteAccess::dialogs_denied() != denied_before)
+                why = "Not sent by itself: a question came up while preparing it that needs a person at the PC.";
+            else if (p->kind == "bambu" && (p->call != "start_local_print" || p->lan_fallback_to_cloud))
+                why = "Not sent by itself: it would not go over the printer's own LAN connection.";
+            if (!why.empty()) {
+                BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List automatic start of job " << job_id << " not sent: " << why;
+                report(dry_run ? "dry_run_failed" : "failed", why, json::object());
+                finish_job(jid, false, why, json::object());
+                return;
+            }
+        }
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             for (Job& j : m_jobs)
@@ -3018,7 +3091,16 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
             update_job(jid, pct, text);
         };
         const std::string kind = p->kind;
-        sink.done = [this, jid, report, dry_run, max_pct, kind](bool ok, const std::string& error, const nlohmann::json& res) {
+        const bool     automatic = trigger == "auto";
+        const unsigned denied_at_send = RemoteAccess::dialogs_denied();
+        sink.done = [this, jid, report, dry_run, max_pct, kind, automatic, denied_at_send, job_id](bool ok, const std::string& error,
+                                                                                                  const nlohmann::json& res) {
+            // PR 8b: a question the send itself raised (on this thread, inside the deny scope) was
+            // answered with its do-nothing button; the send's own result says what that did. Logged so
+            // a hand test can see it; nothing after this point is approved by itself either way.
+            if (automatic && RemoteAccess::dialogs_denied() != denied_at_send)
+                BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List automatic start of job " << job_id
+                                           << ": a question came up during the send and was declined";
             // Past the start of the transfer, a failure may still have reached the printer.
             const bool transfer_started = WorkListDispatch::send_in_doubt(res, kind, max_pct->load());
             const bool dry = dry_run || (res.is_object() && res.value("dry_run", false));

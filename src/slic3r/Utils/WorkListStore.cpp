@@ -1275,6 +1275,13 @@ Store::AutoTick Store::auto_tick(const json& rows, bool executor_available, Time
     out.ticket  = f.ticket;
     out.job_id  = job.id;
     out.printer = f.printer;
+    // PR 8b: a Bambu start goes to the window that has the printer selected and connected, and to no
+    // other (decide() only let it through with such a window; any other would select the printer).
+    if (rows.is_array())
+        for (const json& r : rows)
+            if (r.is_object() && sval(r, "id") == f.printer && sval(r, "kind") == "bambu" && r.contains("instance") &&
+                r["instance"].is_number_integer())
+                out.only_pid = (long) r["instance"].get<long long>();
     return out;
 }
 

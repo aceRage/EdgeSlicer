@@ -1134,8 +1134,27 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
     sel.printer = printer;
     auto rc   = std::make_shared<std::pair<int, std::string>>(500, "not run");
     auto wait = std::make_shared<bool>(false);
-    if (!on_main([rc, wait, sel]() { *rc = preselect(sel, *wait); }, 30000)) return { 503, "the slicer is busy" };
-    if (rc->first != 200) return *rc;
+    if (req.worklist_auto) {
+        // Work List PR 8b: an automatic start never selects a printer (D2: that would connect it and
+        // switch a window's Device tab under a person). This window must already have it selected,
+        // connected, in LAN-only mode.
+        if (preview) return { 400, "an automatic start has no preview" };
+        if (!on_main([rc, printer]() {
+                DeviceManager* dm  = wxGetApp().getDeviceManager();
+                MachineObject* obj = dm ? find_machine(dm, printer) : nullptr;
+                MachineObject* cur = dm ? dm->get_selected_machine() : nullptr;
+                if (!obj) *rc = { 404, "no such printer: " + printer };
+                else if (!cur || cur->dev_id != obj->dev_id) *rc = { 409, "it is not the selected printer of this window" };
+                else if (!obj->is_connected()) *rc = { 409, "this window is not connected to it" };
+                else if (!obj->is_lan_mode_printer()) *rc = { 409, "it is not in LAN-only mode" };
+                else *rc = { 200, "" };
+            }, 10000))
+            return { 503, "the slicer is busy" };
+        if (rc->first != 200) return *rc;
+    } else {
+        if (!on_main([rc, wait, sel]() { *rc = preselect(sel, *wait); }, 30000)) return { 503, "the slicer is busy" };
+        if (rc->first != 200) return *rc;
+    }
     if (*wait) {
         auto ready = std::make_shared<bool>(false);
         for (int i = 0; i < 30 && !*ready; ++i) { // up to 15 s
@@ -1159,14 +1178,32 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
     auto       tmodel     = std::make_shared<std::string>();
     auto       lan_only   = std::make_shared<bool>(false);
     auto       cloud_only = std::make_shared<bool>(false);
-    const bool ran        = on_main([ev, p, job, br, printer, tmodel, lan_only, cloud_only]() {
+    BambuReprint::AutoStartCheck auto_check;
+    const bool                   automatic = req.worklist_auto;
+    if (automatic) {
+        auto_check.expected_mapping = req.ams_mapping;
+        auto_check.verified         = req.worklist_verified;
+        auto_check.colour_ignore    = req.worklist_colour_ignore;
+    }
+    const bool ran        = on_main([ev, p, job, br, printer, tmodel, lan_only, cloud_only, automatic, auto_check]() {
         DeviceManager* dm = wxGetApp().getDeviceManager();
         if (!dm) { ev->status = 503; ev->error = "no device manager"; return; }
         if (!wxGetApp().getAgent()) { ev->status = 503; ev->error = "the network plugin is not loaded"; return; }
         MachineObject* obj = find_machine(dm, printer);
         if (!obj) { ev->status = 404; ev->error = "no such printer: " + printer; return; }
         *tmodel = obj->printer_type;
-        *ev     = BambuReprint::evaluate(obj, *job, br);
+        BambuReprint::Printer snap;
+        *ev     = BambuReprint::evaluate(obj, *job, br, &snap);
+        // Work List PR 8b: what a person would have seen on the sheet, checked without one.
+        if (automatic) {
+            const std::string why = BambuReprint::auto_start_refusal(snap, *job, *ev, auto_check);
+            if (!why.empty()) {
+                BOOST_LOG_TRIVIAL(warning) << "RemoteSend: Work List automatic start refused: " << why;
+                ev->status = 409;
+                ev->error  = "Not sent by itself: " + why + ".";
+                return;
+            }
+        }
         if (ev->status != 200) return;
         // What PrintJob reads off the printer (SelectMachineDialog::on_send_print).
         p->printer_name       = obj->dev_name;
@@ -1258,6 +1295,10 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
             if (!has_sdcard) return { 409, "An SD card needs to be inserted before printing via LAN." };
             p->call               = "start_local_print";
             p->verify_access_code = true;
+        } else if (automatic) {
+            // Work List PR 8b: never the cloud-bound route (its LAN send records the task with the
+            // cloud, and it may fall back to a cloud print) for an automatic start.
+            return { 409, "Not sent by itself: the printer is bound to a Bambu account, not in LAN-only mode." };
         } else {
             const std::string refusal = choose_cloud_bound_print_call(*p, *lan_only, *cloud_only, has_sdcard);
             if (!refusal.empty()) return { 409, refusal };

@@ -198,8 +198,32 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
 // GUI thread: the live pieces.
 Printer    snapshot(MachineObject* obj, const Job& job);
 Env        app_env();
-// snapshot() + the automatic mapping on `obj` + app_env() + evaluate().
-Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req);
+// snapshot() + the automatic mapping on `obj` + app_env() + evaluate(). `snap`, when given, gets the
+// snapshot the checks ran on (the Work List's automatic-start check reads it, PR 8b).
+Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req, Printer* snap = nullptr);
+
+// ---- Work List PR 8b: an automatic start ------------------------------------------------------------
+
+// What the hub verified before it let the scheduler start the job (tests/design_work_list_queue.md,
+// 4.2 and 5): the AMS slots it sent (WorkList::verified_mapping) and each slot as it saw it.
+struct AutoStartCheck
+{
+    std::string    expected_mapping;                     // "<filament>:<ams>-<slot>,..."
+    nlohmann::json verified = nlohmann::json::array();   // [{index, wire, type, colour}]
+    bool           colour_ignore { false };              // the job's colour_match is "ignore"
+};
+
+// Why the executor must not send an automatic Bambu start, in words ("" = it may). On top of
+// evaluate() (which ran with force off and the hub's mapping), fail closed where evaluate() lets a
+// person's send pass because a person is looking at the sheet:
+//   * LAN-only mode, access code and LAN route; one extruder and a one-extruder job; no nozzle rack;
+//     no nozzle-mapping handshake;
+//   * the nozzle's diameter and hardness both reported (evaluate() skips either check when unknown);
+//   * an AMS that maps slots, in use; the evaluation sendable;
+//   * the mapping evaluated is exactly the hub's, one tray for every job filament, none on a blocked
+//     AMS; every tray still there, identified, of the type the hub saw and - unless the job ignores
+//     colour - of the colour the hub saw, and no multi-colour spool (its colour is no single fact).
+std::string auto_start_refusal(const Printer& pr, const Job& job, const Evaluation& ev, const AutoStartCheck& check);
 
 } // namespace BambuReprint
 } // namespace GUI

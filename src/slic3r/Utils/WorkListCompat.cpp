@@ -161,6 +161,9 @@ Loaded loaded_from_row(const json& row)
     const bool has_ext = row.contains("ext_spools") && row["ext_spools"].is_array() && !row["ext_spools"].empty();
     // A Bambu printer with an AMS that has not reported it yet: nothing to compare with.
     if (!has_ams && wlc_bool(row, "has_ams", false)) return l;
+    // PR 8b: a Bambu row that says no full report (AMS / spools) has come in on its session yet: the
+    // slots it lists are what an earlier session left, not what is loaded now.
+    if (wlc_str(row, "kind") == "bambu" && row.contains("full_report") && !wlc_bool(row, "full_report", false)) return l;
     if (!has_ams && !has_ext) return l;
     l.known = true;
     int unit_no = 0, position = 0;
