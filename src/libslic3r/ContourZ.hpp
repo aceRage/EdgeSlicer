@@ -72,16 +72,19 @@ struct ContourZSamples
     void build_index();
 
     // Z delta for p. Exact hit on an original sample; otherwise the value is interpolated along
-    // the nearest sample segment (this only happens for the single point a seam split or a
-    // clip_end introduces).
+    // the nearest sample segment (this only happens for a point a seam split, a clip_end, an overhang
+    // speed change or the edge of an acceleration zone introduces).
     float z_at(const Point &p) const;
-    // Curved tops: flow multiplier for p, 1 when there is none or p is not an original sample.
+    // Curved tops: flow multiplier for p, found as z_at() finds the height; 1 when there is none.
     float flow_at(const Point &p) const;
 
     bool   empty() const { return this->points.empty(); }
     size_t size() const { return this->points.size(); }
 
 private:
+    // The value at p, along the sample segment nearest to it. One value per point.
+    float interpolate(const std::vector<float> &values, const Point &p) const;
+
     struct KeyHash
     {
         std::size_t operator()(const std::pair<int64_t, int64_t> &k) const noexcept
