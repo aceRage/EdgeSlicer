@@ -832,7 +832,17 @@ TEST_CASE("The strips beside a counterbored hole print as straight lines", "[Bri
     partially_bridged_nut_trap(print, hole_radius, bridge_fill_config("auto"));
     const LayerRegion *roof = roof_region(print);
     REQUIRE(roof != nullptr);
-    CHECK(wave_bridge_length(*roof) == 0.);
+    // EdgeSlicer: only over the counterbore, inside the 5.8mm corners of the nut trap. Here the roof also hangs 1.3mm
+    // past the outer sides of the hexagon below, and those ledges, held on one side, are bridges that Auto prints as
+    // waves (upstream they are not bridge surfaces); this test is about the strips beside the hole.
+    double strip_waves = 0.;
+    for (const ExtrusionEntity *entity : roof->fills.entities)
+        if (const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity); fill != nullptr && fill->print_before_walls)
+            for_each_extrusion_path(*fill, [&strip_waves](const ExtrusionPath &path) {
+                if (path.role() == erBridgeInfill && unscaled(get_extents(path.polyline).center()).norm() < 6.)
+                    strip_waves += unscale<double>(path.length());
+            });
+    CHECK(strip_waves == 0.);
     CHECK(other_bridge_length(*roof) > 50.);
 }
 
