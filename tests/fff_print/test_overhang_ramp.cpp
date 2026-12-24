@@ -1,5 +1,5 @@
 // EdgeSlicer, acceleration near overhangs (overhang_ramp_acceleration): on outer walls the lower acceleration is in force
-// from before a slowed stretch until after it, and nothing else about the print changes.
+// beside every speed step of a slowed stretch, and nothing else about the print changes.
 //
 // The slicing tests print a standing plate with two counterbored holes with the setting off and on, and compare the two
 // move by move: the same line, flow and speeds, only the acceleration differs and some moves are cut in two.
@@ -26,19 +26,26 @@
 #include <vector>
 
 using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
 
 // ---- the zones ---------------------------------------------------------------------------------------------------------
 
+namespace {
+
+// 200 mm/s and 50 at 2000 mm/s2: (200^2 - 50^2) / (2 * 2000) = 9.375 mm, 11.72 with the margin.
+constexpr double LEAD = 9.375 * OVERHANG_RAMP_MARGIN;
+
+} // namespace
+
 TEST_CASE("Overhang ramp zones reach as far as the speed change needs", "[OverhangRamp]")
 {
-    // 200 mm/s, slowed to 50 for 5 mm: (200^2 - 50^2) / (2 * 2000) = 9.375 mm, 11.72 with the margin.
     const std::vector<OverhangRampMove> moves{ { 50., 200., 200. }, { 5., 50., 200. }, { 50., 200., 200. } };
     for (bool closed : { false, true }) {
         INFO("closed " << closed);
         const auto zones = overhang_ramp_zones(moves, closed, 2000., 0.42);
         REQUIRE(zones.size() == 1);
-        CHECK(zones[0].start == Approx(50. - 9.375 * OVERHANG_RAMP_MARGIN));
-        CHECK(zones[0].end == Approx(55. + 9.375 * OVERHANG_RAMP_MARGIN));
+        CHECK_THAT(zones[0].start, WithinAbs(50. - LEAD, 1e-6));
+        CHECK_THAT(zones[0].end, WithinAbs(55. + LEAD, 1e-6));
     }
 }
 
@@ -50,27 +57,141 @@ TEST_CASE("Overhang ramp zones: what counts as slowed", "[OverhangRamp]")
     CHECK(overhang_ramp_zones({ { 50., 200., 200. }, { 5., 50., 200. } }, true, 0., 0.42).empty());
     // A wall that is slow all along because of its own speed (a small perimeter) is not slowed.
     CHECK(overhang_ramp_zones({ { 20., 40., 40. }, { 5., 40., 40. } }, true, 2000., 0.42).empty());
-    // A loop that is slowed all along is one zone.
-    const auto whole = overhang_ramp_zones({ { 20., 50., 200. }, { 5., 20., 200. } }, true, 2000., 0.42);
-    REQUIRE(whole.size() == 1);
-    CHECK(whole[0].start == Approx(0.).margin(1e-9));
-    CHECK(whole[0].end == Approx(25.));
+    // A loop that is slowed all along at one speed has no speed step.
+    CHECK(overhang_ramp_zones({ { 20., 50., 200. }, { 5., 50., 200. } }, true, 2000., 0.42).empty());
+    // At two speeds it has two.
+    const auto two = overhang_ramp_zones({ { 20., 50., 200. }, { 15., 20., 200. } }, true, 2000., 0.42);
+    REQUIRE(two.size() == 3);
+    CHECK_THAT(two[0].start, WithinAbs(0., 1e-6));
+    CHECK_THAT(two[0].end, WithinAbs(OVERHANG_RAMP_PAD, 1e-6));
+    CHECK_THAT(two[1].start, WithinAbs(20. - OVERHANG_RAMP_PAD, 1e-6));
+    CHECK_THAT(two[1].end, WithinAbs(20. + OVERHANG_RAMP_PAD, 1e-6));
+    CHECK_THAT(two[2].start, WithinAbs(35. - OVERHANG_RAMP_PAD, 1e-6));
+    CHECK_THAT(two[2].end, WithinAbs(35., 1e-6));
+}
+
+TEST_CASE("Overhang ramp zones leave out the middle of a long slowed stretch", "[OverhangRamp]")
+{
+    const auto zones = [](double slowed) {
+        return overhang_ramp_zones({ { 50., 200., 200. }, { slowed, 50., 200. }, { 50., 200., 200. } }, false, 2000., 0.42);
+    };
+    const auto apart = zones(20.);
+    REQUIRE(apart.size() == 2);
+    CHECK_THAT(apart[0].start, WithinAbs(50. - LEAD, 1e-6));
+    CHECK_THAT(apart[0].end, WithinAbs(50. + OVERHANG_RAMP_PAD, 1e-6));
+    CHECK_THAT(apart[1].start, WithinAbs(70. - OVERHANG_RAMP_PAD, 1e-6));
+    CHECK_THAT(apart[1].end, WithinAbs(70. + LEAD, 1e-6));
+    // Not for less than OVERHANG_RAMP_MIN_GAP between the two.
+    CHECK(zones(2. * OVERHANG_RAMP_PAD + OVERHANG_RAMP_MIN_GAP - 0.1).size() == 1);
+    CHECK(zones(2. * OVERHANG_RAMP_PAD + OVERHANG_RAMP_MIN_GAP + 0.1).size() == 2);
+    // The steps inside a stretch have zones too: 50 to 20 mm/s and back.
+    const auto inside = overhang_ramp_zones({ { 50., 200., 200. }, { 20., 50., 200. }, { 20., 20., 200. }, { 20., 50., 200. }, { 50., 200., 200. } },
+                                            false, 2000., 0.42);
+    REQUIRE(inside.size() == 4);
+    CHECK_THAT(inside[1].start, WithinAbs(70. - OVERHANG_RAMP_PAD, 1e-6));
+    CHECK_THAT(inside[1].end, WithinAbs(70. + OVERHANG_RAMP_PAD, 1e-6));
+    CHECK_THAT(inside[2].start, WithinAbs(90. - OVERHANG_RAMP_PAD, 1e-6));
+    CHECK_THAT(inside[2].end, WithinAbs(90. + OVERHANG_RAMP_PAD, 1e-6));
+}
+
+TEST_CASE("Overhang ramp zones hold a speed change made of small steps", "[OverhangRamp]")
+{
+    // From 200 to 101 mm/s in steps of 9 every half millimetre: none is a big one.
+    std::vector<OverhangRampMove> moves{ { 50., 200., 200. } };
+    for (int i = 1; i < 11; ++i)
+        moves.push_back({ 0.5, 200. - 9. * i, 200. });
+    moves.push_back({ 50., 101., 200. });
+    const auto zones = overhang_ramp_zones(moves, false, 2000., 0.42);
+    REQUIRE(zones.size() == 1);
+    // The step to 101 mm/s is at 55. (200^2 - 101^2) / 4000 = 7.45 mm before it the head has to brake.
+    CHECK(zones[0].start < 55. - 7.45);
+    CHECK_THAT(zones[0].end, WithinAbs(55. + OVERHANG_RAMP_PAD, 1e-6));
+}
+
+TEST_CASE("Overhang ramp zones end at a hard corner", "[OverhangRamp]")
+{
+    const auto after = [](double corner_speed, double corner_at) {
+        return overhang_ramp_zones({ { 50., 200., 200. }, { 20., 50., 200. }, { corner_at, 200., 200. }, { 50., 200., 200., corner_speed } },
+                                   false, 2000., 0.42).back();
+    };
+    // Taken no faster than the overhang.
+    CHECK_THAT(after(9., 4.).end, WithinAbs(74., 1e-6));
+    CHECK_THAT(after(50., 4.).end, WithinAbs(74., 1e-6));
+    // Inside the margin too.
+    CHECK_THAT(after(9., 10.5).end, WithinAbs(80.5, 1e-6));
+    // Faster than the overhang: the speed change goes on behind it. And one behind the zone is nothing to it.
+    CHECK_THAT(after(51., 4.).end, WithinAbs(70. + LEAD, 1e-6));
+    CHECK_THAT(after(9., 13.).end, WithinAbs(70. + LEAD, 1e-6));
+
+    // In front of the stretch: the corner is where the 4 mm move starts.
+    const auto before = overhang_ramp_zones({ { 46., 200., 200. }, { 4., 200., 200., 9. }, { 20., 50., 200. }, { 50., 200., 200. } }, false, 2000., 0.42);
+    REQUIRE(before.size() == 2);
+    CHECK_THAT(before[0].start, WithinAbs(46., 1e-6));
+
+    // At the step itself nothing is left of the speed change: a wall that is slow from corner to corner has no zone.
+    CHECK(overhang_ramp_zones({ { 50., 200., 200. }, { 20., 50., 200., 9. }, { 50., 200., 200., 9. } }, false, 2000., 0.42).empty());
+
+    // Taken no faster than the head is there, which can be slower than the wall is written: 50 mm/s, 0.5 mm at 100 behind a
+    // hard corner, then 200. The head leaves the 0.5 mm at sqrt(50^2 + 2 * 2000 * 0.5) = 67 mm/s.
+    const auto behind = [](double corner_speed) {
+        return overhang_ramp_zones({ { 50., 200., 200. }, { 20., 50., 200. }, { 0.5, 100., 200., 9. }, { 50., 200., 200., corner_speed } },
+                                   false, 2000., 0.42);
+    };
+    CHECK(behind(60.).size() == 1);
+    REQUIRE(behind(90.).size() == 2);
+    CHECK_THAT(behind(90.)[1].end, WithinAbs(70.5 + (200. * 200. - 4500.) / 4000. * OVERHANG_RAMP_MARGIN, 1e-6));
+
+    // Across the first point of a loop, both ways round.
+    const auto forward = overhang_ramp_zones({ { 40., 200., 200., 9. }, { 40., 200., 200. }, { 20., 50., 200. }, { 4., 200., 200. } }, true, 2000., 0.42);
+    REQUIRE(forward.size() == 2);
+    CHECK_THAT(forward[1].end, WithinAbs(104., 1e-6));
+    const auto backward = overhang_ramp_zones({ { 4., 200., 200., 9. }, { 20., 50., 200. }, { 80., 200., 200. } }, true, 2000., 0.42);
+    REQUIRE(backward.size() == 2);
+    CHECK_THAT(backward[0].start, WithinAbs(0., 1e-6));
+    CHECK_THAT(backward[1].end, WithinAbs(24. + LEAD, 1e-6));
+}
+
+TEST_CASE("Overhang ramp corner speed is never below the printer's", "[OverhangRamp]")
+{
+    const auto turned = [](double degrees) { return Vec2d(std::cos(degrees * PI / 180.), std::sin(degrees * PI / 180.)); };
+    CHECK(std::isinf(overhang_ramp_corner_speed(turned(30.), turned(30.), 9.)));
+    CHECK_THAT(overhang_ramp_corner_speed(turned(0.), turned(90.), 9.), WithinAbs(9., 1e-6));
+    double last = 1e9;
+    for (int turn = 5; turn <= 175; turn += 5) {
+        const double speed = overhang_ramp_corner_speed(turned(0.), turned(turn), 9.);
+        INFO("turn " << turn << ": " << speed << " mm/s");
+        CHECK(speed < last);
+        last = speed;
+        // Klipper, v^2 = scv^2 (sqrt(2) - 1) sin(t / 2) / (1 - sin(t / 2)) with t the angle between the lines.
+        const double half = std::sin((180. - turn) / 2. * PI / 180.);
+        CHECK(speed > 9. * std::sqrt((std::sqrt(2.) - 1.) * half / (1. - half)) - 1e-6);
+        // Jerk: neither axis changes by more than 9 mm/s, whichever way the corner points.
+        for (int way = 0; way < 90; way += 7) {
+            const Vec2d change = turned(way + turn) - turned(way);
+            CHECK(speed > 9. / std::max(std::abs(change.x()), std::abs(change.y())) - 1e-6);
+        }
+    }
 }
 
 TEST_CASE("Overhang ramp zones count from the speed the head can have", "[OverhangRamp]")
 {
     // 10 mm/s, then 0.2 mm at 150: the head leaves them at sqrt(100 + 2 * 2000 * 0.2) = 30 mm/s, not at 150.
-    const auto after = overhang_ramp_zones({ { 60., 200., 200. }, { 5., 10., 200. }, { .2, 150., 200. }, { 60., 200., 200. } }, false, 2000., 0.42);
+    const double lead  = (200. * 200. - 100.) / 4000. * OVERHANG_RAMP_MARGIN;
+    const auto   after = overhang_ramp_zones({ { 60., 200., 200. }, { 5., 10., 200. }, { .2, 150., 200. }, { 60., 200., 200. } }, false, 2000., 0.42);
     REQUIRE(after.size() == 1);
-    CHECK(after[0].end == Approx(65.2 + (200. * 200. - 900.) / 4000. * OVERHANG_RAMP_MARGIN));
+    CHECK_THAT(after[0].end, WithinAbs(65. + lead, 1e-6));
     // The same before it, mirrored.
     const auto before = overhang_ramp_zones({ { 60., 200., 200. }, { .2, 150., 200. }, { 5., 10., 200. }, { 60., 200., 200. } }, false, 2000., 0.42);
     REQUIRE(before.size() == 1);
-    CHECK(before[0].start == Approx(60. - (200. * 200. - 900.) / 4000. * OVERHANG_RAMP_MARGIN));
+    CHECK_THAT(before[0].start, WithinAbs(60.2 - lead, 1e-6));
     // The wall's own speed is not the same all along (its width changes): the zone goes on until the head has it.
     const auto widths = overhang_ramp_zones({ { 60., 200., 200. }, { 5., 10., 200. }, { 2., 150., 150. }, { 60., 200., 200. } }, false, 2000., 0.42);
     REQUIRE(widths.size() == 1);
-    CHECK(widths[0].end == Approx(65. + (200. * 200. - 100.) / 4000. * OVERHANG_RAMP_MARGIN));
+    CHECK_THAT(widths[0].end, WithinAbs(65. + lead, 1e-6));
+    // A move of no length is no speed step.
+    const auto point = overhang_ramp_zones({ { 60., 200., 200. }, { 15., 50., 200. }, { 0., 200., 200. }, { 15., 50., 200. }, { 60., 200., 200. } },
+                                           false, 2000., 0.42);
+    CHECK(point.size() == 2);
 }
 
 TEST_CASE("Overhang ramp zones carry the speed through the next slowed stretch", "[OverhangRamp]")
@@ -79,7 +200,7 @@ TEST_CASE("Overhang ramp zones carry the speed through the next slowed stretch",
     const auto zones = overhang_ramp_zones({ { 60., 200., 200. }, { 5., 20., 200. }, { 1., 200., 200. }, { 1., 180., 200. }, { 60., 200., 200. } },
                                            true, 2000., 0.42);
     REQUIRE(zones.size() == 1);
-    CHECK(zones[0].end == Approx(67. + (200. * 200. - 8400.) / 4000. * OVERHANG_RAMP_MARGIN));
+    CHECK_THAT(zones[0].end, WithinAbs(65. + (200. * 200. - 400.) / 4000. * OVERHANG_RAMP_MARGIN, 1e-6));
 }
 
 TEST_CASE("Overhang ramp zones of two close overhangs are one", "[OverhangRamp]")
@@ -90,8 +211,8 @@ TEST_CASE("Overhang ramp zones of two close overhangs are one", "[OverhangRamp]"
     };
     CHECK(zones(5.).size() == 1);   // the head never gets to the wall's speed
     CHECK(zones(15.).size() == 1);  // the margins meet
-    CHECK(zones(23.4375 + 1.9).size() == 1); // less than OVERHANG_RAMP_MIN_GAP left
-    CHECK(zones(23.4375 + 2.1).size() == 2);
+    CHECK(zones(2. * LEAD + OVERHANG_RAMP_MIN_GAP - 0.1).size() == 1);
+    CHECK(zones(2. * LEAD + OVERHANG_RAMP_MIN_GAP + 0.1).size() == 2);
 }
 
 TEST_CASE("Overhang ramp zones run on across the start of a loop", "[OverhangRamp]")
@@ -100,19 +221,21 @@ TEST_CASE("Overhang ramp zones run on across the start of a loop", "[OverhangRam
     const std::vector<OverhangRampMove> moves{ { 2., 200., 200. }, { 5., 50., 200. }, { 93., 200., 200. } };
     const auto loop = overhang_ramp_zones(moves, true, 2000., 0.42);
     REQUIRE(loop.size() == 2);
-    CHECK(loop[0].start == Approx(0.).margin(1e-9));
-    CHECK(loop[0].end == Approx(7. + 9.375 * OVERHANG_RAMP_MARGIN));
-    CHECK(loop[1].start == Approx(102. - 9.375 * OVERHANG_RAMP_MARGIN));
-    CHECK(loop[1].end == Approx(100.));
+    CHECK_THAT(loop[0].start, WithinAbs(0., 1e-6));
+    CHECK_THAT(loop[0].end, WithinAbs(7. + LEAD, 1e-6));
+    CHECK_THAT(loop[1].start, WithinAbs(102. - LEAD, 1e-6));
+    CHECK_THAT(loop[1].end, WithinAbs(100., 1e-6));
     // An open wall starts there.
     const auto open = overhang_ramp_zones(moves, false, 2000., 0.42);
     REQUIRE(open.size() == 1);
-    CHECK(open[0].start == Approx(0.).margin(1e-9));
+    CHECK_THAT(open[0].start, WithinAbs(0., 1e-6));
     // A slowed stretch that holds the start itself.
     const auto over = overhang_ramp_zones({ { 2., 50., 200. }, { 96., 200., 200. }, { 2., 50., 200. } }, true, 2000., 0.42);
     REQUIRE(over.size() == 2);
-    CHECK(over[0].end == Approx(2. + 9.375 * OVERHANG_RAMP_MARGIN));
-    CHECK(over[1].start == Approx(98. - 9.375 * OVERHANG_RAMP_MARGIN));
+    CHECK_THAT(over[0].start, WithinAbs(0., 1e-6));
+    CHECK_THAT(over[0].end, WithinAbs(2. + LEAD, 1e-6));
+    CHECK_THAT(over[1].start, WithinAbs(98. - LEAD, 1e-6));
+    CHECK_THAT(over[1].end, WithinAbs(100., 1e-6));
 }
 
 TEST_CASE("Overhang ramp zone edges leave no short move", "[OverhangRamp]")
@@ -122,9 +245,9 @@ TEST_CASE("Overhang ramp zone edges leave no short move", "[OverhangRamp]")
         return overhang_ramp_zones({ { first, 200., 200. }, { 50. - first, 200., 200. }, { 5., 50., 200. }, { 50., 200., 200. } },
                                    false, 2000., 0.42).front().start;
     };
-    CHECK(start(38.19) == Approx(38.19));
-    CHECK(start(38.37) == Approx(38.37));
-    CHECK(start(38.13) == Approx(50. - 9.375 * OVERHANG_RAMP_MARGIN));
+    CHECK_THAT(start(38.19), WithinAbs(38.19, 1e-6));
+    CHECK_THAT(start(38.37), WithinAbs(38.37, 1e-6));
+    CHECK_THAT(start(38.13), WithinAbs(50. - LEAD, 1e-6));
 }
 
 // ---- in the G-code -----------------------------------------------------------------------------------------------------
@@ -135,6 +258,7 @@ using Items = std::vector<ConfigBase::SetDeserializeItem>;
 
 constexpr int WALL_ACC = 7000;
 constexpr int RAMP_ACC = 2000;
+constexpr double JERK = 9.;
 
 TriangleMesh counterbore_plate()
 {
@@ -177,6 +301,9 @@ DynamicPrintConfig plate_config(const Items &items)
         { "machine_max_acceleration_travel", "20000,20000" },
         { "machine_max_acceleration_x", "20000,20000" },
         { "machine_max_acceleration_y", "20000,20000" },
+        { "default_jerk", "0" },
+        { "machine_max_jerk_x", "9,9" },
+        { "machine_max_jerk_y", "9,9" },
         { "wipe_on_loops", "0" },
         { "enable_arc_fitting", "0" },
         { "skirt_loops", "0" },
@@ -338,16 +465,26 @@ void check_same_print(const std::vector<Move> &off, const std::vector<Move> &on)
 
 struct ZoneCount
 {
-    size_t walls = 0, with_zone = 0, steps = 0, in_zone = 0, outside = 0;
+    size_t walls = 0, with_zone = 0, steps = 0, in_zone = 0, outside = 0, slowed_outside = 0, cut_leads = 0;
 };
 
-// The three rules, for every outer wall above the first layer: the lower acceleration at every step from or to a slowed
-// stretch and all through it; the normal one again within the length the speed change needs plus the margin; and not
-// before that length.
+// The rules, for every outer wall above the first layer: the lower acceleration on both sides of every speed step of a slowed
+// stretch and on its fast side as long as the speed change needs, or up to a corner that ends the speed change; and
+// nowhere else, but for the margins and short gaps. Such a corner is one taken no faster than the head is, at the lower
+// acceleration, at the last step in front of it.
 ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool scarf = false)
 {
+    struct Step
+    {
+        double at;     // mm from the start of the wall
+        double side;   // 1: the fast side is behind it, -1: in front of it
+        double slow;   // mm/s
+        double head;   // the squared speed the head can have there
+        double first;  // mm to the corner that ends the speed change on the fast side, 1e9 without one
+        double last;   // mm to the one that ends the zone of this step
+    };
     ZoneCount n;
-    size_t    step_wrong = 0, slow_wrong = 0, too_long = 0, too_short = 0, first_layer = 0, other = 0;
+    size_t    step_wrong = 0, too_long = 0, too_short = 0, first_layer = 0, other = 0;
     double    longest = 0.;
     for (const std::vector<Move> &wall : outer_walls(moves)) {
         if (wall.front().layer <= 0) {
@@ -355,11 +492,10 @@ ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool
             continue;
         }
         ++n.walls;
-        double own = 0., slowest = 1e9, total = 0.;
+        double own = 0., total = 0.;
         for (const Move &m : wall) {
             if (is_outer(m))
                 own = std::max(own, m.speed);
-            slowest = std::min(slowest, m.speed);
             total += m.length();
         }
         const auto slowed = [own](const Move &m) { return own - m.speed >= 10. - 0.02; };
@@ -367,66 +503,114 @@ ZoneCount check_zones(const std::vector<Move> &moves, int ramp, int normal, bool
             other += std::count_if(wall.begin(), wall.end(), [normal](const Move &m) { return m.acc != normal; });
             continue;
         }
-        ++n.with_zone;
         // The two ends of a loop meet, those of an open wall do not. A scarf joint lays the stretch at the seam twice, so
         // its zones do not run on across the start (on a short loop the ends meet all the same).
         const bool closed = !scarf && std::hypot(wall.front().x0 - wall.back().x1, wall.front().y0 - wall.back().y1) < 0.5;
-        // The ends of the slowed stretches along the wall, and the speed there.
-        std::vector<std::pair<double, double>> edges;
-        double                                 pos = 0.;
-        for (size_t i = 0; i < wall.size(); ++i) {
-            if (slowed(wall[i])) {
-                if (i == 0 || !slowed(wall[i - 1]))
-                    edges.push_back({ pos, wall[i].speed });
-                if (i + 1 == wall.size() || !slowed(wall[i + 1]))
-                    edges.push_back({ pos + wall[i].length(), wall[i].speed });
-            }
-            pos += wall[i].length();
+        const int  count  = int(wall.size());
+        // The highest speed at the start of every move.
+        std::vector<double> corners(wall.size(), 1e9);
+        const auto          direction = [](const Move &m) { return Vec2d(Vec2d(m.x1 - m.x0, m.y1 - m.y0) / m.length()); };
+        const Move         *before    = nullptr;
+        for (int i = closed ? -count : 0; i < count; ++i) {
+            const Move &m = wall[(i + count) % count];
+            if (m.length() < OVERHANG_RAMP_MIN_CORNER_MOVE)
+                continue;
+            if (before != nullptr)
+                corners[(i + count) % count] = overhang_ramp_corner_speed(direction(*before), direction(m), JERK);
+            before = &m;
         }
-        pos = 0.;
-        for (size_t i = 0; i < wall.size(); ++i) {
-            const Move &m = wall[i];
-            if (i > 0 && std::abs(m.speed - wall[i - 1].speed) >= 10.) {
+        // The squared speed the head can have where it leaves a move and (backwards) where it enters one.
+        std::vector<double> leave, enter;
+        for (const Move &m : wall)
+            leave.push_back(m.speed * m.speed);
+        enter = leave;
+        for (int k = 1; k < (closed ? 2 * count : count); ++k) {
+            const int i = k % count, r = count - 1 - k % count;
+            leave[i] = std::min(leave[i], leave[(i + count - 1) % count] + 2. * ramp * wall[i].length());
+            enter[r] = std::min(enter[r], enter[(r + 1) % count] + 2. * ramp * wall[r].length());
+        }
+        std::vector<Step> steps;
+        double            pos = 0.;
+        for (int i = 0; i < count; ++i) {
+            const int   p = (i + count - 1) % count;
+            const Move &m = wall[i], &prev = wall[p];
+            if ((i > 0 || closed) && std::abs(m.speed - prev.speed) > 1.02 && (slowed(m) || slowed(prev))) {
+                const bool   up   = m.speed > prev.speed;
+                const double head = up ? leave[p] : enter[i];
+                Step         step{ pos, up ? 1. : -1., std::min(m.speed, prev.speed), head, 1e9, 1e9 };
+                double       walked = 0., level = std::sqrt(head);
+                for (int k = 0; k < count && step.last == 1e9; ++k) {
+                    int j = up ? i + k : i - 1 - k;
+                    if (!closed && (j < 0 || j >= count))
+                        break;
+                    j                = (j + count) % count;
+                    const int   next = (j + 1) % count, last = (j + count - 1) % count;
+                    const Move &from = wall[up ? last : next];
+                    // The next speed step on the way: the head is faster by then.
+                    if (k > 0 && wall[j].speed > from.speed + 1.02)
+                        level = std::max(level, std::sqrt(up ? leave[last] : enter[next]));
+                    // The coordinates have three decimals: a corner near the limit is read as the slicer did, whichever way.
+                    const double corner = corners[up ? j : next];
+                    if (corner <= level * 1.02)
+                        step.first = std::min(step.first, walked);
+                    if (corner <= std::sqrt(head) * 0.98)
+                        step.last = walked;
+                    walked += wall[j].length();
+                }
+                if (step.first < (own * own - step.slow * step.slow) / (2. * ramp))
+                    ++n.cut_leads;
                 ++n.steps;
-                if (m.acc > ramp || wall[i - 1].acc > ramp)
+                if (i > 0 && step.first > 0. && (m.acc > ramp || prev.acc > ramp))
                     ++step_wrong;
+                steps.push_back(step);
             }
-            if (slowed(m) && m.acc > ramp)
-                ++slow_wrong;
-            if (!slowed(m)) {
-                // Points along the move: a long one can be in the zones of two stretches.
-                double    reach = 0., spare = 1e9;
-                const int points = std::max(1, int(m.length() / 0.25));
-                for (int k = 0; k <= points; ++k) {
-                    const double at      = pos + m.length() * k / points;
-                    double       nearest = 1e9;
-                    for (const auto &[edge, speed] : edges)
-                        for (double turn : closed ? std::vector<double>{ -total, 0., total } : std::vector<double>{ 0. }) {
-                            nearest = std::min(nearest, std::abs(at - edge - turn));
-                            spare   = std::min(spare, std::abs(at - edge - turn) - (m.speed * m.speed - speed * speed) / (2. * ramp));
-                        }
-                    reach = std::max(reach, nearest);
+            pos += m.length();
+        }
+        n.with_zone += std::any_of(wall.begin(), wall.end(), [ramp](const Move &m) { return m.acc <= ramp; });
+        const std::vector<double> turns = closed ? std::vector<double>{ -total, 0., total } : std::vector<double>{ 0. };
+        pos                             = 0.;
+        for (const Move &m : wall) {
+            const int points = std::max(1, int(m.length() / 0.25));
+            double    reach = 0., spare = 1e9;
+            for (int k = 0; k <= points; ++k) {
+                double nearest = 1e9;
+                for (const Step &step : steps)
+                    for (double turn : turns) {
+                        // How far the point is on the fast side of the step, and how far beyond what it may reach.
+                        const double at   = step.side * (pos + m.length() * k / points - step.at - turn);
+                        const double lead = std::min(std::max((own * own - step.head) / (2. * ramp) * OVERHANG_RAMP_MARGIN, OVERHANG_RAMP_PAD), step.last);
+                        nearest = std::min(nearest, at > 0. ? at - lead : -at - OVERHANG_RAMP_PAD);
+                    }
+                reach = std::max(reach, nearest);
+            }
+            for (const Step &step : steps)
+                for (double turn : turns) {
+                    const double from = step.side * (pos - step.at - turn), to = step.side * (pos + m.length() - step.at - turn);
+                    // A last rise of less than 10 mm/s may be outside.
+                    const double target = std::max(step.slow, m.speed - 10.);
+                    if (std::max(from, to) > 1e-6)
+                        spare = std::min(spare, std::max(std::min(from, to), 0.) -
+                                                    std::min((target * target - step.slow * step.slow) / (2. * ramp), step.first));
                 }
-                if (m.acc == ramp) {
-                    ++n.in_zone;
-                    longest = std::max(longest, reach);
-                    // Moving to a point adds up to a quarter line width, and a gap can be closed.
-                    if (reach > (own * own - slowest * slowest) / (2. * ramp) * OVERHANG_RAMP_MARGIN + 0.11 + 0.5 * OVERHANG_RAMP_MIN_GAP)
-                        ++too_long;
-                } else {
-                    ++n.outside;
-                    if (m.acc != normal)
-                        ++other;
-                    if (spare < -0.005) // the coordinates have three decimals
-                        ++too_short;
-                }
+            if (m.acc == ramp) {
+                ++n.in_zone;
+                longest = std::max(longest, reach);
+                // Moving to a point adds up to a quarter line width, and a gap can be closed.
+                if (reach > 0.11 + 0.5 * OVERHANG_RAMP_MIN_GAP)
+                    ++too_long;
+            } else if (m.acc > ramp) { // an overhang wall's own can be lower
+                ++n.outside;
+                n.slowed_outside += slowed(m);
+                if (is_outer(m) && m.acc != normal)
+                    ++other;
+                if (spare < -0.005) // the coordinates have three decimals
+                    ++too_short;
             }
             pos += m.length();
         }
     }
-    INFO("walls " << n.walls << ", with a zone " << n.with_zone << ", steps " << n.steps << ", longest lead " << longest);
+    INFO("walls " << n.walls << ", with a zone " << n.with_zone << ", steps " << n.steps << ", farthest beyond a lead " << longest);
     CHECK(step_wrong == 0);
-    CHECK(slow_wrong == 0);
     CHECK(too_long == 0);
     CHECK(too_short == 0);
     CHECK(first_layer == 0);
@@ -481,6 +665,54 @@ TEST_CASE("Acceleration near overhangs changes the acceleration of outer walls a
         }
 }
 
+TEST_CASE("Acceleration near overhangs leaves out the middle of a long overhang and what is behind a corner", "[OverhangRamp]")
+{
+    // A gate: two posts and a beam on them, 70 mm long. The beam's first layer hangs over for 30 mm, far from its corners.
+    TriangleMesh gate = make_cube(20., 6., 4.), post = make_cube(20., 6., 4.), beam = make_cube(70., 6., 4.);
+    post.translate(50.f, 0.f, 0.f);
+    beam.translate(0.f, 0.f, 3.99f);
+    gate.merge(post);
+    gate.merge(beam);
+    const std::vector<Move> off = read_moves(Test::slice({ gate }, plate_config({})));
+    const std::vector<Move> on  = read_moves(Test::slice({ gate }, plate_config(with({}, "2000"))));
+    check_same_print(off, on);
+    const ZoneCount n = check_zones(on, RAMP_ACC, WALL_ACC);
+    CHECK(n.with_zone >= 1);
+    CHECK(n.slowed_outside >= 2);
+    double slowed = 0., gentle = 0.;
+    for (const std::vector<Move> &wall : outer_walls(on))
+        for (const Move &m : wall)
+            if (m.layer > 0 && m.speed <= 190.) {
+                slowed += m.length();
+                gentle += m.acc == RAMP_ACC ? m.length() : 0.;
+            }
+    INFO(gentle << " mm of " << slowed << " mm");
+    CHECK(slowed > 50.);
+    CHECK(gentle > 2.);
+    CHECK(gentle < 0.3 * slowed);
+
+    // A narrow block that leans over: one side is slow from corner to corner, and the sides next to it are shorter than the
+    // 10 mm the speed change needs. It ends at their other corners, taken at 9 mm/s.
+    indexed_triangle_set its;
+    its.vertices = { { 0, 0, 0 }, { 40, 0, 0 }, { 40, 8, 0 }, { 0, 8, 0 }, { 0, -8, 8 }, { 40, -8, 8 }, { 40, 0, 8 }, { 0, 0, 8 } };
+    its.indices  = { { 0, 2, 1 }, { 0, 3, 2 }, { 4, 5, 6 }, { 4, 6, 7 }, { 0, 1, 5 }, { 0, 5, 4 }, { 1, 2, 6 }, { 1, 6, 5 },
+                     { 2, 3, 7 }, { 2, 7, 6 }, { 3, 0, 4 }, { 3, 4, 7 } };
+    const std::vector<Move> lean = read_moves(Test::slice({ TriangleMesh(its) }, plate_config(with({}, "2000"))));
+    const ZoneCount         l    = check_zones(lean, RAMP_ACC, WALL_ACC);
+    CHECK(l.steps > 20);
+    CHECK(l.cut_leads > 20);
+}
+
+TEST_CASE("Acceleration near overhangs has a lowest value", "[OverhangRamp]")
+{
+    // 30 for 30 % would be a crawl.
+    const std::string lowest = without_key(slice_plate({ { "overhang_ramp_acceleration", "500" } }));
+    CHECK(without_key(slice_plate({ { "overhang_ramp_acceleration", "30" } })) == lowest);
+    CHECK(without_key(slice_plate({ { "overhang_ramp_acceleration", "0.01%" } })) == lowest);
+    CHECK(without_key(slice_plate({ { "overhang_ramp_acceleration", "600" } })) != lowest);
+    CHECK(check_zones(read_moves(lowest), 500, WALL_ACC).with_zone > 10);
+}
+
 TEST_CASE("Acceleration near overhangs on an open wall", "[OverhangRamp]")
 {
     // A wall one line thick, 20 mm long and from half way up 60 mm: the first long line hangs over at both ends.
@@ -519,6 +751,7 @@ TEST_CASE("Acceleration near overhangs does nothing where it does not apply", "[
         { "acceleration control off", { { "default_acceleration", "0" } }, "2000" },
         { "spiral vase", { { "spiral_mode", "1" }, { "wall_loops", "1" }, { "top_shell_layers", "0" }, { "sparse_infill_density", "0%" } }, "2000" },
         { "not lower than the wall's own", {}, "7000" },
+        { "a wall gentler than the lowest value", { { "outer_wall_acceleration", "400" } }, "300" },
     };
     for (const Case &c : cases)
         DYNAMIC_SECTION(c.name) {

@@ -47,7 +47,9 @@ float ContourZSamples::flow_at(const Point &p) const
     if (this->m_flow_index.empty())
         return 1.f;
     auto it = this->m_flow_index.find(contour_key(p));
-    return it == this->m_flow_index.end() ? 1.f : it->second;
+    // A piece of a move gets the flow the whole move has there: the emitter takes the mean of a move's two ends, so the
+    // pieces add up to the uncut move.
+    return it == this->m_flow_index.end() ? this->interpolate(this->flow, p) : it->second;
 }
 
 float ContourZSamples::z_at(const Point &p) const
@@ -56,15 +58,17 @@ float ContourZSamples::z_at(const Point &p) const
         return 0.f;
 
     auto it = this->m_index.find(contour_key(p));
-    if (it != this->m_index.end())
-        return it->second;
+    return it == this->m_index.end() ? this->interpolate(this->z, p) : it->second;
+}
 
-    // Not one of the original samples: a seam split or a clip_end introduced it somewhere along a
-    // sample segment. Interpolate along the nearest segment. This is rare (at most a couple of
+float ContourZSamples::interpolate(const std::vector<float> &values, const Point &p) const
+{
+    // Not one of the original samples: a seam split, a clip_end or the end of an acceleration zone introduced it somewhere
+    // along a sample segment. Interpolate along the nearest segment. This is rare (at most a couple of
     // points per path), so a linear scan is fine.
     const Vec2d q = p.cast<double>();
     double      best_d2 = std::numeric_limits<double>::max();
-    float       best_z = this->z.front();
+    float       best = values.front();
     for (size_t i = 0; i + 1 < this->points.size(); ++i) {
         const Vec2d a = this->points[i].cast<double>();
         const Vec2d b = this->points[i + 1].cast<double>();
@@ -77,10 +81,10 @@ float ContourZSamples::z_at(const Point &p) const
         const double d2 = (q - foot).squaredNorm();
         if (d2 < best_d2) {
             best_d2 = d2;
-            best_z = float(this->z[i] + t * (double(this->z[i + 1]) - double(this->z[i])));
+            best = float(values[i] + t * (double(values[i + 1]) - double(values[i])));
         }
     }
-    return best_z;
+    return best;
 }
 
 // ---------------------------------------------------------------------------------------------
