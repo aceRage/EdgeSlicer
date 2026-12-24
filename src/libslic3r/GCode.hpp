@@ -4,6 +4,7 @@
 #include "libslic3r.h"
 #include "ExPolygon.hpp"
 #include "GCodeWriter.hpp"
+#include "InfillVibration.hpp"
 #include "Layer.hpp"
 #include "Point.hpp"
 #include "PlaceholderParser.hpp"
@@ -602,8 +603,15 @@ private:
     std::optional<Vec2d> time_tower_wait_point(const Print &print);
     // Edge (consistent layer time PR 5, D10): tower_shuttle lets a wait over the time tower travel slowly over it with no
     // extrusion instead of standing (the DWELL tag line carries the span, CoolingBuffer writes the moves).
+    // Edge (consistent layer time PR 8): clt_dip lets the wait carry the nozzle temperature dip (the time tower is printed
+    // after it); consistent_layer_time_dip() decides whether it does.
     std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false);
+                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false,
+                                           bool clt_dip = false);
+    // The nozzle temperature dip for a consistent layer time wait of this extruder (filament), or none: dip 0, a Bambu
+    // Lab printer (design 8.4, v1), a calibration print, a print mode, the filament still at its first layer temperature,
+    // a hotend cooling or heating rate that is missing or 0, or no room above the filament's lowest temperature.
+    std::optional<MinLayerTimePause::Dip> consistent_layer_time_dip(const Print &print, unsigned int extruder_id) const;
     // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
     // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
     // and export G-code into file.
@@ -938,6 +946,8 @@ private:
     std::pair<const PrintObject*, Point> m_last_obj_copy;
 
     int m_timelapse_warning_code = 0;
+    // The sparse infill of this export that makes the printer vibrate; read-only on the G-code. Fed by _extrude().
+    InfillVibrationCheck m_infill_vibration;
     bool m_support_traditional_timelapse = true;
     // BBS: this export gets Bambu's idle-nozzle pre-cooling (GCode/PreCoolingInjector); set in _do_export.
     bool m_pre_cooling_markers = false;

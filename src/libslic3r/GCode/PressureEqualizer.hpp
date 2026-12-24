@@ -71,6 +71,7 @@ private:
     // Configuration extracted from config.
     // Area of the crossestion of each filament. Necessary to calculate the volumetric flow rate.
     std::vector<float>              m_filament_crossections;
+    std::vector<float>              m_filament_max_feedrates; // Edge: filament_max_print_speed in mm/min, 0 = no limit
 
     // Internal data.
     // X,Y,Z,E,F

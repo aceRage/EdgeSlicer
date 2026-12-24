@@ -14,12 +14,10 @@
 #include "I18N.hpp"
 #include "GUI.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/RealisticEnvMaps.hpp"
 #include "libslic3r/Utils.hpp"
-#include <wx/bitmap.h>
-#include <wx/image.h>
-#include <wx/log.h>
 #include <boost/filesystem/path.hpp>
 #include <cmath>
 #include <wx/language.h>
@@ -1641,6 +1639,10 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
                 wxGetApp().plater()->get_notification_manager()->bbl_close_seqprintinfo_notification();
         }
 
+        // Infill vibration notice: shown or closed at once for the plate sliced last.
+        if (param == INFILL_VIBRATION_WARN_CONFIG_KEY && wxGetApp().plater())
+            wxGetApp().plater()->sync_infill_vibration_notification();
+
         // Ultra: the archive's folder and retention only mean anything while it is on.
         if (param == "ultra_gcode_archive") {
             bool pbool = checkbox->GetValue();
@@ -2425,7 +2427,6 @@ PreferencesDialog::~PreferencesDialog()
 void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect)
 {
     this->Refresh();
-    update_env_map_thumbnails();
 }
 
 void PreferencesDialog::Split(const std::string &src, const std::string &separator, std::vector<wxString> &dest)
@@ -2719,7 +2720,6 @@ wxWindow* PreferencesDialog::create_page_view()
             ids.push_back(file.filename().string());
             labels.push_back(wxString::FromUTF8(file.stem().string()));
         }
-        m_env_map_choice_ids = ids;
         unsigned int current_index = 0;
         const std::string stored   = app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
         if (!stored.empty()) {
@@ -2749,8 +2749,13 @@ wxWindow* PreferencesDialog::create_page_view()
                 }
             e.Skip();
         });
+        // The maps' names are longer than the usual combo box: wide enough for them, the user's own files up to a limit.
+        int text_width = 0;
+        for (const wxString &label : labels)
+            text_width = std::max(text_width, combobox->GetTextExtent(label).x);
+        combobox->SetMinSize(wxSize(std::clamp(text_width + FromDIP(40), FromDIP(160), FromDIP(260)), combobox->GetMinSize().y));
+        combobox->GetDropDown().SetUseContentWidth(true);
         add_row(sec, sizer, true);
-        update_env_map_thumbnails();
         update_env_map_rows();
     }
     add_row(sec, create_item_checkbox(_L("SSAO ambient occlusion"), row(sec),
@@ -2765,52 +2770,6 @@ void PreferencesDialog::update_env_map_rows()
 {
     if (m_env_map_combobox)
         m_env_map_combobox->Enable(app_config->get_bool(SETTING_OPENGL_REALISTIC_PHONG));
-}
-
-static constexpr int ENV_MAP_THUMBNAIL_HEIGHT = 40;
-
-void PreferencesDialog::update_env_map_thumbnails()
-{
-    if (!m_env_map_combobox)
-        return;
-#ifdef __APPLE__
-    const double scale = m_env_map_combobox->GetDPIScaleFactor();
-#else
-    const double scale = 1.0;
-#endif
-    const int height = std::max(1, int(std::lround(m_env_map_combobox->FromDIP(ENV_MAP_THUMBNAIL_HEIGHT) * scale)));
-    const int width  = 2 * height;
-    const int frame  = std::max(1, height / ENV_MAP_THUMBNAIL_HEIGHT);
-    static std::map<std::pair<std::string, int>, wxImage> thumbnails;
-
-    const std::vector<boost::filesystem::path> files =
-        realistic_env_map_files(boost::filesystem::path(resources_dir()), boost::filesystem::path(data_dir()));
-    for (unsigned int i = 0; i < m_env_map_combobox->GetCount(); ++i) {
-        if (i >= m_env_map_choice_ids.size())
-            break;
-        const std::string &id = m_env_map_choice_ids[i];
-        const auto file = std::find_if(files.begin(), files.end(),
-                                       [&](const boost::filesystem::path &f) { return f.filename().string() == id; });
-        if (file == files.end()) {
-            m_env_map_combobox->SetItemBitmap(i, wxNullBitmap);
-            continue;
-        }
-        wxImage &image = thumbnails[{ file->string(), height }];
-        if (!image.IsOk()) {
-            wxLogNull no_error_dialog;
-            if (image.LoadFile(from_path(*file))) {
-                image.ClearAlpha();
-                image.Rescale(width, height, wxIMAGE_QUALITY_HIGH);
-                const unsigned char gray = 128;
-                image.SetRGB(wxRect(0, 0, width, frame), gray, gray, gray);
-                image.SetRGB(wxRect(0, height - frame, width, frame), gray, gray, gray);
-                image.SetRGB(wxRect(0, 0, frame, height), gray, gray, gray);
-                image.SetRGB(wxRect(width - frame, 0, frame, height), gray, gray, gray);
-            }
-        }
-        m_env_map_combobox->SetItemBitmap(i, image.IsOk() ? wxBitmap(image, -1, scale) : wxNullBitmap);
-    }
-    m_env_map_combobox->GetDropDown().SetAlignIcon(true);
 }
 
 wxWindow* PreferencesDialog::create_page_projects()
@@ -2988,6 +2947,10 @@ wxWindow* PreferencesDialog::create_page_slicing()
         _L("If enabled, a dialog asks for the dimensions of a primitive shape before it is added."), 50, "enable_primitive_size_dialog"));
     add_row(sec, create_item_checkbox(_L("Show print-by-object caution notices"), row(sec),
         _L("Show the advisory notices suggesting auto-arrange, and the pre-slice caution, when Print sequence is set to \"By object\". Turn off here or via \"Do not show again\" on the notice itself."), 50, "show_print_by_object_caution"));
+    add_row(sec, create_item_checkbox(_L("Warn when infill can make the printer vibrate"), row(sec),
+        _L("After slicing, show a notice when Gyroid, Honeycomb or 3D Honeycomb sparse infill prints at 10000 mm/s² or more, "
+           "which can make the printer vibrate and get noisy. It is advice only and never stops a slice or a print."),
+        50, INFILL_VIBRATION_WARN_CONFIG_KEY));
     add_row(sec, create_item_checkbox(_L("Allow high/low temperature filament mixing"), row(sec), _L("If enabled, allows printing with both high-temperature and low-temperature filaments simultaneously."), 50, "allow_filament_temp_mixing",
         [this](bool new_val, bool old_val) -> bool {
             // Only confirm when turning ON; allow turning OFF without dialog.
