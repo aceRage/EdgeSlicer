@@ -3992,7 +3992,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 // Resin wells: a project from before the mode. Read from the file for the same reason.
                 if (! json_text.empty() && json_text.find("\"resin_well_mode\"") == std::string::npos) {
                     m_legacy_resin_rim = true;
-                    if (json_text.find("\"resin_rim_layers\"") != std::string::npos && keep_legacy_resin_rim(config) &&
+                    if (json_text.find("\"resin_rim_layers\"") != std::string::npos && keep_legacy_resin_rim(config, true) &&
                         config.opt_enum<ResinWellMode>("resin_well_mode") != ResinWellMode::Off) {
                         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": project with a resin rim; Resin wells = Lower the highest tops";
                         DynamicPrintConfig set;
