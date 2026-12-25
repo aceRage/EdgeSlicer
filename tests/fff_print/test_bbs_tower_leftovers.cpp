@@ -319,6 +319,26 @@ TEST_CASE("Tower interface features: an unfilled contact block is filled hot, fr
     CHECK(*(leave - 1) == "M400");
 }
 
+TEST_CASE("Tower interface features: a nozzle temperature of 0 keeps the first layer's", "[BBSTowerLeftovers][TowerInterfaceBBS][NozzleTemperature]")
+{
+    const bool        h3c        = GENERATE(false, true);
+    const std::string cool_early = GENERATE(as<std::string>{}, "0", "1");
+    CAPTURE(h3c, cool_early);
+    DynamicPrintConfig cfg = interface_config(h3c ? H3C_PLA_PETG : H2D_PLA_PETG, true);
+    cfg.set_deserialize_strict({ { "enable_tower_interface_cooldown_during_tower", cool_early } });
+    const std::string typed = all_layers(*direct_tower(cfg, contact_layers));
+    cfg.set_deserialize_strict({ { "nozzle_temperature", "0,0" } });
+    const std::string zero = all_layers(*direct_tower(cfg, contact_layers));
+    // The contact layers heat up and go back to the print temperature.
+    CHECK(typed.find("M109 ") != std::string::npos);
+    CHECK(typed.find("M104 ") != std::string::npos);
+    size_t off = 0;
+    for (const std::string &line : split_lines(zero))
+        off += (line.rfind("M104", 0) == 0 || line.rfind("M109", 0) == 0) && line.find(" S0 ") != std::string::npos;
+    CHECK(off == 0);
+    CHECK(zero == typed);
+}
+
 TEST_CASE("Tower interface features: H3C names the hotend by filament", "[BBSTowerLeftovers][TowerInterfaceBBS]")
 {
     const auto        on = direct_tower(interface_config(H3C_PLA_PETG, true), contact_layers);
