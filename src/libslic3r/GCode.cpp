@@ -23,6 +23,7 @@
 #include "Geometry/ConvexHull.hpp"
 #include "GCode/RequiredPlaceholders.hpp"
 #include "GCode/PrintExtents.hpp"
+#include "GCode/SupportFilament.hpp"
 #include "GCode/Thumbnails.hpp"
 #include "ImageRowWalls.hpp"
 #include "GCode/WipeTower.hpp"
@@ -31,6 +32,7 @@
 #include "MixedFilament.hpp"
 #include "Print.hpp"
 #include "Utils.hpp"
+#include "Brim.hpp"
 #include "BrimFilament.hpp"
 #include "ClipperUtils.hpp"
 #include "libslic3r.h"
@@ -3839,6 +3841,10 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_curr_print = print;
     m_overhang_layers_cache.valid = false;
     m_skirt_group_done.clear();
+    m_skirt_group_cut.clear();
+    m_cut_brim_objects.clear();
+    m_cut_brim_nozzles.clear();
+    m_cut_skirt_nozzles.clear();
     m_infill_vibration.reset();
 
     GCodeWriter::full_gcode_comment = print->config().gcode_comments;
@@ -5874,6 +5880,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     this->m_objsWithBrim.clear();
     m_brim_done = false;
+    m_nozzle_reach = NozzleReach(print);
     // Mixed first slab: the layer each filament's bed slab is extruded on (LayerRegion::bed_slab(), and a support slab
     // that reaches down to the bed). Empty without one, which leaves every first layer rule as it was.
     m_bed_slab_top_z.clear();
@@ -6237,6 +6244,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 file.write(m_wipe_tower->finalize(*this));
         }
     }
+    this->warn_cut_to_reach(print);
     // BBS: the last retraction
     //  Write end commands to file.
     file.write(this->restore_temp_retract_grid_retraction(print));
@@ -8632,7 +8640,8 @@ std::string GCode::generate_skirt(const Print&                     print,
                                   const LayerTools&                layer_tools,
                                   const Layer&                     layer,
                                   unsigned int                     extruder_id,
-                                  std::vector<coordf_t>&           skirt_done)
+                                  std::vector<coordf_t>&           skirt_done,
+                                  std::optional<Polygons>&         skirt_cut)
 {
     bool        first_layer = (layer.id() == 0 && abs(layer.bottom_z()) < EPSILON);
     std::string gcode;
@@ -8659,6 +8668,18 @@ std::string GCode::generate_skirt(const Print&                     print,
         //   start from loops.second - 1 (just one loop).
         const size_t start_idx = (first_layer || !print.m_config.single_loop_draft_shield) ? loops.first : (loops.second - 1);
 
+        // Dual-nozzle printers: cut to the reach of the nozzle that lays it, the loaded filament's.
+        if (!m_nozzle_reach.empty() && m_writer.extruder() != nullptr) {
+            const int nozzle = nozzle_of_filament(print, m_writer.extruder()->id(), m_layer_index);
+            for (size_t i = start_idx; i < loops.second; ++i)
+                if (!m_nozzle_reach.reaches(nozzle, *skirt.entities[i])) {
+                    const Polygons &area = m_nozzle_reach.area(nozzle);
+                    skirt_cut            = skirt_cut ? intersection(*skirt_cut, area) : area;
+                    m_cut_skirt_nozzles.insert(nozzle);
+                    break;
+                }
+        }
+
         // Loop over the skirt loops and extrude
         for (size_t i = start_idx; i < loops.second; ++i) {
             // Adjust flow according to this layer's layer height.
@@ -8666,6 +8687,16 @@ std::string GCode::generate_skirt(const Print&                     print,
             for (ExtrusionPath& path : loop.paths) {
                 path.height     = layer_skirt_flow.height();
                 path.mm3_per_mm = mm3_per_mm;
+            }
+            if (skirt_cut) {
+                ExtrusionPath piece = loop.paths.front();
+                for (Polyline& line : cut_line_to_area(loop.as_polyline(), *skirt_cut, float(scale_(piece.width)))) {
+                    piece.polyline = std::move(line);
+                    gcode += this->extrude_path(piece, "skirt", this->process_flow_value(m_config.support_speed));
+                }
+                if (!first_layer && print.m_config.single_loop_draft_shield)
+                    break;
+                continue;
             }
 
             // FIXME using the support_speed of the 1st object printed.
@@ -8709,11 +8740,14 @@ std::string GCode::generate_object_skirt_group(const Print &print,
         const Layer& layer,
         unsigned int extruder_id)
 {
-    if (print.config().skirt_type != stPerObject || !layer_tools.has_skirt || print.skirt_brim_groups().empty())
+    if (!print.skirt_per_object() || !layer_tools.has_skirt || print.skirt_brim_groups().empty())
         return {};
 
     const size_t group_idx = find_skirt_brim_group_idx(print, object.id(), instance_id);
     if (group_idx == size_t(-1) || print.skirt_brim_groups()[group_idx].skirt.empty())
+        return {};
+    // Left to a filament that visits the group later on this layer, whose nozzle reaches all of the skirt.
+    if (const int filament = m_skirt_group_filament[group_idx]; filament >= 0 && unsigned(filament) != extruder_id)
         return {};
 
     LayerTools object_skirt_tools = layer_tools;
@@ -8721,7 +8755,62 @@ std::string GCode::generate_object_skirt_group(const Print &print,
     object_skirt_tools.has_skirt  = true;
 
     return generate_skirt(print, print.skirt_brim_groups()[group_idx].skirt, Point(0, 0), object.config().skirt_start_angle,
-                          object_skirt_tools, layer, extruder_id, m_skirt_group_done[group_idx]);
+                          object_skirt_tools, layer, extruder_id, m_skirt_group_done[group_idx], m_skirt_group_cut[group_idx]);
+}
+
+const ExtrusionEntityCollection& GCode::brim_within_reach(const Print &print,
+        unsigned int extruder_id,
+        const ExtrusionEntityCollection &brim,
+        const ExPolygons &area,
+        const std::vector<ObjectID> &objects,
+        ExtrusionEntityCollection &cut)
+{
+    if (m_nozzle_reach.empty())
+        return brim;
+    const int nozzle = nozzle_of_filament(print, extruder_id, m_layer_index);
+    if (m_nozzle_reach.reaches(nozzle, brim))
+        return brim;
+    const Polygons &reach = m_nozzle_reach.area(nozzle);
+    if (!area.empty())
+        cut = makeBrimInfillFromPlateCoordinates(intersection_ex(area, reach), print, {});
+    else {
+        const Flow flow = print.brim_flow();
+        for (const Polyline &line : brim.as_polylines())
+            extrusion_entities_append_paths(cut.entities, cut_line_to_area(line, reach, float(flow.scaled_spacing())), erBrim,
+                                            flow.mm3_per_mm(), float(flow.width()), float(print.skirt_first_layer_height()));
+    }
+    for (const ObjectID &object : objects)
+        if (std::find(m_cut_brim_objects.begin(), m_cut_brim_objects.end(), object) == m_cut_brim_objects.end())
+            m_cut_brim_objects.push_back(object);
+    m_cut_brim_nozzles.insert(nozzle);
+    return cut;
+}
+
+void GCode::warn_cut_to_reach(Print &print) const
+{
+    // Only printers with a left and a right nozzle get here (NozzleReach).
+    if (!m_cut_brim_objects.empty()) {
+        // In the plate's order, each name once; at most three.
+        std::vector<std::string> objects;
+        for (const PrintObject *object : print.objects())
+            if (std::find(m_cut_brim_objects.begin(), m_cut_brim_objects.end(), object->id()) != m_cut_brim_objects.end())
+                objects.push_back(object->model_object()->name);
+        std::string names;
+        for (size_t i = 0; i < objects.size() && i < 3; ++i)
+            names += (i == 0 ? "" : ", ") + objects[i];
+        if (objects.size() > 3)
+            names += Slic3r::format(_(L(" and %1% more")), objects.size() - 3);
+        const std::string text = m_cut_brim_nozzles.size() > 1 ? _(L("Brim of %1% shortened at the edge of each nozzle's reach.")) :
+                                 *m_cut_brim_nozzles.begin() == 0 ? _(L("Brim of %1% shortened at the edge of the left nozzle's reach.")) :
+                                                                    _(L("Brim of %1% shortened at the edge of the right nozzle's reach."));
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, Slic3r::format(text, names), PrintStateBase::SlicingBrimCutToReach);
+    }
+    if (!m_cut_skirt_nozzles.empty())
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                      m_cut_skirt_nozzles.size() > 1 ? _(L("Skirt shortened at the edge of each nozzle's reach.")) :
+                                      *m_cut_skirt_nozzles.begin() == 0 ? _(L("Skirt shortened at the edge of the left nozzle's reach.")) :
+                                                                          _(L("Skirt shortened at the edge of the right nozzle's reach.")),
+                                      PrintStateBase::SlicingSkirtCutToReach);
 }
 
 // shared_brims: emit only the brims shared by several instances (Combine brims, merged fallback),
@@ -8736,14 +8825,20 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
     if (const int brim_filament = object.config().brim_filament_id.value; brim_filament > 0 && unsigned(brim_filament - 1) != extruder_id)
         return {};
 
-    auto emit_brim = [this](const ExtrusionEntityCollection& brim, const std::vector<ObjectInstanceID>& instances) {
+    auto emit_brim = [this, &print, extruder_id](const Print::SkirtBrimGroup::Brim& group_brim) {
+        const std::vector<ObjectInstanceID>& instances = group_brim.instances;
         std::string gcode;
         const bool already_emitted = std::none_of(instances.begin(), instances.end(), [this](const ObjectInstanceID& instance) {
             return m_objsWithBrim.find(instance) != m_objsWithBrim.end();
         });
-        if (already_emitted || brim.empty())
+        if (already_emitted || group_brim.brim.empty())
             return gcode;
 
+        std::vector<ObjectID> objects;
+        for (const ObjectInstanceID& instance : instances)
+            objects.push_back(instance.object_id);
+        ExtrusionEntityCollection        cut;
+        const ExtrusionEntityCollection& brim = this->brim_within_reach(print, extruder_id, group_brim.brim, group_brim.area, objects, cut);
         this->set_origin(0., 0.);
         m_avoid_crossing_perimeters.use_external_mp();
         for (const ExtrusionEntity* ee : brim.entities)
@@ -8763,7 +8858,7 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
         for (const Print::SkirtBrimGroup::Brim& brim : print.skirt_brim_groups()[group_idx].brims)
             if ((brim.instances.size() > 1) == shared_brims &&
                 std::find(brim.instances.begin(), brim.instances.end(), object_instance_id) != brim.instances.end())
-                gcode += emit_brim(brim.brim, brim.instances);
+                gcode += emit_brim(brim);
         return gcode;
     }
 
@@ -9714,283 +9809,11 @@ LayerResult GCode::process_layer(const Print& print,
                 // site (spec, "GCode support-bucket mirror check") is the reason to keep
                 // it in lock-step with ToolOrdering.cpp's copy regardless.
                 bool          has_interface = support_role_needs_interface_extruder(role);
-                // Extruder ID of the support base. -1 if "don't care".
-                // Mixed virtual IDs must be resolved the same way ToolOrdering::collect_extruders
-                // does (LayerTools::resolve_mixed_1based_at → resolve_mixed_with_layer_heights),
-                // including the auto-row A/B layer-height cycle. mixed_mgr->resolve() alone
-                // files support under a tool that is not in layer_tools.extruders, and
-                // process_layer skips it.
-                auto resolve_mixed_filament_0based = [&](int filament_1based) -> unsigned int {
-                    if (filament_1based <= 0)
-                        return (unsigned int) -1;
-                    const unsigned int id1 = layer_tools.resolve_mixed_1based_at(unsigned(filament_1based),
-                                                                                 float(support_layer.print_z),
-                                                                                 float(support_layer.height),
-                                                                                 &object);
-                    return id1 >= 1 ? id1 - 1 : (unsigned int) -1;
-                };
-                unsigned int support_extruder = resolve_mixed_filament_0based(object.config().support_filament.value);
-                // Shall the support be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
-                bool support_dontcare = object.config().support_filament.value == 0;
-                // Extruder ID of the support interface. -1 if "don't care".
-                unsigned int interface_extruder = resolve_mixed_filament_0based(object.config().support_interface_filament.value);
-                // Shall the support interface be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
-                bool interface_dontcare = object.config().support_interface_filament.value == 0;
-
-                // Ultra (support groups, plan 2026-09-02 2c): the extruders a support group pins
-                // for ITS OWN part's interface. They live in SupportLayer::interface_by_extruder
-                // and are emitted from there; everything still in support_fills belongs to the
-                // other groups and must never borrow them. Without this, an object whose support
-                // filament is "don't care" resolved both the base and the neighbouring part's
-                // interface to whatever extruder happened to be first/active on the layer - which,
-                // once a group had forced its own filament onto that layer, was the group's. That
-                // is what put the group's colour under every part. Empty for every object with no
-                // such group, so nothing below this line can move for them.
-                const std::vector<unsigned int> group_interface_extruders = object.support_group_interface_extruders();
-                auto is_group_pinned = [&group_interface_extruders](unsigned int extruder_id) {
-                    return std::binary_search(group_interface_extruders.begin(), group_interface_extruders.end(), extruder_id);
-                };
-
-                // BBS: apply wiping overridden extruders
-                WipingExtrusions& wiping_extrusions = const_cast<LayerTools&>(layer_tools).wiping_extrusions();
-                if (support_dontcare) {
-                    int extruder_override = wiping_extrusions.get_support_extruder_overrides(&object);
-                    if (extruder_override >= 0) {
-                        support_extruder = extruder_override;
-                        support_dontcare = false;
-                    }
-                }
-
-                if (interface_dontcare) {
-                    int extruder_override = wiping_extrusions.get_support_interface_extruder_overrides(&object);
-                    if (extruder_override >= 0) {
-                        interface_extruder = extruder_override;
-                        interface_dontcare = false;
-                    }
-                }
-
-                // v2.5a Task 2b (spec: "mechanism B pin" - promoted from the original
-                // spec's named "known remaining gap" to REQUIRED once the user's own
-                // profile confirmed flush_into_support/flush_into_infill are both off:
-                // mechanism A's WipingExtrusions override just above never fires for a
-                // mode-active object in that profile shape - is_support_overriddable's
-                // own v2.5a residual pin, ToolOrdering.cpp, already makes both
-                // get_support_extruder_overrides/get_support_interface_extruder_
-                // overrides above return -1 unconditionally for such an object,
-                // flush_into_support or not - so mechanism B below - the "don't care"
-                // resolution falling through to whatever extruder happens to be
-                // first/active on THIS SPECIFIC layer - is the actual, dominant cause
-                // of the reported khaki-randomly-mixed-into-white/teal-support
-                // symptom: it varies layer to layer with toolchange order, with no
-                // relationship to what geometry is actually nearby).
-                //
-                // A mode-active object (support_filament_matching.value) whose
-                // support layer has at least one matched bucket
-                // (support_layer.interface_by_extruder, populated per-layer by
-                // chameleon_assign_support_interfaces, Print.cpp) pins any STILL-
-                // "don't care" residual slot(s) - base and/or interface, whichever of
-                // the two remain dontcare at this point - to that layer's DOMINANT
-                // matched bucket's extruder instead: the bucket with the largest
-                // total_path_length_mm (ties -> lowest extruder id, deterministic).
-                // Both slots share the SAME one dominant extruder - interface_by_
-                // extruder is a single map holding both roles' matched buckets (v2.1
-                // Task 3), not two separate per-role maps, so there is only one
-                // "dominant bucket" per layer to pick from. This introduces NO new
-                // toolchange: that extruder is already registered on this exact layer
-                // via ToolOrdering.cpp's own interface_by_extruder registration loop
-                // (collect_extruders, ~734-736), since the bucket exists there in the
-                // first place.
-                //
-                // A wholly-fallback layer (interface_by_extruder empty - nothing
-                // matched on this layer at all) is untouched by this and keeps
-                // falling through to the pre-v2.5a first/active-extruder rule below -
-                // a documented, now much smaller, remaining gap (see this task's own
-                // report: still deterministic per run, but layer-varying, same as
-                // before this fix).
-                //
-                // Ultra (support groups, plan 2026-09-02 2c): the pin reads interface_by_extruder
-                // as "what Chameleon matched on this layer", but since Stage 3 a support group's
-                // own interface filament writes that very same map (SupportCommon.cpp) - and for
-                // such an object the Chameleon pass itself has already stood down (Print.cpp), so
-                // every bucket there is a GROUP's, not a match. Pinning to it handed the layer's
-                // whole don't-care support - base and the other parts' interface alike - to the
-                // group's filament, which is exactly the "the group's colour is under both parts"
-                // report. The interlock is the same one the Chameleon pass, WipingExtrusions and
-                // is_support_overriddable already use.
-                if (object.config().support_filament_matching.value
-                    && group_interface_extruders.empty()
-                    && (support_dontcare || interface_dontcare)) {
-                    // chameleon_dominant_matched_extruder (BrimFilament.hpp/.cpp) is
-                    // the pure/testable core of this pin: largest total_path_length_mm
-                    // bucket, ties -> lowest extruder id, -1 when interface_by_extruder
-                    // is empty or holds only empty buckets (nothing matched this
-                    // layer - falls through to the pre-v2.5a rule below unchanged).
-                    const int dominant_extruder = chameleon_dominant_matched_extruder(support_layer.interface_by_extruder);
-                    if (dominant_extruder >= 0) {
-                        if (support_dontcare) {
-                            support_extruder   = unsigned(dominant_extruder);
-                            support_dontcare   = false;
-                        }
-                        if (interface_dontcare) {
-                            interface_extruder = unsigned(dominant_extruder);
-                            interface_dontcare = false;
-                        }
-                    }
-                }
-
-                // Support filament matching: a layer with nothing matched (no bucket for the pin
-                // above) - the plate layer with the support brim pads, a layer without wall
-                // samples, a layer whose buckets were all gated away - prints its leftover support
-                // in the filament the pass chose for it (SupportLayer::chameleon_residual_extruder,
-                // Print.cpp) instead of whatever extruder happens to be active. The plate layer
-                // without a raft (chameleon_residual_all_roles) takes it for a configured filament
-                // too, so its pads print with the columns standing on them. -1 on every layer of
-                // an object that does not match, so nothing changes there. ToolOrdering's
-                // collect_extruders registers the same extruder for the same condition.
-                if (support_layer.chameleon_residual_extruder >= 0) {
-                    const unsigned int pinned = unsigned(support_layer.chameleon_residual_extruder);
-                    if (support_dontcare || support_layer.chameleon_residual_all_roles) {
-                        support_extruder = pinned;
-                        support_dontcare = false;
-                    }
-                    if (interface_dontcare || support_layer.chameleon_residual_all_roles) {
-                        interface_extruder = pinned;
-                        interface_dontcare = false;
-                    }
-                }
-
-                // Mixed nozzle diameters (AdaptiveLayerMerge step 4, BambuStudio v02.09.01.70 GCode.cpp:5281-5288): a
-                // "don't care" support slab the merge plan made thicker than the object layers, or a contact/interface
-                // layer it planned, can only be extruded by the nozzle it was planned for. 0 on every single-diameter
-                // plate. ToolOrdering::collect_extruders() schedules the same filament, and flush into support leaves
-                // such a layer alone, so the wiping override above never fires for it.
-                if (object.config().support_filament.value == 0 && support_layer.planned_filament_id > 0) {
-                    const unsigned int planned = resolve_mixed_filament_0based(support_layer.planned_filament_id);
-                    if (planned != (unsigned int) -1) {
-                        support_extruder = planned;
-                        support_dontcare = false;
-                    }
-                }
-                if (object.config().support_interface_filament.value == 0 && support_layer.planned_interface_filament_id > 0) {
-                    const unsigned int planned = resolve_mixed_filament_0based(support_layer.planned_interface_filament_id);
-                    if (planned != (unsigned int) -1) {
-                        interface_extruder = planned;
-                        interface_dontcare = false;
-                    }
-                }
-
-                // Mixed nozzle diameters (AdaptiveLayerMerge, BambuStudio v02.09.01.70 GCode.cpp:5310-5330
-                // nozzle_can_print_height): the printable layer height window of a filament's nozzle. Only used to
-                // correct a "don't care" choice whose nozzle cannot extrude this support layer height at all, and only
-                // when another filament of this layer can, so the pick never gets worse than it was. The window is
-                // Edge's per-nozzle clamp (adaptive_layer_height_range_for_nozzle, the one the merge plan sizes its
-                // candidates with) instead of Bambu's bare diameter window. The tree generators keep base and roof on
-                // one SupportLayer and record a merged thickness in base_slab_height / interface_slab_height, so those
-                // are checked where set. Off on every single-diameter plate, which therefore picks exactly as before.
-                const bool check_nozzle_height = (support_dontcare || interface_dontcare) && print.uses_multiple_nozzle_diameters();
-                std::vector<unsigned int> used_filaments;
-                if (check_nozzle_height)
-                    print.used_printing_filaments(used_filaments);
-                const coordf_t support_slab_height   = support_layer.base_slab_height > EPSILON ? support_layer.base_slab_height : support_layer.height;
-                const coordf_t interface_slab_height = support_layer.interface_slab_height > EPSILON ? support_layer.interface_slab_height : support_layer.height;
-                // The same widened window the merge plan cuts this nozzle's slabs in (adaptive_ladder_height_range).
-                auto nozzle_can_print_height = [&print, &object, &used_filaments](unsigned int extruder_id, coordf_t height) {
-                    const double nozzle = nozzle_diameter_for_filament(print.config(), extruder_id + 1);
-                    return nozzle <= EPSILON ||
-                           adaptive_ladder_height_range(
-                               adaptive_layer_height_range_for_nozzle(print.config(), extruder_id + 1, used_filaments), nozzle,
-                               print.adaptive_merge_reference_nozzle(), object.slicing_parameters().layer_height).contains(height);
-                };
-                // Only the roles still resolved here constrain the choice: a filament already pinned above (merge plan,
-                // wiping override, Chameleon) is not picked by the code below.
-                auto nozzle_can_print_layer = [&nozzle_can_print_height, check_nozzle_height, support_dontcare, interface_dontcare,
-                                               support_slab_height, interface_slab_height](unsigned int extruder_id) {
-                    return ! check_nozzle_height ||
-                           ((! support_dontcare || nozzle_can_print_height(extruder_id, support_slab_height)) &&
-                            (! interface_dontcare || nozzle_can_print_height(extruder_id, interface_slab_height)));
-                };
-
-                // BBS: try to print support base with a filament other than interface filament
-                if (support_dontcare && !interface_dontcare) {
-                    unsigned int dontcare_extruder = first_extruder_id;
-                    for (unsigned int extruder_id : layer_tools.extruders) {
-                        if (print.config().filament_soluble.get_at(extruder_id))
-                            continue;
-
-                        // BBS: now we don't consider interface filament used in other object
-                        if (extruder_id == interface_extruder)
-                            continue;
-                        // Ultra (support groups): a group's own interface filament is not a
-                        // candidate for anybody else's support base.
-                        if (is_group_pinned(extruder_id))
-                            continue;
-
-                        dontcare_extruder = extruder_id;
-                        break;
-                    }
-                    if (! nozzle_can_print_layer(dontcare_extruder)) {
-                        bool found = false;
-                        for (unsigned int extruder_id : layer_tools.extruders) {
-                            if (print.config().filament_soluble.get_at(extruder_id) || extruder_id == interface_extruder ||
-                                is_group_pinned(extruder_id))
-                                continue;
-                            if (nozzle_can_print_layer(extruder_id)) {
-                                dontcare_extruder = extruder_id;
-                                found             = true;
-                                break;
-                            }
-                        }
-                        // Edge: Bambu stops here and keeps the unprintable pick. On a two-filament 0.4 + 0.8 plate whose
-                        // 0.4 object has its interface pinned to the 0.4 by the merge plan, that leaves the base on the
-                        // 0.8 at a height it cannot extrude. Printing the base with the interface filament is what this
-                        // branch does anyway when no other filament is on the layer, so it is the last resort.
-                        if (! found && dontcare_extruder != interface_extruder &&
-                            std::find(layer_tools.extruders.begin(), layer_tools.extruders.end(), interface_extruder) != layer_tools.extruders.end() &&
-                            ! print.config().filament_soluble.get_at(interface_extruder) && ! is_group_pinned(interface_extruder) &&
-                            nozzle_can_print_layer(interface_extruder))
-                            dontcare_extruder = interface_extruder;
-                    }
-#if 0
-                    //BBS: not found a suitable extruder in current layer ,dontcare_extruider==first_extruder_id==interface_extruder
-                    if (dontcare_extruder == interface_extruder && (object.config().support_interface_not_for_body && object.config().support_interface_filament.value!=0)) {
-                        // BBS : get a suitable extruder from other layer
-                        auto all_extruders = print.extruders();
-                        dontcare_extruder = get_next_extruder(dontcare_extruder, all_extruders);
-                    }
-#endif
-
-                    if (support_dontcare)
-                        support_extruder = dontcare_extruder;
-                } else if (support_dontcare || interface_dontcare) {
-                    // Some support will be printed with "don't care" material, preferably non-soluble.
-                    // Is the current extruder assigned a soluble filament?
-                    unsigned int dontcare_extruder = first_extruder_id;
-                    // Ultra (support groups): ... or the first/active extruder is one a support
-                    // group pinned for its own interface, in which case falling through to it
-                    // would paint this object's other support with the group's filament.
-                    if (print.config().filament_soluble.get_at(dontcare_extruder) || is_group_pinned(dontcare_extruder)) {
-                        // The last extruder printed on the previous layer extrudes soluble filament.
-                        // Try to find a non-soluble extruder on the same layer.
-                        for (unsigned int extruder_id : layer_tools.extruders)
-                            if (!print.config().filament_soluble.get_at(extruder_id) && !is_group_pinned(extruder_id)) {
-                                dontcare_extruder = extruder_id;
-                                break;
-                            }
-                    }
-                    if (! nozzle_can_print_layer(dontcare_extruder)) {
-                        // The active filament's nozzle cannot extrude this support layer height.
-                        for (unsigned int extruder_id : layer_tools.extruders)
-                            if (! print.config().filament_soluble.get_at(extruder_id) && ! is_group_pinned(extruder_id) &&
-                                nozzle_can_print_layer(extruder_id)) {
-                                dontcare_extruder = extruder_id;
-                                break;
-                            }
-                    }
-                    if (support_dontcare)
-                        support_extruder = dontcare_extruder;
-                    if (interface_dontcare)
-                        interface_extruder = dontcare_extruder;
-                }
+                // The filament of the base and of the interface: ToolOrdering schedules the layer with the same function.
+                const SupportFilaments chosen = support_layer_filaments(print, object, support_layer, layer_tools, layer_tools.extruders,
+                                                                        SupportReach(print));
+                const unsigned int support_extruder   = chosen.base_filament;
+                const unsigned int interface_extruder = chosen.interface_filament;
                 // Both the support and the support interface are printed with the same extruder, therefore
                 // the interface may be interleaved with the support base.
                 bool single_extruder = !has_support || support_extruder == interface_extruder;
@@ -11184,29 +11007,77 @@ LayerResult GCode::process_layer(const Print& print,
         deferred_time_tower = int(layer_extruders.front());
     // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
     m_skirt_group_done.resize(print.skirt_brim_groups().size());
-    for (unsigned int extruder_id : layer_extruders) {
-        if (print.config().skirt_type == stCombined && !print.skirt_brim_groups().empty()) {
-            for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
-                const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
-                if (group.skirt.empty())
+    m_skirt_group_cut.resize(print.skirt_brim_groups().size());
+    m_skirt_group_filament.assign(print.skirt_brim_groups().size(), -1);
+    // Dual-nozzle printers: when the nozzle whose turn it is does not reach all of a skirt, the first filament of the
+    // layer whose nozzle does lays it. A skirt no nozzle reaches is laid as planned and cut (generate_skirt()).
+    if (!m_nozzle_reach.empty() && layer_tools.has_skirt)
+        for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
+            const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
+            if (group.skirt.empty())
+                continue;
+            const size_t first_loop = first_layer || !print.config().single_loop_draft_shield ? 0 : group.skirt.entities.size() - 1;
+            int          loaded     = m_writer.extruder() != nullptr ? int(m_writer.extruder()->id()) : -1;
+            // A skirt round each object is laid by the first filament that visits one of the group's copies.
+            std::vector<unsigned int> order = layer_extruders;
+            if (print.skirt_per_object()) {
+                order.erase(std::remove_if(order.begin(), order.end(), [&](unsigned int filament) {
+                    const auto visits = by_extruder.find(filament);
+                    if (visits == by_extruder.end())
+                        return true;
+                    for (size_t i = 0; i < visits->second.size() && i < layers.size(); ++i) {
+                        const ObjectByExtruder &visit = visits->second[i];
+                        if ((!visit.islands.empty() || (visit.support != nullptr && !visit.support->empty())) && layers[i].original_object != nullptr &&
+                            std::any_of(group.instances.begin(), group.instances.end(), [&](const ObjectInstanceID &instance) {
+                                return instance.object_id == layers[i].original_object->id();
+                            }))
+                            return false;
+                    }
+                    return true;
+                }), order.end());
+                if (order.empty())
                     continue;
-
-                // Shared tool pass (S2): the skirt is a visit at the anchor Z, left by a lift; nothing if it prints nothing.
-                const SharedPassLayer saved_shared_pass = m_shared_pass_layer;
-                const coordf_t        saved_nominal_z   = m_nominal_z;
-                this->shared_pass_visit(print_z);
-                std::string skirt_gcode = generate_skirt(print, group.skirt, Point(0, 0), layer.object()->config().skirt_start_angle,
-                                                         layer_tools, layer, extruder_id, m_skirt_group_done[group_idx]);
-                if (m_shared_pass_layer.active) {
-                    if (skirt_gcode.empty()) {
-                        m_shared_pass_layer = saved_shared_pass;
-                        m_nominal_z         = saved_nominal_z;
-                    } else
-                        skirt_gcode += this->shared_pass_lift();
-                }
-                gcode += std::move(skirt_gcode);
+                loaded = int(order.front());
             }
+            if (const SkirtLayerFilament lays = skirt_layer_filament(print, m_nozzle_reach, group.skirt, first_loop, order, loaded, m_layer_index);
+                !lays.as_planned)
+                m_skirt_group_filament[group_idx] = int(lays.filament);
         }
+    // The skirts round the whole plate: before the tool change of the layer's first filament (moved off), or after the
+    // tool change of the filament that lays them instead.
+    const auto emit_combined_skirts = [&](unsigned int extruder_id, bool moved) {
+        if (print.skirt_per_object())
+            return;
+        for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
+            const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
+            if (group.skirt.empty() || moved != (m_skirt_group_filament[group_idx] >= 0) ||
+                (moved && unsigned(m_skirt_group_filament[group_idx]) != extruder_id))
+                continue;
+
+            std::optional<LayerTools> moved_tools;
+            if (moved) {
+                moved_tools.emplace(layer_tools);
+                moved_tools->extruders = { extruder_id };
+            }
+            // Shared tool pass (S2): the skirt is a visit at the anchor Z, left by a lift; nothing if it prints nothing.
+            const SharedPassLayer saved_shared_pass = m_shared_pass_layer;
+            const coordf_t        saved_nominal_z   = m_nominal_z;
+            this->shared_pass_visit(print_z);
+            std::string skirt_gcode = generate_skirt(print, group.skirt, Point(0, 0), layer.object()->config().skirt_start_angle,
+                                                     moved_tools ? *moved_tools : layer_tools, layer, extruder_id,
+                                                     m_skirt_group_done[group_idx], m_skirt_group_cut[group_idx]);
+            if (m_shared_pass_layer.active) {
+                if (skirt_gcode.empty()) {
+                    m_shared_pass_layer = saved_shared_pass;
+                    m_nominal_z         = saved_nominal_z;
+                } else
+                    skirt_gcode += this->shared_pass_lift();
+            }
+            gcode += std::move(skirt_gcode);
+        }
+    };
+    for (unsigned int extruder_id : layer_extruders) {
+        emit_combined_skirts(extruder_id, false);
 
         std::string gcode_toolchange;
         has_insert_timelapse_gcode |= m_farthest_point_timelapse.inserted_this_layer;
@@ -11281,6 +11152,8 @@ LayerResult GCode::process_layer(const Print& print,
         if (layer_tools.has_wipe_tower && m_wipe_tower)
             m_last_processor_extrusion_role = erWipeTower;
 
+        emit_combined_skirts(extruder_id, true);
+
         // Chameleon brim: print this extruder's foreign brim partitions (layer 0 only).
         // MUST run after the toolchange gcode above: this extruder isn't actually
         // active (loaded/primed) until gcode_toolchange has been appended, so emitting
@@ -11300,9 +11173,11 @@ LayerResult GCode::process_layer(const Print& print,
                 auto it = obj_entry->second.find(extruder_id);
                 if (it == obj_entry->second.end() || it->second.entities.empty())
                     continue;
+                ExtrusionEntityCollection        cut;
+                const ExtrusionEntityCollection& brim = this->brim_within_reach(print, extruder_id, it->second, {}, { obj->id() }, cut);
                 this->set_origin(0., 0.);
                 m_avoid_crossing_perimeters.use_external_mp();
-                for (const ExtrusionEntity* ee : it->second.entities)
+                for (const ExtrusionEntity* ee : brim.entities)
                     gcode += this->extrude_entity(*ee, "brim", this->process_flow_value(m_config.support_speed));
                 m_avoid_crossing_perimeters.use_external_mp(false);
                 m_avoid_crossing_perimeters.disable_once();
