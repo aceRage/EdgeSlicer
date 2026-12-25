@@ -2432,3 +2432,81 @@ TEST_CASE("Retracting for a banded Type 2 tower's crossings leaves every extrusi
         CHECK_THAT(retracting[i][3], Catch::Matchers::WithinAbs(primed[i][3], 1e-4));
     }
 }
+
+// ---------------------------------------------------------------------------------------------------
+// The speed set on the printer's screen (M220) and the heater across a tower change.
+
+static size_t count_lines(const std::vector<std::string> &lines, const std::string &command)
+{
+    return size_t(std::count_if(lines.begin(), lines.end(), [&command](const std::string &line) {
+        return line.rfind(command, 0) == 0 && (line.size() == command.size() || line[command.size()] == ' ');
+    }));
+}
+
+TEST_CASE("The tower only changes the speed override where the printer can restore it", "[WipeTower][Regression]")
+{
+    SECTION("no backup on the printer: the override is left alone") {
+        const std::string flavor     = GENERATE(as<std::string>{}, "klipper", "reprapfirmware");
+        const std::string tower_type = GENERATE(as<std::string>{}, "type1", "type2");
+        CAPTURE(flavor, tower_type);
+        DynamicPrintConfig config = two_filament_tower_config(flavor, false);
+        config.set_deserialize_strict({ { "wipe_tower_type", tower_type } });
+        const std::vector<std::string> lines = split_lines(slice_two_filament_tower(config));
+        CHECK(count_lines(lines, "; CP TOOLCHANGE START") > 10);
+        CHECK(std::none_of(lines.begin(), lines.end(), [](const std::string &line) { return line.rfind("M220", 0) == 0; }));
+    }
+    SECTION("Marlin and the U1: backed up, set and restored at every change") {
+        const std::string flavor = GENERATE(as<std::string>{}, "marlin", "marlin2", "klipper");
+        CAPTURE(flavor);
+        DynamicPrintConfig config = two_filament_tower_config(flavor, flavor == "klipper");
+        config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
+        const std::vector<std::string> lines = split_lines(slice_two_filament_tower(config));
+        const size_t set = count_lines(lines, "M220 S100");
+        CHECK(set > 10);
+        CHECK(count_lines(lines, "M220 B") == set);
+        CHECK(count_lines(lines, "M220 R") == set);
+    }
+}
+
+TEST_CASE("The tower keeps the first layer temperature of a filament with none for the other layers", "[WipeTower][Regression]")
+{
+    SECTION("after a tower interface") {
+        const std::string tower_type = GENERATE(as<std::string>{}, "type1", "type2");
+        const std::string cool_early = GENERATE(as<std::string>{}, "0", "1");
+        CAPTURE(tower_type, cool_early);
+        DynamicPrintConfig config = two_filament_tower_config("klipper", false);
+        config.set_deserialize_strict({
+            { "wipe_tower_type", tower_type },
+            { "wipe_tower_interface_temp", "1" },
+            { "wipe_tower_interface_trigger", "every_toolchange" },
+            { "enable_tower_interface_cooldown_during_tower", cool_early },
+            { "filament_tower_interface_print_temp", "250,250" },
+            { "nozzle_temperature_initial_layer", "215,225" },
+            { "nozzle_temperature", "0,0" },
+        });
+        std::map<int, size_t> temperatures;
+        for (const std::string &line : split_lines(wipe_tower_regions(slice_two_filament_tower(config))))
+            if (const int t = temp_of(line); t >= 0)
+                ++temperatures[t];
+        CHECK(temperatures[250] > 10);
+        CHECK(temperatures[215] > 10);
+        CHECK(temperatures[225] > 10);
+        CHECK(temperatures[0] == 0);
+    }
+    SECTION("at a change on a single nozzle") {
+        DynamicPrintConfig config = two_filament_tower_config("klipper", false);
+        config.set_deserialize_strict({
+            { "wipe_tower_type", "type2" },
+            { "single_extruder_multi_material", "1" },
+            { "nozzle_temperature_initial_layer", "200,240" },
+            { "nozzle_temperature", "0,240" },
+        });
+        std::map<int, size_t> temperatures;
+        for (const std::string &line : split_lines(wipe_tower_regions(slice_two_filament_tower(config))))
+            if (const int t = temp_of(line); t >= 0)
+                ++temperatures[t];
+        CHECK(temperatures[240] > 10);
+        CHECK(temperatures[200] > 10);
+        CHECK(temperatures[0] == 0);
+    }
+}

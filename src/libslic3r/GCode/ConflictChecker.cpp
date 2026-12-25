@@ -306,6 +306,30 @@ ConflictResultOpt ConflictChecker::find_inter_of_lines_in_diff_objs(PrintObjectP
         return {};
 }
 
+// The lines run along each other, printed on the same place: no farther than `threshold` (mm) apart, for more than
+// `threshold`. Lines that only meet end to end don't.
+static bool lines_overlap(const Line &l1, const Line &l2, double threshold)
+{
+    const Vec2d  v1   = l1.vector().cast<double>();
+    const Vec2d  v2   = l2.vector().cast<double>();
+    const double len1 = v1.norm();
+    const double len2 = v2.norm();
+    const double tol  = scale_(threshold);
+    // Cheap way out: the longer line's direction leaves the shorter one by more than the tolerance on both ends.
+    if (std::min(len1, len2) <= tol || std::abs(cross2(v1, v2)) > 2. * tol * std::max(len1, len2))
+        return false;
+    const Line  &base  = len1 >= len2 ? l1 : l2;
+    const Line  &other = len1 >= len2 ? l2 : l1;
+    const Vec2d  dir   = (len1 >= len2 ? v1 : v2) / std::max(len1, len2);
+    const Vec2d  a     = (other.a - base.a).cast<double>();
+    const Vec2d  b     = (other.b - base.a).cast<double>();
+    if (std::abs(cross2(dir, a)) > tol || std::abs(cross2(dir, b)) > tol)
+        return false;
+    const double from = std::max(0., std::min(dir.dot(a), dir.dot(b)));
+    const double to   = std::min(std::max(len1, len2), std::max(dir.dot(a), dir.dot(b)));
+    return to - from > tol;
+}
+
 ConflictComputeOpt ConflictChecker::line_intersect(const LineWithID &l1, const LineWithID &l2)
 {
     constexpr double SUPPORT_THRESHOLD = 100;  // this large almost disables conflict check of supports
@@ -313,20 +337,24 @@ ConflictComputeOpt ConflictChecker::line_intersect(const LineWithID &l1, const L
     if (l1._id == l2._id) { return {}; } // return true if lines are from same object
     Point inter;
     bool  intersect = l1._line.intersection(l2._line, &inter);
+    ExtrusionRole r1        = l1._role;
+    ExtrusionRole r2        = l2._role;
+    bool          both_support = r1 == ExtrusionRole::erSupportMaterial || r1 == ExtrusionRole::erSupportMaterialInterface || r1 == ExtrusionRole::erSupportTransition;
+    both_support = both_support && ( r2 == ExtrusionRole::erSupportMaterial || r2 == ExtrusionRole::erSupportMaterialInterface || r2 == ExtrusionRole::erSupportTransition);
 
     if (intersect) {
         double dist1 = std::min(unscale(Point(l1._line.a - inter)).norm(), unscale(Point(l1._line.b - inter)).norm());
         double dist2 = std::min(unscale(Point(l2._line.a - inter)).norm(), unscale(Point(l2._line.b - inter)).norm());
         double dist  = std::min(dist1, dist2);
-        ExtrusionRole r1        = l1._role;
-        ExtrusionRole r2        = l2._role;
-        bool          both_support = r1 == ExtrusionRole::erSupportMaterial || r1 == ExtrusionRole::erSupportMaterialInterface || r1 == ExtrusionRole::erSupportTransition;
-        both_support = both_support && ( r2 == ExtrusionRole::erSupportMaterial || r2 == ExtrusionRole::erSupportMaterialInterface || r2 == ExtrusionRole::erSupportTransition);
         if (dist > (both_support ? SUPPORT_THRESHOLD:OTHER_THRESHOLD)) {
             // the two lines intersects if dist>0.01mm for regular lines, and if dist>1mm for both supports
             return std::make_optional<ConflictComputeResult>(l1._id, l2._id);
         }
     }
+    // Edge: parts pushed into each other with their sides in line cross only at the ends of their walls, which doesn't
+    // count above, but print those sides over each other.
+    if (! both_support && lines_overlap(l1._line, l2._line, OTHER_THRESHOLD))
+        return std::make_optional<ConflictComputeResult>(l1._id, l2._id);
     return {};
 }
 
