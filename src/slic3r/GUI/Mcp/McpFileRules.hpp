@@ -35,9 +35,11 @@ inline constexpr bool kWindowsPaths = true;
 inline constexpr bool kWindowsPaths = false;
 #endif
 
-// The extensions (lower case, with the dot) each use takes. Left out on purpose: .obj (its mtllib line names another
-// file, which the reader looks for wherever the line says, another machine included), .zip and .zip.amf (archives),
-// .gcode and .gcode.3mf (sliced files, which open the G-code viewer), .svg, .glb and .gltf (not needed yet).
+// The extensions (lower case, with the dot) each use takes. Models: .stl .3mf .amf .step .stp .obj .gltf .glb, and
+// .fbx when the build has Assimp (SLIC3R_TEXTURE_IMPORT). An .obj, .gltf or .fbx names other files (mtl, image,
+// buffer, texture); their readers take only files inside the model's own folder, so no named file is looked for on
+// another machine. Left out on purpose: .zip and .zip.amf (archives), .gcode and .gcode.3mf (sliced files, which
+// open the G-code viewer), .svg.
 const std::vector<std::string>& read_extensions(FileUse use);
 
 // Is this UTF-8 text a path the command may hand to the file system? Codes: empty_path, invalid_path (a control

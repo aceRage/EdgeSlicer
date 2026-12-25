@@ -171,6 +171,8 @@ private:
     // The extrusion role the G-code is at while it is parsed (role tags are written only when the role changes, so
     // a layer can start without one).
     uint8_t                     m_parse_role { 0 };
+    // Edge: and the height of the last height tag (mm), for the filament's adaptive flow table. 0 before the first one.
+    float                       m_parse_layer_height { 0.f };
     // Edge (consistent layer time PR 4): the parse is between the time tower's CLT_PACE tags.
     bool                        m_parse_pace { false };
     // Object filament overrides PR 2: the flow cap (mm3/s) of the object the parse is in, from its tag; < 0 = the
@@ -193,6 +195,7 @@ private:
         std::map<std::string, std::pair<size_t, std::string>> motion_settings;
         size_t                                                motion_settings_count;
         uint8_t                                               parse_role;
+        float                                                 parse_layer_height;
     };
     std::vector<HeldLayer>                m_clt_held;
     std::vector<ConsistentLayerTimeProbe> m_clt_probes;

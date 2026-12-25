@@ -208,6 +208,8 @@ struct CoolingLine
     // it with its DWELL line's shuttle (MinLayerTimePause::shuttle_wait_gcode()) of clt_wait seconds.
     uint8_t clt_wait_state { 0 };
     float   clt_wait { 0.f };
+    // Edge: a speed block's height tag (mm), for the filament's adaptive flow table.
+    float   layer_height { 0.f };
     // Edge (consistent layer time): a speed block of an inner feature (inner wall, sparse or internal solid infill,
     // support body) the mode may retime, and the filament the block extrudes (mm of E), for its volumetric cap.
     bool    clt_eligible { false };
@@ -542,7 +544,7 @@ std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, b
         // layer is solved. Each layer is parsed and probed as it comes and held back, with the parse state it started
         // from; the last layer plans the target and cools them all, in order.
         if (m_clt_auto && ! m_clt_auto_done) {
-            HeldLayer held{ std::string(), layer_id, m_current_pos, m_motion_settings, m_motion_settings_count, m_parse_role };
+            HeldLayer held{ std::string(), layer_id, m_current_pos, m_motion_settings, m_motion_settings_count, m_parse_role, m_parse_layer_height };
             std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(m_gcode, m_current_pos);
             ConsistentLayerTimeProbe probe;
             probe.controlled = this->consistent_layer_time_from_start(layer_id) && m_timed_from != std::string::npos;
@@ -588,6 +590,7 @@ std::string CoolingBuffer::finish_consistent_layer_time_auto()
         m_motion_settings       = std::move(held.motion_settings);
         m_motion_settings_count = held.motion_settings_count;
         m_parse_role            = held.parse_role;
+        m_parse_layer_height    = held.parse_layer_height;
         m_gcode                 = std::move(held.gcode);
         // A layer the mode does not control keeps the constant target: consistent_layer_time_controls() then
         // leaves it to the start layer as with a manual target.
@@ -664,6 +667,7 @@ double CoolingBuffer::layer_time_off(const std::string &gcode)
     const size_t                                          timed_from = m_timed_from;
     std::string                                           setup      = m_timer_setup;
     const uint8_t                                         role       = m_parse_role;
+    const float                                           height     = m_parse_layer_height;
     const bool                                            pace       = m_parse_pace;
     std::map<std::string, std::pair<size_t, std::string>> motion     = std::move(m_motion_settings);
     const size_t                                          count      = m_motion_settings_count;
@@ -685,6 +689,7 @@ double CoolingBuffer::layer_time_off(const std::string &gcode)
     m_timed_from            = timed_from;
     m_timer_setup           = std::move(setup);
     m_parse_role            = role;
+    m_parse_layer_height    = height;
     m_parse_pace            = pace;
     m_motion_settings       = std::move(motion);
     m_motion_settings_count = count;
@@ -901,6 +906,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
         if (sline.size() > 1 && sline.front() == ';')
             if (const ExtrusionRole role = role_of_tag_line(sline); role != erNone)
                 m_parse_role = uint8_t(role);
+        read_layer_height_tag(sline, m_parse_layer_height);
         if (boost::starts_with(sline, "G0 "))
             line.type = CoolingLine::TYPE_G0;
         else if (boost::starts_with(sline, "G1 "))
@@ -988,6 +994,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 line.clt_eligible = ! external_perimeter && ! (line.type & CoolingLine::TYPE_ZAA_SCALED) &&
                                     ! boost::contains(sline, CLT_FIXED_SPEED_MARKER) &&
                                     consistent_layer_time_role(ExtrusionRole(m_parse_role));
+                line.layer_height     = m_parse_layer_height;
                 active_speed_modifier = adjustment->lines.size();
             }
             if ((line.type & CoolingLine::TYPE_G92) == 0) {
@@ -1347,6 +1354,9 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
         const double       filament_max_vol = get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
         const double       diameter = m_config.filament_diameter.get_at(filament);
         const double       area     = 0.25 * PI * diameter * diameter;
+        // Edge: the filament's own speed limit (mm/s, 0 = none) caps a speed-up too.
+        const double            max_print_speed = ResolvedFilamentFlow::uncached_max_print_speed(m_config, filament);
+        const AdaptiveFlowTable flow_table      = ResolvedFilamentFlow::uncached_adaptive_table(m_config, filament);
         for (CoolingLine &line : adj.lines) {
             if (! line.clt_eligible || ! (line.type & CoolingLine::TYPE_ADJUSTABLE) || line.length <= 0.f || line.feedrate <= 0.f ||
                 line.time <= 0.f || line.line_start < m_timed_from)
@@ -1361,6 +1371,10 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
                 if (mm3_per_mm > 0.)
                     cap = std::max(line.feedrate, float(max_vol / mm3_per_mm));
             }
+            if (max_print_speed > 0.)
+                cap = std::max(line.feedrate, std::min(cap, float(max_print_speed)));
+            if (! flow_table.empty() && area > 0. && line.extruded > 0.f)
+                cap = std::max(line.feedrate, std::min(cap, float(flow_table.max_flow_at(line.layer_height) * line.length / (line.extruded * area))));
             eligible.push_back({ &line, line.feedrate, cap, adj.slow_down_min_speed });
         }
     }
@@ -1548,7 +1562,11 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
             const std::optional<MinLayerTimePause::ShuttleSpan> span =
                 dwell == std::string_view::npos ? std::nullopt : MinLayerTimePause::parse_shuttle_span(block.substr(dwell, block.find('\n', dwell) - dwell));
             if (span) {
-                const std::string first = MinLayerTimePause::shuttle_wait_gcode(*span, float(result.wait));
+                // PR 8: timed with the nozzle temperature dip's lines, as they are written (the shuttle in two parts).
+                const std::optional<MinLayerTimePause::Dip> dip =
+                    MinLayerTimePause::parse_dip(block.substr(dwell, block.find('\n', dwell) - dwell));
+                const std::string first = MinLayerTimePause::shuttle_wait_gcode(*span, float(result.wait)).empty() ? std::string() :
+                                          MinLayerTimePause::wait_dwell_gcode(span, dip, float(result.wait), m_config.gcode_flavor.value);
                 if (! first.empty()) {
                     const double t_with  = double(this->estimate_layer_time(gcode, per_extruder_adjustments, true, &first));
                     const float  seconds = float(std::max(0., result.wait - (t_with - result.time)));
@@ -2017,16 +2035,20 @@ std::string CoolingBuffer::apply_layer_cooldown(
             const size_t dwell_len = dwell_pos == std::string_view::npos ? 0 :
                                      (dwell_nl == std::string_view::npos ? block.size() : dwell_nl + 1) - dwell_pos;
             std::string dwell;
-            if (line->clt_wait_state == 3) {
-                // Edge (consistent layer time PR 5, D10): the wait as a travel over the time tower, no extrusion.
-                if (dwell_pos != std::string_view::npos)
-                    if (const auto span = MinLayerTimePause::parse_shuttle_span(block.substr(dwell_pos, dwell_len)); span)
-                        dwell = MinLayerTimePause::shuttle_wait_gcode(*span, line->clt_wait);
-                if (dwell.empty())
-                    dwell = MinLayerTimePause::wait_gcode(line->clt_wait);
+            if (line->clt_wait_state == 1 || line->clt_wait_state == 3) {
+                // Edge (consistent layer time PR 5, D10): state 3, the wait as a travel over the time tower, no extrusion
+                // (a G4 when the span is too short). PR 8: with the nozzle temperature dip its DWELL line carries.
+                std::optional<MinLayerTimePause::ShuttleSpan> span;
+                std::optional<MinLayerTimePause::Dip>         dip;
+                if (dwell_pos != std::string_view::npos) {
+                    const std::string_view dwell_line = block.substr(dwell_pos, dwell_len);
+                    if (line->clt_wait_state == 3)
+                        span = MinLayerTimePause::parse_shuttle_span(dwell_line);
+                    dip = MinLayerTimePause::parse_dip(dwell_line);
+                }
+                dwell = MinLayerTimePause::wait_dwell_gcode(span, dip, line->clt_wait, m_config.gcode_flavor.value);
             } else
-                dwell = line->clt_wait_state == 1 ? MinLayerTimePause::wait_gcode(line->clt_wait) :
-                        line->clt_wait_state == 2 ? std::string() :
+                dwell = line->clt_wait_state == 2 ? std::string() :
                                                     MinLayerTimePause::dwell_gcode(line->pause_target, layer_time);
             if (! dwell.empty()) {
                 if (dwell_pos != std::string_view::npos) {

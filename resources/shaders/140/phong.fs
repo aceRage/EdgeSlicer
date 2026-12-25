@@ -7,6 +7,8 @@ const vec3 ZERO = vec3(0.0, 0.0, 0.0);
 //const vec3 GREY = vec3(0.9, 0.9, 0.9);
 const vec3 ORANGE = vec3(0.8, 0.4, 0.0);
 const vec3 LightRed = vec3(0.78, 0.0, 0.0);
+// the color the overhangs are marked with; unset (0) keeps LightRed
+uniform vec3 overhang_color;
 const vec3 LightBlue = vec3(0.73, 1.0, 1.0);
 const float EPSILON = 0.0001;
 
@@ -97,11 +99,6 @@ uniform vec3      draw_field_size;
 uniform float color_clip_side_alpha_1;
 uniform float color_clip_side_alpha_2;
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    uniform sampler2D environment_tex;
-    uniform bool use_environment_tex;
-#endif // ENABLE_ENVIRONMENT_MAP
-
 uniform PrintVolumeDetection print_volume;
 
 in vec3 clipping_planes_dots;
@@ -115,7 +112,8 @@ in vec3 eye_position;
 out vec4 out_color;
 
 // Orca #14702: depth-based shadow map (object-on-object and self shadows). shadow_intensity == 0
-// disables it. The C++ side binds the map on texture unit 5 (units 3 and 4 are the cut gizmo's).
+// disables it. The C++ side binds the map on texture unit 5 (units 3 and 4 are the cut gizmo's;
+// unit 6 holds the realistic view environment map).
 uniform sampler2D shadow_map;
 uniform mat4 shadow_light_vp;
 uniform float shadow_intensity;
@@ -131,6 +129,21 @@ vec3 key_light_dir()
 {
     return use_custom_key_light ? normalize(custom_key_light_dir) : LIGHT_TOP_DIR;
 }
+
+// ORCA: realistic view - a studio environment reflected on the objects. env_map is an equirectangular
+// (latitude-longitude) image with world +Z at its top row; env_view_to_world turns eye-space directions
+// into world ones, so the environment stays fixed in the scene while the camera turns.
+uniform sampler2D env_map;
+uniform bool use_env_map;
+uniform mat3 env_view_to_world;
+// An orthographic camera's view rays are parallel, along eye-space +Z, so a flat face reflects one direction.
+uniform bool env_ortho;
+// Share of the reflection facing the surface and at grazing angles, as glossy plastic.
+#define ENV_REFLECTANCE         0.18
+#define ENV_REFLECTANCE_GRAZING 0.75
+// Widens the footprint the mip level is chosen for, blurring the reflection a little as on a glossy rather
+// than a mirror finish.
+#define ENV_BLUR                2.0
 
 // Orca #14702: a lighting multiplier in [1 - shadow_intensity, 1]: < 1 where the fragment is
 // occluded from the light in the shadow map.
@@ -190,6 +203,35 @@ vec3 compute_window_reflection(vec3 normal, vec3 view_dir)
     return vec3(intensity);
 }
 
+// rgb = the environment reflected by the surface, a = the share of the light it reflects, which the
+// diffuse color gives up.
+vec4 env_reflection(vec3 normal, vec3 view_dir)
+{
+    vec3 r = normalize(env_view_to_world * reflect(-view_dir, normal));
+    // atan(0, 0) is undefined: straight up or down, any longitude is the same point of the map.
+    float lon = (abs(r.x) + abs(r.y) > 1e-6) ? atan(r.y, r.x) : 0.0;
+    vec2 uv = vec2(lon * 0.15915494 + 0.5, acos(clamp(r.z, -1.0, 1.0)) * 0.31830989);
+    // The longitude jumps from 1 to 0 at the back of the map; derivatives taken across the jump would pick the
+    // smallest mip level and draw a line there. Each one is taken instead of whichever of it and a longitude with
+    // its jump on the opposite side changes less. All derivatives are taken before choosing, in uniform control flow.
+    float u_alt = fract(uv.x + 0.5);
+    vec2 dx = vec2(dFdx(uv.x), dFdx(uv.y));
+    vec2 dy = vec2(dFdy(uv.x), dFdy(uv.y));
+    float dx_alt = dFdx(u_alt);
+    float dy_alt = dFdy(u_alt);
+    if (abs(dx_alt) < abs(dx.x)) dx.x = dx_alt;
+    if (abs(dy_alt) < abs(dy.x)) dy.x = dy_alt;
+    // The map stretches a row toward the poles, where the longitude changes fast yet its texels hardly do.
+    float stretch = sqrt(max(1.0 - r.z * r.z, 0.0));
+    dx.x *= stretch;
+    dy.x *= stretch;
+    vec3 env = textureGrad(env_map, uv, dx * ENV_BLUR, dy * ENV_BLUR).rgb;
+    // The back of a surface, seen where a mesh is open, reflects as its front does.
+    float fresnel = pow(1.0 - min(abs(dot(normal, view_dir)), 1.0), 5.0);
+    float k = mix(ENV_REFLECTANCE, ENV_REFLECTANCE_GRAZING, fresnel);
+    return vec4(env * k, k);
+}
+
 void main()
 {
     if (any(lessThan(clipping_planes_dots, ZERO)))
@@ -246,7 +288,8 @@ void main()
          }
          else if( world_normal_z < slope.normal_z - EPSILON)
          {
-                color.rgb = color.rgb * 0.5 + LightRed * 0.5;
+                vec3 mark = dot(overhang_color, overhang_color) > 0.0 ? overhang_color : LightRed;
+                color.rgb = color.rgb * 0.5 + mark * 0.5;
                 color.a = 0.8;
          }
     }
@@ -280,14 +323,17 @@ void main()
     vec3 half_front = normalize(LIGHT_FRONT_DIR + view_dir);
     specular += LIGHT_FRONT_SPECULAR * pow(max(dot(normal, half_front), 0.0), LIGHT_FRONT_SHININESS);
     vec3 window_reflection = compute_window_reflection(normal, view_dir);
+    // The environment map, when on, replaces the window reflection.
+    vec3 reflection = window_reflection;
+    float diffuse_share = 1.0;
+    if (use_env_map) {
+        vec4 env = env_reflection(normal, env_ortho ? vec3(0.0, 0.0, 1.0) : view_dir);
+        reflection = env.rgb;
+        diffuse_share = 1.0 - env.a;
+    }
 
     // SSAO is applied in a post-process pass; the base lighting stays as it is here.
     float shade = shadow_shade();
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    if (use_environment_tex)
-        out_color = vec4(clamp((0.45 * texture(environment_tex, normalize(eye_normal).xy * 0.5 + 0.5).xyz + window_reflection + 0.8 * color.rgb * diffuse) * PHONG_BRIGHTNESS * shade, vec3(0.0), vec3(1.0)), color.a);
-    else
-#endif
-        out_color = vec4(clamp((vec3(specular) + window_reflection + color.rgb * diffuse) * PHONG_BRIGHTNESS * shade, vec3(0.0), vec3(1.0)), color.a);
+    out_color = vec4(clamp((vec3(specular) + reflection + color.rgb * diffuse * diffuse_share) * PHONG_BRIGHTNESS * shade, vec3(0.0), vec3(1.0)), color.a);
 }

@@ -4,6 +4,7 @@
 #include "libslic3r.h"
 #include "ExPolygon.hpp"
 #include "GCodeWriter.hpp"
+#include "InfillVibration.hpp"
 #include "Layer.hpp"
 #include "Point.hpp"
 #include "PlaceholderParser.hpp"
@@ -336,6 +337,10 @@ bool height_slowdown_role(ExtrusionRole role);
 HeightSlowdown height_slowdown_limits(bool enabled, double start_height, double end_height, double start_speed, double end_speed,
                                       double start_acc, double end_acc, double print_z);
 
+// The exclude-object label for one instance, with the characters Klipper cannot parse replaced.
+// GCode::instance_name() caches the result per instance.
+std::string get_instance_name(const PrintObject *object, size_t inst_id);
+
 class GCode {
 
 public:
@@ -404,6 +409,9 @@ public:
     // Process a template through the placeholder parser, collect error messages to be reported
     // inside the generated string and after the G-code export finishes.
     std::string     placeholder_parser_process(const std::string &name, const std::string &templ, unsigned int current_extruder_id, const DynamicConfig *config_override = nullptr);
+    // Tag custom G-code inside a layer for the layer time speed smoothing, which leaves its speeds alone and removes the
+    // tags. Unchanged when that stage does not rewrite the layers.
+    std::string     tag_custom_gcode(std::string gcode) const;
     bool            enable_cooling_markers() const { return m_enable_cooling_markers; }
     std::string     extrusion_role_to_string_for_parser(const ExtrusionRole &);
 
@@ -601,8 +609,15 @@ private:
     std::optional<Vec2d> time_tower_wait_point(const Print &print);
     // Edge (consistent layer time PR 5, D10): tower_shuttle lets a wait over the time tower travel slowly over it with no
     // extrusion instead of standing (the DWELL tag line carries the span, CoolingBuffer writes the moves).
+    // Edge (consistent layer time PR 8): clt_dip lets the wait carry the nozzle temperature dip (the time tower is printed
+    // after it); consistent_layer_time_dip() decides whether it does.
     std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false);
+                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false,
+                                           bool clt_dip = false);
+    // The nozzle temperature dip for a consistent layer time wait of this extruder (filament), or none: dip 0, a Bambu
+    // Lab printer (design 8.4, v1), a calibration print, a print mode, the filament still at its first layer temperature,
+    // a hotend cooling or heating rate that is missing or 0, or no room above the filament's lowest temperature.
+    std::optional<MinLayerTimePause::Dip> consistent_layer_time_dip(const Print &print, unsigned int extruder_id) const;
     // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
     // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
     // and export G-code into file.
@@ -739,7 +754,7 @@ private:
 		const size_t                     				 single_object_instance_idx);
 
     std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
-    std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
+    std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing, bool waves = false);
     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
 
     // BBS
@@ -920,6 +935,8 @@ private:
     std::unique_ptr<MinLayerTimePause::Sites>      m_min_layer_pause_sites;
     // After CoolingBuffer / before FanMover. Null when mode is Off (streaming, no extra buffer).
     std::unique_ptr<LayerTimeSpeedSmoothingFilter> m_layer_time_speed_smoothing;
+    // True while a layer pipeline runs: the G-code generated then goes through that stage, the rest straight to the file.
+    bool                                           m_in_layer_pipeline { false };
     std::unique_ptr<SpiralVase>                    m_spiral_vase;
     // Edge (consistent layer time): see consistent_layer_time_target(). Set in _do_export before the CoolingBuffer.
     float                                          m_consistent_layer_time_target { 0.f };
@@ -971,6 +988,8 @@ private:
     std::pair<const PrintObject*, Point> m_last_obj_copy;
 
     int m_timelapse_warning_code = 0;
+    // The sparse infill of this export that makes the printer vibrate; read-only on the G-code. Fed by _extrude().
+    InfillVibrationCheck m_infill_vibration;
     bool m_support_traditional_timelapse = true;
     // BBS: this export gets Bambu's idle-nozzle pre-cooling (GCode/PreCoolingInjector); set in _do_export.
     bool m_pre_cooling_markers = false;
@@ -1062,9 +1081,11 @@ private:
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction
     // state on its (single-extruder-multi-material) H2C / H2D profiles. Tracked here for the change_filament
-    // template only; the writer's own retract / unretract bookkeeping is unchanged.
+    // template only; the writer's own retract / unretract bookkeeping is unchanged. Not on the printers of
+    // track_retraction_per_path(), where the writer itself knows.
     std::vector<double> m_parked_retracted;
     double incoming_extruder_retracted_length(int previous_filament, unsigned int new_filament);
+    void track_retraction_per_path();
     // Ultra (H2C 3MF schema): the order filaments were entered, and the logical nozzle each
     // entry ran on. BambuStudio records these on GCode and copies them to GCodeProcessorResult
     // for Metadata/filament_sequence.json; the H2C reads the nozzle order from there.
@@ -1123,7 +1144,43 @@ private:
     // the highest-temperature filament of a compatible mixed first layer (e.g. PLA + TPU).
     int get_bed_temperature_max(const Print& print, const bool is_first_layer) const;
 
-    std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
+    struct OverhangRampPath;
+    std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1,
+                         const OverhangRampPath *ramp = nullptr);
+    // The speeds and the flow a path prints with (path_speed()), as _extrude_moves() writes them.
+    struct PathSpeed
+    {
+        double                      speed { 0. };                 // mm/s, the path's own speed after every cap
+        const char                 *setting { nullptr };          // the option it was read from, for the feedrate guard
+        bool                        was_invalid { false };        // that option held no usable speed
+        double                      mm3_per_mm { 0. };
+        double                      e_per_mm { 0. };
+        double                      filament_max_volumetric_speed { 0. };
+        bool                        variable { false };           // laid point by point, at the speeds of `points`
+        bool                        overhang_fan_active { false };
+        std::vector<ProcessedPoint> points;                       // a point's speed is that of the move leaving it
+    };
+    PathSpeed   path_speed(const ExtrusionPath &path, double speed, const HeightSlowdown &height_slowdown);
+    std::string _extrude_moves(std::string gcode, const ExtrusionPath &path, const std::string &description, const PathSpeed &path_speed,
+                               unsigned int acceleration_i, const OverhangRampPath *ramp, unsigned int path_acceleration,
+                               bool ramp_changed_acceleration);
+    // Acceleration near overhangs (overhang_ramp_acceleration): one path of an outer wall, with its speeds decided before
+    // the wall is written and the zones of the lower acceleration cut into its moves.
+    struct OverhangRampPath
+    {
+        PathSpeed         speed;
+        unsigned int      acceleration { 0 }; // mm/s^2, in the zones; a path with a lower one keeps its own
+        std::vector<char> in_zone;            // per move; a single entry is for the whole path
+        std::vector<double> cut_off;          // per move, mm from its end to the end of the move it was cut from
+        Points            points;             // a constant-speed path the zones cut: laid as straight moves over these
+        bool              restate { false };  // write the acceleration even if the writer thinks it is in force
+        bool              last { false };     // the wall ends here: back to the path's own acceleration
+    };
+    // One entry per path, `speeds` as passed to _extrude(); empty when the setting is off or does not apply.
+    std::vector<OverhangRampPath> plan_overhang_ramp(const std::vector<const ExtrusionPath *> &paths, const std::vector<double> &speeds,
+                                                     bool closed);
+    // The Z of a scarf joint's path where it has risen by z_ratio of the layer height.
+    double      sloped_path_z(const ExtrusionPathSloped &path, double z_ratio) const;
     bool _needSAFC(const ExtrusionPath &path);
 
     // The acceleration of first-layer travels: Bambu Studio 2.9.1's initial_layer_travel_acceleration when it is set

@@ -11,6 +11,7 @@
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/RemoteAccess.hpp"
@@ -148,6 +149,9 @@ bool AutomationRuntime::start(std::string& err)
         m_core->set_runtime(this);
         BOOST_LOG_TRIVIAL(info) << "Automation runtime started";
     }
+    // Canvas ImGui items are recorded only while the MCP runtime is up, so widget_list can name them.
+    if (wxGetApp().imgui() != nullptr)
+        wxGetApp().imgui()->set_item_recording(true);
     return true;
 }
 
@@ -156,6 +160,8 @@ void AutomationRuntime::stop()
     if (m_core == nullptr || m_stopping.exchange(true))
         return;
     BOOST_LOG_TRIVIAL(info) << "Automation runtime stopping";
+    if (wxGetApp().imgui() != nullptr)
+        wxGetApp().imgui()->set_item_recording(false);
     if (m_ready_timer)
         m_ready_timer->Stop();
     // Wake everything that waits, so running calls return.

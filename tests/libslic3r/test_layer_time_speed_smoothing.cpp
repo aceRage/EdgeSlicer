@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -628,6 +629,109 @@ TEST_CASE("Layer time speed smoothing: volumetric clamp caps F_new", "[LayerTime
     REQUIRE(f_new < 6000);
 }
 
+TEST_CASE("Layer time speed smoothing: the first filament's limits hold before any tool change", "[LayerTimeSpeedSmoothing][GCode][FirstFilament]")
+{
+    PrintConfig cfg;
+    cfg.layer_time_speed_smoothing.value     = ltssmSpeedUpAll;
+    cfg.layer_time_speed_max_variation.value = 25.;
+    cfg.layer_time_speed_max_speedup.value   = 100.;
+    cfg.filament_diameter.values             = { 1.75, 1.75 };
+    // 0.4 mm of filament on 10 mm is 0.0962 mm3/mm: 1000 mm/min is 1.6 mm3/s, the limits are at 624000 and 1247 mm/min.
+    cfg.filament_max_volumetric_speed.values = { 1000., 2. };
+    cfg.use_relative_e_distances.value       = true;
+    cfg.slow_down_for_layer_cooling.values   = { false, false };
+    cfg.slow_down_layer_time.values          = { 0., 0. };
+    cfg.slow_down_min_speed.values           = { 0., 0. };
+
+    LayerTimeSpeedSmoothingFilter filter(cfg);
+    // The speed of the long last layer's first lines, and of its lines after a "T0".
+    auto print = [&filter]() {
+        auto lines = [](int repeats) {
+            std::string g = "G92 X0\n;TYPE:Sparse infill\n";
+            for (int i = 0; i < repeats; ++i)
+                g += g1_x(10. * (i + 1), 0.4, 1000);
+            return g;
+        };
+        REQUIRE(filter.process_layer(lines(2), 0, false).empty());
+        REQUIRE(filter.process_layer(lines(2), 1, false).empty());
+        const std::string out  = filter.process_layer(lines(20) + "T0\n" + lines(20), 2, true);
+        const std::string last = out.substr(out.rfind("LAYER_TIME_SPEED_SMOOTH"));
+        return std::make_pair(feedrate_of(last, "G1 X10"), feedrate_of(last, "T0"));
+    };
+
+    // Told nothing, the filter starts with filament 1.
+    CHECK(print() == std::make_pair(2000, 2000));
+    // On filament 2 its limit holds until the tool change.
+    filter.set_current_extruder(1);
+    CHECK(print() == std::make_pair(1247, 2000));
+    // The next object (print by object) starts with its own first filament, not with the last one's.
+    CHECK(print() == std::make_pair(1247, 2000));
+    filter.reset();
+    filter.set_current_extruder(0);
+    CHECK(print() == std::make_pair(2000, 2000));
+}
+
+TEST_CASE("Layer time speed smoothing: a manual filament change switches the limits", "[LayerTimeSpeedSmoothing][GCode][ManualFilamentChange]")
+{
+    PrintConfig cfg;
+    cfg.layer_time_speed_smoothing.value     = ltssmSpeedUpAll;
+    cfg.layer_time_speed_max_variation.value = 25.;
+    cfg.layer_time_speed_max_speedup.value   = 100.;
+    cfg.filament_diameter.values             = { 1.75, 1.75 };
+    // As above: the limits are at 624000 and 1247 mm/min.
+    cfg.filament_max_volumetric_speed.values = { 1000., 2. };
+    cfg.use_relative_e_distances.value       = true;
+    cfg.slow_down_for_layer_cooling.values   = { false, false };
+    cfg.slow_down_layer_time.values          = { 0., 0. };
+    cfg.slow_down_min_speed.values           = { 0., 0. };
+
+    // The speeds before and after the change, for a print that starts with filament `first`.
+    auto print = [&cfg](const std::string &change, unsigned int first = 0, const std::vector<int> &output_tool_filaments = {}) {
+        LayerTimeSpeedSmoothingFilter filter(cfg);
+        filter.set_current_extruder(first);
+        filter.set_output_tool_filaments(output_tool_filaments);
+        auto lines = [](int repeats) {
+            std::string g = "G92 X0\n;TYPE:Sparse infill\n";
+            for (int i = 0; i < repeats; ++i)
+                g += g1_x(10. * (i + 1), 0.4, 1000);
+            return g;
+        };
+        REQUIRE(filter.process_layer(lines(2), 0, false).empty());
+        REQUIRE(filter.process_layer(lines(2), 1, false).empty());
+        const std::string out  = filter.process_layer(lines(20) + change + "; CHANGED\n" + lines(20), 2, true);
+        const std::string last = out.substr(out.rfind("LAYER_TIME_SPEED_SMOOTH"));
+        return std::make_pair(feedrate_of(last, "G1 X10"), feedrate_of(last, "; CHANGED"));
+    };
+    const auto        to_2      = std::make_pair(2000, 1247);
+    const auto        to_1      = std::make_pair(1247, 2000);
+    const auto        stays_1   = std::make_pair(2000, 2000);
+    const std::string tag_start = std::string(LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_START_TAG) + "\n";
+    const std::string tag_end   = std::string(LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_END_TAG) + "\n";
+
+    cfg.manual_filament_change.value = true;
+    CHECK(print("; MANUAL_TOOL_CHANGE T1\n") == to_2);
+    CHECK(print("; MANUAL_TOOL_CHANGE T0\n", 1) == to_1);
+    // As written with verbose G-code.
+    CHECK(print("; MANUAL_TOOL_CHANGE T1 ; change extruder\n") == to_2);
+    // After the change filament G-code, or in it.
+    CHECK(print(tag_start + "M600\n" + tag_end + "; MANUAL_TOOL_CHANGE T1\n") == to_2);
+    CHECK(print(tag_start + "M600\n; MANUAL_TOOL_CHANGE T1\n" + tag_end) == to_2);
+    // Next to a tool command of the change filament G-code's own.
+    CHECK(print("T1\n; MANUAL_TOOL_CHANGE T1\n") == to_2);
+    // The comment names the G-code's tool: with the filaments swapped, tool 0 prints filament 2.
+    CHECK(print("; MANUAL_TOOL_CHANGE T0\n", 0, { 1, 0 }) == to_2);
+    CHECK(print("; MANUAL_TOOL_CHANGE T1\n", 0, { 1, 0 }) == stays_1);
+    // Not a change to filament 2.
+    CHECK(print("; MANUAL_TOOL_CHANGE T0\n") == stays_1);
+    CHECK(print("; MANUAL_TOOL_CHANGE\n") == stays_1);
+    CHECK(print("; T1\n") == stays_1);
+
+    // Without the option it is a comment like any other.
+    cfg.manual_filament_change.value = false;
+    CHECK(print("; MANUAL_TOOL_CHANGE T1\n") == stays_1);
+    CHECK(print("T1\n") == to_2);
+}
+
 TEST_CASE("Layer time speed smoothing: cooling floor stops a speed-up", "[LayerTimeSpeedSmoothing][GCode]")
 {
     PrintConfig cfg;
@@ -1094,4 +1198,175 @@ TEST_CASE("Layer time speed smoothing: eligible-only bisection reaches an in-ran
     // 1800 * 7/3 = 4200.
     REQUIRE(feedrate_of(bodies[2], "TYPE:Sparse infill") == 4200);
     REQUIRE(count_of(bodies[2], "F4200") == 21);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Absolute E: the same layers have to come out with the same speeds as with relative E.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// A layer of `repeats` moves of 10 mm, each extruding 0.25 mm of filament, then a retraction, the E reset the writer
+// adds after it with absolute E, a travel and the unretraction. The E steps are exact in binary.
+std::string layer_with_e(bool relative_e, int repeats, const std::string &role)
+{
+    std::ostringstream oss;
+    double             e = 0.;
+    const auto extrude = [&](double de) { e += de; oss << " E" << (relative_e ? de : e); };
+    oss << "G92 X0\n;TYPE:" << role << "\nG1 F6000\n";
+    for (int i = 0; i < repeats; ++i) {
+        oss << "G1 X" << 10 * (i + 1);
+        extrude(0.25);
+        oss << "\n";
+    }
+    oss << "G1";
+    extrude(-0.5);
+    oss << " F1800\n";
+    if (!relative_e)
+        oss << "G92 E0\n";
+    e = 0.;
+    oss << "G1 X0 F9000\nG1";
+    extrude(0.5);
+    oss << " F1800\n";
+    if (!relative_e)
+        oss << "G92 E0\n";
+    return oss.str();
+}
+
+// The output without the E words and the E resets, which are all that may differ.
+std::string without_e(const std::string &gcode)
+{
+    std::string        out;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind("G92 E", 0) == 0)
+            continue;
+        if (const size_t e = line.find(" E"); line.rfind("G1", 0) == 0 && e != std::string::npos) {
+            const size_t end = line.find(' ', e + 1);
+            line.erase(e, end == std::string::npos ? std::string::npos : end - e);
+        }
+        out += line + "\n";
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Layer time speed smoothing: absolute E gives the same speeds as relative E", "[LayerTimeSpeedSmoothing][GCode][AbsoluteE]")
+{
+    const LayerTimeSpeedSmoothMode mode = GENERATE(ltssmSpeedUpExcludeOuter, ltssmSpeedUpAll, ltssmSlowDown);
+    // 0.25 mm of 1.75 mm filament on 10 mm is 0.0601 mm3/mm: at 100 mm/s 6 mm3/s. The low limit caps the speed-up.
+    const double max_volumetric_speed = GENERATE(8., 1000.);
+    const std::string role            = GENERATE(std::string("Sparse infill"), std::string("Outer wall"));
+    CAPTURE(int(mode), max_volumetric_speed, role);
+
+    const auto smoothed = [&](bool relative_e) {
+        PrintConfig cfg;
+        cfg.layer_time_speed_smoothing.value         = mode;
+        cfg.layer_time_speed_max_variation.value     = 25.;
+        cfg.layer_time_speed_max_speedup.value       = 100.;
+        cfg.layer_time_speed_max_slowdown.value      = 100.;
+        cfg.layer_time_speed_max_time_increase.value = 100.;
+        cfg.layer_time_speed_slowdown_scope.value    = ltssAll;
+        cfg.filament_diameter.values                 = { 1.75 };
+        cfg.filament_max_volumetric_speed.values     = { max_volumetric_speed };
+        cfg.use_relative_e_distances.value           = relative_e;
+        cfg.slow_down_for_layer_cooling.values       = { false };
+        cfg.slow_down_layer_time.values              = { 0. };
+        cfg.slow_down_min_speed.values               = { 10. };
+
+        LayerTimeSpeedSmoothingFilter filter(cfg);
+        // Short, long and short layers, so every mode has one to change.
+        const int repeats[] = { 20, 20, 40, 10, 20, 20 };
+        for (size_t i = 0; i + 1 < std::size(repeats); ++i)
+            REQUIRE(filter.process_layer(layer_with_e(relative_e, repeats[i], role), i, false).empty());
+        return filter.process_layer(layer_with_e(relative_e, repeats[std::size(repeats) - 1], role), std::size(repeats) - 1, true);
+    };
+
+    const std::string relative = smoothed(true);
+    const std::string absolute = smoothed(false);
+    CHECK(without_e(absolute) == without_e(relative));
+    // No line falls to the 10 mm/s floor.
+    CHECK(count_of(absolute, "F600\n") == 0);
+    // The comparison means something: every mode changes a layer, but for the outer wall it was told to leave alone.
+    const size_t untouched = count_of(relative, "factor=1.000");
+    if (mode == ltssmSpeedUpExcludeOuter && role == "Outer wall")
+        CHECK(count_of(relative, "F6000") == 6);
+    else
+        CHECK(untouched < 6);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Custom G-code and moves without XY keep their own speeds.
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("Layer time speed smoothing: purges in custom G-code and unretractions keep their speed",
+          "[LayerTimeSpeedSmoothing][GCode][CustomGCode]")
+{
+    const LayerTimeSpeedSmoothMode mode       = GENERATE(ltssmSpeedUpExcludeOuter, ltssmSpeedUpAll, ltssmSlowDown);
+    const bool                     relative_e = GENERATE(true, false);
+    CAPTURE(int(mode), relative_e);
+
+    PrintConfig cfg;
+    cfg.layer_time_speed_smoothing.value         = mode;
+    cfg.layer_time_speed_max_variation.value     = 25.;
+    cfg.layer_time_speed_max_speedup.value       = 100.;
+    cfg.layer_time_speed_max_slowdown.value      = 100.;
+    cfg.layer_time_speed_max_time_increase.value = 100.;
+    cfg.layer_time_speed_slowdown_scope.value    = ltssAll;
+    cfg.filament_diameter.values                 = { 1.75 };
+    cfg.filament_max_volumetric_speed.values     = { 1000. };
+    cfg.use_relative_e_distances.value           = relative_e;
+    cfg.slow_down_for_layer_cooling.values       = { false };
+    cfg.slow_down_layer_time.values              = { 0. };
+    cfg.slow_down_min_speed.values               = { 0. };
+
+    const std::string start  = std::string(LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_START_TAG) + "\n";
+    const std::string end    = std::string(LayerTimeSpeedSmoothingFilter::CUSTOM_GCODE_END_TAG) + "\n";
+    const std::string custom = "G92 E0\nG1 E60 F2000\nG92 E0\nG1 X5 E10 F1234.5\nG92 E0\nG1 X3 E10\nG92 E0\n";
+
+    // Two blocks in a row, and plain extrusion before and after them.
+    LayerTimeSpeedSmoothingFilter filter(cfg);
+    const int                     repeats[] = { 20, 20, 40, 10, 20, 20 };
+    std::string                   out;
+    for (size_t i = 0; i < std::size(repeats); ++i) {
+        const std::string layer = layer_with_e(relative_e, repeats[i], "Sparse infill");
+        out += filter.process_layer(layer + start + custom + end + start + "G1 X4 E1 F4321\n" + end + "G92 E0\n" + layer, i,
+                                    i + 1 == std::size(repeats));
+    }
+
+    REQUIRE(count_of(out, "factor=1.000") < 6);
+    CHECK(count_of(out, "_LTSS_") == 0);
+    CHECK(count_of(out, custom) == 6);
+    CHECK(count_of(out, "G1 X4 E1 F4321\n") == 6);
+    // Each layer_with_e() has one retraction and one unretraction, both at F1800.
+    CHECK(count_of(out, "G1 E0.5 F1800\n") == 12);
+    CHECK(count_of(out, "F1800\n") == 24);
+}
+
+TEST_CASE("Layer time speed smoothing: arcs are still retimed", "[LayerTimeSpeedSmoothing][GCode][CustomGCode]")
+{
+    PrintConfig cfg;
+    cfg.layer_time_speed_smoothing.value     = ltssmSpeedUpAll;
+    cfg.layer_time_speed_max_variation.value = 25.;
+    cfg.layer_time_speed_max_speedup.value   = 100.;
+    cfg.filament_max_volumetric_speed.values = { 1000. };
+    cfg.use_relative_e_distances.value       = true;
+    cfg.slow_down_for_layer_cooling.values   = { false };
+    cfg.slow_down_layer_time.values          = { 0. };
+    cfg.slow_down_min_speed.values           = { 0. };
+
+    // Half circles of 10 mm across, there and back.
+    auto arcs = [](int repeats) {
+        std::string g = "G1 X0 Y0 F9000\n;TYPE:Sparse infill\n";
+        for (int i = 0; i < repeats; ++i)
+            g += "G2 X10 Y0 I5 J0 E0.5 F1800\nG2 X0 Y0 I-5 J0 E0.5 F1800\n";
+        return g;
+    };
+    LayerTimeSpeedSmoothingFilter filter(cfg);
+    REQUIRE(filter.process_layer(arcs(2), 0, false).empty());
+    REQUIRE(filter.process_layer(arcs(2), 1, false).empty());
+    const std::vector<std::string> bodies = smoothed_layer_bodies(filter.process_layer(arcs(20), 2, true));
+    REQUIRE(bodies.size() == 3);
+    CHECK(count_of(bodies[2], "F3600") == 40);
 }

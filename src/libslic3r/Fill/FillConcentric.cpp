@@ -7,6 +7,7 @@
 
 #include "FillConcentric.hpp"
 #include "FillCornerSmoothing.hpp"
+#include <algorithm>
 #include <limits>
 #include <libslic3r/ShortestPath.hpp>
 
@@ -71,10 +72,11 @@ void FillConcentric::_fill_surface_single(
         std::reverse(loops.begin(), loops.end());
     
     // split paths using a nearest neighbor search
+    const BridgeLoopStart start_index(expolygon, params, min_spacing);
     size_t iPathFirst = polylines_out.size();
     Point last_pos(0, 0);
     for (const Polygon &loop : loops) {
-        polylines_out.emplace_back(loop.split_at_index(last_pos.nearest_point_index(loop.points)));
+        polylines_out.emplace_back(loop.split_at_index(start_index(loop.points, last_pos)));
         last_pos = polylines_out.back().last_point();
     }
 
@@ -96,6 +98,32 @@ void FillConcentric::_fill_surface_single(
     // We want the loops to be split inside the G-code generator to get optimum path planning.
 }
 
+BridgeLoopStart::BridgeLoopStart(const ExPolygon &surface, const FillParams &params, coord_t spacing) : m_tolerance(0.5 * spacing)
+{
+    if (params.extrusion_role == erBridgeInfill && params.lower_slices != nullptr)
+        m_support = AABBTreeLines::LinesDistancer<Line>(to_lines(
+            ClipperUtils::clip_clipper_polygons_with_subject_bbox(*params.lower_slices, get_extents(surface).inflated(scaled<double>(5.)))));
+}
+
+int BridgeLoopStart::operator()(const Points &loop, const Point &nearest_to) const
+{
+    if (m_support.get_lines().empty())
+        return nearest_to.nearest_point_index(loop);
+    std::vector<double> distances;
+    distances.reserve(loop.size());
+    for (const Point &point : loop)
+        distances.emplace_back(std::max(0., double(m_support.distance_from_lines<true>(point))));
+    const double limit = *std::min_element(distances.begin(), distances.end()) + m_tolerance;
+    int          start = 0;
+    double       best  = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < loop.size(); ++ i)
+        if (const double d = (loop[i] - nearest_to).cast<double>().squaredNorm(); distances[i] <= limit && d < best) {
+            best  = d;
+            start = int(i);
+        }
+    return start;
+}
+
 void FillConcentric::_fill_surface_single(const FillParams& params,
     unsigned int                   thickness_layers,
     const std::pair<float, Point>& direction,
@@ -111,11 +139,17 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
     if (min_spacing <= 0)
         return;
 
-    if (params.density > 0.9999f && !params.dont_adjust) {
-        coord_t                loops_count = std::max(bbox_size.x(), bbox_size.y()) / min_spacing + 1;
-        Polygons               polygons = offset(expolygon, float(min_spacing) / 2.f);
+    // Orca: the loops of a bridge are fitted at any density, as gaps between them would be holes in it.
+    const bool bridge = is_bridge(params.extrusion_role);
+    if (bridge || (params.density > 0.9999f && !params.dont_adjust)) {
+        const double density = bridge ? params.density : 1.;
+        const coord_t fit_spacing = density == 1. ? min_spacing : coord_t(min_spacing / density);
+        coord_t                loops_count = std::max(bbox_size.x(), bbox_size.y()) / fit_spacing + 1;
+        Polygons               polygons = offset(expolygon, float(fit_spacing) / 2.f);
 
         double min_nozzle_diameter = min_physical_nozzle_diameter(*print_config); // P4: rack nozzles count too
+        if (density != 1.)
+            min_nozzle_diameter /= density;
         Arachne::WallToolPathsParams input_params;
         input_params.min_bead_width = 0.85 * min_nozzle_diameter;
         input_params.min_feature_size = 0.25 * min_nozzle_diameter;
@@ -124,9 +158,14 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
         input_params.wall_transition_filter_deviation = 0.25 * min_nozzle_diameter;
         input_params.wall_distribution_count = 1;
 
-        Arachne::WallToolPaths wallToolPaths(polygons, min_spacing, min_spacing, loops_count, 0, params.layer_height, input_params);
+        Arachne::WallToolPaths wallToolPaths(polygons, fit_spacing, fit_spacing, loops_count, 0, params.layer_height, input_params);
 
         std::vector<Arachne::VariableWidthLines>    loops = wallToolPaths.getToolPaths();
+        if (density != 1.)
+            for (Arachne::VariableWidthLines &lines : loops)
+                for (Arachne::ExtrusionLine &line : lines)
+                    for (Arachne::ExtrusionJunction &junction : line.junctions)
+                        junction.w = coord_t(junction.w * density);
         std::vector<const Arachne::ExtrusionLine*> all_extrusions;
         for (Arachne::VariableWidthLines& loop : loops) {
             if (loop.empty())
@@ -147,6 +186,7 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
         }
 
         // Split paths using a nearest neighbor search.
+        const BridgeLoopStart start_index(expolygon, params, min_spacing);
         size_t firts_poly_idx = thick_polylines_out.size();
         Point  last_pos(0, 0);
         for (const Arachne::ExtrusionLine* extrusion : all_extrusions) {
@@ -155,7 +195,7 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
 
             ThickPolyline thick_polyline = Arachne::to_thick_polyline(*extrusion);
             if (extrusion->is_closed)
-                thick_polyline.start_at_index(last_pos.nearest_point_index(thick_polyline.points));
+                thick_polyline.start_at_index(start_index(thick_polyline.points, last_pos));
             thick_polylines_out.emplace_back(std::move(thick_polyline));
             last_pos = thick_polylines_out.back().last_point();
         }

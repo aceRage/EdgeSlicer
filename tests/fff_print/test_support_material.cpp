@@ -27,6 +27,7 @@
 #include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Support/SupportCommon.hpp"
+#include "libslic3r/Support/SupportGridInternal.hpp"
 #include "libslic3r/Support/SupportParameters.hpp"
 
 #include "test_data.hpp" // get access to init_print, etc
@@ -2445,4 +2446,78 @@ TEST_CASE("Modifier support groups: without a 0 mm group nothing reaches the par
     CHECK_THAT(top_interface_z_right(object, 1u, split_x), Catch::Matchers::WithinAbs(9.8, 1e-6));
     CHECK_THAT(top_interface_z_left(object, split_x), Catch::Matchers::WithinAbs(9.8, 1e-6));
     CHECK(layers_with_group_interface(object, 1u, 8., 10.05) == 2);
+}
+
+TEST_CASE("Support grid preserves trimming and contour geometry across vector tails", "[SupportMaterial]")
+{
+    using namespace Slic3r::SupportGridInternal;
+    for (int n : {7, 8, 9, 15, 16, 17}) {
+        CAPTURE(n);
+        const int w = n + 2;
+        const Vec2i32 size(w, 10);
+        Grid mask(w * 10, 255), expected(mask.size(), 0);
+        mask[4 * w + n - 1] = 0;
+        for (int y = 1; y <= 8; ++y)
+            for (int x = 1; x <= n; ++x) {
+                bool inside = true;
+                for (int j = -1; j <= 1; ++j)
+                    for (int i = -1; i <= 1; ++i)
+                        inside &= mask[(y + j) * w + x + i] != 0;
+                expected[y * w + x] = inside;
+            }
+        REQUIRE(dilate_trimming_region(mask, size) == expected);
+
+        Grid grid(mask.size(), 0);
+        for (int y = 1; y <= 4; ++y)
+            std::fill_n(grid.begin() + y * w + 1, n, 1);
+        grid[3 * w + n - 1] = 0;
+        grid[7 * w + n - 1] = grid[8 * w + n] = 1;
+
+        // Compare complete loops independently of the initial vertex and emission order.
+        using Loop = std::vector<std::pair<int, int>>;
+        for (bool fill : {false, true}) {
+            CAPTURE(fill);
+            // Diagonal cells share a vertex visited twice in the same loop.
+            std::multiset<Loop> loops = {
+                {{1, 1}, {1, 5}, {n + 1, 5}, {n + 1, 1}},
+                {{n - 1, 7}, {n - 1, 8}, {n, 8}, {n, 9}, {n + 1, 9}, {n + 1, 8}, {n, 8}, {n, 7}}
+            };
+            if (!fill)
+                loops.insert(Loop{{n - 1, 3}, {n, 3}, {n, 4}, {n - 1, 4}});
+            std::multiset<Loop> actual;
+            for (const Polygon &poly : contours_simplified(size, 100, Point(0, 0), grid, 0, fill)) {
+                Loop corners;
+                for (const Point &p : poly.points) {
+                    REQUIRE(p.x() % 100 == 0);
+                    REQUIRE(p.y() % 100 == 0);
+                    corners.emplace_back(p.x() / 100, p.y() / 100);
+                }
+                std::rotate(corners.begin(), std::min_element(corners.begin(), corners.end()), corners.end());
+                actual.insert(corners);
+            }
+            REQUIRE(actual == loops);
+        }
+    }
+}
+
+TEST_CASE("Support seeds stay inside their blocks and respect trimming", "[SupportMaterial]")
+{
+    using namespace Slic3r::SupportGridInternal;
+    for (int n : {1, 2, 4, 8}) {
+        CAPTURE(n);
+        const int w = 3 * n + 2;
+        Grid grid(w * (n + 2), 0), mask(grid.size(), 0);
+        grid[n * w + n] = n == 1 ? 255 : 1;
+        grid[w + 2 * n + 1] = 1;
+        for (int y = 1; y <= n; ++y)
+            mask[y * w + 2 * n + 1 + n / 2] = 1;
+        Grid expected = grid;
+        if (n > 1)
+            for (int y = 1; y <= n; ++y) {
+                std::fill_n(expected.begin() + y * w + 1, n, 1);
+                std::fill_n(expected.begin() + y * w + 2 * n + 1, n / 2, 1);
+            }
+        seed_fill_block(grid, Vec2i32(w, n + 2), mask, Vec2i32(3, 1), n);
+        REQUIRE(grid == expected);
+    }
 }
