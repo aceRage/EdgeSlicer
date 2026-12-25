@@ -621,6 +621,7 @@ struct RackPlate
     bool                     both_in_each = false;         // by layer too: walls with filament 1, infill with filament 2
     bool                     one_hotend = false;
     bool                     old_template = false;         // one that names retract_length_toolchange at every change
+    std::string              object_retraction;            // the second cube's own retraction length, empty: the filament's
 };
 
 struct RackChange
@@ -636,6 +637,7 @@ struct RackPrint
     std::vector<RackChange> changes;
     std::string             nozzle_map;
     std::string             gcode;
+    double                  deepest = 0.; // the most a hotend was retracted by
 };
 
 RackPrint slice_rack_plate(const RackPlate &plate)
@@ -682,6 +684,12 @@ RackPrint slice_rack_plate(const RackPlate &plate)
         object->center_around_origin();
         object->instances.front()->set_offset(Vec3d(60. + 100. * i, 100., 0.));
         object->ensure_on_bed();
+        if (i == 1 && !plate.object_retraction.empty()) {
+            DynamicPrintConfig own;
+            own.set_deserialize_strict({ { "obj_retraction_length", plate.object_retraction }, { "obj_z_hop", "0" }, { "obj_wipe", "1" },
+                                         { "obj_retract_before_wipe", "50%" } });
+            object->config.apply(own);
+        }
         // By object: both filaments in each.
         object->volumes.front()->config.set("extruder", plate.by_object || plate.both_in_each ? 1 : i + 1);
         if (plate.by_object || plate.both_in_each)
@@ -738,6 +746,7 @@ RackPrint slice_rack_plate(const RackPlate &plate)
                 after_span = false;
             else {
                 retracted[hotend[size_t(filament)]] -= value;
+                out.deepest = std::max(out.deepest, retracted[hotend[size_t(filament)]]);
                 if (after_span)
                     out.changes.back().unretract += value;
             }
@@ -793,7 +802,9 @@ TEST_CASE("Rack hotends: skipping an object leaves the others the retraction of 
     plate.tower        = false;
     plate.by_object    = GENERATE(false, true);
     plate.both_in_each = true;
-    CAPTURE(plate.printer, plate.by_object);
+    // Without and with the second cube's own retraction (object filament overrides), longer than the 2 mm of a change.
+    plate.object_retraction = GENERATE(as<std::string>{}, "", "4");
+    CAPTURE(plate.printer, plate.by_object, plate.object_retraction);
     const RackPrint print = slice_rack_plate(plate);
 
     // How far the hotend is retracted at every extrusion outside the `skipped` object's label blocks, which a printer
@@ -887,4 +898,38 @@ TEST_CASE("Rack hotends: a change G-code that reports a fixed retraction keeps g
             CHECK(r == Approx(2.));
         CHECK(print.changes[i].unretract == Approx(2.).margin(1e-3));
     }
+}
+
+TEST_CASE("Rack hotends: an object's own retraction does not reach the filament change", "[BblH3C][HotendAsExtruder][RackRetraction][ObjectFilamentOverrides][slow]")
+{
+    RackPlate plate;
+    plate.printer      = GENERATE("H3C", "P3C");
+    plate.second       = GENERATE("PVA", "PLA Basic");
+    plate.tower        = GENERATE(true, false);
+    plate.by_object    = GENERATE(false, true);
+    plate.both_in_each = true;
+    if (plate.tower && plate.by_object)
+        return;
+    // The second cube retracts by more than a change of filament 1 does, or by less than the filament.
+    plate.object_retraction = GENERATE(as<std::string>{}, "4", "0.2");
+    CAPTURE(plate.printer, plate.second, plate.tower, plate.by_object, plate.object_retraction);
+    const RackPrint print = slice_rack_plate(plate);
+
+    const bool   pva           = std::string(plate.second) == "PVA";
+    const double toolchange[2] = { 2., pva ? 12. : 2. };
+    const double extra[2]      = { 0., pva ? -2. : 0. };
+    bool         used[2]       = { false, false };
+    CHECK(print.deepest == Approx(pva ? 12. : plate.object_retraction == "4" ? 4. : 2.).margin(1e-3));
+    for (size_t i = 0; i < print.changes.size(); ++i) {
+        const RackChange &c = print.changes[i];
+        INFO("change " << i << " to filament " << c.filament + 1);
+        const double expected = used[c.filament] ? toolchange[c.filament] : 0.;
+        CHECK(c.parked == Approx(expected).margin(1e-3));
+        REQUIRE(c.reported.size() == 3);
+        for (double r : c.reported)
+            CHECK(r == Approx(expected).margin(1e-3));
+        CHECK(c.unretract == Approx(used[c.filament] ? expected + extra[c.filament] : 0.).margin(1e-3));
+        used[c.filament] = true;
+    }
+    CHECK((used[0] && used[1]));
 }
