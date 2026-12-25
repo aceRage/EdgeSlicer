@@ -1723,7 +1723,8 @@ public:
     // Print by object: the per-copy plan process() made (ByObjectPlan). Empty for a plate printed by layer.
     const ByObjectPlan &by_object_plan() const { return m_by_object_plan; }
     // ToolOrdering(object, first_extruder) for the G-code export of a by-object plate: the stored one when process()
-    // planned it, otherwise built here (counted in by_object_plan_misses() and logged).
+    // planned it, otherwise built here (counted in by_object_plan_misses() and logged). Beside a plate tower that flushes
+    // into the print (one copy), the tower's own ordering: only that one says which extrusions take the flush.
     ToolOrdering        by_object_tool_ordering(const PrintObject &object, unsigned int first_extruder) const;
     size_t              by_object_plan_misses() const { return m_by_object_plan_misses; }
 
