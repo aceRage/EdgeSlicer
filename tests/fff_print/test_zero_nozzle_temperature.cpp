@@ -114,7 +114,7 @@ void check_same(const std::vector<std::string> &zero, const std::vector<std::str
 } // namespace
 
 TEST_CASE("Filament change: a nozzle temperature of 0 keeps the first layer's, with the shipped G-code",
-          "[NozzleTemperature][FilamentChange][Regression]")
+          "[NozzleTemperature][FilamentChange][Regression][slow]")
 {
     const bool bambu = GENERATE(true, false);
     const bool tower = GENERATE(true, false);

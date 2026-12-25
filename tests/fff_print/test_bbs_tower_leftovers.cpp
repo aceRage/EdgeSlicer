@@ -319,7 +319,7 @@ TEST_CASE("Tower interface features: an unfilled contact block is filled hot, fr
     CHECK(*(leave - 1) == "M400");
 }
 
-TEST_CASE("Tower interface features: a nozzle temperature of 0 keeps the first layer's", "[BBSTowerLeftovers][TowerInterfaceBBS][NozzleTemperature]")
+TEST_CASE("Tower interface features: a nozzle temperature of 0 keeps the first layer's", "[BBSTowerLeftovers][TowerInterfaceBBS][NozzleTemperature][slow]")
 {
     const bool        h3c        = GENERATE(false, true);
     const std::string cool_early = GENERATE(as<std::string>{}, "0", "1");
