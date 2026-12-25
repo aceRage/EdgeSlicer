@@ -8144,8 +8144,8 @@ GLCanvas3D::AgentProbe GLCanvas3D::agent_probe(const Vec2d& pos) const
     if (!out.toolbar.empty())
         return out;
 
-    const Camera&      camera        = wxGetApp().plater()->get_camera();
-    const GLGizmoBase* current_gizmo = m_gizmos.get_current();
+    const Camera& camera        = wxGetApp().plater()->get_camera();
+    GLGizmoBase*  current_gizmo = m_gizmos.get_current();
     // The part a painting tool works on: the tool finds the surface by its own ray over the selected instance's parts
     // (GLGizmoPainterBase::update_raycast_cache()), and the scene's picking leaves them out.
     if (m_gizmos.is_paint_gizmo()) {
