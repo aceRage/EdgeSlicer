@@ -477,6 +477,8 @@ public:
     const Polygon &get_first_layer_wall() const { return m_first_layer_wall; }
     // Extruded outer walls (and brim loops) per print_z, in the tower frame (rib wall only).
     const std::map<float, Polylines> &get_outer_wall() const { return m_outer_wall; }
+    // The same for a wall without ribs, without its brim. The conflict checker reads it; the object brim does not.
+    const std::map<float, Polylines> &get_plain_wall() const { return m_plain_wall; }
 
 	void set_last_layer_extruder_fill(bool extruder_fill) {
         if (!m_plan.empty()) {
@@ -780,6 +782,7 @@ private:
     Vec2f           m_rib_footprint             = Vec2f::Zero();
     Polygon         m_first_layer_wall;
     std::map<float, Polylines> m_outer_wall;
+    std::map<float, Polylines> m_plain_wall;
 
     // Tower interface options. A run-in crosses the wall through a gap on the interface layer and the
     // layers below it (m_interface_gaps, per plan layer, tower-local); the brim loops get those gaps too.
