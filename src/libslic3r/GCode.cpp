@@ -31,6 +31,7 @@
 #include "MixedFilament.hpp"
 #include "Print.hpp"
 #include "Utils.hpp"
+#include "Brim.hpp"
 #include "BrimFilament.hpp"
 #include "ClipperUtils.hpp"
 #include "libslic3r.h"
@@ -3810,6 +3811,10 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_curr_print = print;
     m_overhang_layers_cache.valid = false;
     m_skirt_group_done.clear();
+    m_skirt_group_cut.clear();
+    m_cut_brim_objects.clear();
+    m_cut_brim_nozzles.clear();
+    m_cut_skirt_nozzles.clear();
     m_infill_vibration.reset();
 
     GCodeWriter::full_gcode_comment = print->config().gcode_comments;
@@ -5845,6 +5850,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     this->m_objsWithBrim.clear();
     m_brim_done = false;
+    m_nozzle_reach = NozzleReach(print);
     // Mixed first slab: the layer each filament's bed slab is extruded on (LayerRegion::bed_slab(), and a support slab
     // that reaches down to the bed). Empty without one, which leaves every first layer rule as it was.
     m_bed_slab_top_z.clear();
@@ -6208,6 +6214,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 file.write(m_wipe_tower->finalize(*this));
         }
     }
+    this->warn_cut_to_reach(print);
     // BBS: the last retraction
     //  Write end commands to file.
     file.write(this->restore_temp_retract_grid_retraction(print));
@@ -8603,7 +8610,8 @@ std::string GCode::generate_skirt(const Print&                     print,
                                   const LayerTools&                layer_tools,
                                   const Layer&                     layer,
                                   unsigned int                     extruder_id,
-                                  std::vector<coordf_t>&           skirt_done)
+                                  std::vector<coordf_t>&           skirt_done,
+                                  std::optional<Polygons>&         skirt_cut)
 {
     bool        first_layer = (layer.id() == 0 && abs(layer.bottom_z()) < EPSILON);
     std::string gcode;
@@ -8630,6 +8638,18 @@ std::string GCode::generate_skirt(const Print&                     print,
         //   start from loops.second - 1 (just one loop).
         const size_t start_idx = (first_layer || !print.m_config.single_loop_draft_shield) ? loops.first : (loops.second - 1);
 
+        // Dual-nozzle printers: cut to the reach of the nozzle that lays it, the loaded filament's.
+        if (!m_nozzle_reach.empty() && m_writer.extruder() != nullptr) {
+            const int nozzle = nozzle_of_filament(print, m_writer.extruder()->id(), m_layer_index);
+            for (size_t i = start_idx; i < loops.second; ++i)
+                if (!m_nozzle_reach.reaches(nozzle, *skirt.entities[i])) {
+                    const Polygons &area = m_nozzle_reach.area(nozzle);
+                    skirt_cut            = skirt_cut ? intersection(*skirt_cut, area) : area;
+                    m_cut_skirt_nozzles.insert(nozzle);
+                    break;
+                }
+        }
+
         // Loop over the skirt loops and extrude
         for (size_t i = start_idx; i < loops.second; ++i) {
             // Adjust flow according to this layer's layer height.
@@ -8637,6 +8657,16 @@ std::string GCode::generate_skirt(const Print&                     print,
             for (ExtrusionPath& path : loop.paths) {
                 path.height     = layer_skirt_flow.height();
                 path.mm3_per_mm = mm3_per_mm;
+            }
+            if (skirt_cut) {
+                ExtrusionPath piece = loop.paths.front();
+                for (Polyline& line : cut_line_to_area(loop.as_polyline(), *skirt_cut, float(scale_(piece.width)))) {
+                    piece.polyline = std::move(line);
+                    gcode += this->extrude_path(piece, "skirt", this->process_flow_value(m_config.support_speed));
+                }
+                if (!first_layer && print.m_config.single_loop_draft_shield)
+                    break;
+                continue;
             }
 
             // FIXME using the support_speed of the 1st object printed.
@@ -8680,11 +8710,14 @@ std::string GCode::generate_object_skirt_group(const Print &print,
         const Layer& layer,
         unsigned int extruder_id)
 {
-    if (print.config().skirt_type != stPerObject || !layer_tools.has_skirt || print.skirt_brim_groups().empty())
+    if (!print.skirt_per_object() || !layer_tools.has_skirt || print.skirt_brim_groups().empty())
         return {};
 
     const size_t group_idx = find_skirt_brim_group_idx(print, object.id(), instance_id);
     if (group_idx == size_t(-1) || print.skirt_brim_groups()[group_idx].skirt.empty())
+        return {};
+    // Left to a filament that visits the group later on this layer, whose nozzle reaches all of the skirt.
+    if (const int filament = m_skirt_group_filament[group_idx]; filament >= 0 && unsigned(filament) != extruder_id)
         return {};
 
     LayerTools object_skirt_tools = layer_tools;
@@ -8692,7 +8725,62 @@ std::string GCode::generate_object_skirt_group(const Print &print,
     object_skirt_tools.has_skirt  = true;
 
     return generate_skirt(print, print.skirt_brim_groups()[group_idx].skirt, Point(0, 0), object.config().skirt_start_angle,
-                          object_skirt_tools, layer, extruder_id, m_skirt_group_done[group_idx]);
+                          object_skirt_tools, layer, extruder_id, m_skirt_group_done[group_idx], m_skirt_group_cut[group_idx]);
+}
+
+const ExtrusionEntityCollection& GCode::brim_within_reach(const Print &print,
+        unsigned int extruder_id,
+        const ExtrusionEntityCollection &brim,
+        const ExPolygons &area,
+        const std::vector<ObjectID> &objects,
+        ExtrusionEntityCollection &cut)
+{
+    if (m_nozzle_reach.empty())
+        return brim;
+    const int nozzle = nozzle_of_filament(print, extruder_id, m_layer_index);
+    if (m_nozzle_reach.reaches(nozzle, brim))
+        return brim;
+    const Polygons &reach = m_nozzle_reach.area(nozzle);
+    if (!area.empty())
+        cut = makeBrimInfillFromPlateCoordinates(intersection_ex(area, reach), print, {});
+    else {
+        const Flow flow = print.brim_flow();
+        for (const Polyline &line : brim.as_polylines())
+            extrusion_entities_append_paths(cut.entities, cut_line_to_area(line, reach, float(flow.scaled_spacing())), erBrim,
+                                            flow.mm3_per_mm(), float(flow.width()), float(print.skirt_first_layer_height()));
+    }
+    for (const ObjectID &object : objects)
+        if (std::find(m_cut_brim_objects.begin(), m_cut_brim_objects.end(), object) == m_cut_brim_objects.end())
+            m_cut_brim_objects.push_back(object);
+    m_cut_brim_nozzles.insert(nozzle);
+    return cut;
+}
+
+void GCode::warn_cut_to_reach(Print &print) const
+{
+    // Only printers with a left and a right nozzle get here (NozzleReach).
+    if (!m_cut_brim_objects.empty()) {
+        // In the plate's order, each name once; at most three.
+        std::vector<std::string> objects;
+        for (const PrintObject *object : print.objects())
+            if (std::find(m_cut_brim_objects.begin(), m_cut_brim_objects.end(), object->id()) != m_cut_brim_objects.end())
+                objects.push_back(object->model_object()->name);
+        std::string names;
+        for (size_t i = 0; i < objects.size() && i < 3; ++i)
+            names += (i == 0 ? "" : ", ") + objects[i];
+        if (objects.size() > 3)
+            names += Slic3r::format(_(L(" and %1% more")), objects.size() - 3);
+        const std::string text = m_cut_brim_nozzles.size() > 1 ? _(L("Brim of %1% shortened at the edge of each nozzle's reach.")) :
+                                 *m_cut_brim_nozzles.begin() == 0 ? _(L("Brim of %1% shortened at the edge of the left nozzle's reach.")) :
+                                                                    _(L("Brim of %1% shortened at the edge of the right nozzle's reach."));
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, Slic3r::format(text, names), PrintStateBase::SlicingBrimCutToReach);
+    }
+    if (!m_cut_skirt_nozzles.empty())
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                      m_cut_skirt_nozzles.size() > 1 ? _(L("Skirt shortened at the edge of each nozzle's reach.")) :
+                                      *m_cut_skirt_nozzles.begin() == 0 ? _(L("Skirt shortened at the edge of the left nozzle's reach.")) :
+                                                                          _(L("Skirt shortened at the edge of the right nozzle's reach.")),
+                                      PrintStateBase::SlicingSkirtCutToReach);
 }
 
 // shared_brims: emit only the brims shared by several instances (Combine brims, merged fallback),
@@ -8707,14 +8795,20 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
     if (const int brim_filament = object.config().brim_filament_id.value; brim_filament > 0 && unsigned(brim_filament - 1) != extruder_id)
         return {};
 
-    auto emit_brim = [this](const ExtrusionEntityCollection& brim, const std::vector<ObjectInstanceID>& instances) {
+    auto emit_brim = [this, &print, extruder_id](const Print::SkirtBrimGroup::Brim& group_brim) {
+        const std::vector<ObjectInstanceID>& instances = group_brim.instances;
         std::string gcode;
         const bool already_emitted = std::none_of(instances.begin(), instances.end(), [this](const ObjectInstanceID& instance) {
             return m_objsWithBrim.find(instance) != m_objsWithBrim.end();
         });
-        if (already_emitted || brim.empty())
+        if (already_emitted || group_brim.brim.empty())
             return gcode;
 
+        std::vector<ObjectID> objects;
+        for (const ObjectInstanceID& instance : instances)
+            objects.push_back(instance.object_id);
+        ExtrusionEntityCollection        cut;
+        const ExtrusionEntityCollection& brim = this->brim_within_reach(print, extruder_id, group_brim.brim, group_brim.area, objects, cut);
         this->set_origin(0., 0.);
         m_avoid_crossing_perimeters.use_external_mp();
         for (const ExtrusionEntity* ee : brim.entities)
@@ -8734,7 +8828,7 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
         for (const Print::SkirtBrimGroup::Brim& brim : print.skirt_brim_groups()[group_idx].brims)
             if ((brim.instances.size() > 1) == shared_brims &&
                 std::find(brim.instances.begin(), brim.instances.end(), object_instance_id) != brim.instances.end())
-                gcode += emit_brim(brim.brim, brim.instances);
+                gcode += emit_brim(brim);
         return gcode;
     }
 
@@ -11149,29 +11243,77 @@ LayerResult GCode::process_layer(const Print& print,
         deferred_time_tower = int(layer_extruders.front());
     // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
     m_skirt_group_done.resize(print.skirt_brim_groups().size());
-    for (unsigned int extruder_id : layer_extruders) {
-        if (print.config().skirt_type == stCombined && !print.skirt_brim_groups().empty()) {
-            for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
-                const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
-                if (group.skirt.empty())
+    m_skirt_group_cut.resize(print.skirt_brim_groups().size());
+    m_skirt_group_filament.assign(print.skirt_brim_groups().size(), -1);
+    // Dual-nozzle printers: when the nozzle whose turn it is does not reach all of a skirt, the first filament of the
+    // layer whose nozzle does lays it. A skirt no nozzle reaches is laid as planned and cut (generate_skirt()).
+    if (!m_nozzle_reach.empty() && layer_tools.has_skirt)
+        for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
+            const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
+            if (group.skirt.empty())
+                continue;
+            const size_t first_loop = first_layer || !print.config().single_loop_draft_shield ? 0 : group.skirt.entities.size() - 1;
+            int          loaded     = m_writer.extruder() != nullptr ? int(m_writer.extruder()->id()) : -1;
+            // A skirt round each object is laid by the first filament that visits one of the group's copies.
+            std::vector<unsigned int> order = layer_extruders;
+            if (print.skirt_per_object()) {
+                order.erase(std::remove_if(order.begin(), order.end(), [&](unsigned int filament) {
+                    const auto visits = by_extruder.find(filament);
+                    if (visits == by_extruder.end())
+                        return true;
+                    for (size_t i = 0; i < visits->second.size() && i < layers.size(); ++i) {
+                        const ObjectByExtruder &visit = visits->second[i];
+                        if ((!visit.islands.empty() || (visit.support != nullptr && !visit.support->empty())) && layers[i].original_object != nullptr &&
+                            std::any_of(group.instances.begin(), group.instances.end(), [&](const ObjectInstanceID &instance) {
+                                return instance.object_id == layers[i].original_object->id();
+                            }))
+                            return false;
+                    }
+                    return true;
+                }), order.end());
+                if (order.empty())
                     continue;
-
-                // Shared tool pass (S2): the skirt is a visit at the anchor Z, left by a lift; nothing if it prints nothing.
-                const SharedPassLayer saved_shared_pass = m_shared_pass_layer;
-                const coordf_t        saved_nominal_z   = m_nominal_z;
-                this->shared_pass_visit(print_z);
-                std::string skirt_gcode = generate_skirt(print, group.skirt, Point(0, 0), layer.object()->config().skirt_start_angle,
-                                                         layer_tools, layer, extruder_id, m_skirt_group_done[group_idx]);
-                if (m_shared_pass_layer.active) {
-                    if (skirt_gcode.empty()) {
-                        m_shared_pass_layer = saved_shared_pass;
-                        m_nominal_z         = saved_nominal_z;
-                    } else
-                        skirt_gcode += this->shared_pass_lift();
-                }
-                gcode += std::move(skirt_gcode);
+                loaded = int(order.front());
             }
+            if (const SkirtLayerFilament lays = skirt_layer_filament(print, m_nozzle_reach, group.skirt, first_loop, order, loaded, m_layer_index);
+                !lays.as_planned)
+                m_skirt_group_filament[group_idx] = int(lays.filament);
         }
+    // The skirts round the whole plate: before the tool change of the layer's first filament (moved off), or after the
+    // tool change of the filament that lays them instead.
+    const auto emit_combined_skirts = [&](unsigned int extruder_id, bool moved) {
+        if (print.skirt_per_object())
+            return;
+        for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
+            const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
+            if (group.skirt.empty() || moved != (m_skirt_group_filament[group_idx] >= 0) ||
+                (moved && unsigned(m_skirt_group_filament[group_idx]) != extruder_id))
+                continue;
+
+            std::optional<LayerTools> moved_tools;
+            if (moved) {
+                moved_tools.emplace(layer_tools);
+                moved_tools->extruders = { extruder_id };
+            }
+            // Shared tool pass (S2): the skirt is a visit at the anchor Z, left by a lift; nothing if it prints nothing.
+            const SharedPassLayer saved_shared_pass = m_shared_pass_layer;
+            const coordf_t        saved_nominal_z   = m_nominal_z;
+            this->shared_pass_visit(print_z);
+            std::string skirt_gcode = generate_skirt(print, group.skirt, Point(0, 0), layer.object()->config().skirt_start_angle,
+                                                     moved_tools ? *moved_tools : layer_tools, layer, extruder_id,
+                                                     m_skirt_group_done[group_idx], m_skirt_group_cut[group_idx]);
+            if (m_shared_pass_layer.active) {
+                if (skirt_gcode.empty()) {
+                    m_shared_pass_layer = saved_shared_pass;
+                    m_nominal_z         = saved_nominal_z;
+                } else
+                    skirt_gcode += this->shared_pass_lift();
+            }
+            gcode += std::move(skirt_gcode);
+        }
+    };
+    for (unsigned int extruder_id : layer_extruders) {
+        emit_combined_skirts(extruder_id, false);
 
         std::string gcode_toolchange;
         has_insert_timelapse_gcode |= m_farthest_point_timelapse.inserted_this_layer;
@@ -11246,6 +11388,8 @@ LayerResult GCode::process_layer(const Print& print,
         if (layer_tools.has_wipe_tower && m_wipe_tower)
             m_last_processor_extrusion_role = erWipeTower;
 
+        emit_combined_skirts(extruder_id, true);
+
         // Chameleon brim: print this extruder's foreign brim partitions (layer 0 only).
         // MUST run after the toolchange gcode above: this extruder isn't actually
         // active (loaded/primed) until gcode_toolchange has been appended, so emitting
@@ -11265,9 +11409,11 @@ LayerResult GCode::process_layer(const Print& print,
                 auto it = obj_entry->second.find(extruder_id);
                 if (it == obj_entry->second.end() || it->second.entities.empty())
                     continue;
+                ExtrusionEntityCollection        cut;
+                const ExtrusionEntityCollection& brim = this->brim_within_reach(print, extruder_id, it->second, {}, { obj->id() }, cut);
                 this->set_origin(0., 0.);
                 m_avoid_crossing_perimeters.use_external_mp();
-                for (const ExtrusionEntity* ee : it->second.entities)
+                for (const ExtrusionEntity* ee : brim.entities)
                     gcode += this->extrude_entity(*ee, "brim", this->process_flow_value(m_config.support_speed));
                 m_avoid_crossing_perimeters.use_external_mp(false);
                 m_avoid_crossing_perimeters.disable_once();
