@@ -2819,10 +2819,15 @@ void GLCanvas3D::ReleaseSelectionHighlightResources()
 
 void GLCanvas3D::on_change_color_mode(bool is_dark, bool reinit) {
     m_is_dark = is_dark;
+    // colors of the color set for this mode
+    set_ui_dark_mode(is_dark);
+    set_ui_color_set(wxGetApp().app_config->get("ui_color_set"));
+    sync_ui_color_legacy();
     // Bed color
     m_bed.on_change_color_mode(is_dark);
     // GcodeViewer color
     m_gcode_viewer.on_change_color_mode(is_dark);
+    m_gcode_viewer.update_ranges_colors();
     // ImGui Style
     wxGetApp().imgui()->on_change_color_mode(is_dark);
     // Notification
@@ -8601,9 +8606,9 @@ void GLCanvas3D::_render_3d_navigator()
     ImGuizmo::BeginFrame();
 
     auto& style                                = ImGuizmo::GetStyle();
-    style.Colors[ImGuizmo::COLOR::DIRECTION_X] = ImGuiWrapper::to_ImVec4(ColorRGBA::Y());
-    style.Colors[ImGuizmo::COLOR::DIRECTION_Y] = ImGuiWrapper::to_ImVec4(ColorRGBA::Z());
-    style.Colors[ImGuizmo::COLOR::DIRECTION_Z] = ImGuiWrapper::to_ImVec4(ColorRGBA::X());
+    style.Colors[ImGuizmo::COLOR::DIRECTION_X] = ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]);
+    style.Colors[ImGuizmo::COLOR::DIRECTION_Y] = ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]);
+    style.Colors[ImGuizmo::COLOR::DIRECTION_Z] = ImGuiWrapper::to_ImVec4(ui_colors().axes[X]);
     style.Colors[ImGuizmo::COLOR::TEXT] = m_is_dark ? ImVec4(224 / 255.f, 224 / 255.f, 224 / 255.f, 1.f) : ImVec4(.2f, .2f, .2f, 1.0f);
     style.Colors[ImGuizmo::COLOR::FACE]        = m_is_dark ? ImVec4(0.23f, 0.23f, 0.23f, 1.f) : ImVec4(0.77f, 0.77f, 0.77f, 1);
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_X], "Y"); // ORCA use uppercase to match text on tranform widgets
@@ -13147,7 +13152,7 @@ void GLCanvas3D::_render_camera_target()
 
             GLModel::Geometry init_data;
             init_data.format = { GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3, GLModel::Geometry::EIndexType::USHORT };
-            init_data.color = (i == X) ? ColorRGBA::X() : ((i == Y) ? ColorRGBA::Y() : ColorRGBA::Z());
+            init_data.color = ui_colors().axes[i];
             init_data.reserve_vertices(2);
             init_data.reserve_indices(2);
 

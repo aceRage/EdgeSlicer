@@ -78,6 +78,13 @@ public:
 
     void set_layer_tools_ptr(const LayerTools* lt) { m_layer_tools = lt; }
 
+    // Whether some copy of `object` prints this extrusion with another filament to take a flush.
+    // (Negative: the usual filament, see get_extruder_overrides().)
+    bool is_overridden_in_any_copy(const ExtrusionEntity *entity, const PrintObject *object) const {
+        auto it = entity_map.find(std::make_tuple(entity, object));
+        return it != entity_map.end() && std::any_of(it->second.begin(), it->second.end(), [](int32_t e) { return e >= 0; });
+    }
+
     // For tests (shared tool pass S3): how many of `object`'s extrusions some copy prints with another filament to take a
     // flush.
     size_t overridden_entities(const PrintObject *object) const {
@@ -479,6 +486,9 @@ private:
     std::vector<unsigned int> generate_first_layer_tool_order(const Print& print);
     std::vector<unsigned int> generate_first_layer_tool_order(const PrintObject& object);
     void                      update_mixed_layer_height_settings();
+    // The physical filament (1-based) a configured wall filament prints the first object layer with: itself, or what a
+    // mixed one resolves to on the first object that has it there.
+    unsigned int              first_layer_wall_filament(unsigned int filament_id_1based) const;
 
     // Resolve a 1-based filament ID through the mixed-filament manager.
     // Returns the resolved physical extruder (1-based).  If the ID is not a
@@ -504,6 +514,9 @@ private:
     const DynamicPrintConfig*  m_print_full_config = nullptr;
     const PrintConfig*         m_print_config_ptr = nullptr;
     const PrintObject*         m_print_object_ptr = nullptr;
+    // Whether "flush into infill / objects / support" can act on this ordering, so an extrusion it may take needs no tool
+    // of its own. False for a copy printed in its own turn without the plate's tower: nothing is flushed into it.
+    bool                       m_flush_into_extrusions = true;
     // Ultra (dual-nozzle): non-const handle to the owning Print, set in the Print constructor so the
     // grouping compute can store its result. Null in the ByObject/PrintObject path (grouping is skipped
     // there anyway). See reorder_extruders_for_minimum_flush_volume().

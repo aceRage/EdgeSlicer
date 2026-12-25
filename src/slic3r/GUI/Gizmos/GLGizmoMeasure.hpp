@@ -9,6 +9,8 @@
 #include "slic3r/GUI/UltraExactFootprint.hpp"
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Color.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 
 namespace Slic3r {
 
@@ -28,8 +30,9 @@ enum class AssemblyMode : unsigned char {
     TRIANGLE_TRIANGLE, // pick one raw mesh facet on each part
     CURVE_CURVE,       // pick a low-curvature patch (mostly flat but curved) on each part
 };
-static const Slic3r::ColorRGBA SELECTED_1ST_COLOR = {0.25f, 0.75f, 0.75f, 1.0f};
-static const Slic3r::ColorRGBA SELECTED_2ND_COLOR = {0.75f, 0.25f, 0.75f, 1.0f};
+// selection colors follow the color set
+inline const Slic3r::ColorRGBA& selected_1st_color() { return ui_colors().measure_pair[0]; }
+inline const Slic3r::ColorRGBA& selected_2nd_color() { return ui_colors().measure_pair[1]; }
 static const Slic3r::ColorRGBA NEUTRAL_COLOR      = {0.5f, 0.5f, 0.5f, 1.0f};
 static const Slic3r::ColorRGBA HOVER_COLOR        = ColorRGBA::GREEN();
 

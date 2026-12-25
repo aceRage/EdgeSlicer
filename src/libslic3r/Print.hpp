@@ -93,6 +93,8 @@ struct MixedRatioMergeStats
     size_t whole_bands { 0 };         // band tops printed in one colour: no pass reached above the swallowed layers
     size_t reordered_top_bands { 0 }; // Bambu Studio order asked for (or a top surface), but the first pass had to change
 };
+// LocalZInterval::layer_id and SubLayerPlan::layer_id count the object's own layers. Layer::id() counts the raft's too.
+size_t local_z_layer_id(const Layer &layer);
 // The Local-Z interval prints through sub-layer passes: two or more, or a single Ratio pass.
 bool local_z_interval_has_passes(const LocalZInterval &interval, const std::vector<SubLayerPlan> &plans);
 // The 1-based filament of the top Ratio pass of mixed row `row_idx` on the layer printed at `print_z`, or 0 when

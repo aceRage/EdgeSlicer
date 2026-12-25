@@ -168,6 +168,7 @@ add_executable(${_TEST_NAME}_tests
 	test_trianglemesh.cpp
 	test_wipe.cpp
 	test_wipe_tower.cpp
+	test_zero_nozzle_temperature.cpp
 	test_mixed_layer_height_tower.cpp
 	test_wipe_tower2_blocks.cpp
 	test_region_print_order.cpp
