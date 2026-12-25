@@ -46,9 +46,11 @@ DynamicPrintConfig shipped_config(const ShippedMachine &m, bool tower)
     bundle.set_num_filaments(2, std::vector<std::string>{ "#E01919", "#1943E0" });
     bundle.filament_presets = { m.filament_1, m.filament_2 };
     DynamicPrintConfig config = bundle.full_config_secure();
-    // The start G-code reads nozzle_temperature by itself: this is about the filament changes.
-    config.set_deserialize_strict({ { "machine_start_gcode", "" }, { "machine_end_gcode", "" }, { "enable_prime_tower", tower ? "1" : "0" },
-                                    { "wipe_tower_x", 160. }, { "wipe_tower_y", 180. }, { "enable_support", "0" } });
+    config.set_deserialize_strict({ { "machine_end_gcode", "" }, { "enable_prime_tower", tower ? "1" : "0" }, { "wipe_tower_x", 160. },
+                                    { "wipe_tower_y", 180. }, { "enable_support", "0" } });
+    // The shipped start G-code reads nozzle_temperature by itself: this is about the filament changes. It loads the first
+    // filament, which the X1C's change_filament_gcode needs.
+    config.set_key_value("machine_start_gcode", new ConfigOptionString("T[initial_extruder]\n"));
     return config;
 }
 
