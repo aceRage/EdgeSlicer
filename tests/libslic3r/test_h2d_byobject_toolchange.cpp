@@ -1204,7 +1204,7 @@ TEST_CASE("Two extruders: an object's own retraction does not reach the filament
     const std::string length = GENERATE("4", "0.2");
     CAPTURE(printer, map, tower, by_object, length);
     DynamicPrintConfig object;
-    object.set_deserialize_strict({ { "obj_retraction_length", length }, { "obj_z_hop", "0" }, { "obj_wipe", "1" }, { "obj_retract_before_wipe", "50%" } });
+    object.set_deserialize_strict({ { "obj_retraction_length", length }, { "obj_z_hop", "0" }, { "obj_wipe", "on" }, { "obj_retract_before_wipe", "50%" } });
     double                            deepest = 0.;
     const std::vector<ExtruderChange> changes = two_extruder_changes(printer, map, tower, by_object, 0., false, object, &deepest);
     CHECK(deepest == Approx(length == "4" ? 4. : 2.).margin(1e-3));

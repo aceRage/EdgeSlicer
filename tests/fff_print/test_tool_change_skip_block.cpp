@@ -1149,7 +1149,8 @@ TEST_CASE("A part's own nozzle temperature is on top of the first layer's when t
         for (std::string line; std::getline(in, line);) {
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
-            started |= line.rfind("; MACHINE_START_GCODE_END", 0) == 0;
+            // The X1C's start G-code has no end marker.
+            started |= line.rfind("; MACHINE_START_GCODE_END", 0) == 0 || line.rfind("; CHANGE_LAYER", 0) == 0;
             if (started && !line.empty() && line[0] != ';')
                 out.push_back(line);
         }
