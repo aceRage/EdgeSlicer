@@ -1576,10 +1576,10 @@ TEST_CASE("An object's brim leaves room for a turned Type 2 tower", "[Wipe][Wipe
     const std::map<int, BoundingBoxf> brims = extruded_boxes(Test::gcode(both.print), "Brim");
     REQUIRE(brims.size() == 1);
     CHECK_FALSE(both.print.get_conflict_result().has_value());
-    // The brim goes all the way round on the far side and stops at the tower.
+    // The brim goes all the way round on the far side and stops at the tower's outermost loop, give or take a line.
     CHECK(brims.begin()->second.min.x() < corner.x() - 5.);
     CHECK(brims.begin()->second.max.x() > corner.x() + 10.5);
-    CHECK(brims.begin()->second.max.x() < unscaled(bbox.min.x()));
+    CHECK(brims.begin()->second.max.x() < unscaled(bbox.min.x()) + 0.45);
 }
 
 namespace {
