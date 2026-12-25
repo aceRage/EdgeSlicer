@@ -10566,7 +10566,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
             // The rib wall's real outline for the conflict checker and the object brim, as Bambu Studio
             // hands over its outer walls; a rectangle tower hands its wall to the conflict checker only.
             m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
-            m_fake_wipe_tower.plain_wall = wipe_tower.get_plain_wall();
+            m_fake_wipe_tower.conflict_wall = wipe_tower.get_plain_wall();
         }
     } else {
         // A copy's tower (per-object prime towers, PR 4) starts with the filament loaded when its block starts
@@ -10830,7 +10830,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                                                       config().wipe_tower_rotation_angle, cone_angle,
                                                       {scale_(origin.x()), scale_(origin.y())});
             m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
-            m_fake_wipe_tower.plain_wall.clear();
+            m_fake_wipe_tower.conflict_wall = wipe_tower.get_printed_wall();
         }
     }
 
@@ -12752,7 +12752,7 @@ ExtrusionLayers FakeWipeTower::getTrueExtrusionLayersFromWipeTower() const
 { 
     ExtrusionLayers wtels;
     wtels.type = ExtrusionLayersType::WIPE_TOWER;
-    const std::map<float, Polylines> &outer_wall = this->outer_wall.empty() ? plain_wall : this->outer_wall;
+    const std::map<float, Polylines> &outer_wall = conflict_wall.empty() ? this->outer_wall : conflict_wall;
 
     std::vector<float> layer_heights;
     layer_heights.reserve(outer_wall.size());
