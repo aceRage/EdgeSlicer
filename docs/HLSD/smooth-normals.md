@@ -6,8 +6,9 @@ A mesh approximates a curved surface with flat triangles. Shaded with one normal
 specular highlights make it stand out more. Smooth normals shade the same triangles as the surface they stand for,
 while real edges stay sharp.
 
-Only the shading changes. The mesh, the slice, the project file and the mesh used for picking are the same with the
-option on or off.
+Only the shading changes. The mesh, the slice, the geometry in the project file and the mesh used for picking are the
+same with the option on or off. Plate thumbnails made by the GUI draw the same models as the 3D view, so the pictures
+stored in a project or G-code file show the smoothed shading too.
 
 ## Where it applies
 
@@ -28,7 +29,11 @@ Showcase coextruded volumes still call `igl::per_corner_normals` at 30°, which 
 area, of the faces around the vertex whose direction is within a threshold of the corner's own face. The GUI uses 5°,
 so tessellated curves are smoothed, and chamfers and edges steeper than that are not.
 
-This is the definition of `igl::per_corner_normals`, with a different cost. Comparing every pair of faces around a
+`igl::per_corner_normals` averages the same faces. The copy in `deps_src/libigl` does not weight them, so the two agree
+only where the averaged faces have the same area or the same direction. Without weights, a small face next to a large one
+turns their shared normal as much as the large one does.
+
+The cost differs as well. Comparing every pair of faces around a
 vertex is quadratic, and the hub of a triangle fan on a flat cap can have a very large number of them. Faces within
 0.25° of each other are grouped, and groups are compared instead. Pairs of groups too close to the threshold to decide
 this way are compared face by face, so grouping never changes the result.
@@ -79,7 +84,12 @@ edge are looked up at the end of the edge with fewer faces, so the hub of a fan 
 
 ## Tests
 
-`tests/libslic3r/test_indexed_triangle_set.cpp`, tag `[its]`: the corner normals against `igl::per_corner_normals`, a
-tilted and rounded plate joined by slivers, a vertex exactly one rounding step off a plane, a long sliver between a
-thick face and a thinner one, spheres, a torus and a narrow chamfer that must not change, and the time fans take
-against computing their face normals.
+`tests/libslic3r/test_indexed_triangle_set.cpp`, tag `[its]`:
+
+- a corner normal worked out by hand from faces of different areas;
+- the corner normals against `igl::per_corner_normals` where weights make no difference, and against a comparison of
+  every pair of faces;
+- a tilted and rounded plate joined by slivers, a vertex exactly one rounding step off a plane, and a long sliver between
+  a thick face and a thinner one;
+- spheres, a torus and a narrow chamfer that must not change;
+- the time fans take against computing their face normals (also tagged `[slow]`).

@@ -347,7 +347,8 @@ inline Vec3f its_face_normal(const indexed_triangle_set &its, const stl_triangle
 inline Vec3f its_face_normal(const indexed_triangle_set &its, const int face_idx)
     { return its_face_normal(its, its.indices[face_idx]); }
 // Returns 3 normals per face, one per corner, each the area-weighted average of the faces around the corner's
-// vertex that lie within threshold_degrees of the corner's face, as igl::per_corner_normals computes them.
+// vertex that lie within threshold_degrees of the corner's face. The bundled igl::per_corner_normals averages the same
+// faces, but without the weights.
 // Faces at a vertex that point the same way are compared as one group, so a triangle fan costs one comparison per
 // face where igl compares every pair.
 // Degenerate faces, faces with NaN or infinite coordinates, and every face of a mesh with an index outside its
