@@ -21,6 +21,7 @@
 #include <cctype>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -374,4 +375,126 @@ TEST_CASE("An Image Row on the outer wall outranks the paint it comes with", "[P
             CHECK(painted->outer_wall_filament.value == 0);
         }
     }
+}
+
+// Layers where a flush went into the infill (or into another object) printed the outer walls in the inner walls' filament.
+TEST_CASE("The outer wall filament stays on layers that take a flush", "[PaintOuterWall][FlushInto]")
+{
+    DynamicPrintConfig config = three_filaments();
+    config.set_deserialize_strict({
+        { "enable_prime_tower", "1" },
+        { "purge_in_prime_tower", "1" },
+        { "wipe_tower_x", "140" },
+        { "wipe_tower_y", "140" },
+        { "prime_tower_width", "35" },
+        { "flush_into_support", "0" },
+        { "wall_filament", "1" },
+        { "outer_wall_filament", "2" },
+    });
+    Model model;
+    side_painted_cube(model, 0);
+    bool painted = false;
+    SECTION("into the infill") { config.set_deserialize_strict({ { "flush_into_infill", "1" } }); }
+    SECTION("into the infill, a painted side") {
+        config.set_deserialize_strict({ { "flush_into_infill", "1" } });
+        model.clear_objects();
+        side_painted_cube(model, 3);
+        painted = true;
+    }
+    SECTION("into another object") {
+        ModelObject *other = model.add_object(*model.objects.front());
+        other->name        = "takes the flush";
+        other->instances.front()->set_offset(other->instances.front()->get_offset() - Vec3d(60., 60., 0.));
+        other->config.set("flush_into_objects", true);
+    }
+    Print             print;
+    const std::string gcode   = slice(print, model, config);
+    size_t            flushed = 0;
+    for (const LayerTools &layer : print.get_tool_ordering())
+        flushed += const_cast<LayerTools &>(layer).wiping_extrusions().is_anything_overridden();
+    REQUIRE(flushed > 10);
+    if (print.objects().size() == 1) {
+        const FaceTools tools = outer_wall_tools(gcode, config);
+        CHECK(tools.painted() == std::set<int>{ painted ? 2 : 1 });
+        CHECK(tools.others() == std::set<int>{ 1 });
+    } else {
+        // The outer walls of the first cube (its centre is at 100, 100).
+        std::set<int> tools;
+        std::string   type;
+        int           tool = 0;
+        GCodeReader   reader;
+        reader.apply_config(config);
+        reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            const std::string raw(line.raw());
+            if (raw.rfind(";TYPE:", 0) == 0)
+                type = raw.substr(6);
+            else if (raw.size() > 1 && raw[0] == 'T' && std::isdigit(static_cast<unsigned char>(raw[1])))
+                tool = std::atoi(raw.c_str() + 1);
+            else if (type.rfind("Outer wall", 0) == 0 && line.extruding(self) && line.dist_XY(self) > 1. && self.x() > 80.f)
+                tools.insert(tool);
+        });
+        CHECK(tools == std::set<int>{ 1 });
+    }
+}
+
+// The walls of a mixed filament with a pattern per wall ("1,2": one filament per loop) are cut up under the same guard.
+TEST_CASE("A wall pattern stays on layers whose infill takes a flush", "[PaintOuterWall][FlushInto]")
+{
+    const PaintOuterWallAutoGenerateOff auto_generate_off;
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, k_colours);
+    MixedFilament &row = mgr.mixed_filaments().back();
+    row.enabled        = true;
+    row.manual_pattern = MixedFilamentManager::normalize_manual_pattern("1,2");
+    REQUIRE(row.manual_pattern.find(',') != std::string::npos);
+    DynamicPrintConfig config = three_filaments();
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    config.set_deserialize_strict({
+        { "enable_prime_tower", "1" },
+        { "purge_in_prime_tower", "1" },
+        { "wipe_tower_x", "140" },
+        { "wipe_tower_y", "140" },
+        { "prime_tower_width", "35" },
+        { "flush_into_support", "0" },
+        { "wall_filament", "4" },
+        // Walls first, the infill never takes a flush beside such a row.
+        { "is_infill_first", "1" },
+    });
+    // Per layer (Z in um), the tools of the outer and of the inner walls.
+    using Walls = std::map<int, std::pair<std::set<int>, std::set<int>>>;
+    Walls  walls[2];
+    size_t flushed[2] = { 0, 0 };
+    for (const bool flush : { false, true }) {
+        config.set_deserialize_strict({ { "flush_into_infill", flush ? "1" : "0" } });
+        Model model;
+        side_painted_cube(model, 0);
+        Print       print;
+        std::string type;
+        int         tool = 0;
+        GCodeReader reader;
+        reader.apply_config(config);
+        reader.parse_buffer(slice(print, model, config), [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            const std::string raw(line.raw());
+            if (raw.rfind(";TYPE:", 0) == 0)
+                type = raw.substr(6);
+            else if (raw.size() > 1 && raw[0] == 'T' && std::isdigit(static_cast<unsigned char>(raw[1])))
+                tool = std::atoi(raw.c_str() + 1);
+            else if (line.extruding(self) && line.dist_XY(self) > 1.) {
+                const int z = int(std::lround(self.z() * 1000.));
+                if (type.rfind("Outer wall", 0) == 0)
+                    walls[flush][z].first.insert(tool);
+                else if (type.rfind("Inner wall", 0) == 0)
+                    walls[flush][z].second.insert(tool);
+            }
+        });
+        for (const LayerTools &layer : print.get_tool_ordering())
+            flushed[flush] += const_cast<LayerTools &>(layer).wiping_extrusions().is_anything_overridden();
+    }
+    REQUIRE(flushed[0] == 0);
+    REQUIRE(flushed[1] > 10);
+    // The pattern gives the two loops of a layer a filament each.
+    CHECK(std::count_if(walls[0].begin(), walls[0].end(), [](const Walls::value_type &layer) {
+              return layer.second.first.size() == 1 && layer.second.second.size() == 1 && layer.second.first != layer.second.second;
+          }) > 20);
+    CHECK(walls[1] == walls[0]);
 }
