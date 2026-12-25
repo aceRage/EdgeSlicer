@@ -14,6 +14,14 @@
 
 #pragma once
 
+// Edge: let the MCP inspector record ImGui items through the test-engine hooks, which
+// ImGuiWrapper implements. ImGui calls them only while ImGuiContext::TestEngineHookItems is set,
+// which ImGuiWrapper::set_item_recording() does only while the MCP runtime is up (agent test mode).
+// Cost otherwise: one untaken branch per item ImGui adds or describes and one compare per ID it
+// hashes (TestEngineHookIdInfo stays 0). It must stay global: it also adds the Checkable / Checked
+// item status flags to imgui_internal.h, which every file that includes it must see alike.
+#define IMGUI_ENABLE_TEST_ENGINE
+
 //---- Define assertion handler. Defaults to calling assert().
 // If your macro uses multiple statements, make sure is enclosed in a 'do { .. } while (0)' block so it can be used as a single statement.
 //#define IM_ASSERT(_EXPR)  MyAssert(_EXPR)

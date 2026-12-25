@@ -21,7 +21,7 @@
 	"bottom_shell_layers": "3",
 	"bottom_shell_thickness": "0",
 	"sparse_infill_density": "10%",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"bottom_solid_infill_flow_ratio": "1.2",
 	"top_solid_infill_flow_ratio": "1.4",
 	"bridge_flow": "1",

@@ -4,6 +4,7 @@ add_executable(${_TEST_NAME}_tests
     printhost_devices_tests.cpp
     agent_test_mode_http_tests.cpp
     mcp_ui_refs_tests.cpp
+    mcp_imgui_record_tests.cpp
     mcp_setting_rules_tests.cpp
     mcp_reach_tools_tests.cpp
     post_processor_tests.cpp
@@ -13,6 +14,8 @@ add_executable(${_TEST_NAME}_tests
     printhost_error_tests.cpp
     print_host_secrets_tests.cpp
     snapmaker_unload_tests.cpp
+    u1_device_page_tests.cpp
+    u1_send_mapping_tests.cpp
     snapmaker_probe_tests.cpp
     wizard_networking_tests.cpp
     print_host_sending_tests.cpp
@@ -229,6 +232,7 @@ add_executable(${_TEST_NAME}_tests
     imgui_decimal_separator_tests.cpp
     emboss_style_preview_tests.cpp
     printers_monitor_tests.cpp
+    profile_description_tests.cpp
     worklist_tests.cpp
     worklist_store_tests.cpp
     worklist_page_tests.cpp
@@ -260,6 +264,7 @@ add_executable(${_TEST_NAME}_tests
     flushing_volumes_dialog_tests.cpp
     streamer_mode_tests.cpp
     selection_highlight_style_tests.cpp
+    ui_color_set_tests.cpp
     # The crash-report scrubber is plain C++ with no library of its own; the test compiles
     # the very file the app does.
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/sentry_wrapper/SentryScrub.cpp

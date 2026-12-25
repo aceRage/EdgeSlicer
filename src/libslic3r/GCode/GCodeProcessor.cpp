@@ -5314,6 +5314,19 @@ void GCodeProcessor::run_post_process()
             return false;
         if (const char c = gcode_line[2]; c != 'f' && c != 't')
             return false;
+        // Per-nozzle process P4: the amounts are by filament here. When the G-code names assigned tools, the lists are by
+        // those tools, as the config block is (and as GCode wrote them): a printer pairs entry t with the T<t> of the file.
+        auto by_tool = [this](const std::vector<double>& by_filament) {
+            if (m_output_tool_filaments.empty())
+                return by_filament;
+            std::vector<double> out = by_filament;
+            out.resize(std::max(by_filament.size(), m_output_tool_filaments.size()), 0.);
+            for (size_t t = 0; t < m_output_tool_filaments.size(); ++t) {
+                const int f = m_output_tool_filaments[t];
+                out[t]      = f >= 0 && size_t(f) < by_filament.size() ? by_filament[size_t(f)] : 0.;
+            }
+            return out;
+        };
         auto process_tag = [](std::string& gcode_line, const std::string_view tag, const std::vector<double>& values) {
             if (boost::algorithm::starts_with(gcode_line, tag)) {
                 gcode_line = tag;
@@ -5328,11 +5341,11 @@ void GCodeProcessor::run_post_process()
         };
 
         bool ret = false;
-        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedMmMask, filament_mm);
-        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedGMask, filament_g);
+        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedMmMask, by_tool(filament_mm));
+        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedGMask, by_tool(filament_g));
         ret |= process_tag(gcode_line, PrintStatistics::TotalFilamentUsedGMask, { filament_total_g });
-        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedCm3Mask, filament_cm3);
-        ret |= process_tag(gcode_line, PrintStatistics::FilamentCostMask, filament_cost);
+        ret |= process_tag(gcode_line, PrintStatistics::FilamentUsedCm3Mask, by_tool(filament_cm3));
+        ret |= process_tag(gcode_line, PrintStatistics::FilamentCostMask, by_tool(filament_cost));
         ret |= process_tag(gcode_line, PrintStatistics::TotalFilamentCostMask, { filament_total_cost });
         return ret;
     };
@@ -5928,9 +5941,9 @@ std::map<unsigned int, std::vector<std::string>> GCodeProcessor::plan_pre_coolin
                                             builder.machine_end_gcode_start_id);
     injector.build_extruder_free_blocks(builder.filament_blocks, builder.extruder_blocks);
     injector.process_pre_cooling_and_heating(out, builder.filament_temperatures);
-    // Not the rack hotends of an H3C: their change G-code sets the temperature itself (M104).
-    if (!plan.params.handle_hotend_as_extruder)
-        PreCooling::repeat_pre_heats_after_object_blocks(builder, out);
+    // The rack hotends of an H3C / P3C too: with a prime tower the pre-heat is the only line that sets their temperature.
+    // Without one GCode::set_extruder() sets it after the change, but the hotend would start to heat only there.
+    PreCooling::repeat_pre_heats_after_object_blocks(builder, out);
     BOOST_LOG_TRIVIAL(info) << "pre-cooling: " << builder.filament_blocks.size() << " filament blocks, " << builder.extruder_blocks.size()
                             << " extruder blocks, " << injector.free_blocks().size() << " idle windows, " << out.size() << " insertion points";
     return out;

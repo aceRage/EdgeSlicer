@@ -24,6 +24,9 @@ int AdaptivePAInterpolator::parseAndSetData(const std::string& data) {
         std::map<double, std::vector<std::pair<double, double>>> acc_to_flow_pa;
 
         while (std::getline(ss, line)) {
+            // EdgeSlicer: a blank line is not a measurement of zeros.
+            if (line.find_first_not_of(" \t\r") == std::string::npos)
+                continue;
             std::istringstream lineStream(line);
             std::string value;
             double paValue, flowRate, acceleration;

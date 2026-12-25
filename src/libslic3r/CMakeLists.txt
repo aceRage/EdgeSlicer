@@ -127,6 +127,8 @@ set(lisbslic3r_sources
     ImageFill.hpp
     RealisticRenderSettings.cpp
     RealisticRenderSettings.hpp
+    RealisticEnvMaps.cpp
+    RealisticEnvMaps.hpp
     Showcase/ShowcaseScene.cpp
     Showcase/ShowcaseSurfaceColours.cpp
     Showcase/ShowcaseSurfaceColours.hpp
@@ -313,6 +315,8 @@ set(lisbslic3r_sources
     Fill/FillConcentric.hpp
     Fill/FillSpiralInset.cpp
     Fill/FillSpiralInset.hpp
+    Fill/FillWave.cpp
+    Fill/FillWave.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
     Fill/FillCornerSmoothing.cpp
@@ -376,6 +380,7 @@ set(lisbslic3r_sources
     Format/DRC.hpp
     Format/GLTF.cpp
     Format/GLTF.hpp
+    Format/ResourcePathUtils.hpp
     format.hpp
     Format/DXF.cpp
     Format/DXF.hpp
@@ -419,6 +424,8 @@ set(lisbslic3r_sources
     GCode/FanMover.cpp
     GCode/FanMover.hpp
     GCode/ObjectBlockFans.hpp
+    GCode/OverhangRamp.cpp
+    GCode/OverhangRamp.hpp
     GCode/LayerTimeSpeedSmoothingFilter.cpp
     GCode/LayerTimeSpeedSmoothingFilter.hpp
     GCode/LayerTimeSpread.cpp
@@ -571,6 +578,10 @@ set(lisbslic3r_sources
     CliOutput.hpp
     BambuExtruderMap.cpp
     BambuExtruderMap.hpp
+    AdaptiveFlowTable.cpp
+    AdaptiveFlowTable.hpp
+    MaxFlowTest.cpp
+    MaxFlowTest.hpp
     BambuFlowSupport.cpp
     BambuFlowSupport.hpp
     BambuDualNozzleSync.cpp
@@ -620,6 +631,8 @@ set(lisbslic3r_sources
     PrimeTowerDefaults.hpp
     FineDetail.cpp
     FineDetail.hpp
+    ResinWells.cpp
+    ResinWells.hpp
     ThinFeatures.cpp
     ThinFeatures.hpp
     NSVGUtils.cpp
@@ -683,6 +696,8 @@ set(lisbslic3r_sources
     PrintMode.cpp
     PrintMode.hpp
     PrintBase.cpp
+    InfillVibration.cpp
+    InfillVibration.hpp
     MemoryGuardPolicy.hpp
     MemoryMode.cpp
     MemoryMode.hpp
@@ -782,6 +797,7 @@ set(lisbslic3r_sources
     Support/SupportLayer.hpp
     Support/SupportMaterial.cpp
     Support/SupportMaterial.hpp
+    Support/SupportGridInternal.hpp
     Support/SupportMergePlan.cpp
     Support/SupportMergePlan.hpp
     Support/SupportOverhangDetect.cpp
@@ -838,6 +854,9 @@ set(lisbslic3r_sources
     TextureDisplacement.hpp
     TextureDisplacementGuards.cpp
     TextureDisplacementGuards.hpp
+    # Texture-to-Multicolor: the types only (Model::texture_mesh). The sources are added below
+    # when SLIC3R_TEXTURE_IMPORT is on.
+    TexturePainting.hpp
     TextureBake/TextureBakeIndex.cpp
     TextureBake/TextureBakeIndex.hpp
     TextureBake/TextureBakeSubdivide.cpp
@@ -910,6 +929,19 @@ if (APPLE)
         )
 endif ()
 
+# Texture-to-Multicolor (SLIC3R_TEXTURE_IMPORT, set at the top level from find_package(assimp)).
+if (SLIC3R_TEXTURE_IMPORT)
+    list(APPEND lisbslic3r_sources
+            Format/AssimpImport.cpp
+            Format/AssimpImport.hpp
+            TexturePainting.cpp
+            # TextureToColor/*.cpp live in libslic3r_cgal (CGAL + Eigen solvers need non-MPL2 Eigen;
+            # libslic3r gets EIGEN_MPL2_ONLY via QuadriFlow). Headers stay here for the include path.
+            TextureToColor/TextureToColor.hpp
+            TextureToColor/ColorUtils.hpp
+        )
+endif ()
+
 add_library(libslic3r STATIC ${lisbslic3r_sources} 
     ${OpenVDBUtils_SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
@@ -940,6 +972,8 @@ slic3r_unity_build(libslic3r SKIP
     CodeEmboss.cpp                  # file-local rectangle()/circle()/to_svg() helpers with common names
     ImageTrace.cpp                  # using namespace image_trace_detail (to_svg(), luminance() ...)
     Format/GLTF.cpp                 # defines CGLTF_IMPLEMENTATION before its include
+    Format/AssimpImport.cpp         # Assimp headers + heavy FBX/glTF path; keep out of unity batches
+    TexturePainting.cpp             # OpenCV + TextureToColor bridge; large TU
     FilamentGroup.cpp               # namespace-scope using namespace FilamentGroupUtils - FilamentInfo ambiguity
     Format/ZipperArchiveImport.cpp  # read_ini()/CONFIG_FNAME also in Format/SL1.cpp
     Arrange.cpp                     # namespace-scope using namespace libnest2d
@@ -984,14 +1018,41 @@ find_package(CGAL REQUIRED)
 find_package(OpenCV REQUIRED core)
 cmake_policy(POP)
 
-add_library(libslic3r_cgal STATIC
+set(_libslic3r_cgal_sources
     CutSurface.hpp CutSurface.cpp
     IntersectionPoints.hpp IntersectionPoints.cpp
     MeshBoolean.hpp MeshBoolean.cpp
     TryCatchSignal.hpp TryCatchSignal.cpp
     Triangulation.hpp Triangulation.cpp
 )
+# SM Texture-to-Multicolor CGAL sources. TextureImportMeshRepair is named so to avoid clashing
+# with Edge's OpenVDB MeshRepair.hpp (voxel remesh / round). TextureToColor clustering / remesh /
+# SDF pull CGAL Eigen_solver_traits (SimplicialCholesky), so they must not compile under
+# libslic3r's EIGEN_MPL2_ONLY (from QuadriFlow).
+set(_texture_cgal_sources
+    TextureImportMeshRepair.hpp TextureImportMeshRepair.cpp
+    TextureToColor/TextureToColor.cpp
+    TextureToColor/ColorUtils.cpp
+)
+if (SLIC3R_TEXTURE_IMPORT)
+    list(APPEND _libslic3r_cgal_sources ${_texture_cgal_sources})
+endif ()
+add_library(libslic3r_cgal STATIC ${_libslic3r_cgal_sources})
 target_include_directories(libslic3r_cgal PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+if (SLIC3R_TEXTURE_IMPORT)
+    # TextureToColor/*.cpp need both TextureToColor/ (Callbacks.hpp, TriMesh.hpp) and the
+    # libslic3r root (Point.hpp via TriMesh.hpp's #include "Point.hpp"). Global -Isrc covers
+    # "libslic3r/Point.hpp", not the bare "Point.hpp" used inside TextureToColor headers.
+    target_include_directories(libslic3r_cgal PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor
+    )
+    # No CGAL_LINKED_WITH_TBB, not even on these sources: they call tbb:: directly and use no
+    # CGAL concurrency tag. The define also switches CGAL::Kd_tree (the AABB_tree distance
+    # accelerator) to TBB containers, so setting it on some translation units and not on
+    # others gives two layouts of the same template (an ODR violation that crashed
+    # AABB_tree::closest_point in the colour-boundary smoothing). Same CGAL flags as main.
+endif ()
 
 # Reset compile options of libslic3r_cgal. Despite it being linked privately, CGAL options
 # (-frounding-math) still propagate to dependent libs which is not desired.
@@ -1010,6 +1071,14 @@ if (_opts)
 endif()
 
 target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} eigen admesh libigl mcut boost_libs)
+if (SLIC3R_TEXTURE_IMPORT)
+    if (WIN32)
+        target_compile_definitions(libslic3r_cgal PRIVATE NOMINMAX)
+    endif ()
+    # TBB: the texture sources' parallel loops. opencv_world: TextureToColor.cpp samples cv::Mat
+    # textures (same as libslic3r).
+    target_link_libraries(libslic3r_cgal PRIVATE TBB::tbb opencv_world)
+endif ()
 
 if (MSVC AND "${CMAKE_SIZEOF_VOID_P}" STREQUAL "4") # 32 bit MSVC workaround
     target_compile_definitions(libslic3r_cgal PRIVATE CGAL_DO_NOT_USE_MPZF)
@@ -1026,6 +1095,10 @@ if (EDGE_PYTHON_PLUGINS)
 endif ()
 # Make source directory PUBLIC so other modules (like libslic3r_gui) can include headers like SentryWrapper.hpp
 target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+if (SLIC3R_TEXTURE_IMPORT)
+    # TextureToColor/ is PUBLIC so GUI can include TextureToColor.hpp via the short include path SM uses.
+    target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/TextureToColor)
+endif ()
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
 if (WIN32)
     # Orca #17290: expat is linked statically; upstream headers declare the API __declspec(dllimport)
@@ -1140,6 +1213,13 @@ endif()
 if (SLIC3R_QUAD_REMESH AND TARGET QuadriFlow::quadriflow)
     target_link_libraries(libslic3r PRIVATE QuadriFlow::quadriflow)
     target_compile_definitions(libslic3r PUBLIC SLIC3R_QUAD_REMESH)
+endif ()
+
+# Texture-to-Multicolor: PUBLIC so the GUI (TextureImportDialog, Plater, the .fbx file type) and
+# the tests compile the feature in or out together with libslic3r.
+if (SLIC3R_TEXTURE_IMPORT)
+    target_link_libraries(libslic3r PRIVATE assimp::assimp)
+    target_compile_definitions(libslic3r PUBLIC SLIC3R_TEXTURE_IMPORT)
 endif ()
 
 if(WIN32)

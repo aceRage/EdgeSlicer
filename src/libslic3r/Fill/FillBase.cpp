@@ -22,6 +22,7 @@
 #include "FillBase.hpp"
 #include "FillConcentric.hpp"
 #include "FillSpiralInset.hpp"
+#include "FillWave.hpp"
 #include "FillHoneycomb.hpp"
 #include "Fill3DHoneycomb.hpp"
 #include "FillGyroid.hpp"
@@ -50,13 +51,16 @@ Fill* Fill::new_from_type(const InfillPattern type)
     case ipConcentric:          return new FillConcentric();
     case ipContourConcentric:   return new FillContourConcentric();
     case ipSpiralInset:         return new FillSpiralInset();
+    case ipWave:
+    case ipWaveZigZag:          return new FillWave();
     case ipHoneycomb:           return new FillHoneycomb();
     case ipLateralHoneycomb:         return new FillLateralHoneycomb();
     case ip3DHoneycomb:         return new Fill3DHoneycomb();
     case ipGyroid:              return new FillGyroid();
     case ipTpmsD:               return new FillTpmsD();//from creality print
     case ipTpmsFK:              return new FillTpmsFK();
-    case ipRectilinear:         return new FillRectilinear();
+    case ipRectilinear:
+    case ipOneWayRectilinear:   return new FillRectilinear();
     case ipAlignedRectilinear:  return new FillAlignedRectilinear();
     case ipCrossHatch:          return new FillCrossHatch();
     case ipMonotonic:           return new FillMonotonic();
@@ -108,7 +112,7 @@ bool Fill::use_bridge_flow(const InfillPattern type)
 			delete fill;
 		}
 	}
-	return cached[type] != 0;
+	return size_t(type) < cached.size() && cached[type] != 0;
 }
 
 Polylines Fill::fill_surface(const Surface *surface, const FillParams &params)
