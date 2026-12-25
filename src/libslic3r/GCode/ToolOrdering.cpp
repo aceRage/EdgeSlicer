@@ -33,7 +33,6 @@
 #include <exception>
 #include <iterator>
 
-#include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
 
 #include <libslic3r.h>
@@ -791,17 +790,6 @@ MixedLayeringSharedPlan ToolOrdering::plan_shared_pass(const Print &print) const
     return plan;
 }
 
-// Whether a tool change purges on a plate without a prime tower: into a Bambu Lab printer's chute, where filaments share a
-// nozzle, or in a tool change G-code that purges itself (Prusa INDX).
-static bool tool_change_purges_without_tower(const Print &print)
-{
-    const PrintConfig &config = print.config();
-    const std::string &change = config.change_filament_gcode.value;
-    return print.is_BBL_printer() || config.single_extruder_multi_material.value || has_virtual_tools(config) ||
-           config.filament_diameter.values.size() > config.nozzle_diameter.values.size() ||
-           boost::algorithm::icontains(change, "purge") || boost::algorithm::icontains(change, "flush");
-}
-
 void ToolOrdering::build(const Print &print, unsigned int first_extruder, bool prime_multi_material, const std::vector<std::vector<coordf_t>> &groups)
 {
     m_wipe_tower_type1 = print.wipe_tower_type() == WipeTowerType::Type1;
@@ -810,9 +798,9 @@ void ToolOrdering::build(const Print &print, unsigned int first_extruder, bool p
     // Ultra (dual-nozzle): non-const handle so reorder_extruders_for_minimum_flush_volume can store the
     // grouping result. Safe: ToolOrdering runs inside the owning Print's process().
     m_print = const_cast<Print*>(&print);
-    // Flushes are marked for the plate's tower only (Print::_make_wipe_tower()). Without it, and with nothing purged at a
-    // tool change either, every extrusion keeps, and schedules, its own filament.
-    m_flush_into_extrusions = print.has_wipe_tower() || tool_change_purges_without_tower(print);
+    // Flushes are marked for the plate's tower only (Print::_make_wipe_tower()). Without it, every extrusion keeps, and
+    // schedules, its own filament.
+    m_flush_into_extrusions = print.has_wipe_tower();
     // Mixed filament support.
     m_mixed_mgr   = &print.mixed_filament_manager();
     m_num_physical = print.config().filament_diameter.size();
