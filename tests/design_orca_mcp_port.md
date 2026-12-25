@@ -1310,6 +1310,54 @@ it is behind `--mcp` (agent test mode); a normal start runs only the `if` that t
   `--seed-printer` selects the Snapmaker J1 system printer with no host; `--seed-send-preset` is refused on macOS
   (no proxy cut for WKWebView, see the send-path test above), so `--check sendpath` is Windows only.
 
+### 11.4.8 Web pages (branch `mcp/gaps-09-web-pages`)
+
+Upstream's web page commands are not ported (D7 leaves out `webview_run_javascript`). This is a smaller set of our own,
+Windows only so far: elsewhere the commands answer `unsupported`.
+
+| Command | What it does |
+|---|---|
+| `web_list` | the open web views: `view` (p3), window, shown, readable, page; for one that is not readable a code and a reason, never its address |
+| `web_read {view?, under?, query?, max_nodes?}` | what the page shows as text, one element per line with a ref (p3.7.12: view, document, element), role, name, id, value, tooltip and states |
+| `web_click {ref}` | scrolls the element into view and runs the page's click handlers; queued, as `widget_click` |
+| `web_set {ref, value, enter?}` | a text field, a select's row, a checkbox, switch or radio button |
+| `web_scroll {ref}` | brings an element into view, so a list that fills as it is scrolled goes on |
+| `web_wait {view?, for?, text?, since?, timeout_s?}` | waits for a change since a `revision`, for a text, or for the page to be loaded |
+
+**Limits, each asked again on every call:**
+
+- Agent test mode only: outside it each command refuses first (`not_test_mode`), and `WebView::RunScriptForResult` too.
+- The app's own pages only (`page_verdict`): the page server's `/web/...` and files of `resources/web`. The address is
+  checked as the script is sent, and the script compares it with the page it finds itself in. Refused: any other site,
+  a printer's own page and the hub's (`foreign_page`), sign-in pages (`login_page`), the Flutter pages, which are drawn
+  on a canvas (`canvas_page`), and `about:blank`, which is what a plug-in's own page has (`empty_page`). Frames are named,
+  never entered.
+- One fixed script (`WebPageScript.cpp`); a caller's words reach it as an ASCII JSON literal.
+- Secrets: the value of a password, access code, token or key field is not read and nothing is typed there
+  (`secret_field`); every string that comes back is masked in the app (`mask_page_text`) before `query` or `web_wait`
+  look at it, so neither can be used to guess at one.
+- A page's confirm(), alert() and prompt() are answered at once as cancelled, and reported as `script_boxes`. A path
+  behind a confirm() therefore cannot be followed to its end.
+- While a modal dialog is open, only the page inside it (the setup wizard) takes input.
+
+**What a page can start** ends in these refusals. Tests: W = mcp_web_tools_tests.cpp runs it, S = test_agent_test_mode.cpp
+only checks in the source that the refusal comes before the act.
+
+| From a page | Refused at | Test |
+|---|---|---|
+| Printers: pause, resume, stop, skip objects | `RemoteAccess::api_printer_control` | W |
+| Vendors, vaults, FlashForge details, downloads | `Http` | W, agent_test_mode_http_tests.cpp |
+| Stream: camera tiles | `BambuCamRelay`, `ElegooCamRelay` (new) | W |
+| Stream: starting the hub and its helpers | `spawn_process` in RemoteHub.cpp | S |
+| the hub's stream relay, a printer's timelapse video | `relay_h264`, `moon_video` (new) | S |
+| links, "Show in folder" | `launch_default_browser`, `desktop_open_*` | W |
+| the setup wizard's network plug-in | `GUI_App::download_plugin` | S |
+| file and folder pickers | cancelled as they open (ModalTracker) | mcp_ui_refs_tests.cpp (what counts as a picker); tried live |
+| the network test window | the TCP step (new); ping | S for the TCP step; none for ping |
+| a page's own fetch, image or socket | the web views' dead proxy (WebView2Args.hpp) | webview2_args_tests.cpp |
+
+A second scan in test_agent_test_mode.cpp fails when a connect call is added with no refusal in the 75 lines above it.
+
 ### 11.5 Decisions added by phase 0
 
 | # | Decision | Recommended answer |

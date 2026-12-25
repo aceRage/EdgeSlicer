@@ -7,6 +7,7 @@ add_executable(${_TEST_NAME}_tests
     mcp_imgui_record_tests.cpp
     mcp_setting_rules_tests.cpp
     mcp_reach_tools_tests.cpp
+    mcp_web_tools_tests.cpp
     post_processor_tests.cpp
     creality_discovery_tests.cpp
     qidi_send_policy_tests.cpp
