@@ -69,6 +69,14 @@ public:
     void                 apply_print_config(const PrintConfig &print_config);
     // Extruders are expected to be sorted in an increasing order.
     void                 set_extruders(std::vector<unsigned int> extruder_ids);
+    // Bambu printers with several filament paths: the path each filament is on, a hotend (H3C, P3C) or an extruder (H2D, H2C,
+    // X2D), asked again at every change to it. The filaments of a path then share their retraction, see
+    // Extruder::set_shared_retraction(). Unset: all filaments of a SEMM printer share one, others have one each.
+    // Set after set_extruders().
+    void                 set_filament_paths(std::function<size_t(unsigned int)> path_of_filament);
+    bool                 retraction_per_path() const { return bool(m_path_of_filament); }
+    // Only with set_filament_paths(): how far the path that `extruder_id` goes to is retracted.
+    double               retracted_in_path_of(unsigned int extruder_id) const { return Extruder::shared_retracted(m_path_of_filament(extruder_id)); }
     const std::vector<Extruder>& extruders() const { return m_extruders; }
     std::vector<unsigned int> extruder_ids() const { 
         std::vector<unsigned int> out; 
@@ -82,6 +90,8 @@ public:
     static std::string set_temperature(unsigned int temperature, GCodeFlavor flavor, bool wait = false, int tool = -1, std::string comment = std::string());
 
     std::string set_temperature(unsigned int temperature, bool wait = false, int tool = -1) const;
+    // The tool number set_temperature(temperature, wait, tool) writes (-1: none).
+    int         temperature_tool(int tool) const;
     std::string set_bed_temperature(int temperature, bool wait = false);
     std::string set_chamber_temperature(int temperature, bool wait = false);
     std::string set_print_acceleration(unsigned int acceleration)   { return set_acceleration_internal(Acceleration::Print, acceleration); }
@@ -172,6 +182,9 @@ public:
     // speed (mm/s): when > 0, the unretract runs at it instead of the current extruder's deretraction speed.
     std::string unretract(double extra = 0., double speed = 0.);
     std::string lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
+    // Edge: emit a queued z-hop now as a straight lift. lift() only records the hop for the next writer
+    // travel; the Type 2 tower's crossing travel is raw G-code, so the hop has to land before it.
+    std::string apply_pending_lift();
     std::string unlift();
     // Edge (nozzle-change run-in): unlift() and unretract(extra) as one move, so the filament is restored while
     // the nozzle comes down; the feedrate keeps the Z part within its limit and the E part within `speed` (mm/s, 0:
@@ -227,6 +240,33 @@ public:
     void add_object_start_labels(std::string &gcode);
     void add_object_end_labels(std::string &gcode);
     void add_object_change_labels(std::string& gcode);
+    // A Bambu printer skips an object by dropping its label blocks (M624 ... M625) whole. With this on, a block leaves the
+    // filament as far retracted as it found it, so what follows is right whether the block was run or dropped: the
+    // difference (after a tool change: retract_length_toolchange, against the travel's retraction_length) is retracted
+    // before the end label and given back before the next start label, unless a tool change comes first. Set for a Bambu
+    // plate printed by layer with several filaments and no prime tower, where the first object after a tool change starts
+    // from the tool change's retraction and Z, and for one printed by object
+    // (GCode::plan_sequential_object_blocks()), where a skipped part must leave the next one the filament as it expects it.
+    // ends_retraction (by object): the blocks start and end at least that far retracted. The blocks of one object follow each
+    // other with no travel between, so they could end un-retracted, or retracted as far as their last filament asks for,
+    // which is not the filament they started with.
+    void set_neutral_object_blocks(bool on, double ends_retraction = 0.)
+    {
+        m_neutral_object_blocks        = on;
+        m_object_block_ends_retraction = on ? ends_retraction : 0.;
+        m_object_block_z_left    = false;
+        m_object_block_give_back = 0.;
+        m_object_block_joined    = false;
+    }
+    // A tool change was made inside the open block. Its end label would follow at the tool change's retraction, deeper
+    // than the block started: the same object's next block goes on in this one instead.
+    void join_next_object_block() { m_object_block_joined = true; }
+    bool neutral_object_blocks() const { return m_neutral_object_blocks; }
+    // How far the filament was retracted at the start of the block that is open (neutral blocks only).
+    double object_block_start_retraction() const { return m_object_block_start_retracted - m_object_block_start_extra; }
+    // True once after a neutral block that left the head at another Z than it found it, with no z-hop pending that would
+    // write the Z anyway: the next travel must name its Z, a printer that dropped the block is still at the old one.
+    bool take_object_block_z_left() { bool left = m_object_block_z_left; m_object_block_z_left = false; return left; }
 
     //BBS:
     void set_current_position_clear(bool clear) { m_is_current_pos_clear = clear; };
@@ -251,6 +291,7 @@ public:
     std::vector<int> m_output_tools;
 	// Extruders are sorted by their ID, so that binary search is possible.
     std::vector<Extruder> m_extruders;
+    std::function<size_t(unsigned int)> m_path_of_filament;
     bool            m_single_extruder_multi_material;
     Extruder*       m_extruder;
     unsigned int    m_last_acceleration;
@@ -308,6 +349,16 @@ public:
 
     std::string m_gcode_label_objects_start;
     std::string m_gcode_label_objects_end;
+    bool        m_neutral_object_blocks { false };
+    double      m_object_block_start_retracted { 0. };
+    double      m_object_block_start_extra { 0. };
+    double      m_object_block_start_z { 0. };
+    std::string give_back_object_block_retraction();
+    double      m_object_block_give_back { 0. }; // retracted for the last block only, 0 once un-retracted or changed
+    bool        m_object_block_z_left { false };
+    bool        m_object_block_joined { false };
+    double      m_object_block_ends_retraction { 0. };
+    std::string retract_at_object_block_end();
 
     //SoftFever
     bool            m_is_bbl_printers = false;
@@ -341,7 +392,7 @@ public:
     const Polygon *active_printable_area() const;
     // Orca: true if a full spiral-lift circle (center in bed coordinates, mm) fits inside the active printable area.
     bool spiral_lift_fits_printable_area(const Vec2d &center, double radius) const;
-    std::string _retract(double length, double restart_extra, const std::string &comment);
+    std::string _retract(double length, double restart_extra, const std::string &comment, bool toolchange = false);
     std::string set_acceleration_internal(Acceleration type, unsigned int acceleration);
 
 };

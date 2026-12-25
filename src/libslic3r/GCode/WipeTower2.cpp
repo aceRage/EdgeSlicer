@@ -948,7 +948,7 @@ public:
             m_force_f = false;
             if (limit_volumetric_flow) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
-                f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed);
+                f /= std::max(1.f, e_speed / m_filpar[m_current_tool].max_e_speed_at(m_layer_height));
             }
             m_gcode += set_format_F(f);
         }
@@ -1296,7 +1296,7 @@ public:
             m_force_f = false;
             if (limit_flow != LimitFlow::None) {
                 float e_speed = e / (((len == 0.f) ? std::abs(e) : len) / f * 60.f);
-                float tmp     = m_filpar[m_current_tool].max_e_speed;
+                float tmp     = m_filpar[m_current_tool].max_e_speed_at(m_layer_height);
                 // if (limit_flow == LimitFlow::LimitRammingFlow)
                 //     tmp = m_filpar[m_current_tool].max_e_ramming_speed;
                 f /= std::max(1.f, e_speed / tmp);
@@ -1563,6 +1563,7 @@ WipeTower2::WipeTower2(const PrintConfig&                     config,
     , m_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(config))
     , m_sparse_layers_combined(wipe_tower_sparse_layers_combined(config))
     , m_gcode_flavor(config.gcode_flavor)
+    , m_use_firmware_retraction(config.use_firmware_retraction.value)
     , m_travel_speed(float(get_value_at(config, config.travel_speed, ConfigFlowDomain::Process, initial_tool)))
     , m_infill_speed(float(get_value_at(config, default_region_config.sparse_infill_speed, ConfigFlowDomain::Process, initial_tool)))
     , m_perimeter_speed(float(get_value_at(config, default_region_config.inner_wall_speed, ConfigFlowDomain::Process, initial_tool)))
@@ -1749,6 +1750,7 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_set_extruder_trimpot               = o.m_set_extruder_trimpot;
     m_adhesion                           = o.m_adhesion;
     m_gcode_flavor                       = o.m_gcode_flavor;
+    m_use_firmware_retraction            = o.m_use_firmware_retraction;
     m_bed_shape                          = o.m_bed_shape;
     m_bed_width                          = o.m_bed_width;
     m_bed_bottom_left                    = o.m_bed_bottom_left;
@@ -1863,6 +1865,8 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
         get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament_id));
     if (max_vol_speed != 0.f)
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
+    m_filpar[idx].flow_table         = ResolvedFilamentFlow::uncached_adaptive_table(config, filament_id);
+    m_filpar[idx].max_print_feedrate = float(60. * ResolvedFilamentFlow::uncached_max_print_speed(config, filament_id));
 
     // Structure width (FOrca 0b1f80cd22, AGPL-3.0): one width for the footprint, the box walls, the
     // brim, the sparse fill and the finish layer, so the tower stays one rectangle whatever tool prints
@@ -1912,8 +1916,9 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
     m_used_filament_length.resize(
         std::max(m_used_filament_length.size(), idx + 1)); // makes sure that the vector is big enough so we don't have to check later
 
-    m_filpar[idx].retract_length = config.retraction_length.get_at(idx);
-    m_filpar[idx].retract_speed  = config.retraction_speed.get_at(idx);
+    m_filpar[idx].retract_length     = config.retraction_length.get_at(idx);
+    m_filpar[idx].retract_speed      = config.retraction_speed.get_at(idx);
+    m_filpar[idx].retract_min_travel = config.retraction_minimum_travel.get_at(idx);
 
     m_filpar[idx].kind                  = TowerInterface::filament_kind(config, (unsigned int) idx);
     // Edge (material blocks): the category as the Type 1 tower and the footprint estimate read it.
@@ -3284,6 +3289,9 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
     // If spare layers are excluded -> if 1 or less toolchange has been done, it must be still the first layer, too. So slow down.
     bool  first_layer   = is_first_layer() || (m_num_tool_changes <= 1 && m_sparse_layers_skipped);
     float feedrate      = first_layer ? m_first_layer_speed * 60.f : std::min(m_wipe_tower_max_purge_speed * 60.f, m_infill_speed * 60.f);
+    // Edge: what this visit lays is printed, not purged, so the filament's max print speed holds it.
+    const auto print_feedrate = [this](float f) { return m_filpar[m_current_tool].cap_print_feedrate(f); };
+    feedrate            = print_feedrate(feedrate);
     bool  toolchanges_on_layer = m_layer_info->toolchanges_depth() > WT_EPSILON;
     // Edge (consistent layer time PR 5): a time tower layer above the first prints its wall and loops, no sparse grid.
     const bool time_tower_layer = m_time_tower && band_fills == nullptr && with_shell && !first_layer && !toolchanges_on_layer &&
@@ -3335,7 +3343,8 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
     }
 
     const float spacing = m_perimeter_width - m_layer_height * float(1. - M_PI_4);
-    feedrate = first_layer ? m_first_layer_speed * 60.f : std::min(m_wipe_tower_max_purge_speed * 60.f, m_perimeter_speed * 60.f);
+    feedrate = print_feedrate(first_layer ? m_first_layer_speed * 60.f :
+                                            std::min(m_wipe_tower_max_purge_speed * 60.f, m_perimeter_speed * 60.f));
 
     // Edge (consistent layer time PR 5): the time tower's loops, inside the wall (a cone tower: inside its rectangle,
     // which keeps one shape on every layer while the cone shrinks). The last loop of the visit conditions the nozzle at
@@ -3351,7 +3360,7 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
                                                                      support_rib_wall_polygon(loop_box, m_wall_type == (int) wtwRib));
         const float mm3_per_mm = m_extrusion_flow * filament_area();
         const float rate       = time_tower_conditioning_rate();
-        conditioning           = rate > 0.f && mm3_per_mm > 0.f ? std::max(60.f, 60.f * rate / mm3_per_mm) : feedrate;
+        conditioning           = print_feedrate(rate > 0.f && mm3_per_mm > 0.f ? std::max(60.f, 60.f * rate / mm3_per_mm) : feedrate);
         wall_paced             = ! time_loops.empty();
         if (wall_paced)
             writer.append(std::string(CLT_PACE_START_TAG) + "\n").force_feedrate_once();
@@ -3943,13 +3952,42 @@ float WipeTower2::stagger_offset_for(size_t layer_id, const WipeTowerInfo::ToolC
                                           tool_line_width(tc.new_tool) * m_extra_flow, is_final_purge);
 }
 
-static WipeTower::ToolChangeResult merge_tcr(WipeTower::ToolChangeResult& first, WipeTower::ToolChangeResult& second)
+static WipeTower::ToolChangeResult merge_tcr(WipeTower::ToolChangeResult& first, WipeTower::ToolChangeResult& second,
+                                             const std::vector<WipeTower2::FilamentParameters>& filpar,
+                                             bool use_firmware_retraction)
 {
     assert(first.new_tool == second.initial_tool);
     WipeTower::ToolChangeResult out = first;
-    if (first.end_pos != second.start_pos)
-        out.gcode += "G1 X" + Slic3r::float_to_string_decimal_point(second.start_pos.x(), 3) + " Y" +
-                     Slic3r::float_to_string_decimal_point(second.start_pos.y(), 3) + " F7200\n";
+    // Edge: a banded tower merges a result twice (a fill behind its change, then a finish in front of it), so keep
+    // the crossings either part already has.
+    out.crossing_before_change = first.crossing_before_change || second.crossing_before_change;
+    out.crossing_after_change  = first.crossing_after_change || second.crossing_after_change;
+    if (first.end_pos != second.start_pos) {
+        const std::string travel = "G1 X" + Slic3r::float_to_string_decimal_point(second.start_pos.x(), 3) + " Y" +
+                                   Slic3r::float_to_string_decimal_point(second.start_pos.y(), 3) + " F7200\n";
+        // Orca #18464: this travel crosses the tower with the nozzle primed. append_tcr2 fills the placeholders
+        // with the retraction and lift of the crossing filament, as for any other travel; the feedrate
+        // the unretract sets is reset for the tower moves that follow. Firmware retraction retracts
+        // whatever the retraction length, 0 included.
+        // Edge: a finish in front (first.is_finish_first) crosses before the change, with the old filament; a change
+        // in front crosses after it, with the new one. Each side gets its own placeholders, filled once.
+        const bool before_change = first.is_finish_first;
+        bool&      site          = before_change ? out.crossing_before_change : out.crossing_after_change;
+        bool       retract       = false;
+        // A side has at most one crossing (one finish in front, one fill behind); a second one stays primed rather
+        // than repeat a retraction append_tcr2 builds once.
+        if (!site && first.new_tool >= 0 && size_t(first.new_tool) < filpar.size()) {
+            const WipeTower2::FilamentParameters& crossing_filament = filpar[size_t(first.new_tool)];
+            retract = (crossing_filament.retract_length > 0.f || use_firmware_retraction)
+                && (second.start_pos - first.end_pos).norm() >= crossing_filament.retract_min_travel;
+        }
+        if (retract) {
+            site = true;
+            const std::string side = before_change ? "before_change]\n" : "after_change]\n";
+            out.gcode += "[wipe_tower_crossing_retraction_" + side + travel + "[wipe_tower_crossing_deretraction_" + side + "G1 F7200\n";
+        } else
+            out.gcode += travel;
+    }
     out.gcode += second.gcode;
     out.extrusions.insert(out.extrusions.end(), second.extrusions.begin(), second.extrusions.end());
     out.end_pos      = second.end_pos;
@@ -4310,10 +4348,10 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
                 layer_result.emplace_back(std::move(finish_layer_tcr));
             } else {
                 if (idx == -1) {
-                    layer_result[0]              = merge_tcr(finish_layer_tcr, layer_result[0]);
+                    layer_result[0]              = merge_tcr(finish_layer_tcr, layer_result[0], m_filpar, m_use_firmware_retraction);
                     layer_result[0].force_travel = true;
                 } else
-                    layer_result[idx] = merge_tcr(layer_result[idx], finish_layer_tcr);
+                    layer_result[idx] = merge_tcr(layer_result[idx], finish_layer_tcr, m_filpar, m_use_firmware_retraction);
             }
         }
 
@@ -4766,7 +4804,7 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
             front.gcode += "G1 E" + e + " F" + f + "\n";
             front.end_pos = first.start_pos;
         }
-        first                     = merge_tcr(front, first);
+        first                     = merge_tcr(front, first, m_filpar, m_use_firmware_retraction);
         first.force_travel        = true;
         first.has_gap_entry       = has_gap_entry;
         first.gap_entry           = gap_entry;
@@ -4789,7 +4827,7 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
             m_slow_first_wipe_row           = false;
             if (const std::vector<BandFill> fills = fills_for(int(k), false); !fills.empty()) {
                 WipeTower::ToolChangeResult fill = finish_layer_bands(fills, false);
-                tcr                              = merge_tcr(tcr, fill);
+                tcr                              = merge_tcr(tcr, fill, m_filpar, m_use_firmware_retraction);
             }
             local_z_layer_result.emplace_back(std::move(tcr));
         }
@@ -4810,7 +4848,7 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
             const bool is_shell             = int(k) == idx;
             if (const std::vector<BandFill> fills = fills_for(int(nl + k), is_shell); is_shell || !fills.empty()) {
                 WipeTower::ToolChangeResult fill = finish_layer_bands(fills, is_shell);
-                tcr                              = merge_tcr(tcr, fill);
+                tcr                              = merge_tcr(tcr, fill, m_filpar, m_use_firmware_retraction);
             }
             layer_result.emplace_back(std::move(tcr));
         }
@@ -4841,7 +4879,7 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         const bool shell                = int(k) == idx;
         if (const std::vector<BandFill> fills = fills_for(int(k), shell); shell || !fills.empty()) {
             WipeTower::ToolChangeResult fill = finish_layer_bands(fills, shell);
-            tcr                              = merge_tcr(tcr, fill);
+            tcr                              = merge_tcr(tcr, fill, m_filpar, m_use_firmware_retraction);
         }
         layer_result.emplace_back(std::move(tcr));
     }

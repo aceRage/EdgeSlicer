@@ -46,6 +46,13 @@ bool replicate_flow_variant_value(DynamicPrintConfig          &config,
                                   size_t                       source_index,
                                   const std::vector<std::string> &modes);
 
+// The object, part, modifier and height range settings (the object tabs and the object table) show one value per
+// setting and have no flow-type or nozzle selector, so the value typed there counts for every slot: copy slot 0 of
+// a process flow-variant key onto all others the vector has. That covers the per-nozzle and per-size layouts of a
+// split process too (H2D, H2C, a per-nozzle U1), which hold more slots than process_flow_support names.
+// Leaves other keys and one-value vectors alone. Returns true when a slot changed.
+bool fill_process_flow_slots(DynamicPrintConfig &config, const std::string &opt_key);
+
 // Slot the filament tab / ConfigManipulation must read for a flow-variant key.
 // Matches Tab::flow_variant_view_index() (0 Standard, 1 High-Flow). When the
 // filament has no variants the view index is 0, so non-U1 behaviour is unchanged.

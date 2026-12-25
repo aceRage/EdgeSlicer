@@ -51,7 +51,7 @@
 		"10"
 	],
 	"prime_tower_brim_width": "-1",
-	"sparse_infill_pattern": "gyroid",
+	"sparse_infill_pattern": "crosshatch",
 	"slowdown_end_acc": [
 		"10000"
 	],

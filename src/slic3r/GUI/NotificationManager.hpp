@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 #include <deque>
+#include <functional>
+#include <map>
 #include <unordered_set>
 
 namespace Slic3r {
@@ -251,6 +253,14 @@ public:
     void push_slicing_error_notification(const std::string &text, std::vector<ModelObject const *> objs);
 	// Creates Slicing Warning notification with a custom text and no fade out.
     void push_slicing_warning_notification(const std::string &text, bool gray, ModelObject const *obj, ObjectID oid, int warning_step, int warning_msg_id, NotificationLevel level = NotificationLevel::WarningNotificationLevel);
+	// EdgeSlicer: the slicing warning about infill that makes the printer vibrate (libslic3r/InfillVibration.hpp), one for
+	// the plate's print, with a "Don't show again" link that clears AppConfig's INFILL_VIBRATION_WARN_CONFIG_KEY
+	// (Preferences > Slicing has the matching checkbox). Not shown when that key is off, nor when the user closed the
+	// same text for this print before.
+	void push_infill_vibration_notification(const std::string &text, ObjectID print_id, int warning_step);
+	void close_infill_vibration_notification();
+	// Forgets which of these notices the user closed: a new or loaded project, or the checkbox turned on again.
+	void forget_closed_infill_vibration_notifications() { m_closed_infill_vibration.clear(); }
 	// marks slicing errors as gray
 	void set_all_slicing_errors_gray(bool g);
 	// marks slicing warings as gray
@@ -640,6 +650,17 @@ private:
 		{}
 		ObjectID 	object_id;
 		int    		warning_step { 0 };
+		// EdgeSlicer: called when the user closes the notification with its x, not when the program closes it.
+		std::function<void()> on_closed_by_user;
+	protected:
+		void render_close_button(ImGuiWrapper& imgui, const float win_size_x, const float win_size_y,
+		                         const float win_pos_x, const float win_pos_y) override
+		{
+			const bool was_finished = is_finished();
+			PopNotification::render_close_button(imgui, win_size_x, win_size_y, win_pos_x, win_pos_y);
+			if (!was_finished && is_finished() && on_closed_by_user)
+				on_closed_by_user();
+		}
 	};
 
 	class PlaterWarningNotification : public PopNotification
@@ -944,6 +965,8 @@ private:
 	std::vector<DelayedNotification> m_waiting_notifications;
 	//timestamps used for slicing finished - notification could be gone so it needs to be stored here
 	std::unordered_set<int>      m_used_timestamps;
+	// EdgeSlicer: per print id, the infill vibration text the user closed. Never saved.
+	std::map<size_t, std::string> m_closed_infill_vibration;
 	// True if G-code preview is active. False if the Plater is active.
 	bool                         m_in_preview { false };
 	// EdgeSlicer: see set_streamer_mode(). Never saved.

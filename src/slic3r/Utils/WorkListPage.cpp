@@ -10,6 +10,8 @@
 
 #include <boost/nowide/fstream.hpp>
 
+#include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/miniz_extension.hpp"
 
 namespace Slic3r {
@@ -175,6 +177,31 @@ long long parse_duration(const std::string& s)
     return have_num || !any ? 0 : total;
 }
 
+static std::vector<int> split_ints(const std::string& s)
+{
+    std::vector<int> out;
+    for (const std::string& p : split(s, ",;")) out.push_back(std::atoi(p.c_str()));
+    return out;
+}
+
+double sliced_nozzle(const FileMeta& meta, int tool)
+{
+    if (tool < 0 || meta.nozzles.empty()) return 0.;
+    const size_t filaments = std::max(meta.filament_types.size(), size_t(tool) + 1);
+    const size_t nozzle    = physical_extruder_for_filament(meta.nozzles.size(), filaments, meta.filament_map, unsigned(tool) + 1,
+                                                            meta.nozzle_assignment);
+    return nozzle < meta.nozzles.size() ? meta.nozzles[nozzle] : 0.;
+}
+
+std::set<int> used_tools(const std::string& path)
+{
+    std::set<int>           out;
+    boost::nowide::ifstream f(path, std::ios::binary);
+    for (std::string line; std::getline(f, line);)
+        if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9') out.insert(std::atoi(line.c_str() + 1));
+    return out;
+}
+
 FileMeta read_gcode_meta(const std::string& text)
 {
     FileMeta           m;
@@ -191,7 +218,7 @@ FileMeta read_gcode_meta(const std::string& text)
         } else if (key == "nozzle_diameter" && m.nozzles.empty()) {
             for (const std::string& p : split(val, ",;")) {
                 char*        end = nullptr;
-                const double d   = std::strtod(p.c_str(), &end);
+                const double d   = strtod_decimal_point(p.c_str(), &end); // whatever the UI language's decimal sign
                 if (p.empty() || end == p.c_str() || !std::isfinite(d) || d <= 0 || d > 5) {
                     m.nozzles.clear();
                     break;
@@ -202,6 +229,12 @@ FileMeta read_gcode_meta(const std::string& text)
             m.filament_types = split(val, ";,");
         } else if (key == "filament_colour" && m.filament_colours.empty()) {
             m.filament_colours = split(val, ";,");
+        } else if (key == "filament_volume_type" && m.filament_flows.empty()) {
+            m.filament_flows = split(val, ";,");
+        } else if (key == "filament_nozzle_assignment" && m.nozzle_assignment.empty()) {
+            m.nozzle_assignment = split_ints(val);
+        } else if (key == "filament_map" && m.filament_map.empty()) {
+            m.filament_map = split_ints(val);
         } else if (key.compare(0, 23, "estimated printing time") == 0 && m.estimated_time_s == 0) {
             m.estimated_time_s = parse_duration(val);
         }

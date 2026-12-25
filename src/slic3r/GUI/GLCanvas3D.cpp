@@ -3692,6 +3692,7 @@ bool GLCanvas3D::ensure_gl_ready()
         // text with ImGui; on the desktop render() has always called imgui->new_frame() (font atlas
         // + texture) before that could happen. Establish the font the same way: one empty frame.
         ImGuiWrapper* imgui = wxGetApp().imgui();
+        imgui->set_frame_owner(this);
         imgui->new_frame();
         imgui->render();
         report_frame_gl_errors("off-screen first initialisation");
@@ -3766,11 +3767,6 @@ void GLCanvas3D::render(bool only_init)
     if (only_init)
         return;
 
-#if ENABLE_ENVIRONMENT_MAP
-    if (wxGetApp().is_editor())
-        wxGetApp().plater()->init_environment_texture();
-#endif // ENABLE_ENVIRONMENT_MAP
-
     // Showcase: its own frame (backdrop, floor, world-fixed light, safe frame). None of the editing
     // passes below run on this canvas.
     if (m_canvas_type == ECanvasType::CanvasShowcase) {
@@ -3812,6 +3808,7 @@ void GLCanvas3D::render(bool only_init)
 
     camera.apply_projection(_max_bounding_box(true, true, true));
     camera.UpdateFrustum();
+    wxGetApp().imgui()->set_frame_owner(this);
     wxGetApp().imgui()->new_frame();
 
     // Edge, MCP port: no picking in a captured frame. It reads single pixels back, which a multisampled
@@ -8706,15 +8703,15 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
 {
     Plater* plater = wxGetApp().plater();
     std::vector<ViewOption> options;
-    // To add one (e.g. Smooth normals, Shadows), append it here: label, tooltip, shortcut (empty for
+    // To add one (e.g. Smooth normals, Shadows), append it here: untranslated name, label, tooltip, shortcut (empty for
     // none), and the getters / toggle of the setting the View menu or Preferences already own.
-    options.push_back({ _L("X-Ray"),
+    options.push_back({ "X-Ray", _L("X-Ray"),
                         _L("Show every object as a translucent, edge-weighted surface to see inside and behind parts. Prepare only."),
                         std::string(),
                         [plater]() { return plater->is_show_xray(); },
                         [this]() { return m_canvas_type != ECanvasType::CanvasPreview; },
                         [plater]() { plater->toggle_show_xray(); } });
-    options.push_back({ _L("Realistic View"),
+    options.push_back({ "Realistic View", _L("Realistic View"),
                         _L("Render objects with Phong shading, and optionally ambient occlusion and cast shadows (Preferences > Graphics)."),
                         std::string(),
                         []() { return wxGetApp().app_config->get_bool(SETTING_OPENGL_REALISTIC_MODE); },
@@ -8723,13 +8720,13 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
                             AppConfig* cfg = wxGetApp().app_config;
                             cfg->set_bool(SETTING_OPENGL_REALISTIC_MODE, !cfg->get_bool(SETTING_OPENGL_REALISTIC_MODE));
                         } });
-    options.push_back({ _L("Center of Mass"),
+    options.push_back({ "Center of Mass", _L("Center of Mass"),
                         _L("Show the center of mass of each plate, object, separate part and support in Prepare and Preview. Click a marker for its weight, volume and moment of inertia."),
                         std::string(),
                         []() { return wxGetApp().show_center_of_mass(); },
                         []() { return true; },
                         []() { wxGetApp().toggle_show_center_of_mass(); } });
-    options.push_back({ _L("Surface Collision"),
+    options.push_back({ "Surface Collision", _L("Surface Collision"),
                         _L("Show where the surfaces of two parts touch (blue) or cross into each other (red), like the outline drawn where an object meets the bed. Prepare only."),
                         std::string(),
                         []() { return wxGetApp().show_surface_collision(); },
@@ -8802,10 +8799,14 @@ void GLCanvas3D::_render_view_options()
     imgui.set_next_window_size(button_size, button_size, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     imgui.begin(std::string("ViewOptionsButtonWindow"), window_flags);
+    imgui.name_window("View options");
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
     // Open, it keeps its hover look, the way a pressed toggle would.
-    if (ImGui::ImageButton3(m_view_options_open ? hover_id : normal_id, hover_id, ImVec2(button_size, button_size))) {
+    const bool view_options_clicked = ImGui::ImageButton3(m_view_options_open ? hover_id : normal_id, hover_id, ImVec2(button_size, button_size));
+    // Checked while its flyout is open, which is what a click toggles.
+    imgui.record_named_item("View options", "button", m_view_options_open ? 1 : 0);
+    if (view_options_clicked) {
         m_view_options_open = !m_view_options_open;
         set_as_dirty();
         request_extra_frame();
@@ -8832,6 +8833,7 @@ void GLCanvas3D::_render_view_options()
     ImGuiWrapper::push_toolbar_style(scale);
     imgui.begin(std::string("ViewOptionsFlyout"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
                                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+    imgui.name_window("View options menu");
     for (const ViewOption& option : _view_options()) {
         bool value = option.active();
         const bool enabled = option.enabled();
@@ -8839,7 +8841,11 @@ void GLCanvas3D::_render_view_options()
             ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
         }
-        if (imgui.bbl_checkbox(option.label, value) && enabled) {
+        const bool toggled = imgui.bbl_checkbox(option.label, value);
+        // The checkbox already reports its eye and its translated label; the untranslated name keeps
+        // widget_list's name the same in every UI language.
+        imgui.record_named_item(option.name, "checkbox", value ? 1 : 0);
+        if (toggled && enabled) {
             option.toggle();
             changed = true;
         }
@@ -8898,9 +8904,12 @@ void GLCanvas3D::_render_streamer_mode_button(float left, float top, float butto
     imgui.begin(std::string("StreamerModeButtonWindow"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
                                                          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                                                          ImGuiWindowFlags_NoSavedSettings);
+    imgui.name_window("Streamer mode");
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    if (ImGui::ImageButton3(normal_id, hover_id, ImVec2(button_size, button_size))) {
+    const bool streamer_clicked = ImGui::ImageButton3(normal_id, hover_id, ImVec2(button_size, button_size));
+    imgui.record_named_item("Streamer mode", "button", on ? 1 : 0);
+    if (streamer_clicked) {
         nm->set_streamer_mode(!on);
         // Both canvases draw the notifications; the other one redraws when it is shown.
         wxGetApp().plater()->set_current_canvas_as_dirty();
@@ -8951,10 +8960,13 @@ void GLCanvas3D::RenderFitCameraButton(float left, float top, float buttonSize)
                                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
                                                       ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                                                       ImGuiWindowFlags_NoSavedSettings);
+    imgui.name_window("Fit in all view");
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    if (ImGui::ImageButton3(normalId, hoverId, ImVec2(buttonSize, buttonSize)))
+    const bool fit_clicked = ImGui::ImageButton3(normalId, hoverId, ImVec2(buttonSize, buttonSize));
+    imgui.record_named_item("Fit in all view");
+    if (fit_clicked)
     {
         ZoomToFit();
     }
@@ -10656,6 +10668,8 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
 // drawn field, and two sampler types on one unit invalidate the program on macOS. Parked on 5 in
 // GLShadersManager::init for gouraud and phong.
 static constexpr int SHADOW_MAP_TEXTURE_UNIT = 5;
+// Realistic view environment map. Units 3 and 4 are the cut gizmo, 5 the shadow map.
+static constexpr int REALISTIC_ENV_MAP_TEXTURE_UNIT = 6;
 
 RealisticRenderSettings GLCanvas3D::_render_settings() const
 {
@@ -11422,6 +11436,27 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         // so the editing views get the built-in headlight whatever drew last.
         _set_key_light_uniforms(*shader, render_settings, wxGetApp().plater()->get_camera().get_view_matrix());
 
+        // Realistic view's environment map, reflected in world space so it stays fixed in the scene.
+        // Set on every use, as the program is shared. Preview toolpaths and gouraud leave it off.
+        const bool env_canvas = m_canvas_type == ECanvasType::CanvasView3D || m_canvas_type == ECanvasType::CanvasAssembleView;
+        const unsigned int env_map_id = (realistic_phong && env_canvas && shader->get_name() == "phong") ?
+                                            wxGetApp().plater()->get_realistic_env_map_id() : 0;
+        if (shader->get_name() == "phong")
+            shader->set_uniform("use_env_map", env_map_id != 0);
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE0 + REALISTIC_ENV_MAP_TEXTURE_UNIT));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, env_map_id));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+            shader->set_uniform("env_map", REALISTIC_ENV_MAP_TEXTURE_UNIT);
+            const Camera & camera   = wxGetApp().plater()->get_camera();
+            const Matrix3d view_rot = camera.get_view_matrix().matrix().block<3, 3>(0, 0);
+            shader->set_uniform("env_view_to_world", Matrix3d(view_rot.transpose()));
+            shader->set_uniform("env_ortho", camera.get_type() == Camera::EType::Ortho);
+        }
+        // GLVolumeCollection::render() restarts the shader per volume, which binds the parked units' fallback
+        // textures again; it binds the map again after that, as it does the shadow map.
+        m_volumes.set_env_map_texture(env_map_id);
+
         const Size&   cvn_size = get_canvas_size();
         switch (type)
         {
@@ -11518,6 +11553,14 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         }
         if (render_settings.world_light)
             shader->set_uniform("use_custom_key_light", false);
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE0 + REALISTIC_ENV_MAP_TEXTURE_UNIT));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+            m_volumes.set_env_map_texture(0);
+        }
+        if (shader->get_name() == "phong")
+            shader->set_uniform("use_env_map", false);
 
         shader->stop_using();
     }

@@ -10,6 +10,7 @@
 #include "GCode/WipeTowerEstimate.hpp"
 #include "Format/BambuKeyAliases.hpp"
 #include "ToolSlots.hpp"
+#include "ResinWells.hpp"
 #include "ConsistentLayerTime.hpp"
 #include <algorithm>
 #include <cmath>
@@ -209,6 +210,11 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "hilbertcurve", ipHilbertCurve },
     { "archimedeanchords", ipArchimedeanChords },
     { "octagramspiral", ipOctagramSpiral },
+    { "wave", ipWave },
+    { "wavezigzag", ipWaveZigZag },
+    { "onewayrectilinear", ipOneWayRectilinear },
+    { "auto", ipAuto },
+    { "same", ipSame },
     { "default", ipCount } // used for undertop infill
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
@@ -226,6 +232,16 @@ static t_config_enum_values s_keys_map_UnderTopInfillScope{
     {"topmost", int(UnderTopInfillScope::TopmostOnly)},
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(UnderTopInfillScope)
+
+static t_config_enum_values s_keys_map_ResinWellMode{
+    {"off", int(ResinWellMode::Off)},
+    {"seal", int(ResinWellMode::Seal)},
+    {"lower_highest", int(ResinWellMode::LowerHighest)},
+    {"lower_backdrop", int(ResinWellMode::LowerBackdrop)},
+    {"lower_all", int(ResinWellMode::LowerAll)},
+    {"border", int(ResinWellMode::Border)},
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ResinWellMode)
 
 static t_config_enum_values s_keys_map_AdaptiveInfillMode{
     { "disabled",       int(AdaptiveInfillMode::Disabled) },
@@ -2357,6 +2373,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{150, true} });
 
+    def = this->add("wave_bridge_speed", coFloatsOrPercents);
+    def->label = L("Wave bridge");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the external bridges printed as waves. If expressed as a percentage, it will be calculated on the external bridge speed.\n"
+                     "Each line of a wave has to cool before the next one holds on to it, so waves may need a very low speed.\n\n"
+                     "The resulting speed is limited by the filament's \"Max volumetric speed\".");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "bridge_speed";
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{7, false} });
+
     // Bambu Studio 02.09.01.70 filament overhang overrides (PrintConfig.cpp:101-108, 7548-7581; Tab.cpp:4663-4673):
     // Filament > Setting Overrides > Speed. With override_process_overhang_speed on, the filament's overhang slowdown
     // switch, its overhang speeds and its bridge speed replace the process ones for the walls and bridges it prints.
@@ -3296,6 +3324,91 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    auto def_bridge_pattern = def = this->add("bridge_pattern", coEnum);
+    def->label = L("External bridge pattern");
+    def->category = L("Strength");
+    def->tooltip = L("Line pattern of external bridges.\n\n"
+                     "- Auto: Rectilinear between supports, and Wave where the bridge is held from one side only, such as a ledge. "
+                     "With supports enabled, Rectilinear everywhere.\n"
+                     "- Rectilinear: Straight lines from support to support, in the bridge direction.\n"
+                     "- One-way Rectilinear: The same lines, each printed on its own and all starting on the same side, so each one has "
+                     "time to cool before the next. The extra travel takes longer.\n"
+                     "- Contour Concentric: Loops that follow the outer edge of the bridge, interrupted at its holes.\n"
+                     "- Spiral Inset: Loops that follow all the edges of the bridge, joined into a spiral.\n"
+                     "- Wave: Lines that spread like waves from where the bridge rests on the layer below. They can also reach out into "
+                     "the air from one side, so an overhang may need no support. The walls are printed after them.\n"
+                     "- Wave Zig Zag: The same lines, joined at their ends.\n\n"
+                     "The loops ignore the bridge direction, and each one holds on to the one before it. They suit openings with "
+                     "walls all around, such as round ones.\n\n"
+                     "Waves need time to cool: use a very low wave bridge speed and full cooling. With Thick wave bridges, their lines "
+                     "are round and thicker than the layer, whatever Thick external bridges says.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("rectilinear");
+    def->enum_values.push_back("onewayrectilinear");
+    def->enum_values.push_back("contourconcentric");
+    def->enum_values.push_back("spiralinset");
+    def->enum_values.push_back("wave");
+    def->enum_values.push_back("wavezigzag");
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Rectilinear"));
+    def->enum_labels.push_back(L("One-way Rectilinear"));
+    def->enum_labels.push_back(L("Contour Concentric"));
+    def->enum_labels.push_back(L("Spiral Inset"));
+    def->enum_labels.push_back(L("Wave"));
+    def->enum_labels.push_back(L("Wave Zig Zag"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+
+    def = this->add("cantilever_bridge_pattern", coEnum);
+    def->aliases = { "one_sided_bridge_pattern" };
+    def->label = L("Cantilever bridge pattern");
+    def->category = L("Strength");
+    def->tooltip = L("Line pattern of the external cantilever bridges where lines from support to support would end in the air: ledges "
+                     "held from one side, caps on posts held in the middle, and bridges with holes that nothing holds.\n"
+                     "By default, it is the same as the external bridge pattern. Auto uses Wave without supports and the external bridge "
+                     "pattern with supports enabled. Wave always uses Wave. The other patterns are those of the external bridge pattern.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values = def_bridge_pattern->enum_values;
+    def->enum_labels = def_bridge_pattern->enum_labels;
+    def->enum_values.insert(def->enum_values.begin(), "same");
+    def->enum_labels.insert(def->enum_labels.begin(), L("Same as external bridge pattern"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipSame));
+
+    def = this->add("bridge_fill_order", coEnum);
+    def->label = L("External bridge fill order");
+    def->category = L("Strength");
+    def->tooltip = L("Direction in which external bridges are filled with the Contour Concentric and Spiral Inset patterns.\n"
+                     "Inward starts at the edge, for bridges held by the walls around them. Outward starts at the center, "
+                     "for those held in the middle, such as a cap on a post.\n"
+                     "Default is Inward.");
+    def->enum_keys_map = &ConfigOptionEnum<SurfaceFillOrder>::get_enum_values();
+    def->enum_values = def_top_fill_order->enum_values;
+    def->enum_labels = def_top_fill_order->enum_labels;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SurfaceFillOrder>(SurfaceFillOrder::Default));
+
+    def = this->add("bridge_global_fill", coBool);
+    def->label = L("External bridge global fill");
+    def->category = L("Strength");
+    def->tooltip = L("Fills each external bridge in a single sweep across its holes, instead of filling the areas around the "
+                     "holes one after the other, so every line is printed next to the one before it. The extra travel "
+                     "takes longer.\n"
+                     "Available for the Rectilinear pattern. One-way Rectilinear and Contour Concentric already print this way, and Spiral Inset "
+                     "goes around the holes.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("thick_wave_bridges", coBool);
+    def->label = L("Thick wave bridges");
+    def->category = L("Quality");
+    def->tooltip = L("If enabled, waves are round lines thicker than the layer, laid closer than they are wide so that each one melts "
+                     "into the one before it, as in the wave overhang research.\n"
+                     "If disabled, waves use the same lines as the other external bridges, which follow Thick external bridges.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
 	def                = this->add("internal_solid_infill_pattern", coEnum);
     def->label         = L("Internal solid infill pattern");
     def->category      = L("Strength");
@@ -3342,7 +3455,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("small_perimeter_threshold", coFloats);
     def->label = L("Small perimeters threshold");
     def->category = L("Speed");
-    def->tooltip = L("This sets the threshold for small perimeter length. Default threshold is 0mm.");
+    def->tooltip = L("Sets which walls count as small perimeters. A closed wall loop is printed at the "
+                     "\"Small perimeters\" speed when it is no longer than the circumference of a circle of this "
+                     "radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. "
+                     "Set to 0 to disable.");
     def->sidetext = "mm";	// milimeters, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -3373,9 +3489,16 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("is_infill_first",coBool);
     def->label    = L("Print infill first");
-    def->tooltip  = L("Order of wall/infill. When the tickbox is unchecked the walls are printed first, which works best in most cases.\n\nPrinting infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part.");
+    def->tooltip  = L("Order of wall/infill. When the tickbox is unchecked the walls are printed first, which works best in most cases.\n\nPrinting infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part.\n\nThe first layer still prints its walls first, for bed adhesion, unless \"Print infill first on first layer\" is enabled.");
     def->category = L("Quality");
     def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionBool{false});
+
+    def = this->add("first_layer_infill_first", coBool);
+    def->label    = L("Print infill first on first layer");
+    def->tooltip  = L("Also print the infill before the walls on the first layer. When unchecked, the first layer always prints its walls first, which helps them stick to the bed.");
+    def->category = L("Quality");
+    def->mode     = comAdvanced;   // upstream uses comExpert; this fork has no such tier
     def->set_default_value(new ConfigOptionBool{false});
 
     def = this->add("wall_direction", coEnum);
@@ -3862,15 +3985,26 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 2. });
 
+    // Edge: a plain speed limit of the filament, whatever the feature, layer height or line width (the flow limit above
+    // allows about twice the speed at half the layer height). Stored per flow variant, like filament_max_volumetric_speed.
+    def = this->add("filament_max_print_speed", coFloats);
+    def->label = L("Max print speed");
+    def->tooltip = L("The fastest this filament is printed, in every feature and at every layer height. "
+                     "Slower speeds stay as they are, and travel, purge and filament change moves are not limited. "
+                     "0 means no limit.");
+    def->sidetext = L("mm/s");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 0. });
+
     // Orca #12688 / Bambu Studio 02.09.01.70: the flow cap fitted from layer height and line width.
     // Off by default; the stock presets all carry 0. Bambu shows it as an Advanced line; Orca keeps it in
     // developer mode with the note below. Stored per flow variant, like filament_max_volumetric_speed.
     def = this->add("filament_adaptive_volumetric_speed", coBools);
     def->label = L("Adaptive volumetric speed");
-    def->tooltip = L("When enabled, the extrusion flow is limited by the smaller of "
-        "the fitted value (calculated from line width and layer height) and the user-defined maximum flow."
-        " When disabled, only the user-defined maximum flow is applied.\n\n"
-        "Note: Experimental and incomplete feature imported from BBS. Functional for some profiles that already have the variable saved.");
+    def->tooltip = L("Limits the flow by layer height, for a filament that cannot take the same flow at every layer height. "
+        "The table below says how much it takes at each height. It only lowers the flow: Max volumetric speed still applies.\n\n"
+        "Some filament profiles come with a formula from Bambu Lab. The table then shows the values of the formula until you change them.");
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionBoolsNullable {false});
@@ -3879,6 +4013,17 @@ void PrintConfigDef::init_fff_params()
     // height h and line width w. Written by Bambu's calibration; empty or all zero means no fit.
     def        = this->add("volumetric_speed_coefficients", coStrings);
     def->label = L("Max volumetric speed multinomial coefficients");
+    def->set_default_value(new ConfigOptionStrings{""});
+
+    // Edge: the user's own flow cap by layer height, "0.08=4.5 0.12=6 0.2=9" (mm = mm3/s), instead of the fit above. Per flow
+    // variant. Empty (or malformed) is no table. Bambu Studio has no such key: a Bambu export leaves it out.
+    def = this->add("filament_adaptive_flow_table", coStrings);
+    def->label = L("Max flow by layer height");
+    def->tooltip = L("How much the filament takes at each layer height. Type the flow, or the speed it gives for the line width shown: "
+        "the other one follows. Between two rows the flow changes evenly, and outside the rows the nearest one is used. "
+        "With no rows of your own, the values of the filament profile are shown.");
+    def->mode = comAdvanced;
+    def->gui_type = ConfigOptionDef::GUIType::flow_table;
     def->set_default_value(new ConfigOptionStrings{""});
 
     // BBS: per-filament flush settings (Bambu Studio PrintConfig.cpp 2547-2575). GCode.cpp turns them
@@ -4942,6 +5087,20 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->ratio_over = "outer_wall_acceleration";
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{50, true} });
+
+    // EdgeSlicer: GCode::plan_overhang_ramp().
+    def = this->add("overhang_ramp_acceleration", coFloatsOrPercents);
+    def->label = L("Acceleration near overhangs");
+    def->tooltip = L("Lower acceleration for the outer wall where it slows down for an overhang and where it speeds up again after it. "
+                     "The printer then changes speed more gently there, which can reduce ripples and uneven extrusion next to "
+                     "overhangs and holes. Speeds do not change. On shiny filament the longer speed change can show as a change in gloss. "
+                     "If the value is expressed as a percentage (e.g. 30%), it will be calculated based on the outer wall acceleration. "
+                     "0 turns it off. Try 2,000 mm/s². Anything below 500 mm/s² counts as 500 mm/s².");
+    def->sidetext = L("mm/s² or %");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->ratio_over = "outer_wall_acceleration";
+    def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{0, false} });
 
     def = this->add("sparse_infill_acceleration", coFloatsOrPercents);
     def->label = L("Sparse infill");
@@ -6064,7 +6223,9 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("How fast an idle hotend cools, in degrees per second.\n"
                      "Tool changers with Enable pre-heating: the outgoing tool stays over the prime tower after its ram "
                      "for (print temperature - precooling target) / this rate seconds while it cools, at most the "
-                     "Maximum tower cool-down time, plus the filament's Travel time after ramming. 0 means no computed time.");
+                     "Maximum tower cool-down time, plus the filament's Travel time after ramming. 0 means no computed time.\n"
+                     "Consistent layer time's \"Cool the nozzle during long waits\" also reads it: a wait shorter than "
+                     "the time to cool down and heat back up keeps the print temperature.");
     def->sidetext = "°C/s"; // no translation, as "°C"
     def->min = 0;
     def->mode = comAdvanced;
@@ -6085,7 +6246,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(15.));
 
+    // Edge (consistent layer time PR 8, design 7): shown next to Hotend cooling rate on other printers; the nozzle
+    // temperature dip of consistent layer time times its reheat by it.
     def = this->add("hotend_heating_rate", coFloats);
+    def->label = L("Hotend heating rate");
+    def->tooltip = L("How fast the hotend heats up, in degrees per second. Consistent layer time's \"Cool the nozzle "
+                     "during long waits\" sets the print temperature back (dip / this rate) seconds before a wait ends. "
+                     "Too high a value makes the nozzle come back cooler than the print temperature; when unsure, use a "
+                     "lower value. 0 turns the dip off.");
+    def->sidetext = "°C/s"; // no translation, as "°C"
+    def->min = 0;
+    def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{ 2 });
 
@@ -7959,6 +8130,35 @@ void PrintConfigDef::init_fff_params()
     def->max = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
+
+    // Edge: consistent layer time PR 8 (design 6.4, D12). Opt-in: the only setting of the mode that can change the
+    // temperature the outer wall is printed at (design 6.6).
+    def = this->add("consistent_layer_time_dip", coInt);
+    def->label = L("Cool the nozzle during long waits");
+    def->category = L("Speed");
+    def->tooltip = L("Lower the nozzle temperature by this much while a layer waits over the prime tower, to reduce "
+                     "ooze, and set it back in time to be at the print temperature again when the wait ends. The time "
+                     "comes from the printer's Hotend cooling rate and Hotend heating rate; the printer is never told to "
+                     "wait for the temperature. Only for waits at least as long as \"Shortest wait to cool for\" and "
+                     "long enough to cool down and heat back up, only with the prime tower printed after the wait, and "
+                     "never below the filament's lowest recommended nozzle temperature. Not on Bambu Lab printers yet.\n"
+                     "Warning: if the heater is slower than the Hotend heating rate says, the wall printed after a long "
+                     "wait, the outer wall included, can start cooler than the print temperature. 0 = off.");
+    def->sidetext = "°C"; // no translation, as "°C"
+    def->min = 0;
+    def->max = 80;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("consistent_layer_time_dip_min_wait", coFloat);
+    def->label = L("Shortest wait to cool for");
+    def->category = L("Speed");
+    def->tooltip = L("With \"Cool the nozzle during long waits\": a shorter wait keeps the print temperature.");
+    def->sidetext = L("s");
+    def->min = 10;
+    def->max = 600;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(30));
 
     // Edge: consistent layer time PR 4. The single-filament time tower: with the mode on, a Bambu-style (Type 1)
     // prime tower is printed on every layer even with one filament, last in each controlled layer; its loops are
@@ -11308,26 +11508,41 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->set_default_value(new ConfigOptionInt(4));
 
+    def = this->add("resin_well_mode", coEnum);
+    def->label = L("Resin wells");
+    def->category = L("Strength");
+    def->tooltip = L("Make flat areas hold poured resin. The walls around each well are at least two lines wide and have no seam gap, "
+                     "and its floor is solid. Set it on the whole object, or on one part to fill only that part.\n"
+                     "Seal recesses: only tighten the recesses the model already has. Also done with every other choice.\n"
+                     "Lower the highest tops: cut a pocket into each flat top at the full height of the object or part, for example "
+                     "the letters.\n"
+                     "Lower the backdrop: cut a pocket into each flat top below that. What stands on it stays.\n"
+                     "Lower all tops: both.\n"
+                     "Border: add a wall along the outer edge and around holes, from the backdrop up to the top of the object.\n"
+                     "Areas that can't hold resin are left as they are. Printed walls can still leak: test with water or a thin first "
+                     "coat.");
+    def->enum_keys_map = &ConfigOptionEnum<ResinWellMode>::get_enum_values();
+    def->enum_values = {"off", "seal", "lower_highest", "lower_backdrop", "lower_all", "border"};
+    def->enum_labels = {L("Off"), L("Seal recesses"), L("Lower the highest tops"), L("Lower the backdrop"), L("Lower all tops"), L("Border")};
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ResinWellMode>(ResinWellMode::Off));
+
     def = this->add("resin_rim_layers", coInt);
-    def->label = L("Resin rim height");
+    def->label = L("Well depth");
     def->category = L("Strength");
     def->sidetext = L("layers");
-    def->tooltip = L("Lower the solid top shell by this many layers and print only walls above it. The object height stays the same. "
-                     "Unlike Top surface density 0%, which leaves only the last layer as walls over ordinary solid infill, "
-                     "the rim can be several layers deep and the layer below it is printed as a real top surface "
-                     "(top pattern, ironing and shell thickness move down with it). "
-                     "Use a flat, uniform top with 100% top surface density. Rim walls use zero seam gap. "
-                     "Check the preview and test for leaks before pouring resin. "
-                     "Set to 0 to disable.");
+    def->tooltip = L("How many layers the \"Lower\" choices of Resin wells cut into a top. The object keeps its height. "
+                     "A well is cut less deep where fewer than three solid layers would remain below it. 0 uses 3 layers.");
     def->min = 0;
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionInt(0));
+    // Without a mode the depth does nothing, so a project that stores neither key has no wells.
+    def->set_default_value(new ConfigOptionInt(ResinWells::DEFAULT_DEPTH));
 
     def = this->add("resin_rim_wall_loops", coInt);
-    def->label = L("Resin rim wall loops");
+    def->label = L("Well wall loops");
     def->category = L("Strength");
-    def->tooltip = L("Number of wall loops on the rim only. Set to 0 to use Wall loops. One wall on top surfaces and "
-                     "alternating extra walls do not change the rim.");
+    def->tooltip = L("Number of walls around a resin well, at least 2. The wall left or added at an outer edge is this many lines wide. "
+                     "Set to 0 to use Wall loops.");
     def->min = 0;
     def->max = 1000;
     def->mode = comAdvanced;
@@ -11369,7 +11584,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Density of top surface layer. A value of 100% creates a fully solid, smooth top layer. "
                      "Reducing this value results in a textured top surface, according to the chosen top surface pattern. "
                      "A value of 0% will result in only the walls on the top layer being created. "
-                     "For walls-only layers more than one layer deep, with a real top surface below them, use Resin rim height. "
+                     "For walls-only layers more than one layer deep, with a real top surface below them, use Resin wells. "
                      "Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.");
     def->sidetext = ("%");
     def->min = 0;
@@ -13441,6 +13656,8 @@ const std::vector<std::string>& filament_flow_variant_options()
         "nozzle_temperature_initial_layer",
         "nozzle_temperature",
         "filament_max_volumetric_speed",
+        "filament_max_print_speed", // Edge
+        "filament_adaptive_flow_table",
         // Orca #12688 / BBS: the fitted flow cap is stored per variant slot too.
         "filament_adaptive_volumetric_speed",
         "volumetric_speed_coefficients",
@@ -13498,6 +13715,7 @@ const std::vector<std::string>& process_flow_variant_options()
         "gap_infill_speed",
         "bridge_speed",
         "internal_bridge_speed",
+        "wave_bridge_speed",
         "ironing_speed",
         "small_perimeter_speed",
         "small_perimeter_threshold",
@@ -13530,6 +13748,7 @@ const std::vector<std::string>& process_flow_variant_options()
         "top_surface_acceleration",
         "initial_layer_acceleration",
         "bridge_acceleration",
+        "overhang_ramp_acceleration",
         "travel_acceleration",
         "initial_layer_travel_acceleration",
         "sparse_infill_acceleration",
@@ -14176,6 +14395,27 @@ bool ResolvedFilamentFlow::uncached_enable_pressure_advance(const ConfigBase &co
     return get_value_at(config, *opt, ConfigFlowDomain::Filament, filament_id);
 }
 
+double ResolvedFilamentFlow::uncached_max_print_speed(const ConfigBase &config, unsigned int filament_id)
+{
+    const auto *opt = config.option<ConfigOptionFloats>("filament_max_print_speed");
+    if (opt == nullptr || opt->values.empty())
+        return 0.;
+    const double speed = get_value_at(config, *opt, ConfigFlowDomain::Filament, filament_id);
+    return speed > 0. && std::isfinite(speed) ? speed : 0.;
+}
+
+AdaptiveFlowTable ResolvedFilamentFlow::uncached_adaptive_table(const ConfigBase &config, unsigned int filament_id)
+{
+    const auto *adaptive = config.option<ConfigOptionBoolsNullable>("filament_adaptive_volumetric_speed");
+    const auto *tables   = config.option<ConfigOptionStrings>("filament_adaptive_flow_table");
+    if (adaptive == nullptr || tables == nullptr || adaptive->values.empty() || tables->values.empty())
+        return {};
+    const size_t idx = get_config_idx(config, ConfigFlowDomain::Filament, filament_id);
+    if (adaptive->is_nil(idx) || !adaptive->get_at(idx))
+        return {};
+    return AdaptiveFlowTable::parse(tables->get_at(idx));
+}
+
 double VolumetricSpeedFit::max_volumetric_speed(double layer_height, double line_width) const
 {
     if (!valid)
@@ -14257,6 +14497,25 @@ ResolvedFilamentFlow ResolvedFilamentFlow::resolve(const ConfigBase &config)
             if (any)
                 out.adaptive_fit = std::move(fits);
         }
+    }
+    // Edge: each filament's adaptive flow table; left empty when no filament has one.
+    {
+        const size_t                   n = flow_variant_filament_count(config);
+        std::vector<AdaptiveFlowTable> tables(n);
+        bool                           any = false;
+        for (size_t i = 0; i < n; ++i) {
+            tables[i] = uncached_adaptive_table(config, static_cast<unsigned int>(i));
+            any |= !tables[i].empty();
+        }
+        if (any)
+            out.adaptive_table = std::move(tables);
+    }
+    // Edge: each filament's own speed limit (0 = none).
+    {
+        const size_t n = flow_variant_filament_count(config);
+        out.max_print_speed.reserve(n);
+        for (size_t i = 0; i < n; ++i)
+            out.max_print_speed.push_back(uncached_max_print_speed(config, static_cast<unsigned int>(i)));
     }
     const auto *ratio   = config.option<ConfigOptionFloats>("filament_flow_ratio");
     const auto *mvs     = config.option<ConfigOptionFloats>("filament_max_volumetric_speed");
@@ -15363,6 +15622,13 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
         error_message.emplace("bottom_surface_pattern", L("invalid value ") + cfg.bottom_surface_pattern.serialize());
     }
 
+    if (! print_config_def.get("bridge_pattern")->has_enum_value(cfg.bridge_pattern.serialize())) {
+        error_message.emplace("bridge_pattern", L("invalid value ") + cfg.bridge_pattern.serialize());
+    }
+    if (! print_config_def.get("cantilever_bridge_pattern")->has_enum_value(cfg.cantilever_bridge_pattern.serialize())) {
+        error_message.emplace("cantilever_bridge_pattern", L("invalid value ") + cfg.cantilever_bridge_pattern.serialize());
+    }
+
     // --soild-fill-pattern
     if (!print_config_def.get("internal_solid_infill_pattern")->has_enum_value(cfg.internal_solid_infill_pattern.serialize())) {
         error_message.emplace("internal_solid_infill_pattern", L("invalid value ") + cfg.internal_solid_infill_pattern.serialize());
@@ -15540,7 +15806,7 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
         return 1; \
     }
 PRINT_CONFIG_CACHE_INITIALIZE((
-    PrintObjectOverflowConfig, PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintIdleFloorConfig, PrintAuxFanConfig, PrintConfig, FullPrintConfig,
+    PrintObjectOverflowConfig, PrintObjectConfig, PrintRegionOverflowConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintIdleFloorConfig, PrintAuxFanConfig, PrintConfig, FullPrintConfig,
     SLAMaterialConfig, SLAPrintConfig, SLAPrintObjectConfig, SLAPrinterConfig, SLAFullPrintConfig))
 static int print_config_static_initialized = print_config_static_initializer();
 
@@ -15559,7 +15825,7 @@ static int print_config_static_initialized = print_config_static_initializer();
     { \
         visit_option_pairs(dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
     }
-BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectOverflowConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectOverflowConfig)(PrintRegionOverflowConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
     (SLAMaterialConfig)(SLAPrintConfig)(SLAPrintObjectConfig)(SLAPrinterConfig))
 #undef PRINT_CONFIG_APPLY_TO_DEFINITION
 
@@ -15576,7 +15842,7 @@ BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectOverflowC
         this->for_each_option_pair(rhs, [&c](const char*, const auto &a, const auto &b) { if (a < b) c = -1; else if (! (a == b)) c = 1; return c == 0; }); \
         return c < 0; \
     }
-BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_DERIVED_OWN_DEFINITION, _, (PrintObjectConfig)(PrintConfig)(FullPrintConfig)(SLAFullPrintConfig))
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_DERIVED_OWN_DEFINITION, _, (PrintObjectConfig)(PrintRegionConfig)(PrintConfig)(FullPrintConfig)(SLAFullPrintConfig))
 #undef PRINT_CONFIG_DERIVED_OWN_DEFINITION
 
 //BBS: remove unused command currently

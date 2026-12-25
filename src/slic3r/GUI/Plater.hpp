@@ -522,6 +522,8 @@ public:
     bool is_flowrate_calib() const;
     void calib_temp(const Calib_Params& params);
     void calib_max_vol_speed(const Calib_Params& params);
+    // Opens filament slot 1's preset in the Filament tab, asking about unsaved edits of another slot first. False = cancelled.
+    bool calib_bind_filament_tab_to_slot_1();
     void calib_retraction(const Calib_Params& params);
     void calib_temp_retraction(const Calib_Params& params);
     void calib_VFA(const Calib_Params& params);
@@ -882,6 +884,9 @@ public:
     /// effective print sequence is by-object. Re-evaluated on global/per-plate
     /// print-sequence edits and on plate switch.
     void sync_print_seq_warning_notification();
+    /// The infill vibration preference was toggled: close the notice, or show it again for the
+    /// current plate when its finished slice raised the warning.
+    void sync_infill_vibration_notification();
     /// Single pre-slice check point: show an advisory, non-blocking Warning-level
     /// notification when the effective print sequence is by-object on a
     /// Snapmaker U1 (print head collision risk during tool switches). This is
@@ -1120,10 +1125,9 @@ public:
     //BBS: post process string object exception strings by warning types
     void post_process_string_object_exception(StringObjectException &err);
 
-#if ENABLE_ENVIRONMENT_MAP
-    void init_environment_texture();
-    unsigned int get_environment_texture_id() const;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // The realistic view's environment map texture, the one SETTING_OPENGL_REALISTIC_ENV_MAP names, loaded on the
+    // first call and again once another is picked; 0 when disabled or when it cannot be loaded. GL context current.
+    unsigned int get_realistic_env_map_id();
 
     const BuildVolume& build_volume() const;
 

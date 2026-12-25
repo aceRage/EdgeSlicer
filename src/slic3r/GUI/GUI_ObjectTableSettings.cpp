@@ -14,6 +14,7 @@
 
 #include "I18N.hpp"
 #include "ConfigManipulation.hpp"
+#include "FlowVariantEdit.hpp"
 
 #include <wx/wupdlock.h>
 
@@ -223,6 +224,8 @@ bool ObjectTableSettings::update_settings_list(bool is_object, bool is_multiple_
         std::weak_ptr<ConfigOptionsGroup> weak_optgroup(optgroup);
         optgroup->m_on_change = [this, is_object, object, config, group_category](const t_config_option_key &opt_id, const boost::any &value) {
                                     this->m_parent->Freeze();
+                                    // One value per setting here, for every flow type.
+                                    fill_process_flow_slots(m_current_config, opt_id);
                                     this->update_config_values(is_object, object, config, group_category, opt_id);
                                     wxGetApp().obj_list()->changed_object();
                                     this->m_parent->Thaw();
