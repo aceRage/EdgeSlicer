@@ -37,7 +37,7 @@ public:
 
     static bool RunScript(wxWebView * webView, wxString const & msg);
 
-    // Agent test mode only (the MCP web page commands, Mcp/WebPages.cpp): the live views CreateWebView made, and a
+    // Agent test mode only (the MCP web page commands, Mcp/Tools/WebTools.cpp): the live views CreateWebView made, and a
     // script whose result comes back. `done` runs once on the UI thread, later, with the value as JSON; not at all
     // when the view goes first. No event loop is nested. False, and `done` is never called, when the mode is off, the
     // view's browser is not up yet, or the platform has no support here (only Windows has).

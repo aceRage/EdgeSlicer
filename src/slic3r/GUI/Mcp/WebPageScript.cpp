@@ -75,9 +75,11 @@ const char* const kScriptHead = R"JS((function (req) {
       ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'hidden'].indexOf(el.type) < 0);
   }
   // What stands before an element as its label: the nearest earlier sibling's text, or its parent's.
-  function before(el) {
+  // `naming`: a heading names its page or section, not the field after it (for a secret it counts all the same).
+  function before(el, naming) {
     for (var at = el, up = 0; at && at !== document.body && up < 2; at = at.parentElement, up++)
       for (var p = at.previousElementSibling; p; p = p.previousElementSibling) {
+        if (naming && /^H[1-6]$/.test(p.tagName)) return '';
         var s = p.querySelector('input,select,textarea') ? '' : clean(p.textContent, 80);
         if (s) return s;
       }
@@ -125,7 +127,7 @@ const char* const kScriptHead = R"JS((function (req) {
   }
   function nameOf(el) {
     var s = clean(el.getAttribute('aria-label'), 160) || labels(el);
-    if (!s && isField(el)) s = el.tagName === 'INPUT' && !typed(el) && !checkable(el) ? el.value : before(el) || el.placeholder;
+    if (!s && isField(el)) s = el.tagName === 'INPUT' && !typed(el) && !checkable(el) ? el.value : before(el, true) || el.placeholder;
     if (!s && !isField(el)) {
       s = clean(el.innerText, 160);
       if (!s) { var img = el.querySelector('img[alt],svg title'); s = img ? img.getAttribute('alt') || img.textContent : ''; }
@@ -259,7 +261,8 @@ const char* const kScriptTail = R"JS(
       if (el.type === 'radio' && !want) return refuse('invalid_arguments', 'A radio button is cleared by choosing another one');
       return click(el);
     }
-    if (!visible(el)) return refuse('not_shown', 'That element is not shown');
+    var no = reach(el);
+    if (no) return no;
     if (el.tagName === 'SELECT' && !el.multiple) {
       var options = Array.prototype.slice.call(el.options), pick = -1;
       if (typeof want === 'number') pick = want;

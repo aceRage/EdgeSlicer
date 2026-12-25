@@ -336,7 +336,8 @@ void register_web_tools(CommandCatalog& catalog)
         "web_click", L("Click in a web page"),
         "Clicks one element of one of the app's own web pages by its `ref` from web_read. It is scrolled into view first; "
         "the page's own click handlers run, inside the app: no pointer moves and no key is sent. Queued: it runs right "
-        "after the reply, because it may open a dialog or another page; follow with web_wait, web_read or app_state. "
+        "after the reply, because it may open a dialog or another page; follow with web_wait, web_read or app_state (a "
+        "picture taken in the same moment can still show the page as it was). "
         "What a click starts is held to the test copy's limits as everything else is: nothing is sent, printed, "
         "downloaded or opened outside the app. Refused: a stale ref, an element that is disabled, not shown or covered "
         "by something else on the page (`covered`), a file field, a page that is not on screen, and, while a modal dialog "
@@ -384,7 +385,8 @@ void register_web_tools(CommandCatalog& catalog)
         "web_wait", L("Wait for a web page"),
         "Waits until one of the app's own web pages has changed or `timeout_s` passes. `for`: change (default: anything "
         "changed, or another page was loaded, since the `revision` given in `since`; without `since`, from now on), text "
-        "/ no_text (a line of web_read contains `text`, or none does; masked text never matches) or loaded. Reply: "
+        "/ no_text (a line of web_read contains `text`, or none does; masked text never matches) or loaded. Without `view` "
+        "it also waits for a page to come on screen, for example after a tab was clicked. Reply: "
         "`satisfied`, `waited_ms`, `revision`. On timeout `satisfied` is false: read the page, or call again.",
         object_schema({{"view", prop("string", kViewHelp)},
                        {"for", enum_prop({"change", "text", "no_text", "loaded"}, "What to wait for; default change, or text when `text` is given")},
@@ -404,6 +406,7 @@ void register_web_tools(CommandCatalog& catalog)
             const auto timeout = std::chrono::milliseconds(int(arg_double(args, "timeout_s", 10) * 1000));
             const auto start   = std::chrono::steady_clock::now();
             json       last    = json::object();
+            std::optional<ToolFailure> missing;
             const auto attempt = [&]() -> std::optional<json> {
                 if (std::chrono::steady_clock::now() - start > timeout + step)
                     return std::nullopt; // the scripts' own time counts too
@@ -413,8 +416,10 @@ void register_web_tools(CommandCatalog& catalog)
                 } catch (const ToolFailure& e) {
                     // Between two pages: go on. Anything else is an answer.
                     const std::string code = e.details.is_object() ? e.details.value("code", std::string()) : std::string();
-                    if (code == "page_changed" || code == "page_busy" || code == "not_ready")
+                    if (code == "page_changed" || code == "page_busy" || code == "not_ready" || (code == "no_page" && view.empty())) {
+                        missing = e; // the tab or the dialog may be about to show one
                         return std::nullopt;
+                    }
                     throw;
                 }
                 view = "p" + std::to_string(r.view); // the same view to the end
@@ -437,6 +442,8 @@ void register_web_tools(CommandCatalog& catalog)
                     fail("cancelled", "The call was stopped (the app is closing)");
                 std::this_thread::sleep_for(pause);
             });
+            if (!met && last.empty() && missing)
+                throw *missing; // no page answered in all that time: say why
             json out         = met ? *met : last;
             out["satisfied"] = met.has_value();
             out["waited_ms"] = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();

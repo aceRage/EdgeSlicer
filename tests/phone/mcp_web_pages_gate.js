@@ -179,6 +179,15 @@ async function main() {
         check('confirm() is cancelled, not waited for, and reported', (await evalJs('window.__asked')) === false && out.boxes && out.boxes[0].text === 'Really delete?', JSON.stringify(out.boxes));
         check('a disabled button is refused', (await act('click', by(out, n => n.id === 'off'))).error === 'disabled');
         check('a covered button is refused', (await act('click', by(out, n => n.id === 'below'))).error === 'covered' && !(await evalJs('window.__below')));
+        await evalJs(`(function () { var i = document.createElement('input'); i.id = 'belowfield'; i.placeholder = 'Find'; var b = document.getElementById('below');
+          var box = document.createElement('div'), h = document.createElement('h2'); h.textContent = 'Section'; box.append(h, i); b.parentElement.appendChild(box);
+          var r = i.getBoundingClientRect(), o = document.createElement('div'); o.id = 'overfield';
+          o.style.cssText = 'position:absolute;z-index:99;left:' + (r.left + scrollX) + 'px;top:' + (r.top + scrollY) + 'px;width:' + r.width + 'px;height:' + r.height + 'px'; document.body.appendChild(o); })()`);
+        const field = (await run({ op: 'read' })).nodes.find(n => n.id === 'belowfield');
+        check('a heading does not name the field after it', field && field.name === 'Find', JSON.stringify(field));
+        check('a covered field is refused', field && (await act('set', field, { value: 'x' })).error === 'covered' && (await evalJs("document.getElementById('belowfield').value")) === '');
+        await evalJs("document.getElementById('overfield').remove()");
+        check('the same field takes a value uncovered', field && (await act('set', field, { value: 'x' })).queued === true);
         await act('click', by(out, n => n.name === 'Script click'));
         check('an element with a script listener is listed and clicked', (await evalJs('window.__jq')) === 1);
         const far = by(out, n => n.id === 'far');
