@@ -5,6 +5,8 @@ const vec3 ZERO = vec3(0.0, 0.0, 0.0);
 //const vec3 GREY = vec3(0.9, 0.9, 0.9);
 const vec3 ORANGE = vec3(0.8, 0.4, 0.0);
 const vec3 LightRed = vec3(0.78, 0.0, 0.0);
+// the color the overhangs are marked with; unset (0) keeps LightRed
+uniform vec3 overhang_color;
 const vec3 LightBlue = vec3(0.73, 1.0, 1.0);
 const float EPSILON = 0.0001;
 
@@ -76,11 +78,6 @@ uniform vec3      draw_field_size;
 // is set on the C++ side, in GLVolumeCollection::render.)
 uniform float color_clip_side_alpha_1;
 uniform float color_clip_side_alpha_2;
-
-#ifdef ENABLE_ENVIRONMENT_MAP
-    uniform sampler2D environment_tex;
-    uniform bool use_environment_tex;
-#endif // ENABLE_ENVIRONMENT_MAP
 
 uniform PrintVolumeDetection print_volume;
 
@@ -191,7 +188,8 @@ void main()
          }
          else if( world_normal_z < slope.normal_z - EPSILON)
          {
-                color.rgb = color.rgb * 0.5 + LightRed * 0.5;
+                vec3 mark = dot(overhang_color, overhang_color) > 0.0 ? overhang_color : LightRed;
+                color.rgb = color.rgb * 0.5 + mark * 0.5;
                 color.a = 0.8;
          }
     }
@@ -213,10 +211,5 @@ void main()
 
     float shade = shadow_shade();
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    if (use_environment_tex)
-        out_color = vec4((0.45 * texture(environment_tex, normalize(eye_normal).xy * 0.5 + 0.5).xyz + 0.8 * color.rgb * intensity.x) * shade, color.a);
-    else
-#endif
-        out_color = vec4((vec3(intensity.y) + color.rgb * intensity.x) * shade, color.a);
+    out_color = vec4((vec3(intensity.y) + color.rgb * intensity.x) * shade, color.a);
 }

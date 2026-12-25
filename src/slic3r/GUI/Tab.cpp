@@ -82,6 +82,7 @@
 // "Use Bambu defaults" on the Prime tower group.
 #include "libslic3r/PrimeTowerDefaults.hpp"
 #include "libslic3r/FineDetail.hpp"
+#include "libslic3r/ResinWells.hpp"
 // The row's label, also its handle: a widget-only row has no option key for get_line() (TabPrint::tower_defaults_line).
 static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "GUI_Factories.hpp"
@@ -94,6 +95,9 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "ExtruderSettingsDialog.hpp"
 #include "libslic3r/NozzleStripModel.hpp"
 #include "FlowVariantEdit.hpp"
+#include "FlowTableField.hpp"
+#include "MaxFlowResultDialog.hpp"
+#include "libslic3r/MaxFlowTest.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
@@ -2704,6 +2708,14 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         }
     }
 
+    // Resin wells: a stored depth of 0 is from when it meant off; choosing a mode shows the depth it is cut with.
+    if (opt_key == "resin_well_mode" && dynamic_cast<TabPrint*>(this) != nullptr && m_config->opt_int("resin_rim_layers") <= 0 &&
+        m_config->opt_enum<ResinWellMode>("resin_well_mode") != ResinWellMode::Off) {
+        DynamicPrintConfig new_conf = *m_config;
+        new_conf.set_key_value("resin_rim_layers", new ConfigOptionInt(ResinWells::DEFAULT_DEPTH));
+        m_config_manipulation.apply(m_config, &new_conf);
+    }
+
     if (opt_key == "gcode_flavor" && m_type == Preset::TYPE_PRINTER) {
         if (auto printer_tab = dynamic_cast<TabPrinter*>(this))
             printer_tab->on_gcode_flavor_changed();
@@ -3393,6 +3405,13 @@ void Tab::on_presets_changed()
                     plater->sidebar().update_filament_tool_buttons();
             });
         }
+        // Whatever the layout check decided (a project opened for another printer keeps its plates' maps): no plate map
+        // may name an extruder this printer lacks or miss a filament (an H2C manual map on a P3C, user report on 2.4.9.14).
+        {
+            PresetBundle &bundle  = *wxGetApp().preset_bundle;
+            const auto   *nozzles = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+            wxGetApp().plater()->get_partplate_list().fit_filament_maps(bundle.filament_presets.size(), nozzles != nullptr ? nozzles->values.size() : 1);
+        }
         // Per-nozzle process P7 first: the processes that fit a nozzle depend on the size it carries in this project.
         // Owner bugs 2026-11-06: another printer model (startup included) gets its remembered nozzles back (rack slots, sizes,
         // flow types). The sidebar was updated above, before they were back: the nozzle UI, filament lists and Tabs follow.
@@ -3724,6 +3743,7 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Walls and surfaces"), L"param_wall_surface");
         optgroup->append_single_option_line("wall_sequence", "quality_settings_wall_and_surfaces#walls-printing-order");
         optgroup->append_single_option_line("is_infill_first", "quality_settings_wall_and_surfaces#print-infill-first");
+        optgroup->append_single_option_line("first_layer_infill_first", "quality_settings_wall_and_surfaces#print-infill-first-on-first-layer");
         optgroup->append_single_option_line("wall_direction", "quality_settings_wall_and_surfaces#wall-loop-direction");
         optgroup->append_single_option_line("print_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio");
         optgroup->append_single_option_line("top_solid_infill_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio");
@@ -3759,9 +3779,14 @@ void TabPrint::build()
 	    optgroup->append_single_option_line("internal_bridge_flow", "quality_settings_bridging#flow-ratio");
         optgroup->append_single_option_line("bridge_density", "quality_settings_bridging#bridge-density");
         optgroup->append_single_option_line("internal_bridge_density", "quality_settings_bridging#bridge-density");
+        optgroup->append_single_option_line("bridge_pattern", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("cantilever_bridge_pattern", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("bridge_fill_order", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("bridge_global_fill", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("bridge_expansion_extra");
         optgroup->append_single_option_line("thick_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("thick_internal_bridges", "quality_settings_bridging#thick-bridges");
+        optgroup->append_single_option_line("thick_wave_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("enable_extra_bridge_layer", "quality_settings_bridging#extra-bridge-layers");
         optgroup->append_single_option_line("dont_filter_internal_bridges", "quality_settings_bridging#filter-out-small-internal-bridges");
         optgroup->append_single_option_line("counterbore_hole_bridging", "quality_settings_bridging#bridge-counterbore-hole");
@@ -3793,6 +3818,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("undertop_surface_pattern", "fill-patterns#Infill of the top surface and bottom surface");
         optgroup->append_single_option_line("top_shell_layers");
         optgroup->append_single_option_line("top_shell_thickness");
+        optgroup->append_single_option_line("resin_well_mode");
         optgroup->append_single_option_line("resin_rim_layers");
         optgroup->append_single_option_line("resin_rim_wall_loops");
         optgroup->append_single_option_line("top_layer_direction", "strength_settings_infill#top-direction");
@@ -3930,6 +3956,7 @@ void TabPrint::build()
         line.append_option(optgroup->get_option("bridge_speed"));
         line.append_option(optgroup->get_option("internal_bridge_speed"));
         optgroup->append_line(line);
+        optgroup->append_single_option_line("wave_bridge_speed", "speed_settings_overhang_speed#bridge-speed");
 
         // Edge: layer-time speed smoothing. S1 UI stub — visibility of A/B vs C fields
         // is toggled in ConfigManipulation::toggle_print_fff_options.
@@ -3953,6 +3980,9 @@ void TabPrint::build()
         optgroup->append_single_option_line("consistent_layer_time_max_slowdown");
         optgroup->append_single_option_line("consistent_layer_time_wait");
         optgroup->append_single_option_line("consistent_layer_time_wait_retract");
+        // Edge (consistent layer time PR 8): the nozzle temperature dip during long waits (opt-in).
+        optgroup->append_single_option_line("consistent_layer_time_dip");
+        optgroup->append_single_option_line("consistent_layer_time_dip_min_wait");
         // Edge (consistent layer time PR 4): the time tower.
         optgroup->append_single_option_line("consistent_layer_time_tower");
         optgroup->append_single_option_line("consistent_layer_time_tower_loops");
@@ -3970,6 +4000,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("outer_wall_acceleration", "speed_settings_acceleration#outer-wall");
         optgroup->append_single_option_line("inner_wall_acceleration", "speed_settings_acceleration#inner-wall");
         optgroup->append_single_option_line("bridge_acceleration", "speed_settings_acceleration#bridge");
+        optgroup->append_single_option_line("overhang_ramp_acceleration");
         optgroup->append_single_option_line("sparse_infill_acceleration", "speed_settings_acceleration#sparse-infill");
         optgroup->append_single_option_line("internal_solid_infill_acceleration", "speed_settings_acceleration#internal-solid-infill");
         optgroup->append_single_option_line("initial_layer_acceleration", "speed_settings_acceleration#initial-layer");
@@ -5957,8 +5988,14 @@ void TabPrintModel::on_value_change(const std::string& opt_key, const boost::any
             for (auto config : m_object_configs)
                 config.second->erase(k);
             m_all_keys.erase(std::remove(m_all_keys.begin(), m_all_keys.end(), k), m_all_keys.end());
+            // The arrow put back the shown slot only; the edit had written every one (below).
+            if (is_process_flow_variant_option(k))
+                m_config->apply_only(m_prints.get_selected_preset().config, {k});
         }
     } else if (set) {
+        // The field wrote slot 0 (Standard). There is no flow type to choose here, so the typed value is the
+        // object's on a High Flow nozzle as well.
+        fill_process_flow_slots(*m_config, k);
         for (auto config : m_object_configs)
             config.second->apply_only(*m_config, {k});
         m_all_keys = concat(m_all_keys, {k});
@@ -6953,8 +6990,10 @@ void TabFilament::build()
         //BBS
         optgroup = page->new_optgroup(L("Volumetric speed limitation"), L"param_volumetric_speed");
         optgroup->append_single_option_line("filament_max_volumetric_speed");
+        optgroup->append_single_option_line("filament_max_print_speed"); // Edge
         // Orca #12688 / Bambu Studio: cap the flow at the fit of layer height and line width as well.
         optgroup->append_single_option_line("filament_adaptive_volumetric_speed");
+        optgroup->append_single_option_line("filament_adaptive_flow_table"); // Edge: shown while the box above is on
 
         // Per-nozzle process P4 (spec 09-07 "Phase 5"): values this filament takes on particular nozzles, e.g. a hotter
         // temperature and a higher volumetric speed on a 0.6. Resolved when the print is sliced
@@ -7222,10 +7261,40 @@ void TabFilament::build()
         [](const std::string& key) { return is_filament_flow_variant_option(key); });
 }
 
+// Edge: what the adaptive flow table is shown against: the current process's outer wall line and layer height, and the
+// filament's own limit of the flow type on the page.
+void TabFilament::update_adaptive_flow_table()
+{
+    auto* field = m_active_page ? dynamic_cast<FlowTableField*>(m_active_page->get_field("filament_adaptive_flow_table")) : nullptr;
+    if (field == nullptr || m_config == nullptr || m_preset_bundle == nullptr)
+        return;
+    const unsigned int        variant = (unsigned int) flow_variant_view_index();
+    const DynamicPrintConfig& print   = m_preset_bundle->prints.get_edited_preset().config;
+    const auto*               nozzles = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    const double              nozzle  = nozzles != nullptr && !nozzles->values.empty() ? nozzles->values.front() : 0.4;
+    FlowTableField::Context   context;
+    context.line_width = process_outer_wall_line_width(print, nozzle);
+    if (const auto* ratio = m_config->option<ConfigOptionFloats>("filament_flow_ratio"); ratio != nullptr && !ratio->values.empty())
+        context.flow_ratio = ratio->get_at(variant);
+    if (!(context.flow_ratio > 0.))
+        context.flow_ratio = 1.;
+    const auto*  coefficients = m_config->option<ConfigOptionStrings>("volumetric_speed_coefficients");
+    const auto*  max_flow     = m_config->option<ConfigOptionFloats>("filament_max_volumetric_speed");
+    context.fallback = default_adaptive_flow_rows(coefficients != nullptr && !coefficients->values.empty() ? coefficients->get_at(variant) : std::string(),
+                                                  max_flow != nullptr && !max_flow->values.empty() ? max_flow->get_at(variant) : 0.,
+                                                  print.has("layer_height") ? print.opt_float("layer_height") : 0.2, context.line_width, nozzle);
+    field->set_context(context);
+    field->on_from_test = [this]() {
+        // A row measured with Calibration > Max flowrate goes into the preset that is open here.
+        MaxFlowResultDialog::show(this, m_preset_bundle->filaments.get_edited_preset().name);
+    };
+}
+
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
 void TabFilament::reload_config()
 {
     refresh_flow_variant_view();
+    update_adaptive_flow_table();
     this->compatible_widget_reload(m_compatible_printers);
     this->compatible_widget_reload(m_compatible_prints);
     Tab::reload_config();
@@ -7719,14 +7788,14 @@ void TabFilament::toggle_options()
         bool pa = m_config->opt_bool("enable_pressure_advance", variant_index);
         toggle_option("pressure_advance", pa);
 
-        // Orca #12688: the fit needs six usable coefficients, which only a calibrated profile carries. A line
-        // that is already on stays editable, so it can always be switched off.
+        // Edge: adaptive volumetric speed takes the user's own table, so it no longer needs the coefficients of a
+        // calibrated profile (Orca #12688). The table shows while it is on.
         {
             const auto *adaptive = m_config->option<ConfigOptionBoolsNullable>("filament_adaptive_volumetric_speed");
             const bool  adaptive_on = adaptive != nullptr && !adaptive->values.empty() && !adaptive->is_nil(size_t(variant_index)) &&
                                       adaptive->get_at(size_t(variant_index));
-            toggle_option("filament_adaptive_volumetric_speed",
-                adaptive_on || parse_volumetric_speed_coefficients(m_config->opt_string("volumetric_speed_coefficients", (unsigned int) variant_index)).valid);
+            toggle_line("filament_adaptive_flow_table", adaptive_on);
+            update_adaptive_flow_table();
         }
 
         // BBS: 控制床温选项的显示
@@ -8701,6 +8770,8 @@ if (is_marlin_flavor)
         // first value, which the tower reads for every tool unless the profile lists one per tool or extruder variant
         // (Bambu Lab printers keep one per extruder variant: hidden there).
         optgroup->append_single_option_line("hotend_cooling_rate", "", 0);
+        // Edge (consistent layer time PR 8, design 7): the reheat of the nozzle temperature dip; first value, as above.
+        optgroup->append_single_option_line("hotend_heating_rate", "", 0);
         optgroup->append_single_option_line("tower_precool_max_time");
 
         m_pages.insert(m_pages.end() - n_after_single_extruder_MM, page);
@@ -9822,7 +9893,11 @@ void TabPrinter::toggle_options()
         const bool dwell = precool_field_use(*m_config, is_BBL_printer).tower_dwell;
         toggle_line("hotend_cooling_rate#0", !is_BBL_printer);
         toggle_line("tower_precool_max_time", !is_BBL_printer);
-        toggle_option("hotend_cooling_rate", dwell, 0);
+        // Edge (consistent layer time PR 8): both rates also time the nozzle temperature dip of consistent layer time
+        // (any other printer, single nozzle included), so they stay editable there.
+        toggle_line("hotend_heating_rate#0", !is_BBL_printer);
+        toggle_option("hotend_cooling_rate", !is_BBL_printer, 0);
+        toggle_option("hotend_heating_rate", !is_BBL_printer, 0);
         toggle_option("tower_precool_max_time", dwell);
     }
     wxString extruder_number;

@@ -584,6 +584,7 @@ wxDataViewItem ObjectDataViewModel::AddOutsidePlate(bool refresh)
 
 void ObjectDataViewModel::UpdateBitmapForNode(ObjectDataViewModelNode *node)
 {
+    node->m_name_icons_key.clear(); // MCP (gaps-08): set again below when the row shows name icons
     bool is_volume_node = node->GetType() & itVolume;
     int  vol_type       = static_cast<int>(node->GetVolumeType());
     // Extended range to include Precise Seam modifier types
@@ -611,6 +612,7 @@ void ObjectDataViewModel::UpdateBitmapForNode(ObjectDataViewModelNode *node)
     if (is_volume_node)
         scaled_bitmap_name += std::to_string(vol_type);
     scaled_bitmap_name += (wxGetApp().dark_mode() ? "-dm" : "-lm");
+    node->m_name_icons_key = scaled_bitmap_name;
 
     if (!m_bitmap_cache)
         return;

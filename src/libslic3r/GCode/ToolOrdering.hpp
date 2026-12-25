@@ -546,6 +546,13 @@ FlushOrderCacheKey make_flush_order_cache_key(const std::vector<unsigned int> &e
 // still orders the filaments it does name. Exposed for unit testing.
 std::vector<unsigned int> parse_cyclic_order(const std::string& str, unsigned int number_of_extruders);
 
+// The hand-set (Manual) 1-based filament -> extruder map the grouping works on, made whole: a map shorter than the
+// filaments (a filament added after the map was made) gives the missing ones the master extruder (1-based, clamped to
+// the extruders), and on a one-extruder machine (P3C, H3C) every filament is on extruder 1 whatever the map says (a map
+// made for an H2C). Covers filament_count entries and every used filament. Exposed for unit testing.
+std::vector<int> complete_manual_filament_map(std::vector<int> map, size_t filament_count, const std::vector<unsigned int>& used_filaments,
+                                              int master_extruder, size_t extruder_count);
+
 namespace GroupReorder {
 // Each extruder's filaments x filaments flush matrix the filament grouping scores maps with, times its flush
 // multiplier: one flush_volumes_matrix block per nozzle, or the single matrix whole for every nozzle. The diagonal is

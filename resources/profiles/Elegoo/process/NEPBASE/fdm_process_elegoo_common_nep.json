@@ -38,7 +38,7 @@
 	"skirt_height": "1",
 	"skirt_loops": "0",
 	"sparse_infill_density": "15%",
-	"sparse_infill_pattern": "cubic",
+	"sparse_infill_pattern": "crosshatch",
 	"top_bottom_infill_wall_overlap": "5%",
 	"infill_anchor": "400%",
 	"infill_anchor_max": "40",

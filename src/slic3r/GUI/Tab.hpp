@@ -865,6 +865,7 @@ private:
     void                rebuild_size_view();
     // The flow mode the page shows (fvtStandard / fvtHighFlow), -1 in Both.
     int                 size_view_flow_mode() const;
+    void                update_adaptive_flow_table(); // Edge
     // The "Values per nozzle" line: a summary of every value and the table (FilamentNozzleValuesDialog).
     wxStaticText*       m_nozzle_values_note {nullptr};
     wxSizer*            nozzle_values_create_widget(wxWindow* parent);

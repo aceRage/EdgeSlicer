@@ -26,5 +26,5 @@
     "wipe_tower_extra_spacing": "120%",
     "wipe_tower_wall_type": "rib",
     "initial_layer_print_height": "0.14",
-    "sparse_infill_pattern": "gyroid"
+    "sparse_infill_pattern": "crosshatch"
 }

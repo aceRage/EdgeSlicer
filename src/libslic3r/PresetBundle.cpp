@@ -7481,11 +7481,22 @@ bool print_carry_is_printer_coupled(const std::string &key)
            boost::starts_with(key, "wipe_tower_") || boost::starts_with(key, "prime_tower_");
 }
 
+// Options whose 0 means "off" and that no shipped profile turns on. Switched on, they follow the user to every
+// printer; switched off, they leave a printer's own preset alone (it may have them on).
+static bool print_carry_is_opt_in(const std::string &key) { return key == "overhang_ramp_acceleration"; }
+
+static bool print_carry_opt_in_is_on(const ConfigOption &opt)
+{
+    const auto *values = dynamic_cast<const ConfigOptionFloatsOrPercents *>(&opt);
+    return values != nullptr && std::any_of(values->values.begin(), values->values.end(), [](const FloatOrPercent &v) { return v.value > 0.; });
+}
+
 bool print_carry_is_motion_key(const std::string &key)
 {
     static const std::set<std::string> travel { "travel_speed", "travel_speed_z", "initial_layer_travel_speed", "travel_jerk",
                                                 "first_layer_travel_jerk" };
-    return boost::ends_with(key, "_acceleration") || travel.count(key) > 0;
+    // "Acceleration near overhangs" is off in every shipped profile: a choice of the user, not a value of the machine.
+    return (boost::ends_with(key, "_acceleration") && !print_carry_is_opt_in(key)) || travel.count(key) > 0;
 }
 
 bool print_carry_is_nozzle_geometry(const std::string &key)
@@ -7714,6 +7725,11 @@ std::vector<std::string> carry_print_settings(DynamicPrintConfig &dst, const Dyn
             keep(key, "nozzle geometry, nozzle size changed");
             continue;
         }
+        const bool opt_in = print_carry_is_opt_in(key);
+        if (opt_in && !print_carry_opt_in_is_on(*src_opt)) {
+            keep(key, "off on the previous printer (opt-in setting)");
+            continue;
+        }
         if (dst_opt == nullptr) {
             keep(key, "not in the matched profile");
             continue;
@@ -7753,6 +7769,8 @@ std::vector<std::string> carry_print_settings(DynamicPrintConfig &dst, const Dyn
                 }
                 if (it != src_labels.end())
                     dst_vec->set_at(src_opt, j, size_t(it - src_labels.begin()));
+                else if (opt_in)
+                    dst_vec->set_at(src_opt, j, 0); // a flow type the previous printer lacks: on as well, not back to 0
                 else
                     unmatched += (unmatched.empty() ? "" : ", ") +
                                  (dst_labels[j][0] == '?' ? "entry " + std::to_string(j) + " (layout unknown)" : dst_labels[j]);

@@ -198,6 +198,15 @@ Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_he
     return Flow::new_from_config_width(role, config_width, nozzle_diameter, float(layer_height));
 }
 
+double PrintRegion::sparse_infill_width(const PrintObject &object) const
+{
+    const double                      nozzle_diameter = nozzle_diameter_for_filament(object.print()->config(), this->extruder(frInfill));
+    const ConfigOptionFloatOrPercent &config_width    = m_config.sparse_infill_line_width.value == 0 ? object.config().line_width :
+                                                                                                       m_config.sparse_infill_line_width;
+    const double                      width           = config_width.get_abs_value(nozzle_diameter);
+    return width > 0. ? width : double(Flow::auto_extrusion_width(frInfill, float(nozzle_diameter)));
+}
+
 coordf_t PrintRegion::nozzle_dmr_avg(const PrintConfig &print_config) const
 {
     // Mixed nozzle sizes: map each filament to its physical extruder before reading the diameter.

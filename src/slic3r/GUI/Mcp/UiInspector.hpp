@@ -6,12 +6,14 @@
 // it ports: what a window is (kind_of, label_of, value_of, checked_of), the rows of lists, the walk, the main menus,
 // the list of top-level windows, and one action, click(), for a menu item, button, toggle or tab by its ref. Not
 // ported, and absent rather than stubbed: every other action (input, key, mouse, reveal, popup menu capture), the
-// canvas' own items (toolbars, gizmos, ImGui, plate icons) and the elements of web pages. A canvas and a web view
-// are each listed as one node.
+// canvas' GL toolbars, gizmos and plate icons, and the elements of web pages. A web view is listed as one node.
+// The 3D canvas is one node plus the ImGui items its last frame recorded (buttons, menus, sliders), listed by
+// name; widget_click and widget_set still refuse those items.
 //
-// Reading changes nothing the app shows or holds, with one exception a person causes too by opening a menu:
-// listing the main menus runs their update handlers first (update_menu_ui()), so each item is listed in the state
-// it would show.
+// Reading changes nothing the app shows or holds, with two exceptions a person causes too: listing the main menus
+// runs their update handlers first (update_menu_ui()), so each item is listed in the state it would show, and
+// listing a shown 3D canvas draws one frame so the ImGui items match what is on screen (not while any canvas is
+// inside render(), e.g. from a nested event loop: then its last published frame is listed).
 
 #include "UiRefs.hpp"
 
@@ -36,22 +38,28 @@ class wxMenu;
 class wxMenuItem;
 class wxTopLevelWindow;
 
-namespace Slic3r { namespace GUI { namespace Mcp {
+namespace Slic3r { namespace GUI {
+
+class GLCanvas3D;
+
+namespace Mcp {
 
 class ModalTracker;
 
-// What a ref stands for. Upstream's other kinds (toolbar item, gizmo, ImGui item, plate icon, web element) come
-// with the slices that list them.
+// What a ref stands for. Upstream's other kinds (toolbar item, gizmo, plate icon, web element) come
+// with the slices that list them. ImGuiItem is listed so widget_list can name canvas controls; click and set refuse it.
 struct UiTarget
 {
-    enum class Kind { Window, MenuItem, Row, Tool };
+    enum class Kind { Window, MenuItem, Row, Tool, ImGuiItem };
     Kind                kind = Kind::Window;
-    wxWeakRef<wxWindow> window;       // Window: the window; MenuItem: the frame; Row: the list; Tool: the toolbar
+    wxWeakRef<wxWindow> window;       // Window: the window; MenuItem: the frame; Row: the list; Tool: the toolbar; ImGuiItem: the canvas
     int                 tool_id = -1; // Tool: the button's id in its toolbar
     int                 menu_id = -1; // MenuItem
     std::string         menu_path;    // "File>Export>Export G-code"
-    std::string         name;         // Window: the text of the notebook page `page`
+    std::string         name;         // Window: the text of the notebook page `page`; ImGuiItem: the recorded name
     int                 page = -1;    // Window: a page of the notebook `window`
+    GLCanvas3D*         canvas = nullptr; // ImGuiItem
+    unsigned            imgui_id = 0;     // ImGuiItem
     // Row: the labels from the top of the list down to the row, and which of the rows with those labels.
     std::vector<std::string> row_path;
     int                      row_twin = 0;
@@ -130,6 +138,7 @@ public:
 
 private:
     void walk(wxWindow* window, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);
+    void add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);
     std::vector<wxWindow*> snapshot_roots(const SnapshotOptions& options);
     void add_menus(wxMenu* menu, const std::string& path, wxWindow* frame, int depth, std::vector<UiNode>& nodes, std::size_t& omitted,
                    const SnapshotOptions& options);

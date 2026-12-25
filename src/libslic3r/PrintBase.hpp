@@ -238,9 +238,15 @@ public:
         // PR 3: the tower made overlaps an object, or came out larger than the pre-slice box (warn_mixed_layering_tower_placement()).
         // Raised in psSkirtBrim; own id.
         SlicingMixedLayeringTowerPlacement,
+        // Resin wells (ResinWells.hpp): areas left out or limited, and features switched off, one line per object. Raised in
+        // posEstimateCurledExtrusions, after the check of the whole plate; own id.
+        SlicingResinWells,
         // Consistent layer time PR 7: the automatic target refused in Low RAM mode, or turned into a ramp by the time
         // budget. Raised during export_gcode; appended, own id.
-        SlicingConsistentLayerTimeAuto
+        SlicingConsistentLayerTimeAuto,
+        // Sparse infill in a pattern that makes the printer vibrate, printed at a high acceleration (InfillVibration.hpp).
+        // Raised during export_gcode; appended, own id. The user can switch it off (slicing_warning_switched_off()).
+        SlicingInfillVibration
     };
 
     typedef size_t TimeStamp;

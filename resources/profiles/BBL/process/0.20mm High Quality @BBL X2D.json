@@ -105,7 +105,7 @@
         "2",
         "2"
     ],
-    "sparse_infill_pattern": "gyroid",
+    "sparse_infill_pattern": "crosshatch",
     "sparse_infill_speed": [
         "200",
         "200",

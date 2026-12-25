@@ -142,6 +142,10 @@ void AppConfig::set_defaults()
         if (get("drop_project_action").empty())
             set_bool("drop_project_action", true);
 
+        // Color set for the preview heatmap, painting, measure, cut, axes and grabbers.
+        if (get("ui_color_set").empty())
+            set("ui_color_set", "default");
+
 #ifdef _WIN32
         if (get("associate_3mf").empty())
             set_bool("associate_3mf", false);
@@ -191,11 +195,6 @@ void AppConfig::set_defaults()
 #endif
         if (get("toolkit_size").empty())
             set("toolkit_size", "100");
-
-#if ENABLE_ENVIRONMENT_MAP
-        if (get("use_environment_map").empty())
-            set("use_environment_map", false);
-#endif // ENABLE_ENVIRONMENT_MAP
 
         if (get("use_inches").empty())
             set("use_inches", "0");
@@ -264,6 +263,8 @@ void AppConfig::set_defaults()
         set_bool(SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS, false);
     if (get(SETTING_OPENGL_PHONG_SSAO).empty())
         set_bool(SETTING_OPENGL_PHONG_SSAO, false);
+    if (get(SETTING_OPENGL_REALISTIC_ENV_MAP).empty())
+        set(SETTING_OPENGL_REALISTIC_ENV_MAP, SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
     // Orca #14080
     if (get(SETTING_OPENGL_PHONG_SMOOTH_NORMALS).empty())
         set_bool(SETTING_OPENGL_PHONG_SMOOTH_NORMALS, false);
@@ -636,6 +637,12 @@ void AppConfig::set_defaults()
     // "Don't ask again" box and Preferences > General switch it off.
     if (get("warn_low_memory_slicing").empty()) {
         set_bool("warn_low_memory_slicing", true);
+    }
+
+    // The slice notice about infill that makes the printer vibrate (InfillVibration.hpp). Its "Don't show again" link and
+    // Preferences > Slicing switch it off.
+    if (get("warn_infill_vibration").empty()) {
+        set_bool("warn_infill_vibration", true);
     }
 
     if (get("spoolman_enabled").empty()) {

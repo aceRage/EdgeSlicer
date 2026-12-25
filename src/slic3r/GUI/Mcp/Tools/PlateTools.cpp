@@ -26,6 +26,7 @@
 #include "slic3r/GUI/Plater.hpp"
 
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PlatePrintHistory.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -165,7 +166,7 @@ json plate_warning_strings(PartPlate& plate, Plater& plater)
             const PrintStateBase::StateWithWarnings state =
                 print->step_state_with_warnings(static_cast<PrintStep>(step));
             for (const PrintStateBase::Warning& warning : state.warnings)
-                if (warning.current)
+                if (warning.current && !slicing_warning_switched_off(wxGetApp().app_config, warning.message_id))
                     push_unique(warning.message);
         }
         for (const PrintObject* object : print->objects()) {

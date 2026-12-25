@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "libslic3r/AdaptiveFlowTable.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -257,6 +258,13 @@ public:
 			return e_length;
 		}
 		bool force_travel = false;
+        // Orca #18464: set by WipeTower2 when a travel of its own across the tower, between the tool change and a
+        // layer finish (or band fill), needs a retraction; WipeTowerIntegration::append_tcr2 (GCode.cpp) fills in
+        // the placeholders around it. Edge: one flag per side of the change, each with its own placeholders, because
+        // a banded tower (wipe_tower_material_blocks) can join a result both in front of its change and behind it,
+        // and each crossing retracts the filament loaded there.
+        bool crossing_before_change = false; // [wipe_tower_crossing_(de)retraction_before_change], the old filament
+        bool crossing_after_change  = false; // [wipe_tower_crossing_(de)retraction_after_change], the new filament
 
         // Edge: with wall gaps on (WipeTower2), a point in the tower level with the gap the wall leaves
         // for this tool change, on the gap's side; in the frame of start_pos. The gap is cut at the
@@ -605,6 +613,13 @@ public:
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
         float               max_e_speed = std::numeric_limits<float>::max();
+        // Edge: the filament's flow by layer height (empty = none), and max_e_speed held to it.
+        AdaptiveFlowTable   flow_table;
+        float               max_e_speed_at(float layer_height) const
+            { return flow_table.empty() ? max_e_speed : std::min(max_e_speed, float(flow_table.max_flow_at(layer_height)) / filament_area); }
+        // Edge: filament_max_print_speed in mm/min, 0 = no limit. Holds the wall, brim and fill, not the purge or ramming.
+        float               max_print_feedrate = 0.f;
+        float               cap_print_feedrate(float f) const { return max_print_feedrate > 0.f ? std::min(f, max_print_feedrate) : f; }
         std::vector<float>  ramming_speed;
         float               nozzle_diameter = 0.f;
         float               filament_area;
@@ -904,7 +919,10 @@ private:
     // PR-C (Bambu Studio calc_tower_feedrate(filament, extrusion_flow, first_layer)): at the flow the extrusion is laid with.
     float   calc_tower_feedrate(size_t tool, bool first_layer, float extrusion_flow) const;
     // Speed of the outer wall, brim and fills (calc_tower_feedrate() on the current layer).
-    float   wall_feedrate(size_t tool) const { return calc_tower_feedrate(tool, is_first_layer()); }
+    float   wall_feedrate(size_t tool) const { return print_feedrate(tool, is_first_layer(), m_extrusion_flow); }
+    // Edge: calc_tower_feedrate() for what the tower prints rather than purges, held to the filament's max print speed.
+    float   print_feedrate(size_t tool, bool first_layer, float extrusion_flow) const
+        { return m_filpar[tool].cap_print_feedrate(calc_tower_feedrate(tool, first_layer, extrusion_flow)); }
 
     // Bambu Studio 2.9.1 tail slowdown (handle_hotend_as_extruder only): the last prime_tower_tail_slowdown_volume mm3 of
     // every tower visit at prime_tower_tail_speed_factor, never on the tower's first layer.
@@ -1176,7 +1194,8 @@ private:
     // Bambu Studio 2.9.1 wipe_line_spacing(): the row pitch of a purge, the line width on a contact (solid) change and on
     // the first layer, the block's gap otherwise.
     float              wipe_line_spacing(size_t tool, bool solid_toolchange) const;
-    ToolChangeResult   tool_change_new(size_t new_tool, bool solid_toolchange = false, bool solid_nozzlechange = false);
+    ToolChangeResult   tool_change_new(size_t new_tool, const WipeTowerInfo::ToolChange *planned, bool solid_toolchange = false,
+                                       bool solid_nozzlechange = false);
     ToolChangeResult   finish_layer_new(bool extrude_perimeter = true, bool extrude_fill = true, bool extrude_fill_wall = true)
     {
         return finish_layer_new(extrude_perimeter, extrude_fill, extrude_fill_wall, -1.f, false);

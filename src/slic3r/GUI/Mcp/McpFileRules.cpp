@@ -46,7 +46,14 @@ std::string leaf(const std::string& path)
 const std::vector<std::string>& read_extensions(FileUse use)
 {
     static const std::vector<std::string> project{".3mf"};
-    static const std::vector<std::string> model{".stl", ".3mf", ".amf", ".step", ".stp"};
+    // .obj / .gltf / .glb / .fbx read files next to themselves (an .mtl and its image, .bin buffers and images, an
+    // external texture). The readers take only a file inside the model's own folder (OBJ mtllib and FBX textures:
+    // ResourcePathUtils; OBJ images and glTF sidecars: uri_is_safe_relative), never another machine.
+    static const std::vector<std::string> model{".stl", ".3mf", ".amf", ".step", ".stp", ".obj", ".gltf", ".glb"
+#ifdef SLIC3R_TEXTURE_IMPORT
+                                                , ".fbx"
+#endif
+    };
     return use == FileUse::OpenProject ? project : model;
 }
 

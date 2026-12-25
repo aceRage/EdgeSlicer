@@ -89,6 +89,8 @@ src/slic3r/GUI/DiscordPresenceSnapshot.cpp
 src/slic3r/GUI/ExtraRenderers.cpp
 src/slic3r/GUI/EditGCodeDialog.cpp
 src/slic3r/GUI/Field.cpp
+src/slic3r/GUI/FlowTableField.cpp
+src/slic3r/GUI/MaxFlowResultDialog.cpp
 src/slic3r/GUI/FavoriteFilamentsUI.cpp
 src/slic3r/GUI/GCodeViewer.cpp
 src/slic3r/GUI/GLCanvas3D.cpp
@@ -163,6 +165,7 @@ src/slic3r/Utils/Http.cpp
 src/slic3r/Utils/Process.cpp
 src/slic3r/GUI/Jobs/PrintJob.cpp
 src/libslic3r/GCode.cpp
+src/libslic3r/InfillVibration.cpp
 src/libslic3r/GCode/RequiredPlaceholders.cpp
 src/libslic3r/GCode/SeamPlacer.cpp
 src/libslic3r/GCode/PreciseSeam.cpp
