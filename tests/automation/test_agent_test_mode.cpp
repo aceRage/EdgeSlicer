@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <iterator>
 #include <map>
 #include <regex>
 #include <sstream>
@@ -386,16 +387,19 @@ TEST_CASE("Phase 3: no call site drives the system pointer or keyboard", "[Agent
     CHECK(allowed_hits <= 1);
 }
 
-// Every raw outbound connection (one that does not go through Http, MQTT or a client class with its own check) asks
-// AgentTestMode a few lines above it, or is on the list below with the reason it needs no check. A page of the app or
-// a plug-in can lead to any of them, so a new one must not be able to reach a printer from a test copy unseen.
-TEST_CASE("Agent test mode: every raw outbound connection is refused or cannot leave this computer", "[AgentTestMode]")
+// Every call that opens a socket or a client's connection has an AgentTestMode::refuse not far above it, or is on the
+// list below with the reason it needs none: a page of the app or a plug-in can lead to any of them. A scan of the text:
+// it looks for the spellings in `raw` and at the lines above, not at which function they are in, so it catches a new
+// call with no refusal near it and does not prove that a refusal is the right one.
+TEST_CASE("Agent test mode: a connect call without a refusal near it is a known one", "[AgentTestMode]")
 {
     namespace fs = boost::filesystem;
     const fs::path root = fs::path(EDGE_SOURCE_DIR) / "src" / "slic3r";
     REQUIRE(fs::is_directory(root / "GUI"));
     static const std::map<std::string, int> allowed{
         {"DiscordIPC.cpp", 1},         // a local socket file
+        {"ElegooCc2.cpp", 1},          // the transport's own connect() asks (ElegooCc2Net.cpp)
+        {"ElegooLink.cpp", 1},         // WebSocketClient asks
         {"HttpServer.cpp", 1},         // this process's own page server
         {"LoopbackAcceptLoop.cpp", 1}, // loopback
         {"MoonRaker.cpp", 1},          // UDP, asks the system for the own address; sends nothing
@@ -403,8 +407,9 @@ TEST_CASE("Agent test mode: every raw outbound connection is refused or cannot l
         {"RemoteSnapmaker.cpp", 1},    // the same as MoonRaker.cpp
         {"SSWCP.cpp", 1},              // the log console on 127.0.0.1
         {"U1MoonrakerProbe.cpp", 1},   // run(), the only way in, asks for the host
+        {"U1WsRoute.cpp", 1},          // MoonrakerWs asks
     };
-    const std::regex             raw(R"(\basync_connect\(|\b(asio|net)::connect\(|(^|[^\w.>])::connect\(\w+, *(\(|reinterpret)|\b(s|up|test_socket)\.connect\()");
+    const std::regex             raw(R"(\basync_connect\(|\b(asio|net)::connect\(|(^|[^\w.>])::connect\(\w+, *(\(|reinterpret)|\w\.connect\(|\b(client_|m_client|ws)->connect\()");
     static constexpr std::size_t kAbove = 75; // lines
     std::vector<std::string>     open;
     std::map<std::string, int>   listed;
@@ -428,6 +433,34 @@ TEST_CASE("Agent test mode: every raw outbound connection is refused or cannot l
     }
     INFO("ask AgentTestMode::refuse_host() before connecting (libslic3r/AgentTestMode.hpp)");
     CHECK(open == std::vector<std::string>{});
+}
+
+// Functions a unit test cannot run without the app, a hub or a printer: their source asks first.
+TEST_CASE("Agent test mode: what only the running app reaches asks before it acts", "[AgentTestMode]")
+{
+    struct Site
+    {
+        const char *file, *function, *asks, *acts;
+    };
+    for (const Site& site : {
+             Site{"GUI/RemoteHub.cpp", "static long spawn_process(", "refuse(\"starting a hub helper program\")", "CreateProcessW("},
+             Site{"GUI/RemoteHub.cpp", "static void relay_h264(", "refuse_host(host, \"camera stream relay\")", "resolver.resolve("},
+             Site{"GUI/RemoteTimelapse.cpp", "void moon_video(", "refuse_host(ht.host, \"timelapse video from a printer\")", "tcp::socket "},
+             Site{"GUI/NetworkTestDialog.cpp", "::test_telnet(", "refuse_host(server.ToStdString(), \"network test connection\")", "async_connect("},
+             Site{"GUI/GUI_App.cpp", "int GUI_App::download_plugin(", "refuse(\"downloading a plug-in\")", "Http::get("},
+             Site{"GUI/Widgets/WebView.cpp", "bool WebView::RunScriptForResult(", "AgentTestMode::enabled()", "->ExecuteScript("},
+         }) {
+        INFO(site.file << " " << site.function);
+        boost::nowide::ifstream in((boost::filesystem::path(EDGE_SOURCE_DIR) / "src" / "slic3r" / site.file).string().c_str());
+        REQUIRE(in);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::size_t from = text.find(site.function);
+        REQUIRE(from != std::string::npos);
+        const std::size_t asks = text.find(site.asks, from), acts = text.find(site.acts, from);
+        REQUIRE(asks != std::string::npos);
+        REQUIRE(acts != std::string::npos);
+        CHECK(asks < acts);
+    }
 }
 #endif
 

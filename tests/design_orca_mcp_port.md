@@ -1340,21 +1340,23 @@ Windows only so far: elsewhere the commands answer `unsupported`.
   behind a confirm() therefore cannot be followed to its end.
 - While a modal dialog is open, only the page inside it (the setup wizard) takes input.
 
-**What a page can start** ends in these refusals (tests/slic3rutils/mcp_web_tools_tests.cpp unless named):
+**What a page can start** ends in these refusals. Tests: W = mcp_web_tools_tests.cpp runs it, S = test_agent_test_mode.cpp
+only checks in the source that the refusal comes before the act.
 
-| From a page | Refused at |
-|---|---|
-| Printers: pause, resume, stop, skip objects | `RemoteAccess::api_printer_control` |
-| Vendors, vaults, FlashForge details, downloads | `Http` (agent_test_mode_http_tests.cpp) |
-| Stream: camera tiles | `BambuCamRelay`, `ElegooCamRelay` (new) |
-| Stream: starting the hub and its helpers | `spawn_process` in RemoteHub.cpp |
-| links, "Show in folder" | `launch_default_browser`, `desktop_open_*` |
-| the setup wizard's network plug-in | `GUI_App::download_plugin` |
-| file and folder pickers | cancelled as they open (ModalTracker) |
-| the network test window | ping, and the TCP step (new) |
-| a page's own fetch, image or socket | the web views' dead proxy (WebView2Args.hpp) |
+| From a page | Refused at | Test |
+|---|---|---|
+| Printers: pause, resume, stop, skip objects | `RemoteAccess::api_printer_control` | W |
+| Vendors, vaults, FlashForge details, downloads | `Http` | W, agent_test_mode_http_tests.cpp |
+| Stream: camera tiles | `BambuCamRelay`, `ElegooCamRelay` (new) | W |
+| Stream: starting the hub and its helpers | `spawn_process` in RemoteHub.cpp | S |
+| the hub's stream relay, a printer's timelapse video | `relay_h264`, `moon_video` (new) | S |
+| links, "Show in folder" | `launch_default_browser`, `desktop_open_*` | W |
+| the setup wizard's network plug-in | `GUI_App::download_plugin` | S |
+| file and folder pickers | cancelled as they open (ModalTracker) | mcp_ui_refs_tests.cpp (what counts as a picker); tried live |
+| the network test window | the TCP step (new); ping | S for the TCP step; none for ping |
+| a page's own fetch, image or socket | the web views' dead proxy (WebView2Args.hpp) | webview2_args_tests.cpp |
 
-A scan in tests/automation/test_agent_test_mode.cpp fails when a raw outbound connection is added without a refusal.
+A second scan in test_agent_test_mode.cpp fails when a connect call is added with no refusal in the 75 lines above it.
 
 ### 11.5 Decisions added by phase 0
 

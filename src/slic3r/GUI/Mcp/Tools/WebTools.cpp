@@ -377,7 +377,8 @@ void register_web_tools(CommandCatalog& catalog)
         // Recover, as widget_click: a dialog's own page (the setup wizard) must take a click while the dialog is open.
         // run_in_page() refuses every page outside it and asks the mutate guard when there is no dialog.
         command->guard   = GuardClass::Recover;
-        command->journal = true;
+        // An element's number comes from the order the page was read in, so a recorded ref means nothing in a replay.
+        command->journal = false;
         catalog.add(*command);
     }
 

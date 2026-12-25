@@ -135,6 +135,7 @@ TEST_CASE("web page commands: registered as reads and as input", "[Mcp][McpWeb]"
         CHECK_FALSE(tool(name).read_only);
         // As widget_click: an open dialog's own page takes a click; the handler refuses every other page then.
         CHECK(tool(name).guard == GuardClass::Recover);
+        CHECK_FALSE(tool(name).journal); // its refs mean nothing in a replay
     }
     // No argument takes a script, a selector or an address.
     for (const char* name : kWebTools)
