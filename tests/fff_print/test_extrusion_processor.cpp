@@ -1089,3 +1089,155 @@ TEST_CASE("Walls printed by a nozzle with overhang speed on match a print with i
             CHECK_THAT(actual[i], Catch::Matchers::WithinAbs(expected[i], 1.));
     }
 }
+
+constexpr double wide_wall_width = 0.8;
+
+static float wide_wall_speed(float slowdown_from, float distance) { return distance < slowdown_from ? 70.f : 40.f; }
+
+// The readings of a 0.8mm wide wall along y = 0 from x = `from` to x = `to`, over a layer below with the outline
+// `lower_outline`. Lines of 2mm and more are split, each cut 1.5 line widths plus its end's reading from that end, so
+// on a line this wide the two cuts of a line can fall close together. The wall prints at 70mm/s, and at 40mm/s from
+// `slowdown_from` out. The overhang fan switches on at `fan_overlap_threshold`, or never if negative.
+static std::vector<ExtendedPoint> wide_wall_points(const std::vector<Linef> &lower_outline, double from, double to,
+                                                   float slowdown_from, float fan_overlap_threshold = -1.f)
+{
+    const AABBTreeLines::LinesDistancer<Linef> prev_layer(lower_outline);
+    const Points                               wall{Point::new_scale(from, 0.), Point::new_scale(to, 0.)};
+    return estimate_points_properties<true, true, true, true>(
+        wall, prev_layer, float(wide_wall_width), -1.f, slowdown_from,
+        [slowdown_from](float distance) { return wide_wall_speed(slowdown_from, distance); }, fan_overlap_threshold);
+}
+
+// Same wall, with a speed curve the caller supplies so two close slowdowns can print at different speeds.
+static std::vector<ExtendedPoint> wide_wall_points_with_speed(const std::vector<Linef>          &lower_outline,
+                                                             double                             from,
+                                                             double                             to,
+                                                             float                              slowdown_from,
+                                                             const std::function<float(float)> &distance_to_speed,
+                                                             float                              fan_overlap_threshold = -1.f)
+{
+    const AABBTreeLines::LinesDistancer<Linef> prev_layer(lower_outline);
+    const Points                               wall{Point::new_scale(from, 0.), Point::new_scale(to, 0.)};
+    return estimate_points_properties<true, true, true, true>(wall, prev_layer, float(wide_wall_width), -1.f, slowdown_from,
+                                                              distance_to_speed, fan_overlap_threshold);
+}
+
+// Regression: of two such cuts that both slow the wall down, the first along the line was kept, so printed one way
+// round the wall kept the cut that does not turn the overhang fan on.
+TEST_CASE("A wide wall keeps the overhang fan of two close cuts whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // The wall, 2.7mm long, runs 0.3mm inside the layer below: both ends read 0.1mm out and slow down. Its cuts fall
+    // 1.3mm from either end, at x = 1.3 and 1.4mm, closer together than a quarter of the line width. A notch in the
+    // layer below from x = 1.42mm reaches to 0.05mm short of the wall's centre line. The cut at 1.4mm reads 0.35mm out
+    // and turns the fan on, from 0.33mm; the cut at 1.3mm and the probe in the middle of the wall read less and print
+    // like the ends.
+    constexpr float          slowdown_from         = 0.05f;
+    constexpr float          fan_from              = 0.33f;
+    const float              fan_overlap_threshold = float(1. - fan_from / wide_wall_width);
+    const std::vector<Linef> lower_outline{
+        {{-1., -10.}, {4., -10.}},  {{4., -10.}, {4., 0.3}},     {{4., 0.3}, {1.6, 0.3}},   {{1.6, 0.3}, {1.6, 0.05}},
+        {{1.6, 0.05}, {1.42, 0.05}}, {{1.42, 0.05}, {1.42, 0.3}}, {{1.42, 0.3}, {-1., 0.3}}, {{-1., 0.3}, {-1., -10.}},
+    };
+    // Length printed with the fan on: segments with either end's reading at or past where the fan switches on.
+    const auto cooled = [&](const std::vector<ExtendedPoint> &points) {
+        double length = 0.;
+        for (size_t i = 0; i + 1 < points.size(); ++i)
+            if (std::max(points[i].distance, points[i + 1].distance) >= fan_from)
+                length += (points[i + 1].position - points[i].position).norm();
+        return length;
+    };
+    const std::vector<ExtendedPoint> forward  = wide_wall_points(lower_outline, 0., 2.7, slowdown_from,
+                                                                fan_overlap_threshold);
+    const std::vector<ExtendedPoint> backward = wide_wall_points(lower_outline, 2.7, 0., slowdown_from,
+                                                                fan_overlap_threshold);
+
+    CHECK_THAT(cooled(forward), Catch::Matchers::WithinAbs(cooled(backward), 1e-6));
+    REQUIRE(cooled(forward) > 0.);
+}
+
+// Regression: of two such cuts where only one slows the wall down, the first along the line was kept too, so printed
+// from its slowed end the wall ran at full speed from the supported cut on.
+TEST_CASE("A wide wall keeps a slowdown beside a supported cut whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // The wall, 2.8mm long, starts 0.1mm inside the layer below, reading 0.3mm out and slowing down, and ends 0.4mm
+    // inside it, supported. Its cuts fall at x = 1.5mm, 1.2mm on from the start's reading, and at 1.6mm, 1.2mm from the
+    // end. A notch in the layer below from x = 1.67mm reaches to 0.05mm short of the wall's centre line: the cut at
+    // 1.6mm reads 0.31mm out and slows down, from 0.27mm, while the cut at 1.5mm and the probe in the middle of the
+    // wall read less and print like the supported end.
+    constexpr float          slowdown_from = 0.27f;
+    const std::vector<Linef> lower_outline{
+        {{-1., -10.}, {4., -10.}},  {{4., -10.}, {4., 0.4}},     {{4., 0.4}, {1.9, 0.4}},  {{1.9, 0.4}, {1.9, 0.05}},
+        {{1.9, 0.05}, {1.67, 0.05}}, {{1.67, 0.05}, {1.67, 0.4}}, {{1.67, 0.4}, {0.3, 0.4}}, {{0.3, 0.4}, {0.3, 0.1}},
+        {{0.3, 0.1}, {-1., 0.1}},   {{-1., 0.1}, {-1., -10.}},
+    };
+    const std::function<float(float)> speed = [&](float distance) { return wide_wall_speed(slowdown_from, distance); };
+    const std::vector<ExtendedPoint> forward  = wide_wall_points(lower_outline, 0., 2.8, slowdown_from);
+    const std::vector<ExtendedPoint> backward = wide_wall_points(lower_outline, 2.8, 0., slowdown_from);
+
+    CHECK_THAT(slowed_length(forward, speed), Catch::Matchers::WithinAbs(slowed_length(backward, speed), 1e-6));
+    // The wall slows down at least up to the cut that reads the slowdown.
+    REQUIRE(slowed_length(forward, speed) > 1.6);
+}
+
+// Regression: of two close cuts that both slow the wall down, the first along the line was kept, so printed one way
+// the wall slowed only as far as the weaker cut asks for. Edge splits lines of 2mm and more, so this is the same
+// ranking as the upstream short-wall case, on a wall Edge actually cuts.
+TEST_CASE("A wide wall keeps the stronger of two close slowdowns whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // Same 2.7mm wall and notch as the fan case. The cut at 1.3mm reads like the ends, 0.1mm out; the cut at 1.4mm
+    // reads 0.35mm out. Speeds fall from 70mm/s to 50mm/s at 0.05mm out and to 30mm/s at 0.30mm out, so the cut at
+    // 1.4mm is the slower of the two.
+    constexpr float          slowdown_from = 0.05f;
+    const std::vector<Linef> lower_outline{
+        {{-1., -10.}, {4., -10.}},  {{4., -10.}, {4., 0.3}},     {{4., 0.3}, {1.6, 0.3}},   {{1.6, 0.3}, {1.6, 0.05}},
+        {{1.6, 0.05}, {1.42, 0.05}}, {{1.42, 0.05}, {1.42, 0.3}}, {{1.42, 0.3}, {-1., 0.3}}, {{-1., 0.3}, {-1., -10.}},
+    };
+    const std::function<float(float)> speed = [](float distance) {
+        return distance < 0.05f ? 70.f : distance < 0.30f ? 50.f : 30.f;
+    };
+    const auto slowest = [&](const std::vector<ExtendedPoint> &points) {
+        float slowest_speed = 70.f;
+        for (size_t i = 0; i + 1 < points.size(); ++i)
+            slowest_speed = std::min(slowest_speed, std::min(speed(points[i].distance), speed(points[i + 1].distance)));
+        return slowest_speed;
+    };
+    const std::vector<ExtendedPoint> forward  = wide_wall_points_with_speed(lower_outline, 0., 2.7, slowdown_from, speed);
+    const std::vector<ExtendedPoint> backward = wide_wall_points_with_speed(lower_outline, 2.7, 0., slowdown_from, speed);
+
+    CHECK_THAT(slowed_length(forward, speed), Catch::Matchers::WithinAbs(slowed_length(backward, speed), 1e-6));
+    CHECK_THAT(slowest(forward), Catch::Matchers::WithinAbs(slowest(backward), 0.1));
+    // The stronger cut is the one kept, so some of the wall prints at the slower of the two slowdowns.
+    REQUIRE_THAT(slowest(forward), Catch::Matchers::WithinAbs(30.f, 0.1));
+}
+
+// Of two close cuts that both slow the wall down where only one turns the overhang fan on, that one is kept, even
+// where the other slows the wall down more, whichever way the wall is printed.
+TEST_CASE("A wide wall keeps the overhang fan even when the other close cut is slower", "[ExtrusionProcessor][Regression]")
+{
+    // Same 2.7mm wall and notch as the fan case. The cut at 1.3mm reads a moderate overhang and, with this curve,
+    // prints at 25mm/s without the fan. The cut at 1.4mm reads past 0.33mm, prints at 40mm/s, and turns the fan on.
+    constexpr float          slowdown_from         = 0.05f;
+    constexpr float          fan_from              = 0.33f;
+    const float              fan_overlap_threshold = float(1. - fan_from / wide_wall_width);
+    const std::vector<Linef> lower_outline{
+        {{-1., -10.}, {4., -10.}},  {{4., -10.}, {4., 0.3}},     {{4., 0.3}, {1.6, 0.3}},   {{1.6, 0.3}, {1.6, 0.05}},
+        {{1.6, 0.05}, {1.42, 0.05}}, {{1.42, 0.05}, {1.42, 0.3}}, {{1.42, 0.3}, {-1., 0.3}}, {{-1., 0.3}, {-1., -10.}},
+    };
+    const std::function<float(float)> speed = [](float distance) {
+        return distance < 0.05f ? 70.f : distance < 0.33f ? 25.f : 40.f;
+    };
+    const auto cooled = [&](const std::vector<ExtendedPoint> &points) {
+        double length = 0.;
+        for (size_t i = 0; i + 1 < points.size(); ++i)
+            if (std::max(points[i].distance, points[i + 1].distance) >= fan_from)
+                length += (points[i + 1].position - points[i].position).norm();
+        return length;
+    };
+    const std::vector<ExtendedPoint> forward =
+        wide_wall_points_with_speed(lower_outline, 0., 2.7, slowdown_from, speed, fan_overlap_threshold);
+    const std::vector<ExtendedPoint> backward =
+        wide_wall_points_with_speed(lower_outline, 2.7, 0., slowdown_from, speed, fan_overlap_threshold);
+
+    CHECK_THAT(cooled(forward), Catch::Matchers::WithinAbs(cooled(backward), 1e-6));
+    REQUIRE(cooled(forward) > 0.);
+}

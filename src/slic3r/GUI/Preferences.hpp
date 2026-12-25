@@ -115,8 +115,12 @@ public:
     ::CheckBox *  m_auto_reslice_checkbox = {nullptr};
     ::TextInput * m_auto_reslice_delay    = {nullptr};
     wxStaticText *m_auto_reslice_title    = {nullptr};
+    // Disabled while Phong shading is off.
+    ::ComboBox * m_env_map_combobox = {nullptr};
     wxString      m_auto_reslice_tooltip;
     void          update_auto_reslice_for_memory_mode(const std::string &memory_mode_value);
+    // Enables the environment map choice as Phong shading is on.
+    void update_env_map_rows();
 
     wxString m_developer_mode_def;
     wxString m_internal_developer_mode_def;

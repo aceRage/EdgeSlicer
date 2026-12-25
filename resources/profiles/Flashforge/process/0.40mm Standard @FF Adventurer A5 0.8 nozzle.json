@@ -12,7 +12,7 @@
 	"infill_wall_overlap": "15%",
 	"print_settings_id": "0.40mm Standard @FF Adventurer A5 0.8 nozzle",
 	"slowdown_for_curled_perimeters": "0",
-	"sparse_infill_pattern": "grid",
+	"sparse_infill_pattern": "crosshatch",
 	"support_bottom_z_distance": "0.25",
 	"support_top_z_distance": "0.25"
 }

@@ -1203,6 +1203,88 @@ TEST_CASE("Material blocks: slicing two cubes", "[WipeTower2][Blocks]")
     }
 }
 
+// Orca #18464 on the banded tower: a result is joined once behind its change (a band fill or the shell) and once in
+// front of it (the start filament's band fill), and each join's travel across the tower may retract. Each side has its
+// own placeholders, at most once, on its side of [change_filament_gcode], so append_tcr2 fills each with the
+// retraction of the filament loaded there.
+TEST_CASE("Material blocks: each crossing of a banded result has its own placeholders", "[WipeTower2][Blocks]")
+{
+    // PLA, PETG, PETG, PLA. Each layer starts on a filament whose band it does not purge into, so that band's fill is
+    // laid in front of the first change (fill rule 1), and the other band is purged twice. Without one wall filament
+    // (D7) the shell follows the first change, so that change is joined on both sides on every layer.
+    const std::vector<std::vector<unsigned int>> orders = { { 1, 0, 3 }, { 3, 2, 1 }, { 1, 0, 3 }, { 3, 2, 1 },
+                                                            { 1, 0, 3 }, { 3, 2, 1 }, { 1, 0, 3 }, { 3, 2, 1 } };
+    const int local_z_layer = GENERATE(-1, 4);
+    INFO((local_z_layer < 0 ? "nominal changes only" : "with Local-Z changes on layer 4"));
+    auto count = [](const std::string &s, const std::string &what) {
+        size_t n = 0;
+        for (size_t at = s.find(what); at != std::string::npos; at = s.find(what, at + 1))
+            ++n;
+        return n;
+    };
+    const std::string before_r = "[wipe_tower_crossing_retraction_before_change]";
+    const std::string before_u = "[wipe_tower_crossing_deretraction_before_change]";
+    const std::string after_r  = "[wipe_tower_crossing_retraction_after_change]";
+    const std::string after_u  = "[wipe_tower_crossing_deretraction_after_change]";
+    const std::string change   = "[change_filament_gcode]";
+
+    SECTION("Every travel retracts")
+    {
+        DynamicPrintConfig config = toolchanger_config({ "PLA", "PETG", "PETG", "PLA" }, true);
+        config.set_deserialize_strict({ { "retraction_length", "0.8" }, { "retraction_minimum_travel", "0" } });
+        const Tower t = build(config, orders, local_z_layer, 45.f, nullptr, true, false);
+        REQUIRE(t.wt->material_blocks_active());
+        size_t before = 0, after = 0, both = 0;
+        auto check = [&](const WipeTower::ToolChangeResult &tcr) {
+            CAPTURE(tcr.initial_tool, tcr.new_tool, tcr.print_z);
+            CHECK(count(tcr.gcode, before_r) == (tcr.crossing_before_change ? 1u : 0u));
+            CHECK(count(tcr.gcode, before_u) == (tcr.crossing_before_change ? 1u : 0u));
+            CHECK(count(tcr.gcode, after_r) == (tcr.crossing_after_change ? 1u : 0u));
+            CHECK(count(tcr.gcode, after_u) == (tcr.crossing_after_change ? 1u : 0u));
+            const size_t at_change = tcr.gcode.find(change);
+            if (tcr.crossing_before_change) {
+                ++before;
+                CHECK(tcr.gcode.find(before_r) < tcr.gcode.find(before_u));
+                if (at_change != std::string::npos)
+                    CHECK(tcr.gcode.find(before_u) < at_change);
+            }
+            if (tcr.crossing_after_change) {
+                ++after;
+                CHECK(tcr.gcode.find(after_r) < tcr.gcode.find(after_u));
+                if (at_change != std::string::npos)
+                    CHECK(tcr.gcode.find(after_r) > at_change);
+            }
+            if (tcr.crossing_before_change && tcr.crossing_after_change)
+                ++both;
+        };
+        for (const auto &layer : t.layers)
+            for (const WipeTower::ToolChangeResult &tcr : layer)
+                check(tcr);
+        for (const auto &layer : t.local_z)
+            for (const WipeTower::ToolChangeResult &tcr : layer)
+                check(tcr);
+        CAPTURE(before, after, both);
+        CHECK(before > 0);
+        CHECK(after > 0);
+        // The case #1594 filled with one pair: a result with a crossing on each side of its change.
+        CHECK(both > 0);
+    }
+    SECTION("No travel reaches the threshold")
+    {
+        DynamicPrintConfig config = toolchanger_config({ "PLA", "PETG", "PETG", "PLA" }, true);
+        config.set_deserialize_strict({ { "retraction_length", "0.8" }, { "retraction_minimum_travel", "1000" } });
+        const Tower t = build(config, orders, local_z_layer, 45.f, nullptr, true, false);
+        REQUIRE(t.wt->material_blocks_active());
+        for (const auto *results : { &t.layers, &t.local_z })
+            for (const auto &layer : *results)
+                for (const WipeTower::ToolChangeResult &tcr : layer) {
+                    CHECK_FALSE(tcr.crossing_before_change);
+                    CHECK_FALSE(tcr.crossing_after_change);
+                    CHECK(tcr.gcode.find("[wipe_tower_crossing") == std::string::npos);
+                }
+    }
+}
+
 // ---- PR 2: per-object prime towers (prime_tower_per_object, by object) ----
 
 namespace {

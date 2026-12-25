@@ -265,6 +265,8 @@ public:
 
     void                selection_changed();
     void                show_context_menu(const bool evt_context_menu);
+    // The menu show_context_menu() would pop up for the selection, built but not shown (MCP gaps-08); null for none.
+    wxMenu*             context_menu_for_selection(const bool evt_context_menu, bool* height_pattern = nullptr);
     void                extruder_editing();
 #ifndef __WXOSX__
     void                key_event(wxKeyEvent& event);

@@ -119,6 +119,9 @@ class ObjectDataViewModelNode
     bool                            m_color_enable = false;
     bool                            m_sink_enable = false;
     bool                            m_auto_drop_off = false; // Auto-Drop (D16): shares the sinking column
+    // MCP (gaps-08): the name icons the row bitmap was composed of (UpdateBitmapForNode's cache key: warning,
+    // cut lock and any badge, then the volume type and -lm/-dm); empty when the row shows no name icon.
+    std::string                     m_name_icons_key;
 
 public:
     PartPlate*                      m_part_plate;
@@ -265,6 +268,7 @@ public:
     bool            HasSinking() const { return m_sink_enable; }
     bool            HasAutoDropOff() const { return m_auto_drop_off; }
     bool            IsActionEnabled() const         { return m_action_enable; }
+    const std::string& NameIconsKey() const         { return m_name_icons_key; }
     void            UpdateExtruderAndColorIcon(wxString extruder = "");
 
     // use this function only for childrens

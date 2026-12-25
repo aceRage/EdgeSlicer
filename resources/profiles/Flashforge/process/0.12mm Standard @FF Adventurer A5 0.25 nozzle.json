@@ -13,5 +13,5 @@
 	"only_one_wall_top": "1",
 	"slowdown_for_curled_perimeters": "0",
 	"print_settings_id": "0.12mm Standard @FF Adventurer A5 0.25 nozzle",
-	"sparse_infill_pattern": "grid"
+	"sparse_infill_pattern": "crosshatch"
 }

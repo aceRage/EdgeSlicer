@@ -1,6 +1,8 @@
 #include <catch2/catch.hpp>
 
 #include "libslic3r/GCode.hpp"
+#include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/GCode/PreCoolingInjector.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -202,12 +204,13 @@ TEST_CASE("P3C presets resolve to Bambu Studio 2.9.2 values", "[BblP3C]")
 {
     PresetBundle &b = p3c_bundle();
 
-    SECTION("process: tree supports, grid infill, arc fitting off")
+    // Bambu ships Grid here. EdgeSlicer replaces Grid and Gyroid with Cross Hatch in its stock presets.
+    SECTION("process: tree supports, cross hatch infill, arc fitting off")
     {
         const Preset *process = b.prints.find_preset("0.20mm Standard @BBL P3C", false);
         REQUIRE(process != nullptr);
         CHECK(process->config.opt_serialize("support_type") == "tree(auto)");
-        CHECK(process->config.opt_serialize("sparse_infill_pattern") == "grid");
+        CHECK(process->config.opt_serialize("sparse_infill_pattern") == "crosshatch");
         CHECK(process->config.opt_serialize("enable_arc_fitting") == "0");
     }
 
@@ -383,4 +386,91 @@ TEST_CASE("A P3C job with floors 80 -1 0 keeps each filament idle floor", "[BblP
         CHECK(min_s[1] >= int(floor[1]));
         CHECK(min_s[2] >= int(floor[2]));
     }
+}
+
+// A project made for an H2C (two extruders, a manual filament map) opened on a P3C, with a filament added after the map
+// was made: the map is shorter than the used filaments and may name extruder 2. Every slice threw "Group error in manual
+// mode" (user report on 2.4.9.14).
+TEST_CASE("A hand-set filament map is made whole for the manual grouping", "[BblP3C][ManualGroup]")
+{
+    const std::vector<unsigned int> used{0, 1, 2, 3};
+    SECTION("one extruder: the missing filaments and an H2C value 2 go to extruder 1")
+    {
+        CHECK(complete_manual_filament_map({1, 2, 1}, 4, used, 1, 1) == std::vector<int>{1, 1, 1, 1});
+        CHECK(complete_manual_filament_map({}, 2, {0, 1, 2}, 1, 1) == std::vector<int>{1, 1, 1});
+    }
+    SECTION("two extruders: the missing filaments go to the master extruder, the rest is kept")
+    {
+        CHECK(complete_manual_filament_map({1, 2, 1}, 4, used, 2, 2) == std::vector<int>{1, 2, 1, 2});
+        CHECK(complete_manual_filament_map({2, 1, 2, 1}, 4, used, 1, 2) == std::vector<int>{2, 1, 2, 1});
+        // A master id outside the extruders falls back into range.
+        CHECK(complete_manual_filament_map({2}, 2, {0, 1}, 0, 2) == std::vector<int>{2, 1});
+    }
+    SECTION("a map longer than the filaments is left alone")
+    {
+        CHECK(complete_manual_filament_map({1, 2, 2}, 2, {0, 1}, 1, 2) == std::vector<int>{1, 2, 2});
+    }
+}
+
+TEST_CASE("A plate filament map is fitted to the filaments and the printer's extruders", "[BblP3C][ManualGroup]")
+{
+    SECTION("an added filament goes to extruder 1 (BambuStudio PartPlate::on_filament_added)")
+    {
+        std::vector<int> map{2, 1, 2};
+        CHECK(fit_filament_map(map, 4, 2));
+        CHECK(map == std::vector<int>{2, 1, 2, 1});
+        CHECK_FALSE(fit_filament_map(map, 4, 2));
+    }
+    SECTION("an H2C map on a one-extruder printer names extruder 1 only")
+    {
+        std::vector<int> map{1, 2, 2};
+        CHECK(fit_filament_map(map, 4, 1));
+        CHECK(map == std::vector<int>{1, 1, 1, 1});
+    }
+    SECTION("never shrinks: a deleted filament's entry is erased where it is deleted")
+    {
+        std::vector<int> map{1, 2, 1};
+        CHECK_FALSE(fit_filament_map(map, 2, 2));
+        CHECK(map.size() == 3);
+    }
+}
+
+TEST_CASE("A P3C plate with a short or H2C manual filament map slices", "[BblP3C][ManualGroup][GCode]")
+{
+    DynamicPrintConfig cfg = selected_config("Bambu Lab P3C 0.4 nozzle", "0.20mm Standard @BBL P3C", "Bambu PLA Basic @BBL P3C", 3);
+    REQUIRE(cfg.option<ConfigOptionInts>("extruder_max_nozzle_count") != nullptr);
+    REQUIRE(cfg.option<ConfigOptionInts>("extruder_max_nozzle_count")->values.front() > 1);
+    cfg.set_deserialize_strict({
+        {"filament_map_mode", "Manual"},
+        {"enable_prime_tower", "1"},
+        {"wipe_tower_x", 40.},
+        {"wipe_tower_y", 200.},
+        {"wipe_tower_rotation_angle", 0},
+        {"gcode_comments", 0},
+    });
+    // Two values for three used filaments (the third was added after the map was made).
+    SECTION("a map shorter than the used filaments")
+    {
+        cfg.set_deserialize_strict({{"filament_map", "1,1"}});
+    }
+    // The H2C right extruder: Print::apply clamps it to 1 for the slice, so this guards that clamp and the grouping together.
+    SECTION("a map naming extruder 2")
+    {
+        cfg.set_deserialize_strict({{"filament_map", "2,1,2"}});
+    }
+    SECTION("both: short and naming extruder 2")
+    {
+        cfg.set_deserialize_strict({{"filament_map", "2"}});
+    }
+    Print       print;
+    Model       model;
+    std::string gcode;
+    REQUIRE_NOTHROW(gcode = slice_p3c_three_cubes(print, model, cfg));
+    CHECK(print.config().filament_map_mode.value == FilamentMapMode::fmmManual);
+    // The slice went through the grouping (the hand-set multi-nozzle branch that threw).
+    CHECK(print.get_nozzle_group_result() != nullptr);
+    CHECK_FALSE(gcode.empty());
+    // Every filament prints on the one extruder.
+    for (int e : print.config().filament_map.values)
+        CHECK(e == 1);
 }
