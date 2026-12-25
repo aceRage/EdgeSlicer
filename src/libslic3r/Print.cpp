@@ -33,6 +33,7 @@
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
 #include "GCode/MixedLayeringTower.hpp"
+#include "GCode/SupportFilament.hpp"
 #include "MixedFilamentCliGates.hpp"
 #include "Geometry.hpp"
 #include "Utils.hpp"
@@ -641,6 +642,7 @@ void Print::clear()
     m_object_wipe_towers.clear();
     m_object_towers_signature.clear();
     m_object_tower_statistics.clear();
+    m_support_reach.clear();
     m_support_interface_temperatures = {};
 }
 
@@ -7969,7 +7971,16 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                                 geometric_unprintables[e].insert(int(f));
             }
         }
+        add_support_geometric_unprintables(*this, geometric_unprintables);
         this->set_geometric_unprintable_filaments(geometric_unprintables);
+    }
+
+    // A moved copy leaves the tower step done. When other nozzles reach its support now, the grouping and the tool ordering
+    // were planned with the wrong reach: take the step back.
+    if (std::vector<unsigned int> support_reach = support_reach_by_layer(*this); support_reach != m_support_reach) {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
+        m_support_reach = std::move(support_reach);
     }
 
     // Print by object: group the filaments onto the nozzles and plan every copy's chained tool ordering before the
@@ -8001,6 +8012,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         this->make_object_wipe_towers();
         if (this->has_wipe_tower()) {
             this->_make_wipe_tower(m_wipe_tower_data, nullptr, this->plate_wipe_tower_position());
+            // By object (one object), the filaments were grouped only now, after the plan above. Which filament prints
+            // support that not every nozzle reaches follows the map, so plan again.
+            if (m_config.print_sequence == PrintSequence::ByObject && ! m_support_reach.empty())
+                this->plan_print_by_object();
             this->warn_if_tower_flush_large();
             this->warn_mixed_layering();
         } else if (this->config().print_sequence != PrintSequence::ByObject) {
