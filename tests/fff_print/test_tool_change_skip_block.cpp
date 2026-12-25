@@ -507,6 +507,8 @@ struct NozzlePlate
     bool             by_object  = false;
     bool             tower      = false;
     bool             second_abs = false; // filament 2 is ABS, with other fan speeds than the PLA
+    int              other_layers  = -1;    // nozzle_temperature of every filament, -1: the preset's
+    bool             object_towers = false; // by object: a prime tower for each part
 };
 
 struct NozzlePart
@@ -550,6 +552,11 @@ std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const Nozzl
     });
     if (two_nozzles)
         cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", map } });
+    if (plate.other_layers >= 0)
+        for (int &temperature : cfg.option<ConfigOptionInts>("nozzle_temperature")->values)
+            temperature = plate.other_layers;
+    if (plate.object_towers)
+        cfg.set_deserialize_strict({ { "enable_prime_tower", "1" }, { "prime_tower_per_object", "1" } });
 
     Print print;
     Model model;
@@ -1128,6 +1135,49 @@ TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own nozz
                         check_nozzle_temperatures(gcode, parts.size(), plate);
                     }
                 }
+}
+
+TEST_CASE("A part's own nozzle temperature is on top of the first layer's when the other layers have 0", "[BambuPreCool][ObjectFilamentOverrides][slow]")
+{
+    // "Other layers" of 0 keeps the first layer's temperature. The print has to be the one with that temperature typed in, the
+    // pre-heats of the idle nozzle included. Every filament has a part's change here: by object the second part's, by layer the
+    // same one in every part (it then goes for the whole plate).
+    const auto commands = [](const std::string &gcode) {
+        std::vector<std::string> out;
+        std::istringstream       in(gcode);
+        bool                     started = false; // the shipped start G-code reads nozzle_temperature by itself
+        for (std::string line; std::getline(in, line);) {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            started |= line.rfind("; MACHINE_START_GCODE_END", 0) == 0;
+            if (started && !line.empty() && line[0] != ';')
+                out.push_back(line);
+        }
+        return out;
+    };
+    for (const char *printer : { "X1C", "H2D", "H2C", "H3C" })
+        for (int mode = 0; mode < 4; ++mode)
+            DYNAMIC_SECTION(printer << (mode == 0 ? ", by layer" : mode == 1 ? ", by layer with a prime tower" : mode == 2 ? ", by object" : ", by object, a tower for each part"))
+            {
+                NozzlePlate plate{ printer, std::string(printer).rfind("H2", 0) == 0 ? std::vector<int>{ 1, 2 } : std::vector<int>{ 2, 2 }, mode >= 2, mode == 1 };
+                plate.object_towers = mode == 3;
+                std::vector<NozzlePart> parts{ { 1, 2, 1.2 }, { 2, 1, 1. }, { 1, 2, 1. } };
+                for (size_t i = 0; i < parts.size(); ++i)
+                    if (mode < 2 || i == 1)
+                        parts[i].overrides.set_deserialize_strict({ { "obj_nozzle_temperature_delta", 10 } });
+                plate.other_layers                   = 220; // as the preset's first layer
+                const std::vector<std::string> typed = commands(slice_nozzle_parts(parts, plate));
+                plate.other_layers                   = 0;
+                const std::vector<std::string> zero  = commands(slice_nozzle_parts(parts, plate));
+                REQUIRE(typed.size() > 1000);
+                CHECK(std::any_of(typed.begin(), typed.end(), [](const std::string &l) { return l.rfind("M10", 0) == 0 && l.find("S230") != std::string::npos; }));
+                size_t i = 0;
+                while (i < zero.size() && i < typed.size() && zero[i] == typed[i])
+                    ++i;
+                INFO("command " << i << ": \"" << (i < zero.size() ? zero[i] : "") << "\" instead of \"" << (i < typed.size() ? typed[i] : "") << "\"");
+                CHECK(i == typed.size());
+                CHECK(zero.size() == typed.size());
+            }
 }
 
 TEST_CASE("One object on a plate for two nozzles: no temperature is set twice", "[ToolChangeSkip][BambuPreCool]")
