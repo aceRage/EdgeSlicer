@@ -69,6 +69,7 @@
 
 #include "Widgets/Label.hpp"
 #include "Widgets/TabCtrl.hpp"
+#include "Widgets/TabDropDown.hpp"
 #include "MarkdownTip.hpp"
 #include "Search.hpp"
 #include "BedShapeDialog.hpp"
@@ -590,8 +591,14 @@ void Tab::create_preset_tab()
     m_hsizer->Add(m_left_sizer, 0, wxEXPAND | wxLEFT | wxTOP | wxBOTTOM, 3);
 #endif
     // tree
-    m_tabctrl = new TabCtrl(panel, wxID_ANY, wxDefaultPosition, wxSize(20 * m_em_unit, -1),
-        wxTR_NO_BUTTONS | wxTR_HIDE_ROOT | wxTR_SINGLE | wxTR_NO_LINES | wxBORDER_NONE | wxWANTS_CHARS | wxTR_FULL_ROW_HIGHLIGHT);
+    // Edge: the sidebar's settings pages (process, object, part, layer range, plate) are picked from a drop-down
+    // list: they no longer fit in a row at the sidebar's usual width. The preset dialogs keep the row of tabs.
+    const long page_style = wxTR_NO_BUTTONS | wxTR_HIDE_ROOT | wxTR_SINGLE | wxTR_NO_LINES | wxBORDER_NONE | wxWANTS_CHARS | wxTR_FULL_ROW_HIGHLIGHT;
+    const bool in_dialog  = m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_SLA_MATERIAL || m_type == Preset::TYPE_PRINTER;
+    if (in_dialog)
+        m_tabctrl = new TabCtrl(panel, wxID_ANY, wxDefaultPosition, wxSize(20 * m_em_unit, -1), page_style);
+    else
+        m_tabctrl = new TabDropDown(panel, wxID_ANY, wxDefaultPosition, wxSize(20 * m_em_unit, -1), page_style);
     m_tabctrl->Bind(wxEVT_RIGHT_DOWN, [this](auto &e) {}); // disable right select
     m_tabctrl->SetFont(Label::Body_14);
     //m_left_sizer->Add(m_tabctrl, 1, wxEXPAND);
@@ -2528,6 +2535,7 @@ void Tab::sys_color_changed()
     for (ScalableBitmap& bmp : m_scaled_icons_list)
         //m_icons->Add(bmp.bmp());
     m_tabctrl->AssignImageList(m_icons);
+    m_tabctrl->Rescale(); // the drop-down's arrow and check mark have a dark twin
 
     // Colors for ui "decoration"
     update_label_colours();
@@ -4470,6 +4478,59 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         option.opt.full_width = true;
         option.opt.height = 25;//250;
         optgroup->append_single_option_line(option, "others_settings_notes");
+
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): the filament travel values for
+    // every object (the Process tab) or for one (the object's settings). -1 / Follow filament = the filament's own.
+    page = add_options_page(L("Filament"), "custom-gcode_setting_override"); // ORCA: icon only visible on placeholders; short title, the object-list category and badge keep "Filament overrides"
+        // The filament selector is object level only: on the Process tab the overrides apply to every filament.
+        if (m_type == Preset::TYPE_MODEL) {
+            optgroup = page->new_optgroup(L("Applies to"), L"param_retraction");
+            optgroup->append_single_option_line("obj_override_filament");
+        }
+        optgroup = page->new_optgroup(L("Z-hop"), L"param_retraction");
+        optgroup->append_single_option_line("obj_z_hop");
+        optgroup->append_single_option_line("obj_z_hop_types");
+        optgroup->append_single_option_line("obj_retract_lift_above");
+        optgroup->append_single_option_line("obj_retract_lift_below");
+        optgroup = page->new_optgroup(L("Retraction"), L"param_retraction");
+        optgroup->append_single_option_line("obj_retraction_length");
+        optgroup->append_single_option_line("obj_retraction_speed");
+        optgroup->append_single_option_line("obj_deretraction_speed");
+        optgroup->append_single_option_line("obj_retraction_minimum_travel");
+        optgroup = page->new_optgroup(L("Wipe"), L"param_retraction");
+        optgroup->append_single_option_line("obj_wipe");
+        optgroup->append_single_option_line("obj_wipe_distance");
+        optgroup->append_single_option_line("obj_retract_before_wipe");
+        // PR 2 (Developer mode): the flow cap and a fixed pressure advance.
+        optgroup = page->new_optgroup(L("Flow and pressure advance"), L"param_retraction");
+        optgroup->append_single_option_line("obj_filament_max_volumetric_speed");
+        optgroup->append_single_option_line("obj_pressure_advance");
+        // PR 3 (Advanced mode): the part cooling fan and the auxiliary fans.
+        optgroup = page->new_optgroup(L("Cooling"), L"param_cooling_fan");
+        optgroup->append_single_option_line("obj_fan_min_speed");
+        optgroup->append_single_option_line("obj_fan_max_speed");
+        optgroup->append_single_option_line("obj_fan_cooling_layer_time");
+        optgroup->append_single_option_line("obj_additional_cooling_fan_speed");
+        optgroup->append_single_option_line("obj_optional_cooling_fan_speed");
+        // PR 4: role fan speeds and the first layers' fan (Advanced), the layer-time slowdown (Developer).
+        // PR 6: in a group of their own, so the part and auxiliary fans read as one block.
+        optgroup = page->new_optgroup(L("Role fans and first layers"), L"param_cooling_fan");
+        optgroup->append_single_option_line("obj_overhang_fan_threshold");
+        optgroup->append_single_option_line("obj_overhang_fan_speed");
+        optgroup->append_single_option_line("obj_internal_bridge_fan_speed");
+        optgroup->append_single_option_line("obj_support_material_interface_fan_speed");
+        optgroup->append_single_option_line("obj_ironing_fan_speed");
+        optgroup->append_single_option_line("obj_close_fan_the_first_x_layers");
+        optgroup->append_single_option_line("obj_full_fan_speed_layer");
+        optgroup = page->new_optgroup(L("Layer time slowdown"), L"param_cooling_fan");
+        optgroup->append_single_option_line("obj_slow_down_layer_time");
+        optgroup->append_single_option_line("obj_slow_down_min_speed");
+        optgroup->append_single_option_line("obj_dont_slow_down_outer_wall");
+        optgroup->append_single_option_line("obj_slow_down_for_layer_cooling");
+        // PR 5: the nozzle temperature delta (Advanced) and the in-layer opt-in (Developer).
+        optgroup = page->new_optgroup(L("Temperature"), L"param_temperature");
+        optgroup->append_single_option_line("obj_nozzle_temperature_delta");
+        optgroup->append_single_option_line("obj_temperature_change_in_layers");
 
     // Orca: hide the dependencies tab for process for now. The UI is not ready yet.
     // page = add_options_page(L("Dependencies"), "param_profile_dependencies"); // icons ready

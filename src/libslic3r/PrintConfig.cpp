@@ -720,6 +720,37 @@ static t_config_enum_values s_keys_map_PrintModeType {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PrintModeType)
 
+// Object filament overrides PR 1 (tests/design_object_filament_overrides.md).
+static t_config_enum_values s_keys_map_FilamentOverrideSwitch {
+    { "follow", int(FilamentOverrideSwitch::Follow) },
+    { "on",     int(FilamentOverrideSwitch::On) },
+    { "off",    int(FilamentOverrideSwitch::Off) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FilamentOverrideSwitch)
+
+// The z-hop type names are the filament's own (z_hop_types), plus "follow".
+static t_config_enum_values s_keys_map_FilamentOverrideZHopType {
+    { "follow",      int(FilamentOverrideZHopType::Follow) },
+    { "Auto Lift",   int(FilamentOverrideZHopType::Auto) },
+    { "Normal Lift", int(FilamentOverrideZHopType::Normal) },
+    { "Slope Lift",  int(FilamentOverrideZHopType::Slope) },
+    { "Spiral Lift", int(FilamentOverrideZHopType::Spiral) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FilamentOverrideZHopType)
+
+// Object filament overrides PR 4: the overhang fan threshold names are the filament's own (overhang_fan_threshold),
+// plus "follow".
+static t_config_enum_values s_keys_map_FilamentOverrideOverhangThreshold {
+    { "follow", int(FilamentOverrideOverhangThreshold::Follow) },
+    { "0%",     int(FilamentOverrideOverhangThreshold::P0) },
+    { "10%",    int(FilamentOverrideOverhangThreshold::P10) },
+    { "25%",    int(FilamentOverrideOverhangThreshold::P25) },
+    { "50%",    int(FilamentOverrideOverhangThreshold::P50) },
+    { "75%",    int(FilamentOverrideOverhangThreshold::P75) },
+    { "95%",    int(FilamentOverrideOverhangThreshold::P95) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FilamentOverrideOverhangThreshold)
+
 // Ultra (dual-nozzle) shared helpers (see PrintConfig.hpp).
 bool has_nozzle_rack(const PrintConfig &config)
 {
@@ -12849,6 +12880,240 @@ void PrintConfigDef::init_fff_params()
         case coEnums    : def->set_default_value(new ConfigOptionEnumsGenericNullable(static_cast<const ConfigOptionEnumsGeneric*   >(it_opt->second.default_value.get())->values)); break;
         default: assert(false);
         }
+    }
+
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): filament travel values for an
+    // object (its settings, category "Filament overrides"; no right-click Add settings entry, owner 2026-12-21) or for every object (Process tab, page "Filament"). Design D1 fallback: plain values
+    // with a "follow the filament" sentinel (-1 or Follow), the default, so nothing changes until one is set.
+    // Precedence: printer < filament preset and its overrides < Process tab < object.
+    {
+        const char *follow_note = L("-1 follows the filament.");
+        auto add_float_override = [this, follow_note](const char *key, const char *base_key, const char *tooltip) {
+            const ConfigOptionDef *base = this->get(base_key);
+            ConfigOptionDef *d = this->add(key, coFloat);
+            d->label    = base->label;
+            d->full_label = base->full_label.empty() ? base->label : base->full_label;
+            d->category = L("Filament overrides");
+            d->tooltip  = std::string(tooltip) + "\n" + follow_note;
+            d->sidetext = base->sidetext;
+            d->min      = -1.;
+            if (base->max < FLT_MAX)
+                d->max = base->max;
+            d->mode     = comAdvanced;
+            d->set_default_value(new ConfigOptionFloat(-1.));
+            return d;
+        };
+        auto add_switch_override = [this](const char *key, const char *base_key, const char *tooltip) {
+            const ConfigOptionDef *base = this->get(base_key);
+            ConfigOptionDef *d = this->add(key, coEnum);
+            d->label    = base->label;
+            d->full_label = base->full_label.empty() ? base->label : base->full_label;
+            d->category = L("Filament overrides");
+            d->tooltip  = tooltip;
+            d->enum_keys_map = &ConfigOptionEnum<FilamentOverrideSwitch>::get_enum_values();
+            d->enum_values = { "follow", "on", "off" };
+            d->enum_labels = { L("Follow filament"), L("On"), L("Off") };
+            d->mode     = comAdvanced;
+            d->set_default_value(new ConfigOptionEnum<FilamentOverrideSwitch>(FilamentOverrideSwitch::Follow));
+            return d;
+        };
+
+        def = this->add("obj_override_filament", coInt);
+        def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
+        def->label    = L("Overrides apply to");
+        def->category = L("Filament overrides");
+        def->tooltip  = L("The filament the object's filament overrides apply to. \"Default\" means every filament that "
+                          "prints the object. On the Process tab the overrides always apply to every filament.");
+        def->min      = 0;
+        def->mode     = comAdvanced;
+        def->set_default_value(new ConfigOptionInt(0));
+
+        add_float_override("obj_z_hop", "z_hop",
+            L("Z-hop height for travels of this object, instead of the filament's. 0 turns z-hop off."));
+
+        def = this->add("obj_z_hop_types", coEnum);
+        def->label    = L("Z-hop type");
+        def->category = L("Filament overrides");
+        def->tooltip  = L("Z-hop type for travels of this object, instead of the filament's.");
+        def->enum_keys_map = &ConfigOptionEnum<FilamentOverrideZHopType>::get_enum_values();
+        def->enum_values = { "follow", "Auto Lift", "Normal Lift", "Slope Lift", "Spiral Lift" };
+        def->enum_labels = { L("Follow filament"), L("Auto"), L("Normal"), L("Slope"), L("Spiral") };
+        def->mode     = comAdvanced;
+        def->set_default_value(new ConfigOptionEnum<FilamentOverrideZHopType>(FilamentOverrideZHopType::Follow));
+
+        add_float_override("obj_retract_lift_above", "retract_lift_above",
+            L("Only lift Z above this height for travels of this object, instead of the filament's value."));
+        add_float_override("obj_retract_lift_below", "retract_lift_below",
+            L("Only lift Z below this height for travels of this object, instead of the filament's value."));
+        add_float_override("obj_retraction_length", "retraction_length",
+            L("Retraction length for travels of this object, instead of the filament's. "
+              "Ignored with firmware retraction (the length is set in the printer)."));
+        add_float_override("obj_retraction_speed", "retraction_speed",
+            L("Retraction speed for travels of this object, instead of the filament's. "
+              "Ignored with firmware retraction."));
+        add_float_override("obj_deretraction_speed", "deretraction_speed",
+            L("De-retraction speed for travels of this object, instead of the filament's (0 = the retraction speed). "
+              "Ignored with firmware retraction."));
+        add_float_override("obj_retraction_minimum_travel", "retraction_minimum_travel",
+            L("Shorter travels of this object are not retracted, instead of the filament's threshold."));
+        add_switch_override("obj_wipe", "wipe",
+            L("Wipe while retracting on this object, instead of the filament's setting."));
+        add_float_override("obj_wipe_distance", "wipe_distance",
+            L("Wipe distance on this object, instead of the filament's."));
+
+        def = this->add("obj_retract_before_wipe", coPercent);
+        def->label    = L("Retract amount before wipe");
+        def->category = L("Filament overrides");
+        def->tooltip  = std::string(L("Retract amount before wipe on this object, instead of the filament's.")) + "\n" + follow_note;
+        def->sidetext = "%";
+        def->min      = -1;
+        def->max      = 100;
+        def->mode     = comAdvanced;
+        def->set_default_value(new ConfigOptionPercent(-1));
+
+        // PR 2: the flow cap (per move) and a fixed pressure advance (per object visit). Developer mode (design D15).
+        def = add_float_override("obj_filament_max_volumetric_speed", "filament_max_volumetric_speed",
+            L("Max volumetric speed for this object, instead of the filament's. It may be higher or lower than the "
+              "filament's; 0 means no cap. A lower value also slows this object's outer wall, and the layer-time "
+              "features never speed this object up past it. The wipe tower, tool changes and the plate skirt keep "
+              "the filament's value."));
+        def->mode = comDevelop;
+        def = add_float_override("obj_pressure_advance", "pressure_advance",
+            L("A fixed pressure advance for this object, instead of the filament's. It is set when the object starts "
+              "and set back to the filament's value after it; adaptive pressure advance is off while the object prints. "
+              "Only used with filaments that have \"Enable pressure advance\" on: a printer or filament that keeps "
+              "pressure advance off (Snapmaker U1, most Bambu presets) never gets a pressure advance command from it."));
+        def->mode = comDevelop;
+
+        // PR 3: the part cooling fan and the auxiliary fans, per object visit. Advanced mode (design D15). The base keys
+        // are all labelled "Fan speed", so each gets its own label.
+        const std::string fan_note = L("The fan is set when the object starts and set back to the filament's value after "
+                                       "it. The filament's first-layer fan speed still applies, and so do its \"No "
+                                       "cooling for the first\" layers unless the object sets its own. The wipe tower, "
+                                       "tool changes and the plate skirt keep the filament's value.");
+        auto add_fan_override = [&](const char *key, const char *base_key, const char *label, const char *full_label,
+                                    const char *tooltip) {
+            ConfigOptionDef *d = add_float_override(key, base_key, (std::string(tooltip) + "\n" + fan_note).c_str());
+            d->label      = label;
+            d->full_label = full_label;
+        };
+        add_fan_override("obj_fan_min_speed", "fan_min_speed", L("Min part fan speed"), L("Min part cooling fan speed"),
+            L("Minimum part cooling fan speed for this object, instead of the filament's. It is used when the layer "
+              "takes longer than the fan speed layer time, or as the lowest speed with \"Keep fan always on\"."));
+        add_fan_override("obj_fan_max_speed", "fan_max_speed", L("Max part fan speed"), L("Max part cooling fan speed"),
+            L("Maximum part cooling fan speed for this object, instead of the filament's. It is used when the layer "
+              "takes less than the slow down layer time."));
+        add_fan_override("obj_fan_cooling_layer_time", "fan_cooling_layer_time", L("Fan speed layer time"),
+            L("Part fan speed layer time"),
+            L("Fan speed layer time for this object, instead of the filament's: below it the part fan runs between its "
+              "min and max speed according to the layer time (the time of the whole layer)."));
+        add_fan_override("obj_additional_cooling_fan_speed", "additional_cooling_fan_speed", L("Auxiliary fan speed"),
+            L("Auxiliary part cooling fan speed"),
+            L("Auxiliary part cooling fan speed for this object, instead of the filament's; 0 turns it off. Only for "
+              "printers with an auxiliary fan. The fan takes a few seconds to change speed and blows over the whole "
+              "bed: on a by-layer plate with short object visits it never settles, so it works best by object or on "
+              "long visits."));
+        add_fan_override("obj_optional_cooling_fan_speed", "optional_cooling_fan_speed", L("Optional auxiliary fan speed"),
+            L("Optional auxiliary fan speed"),
+            L("Optional auxiliary fan speed for this object, instead of the filament's; 0 turns it off. Only for "
+              "printers with an optional auxiliary fan of their own."));
+
+        // PR 4: the role fan speeds and the first layers' fan (Advanced mode), and the layer-time slowdown (Developer
+        // mode, design D15), per object visit.
+        const std::string role_note = L("Only where the filament writes the role's fan regions (\"Force cooling for "
+                                         "overhangs and bridges\" for overhangs and bridges). The wipe tower, tool "
+                                         "changes and the plate skirt keep the filament's value.");
+        auto add_role_fan_override = [&](const char *key, const char *base_key, const char *tooltip) {
+            add_float_override(key, base_key, (std::string(tooltip) + "\n" + role_note).c_str());
+        };
+        add_role_fan_override("obj_overhang_fan_speed", "overhang_fan_speed",
+            L("Part cooling fan speed for this object's overhangs and external bridges, instead of the filament's. "
+              "Set it to the object's own fan speed to stop the overhang boost on this object."));
+        def = this->add("obj_overhang_fan_threshold", coEnum);
+        def->label    = L("Overhang cooling activation threshold");
+        def->category = L("Filament overrides");
+        // xgettext:no-c-format, no-boost-format
+        def->tooltip  = (std::string(L("Overhang share above which this object's walls get the overhang fan speed, "
+                                       "instead of the filament's threshold. 0% gives every outer wall the overhang "
+                                       "fan speed.")) + "\n" + role_note);
+        def->enum_keys_map = &ConfigOptionEnum<FilamentOverrideOverhangThreshold>::get_enum_values();
+        def->enum_values = { "follow", "0%", "10%", "25%", "50%", "75%", "95%" };
+        def->enum_labels = { L("Follow filament"), "0%", "10%", "25%", "50%", "75%", "95%" };
+        def->mode     = comAdvanced;
+        def->set_default_value(new ConfigOptionEnum<FilamentOverrideOverhangThreshold>(FilamentOverrideOverhangThreshold::Follow));
+        add_role_fan_override("obj_internal_bridge_fan_speed", "internal_bridge_fan_speed",
+            L("Part cooling fan speed for this object's internal bridges, instead of the filament's. Unlike the "
+              "filament setting, -1 here follows the filament (which may follow the overhang fan speed)."));
+        add_role_fan_override("obj_support_material_interface_fan_speed", "support_material_interface_fan_speed",
+            L("Part cooling fan speed for this object's support interfaces, instead of the filament's. -1 follows "
+              "the filament (which may leave the fan alone)."));
+        add_role_fan_override("obj_ironing_fan_speed", "ironing_fan_speed",
+            L("Part cooling fan speed while this object is ironed, instead of the filament's. -1 follows the filament "
+              "(which may leave the fan alone)."));
+
+        const std::string layers_note = L("Counted in plate layers: an object that starts above the bed still counts "
+                                          "from the plate's first layer.");
+        def = add_float_override("obj_close_fan_the_first_x_layers", "close_fan_the_first_x_layers",
+            (std::string(L("The part cooling fan is off for this many first layers while this object prints, instead "
+                           "of the filament's count.")) + "\n" + layers_note).c_str());
+        def->full_label = L("No cooling for the first layers");
+        def = add_float_override("obj_full_fan_speed_layer", "full_fan_speed_layer",
+            (std::string(L("The part cooling fan ramps up to full speed at this layer while this object prints, "
+                           "instead of the filament's layer.")) + "\n" + layers_note).c_str());
+
+        // The slowdown values: the object's moves form their own group in the layer-time slowdown, so a longer
+        // minimum layer time slows only this object's moves. Ignored while consistent layer time is on.
+        const std::string slow_note = L("The layer time is still the time of the whole layer: a longer time here "
+                                        "slows only this object's moves further. Ignored while consistent layer "
+                                        "time is on.");
+        def = add_float_override("obj_slow_down_layer_time", "slow_down_layer_time",
+            (std::string(L("Minimum layer time for this object, instead of the filament's: the layer is slowed down "
+                           "until it takes this long. It is also the layer time below which the part fan runs at its "
+                           "max speed.")) + "\n" + slow_note).c_str());
+        def->label      = L("Min layer time");
+        def->full_label = L("Slowdown minimum layer time");
+        def->mode       = comDevelop;
+        def = add_float_override("obj_slow_down_min_speed", "slow_down_min_speed",
+            (std::string(L("The slowdown never prints this object slower than this, instead of the filament's "
+                           "minimum print speed.")) + "\n" + slow_note).c_str());
+        def->mode = comDevelop;
+        def = add_switch_override("obj_dont_slow_down_outer_wall", "dont_slow_down_outer_wall",
+            (std::string(L("Whether the slowdown may slow this object's outer walls, instead of the filament's "
+                           "setting.")) + "\n" + slow_note).c_str());
+        def->mode = comDevelop;
+        def = add_switch_override("obj_slow_down_for_layer_cooling", "slow_down_for_layer_cooling",
+            (std::string(L("Whether this object's moves may be slowed down for layer cooling, instead of the "
+                           "filament's setting. Off: this object keeps its speeds, the other objects of the layer "
+                           "are slowed to reach the layer time.")) + "\n" + slow_note).c_str());
+        def->mode = comDevelop;
+
+        // PR 5: the nozzle temperature delta (design 7.2, D7 / D8). Advanced; the in-layer opt-in is Developer (D15).
+        def = this->add("obj_nozzle_temperature_delta", coInt);
+        def->label    = L("Nozzle temperature change");
+        def->category = L("Filament overrides");
+        def->tooltip  = L("Degrees added to the filament's nozzle temperatures (first layer and other layers) while this "
+                          "object prints, kept inside the filament's recommended range. 0 = the filament's own temperatures.\n"
+                          "It applies when every object that filament prints asks for the same change (the filament's "
+                          "temperature is then changed for the whole plate: prime tower, pre-heat and estimate included), "
+                          "and in print by object, where the nozzle waits for the object's temperature before the object "
+                          "starts. On a by-layer plate where the filament also prints objects with another change it is "
+                          "ignored, unless \"Change temperature inside layers\" is on. A support interface temperature "
+                          "set for the filament wins over it.");
+        def->sidetext = "°C";
+        def->min      = -100;
+        def->max      = 100;
+        def->mode     = comAdvanced;
+        def->set_default_value(new ConfigOptionInt(0));
+
+        def = this->add("obj_temperature_change_in_layers", coBool);
+        def->label    = L("Change temperature inside layers");
+        def->category = L("Filament overrides");
+        def->tooltip  = L("Lets this object's nozzle temperature change apply on a by-layer plate where its filament also "
+                          "prints other objects: the temperature is set when the object starts printing in a layer and set "
+                          "back after it, without waiting for it to be reached, so on short visits the nozzle only gets "
+                          "part of the way. Ignored while consistent layer time is on.");
+        def->mode     = comDevelop;
+        def->set_default_value(new ConfigOptionBool(false));
     }
 
     def = this->add("detect_narrow_internal_solid_infill", coBool);

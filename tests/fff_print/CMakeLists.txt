@@ -97,6 +97,8 @@ add_executable(${_TEST_NAME}_tests
 	test_skirt_brim.cpp
 	test_brim_skirt_reach.cpp
 	test_brim_filament.cpp
+	test_object_filament_overrides.cpp
+	test_object_filament_overrides_skip.cpp
 	test_painted_vase.cpp
 	test_support_material.cpp
 	test_support_reach.cpp

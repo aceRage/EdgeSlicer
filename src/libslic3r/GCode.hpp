@@ -17,6 +17,7 @@
 #include "GCode/LayerTimeSpeedSmoothingFilter.hpp"
 #include "GCode/MinLayerTimePause.hpp"
 #include "GCode/MultiAcePurge.hpp"
+#include "GCode/ObjectFilamentOverrides.hpp"
 #include "GCode/RetractWhenCrossingPerimeters.hpp"
 #include "GCode/SpiralVase.hpp"
 #include "GCode/ToolOrdering.hpp"
@@ -449,12 +450,24 @@ public:
     // Orca #15144: defer_temp_wait (wait_for_temp_on_wipe_tower) raises the new filament's target ahead
     // of the tool change and leaves the blocking wait to the wipe tower.
     std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false);
+    // set_extruder() without the object pressure advance restore (object filament overrides PR 2).
+    std::string     set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait);
     // Emit PA for this filament's active flow variant (Standard / High-Flow), not raw column = id.
     // reset_adaptive=false keeps the two set_extruder sites that historically skipped the reset.
     std::string     set_filament_pressure_advance(unsigned filament_id, bool reset_adaptive = true);
     // Orca: Adaptive PA. Tell the adaptive PA processor a tool change has just set the PA to `pa`.
     // Returns G-code to append right after that PA command (empty outside the layer pipeline).
     std::string     reset_adaptive_pa(double pa);
+    // Object filament overrides PR 2: the filament's own pressure advance again when an object's is in force (before
+    // the wipe tower, a tool change and the end G-code); empty otherwise.
+    std::string     object_override_pa_baseline();
+    // Object filament overrides PR 3: the filament's own fans again (a fan tag for CoolingBuffer) when an object's are
+    // in force (before the wipe tower and a tool change); empty otherwise, and outside the cooling pipeline.
+    std::string     object_override_fan_baseline();
+    // Object filament overrides PR 5: the filament's own nozzle temperature again (M104, no wait) when an object's
+    // in-layer temperature (case C, the opt-in) is in force: before the wipe tower, a tool change, the layer 1 -> 2
+    // switch and the end G-code. Empty otherwise.
+    std::string     object_override_temperature_baseline();
     bool is_BBL_Printer();
     // Orca #12781: Print::wipe_tower_type(), Type2 without a print.
     WipeTowerType wipe_tower_type() const;
@@ -783,6 +796,81 @@ private:
     // filament options of m_config change during an export).
     ResolvedFilamentFlow                m_filament_flow;
     DynamicConfig                       m_calib_config;
+    // Object filament overrides (PR 1): each object's z-hop / retraction / wipe values, written into the active
+    // filament's slot of m_config and m_writer.config while the object prints (one ObjectOverrideVisit per visit).
+    ObjectFilamentOverrides             m_obj_filament_overrides;
+    // PR 2: the object pressure advance last written (none = the filament's own is in force) and its filament.
+    std::optional<double>               m_obj_pa_written;
+    unsigned int                        m_obj_pa_filament { 0 };
+    // PR 2: the flow-cap marker for the layer-time stages (consistent layer time, layer time speed smoothing) is
+    // written only while one of them runs; the last value written (-1 = the filament's own cap).
+    bool                                m_obj_cap_marker_on { false };
+    double                              m_obj_cap_marker { -1. };
+    int                                 m_obj_cap_marker_layer { -1 };
+    // PR 3: some object sets a fan value, so the fan tags are written; the values of the last tag written (empty = the
+    // filament's own, ObjectFilamentOverrides::fan_tag()). CoolingBuffer keeps the last tag's values in force too.
+    bool                                m_obj_fan_tag_on { false };
+    std::string                         m_obj_fan_written;
+    std::string                         close_role_based_fan_regions();
+    // PR 4: the overhang fan threshold of the object being printed (OverhangFanThreshold), or `filament_threshold`.
+    int                                 object_overhang_fan_threshold(int filament_threshold) const;
+    std::string                         object_override_extrusion_state();
+    // Review #1573 (a): the object's pressure advance, written after the travel's label change so that it sits inside
+    // the object's own label block; object_override_label_hook() writes the filament's again outside every block.
+    std::string                         object_override_visit_state();
+    std::string                         object_override_label_hook(bool start);
+    std::optional<double>               object_override_wanted_pa(unsigned int filament);
+    std::optional<int>                  object_override_wanted_temperature(unsigned int filament);
+    std::string                         object_override_pa_baseline_for_other_filament(unsigned int filament);
+    // PR 5, case B (print by object): the plate's nozzle temperature vectors (m_config after the export's config is
+    // applied: interface temperatures and case A deltas in), and the case B filaments. Empty = no case B on the plate.
+    std::set<unsigned int>              m_obj_temp_by_object;
+    std::vector<int>                    m_obj_temp_base_other;
+    std::vector<int>                    m_obj_temp_base_first;
+    // The delta each case B filament had in the last block (missing = 0, the start G-code's temperatures).
+    std::map<unsigned int, int>         m_obj_temp_block_delta;
+    // Writes `object`'s case B temperatures into m_config for its block (the plate's for every other filament), so every
+    // temperature the block writes (the M104 between copies, the layer 1 -> 2 switch, tool changes) is the object's.
+    // Returns the wait (estimate tag + M109) for `filament`, the first filament of the block, when its temperature
+    // changes from the one the nozzle was left at (the start G-code's for the first copy). Empty otherwise.
+    std::string                         begin_object_temperature_block(const PrintObject &object, unsigned int filament,
+                                                                       bool first_copy);
+    // Case B on a printer whose idle nozzle is cooled and pre-heated by time: the copy's temperatures as tags
+    // (ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG), written before the copy's first tool change.
+    std::string                         object_temperature_tags() const;
+    // Case B on a Bambu printer with two nozzles, after a change to `filament` inside a copy: its temperature (M104). Its
+    // nozzle may still have the last copy's: the change G-code sets none, and a short idle time has no pre-heat. For every
+    // filament of the plate: one without a change of its own may share its nozzle with one that has.
+    std::string                         object_temperature_after_change(unsigned int filament);
+    // The plate's temperatures back into m_config (after the last copy, before the end G-code).
+    void                                end_object_temperature_blocks();
+    // PR 5, case C with the opt-in: the filaments whose temperature changes inside layers, and the (filament,
+    // temperature) last written for an object (none = the filament's own is in force).
+    std::set<unsigned int>              m_obj_temp_in_layers;
+    std::optional<std::pair<unsigned int, int>> m_obj_temp_written;
+    // The temperature `filament` prints at now, without an object's delta: the first layer's while the filament is in
+    // its first layer phase (as OozePrevention::_get_temp()), the other layers' after.
+    int                                 filament_nozzle_temperature_now(unsigned int filament) const;
+    // M104 / M109 of `temperature` for `filament`, naming its tool as the layer 1 -> 2 switch does.
+    std::string                         write_filament_nozzle_temperature(unsigned int filament, int temperature, bool wait);
+    // Tool changes: the filament's own values again (set_extruder()); on a Bambu printer written by set_extruder_impl()
+    // after the last object's end label when this is set.
+    bool                                m_obj_baselines_at_change { false };
+    bool                                object_override_change_pending() const;
+    std::string                         object_override_change_baselines();
+    // An object visit: the object's filament overrides apply until it goes out of scope. Does nothing on a
+    // plate with no override.
+    class ObjectOverrideVisit
+    {
+    public:
+        ObjectOverrideVisit(GCode &gcodegen, const PrintObject &object);
+        ~ObjectOverrideVisit();
+        ObjectOverrideVisit(const ObjectOverrideVisit &)            = delete;
+        ObjectOverrideVisit &operator=(const ObjectOverrideVisit &) = delete;
+
+    private:
+        GCode *m_gcodegen { nullptr };
+    };
     // Calib_Temp_Retract_Grid only: the writer's retraction_length is mutated per column
     // and restored at the end of the print so a later toolchange uses the preset.
     bool                                m_temp_retract_saved_retract { false };

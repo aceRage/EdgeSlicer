@@ -177,6 +177,18 @@ bool make_plan(const Print &print, Plan &plan)
     for (const auto &[f, temperature] : print.support_interface_temperatures().temperatures)
         if (f < filaments)
             p.filament_nozzle_temps[f] = temperature;
+    // Object filament overrides PR 5: a plate-wide object temperature delta (case A) is the filament's temperature too.
+    // By object (case B) and the in-layer opt-in (case C) keep the filament's own here (design 7.2).
+    for (const auto &[f, delta] : print.object_temperature_deltas().plate)
+        if (f < filaments) {
+            // "Other layers" of 0 keeps the first layer's temperature: the change is on top of that one.
+            const int base = p.filament_nozzle_temps[f] != 0 ? p.filament_nozzle_temps[f] :
+                                                               get_value_at(full, cfg.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, f);
+            p.filament_nozzle_temps[f] = object_nozzle_temperature(
+                base, delta,
+                cfg.nozzle_temperature_range_low.values.empty() ? 0 : cfg.nozzle_temperature_range_low.get_at(f),
+                cfg.nozzle_temperature_range_high.values.empty() ? 0 : cfg.nozzle_temperature_range_high.get_at(f));
+        }
 
     const size_t extruders = cfg.nozzle_diameter.values.size();
     // Flow variants PR 1 (owner decision D4): each extruder's drive as resolved_extruder_types derives it; the
@@ -321,6 +333,17 @@ void UsageBlockBuilder::on_line(const std::string &raw_line, unsigned int line_i
         }
         if (!m_layer_change_tag.empty() && starts_with(tag, m_layer_change_tag))
             ++m_layer_id;
+        // "<filament> S<temperature>"
+        const std::string_view temperature_tag(ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG);
+        if (starts_with(line, temperature_tag)) {
+            std::string_view args     = line.substr(temperature_tag.size());
+            int              filament = -1, temperature = -1;
+            if (parse_int(args, filament) && starts_with(args, " S")) {
+                args.remove_prefix(2);
+                if (parse_int(args, temperature) && temperature > 0)
+                    filament_temperatures.push_back({ line_id, filament, temperature });
+            }
+        }
         return;
     }
 
@@ -374,13 +397,25 @@ void UsageBlockBuilder::finish()
 // ---------------------------------------------------------------------------------------------------
 // PreCoolingInjector: BambuStudio GCodeProcessor.cpp:6490-6858
 
-void PreCoolingInjector::process_pre_cooling_and_heating(InsertedLines &inserted_lines) const
+void PreCoolingInjector::process_pre_cooling_and_heating(InsertedLines &inserted_lines,
+                                                         const std::vector<UsageBlockBuilder::FilamentTemperature> &filament_temperatures) const
 {
     const InjectorParams &p = m_params;
-    auto get_nozzle_temp = [&p](int filament_id, bool from_or_to, bool consider_preheat_temperature_delta) -> int {
+    // The filament's temperature at line `line_id`.
+    auto temperature_at = [&p, &filament_temperatures](int filament_id, unsigned int line_id) -> int {
+        int out = p.filament_nozzle_temps[size_t(filament_id)];
+        for (const UsageBlockBuilder::FilamentTemperature &t : filament_temperatures) {
+            if (t.line_id > line_id)
+                break;
+            if (t.filament == filament_id)
+                out = t.temperature;
+        }
+        return out;
+    };
+    auto get_nozzle_temp = [&p, &temperature_at](int filament_id, unsigned int line_id, bool from_or_to, bool consider_preheat_temperature_delta) -> int {
         if (filament_id < 0 || size_t(filament_id) >= p.filament_nozzle_temps.size())
             return from_or_to ? 140 : 0; // default temp
-        const double temp = p.filament_nozzle_temps[size_t(filament_id)];
+        const double temp = temperature_at(filament_id, line_id);
         if (consider_preheat_temperature_delta && size_t(filament_id) < p.filament_preheat_temperature_delta.size())
             return int(temp - p.filament_preheat_temperature_delta[size_t(filament_id)]);
         return int(temp);
@@ -415,10 +450,10 @@ void PreCoolingInjector::process_pre_cooling_and_heating(InsertedLines &inserted
             // A rack hotend nobody used yet is cold: its first pre-heat starts from 0, not the 140 fallback.
             const float curr_temp = (it->last_filament_id == -1 && p.handle_hotend_as_extruder) ?
                                         0.f :
-                                        float(get_nozzle_temp(it->last_filament_id, true, false));
-            float       target_temp      = float(get_nozzle_temp(it->next_filament_id, false, !it->ignore_cooling_before_tower));
+                                        float(get_nozzle_temp(it->last_filament_id, it->free_lower_gcode_id, true, false));
+            float       target_temp      = float(get_nozzle_temp(it->next_filament_id, it->free_upper_gcode_id, false, !it->ignore_cooling_before_tower));
             if (p.has_filament_switcher && has_mixed_extruder_types && apply_pre_heating) {
-                const float print_temp = float(get_nozzle_temp(it->next_filament_id, false, false));
+                const float print_temp = float(get_nozzle_temp(it->next_filament_id, it->free_upper_gcode_id, false, false));
                 target_temp            = std::min(target_temp, print_temp - switcher_temp_offset);
             }
             if (p.handle_hotend_as_extruder)

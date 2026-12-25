@@ -441,6 +441,8 @@ set(lisbslic3r_sources
     GCode/ElegooGCodeProcessorHelper.cpp
     GCode/MultiAcePurge.cpp
     GCode/MultiAcePurge.hpp
+    GCode/ObjectFilamentOverrides.cpp
+    GCode/ObjectFilamentOverrides.hpp
     GCode/PreCoolingInjector.cpp
     GCode/PreCoolingInjector.hpp
     SliceCompare/Snapshot.cpp
