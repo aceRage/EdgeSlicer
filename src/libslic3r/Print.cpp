@@ -96,6 +96,11 @@ Print::SlicingPipelineHookFn Print::slicing_pipeline_hook_fn()
 PrintRegion::PrintRegion(const PrintRegionConfig &config) : PrintRegion(config, config.hash()) {}
 PrintRegion::PrintRegion(PrintRegionConfig &&config) : PrintRegion(std::move(config), config.hash()) {}
 
+size_t local_z_layer_id(const Layer &layer)
+{
+    return layer.id() - std::min(layer.id(), layer.object()->slicing_parameters().raft_layers());
+}
+
 bool local_z_interval_has_passes(const LocalZInterval &interval, const std::vector<SubLayerPlan> &plans)
 {
     if (!interval.has_mixed_paint || interval.first_sublayer_idx >= plans.size())
@@ -269,7 +274,7 @@ static bool local_z_layers_have_ratio_pass(const std::vector<GCode::LayerToPrint
             layer_to_print.original_object != nullptr ? layer_to_print.original_object : layer_to_print.object();
         if (print_object == nullptr)
             continue;
-        const size_t layer_id  = size_t(layer_to_print.object_layer->id());
+        const size_t layer_id  = local_z_layer_id(*layer_to_print.object_layer);
         const auto  &intervals = print_object->local_z_intervals();
         const auto  &plans     = print_object->local_z_sublayer_plan();
         for (const LocalZInterval &interval : intervals) {
@@ -304,7 +309,7 @@ static std::vector<LocalZWipeTowerToolchange> collect_local_z_wipe_tower_toolcha
         if (print_object == nullptr)
             continue;
 
-        const size_t       layer_id   = size_t(layer_to_print.object_layer->id());
+        const size_t       layer_id   = local_z_layer_id(*layer_to_print.object_layer);
         const auto        &intervals  = print_object->local_z_intervals();
         const auto        &plans      = print_object->local_z_sublayer_plan();
         const auto interval_it = std::find_if(intervals.begin(), intervals.end(), [layer_id](const LocalZInterval &interval) {
