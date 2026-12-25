@@ -6,6 +6,8 @@
 #include <limits>
 #include <catch2/catch.hpp>
 
+#include <igl/per_corner_normals.h>
+
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -423,9 +425,26 @@ TEST_CASE("The parallel face neighbour index is the sequential one on a non-mani
     CHECK(its_face_neighbors_par(sphere) == its_face_neighbors(sphere));
 }
 
-// Edge's bundled libigl does not weight by area, so the reference reproduces upstream libigl's area-weighted
-// per-corner normals.
+// The bundled libigl, which averages the unit normals of the faces without weighting them.
 static std::vector<Vec3f> igl_corner_normals(const indexed_triangle_set &its, double threshold_degrees)
+{
+    Eigen::MatrixXd vertices(its.vertices.size(), 3);
+    for (size_t i = 0; i < its.vertices.size(); ++i)
+        vertices.row(Eigen::Index(i)) = its.vertices[i].cast<double>().transpose();
+    Eigen::MatrixXi indices(its.indices.size(), 3);
+    for (size_t i = 0; i < its.indices.size(); ++i)
+        indices.row(Eigen::Index(i)) = its.indices[i].transpose();
+    Eigen::MatrixXd corner_normals;
+    igl::per_corner_normals(vertices, indices, threshold_degrees, corner_normals);
+    std::vector<Vec3f> normals(size_t(corner_normals.rows()));
+    for (size_t i = 0; i < normals.size(); ++i)
+        normals[i] = corner_normals.row(Eigen::Index(i)).transpose().cast<float>();
+    return normals;
+}
+
+// Area-weighted averages found by comparing every pair of faces around a vertex, to check that comparing groups of
+// faces changes nothing.
+static std::vector<Vec3f> pairwise_corner_normals(const indexed_triangle_set &its, double threshold_degrees)
 {
     const size_t                     num_faces = its.indices.size();
     std::vector<Vec3d>               area_normals(num_faces);
@@ -548,7 +567,40 @@ static double smoothing_time_ratio(const indexed_triangle_set &its, double round
     return ratio;
 }
 
-TEST_CASE("Smooth corner normals match libigl's per-corner normals", "[its]")
+static float max_deviation_between(const std::vector<Vec3f> &normals, const std::vector<Vec3f> &expected)
+{
+    REQUIRE(normals.size() == expected.size());
+    float max_deviation = 0.f;
+    for (size_t corner = 0; corner < normals.size(); ++corner)
+        max_deviation = std::max(max_deviation, (normals[corner] - expected[corner]).norm());
+    return max_deviation;
+}
+
+TEST_CASE("Smooth corner normals weight faces by area and leave out faces beyond the threshold", "[its]")
+{
+    // Around vertex 0: a flat face, one with half its area tilted 3 degrees across their shared edge 0-1, and one
+    // tilted 6 degrees the other way, which is beyond 5 degrees from both.
+    const float                s3 = 0.05233596f, c3 = 0.99862953f;
+    const float                s6 = 0.10452846f, c6 = 0.99452190f;
+    const indexed_triangle_set its({{0, 2, 1}, {0, 1, 3}, {0, 4, 5}},
+                                   {{0.f, 0.f, 0.f}, {10.f, 0.f, 0.f}, {0.f, -20.f, 0.f}, {0.f, 10.f * c3, 10.f * s3},
+                                    {-10.f, 0.f, 0.f}, {0.f, -10.f * c6, 10.f * s6}});
+    const Vec3f flat(0.f, 0.f, 1.f);
+    const Vec3f tilted(0.f, -s3, c3);
+    const Vec3f beyond(0.f, s6, c6);
+    // (2 * flat + tilted) normalized, 1 degree from flat. Without the weights it would be 1.5 degrees: (0, -0.026177, 0.999657).
+    const Vec3f shared(0.f, -0.0174506f, 0.9998477f);
+    const std::vector<Vec3f> expected{shared, flat, shared, shared, shared, tilted, beyond, beyond, beyond};
+    CHECK_THAT(max_deviation_between(its_smooth_corner_normals(its, 5.), expected), WithinAbs(0., 1e-5));
+}
+
+TEST_CASE("Smooth corner normals match libigl where the averaged faces have equal areas or directions", "[its]")
+{
+    const indexed_triangle_set its = GENERATE(its_make_cylinder(10., 20., PI / 180.), rim_fanned_cylinder(180), its_make_cube(10., 20., 30.));
+    CHECK_THAT(max_deviation_between(its_smooth_corner_normals(its, 5.), igl_corner_normals(its, 5.)), WithinAbs(0., 1e-5));
+}
+
+TEST_CASE("Smooth corner normals match comparing every pair of faces around a vertex", "[its]")
 {
     // The raised fan's faces differ by up to 5 degrees around its apex, at the smoothing threshold.
     const indexed_triangle_set its =
@@ -557,17 +609,9 @@ TEST_CASE("Smooth corner normals match libigl's per-corner normals", "[its]")
                  fan_with_degenerate_face(400, 10., Vec3d(150., 150., 0.), 0.),
                  fan_with_degenerate_face(360, 10., Vec3d::Zero(), 10. * std::tan(2.5 * PI / 180.)),
                  with_nan_vertex(fan_with_degenerate_face(400, 10., Vec3d::Zero(), 0.5), 5), its_make_cube(10., 20., 30.));
-    const std::vector<Vec3f> expected = igl_corner_normals(its, 5.);
-    const std::vector<Vec3f> normals  = its_smooth_corner_normals(its, 5.);
-    REQUIRE(normals.size() == expected.size());
-    float  max_deviation = 0.f;
-    size_t non_finite    = 0;
-    for (size_t corner = 0; corner < normals.size(); ++corner) {
-        non_finite += !normals[corner].allFinite();
-        max_deviation = std::max(max_deviation, (normals[corner] - expected[corner]).norm());
-    }
-    CHECK(non_finite == 0);
-    CHECK_THAT(max_deviation, WithinAbs(0., 1e-5));
+    const std::vector<Vec3f> normals = its_smooth_corner_normals(its, 5.);
+    CHECK(std::all_of(normals.begin(), normals.end(), [](const Vec3f &normal) { return normal.allFinite(); }));
+    CHECK_THAT(max_deviation_between(normals, pairwise_corner_normals(its, 5.)), WithinAbs(0., 1e-5));
 }
 
 // Tilts the mesh by tilt_degrees and rounds its coordinates to step, as a mesh file with few decimals does.
@@ -642,11 +686,7 @@ TEST_CASE("Ignoring the rounding of the coordinates keeps the smooth corner norm
                                                                       its_make_torus(20., 2., 0.05, 0.3), chamfered), 5.5, 0.001);
     const std::vector<Vec3f> expected = its_smooth_corner_normals(its, 5.);
     const std::vector<Vec3f> normals  = its_smooth_corner_normals(its, 5., 0.001);
-    REQUIRE(normals.size() == expected.size());
-    float max_deviation = 0.f;
-    for (size_t corner = 0; corner < normals.size(); ++corner)
-        max_deviation = std::max(max_deviation, (normals[corner] - expected[corner]).norm());
-    CHECK_THAT(max_deviation, WithinAbs(0., 1e-6));
+    CHECK_THAT(max_deviation_between(normals, expected), WithinAbs(0., 1e-6));
 }
 
 TEST_CASE("Smooth corner normals are zero for a mesh with an index outside its vertices", "[its]")
