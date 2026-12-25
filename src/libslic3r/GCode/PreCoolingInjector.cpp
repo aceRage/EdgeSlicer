@@ -166,6 +166,9 @@ bool make_plan(const Print &print, Plan &plan)
     p.filament_min_temperature_when_ec.resize(filaments, 0.f);
     for (size_t f = 0; f < filaments; ++f) {
         p.filament_nozzle_temps[f] = get_value_at(full, cfg.nozzle_temperature, ConfigFlowDomain::Filament, (unsigned int) f);
+        // 0 means "keep the first layer's". Pre-heating to it would turn the heater off.
+        if (p.filament_nozzle_temps[f] == 0)
+            p.filament_nozzle_temps[f] = get_value_at(full, cfg.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, (unsigned int) f);
         if (!cfg.filament_pre_cooling_temperature.values.empty())
             p.filament_pre_cooling_temps[f] = cfg.filament_pre_cooling_temperature.get_at(f);
         if (!cfg.filament_preheat_temperature_delta.values.empty())
