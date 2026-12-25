@@ -255,6 +255,30 @@ TEST_CASE("Image Row 5a: a wall layer only changes to tools it prints with", "[i
     CHECK(checked > 5);
 }
 
+// A layer whose infill takes a flush skipped the split, and its walls lost the picture.
+TEST_CASE("Image Row 5a: the walls keep the picture on layers whose infill takes a flush", "[imagefill][ImageRow][p5a][tower][FlushInto]")
+{
+    std::map<int, std::set<int>> tools[2]; // layer z (um) -> outer wall tools, without and with the flush
+    for (const bool flush : { false, true }) {
+        Model                 model;
+        ModelVolume          *volume = make_part(model, make_cube(30., 30., 30.), "p5a flush cube");
+        const ImageFillParams p      = box_params(model, "bands3.png");
+        MixedFilamentManager  mgr;
+        bind_row(mgr, *volume, p, IMAGE_FILL_SURFACE_WALLS);
+        DynamicPrintConfig config = p5a_config(true);
+        config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+        config.set_key_value("flush_into_infill", new ConfigOptionBool(flush));
+        GCodeProcessorResult result;
+        slice_to_result(model, config, result);
+        for (const auto &m : result.moves)
+            if (m.type == EMoveType::Extrude && m.extrusion_role == erExternalPerimeter)
+                tools[flush][int(std::lround(m.position.z() * 1000.f))].insert(int(m.extruder_id));
+    }
+    REQUIRE(tools[0].size() > 50);
+    CHECK(std::count_if(tools[0].begin(), tools[0].end(), [](const auto &layer) { return layer.second.size() == 3; }) > 50);
+    CHECK(tools[1] == tools[0]);
+}
+
 // ================================================================================================
 // D. The faces rule on the walls, and the part's own filament where the image does not land.
 //    A flat Z picture bound to the walls must not be smeared down the sides: every side of the

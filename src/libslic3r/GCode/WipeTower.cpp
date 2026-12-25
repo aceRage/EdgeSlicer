@@ -1141,10 +1141,11 @@ public:
 		return *this;
     }
 
-	// Set speed factor override percentage.
+	// Set speed factor override percentage. Marlin only: elsewhere nothing restores the speed set on the printer.
 	WipeTowerWriter& speed_override(int speed)
 	{
-        m_gcode += "M220 S" + std::to_string(speed) + "\n";
+        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware)
+            m_gcode += "M220 S" + std::to_string(speed) + "\n";
 		return *this;
     }
 
@@ -1907,7 +1908,7 @@ void WipeTower::record_outer_wall(const Polygon &wall)
     // To the frame the writer emits in: the layer's y shift, then the rib offset.
     Polyline pl = to_polyline(wall);
     pl.translate(scaled(m_rib_offset.x()), scaled(m_rib_offset.y() + m_y_shift));
-    m_outer_wall[m_z_pos].push_back(std::move(pl));
+    (m_use_rib_wall ? m_outer_wall : m_plain_wall)[m_z_pos].push_back(std::move(pl));
 }
 
 void WipeTower::record_scrape_wall(const Polygon &wall)
@@ -2113,6 +2114,9 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
     m_filpar[idx].is_support = config.filament_is_support.get_at(idx);
     m_filpar[idx].nozzle_temperature = get_value_at(config, config.nozzle_temperature, ConfigFlowDomain::Filament, idx);
     m_filpar[idx].nozzle_temperature_initial_layer = get_value_at(config, config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, idx);
+    // 0 means "keep the first layer's". Written as it is, it would turn the heater off.
+    if (m_filpar[idx].nozzle_temperature == 0)
+        m_filpar[idx].nozzle_temperature = m_filpar[idx].nozzle_temperature_initial_layer;
 
     // If this is a single extruder MM printer, we will use all the SE-specific config values.
     // Otherwise, the defaults will be used to turn off the SE stuff.
@@ -6927,6 +6931,7 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
     reserve_entry_run_in();
 	plan_tower_new();
     m_outer_wall.clear();
+    m_plain_wall.clear();
     m_scrape_walls.clear();
     m_side_scrape_seq = 0;
     m_side_scrape_wall_seq[0] = m_side_scrape_wall_seq[1] = 0;
@@ -7417,18 +7422,16 @@ void WipeTower::print_outer_wall_moves(WipeTowerWriter &writer, const box_coordi
             if (std::none_of(gaps.begin(), gaps.end(), [&g](const TowerInterface::GapPoint &p) { return (p.pos - g.pos).squaredNorm() < 1e-6f; }))
                 gaps.push_back(g);
     if (gaps.empty()) {
-        if (m_use_rib_wall) {
+        if (m_use_rib_wall)
             writer.polygon(wall, feedrate, false);
-            record_outer_wall(wall);
-        } else
+        else
             writer.rectangle(wt_box, feedrate);
     } else {
         Polygon inserted;
         writer.gap_wall(TowerInterface::cut_wall_gaps(wall, gaps, 2.5f * m_perimeter_width, inserted), feedrate,
                         m_filpar[m_current_tool].retract_length, m_filpar[m_current_tool].retract_speed * 60.f, m_use_rib_wall);
-        if (m_use_rib_wall)
-            record_outer_wall(wall);
     }
+    record_outer_wall(wall);
 }
 
 void WipeTower::interface_before_wipe(WipeTowerWriter &writer, const WipeTowerInfo::ToolChange &tool_change)
