@@ -10248,9 +10248,12 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                         // try to assign some infills/objects for the wiping:
                         // Not for a copy's tower (design D9): the marking walks every object of the plate, and the other
                         // copies print in other blocks. Its whole flush goes to the tower.
-                        if (plate_tower && (volume_to_purge > 0.f || !hotends.active()))
+                        if (plate_tower && (volume_to_purge > 0.f || !hotends.active())) {
+                            const float flush = volume_to_purge;
                             volume_to_purge = layer_tools.wiping_extrusions().mark_wiping_extrusions(*this, current_extruder_id, extruder_id,
                                                                                                      volume_to_purge);
+                            data.flush_into_print |= volume_to_purge < flush;
+                        }
 
                         // add back the minimal amount toforce on the wipe tower:
                         // volume_to_purge += (float)get_value_at(m_config, m_config.filament_minimal_purge_on_wipe_tower, ConfigFlowDomain::Filament, extruder_id);
@@ -10507,9 +10510,12 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                             // try to assign some infills/objects for the wiping:
                             // Not for a copy's tower (design D9): the marking walks every object of the plate, and the
                             // other copies print in other blocks. Its whole flush goes to the tower.
-                            if (plate_tower)
+                            if (plate_tower) {
+                                const float flush = volume_to_wipe;
                                 volume_to_wipe = layer_tools.wiping_extrusions().mark_wiping_extrusions(*this, current_extruder_id, extruder_id,
                                                                                                         volume_to_wipe);
+                                data.flush_into_print |= volume_to_wipe < flush;
+                            }
 
                             // add back the minimal amount toforce on the wipe tower:
                             volume_to_wipe += (float) get_value_at(m_config, m_config.filament_minimal_purge_on_wipe_tower, ConfigFlowDomain::Filament, extruder_id);

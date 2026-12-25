@@ -13,10 +13,14 @@
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Per-object prime towers, PR 2 (tests/design_per_object_prime_towers.md 2.4): Print::_make_wipe_tower() takes the tower's
@@ -116,15 +120,16 @@ const Machine *const MACHINES[] = { &H2D, &H2C, &H3C, &X1C, &U1, &A1 };
 // Another position on the bed, clear of the objects: the generator's output must follow it.
 const Vec2d SHIFT{ 12., -6. };
 
-DynamicPrintConfig machine_config(const Machine &m, bool tower, bool by_object, const Vec2d &tower_pos)
+DynamicPrintConfig machine_config(const Machine &m, bool tower, bool by_object, const Vec2d &tower_pos, size_t filaments = 2)
 {
     PresetBundle &b = vendor_bundle(m.vendor);
     REQUIRE(b.printers.select_preset_by_name(m.printer, true));
     REQUIRE(b.prints.select_preset_by_name(m.process, true));
     REQUIRE(b.filaments.select_preset_by_name(m.filament, true));
     b.filament_presets = { m.filament };
-    b.set_num_filaments(2, std::vector<std::string>{ "#E01919", "#1943E0" });
-    b.filament_presets = std::vector<std::string>(2, m.filament);
+    const std::vector<std::string> colours{ "#E01919", "#1943E0", "#19E043" };
+    b.set_num_filaments(unsigned(filaments), std::vector<std::string>(colours.begin(), colours.begin() + filaments));
+    b.filament_presets = std::vector<std::string>(filaments, m.filament);
     DynamicPrintConfig cfg = b.full_config_secure();
     cfg.set_deserialize_strict({
         { "enable_prime_tower", tower ? "1" : "0" },
@@ -454,4 +459,218 @@ TEST_CASE("WipeTowerData: a copy's tower keeps its raft gap layer to itself", "[
                 ++found;
     CHECK(found == tower.data->virtual_support_layers.size());
     CHECK(Access::layers(object).size() == plain.size());
+}
+
+// Print by object keeps the plate's tower for one copy only. The tower's plan cuts a flush by what it marked to take it in
+// the print; the export printed the copy's own ordering, without the marks: a short flush, and nothing flushed into.
+namespace {
+
+const Machine Voron{ "Voron", "Voron 2.4 300 0.4 nozzle", "0.20mm Standard @Voron", "Generic PLA @System", { 150., 150. }, { 30., 240. }, false };
+
+// What is extruded between two tool changes, in mm of filament.
+struct ToolVisit
+{
+    int                           from  = -1;
+    int                           to    = 0;
+    double                        purge = 0.; // from the tool command to the next feature (a chute flush), or on the tower
+    std::map<std::string, double> print;      // per feature
+    double printed(const std::string &feature) const
+    {
+        double sum = 0.;
+        for (const auto &[name, e] : print)
+            if (name.find(feature) != std::string::npos)
+                sum += e;
+        return sum;
+    }
+};
+
+std::vector<ToolVisit> tool_visits(const std::string &gcode)
+{
+    std::vector<ToolVisit> out(1);
+    std::string            type;
+    bool                   changing = false;
+    std::istringstream     lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0) {
+            type = line.substr(line.find(':') + 1);
+            type.erase(0, type.find_first_not_of(' '));
+            if (type != "Custom" && type.find("rime tower") == std::string::npos)
+                changing = false;
+        } else if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9') {
+            const int tool = std::atoi(line.c_str() + 1);
+            if (tool > 2 || tool == out.back().to) // Bambu templates use T255 and T1000
+                continue;
+            if (out.size() == 1 && out.back().print.empty()) {
+                out.back().to = tool; // the start G-code's filament
+                continue;
+            }
+            out.push_back({ out.back().to, tool });
+            changing = true;
+        } else if (line.rfind("M620.10 A1 ", 0) == 0) {
+            // The H2D and H2C flush in the firmware, by this length.
+            if (const size_t l = line.find(" L"); l != std::string::npos)
+                out.back().print["firmware flush"] += std::atof(line.c_str() + l + 2);
+        } else if (line.rfind("G1 ", 0) == 0) {
+            const size_t e = line.find(" E");
+            if (e == std::string::npos || type.empty())
+                continue;
+            const double length = std::atof(line.c_str() + e + 2);
+            if (length <= 0.)
+                continue;
+            if (changing || type.find("rime tower") != std::string::npos)
+                out.back().purge += length;
+            else if (type != "Custom" && (line.find(" X") != std::string::npos || line.find(" Y") != std::string::npos))
+                out.back().print[type] += length;
+        }
+    }
+    return out;
+}
+
+// A 15 mm wide column with a shelf on each side at two heights: support body, interface and object share layers.
+void add_stairs(Model &model, const Machine &m)
+{
+    ModelObject *object = model.add_object();
+    object->name        = "stairs";
+    for (const auto &[size, pos] : { std::pair(Vec3f(10.f, 15.f, 12.f), Vec3f(0.f, 0.f, 0.f)), std::pair(Vec3f(12.f, 15.f, 2.f), Vec3f(10.f, 0.f, 6.f)),
+                                     std::pair(Vec3f(12.f, 15.f, 2.f), Vec3f(-12.f, 0.f, 10.f)) }) {
+        TriangleMesh box = make_cube(size.x(), size.y(), size.z());
+        box.translate(pos);
+        object->add_volume(box);
+    }
+    object->add_instance();
+    object->center_around_origin();
+    object->instances.front()->set_offset(Vec3d(m.bed_center.x(), m.bed_center.y(), 0.));
+    object->ensure_on_bed();
+}
+
+struct FlushCase
+{
+    const char *key;
+    // The features the option flushes into.
+    std::vector<std::string> features;
+};
+
+const FlushCase INTO_INFILL{ "flush_into_infill", { "Sparse infill" } };
+const FlushCase INTO_SUPPORT{ "flush_into_support", { "Support" } };
+const FlushCase INTO_OBJECTS{ "flush_into_objects", { "wall", "infill", "surface", "Bridge" } };
+
+struct FlushSlice
+{
+    std::vector<ToolVisit> visits;
+    // Per tool change, what the plan leaves to flush, mm3 (Type 1 towers only).
+    std::vector<float>     planned;
+    bool                   flushed = false;
+};
+
+FlushSlice slice_flush(const Machine &m, const FlushCase &flush, bool on, bool by_object, bool per_object = false)
+{
+    const bool         objects = flush.key == INTO_OBJECTS.key;
+    DynamicPrintConfig cfg     = machine_config(m, true, by_object, m.tower, 3);
+    // Outer walls in filament 2: every layer changes filament. The whole object can take a flush, so into objects the
+    // changes come from the support and its interface, in filaments 2 and 3.
+    cfg.set_deserialize_strict({
+        { "flush_into_infill", "0" }, { "flush_into_support", "0" }, { "flush_into_objects", "0" },
+        { "prime_tower_per_object", per_object ? "1" : "0" },
+        { "wall_filament", 1 }, { "outer_wall_filament", objects ? 1 : 2 },
+        { "sparse_infill_filament", 1 }, { "solid_infill_filament", 1 }, { "sparse_infill_density", "20%" },
+        { "enable_support", "1" }, { "support_type", "normal(auto)" },
+        { "support_filament", objects ? 2 : 0 }, { "support_interface_filament", objects ? 3 : 0 },
+    });
+    if (on)
+        cfg.set_deserialize_strict({ { flush.key, "1" } });
+    // All filaments on one nozzle, or no change flushes.
+    if (cfg.option<ConfigOptionFloats>("nozzle_diameter")->size() == 2)
+        cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,1,1" } });
+    Print print;
+    Model model;
+    add_stairs(model, m);
+    print.is_BBL_printer() = m.bbl;
+    print.apply(model, cfg);
+    const StringObjectException error = print.validate();
+    INFO(error.string);
+    REQUIRE(error.string.empty());
+    print.set_status_silent();
+    print.process();
+    REQUIRE(print.has_wipe_tower() == ! per_object);
+    REQUIRE(print.object_wipe_towers().size() == (per_object ? 1 : 0));
+    FlushSlice out;
+    out.visits                = tool_visits(Test::gcode(print));
+    const WipeTowerData &data = per_object ? *print.object_wipe_towers().front()->data : print.wipe_tower_data();
+    out.flushed               = data.flush_into_print;
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : data.tool_changes)
+        for (const WipeTower::ToolChangeResult &t : layer)
+            if (m.bbl && t.initial_tool != t.new_tool)
+                out.planned.push_back(t.purge_volume);
+    return out;
+}
+
+void check_same_visits(const std::vector<ToolVisit> &a, const std::vector<ToolVisit> &b)
+{
+    REQUIRE(a.size() == b.size());
+    for (size_t i = 0; i < a.size(); ++i) {
+        INFO("tool change " << i << ", " << a[i].from << " to " << a[i].to);
+        CHECK(a[i].to == b[i].to);
+        CHECK(a[i].purge == Approx(b[i].purge).margin(0.05));
+        std::set<std::string> features;
+        for (const ToolVisit *v : { &a[i], &b[i] })
+            for (const auto &[name, e] : v->print)
+                features.insert(name);
+        for (const std::string &name : features) {
+            INFO(name);
+            CHECK(a[i].printed(name) == Approx(b[i].printed(name)).margin(0.05));
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("One copy by object prints into the part what the tower's plan takes off a flush", "[WipeTowerData][FlushInto]")
+{
+    const Machine  *machine = GENERATE(&X1C, &H2D, &H2C, &Voron);
+    const FlushCase flush   = GENERATE(INTO_INFILL, INTO_SUPPORT, INTO_OBJECTS);
+    INFO(machine->printer << ", " << flush.key);
+    const FlushSlice on = slice_flush(*machine, flush, true, true);
+    REQUIRE(on.flushed);
+    REQUIRE(on.visits.size() > 1);
+    {
+        INFO("as by layer");
+        check_same_visits(on.visits, slice_flush(*machine, flush, true, false).visits);
+    }
+    if (! machine->bbl)
+        return;
+    // Every flush the plan cut is made up by what the option flushes into, printed after that change.
+    const FlushSlice off = slice_flush(*machine, flush, false, true);
+    CHECK_FALSE(off.flushed);
+    REQUIRE_FALSE(off.planned.empty());
+    const float full = *std::max_element(off.planned.begin(), off.planned.end());
+    REQUIRE(full > 0.f);
+    REQUIRE(on.planned.size() + 1 == on.visits.size());
+    const double filament_area = PI * 1.75 * 1.75 / 4.;
+    double       cut           = 0.;
+    for (size_t i = 0; i < on.planned.size(); ++i) {
+        const ToolVisit &visit = on.visits[i + 1];
+        double           into  = 0.;
+        for (const std::string &feature : flush.features)
+            into += visit.printed(feature) * filament_area;
+        INFO("tool change " << i << ", " << visit.from << " to " << visit.to);
+        const double taken = full - on.planned[i];
+        cut += taken;
+        // Within 3 %: the filaments' flow ratio is not in the plan's volumes.
+        CHECK(taken <= into * 1.03 + 0.5);
+        // The infill is filament 1's: what filament 2 prints of it is the flush, no more.
+        if (flush.key == INTO_INFILL.key && visit.to == 1)
+            CHECK(into <= taken * 1.03 + 0.5);
+    }
+    CHECK(cut > 0.);
+}
+
+TEST_CASE("A copy's own prime tower takes the whole flush", "[WipeTowerData][FlushInto]")
+{
+    const Machine  *machine = GENERATE(&X1C, &H2D, &H2C, &Voron);
+    const FlushCase flush   = GENERATE(INTO_INFILL, INTO_SUPPORT);
+    INFO(machine->printer << ", " << flush.key);
+    const FlushSlice on = slice_flush(*machine, flush, true, true, true), off = slice_flush(*machine, flush, false, true, true);
+    CHECK_FALSE(on.flushed);
+    CHECK(on.planned == off.planned);
+    check_same_visits(on.visits, off.visits);
 }
