@@ -46,7 +46,7 @@ const char* kInstructions =
     "writes .gcode or .gcode.3mf to <datadir>/mcp/out/ only; `job_cancel` stops a slice.\n"
     "- `view_set` shows Prepare or Preview, turns and zooms the camera, picks the Preview's layers and "
     "view_type, and sets user_mode (simple/advanced/develop). `project_get_settings` / `project_set_settings` read and move a "
-    "plate's prime tower and set flush volumes and filament map. Send to Bambu Connect "
+    "plate's prime tower and set flush volumes and filament map. Nothing sends or prints. Send to Bambu Connect "
     "is a stub: a file in <datadir>/mcp/out/, no launch.\n"
     "- Presets: `vendor_list` / `preset_add_system` list and enable system printer models in this scratch datadir "
     "(no restart); `preset_list`, `preset_select`; `settings_get` / `settings_set {values}` "
