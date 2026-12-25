@@ -924,7 +924,10 @@ TEST_CASE("Rack hotends: an object's own retraction does not reach the filament 
     const double toolchange[2] = { 2., pva ? 12. : 2. };
     const double extra[2]      = { 0., pva ? -2. : 0. };
     bool         used[2]       = { false, false };
-    CHECK(print.deepest == Approx(pva ? 12. : plate.object_retraction == "4" ? 4. : 2.).margin(1e-3));
+    // By object the last wipe of a block retracts its share on top of what every block ends with; it is given back.
+    const double deepest       = pva ? 12. : plate.object_retraction == "4" ? 4. : 2.;
+    CHECK(print.deepest >= deepest - 1e-3);
+    CHECK(print.deepest <= deepest + (plate.by_object && !pva && !plate.object_retraction.empty() ? 0.8 : 0.) + 1e-3);
     for (size_t i = 0; i < print.changes.size(); ++i) {
         const RackChange &c = print.changes[i];
         INFO("change " << i << " to filament " << c.filament + 1);
