@@ -1,0 +1,7 @@
+# Case lines for the G-code gate (GATE_EXTRA): name|@project|file|plate|args. Automatic maps; the nozzle that prints the
+# support, brim or skirt cannot reach it. Refused by the check of the finished G-code until those parts are laid with a
+# nozzle that reaches them.
+h2d_reach_support|@project|tests/data/h2d_grouping/h2d_reach_support.3mf|1|
+h2d_reach_brim|@project|tests/data/h2d_grouping/h2d_reach_brim.3mf|1|
+h2d_reach_skirt|@project|tests/data/h2d_grouping/h2d_reach_skirt.3mf|1|
+h2c_reach_support|@project|tests/data/h2d_grouping/h2c_reach_support.3mf|1|
