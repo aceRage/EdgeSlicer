@@ -3519,7 +3519,7 @@ TEST_CASE("AppContainer sweep revokes what an earlier version granted under the 
     CHECK_FALSE(journal_file_exists(journal));
 }
 
-TEST_CASE("AppContainer: removing a plugin deletes the profile an earlier version made for it", "[PluginSandbox][windows][OldProfile]")
+TEST_CASE("AppContainer: removing a plugin leaves the profile an earlier version made for it", "[PluginSandbox][windows][OldProfile]")
 {
     const auto probe = plugin_ipc::probe_os_sandbox();
     if (!probe.appcontainer)
@@ -3546,8 +3546,30 @@ TEST_CASE("AppContainer: removing a plugin deletes the profile an earlier versio
     REQUIRE(make() == S_OK);
     CHECK(make() == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
     plugin_ipc::delete_parent_sandbox_profile(key);
-    CHECK(make() == S_OK); // it was gone
+    // An older EdgeSlicer may run the plugin under it, in any data folder of this Windows user.
+    CHECK(make() == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
     CHECK(SUCCEEDED(remove(name.c_str())));
+}
+
+// The AppContainer identity a running helper really has (empty: none).
+static std::wstring package_sid_of_process(void* process)
+{
+    HANDLE token = nullptr;
+    if (process == nullptr || !::OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &token))
+        return {};
+    alignas(TOKEN_APPCONTAINER_INFORMATION) unsigned char buffer[512];
+    DWORD                                                 size = 0;
+    std::wstring                                          out;
+    if (::GetTokenInformation(token, TokenAppContainerSid, buffer, sizeof(buffer), &size)) {
+        const PSID sid  = reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(buffer)->TokenAppContainer;
+        LPWSTR     text = nullptr;
+        if (sid != nullptr && ::ConvertSidToStringSidW(sid, &text) && text != nullptr) {
+            out = text;
+            ::LocalFree(text);
+        }
+    }
+    ::CloseHandle(token);
+    return out;
 }
 
 TEST_CASE("AppContainer: a helper runs under the SID of its plugin's new profile name", "[PluginSandbox][windows][spawn][slow]")
@@ -3571,22 +3593,7 @@ TEST_CASE("AppContainer: a helper runs under the SID of its plugin's new profile
     INFO("spawn error: " << error);
     REQUIRE(ok);
 
-    HANDLE token = nullptr;
-    REQUIRE(::OpenProcessToken(static_cast<HANDLE>(spawned.host.process), TOKEN_QUERY, &token));
-    alignas(TOKEN_APPCONTAINER_INFORMATION) unsigned char buffer[512];
-    DWORD                                                 size  = 0;
-    const BOOL                                            read  = ::GetTokenInformation(token, TokenAppContainerSid, buffer, sizeof(buffer), &size);
-    LPWSTR                                                text  = nullptr;
-    std::wstring                                          actual;
-    if (read) {
-        const PSID sid = reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(buffer)->TokenAppContainer;
-        if (sid != nullptr && ::ConvertSidToStringSidW(sid, &text) && text != nullptr) {
-            actual = text;
-            ::LocalFree(text);
-        }
-    }
-    ::CloseHandle(token);
-
+    const std::wstring actual = package_sid_of_process(spawned.host.process);
     CHECK_FALSE(actual.empty());
     CHECK(actual == sid_of_profile_name(plugin_ipc::win_appcontainer_profile_name(spec.plugin_key, spec.data_dir)));
     CHECK(actual != sid_of_profile_name(plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(spec.plugin_key)));
@@ -4741,6 +4748,12 @@ public:
         error = "the second process's answer cannot be read";
         return {};
     }
+    // Its helper stays, another plugin of it has the folder permissions now.
+    bool park()
+    {
+        std::ofstream((m_dir / "park").string()) << "1";
+        return m_alive && wait_for_path(m_dir / "parked", std::chrono::seconds(60));
+    }
     bool close()
     {
         std::ofstream((m_dir / "close").string()) << "1";
@@ -4809,8 +4822,18 @@ TEST_CASE("AppContainer: the same plugin in the other EdgeSlicer", "[.][two_apps
         << (ok ? boost::nowide::narrow(plugin_ipc::win_current_package_sid_string_for_testing()) : std::string()) << "\n" << error << "\n";
     fs::rename(dir / "opened.tmp", dir / "opened");
     REQUIRE(ok);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
+    while (!fs::exists(dir / "close") && !fs::exists(dir / "park") && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::string profile;
+    if (fs::exists(dir / "park")) {
+        REQUIRE(plugin_ipc::hold_parent_sandbox_profile(profile, error));
+        plugin_ipc::close_parent_sandbox();
+        std::ofstream((dir / "parked").string()) << "1";
+    }
     REQUIRE(wait_for_path(dir / "close", std::chrono::seconds(300)));
     plugin_ipc::close_parent_sandbox();
+    plugin_ipc::release_parent_sandbox_profile(profile);
     std::ofstream((dir / "closed").string()) << "1";
 }
 
@@ -4972,12 +4995,255 @@ TEST_CASE("AppContainer: removing a plugin leaves the profile another EdgeSlicer
     REQUIRE(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
     plugin_ipc::delete_parent_sandbox_profile(key);
     CHECK(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
+    // Nor while the helper there has no folder permissions, because another plugin runs.
+    REQUIRE(other.park());
+    CHECK_FALSE(journal_file_exists((data.dir / "plugin_host_acl" / "acl_journal.json").string()));
+    plugin_ipc::delete_parent_sandbox_profile(key);
+    CHECK(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
 
     // Once that EdgeSlicer is gone, a removal takes the profile too.
     other.kill();
     plugin_ipc::sweep_stale_parent_sandbox_grants();
     plugin_ipc::delete_parent_sandbox_profile(key);
     CHECK_FALSE(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
+}
+
+TEST_CASE("AppContainer: a running helper keeps the identity it was started with, and no other EdgeSlicer gets that one",
+          "[PluginSandbox][windows][acl][two_apps][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    if (!test_os_sandbox_will_apply())
+        SKIP("OS sandbox is not applied in this environment: " + plugin_ipc::probe_os_sandbox().reason);
+
+    // Plugin F and plugin S in this EdgeSlicer, F also in others on the same data folder.
+    ScopedDataDir      data("plugin-sandbox-keep-slot");
+    ScopedTemporaryDir shared("plugin-sandbox-keep-slot-shared");
+    const std::string  key_f   = unique_test_plugin_key("Keep_Slot_F");
+    const std::string  key_s   = unique_test_plugin_key("Keep_Slot_S");
+    const fs::path     user_f  = shared.path() / "models";
+    const fs::path     user_s  = shared.path() / "other_models";
+    const fs::path     python  = PythonInterpreter::bundled_python_home();
+    const std::string  journal = (data.dir / "plugin_host_acl" / "acl_journal.json").string();
+    for (const std::string& key : {key_f, key_s}) {
+        write_text(data.dir / "orca_plugins" / key / "plugin.py", "x");
+        write_text(data.dir / "orca_plugins" / "plugin_data" / key / "note.txt", "x");
+    }
+    write_text(user_f / "mine.stl", "x");
+    fs::create_directories(user_s);
+    fs::create_directories(data.dir / "plugin_host");
+    plugin_ipc::SandboxSpec spec_f = two_apps_spec(key_f, data.dir, user_f, python);
+    plugin_ipc::SandboxSpec spec_s = two_apps_spec(key_s, data.dir, user_s, python);
+    spec_f.shared_runtime_paths.push_back(spec_f.python_home); // the permanent entry, as in the app
+    spec_s.shared_runtime_paths.push_back(spec_s.python_home);
+    const std::string note   = (data.dir / "orca_plugins" / "plugin_data" / key_f / "note.txt").string();
+    const std::string code   = (data.dir / "orca_plugins" / key_f / "plugin.py").string();
+    const std::string model  = (user_f / "mine.stl").string();
+    const std::string before = path_dacl_sddl(user_f.string());
+    const auto        reachable_by = [&](const std::wstring& sid_text) {
+        LocalSid    sid(sid_text.c_str());
+        std::string out;
+        for (const auto& [name, path] : {std::pair<std::string, std::string>("note ", note), {"code ", code}, {"model ", model}})
+            if (path_dacl_has_sid(path, sid.sid))
+                out += name;
+        return out;
+    };
+
+    std::string error;
+    const auto  must = [&](bool ok) {
+        INFO("error: " << error);
+        REQUIRE(ok);
+    };
+    OtherEdgeSlicer first(shared.path() / "first", key_f, data.dir, user_f, python);
+    const auto      sid_first = first.open();
+    INFO("first: " << first.error);
+    REQUIRE_FALSE(sid_first.empty());
+
+    ScopedSpawnedHost f, s;
+    f.sandbox_plugin_key = key_f;
+    s.sandbox_plugin_key = key_s;
+    CloseSandbox close_f{key_f}, close_s{key_s};
+    must(plugin_ipc::spawn_host(f.host, spec_f, error));
+    const std::wstring sid_f = package_sid_of_process(f.host.process);
+    REQUIRE_FALSE(sid_f.empty());
+    CHECK(sid_f != sid_first);
+    CHECK(reachable_by(sid_f) == "note code model ");
+
+    // S runs: F is parked, without permissions. The first EdgeSlicer ends.
+    must(plugin_ipc::spawn_host(s.host, spec_s, error));
+    CHECK(reachable_by(sid_f) == "");
+    CHECK(first.close());
+
+    SECTION("F runs again")
+    {
+        // In between the first identity is free. F's helper cannot change to it.
+        must(plugin_ipc::regrant_host_sandbox(f.host, spec_f, error));
+        CHECK(package_sid_of_process(f.host.process) == sid_f);
+        CHECK(plugin_ipc::win_current_package_sid_string_for_testing() == sid_f);
+        CHECK(reachable_by(sid_f) == "note code model ");
+        CHECK(reachable_by(sid_first) == "");
+        // Back and forth, once more.
+        must(plugin_ipc::regrant_host_sandbox(s.host, spec_s, error));
+        CHECK(reachable_by(sid_f) == "");
+        must(plugin_ipc::regrant_host_sandbox(f.host, spec_f, error));
+        CHECK(reachable_by(sid_f) == "note code model ");
+        plugin_ipc::kill_host(s.host);
+        plugin_ipc::close_host_keep_grants(s.host);
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host(f.host);
+    }
+    SECTION("other EdgeSlicers start F while it is parked here")
+    {
+        OtherEdgeSlicer second(shared.path() / "second", key_f, data.dir, user_f, python);
+        OtherEdgeSlicer third(shared.path() / "third", key_f, data.dir, user_f, python);
+        const auto      sid_second = second.open();
+        const auto      sid_third  = third.open();
+        INFO("second: " << second.error << " third: " << third.error);
+        REQUIRE_FALSE(sid_second.empty());
+        REQUIRE_FALSE(sid_third.empty());
+        CHECK(sid_second == sid_first); // free again
+        CHECK(sid_third != sid_f);
+        CHECK(sid_third != sid_second);
+        CHECK(reachable_by(sid_f) == "");
+        must(plugin_ipc::regrant_host_sandbox(f.host, spec_f, error));
+        CHECK(reachable_by(sid_f) == "note code model ");
+        CHECK(second.close());
+        CHECK(third.close());
+        CHECK(reachable_by(sid_f) == "note code model ");
+        CHECK(reachable_by(sid_second) == "");
+        CHECK(reachable_by(sid_third) == "");
+        plugin_ipc::kill_host(s.host);
+        plugin_ipc::close_host_keep_grants(s.host);
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host(f.host);
+    }
+    SECTION("F's helper ends while it is parked, and starts again")
+    {
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host_keep_grants(f.host);
+        must(plugin_ipc::spawn_host(f.host, spec_f, error));
+        const std::wstring again = package_sid_of_process(f.host.process);
+        CHECK(again == sid_first); // a new helper takes the first free one
+        CHECK(reachable_by(again) == "note code model ");
+        CHECK(reachable_by(sid_f) == "");
+        // The one it had is free for others.
+        OtherEdgeSlicer second(shared.path() / "second", key_f, data.dir, user_f, python);
+        CHECK(second.open() == sid_f);
+        CHECK(second.close());
+        plugin_ipc::kill_host(s.host);
+        plugin_ipc::close_host_keep_grants(s.host);
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host(f.host);
+    }
+    SECTION("the hold ends with the helper, not with EdgeSlicer's part of it")
+    {
+        // What a crash of this EdgeSlicer leaves for a moment: its own handle is gone, the helper's is not.
+        const std::string profile = f.host.sandbox_profile;
+        plugin_ipc::release_parent_sandbox_profile(profile);
+        OtherEdgeSlicer second(shared.path() / "second", key_f, data.dir, user_f, python);
+        OtherEdgeSlicer third(shared.path() / "third", key_f, data.dir, user_f, python);
+        CHECK(second.open() == sid_first);
+        const auto sid_third = third.open();
+        CHECK_FALSE(sid_third.empty());
+        CHECK(sid_third != sid_f);
+        CHECK(third.close());
+        CHECK(second.close());
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host_keep_grants(f.host);
+        plugin_ipc::kill_host(s.host);
+        plugin_ipc::close_host(s.host);
+    }
+
+    // Nothing is left.
+    CHECK(reachable_by(sid_f) == "");
+    CHECK(reachable_by(sid_first) == "");
+    CHECK(path_dacl_sddl(user_f.string()) == before);
+    CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label(user_f.string()));
+    CHECK_FALSE(journal_file_exists(journal));
+    CHECK_FALSE(plugin_ipc::win_folder_baseline_exists_for_testing(user_f.string()));
+}
+
+TEST_CASE("AppContainer: a plugin with a window keeps its files when another plugin ran and the first EdgeSlicer closed",
+          "[PluginSandbox][windows][acl][two_apps][Python][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    if (!test_os_sandbox_will_apply())
+        SKIP("OS sandbox is not applied in this environment: " + plugin_ipc::probe_os_sandbox().reason);
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir      data("plugin-sandbox-keep-slot-run");
+    ScopedTemporaryDir shared("plugin-sandbox-keep-slot-run-shared");
+    const std::string  key_f  = "Keep_Run_F";
+    const std::string  key_s  = "Keep_Run_S";
+    const fs::path     python = shared.path() / "python";
+    write_text(python / "python.dll", "x");
+    fs::create_directories(shared.path() / "models");
+    for (const std::string& key : {key_f, key_s}) {
+        std::string source = R"PY(# /// script
+# requires-python = ">=3.12"
+# requires-orca-api = "1.0.0"
+#
+# [tool.orcaslicer.plugin]
+# name = "Keep Run"
+# type = "script"
+# ///
+import os, orca
+class Echo(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "__KEY__"
+    def execute(self):
+        note = r'''__STORAGE__\note.txt'''
+        with open(note, "a", encoding="utf-8") as f:
+            f.write("+")
+        with open(note, encoding="utf-8") as f:
+            return orca.ExecutionResult.success("%d %s" % (os.getpid(), f.read()))
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Echo)
+)PY";
+        const fs::path storage = data.dir / "orca_plugins" / "plugin_data" / key;
+        fs::create_directories(storage);
+        write_plugin(data, key, replace_all(replace_all(source, "__STORAGE__", storage.string()), "__KEY__", key));
+    }
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    for (const std::string& key : {key_f, key_s}) {
+        const bool loaded = load_and_wait(manager, key, error);
+        INFO("load: " << error);
+        REQUIRE(loaded);
+    }
+    struct Windowed
+    {
+        explicit Windowed(const std::string& key) { plugin_ipc::PluginHostClient::set_windowed_plugin_for_testing(key); }
+        ~Windowed() { plugin_ipc::PluginHostClient::set_windowed_plugin_for_testing(std::string()); }
+    } windowed(key_f);
+    const auto run = [&](const std::string& key) {
+        const auto done = wait_for_script(manager, key, key);
+        return done.error.empty() ? done.result.message : "error: " + done.error + " " + done.result.message;
+    };
+
+    OtherEdgeSlicer other(shared.path() / "other", key_f, data.dir, shared.path() / "models", python);
+    const auto      sid_other = other.open();
+    INFO("other: " << other.error);
+    REQUIRE_FALSE(sid_other.empty());
+    const std::string first = run(key_f);
+    REQUIRE(first.size() > 2);
+    REQUIRE(first.substr(first.size() - 2) == " +");
+    const std::string pid = first.substr(0, first.size() - 2);
+    CHECK(plugin_ipc::win_last_package_sid_string_for_testing() != sid_other);
+    CHECK(run(key_s).find(" +") != std::string::npos);
+    CHECK(other.close());
+    CHECK(run(key_f) == pid + " ++"); // the same helper
+    CHECK(run(key_s).find(" ++") != std::string::npos);
+    CHECK(run(key_f) == pid + " +++");
+
+    plugin_ipc::PluginHostClient::instance().shutdown();
+    CHECK_FALSE(journal_file_exists((data.dir / "plugin_host_acl" / "acl_journal.json").string()));
 }
 
 TEST_CASE("AppContainer: a running plugin still reads and writes its files after the same plugin closed in another EdgeSlicer",

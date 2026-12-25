@@ -609,7 +609,7 @@ struct PluginHostClient::Impl
             std::string why;
             const auto  regrant_start = std::chrono::steady_clock::now();
             g_regrant_count.fetch_add(1, std::memory_order_relaxed);
-            const bool  regranted     = regrant_host_sandbox(cur->sandbox_spec, why);
+            const bool  regranted     = regrant_host_sandbox(cur->host, cur->sandbox_spec, why);
             const long long regrant_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - regrant_start).count();
             if (regrant_ms >= k_slow_helper_step_ms)

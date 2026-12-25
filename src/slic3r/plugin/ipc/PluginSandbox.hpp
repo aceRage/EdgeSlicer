@@ -316,7 +316,16 @@ bool apply_os_sandbox(const SandboxSpec& spec, SandboxReport& report, std::strin
 
 // Parent: Windows AppContainer + ACLs around CreateProcess. No-op on POSIX (child-applied).
 // Returns false when the platform requires a parent-applied sandbox and it cannot be set up.
-bool  prepare_parent_sandbox(const SandboxSpec& spec, std::string& error);
+// `running_profile`: the profile a running helper was started under (SpawnedHost::sandbox_profile), when
+// it gets its grants back. Empty for a new helper, which gets the first profile no other EdgeSlicer uses.
+bool  prepare_parent_sandbox(const SandboxSpec& spec, std::string& error, const std::string& running_profile = {});
+// Windows: marks the profile of the session just prepared as this EdgeSlicer's until the release, and
+// returns its name. The journal cannot say that: a parked helper has no grants and so no entry there. While
+// it is held no other EdgeSlicer starts a helper under it or deletes it. `share` makes it last as long as
+// the helper process too, should this EdgeSlicer die first.
+bool  hold_parent_sandbox_profile(std::string& profile, std::string& error);
+void  share_parent_sandbox_profile_hold(const std::string& profile, void* helper_process);
+void  release_parent_sandbox_profile(const std::string& profile);
 void* parent_sandbox_security_capabilities(); // Windows STARTUPINFOEX blob; nullptr elsewhere
 void  close_parent_sandbox();
 // Windows: revoke package-SID ACEs and restore Low-IL labels listed in the grant journal
@@ -365,7 +374,9 @@ void  close_parent_sandbox();
 // directory is created; spawn fails only when no data dir is resolvable.
 void sweep_stale_parent_sandbox_grants();
 // Windows: DeleteAppContainerProfile for this exact plugin_key on **permanent uninstall**
-// only: its profiles for the current data folder, and the one under an earlier version's name.
+// only: its profiles for the current data folder, except one that another EdgeSlicer uses. The one under an
+// earlier version's name stays for the uninstaller: it belongs to every data folder of this Windows user,
+// and nothing tells whether an older EdgeSlicer runs the plugin under it.
 // Never general cleanup, never close_host, never test teardown of a pre-existing profile.
 // No-op elsewhere, if the profile is missing, or while a host still uses it.
 void delete_parent_sandbox_profile(const std::string& plugin_key);

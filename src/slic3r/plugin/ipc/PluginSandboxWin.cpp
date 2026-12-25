@@ -233,8 +233,8 @@ std::wstring profile_name(const std::string& plugin_key, const std::string& data
     return profile_prefix(plugin_key) + boost::nowide::widen(digest.substr(0, k_profile_digest_hex));
 }
 
-// The name an earlier version gave this plugin's profile. For cleaning up only: two keys with one
-// FNV-1a hash are easy to make, so no helper may be started under such a name.
+// The name an earlier version gave this plugin's profile. For tests only: two keys with one FNV-1a hash
+// are easy to make, so no helper may be started under such a name.
 std::wstring legacy_profile_name(const std::string& plugin_key)
 {
     std::uint64_t hash = 14695981039346656037ull;
@@ -789,6 +789,33 @@ std::mutex                                                 g_created_profiles_gu
 // Package SIDs whose close left grants in the journal. This process still runs, so a sweep would take
 // their sessions for live ones; with this it finishes them.
 std::unordered_set<std::string> g_unrevoked_sids;
+
+// The profiles this process's running helpers have, each with a named event that exists as long as one of
+// them runs. A parked helper has no grants, so no journal entry says that its profile is taken; other
+// EdgeSlicers look for the event. The helper has a handle to it as well (one that allows nothing), so
+// Windows removes the event when both processes are gone, whichever ends first.
+struct HeldProfile
+{
+    HANDLE event   = nullptr;
+    int    helpers = 0;
+};
+std::unordered_map<std::wstring, HeldProfile> g_held_profiles;
+std::mutex                                    g_held_profiles_guard;
+
+std::wstring held_profile_event_name(const std::wstring& profile) { return L"Global\\" + profile + L".held"; }
+
+bool other_edgeslicer_holds(const std::wstring& profile)
+{
+    std::lock_guard<std::mutex> lock(g_held_profiles_guard);
+    if (g_held_profiles.count(profile) != 0)
+        return false;
+    const std::wstring name  = held_profile_event_name(profile);
+    const HANDLE       event = ::OpenEventW(SYNCHRONIZE, FALSE, name.c_str());
+    if (event == nullptr)
+        return ::GetLastError() != ERROR_FILE_NOT_FOUND; // it is there, only not open to this user
+    ::CloseHandle(event);
+    return true;
+}
 
 WinState     g_win;
 std::wstring g_last_package_sid; // last prepare SID; not cleared on close (tests)
@@ -2608,17 +2635,22 @@ static void add_session_grant(const DirGrant& grant)
     g_win.grants.push_back(grant);
 }
 
-// The profile name for a new session of this plugin: the first one that no other running EdgeSlicer has a
-// session under in this data folder's journal. Two EdgeSlicers on one data folder so never share a SID,
-// and each can close without a look at the other. The caller holds the journal lock.
+// Another running EdgeSlicer has grants under this profile (`sessions`, from the journal), or a helper that
+// runs without any at the moment. The caller holds the journal lock and read the journal before this: a start
+// writes its session there first and holds the profile before the session can go.
 static bool other_edgeslicer_uses(const std::vector<JournalSession>& sessions, const std::wstring& name)
 {
     const std::string text = boost::nowide::narrow(name);
-    return std::any_of(sessions.begin(), sessions.end(), [&](const JournalSession& session) {
-        return session.profile_name == text && session.owner_pid != ::GetCurrentProcessId() && session_owner_alive(session);
-    });
+    return std::any_of(sessions.begin(), sessions.end(),
+                       [&](const JournalSession& session) {
+                           return session.profile_name == text && session.owner_pid != ::GetCurrentProcessId() && session_owner_alive(session);
+                       }) ||
+           other_edgeslicer_holds(name);
 }
 
+// The profile name for a new helper of this plugin: the first one that no other running EdgeSlicer uses. Two
+// EdgeSlicers on one data folder so never share a SID, and each can close without a look at the other. A
+// helper that runs keeps the one it has: its token does not change.
 static std::wstring pick_profile(const std::string& plugin_key, const std::string& data_dir, std::string& error)
 {
     const std::vector<JournalSession> sessions = load_journal_sessions_at(g_win.journal_path);
@@ -2635,7 +2667,7 @@ static std::wstring pick_profile(const std::string& plugin_key, const std::strin
     return {};
 }
 
-static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
+static bool open_win_grant_session(const SandboxSpec& spec, std::string& error, const std::wstring& running_profile)
 {
     resolve_apis();
     if (!parent_acl_ops_allowed()) {
@@ -2716,11 +2748,19 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
         error = "AppContainer ACL journal lock failed";
         return false;
     }
-    const std::wstring name = pick_profile(spec.plugin_key, journal_root, error);
+    const std::wstring name = running_profile.empty() ? pick_profile(spec.plugin_key, journal_root, error) : running_profile;
     if (name.empty())
         return false;
+    // Not expected while the helper holds it. Its restart then gets a profile of its own.
+    if (!running_profile.empty() && other_edgeslicer_uses(load_journal_sessions_at(g_win.journal_path), name)) {
+        error = "another EdgeSlicer uses the AppContainer profile of the running plugin helper";
+        return false;
+    }
     PSID    sid = nullptr;
-    HRESULT hr  = p_CreateProfile(name.c_str(), L"EdgeSlicer plugin host", L"OS sandbox for edge-plugin-host", nullptr, 0, &sid);
+    // A running helper's profile is there, unless its plugin was just removed: do not bring it back then.
+    HRESULT hr  = running_profile.empty() ?
+                      p_CreateProfile(name.c_str(), L"EdgeSlicer plugin host", L"OS sandbox for edge-plugin-host", nullptr, 0, &sid) :
+                      HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
     if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
         hr = p_DeriveSid(name.c_str(), &sid);
     } else if (SUCCEEDED(hr) && sid != nullptr) {
@@ -3130,10 +3170,51 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
     return true;
 }
 
-bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
+bool hold_win_appcontainer_profile(std::string& profile, std::string& error)
+{
+    if (!g_win.ready || g_win.profile_name.empty()) {
+        error = "no AppContainer session to start the plugin helper in";
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_held_profiles_guard);
+    const std::wstring          name = held_profile_event_name(g_win.profile_name);
+    HeldProfile&                held = g_held_profiles[g_win.profile_name];
+    if (held.event == nullptr)
+        held.event = ::CreateEventW(nullptr, TRUE, FALSE, name.c_str());
+    if (held.event == nullptr) {
+        error = "cannot reserve the plugin's AppContainer profile (error " + std::to_string(::GetLastError()) + ")";
+        g_held_profiles.erase(g_win.profile_name);
+        return false;
+    }
+    ++held.helpers;
+    profile = boost::nowide::narrow(g_win.profile_name);
+    return true;
+}
+
+void share_win_appcontainer_profile_hold(const std::string& profile, void* helper_process)
+{
+    std::lock_guard<std::mutex> lock(g_held_profiles_guard);
+    const auto                  held = g_held_profiles.find(boost::nowide::widen(profile));
+    HANDLE                      copy = nullptr; // the helper's, closed when it ends
+    if (held != g_held_profiles.end() &&
+        !::DuplicateHandle(::GetCurrentProcess(), held->second.event, static_cast<HANDLE>(helper_process), &copy, 0, FALSE, 0))
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: the plugin helper cannot hold its profile itself (error " << ::GetLastError() << ")";
+}
+
+void release_win_appcontainer_profile(const std::string& profile)
+{
+    std::lock_guard<std::mutex> lock(g_held_profiles_guard);
+    const auto                  held = g_held_profiles.find(boost::nowide::widen(profile));
+    if (held == g_held_profiles.end() || --held->second.helpers > 0)
+        return;
+    ::CloseHandle(held->second.event);
+    g_held_profiles.erase(held);
+}
+
+bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error, const std::string& running_profile)
 {
     AclWaitBudget budget(k_acl_wait_start_ms);
-    if (open_win_grant_session(spec, error))
+    if (open_win_grant_session(spec, error, boost::nowide::widen(running_profile)))
         return true;
     if (budget.timed_out)
         error = "Another EdgeSlicer is changing the folder permissions of plugins and did not finish within " +
@@ -3567,9 +3648,10 @@ void delete_win_appcontainer_profile(const std::string& plugin_key)
 {
     if (plugin_key.empty())
         return;
-    // The one an earlier version used for it, if any (deleting a missing profile succeeds).
-    delete_profile_named(legacy_profile_name(plugin_key), plugin_key);
-    // Not one another EdgeSlicer on this data folder runs the plugin under: Windows does not refuse that
+    // Not the one an earlier version used for it: that name has no data folder in it, so it is the same for
+    // every EdgeSlicer of this Windows user, and an older one does not say in any place this one can look
+    // whether it runs the plugin. It holds no grant. The uninstaller takes it.
+    // Not one another EdgeSlicer on this data folder runs the plugin under either: Windows does not refuse that
     // reliably, and folders its helper writes to are recognised by the profile. The uninstaller takes it.
     AclWaitBudget         budget(k_acl_wait_close_ms);
     const auto            journal_path = acl_journal_path_for(Slic3r::data_dir());
