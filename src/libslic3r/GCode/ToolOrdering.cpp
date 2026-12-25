@@ -6,6 +6,7 @@
 #include "ParameterUtils.hpp"
 #include "../BambuFlowSupport.hpp"
 #include "../BrimFilament.hpp"
+#include "../BrimSkirtReach.hpp"
 // Ultra (dual-nozzle): filament->nozzle grouping compute.
 #include "../FilamentGroup.hpp"
 #include "../ToolSlots.hpp"
@@ -28,6 +29,7 @@
 #include <limits>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <exception>
@@ -2529,6 +2531,84 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     return result_opt ? *result_opt : LayeredNozzleGroupResult();
 }
 
+// An automatic map that leaves a brim (BrimSkirtReach.hpp) out of reach of every filament that may lay it is made again
+// with the brims' objects kept off the nozzles that do not reach them. Only then: the brims are a wish and not a limit,
+// because the engine drops a filament's limits altogether when they bar it from both nozzles (collect_unprintable_limits),
+// so a brim among them could undo the limit its own walls set. The new map is kept when more brims are within reach and
+// nothing else is lost; the brims still out of reach are cut at export.
+static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_brims(
+    Print                                            &print,
+    const LayerTools                                 &first_layer,
+    FilamentMapMode                                   mode,
+    MultiNozzleUtils::LayeredNozzleGroupResult        grouping,
+    const std::vector<std::set<int>>                 &physical_unprintables,
+    const std::vector<std::set<int>>                 &geometric_unprintables,
+    const std::map<int, std::set<NozzleVolumeType>>  &unprintable_volumes,
+    const std::function<MultiNozzleUtils::LayeredNozzleGroupResult(const std::vector<std::set<int>> &)> &regroup)
+{
+    const PrintConfig &config = print.config();
+    // Two nozzle sizes: the lines were cut for the nozzle the map gave, so a brim must not move a filament.
+    if (config.nozzle_diameter.size() != 2 || std::abs(config.nozzle_diameter.get_at(0) - config.nozzle_diameter.get_at(1)) > EPSILON)
+        return grouping;
+    // Matched to the spools in the printer: a filament moved for its brim could land where its spool is not.
+    if (mode == FilamentMapMode::fmmAutoForMatch) {
+        const auto &spools = print.get_extruder_filament_info();
+        if (std::any_of(spools.begin(), spools.end(), [](const auto &nozzle) { return !nozzle.empty(); }))
+            return grouping;
+    }
+    const std::vector<BrimReachDemand> demands = brim_reach_demands(print, first_layer);
+    print.set_brim_reach_demands(demands);
+    const std::vector<int>             before  = grouping.get_extruder_map(true);
+    const auto out_of_reach = [&demands](const std::vector<int> &map) {
+        return std::count_if(demands.begin(), demands.end(), [&map](const BrimReachDemand &demand) { return !demand.met(map); });
+    };
+    const auto missed = out_of_reach(before);
+    if (missed == 0)
+        return grouping;
+
+    const auto barred = [&](int filament, int nozzle) {
+        for (const auto *limits : { &physical_unprintables, &geometric_unprintables })
+            if (size_t(nozzle) < limits->size() && (*limits)[size_t(nozzle)].count(filament) > 0)
+                return true;
+        return false;
+    };
+    const auto tied_by_flow = [&unprintable_volumes](int filament) {
+        const auto it = unprintable_volumes.find(filament);
+        return it != unprintable_volumes.end() && !it->second.empty();
+    };
+    std::vector<std::set<int>> wishes(2);
+    for (const BrimReachDemand &demand : demands)
+        if (demand.reached_by[0] != demand.reached_by[1]) {
+            const int off = demand.reached_by[0] ? 1 : 0;
+            for (const unsigned int filament : demand.own)
+                if (!barred(int(filament), 1 - off) && !tied_by_flow(int(filament)))
+                    wishes[size_t(off)].insert(int(filament));
+        }
+    std::vector<std::set<int>> limits = geometric_unprintables;
+    limits.resize(std::max<size_t>(limits.size(), 2));
+    for (size_t nozzle = 0; nozzle < 2; ++nozzle)
+        for (const int filament : wishes[nozzle])
+            if (wishes[1 - nozzle].count(filament) == 0)
+                limits[nozzle].insert(filament);
+
+    MultiNozzleUtils::LayeredNozzleGroupResult steered;
+    try {
+        steered = regroup(limits);
+    } catch (const Slic3r::SlicingError &) {
+        // A rack pin (bar_rack_pin_extruders) ties the filament to the other nozzle.
+        return grouping;
+    }
+    const std::vector<int> after = steered.get_extruder_map(true);
+    if (after.size() != before.size() || out_of_reach(after) >= missed || !check_rack_nozzle_diameters(config, steered).empty())
+        return grouping;
+    for (size_t filament = 0; filament < after.size(); ++filament)
+        if (after[filament] != before[filament] && (barred(int(filament), after[filament]) || tied_by_flow(int(filament))))
+            return grouping;
+    BOOST_LOG_TRIVIAL(info) << "Nozzle grouping made again for the brims: " << missed << " of " << demands.size()
+                            << " brims near a nozzle's edge were out of reach, now " << out_of_reach(after);
+    return steered;
+}
+
 ToolOrdering::LayerData ToolOrdering::collect_layer_and_unprintable_data()
 {
     LayerData data;
@@ -2792,6 +2872,14 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
             auto grouping = ToolOrdering::get_recommended_filament_maps(
                 m_print, layer_data.layer_filaments, group_mode,
                 layer_data.physical_unprintables, layer_data.geometric_unprintables, layer_data.filament_unprintable_volumes);
+            // A brim stands outside its object, so a nozzle that reaches the object need not reach it.
+            if (!manual)
+                grouping = steer_grouping_to_brims(*m_print, m_layer_tools.front(), group_mode, std::move(grouping),
+                    layer_data.physical_unprintables, layer_data.geometric_unprintables, layer_data.filament_unprintable_volumes,
+                    [&](const std::vector<std::set<int>> &geometric_unprintables) {
+                        return ToolOrdering::get_recommended_filament_maps(m_print, layer_data.layer_filaments, group_mode,
+                            layer_data.physical_unprintables, geometric_unprintables, layer_data.filament_unprintable_volumes);
+                    });
             m_print->set_nozzle_group_result(std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(grouping));
             grouped_this_pass = true;
             // Per-nozzle process P4: the geometry was cut for each filament's rack nozzle size; refuse a grouping
