@@ -41,7 +41,7 @@
 	"seam_slope_start_height": "10%",
 	"sparse_infill_acceleration": "4000",
 	"sparse_infill_density": "15%",
-	"sparse_infill_pattern": "3dhoneycomb",
+	"sparse_infill_pattern": "crosshatch",
 	"sparse_infill_speed": "270",
 	"support_line_width": "0.42",
 	"support_threshold_angle": "30",

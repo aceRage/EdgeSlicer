@@ -39,6 +39,8 @@ public:
 
     ExtrusionEntitiesPtr entities;     // we own these entities
     bool no_sort;
+    // Orca: waves, which the walls around them hold on to.
+    bool print_before_walls{ false };
     // Phase 3 (image row, sub-triangle resolution): 0 for every entity that is not part of an
     // ImageWeighted mixed row's split top-solid-infill surface - which is every entity in every
     // print that does not use the feature, so this field never differs from its default there and
@@ -59,11 +61,11 @@ public:
     IronedSurface ironed_surface = IronedSurface::Top;
     ExtrusionEntityCollection(): no_sort(false) {}
     ExtrusionEntityCollection(const ExtrusionEntityCollection &other)
-        : no_sort(other.no_sort), is_reverse(other.is_reverse), image_row_extruder_1based(other.image_row_extruder_1based),
+        : no_sort(other.no_sort), print_before_walls(other.print_before_walls), is_reverse(other.is_reverse), image_row_extruder_1based(other.image_row_extruder_1based),
           ironed_surface(other.ironed_surface)
         { this->append(other.entities); }
     ExtrusionEntityCollection(ExtrusionEntityCollection &&other)
-        : entities(std::move(other.entities)), no_sort(other.no_sort), is_reverse(other.is_reverse),
+        : entities(std::move(other.entities)), no_sort(other.no_sort), print_before_walls(other.print_before_walls), is_reverse(other.is_reverse),
           image_row_extruder_1based(other.image_row_extruder_1based), ironed_surface(other.ironed_surface) {}
     explicit ExtrusionEntityCollection(const ExtrusionPaths &paths);
     ExtrusionEntityCollection& operator=(const ExtrusionEntityCollection &other);
@@ -71,6 +73,7 @@ public:
     {
         this->entities = std::move(other.entities);
         this->no_sort  = other.no_sort;
+        this->print_before_walls = other.print_before_walls;
         is_reverse     = other.is_reverse;
         image_row_extruder_1based = other.image_row_extruder_1based;
         ironed_surface            = other.ironed_surface;

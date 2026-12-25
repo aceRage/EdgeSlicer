@@ -306,6 +306,13 @@ public:
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
         float               max_e_speed = std::numeric_limits<float>::max();
+        // Edge: the filament's flow by layer height (empty = none), and max_e_speed held to it.
+        AdaptiveFlowTable   flow_table;
+        float               max_e_speed_at(float layer_height) const
+            { return flow_table.empty() ? max_e_speed : std::min(max_e_speed, float(flow_table.max_flow_at(layer_height)) / filament_area); }
+        // Edge: filament_max_print_speed in mm/min, 0 = no limit. Holds the wall, brim and fill, not the purge or ramming.
+        float               max_print_feedrate = 0.f;
+        float               cap_print_feedrate(float f) const { return max_print_feedrate > 0.f ? std::min(f, max_print_feedrate) : f; }
         std::vector<float>  ramming_speed;
         float               nozzle_diameter = 0.f;
         // Orca #15841: tallest layer this filament's nozzle can lay down; caps the sparse layer combination.
@@ -317,6 +324,7 @@ public:
 		float               filament_minimal_purge_on_wipe_tower = 0.f;
         float               retract_length;
         float               retract_speed;
+        float               retract_min_travel;
         float               flat_iron_area;
         // The filament's own pressure advance, when its profile sets one (enable_pressure_advance).
         bool                pressure_advance_enabled = false;
@@ -476,6 +484,7 @@ private:
     bool            m_set_extruder_trimpot      = false;
     bool            m_adhesion                  = true;
     GCodeFlavor     m_gcode_flavor;
+    bool            m_use_firmware_retraction   = false;
 
     // Bed properties
     enum {

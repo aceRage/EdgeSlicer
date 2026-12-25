@@ -25,6 +25,7 @@
 #include "MixedFilament.hpp"
 #include "ExtruderAreas.hpp"
 #include "ThinFeatures.hpp"
+#include "ResinWells.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "PrintMode.hpp"
 #include "libslic3r.h"
@@ -269,6 +270,9 @@ public:
 	// 1-based extruder identifier for this region and role.
 	unsigned int 				extruder(FlowRole role) const;
     Flow                        flow(const PrintObject &object, FlowRole role, double layer_height, bool first_layer = false) const;
+    // EdgeSlicer: the sparse infill line width flow() above resolves to past the first layer, unrounded. What the adaptive
+    // cubic, support cubic and lightning infill are spaced for. A mixed filament counts with its finest component's nozzle.
+    double                      sparse_infill_width(const PrintObject &object) const;
     // Average diameter of nozzles participating on extruding this region.
     coordf_t                    nozzle_dmr_avg(const PrintConfig &print_config) const;
     // Average diameter of nozzles participating on extruding this region.
@@ -306,7 +310,7 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
                                                   const DynamicPrintConfig *layer_range_config,
                                                   const ModelVolume        &volume,
                                                   size_t                    num_extruders);
-// The volume's own config sets a filament (extruder, wall, sparse or solid infill filament > 0).
+// The volume's own config sets a filament (extruder, or any feature filament the paint replaces, > 0).
 bool model_volume_sets_filament(const ModelVolume &volume);
 // A modifier with "Override paint" on that sets a filament: inside it its filament wins over colour painting.
 bool model_volume_overrides_paint(const ModelVolume &volume);
@@ -974,6 +978,8 @@ public:
     bool               curved_tops_clipped() const { return m_curved_tops_clipped; }
     // EdgeSlicer, thin feature notice: what the last wall step skipped or widened (ThinFeatures.hpp).
     const ThinFeatureSummary &thin_feature_summary() const { return m_thin_feature_summary; }
+    // Resin wells: what the last slicing step made.
+    const ResinWellsSummary  &resin_wells() const { return m_resin_wells; }
     void               set_curved_tops_clipped(bool clipped);
     const std::string &curved_tops_guard_inputs_used() const { return m_curved_tops_guard_inputs; }
     void               set_curved_tops_guard_inputs_used(std::string inputs);
@@ -1073,9 +1079,12 @@ private:
     void build_over_support_below();
     void clear_over_support_below();
 
-    // Omit the walls-only band from surface classification and top-shell projection.
-    size_t shell_layer_count() const;
-    void   validate_resin_rim() const;
+    // Resin wells (ResinWells.cpp). make: the end of the slicing step, cuts pockets into the layer outlines or adds a wall to
+    // them and notes the wells on the layers. warn: the object's one line about them, in posEstimateCurledExtrusions. solidify: the
+    // floors, at the end of shell discovery.
+    void make_resin_wells();
+    void warn_resin_wells();
+    void solidify_resin_well_floors();
 
     // Has any support (not counting the raft).
     void detect_surfaces_type();
@@ -1087,9 +1096,11 @@ private:
     void discover_horizontal_shells();
     void combine_infill();
     void _generate_support_material();
-    std::pair<FillAdaptive::Octrees, FillAdaptive::Octrees> prepare_adaptive_infill_data(
+    FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
     FillLightning::GeneratorPtr prepare_lightning_infill_data();
+    // EdgeSlicer: PrintRegion::sparse_infill_width() of each region with adaptive cubic, support cubic or lightning infill, else 0.
+    std::vector<double>         sparse_infill_layout_widths() const;
     AdaptiveInfillFields prepare_adaptive_infill_fields() const;
 
     // BBS
@@ -1122,6 +1133,7 @@ private:
     bool                                    m_curved_tops_clipped { false };
     // EdgeSlicer, thin feature notice: written by make_perimeters() after its parallel loop.
     ThinFeatureSummary                      m_thin_feature_summary;
+    ResinWellsSummary                       m_resin_wells;
     std::string                             m_curved_tops_guard_inputs;
     // BBS
     std::shared_ptr<TreeSupportData>        m_tree_support_preview_cache;
@@ -1136,9 +1148,11 @@ private:
     std::vector<Polygons>                   m_over_support_below;
     coord_t                                 m_over_support_bridgeable = 0;
 
-    std::pair<FillAdaptive::Octrees, FillAdaptive::Octrees> m_adaptive_fill_octrees;
+    FillAdaptive::RegionOctrees             m_adaptive_fill_octrees;
     std::vector<BoundingBox>                m_separated_body_bboxes;
     FillLightning::GeneratorPtr m_lightning_generator;
+    // EdgeSlicer: sparse_infill_layout_widths() when the octrees and the lightning trees were built.
+    std::vector<double>                     m_sparse_infill_layout_widths;
     AdaptiveInfillFields m_adaptive_infill_fields;
 
     std::vector < VolumeSlices >            firstLayerObjSliceByVolume;
@@ -1850,6 +1864,8 @@ public:
     const PrintConfig&          config() const { return m_config; }
     const PrintObjectConfig&    default_object_config() const { return m_default_object_config; }
     const PrintRegionConfig& default_region_config() const { return m_default_region_config; }
+    // Throws when resin wells are asked for and no object of the plate got one.
+    void                     check_resin_wells() const;
     const MixedFilamentManager& mixed_filament_manager() const { return m_mixed_filament_mgr; }
     MixedFilamentManager&       mixed_filament_manager()       { return m_mixed_filament_mgr; }
     ConstPrintObjectPtrsAdaptor objects() const { return ConstPrintObjectPtrsAdaptor(&m_objects); }

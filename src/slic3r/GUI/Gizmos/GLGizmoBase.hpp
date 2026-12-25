@@ -12,6 +12,7 @@
 #include "slic3r/GUI/Gizmos/DockWidthSettle.hpp"
 
 #include <cereal/archives/binary.hpp>
+#include <cstddef>
 
 #include <wx/event.h>
 
@@ -72,6 +73,10 @@ public:
     static ColorRGBA DEFAULT_HIGHLIGHT_COLOR;
     static std::array<ColorRGBA, 3> AXES_COLOR;
     static std::array<ColorRGBA, 3> AXES_HOVER_COLOR;
+
+    // axis colors of the color set
+    static const ColorRGBA& axis_color(size_t axis);
+    static ColorRGBA        axis_hover_color(size_t axis);
     static ColorRGBA CONSTRAINED_COLOR;
     static ColorRGBA FLATTEN_COLOR;
     static ColorRGBA FLATTEN_HOVER_COLOR;

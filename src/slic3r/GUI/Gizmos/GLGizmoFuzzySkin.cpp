@@ -408,7 +408,9 @@ void GLGizmoFuzzySkin::update_from_model_object(bool first_update)
 
         // This mesh does not account for the possible Z up SLA offset.
         const TriangleMesh* mesh = &mv->mesh();
-        m_triangle_selectors.emplace_back(std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors));
+        auto selector = std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors);
+        selector->set_live_brush_colors(true);
+        m_triangle_selectors.emplace_back(std::move(selector));
         // Reset of TriangleSelector is done inside TriangleSelectorGUI's constructor, so we don't need it to perform it again in deserialize().
         // Fuzzy skin paints a single state (FUZZY_SKIN): a higher state in the file is reset to NONE.
         m_triangle_selectors.back()->deserialize(mv->fuzzy_skin_facets.get_data(), false, EnforcerBlockerType::FUZZY_SKIN);

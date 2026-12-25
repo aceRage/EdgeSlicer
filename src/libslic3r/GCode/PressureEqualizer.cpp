@@ -54,6 +54,9 @@ PressureEqualizer::PressureEqualizer(const Slic3r::GCodeConfig &config) : m_use_
         double a = 0.25f * M_PI * r * r;
         m_filament_crossections.push_back(float(a));
     }
+    m_filament_max_feedrates.clear();
+    for (size_t i = 0; i < config.filament_diameter.values.size(); ++i)
+        m_filament_max_feedrates.push_back(float(60. * ResolvedFilamentFlow::uncached_max_print_speed(config, (unsigned int) i)));
 
     // Volumetric rate of a 0.45mm x 0.2mm extrusion at 60mm/s XY movement: 0.45*0.2*60*60=5.4*60 = 324 mm^3/min
     // Volumetric rate of a 0.45mm x 0.2mm extrusion at 20mm/s XY movement: 0.45*0.2*20*60=1.8*60 = 108 mm^3/min
@@ -924,6 +927,9 @@ void PressureEqualizer::push_line_to_output(const size_t line_idx, float new_fee
     // Quantize speed changes to a minimum of 1mm/sec, to reduce gcode volume for trivial speed changes.
     new_feedrate = std::round(new_feedrate / 60.0) * 60.0;
     const GCodeLine &line = m_gcode_lines[line_idx];
+    // Edge: rounded up, a speed must not pass the filament's max print speed.
+    if (line.extruder_id < m_filament_max_feedrates.size() && m_filament_max_feedrates[line.extruder_id] > 0.f)
+        new_feedrate = std::min(new_feedrate, m_filament_max_feedrates[line.extruder_id]);
     if (line_idx > 0 && output_buffer_length > 0) {
         const std::string prev_line_str = std::string(output_buffer.begin() + int(this->output_buffer_prev_length),
                                                       output_buffer.begin() + int(this->output_buffer_length) + 1);

@@ -1266,10 +1266,10 @@ static std::vector<std::string> s_Preset_print_options {
     "process_nozzle_line_widths", "line_width_nozzle_diameter", // per-nozzle process P6: widths per nozzle
     "layer_height", "initial_layer_print_height", "wall_loops", "alternate_extra_wall", "slice_closing_radius", "spiral_mode", "enable_order_independent_overlap_carving", "spiral_mode_smooth", "spiral_mode_max_xy_smoothing", "spiral_starting_flow_ratio", "spiral_finishing_flow_ratio", "slicing_mode",
     "top_shell_layers", "top_shell_thickness", "top_surface_density", "bottom_surface_density", "bottom_shell_layers", "bottom_shell_thickness",
-    "resin_rim_layers", "resin_rim_wall_loops",
+    "resin_well_mode", "resin_rim_layers", "resin_rim_wall_loops",
     "top_color_penetration_layers", "bottom_color_penetration_layers",
     "extra_perimeters_on_overhangs", "ensure_vertical_shell_thickness", "reduce_crossing_wall", "detect_thin_wall", "offset_layers", "detect_overhang_wall", "unsupported_wall_last", "overhang_reverse", "overhang_reverse_threshold","overhang_reverse_internal_only", "wall_direction",
-    "seam_position", "staggered_inner_seams", "seam_prefer_part_joints", "wall_sequence", "is_infill_first", "sparse_infill_density","fill_multiline", "sparse_infill_strategy", "adaptive_infill_mode", "adaptive_infill_interior_density", "adaptive_infill_gradient", "gyroid_optimized", "sparse_infill_pattern", "sparse_infill_smooth_factor", "lateral_lattice_angle_1", "lateral_lattice_angle_2", "infill_overhang_angle", "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle", "top_surface_pattern", "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction", "bottom_surface_expansion", "bottom_surface_expansion_margin", "bottom_surface_expansion_direction", "undertop_surface_pattern", "bottom_surface_pattern", "top_surface_fill_order", "bottom_surface_fill_order", "top_surface_global_fill", "bottom_surface_global_fill",
+    "seam_position", "staggered_inner_seams", "seam_prefer_part_joints", "wall_sequence", "is_infill_first", "first_layer_infill_first", "sparse_infill_density","fill_multiline", "sparse_infill_strategy", "adaptive_infill_mode", "adaptive_infill_interior_density", "adaptive_infill_gradient", "gyroid_optimized", "sparse_infill_pattern", "sparse_infill_smooth_factor", "lateral_lattice_angle_1", "lateral_lattice_angle_2", "infill_overhang_angle", "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle", "top_surface_pattern", "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction", "bottom_surface_expansion", "bottom_surface_expansion_margin", "bottom_surface_expansion_direction", "undertop_surface_pattern", "bottom_surface_pattern", "top_surface_fill_order", "bottom_surface_fill_order", "top_surface_global_fill", "bottom_surface_global_fill",
     "infill_direction", "solid_infill_direction", "top_layer_direction", "bottom_layer_direction", "counterbore_hole_bridging","infill_shift_step", "sparse_infill_rotate_template", "solid_infill_rotate_template", "symmetric_infill_y_axis", "infill_complete_top","skeleton_infill_density", "infill_lock_depth", "skin_infill_depth", "skin_infill_density",
     "align_infill_direction_to_model", "center_of_surface_pattern", "separated_infills", "extra_solid_infills",
     "under_top_infill_layers", "under_top_infill_density", "under_top_infill_scope", "under_top_infill_min_width",
@@ -1290,7 +1290,7 @@ static std::vector<std::string> s_Preset_print_options {
     "max_volumetric_extrusion_rate_slope", "max_volumetric_extrusion_rate_slope_segment_length","extrusion_rate_smoothing_external_perimeter_only",
     "inner_wall_speed", "outer_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
     "top_surface_speed", "support_speed", "support_object_xy_distance", "support_object_first_layer_gap", "support_interface_speed",
-    "bridge_speed", "internal_bridge_speed", "gap_infill_speed", "travel_speed", "travel_speed_z", "initial_layer_speed",
+    "bridge_speed", "internal_bridge_speed", "wave_bridge_speed", "gap_infill_speed", "travel_speed", "travel_speed_z", "initial_layer_speed",
     "outer_wall_acceleration", "initial_layer_acceleration", "top_surface_acceleration", "default_acceleration", "skirt_type", "skirt_loops", "skirt_speed","min_skirt_length", "skirt_distance", "skirt_start_angle", "skirt_height","single_loop_draft_shield", "draft_shield",
     "brim_width", "brim_object_gap", "brim_flow_ratio", "brim_use_efc_outline", "combine_brims", "brim_type", "brim_filament_source", "brim_ears_max_angle", "brim_ears_detection_length", "brim_ears_outer_only", "enable_support", "support_type", "support_threshold_angle", "support_threshold_overlap","enforce_support_layers",
     "raft_layers", "raft_first_layer_density", "raft_first_layer_expansion", "raft_contact_distance", "raft_expansion",
@@ -1323,6 +1323,7 @@ static std::vector<std::string> s_Preset_print_options {
      "consistent_layer_time_auto_percentile", "consistent_layer_time_max_time_increase",
      "consistent_layer_time_start_layer", "consistent_layer_time_max_speedup", "consistent_layer_time_max_slowdown",
      "consistent_layer_time_wait", "consistent_layer_time_wait_retract",
+     "consistent_layer_time_dip", "consistent_layer_time_dip_min_wait",
      "consistent_layer_time_tower", "consistent_layer_time_tower_loops", "consistent_layer_time_tower_min_speed",
      "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
      // Object filament overrides PR 1: the Process-tab (global) level. obj_override_filament is not on the Process
@@ -1341,7 +1342,7 @@ static std::vector<std::string> s_Preset_print_options {
      "default_jerk", "outer_wall_jerk", "inner_wall_jerk", "infill_jerk", "top_surface_jerk", "initial_layer_jerk","travel_jerk","first_layer_travel_jerk","default_junction_deviation",
      "top_solid_infill_flow_ratio","bottom_solid_infill_flow_ratio","only_one_wall_first_layer", "only_one_wall_bottom", "print_flow_ratio", "seam_gap",
      "role_based_wipe_speed", "wipe_speed", "accel_to_decel_enable", "accel_to_decel_factor", "wipe_on_loops", "wipe_inward", "wipe_inward_distance", "wipe_before_external_loop", "retract_after_outer_wall",
-     "bridge_density","internal_bridge_density", "precise_outer_wall", "bridge_acceleration",
+     "bridge_density","internal_bridge_density", "bridge_pattern", "cantilever_bridge_pattern", "thick_wave_bridges", "bridge_fill_order", "bridge_global_fill", "precise_outer_wall", "bridge_acceleration", "overhang_ramp_acceleration",
      "sparse_infill_acceleration", "internal_solid_infill_acceleration", "tree_support_auto_brim", 
      "tree_support_brim_width", "gcode_comments", "gcode_label_objects",
      "initial_layer_travel_speed", "exclude_object", "exclude_object_tolerance", "slow_down_layers", "infill_anchor", "infill_anchor_max","initial_layer_min_bead_width",
@@ -1380,6 +1381,7 @@ static std::vector<std::string> s_Preset_filament_options {
     "filament_nozzle_variants", // per-nozzle process P4: values per nozzle size / flow / tool
     /*"filament_colour", */ "default_filament_colour","required_nozzle_HRC","filament_diameter", "pellet_flow_coefficient", "filament_type", "filament_soluble", "filament_is_support",
     "filament_max_volumetric_speed", "filament_adaptive_volumetric_speed", "volumetric_speed_coefficients",
+    "filament_max_print_speed", "filament_adaptive_flow_table", // Edge
     "filament_flow_ratio", "filament_density", "filament_cost", "filament_z_offset", "filament_minimal_purge_on_wipe_tower",
     "nozzle_temperature", "nozzle_temperature_initial_layer",
     // BBS
@@ -3552,6 +3554,40 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         ctx.name = new_name;
         ctx.msg  = preset_existed ? "overwrite" : "new";
         ctx.code = LifecycleEvtCode::Ok;);
+}
+
+bool PresetCollection::update_user_preset(const std::string &name, const std::function<void(DynamicPrintConfig&)> &change)
+{
+    lock();
+    auto it = this->find_preset_internal(name);
+    if (it == m_presets.end() || it->name != name || it->is_system || it->is_default || it->is_external) {
+        unlock();
+        return false;
+    }
+    Preset &preset = *it;
+    change(preset.config);
+    preset.sync_info = "update";
+    unlock();
+    // Children of a preset without a parent of its own take its values, as in save_current_preset().
+    if (preset.inherits().empty())
+        for (Preset &child : m_presets)
+            if (&child != &preset && child.inherits() == name)
+                child.reload(preset);
+    for (Preset *copy : { &m_edited_preset, &m_saved_preset })
+        if (copy->name == name)
+            change(copy->config);
+    if (preset.is_project_embedded)
+        return true; // written with the project
+    Preset *parent = preset.inherits().empty() ? nullptr : this->find_preset2(preset.inherits(), false);
+    const bool saved = preset.save(parent != nullptr ? &parent->config : nullptr);
+    if (saved) {
+        preset.save_info();
+        EDGE_LIFECYCLE_FIRE(LifecycleEvent::PresetSaved,
+            ctx.name = name;
+            ctx.msg  = "overwrite";
+            ctx.code = LifecycleEvtCode::Ok;);
+    }
+    return saved;
 }
 
 // Ultra: see ProjectPresetPrinters. Kept apart from save_current_preset() so a later "carry the

@@ -12,7 +12,14 @@
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <map>
+#include <sstream>
 #include <string>
+#include <vector>
 
 using namespace Slic3r;
 
@@ -491,4 +498,393 @@ TEST_CASE("H3C: a change into a hotend that already holds the filament flushes n
     CHECK(bad_preheat == 0);
     CHECK(inside_span == 0);
     CHECK(inline_m632 == 0);
+}
+
+// Bambu Studio 20261118 H3C change_filament template (catch-up PR 4, A-H3C-2 / C6): M620.10 R and both M983.3 R read
+// new_extruder_retracted_length, how far the incoming filament is retracted. It must match what the slicer itself
+// unretracts after the change: the net E of the E-only moves between the change span and the first extrusion.
+// (Both are kept per rack hotend, as in Bambu Studio.)
+TEST_CASE("H3C: M620.10 R / M983.3 R equal the slicer's own unretract after the change", "[BblH3C][HotendAsExtruder]")
+{
+    PresetBundle &b = h3c_bundle();
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab H3C 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H3C", true));
+    b.set_num_filaments(2, std::vector<std::string>{ "#E01919", "#1919E0" });
+    b.filament_presets = { "Bambu PLA Basic @BBL H3C", "Bambu PLA Basic @BBL H3C" };
+    DynamicPrintConfig cfg = b.full_config_secure();
+    REQUIRE(cfg.opt_bool("handle_hotend_as_extruder"));
+    // As the case above: a big flush between the two filaments puts them on two hotends.
+    cfg.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({ 0., 300., 300., 0. }));
+    const bool tower = GENERATE(true, false);
+    cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(tower));
+
+    Print print;
+    Model model;
+    for (int i = 0; i < 2; ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube" + std::to_string(i);
+        TriangleMesh cube = Test::mesh(Test::TestMesh::cube_20x20x20);
+        cube.scale(Vec3f(0.5f, 0.5f, 0.25f));
+        object->add_volume(std::move(cube));
+        object->add_instance();
+        object->center_around_origin();
+        object->instances.front()->set_offset(Vec3d(150. + 30. * i, 160., 0.));
+        object->ensure_on_bed();
+        object->volumes.front()->config.set("extruder", i + 1);
+    }
+    print.is_BBL_printer() = true;
+    print.apply(model, cfg);
+    print.validate();
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+
+    std::vector<std::string> lines;
+    for (size_t start = 0; start < gcode.size();) {
+        const size_t end = gcode.find('\n', start);
+        lines.emplace_back(gcode.substr(start, (end == std::string::npos ? gcode.size() : end) - start));
+        start = end == std::string::npos ? gcode.size() : end + 1;
+    }
+    auto r_of = [](const std::string &line) {
+        const size_t r = line.rfind(" R");
+        return r == std::string::npos ? -1. : std::atof(line.c_str() + r + 2);
+    };
+    auto word = [](const std::string &line, char axis, double &value) {
+        for (size_t p = line.find(' '); p != std::string::npos; p = line.find(' ', p + 1))
+            if (p + 1 < line.size() && line[p + 1] == axis) {
+                value = std::atof(line.c_str() + p + 2);
+                return true;
+            }
+        return false;
+    };
+
+    struct Change
+    {
+        std::vector<double> r620, r983;
+        double              unretract = 0.;
+    };
+    std::vector<Change> changes;
+    bool                in_span = false, after_span = false;
+    for (const std::string &line : lines) {
+        if (line == "; FilamentChangeGCodeStart") {
+            in_span    = true;
+            after_span = false;
+            changes.emplace_back();
+        } else if (line == "; FilamentChangeGCodeEnd") {
+            in_span    = false;
+            after_span = true;
+        } else if (in_span) {
+            if (line.rfind("M620.10 R", 0) == 0)
+                changes.back().r620.push_back(r_of(line));
+            else if (line.rfind("M983.3 ", 0) == 0 && line.find(" R") != std::string::npos)
+                changes.back().r983.push_back(r_of(line));
+        } else if (after_span && (line.rfind("G1 ", 0) == 0 || line.rfind("G0 ", 0) == 0)) {
+            double e = 0., xy = 0.;
+            if (!word(line, 'E', e))
+                continue;
+            if (word(line, 'X', xy) || word(line, 'Y', xy)) {
+                if (e > 0.)
+                    after_span = false; // the first extrusion
+            } else
+                changes.back().unretract += e;
+        }
+    }
+    INFO("prime tower " << tower);
+    REQUIRE(changes.size() > 5); // both cubes on every layer
+    size_t zeros = 0;
+    for (size_t i = 0; i < changes.size(); ++i) {
+        const Change &c = changes[i];
+        INFO("change " << i);
+        REQUIRE(c.r620.size() == 1);
+        REQUIRE(c.r983.size() == 2); // the normal and the power-loss-resume branch
+        CHECK(c.r983[0] == Approx(c.r620[0]));
+        CHECK(c.r983[1] == Approx(c.r620[0]));
+        CHECK(c.r620[0] == Approx(c.unretract).margin(1e-3));
+        if (c.r620[0] < 1e-3)
+            ++zeros;
+    }
+    // Nothing to give back on the first use of each of the two hotends, as in Bambu Studio. From then on the filament that
+    // comes back was parked with the tool change retraction.
+    CHECK(zeros == 2);
+}
+
+// Rack hotends (H3C, P3C): a change swaps the hotend, and the filament stays in it as it was parked. These cases read the
+// sliced plate back and keep the retraction of every hotend, as the printer has it.
+namespace {
+
+struct RackPlate
+{
+    const char              *printer = "H3C";
+    const char              *second  = "PLA Basic";        // filament 2, "Bambu <second> @BBL <printer>"; filament 1 is PLA Basic
+    double                   second_toolchange = 0.;       // its filament_retract_length_toolchange, 0: the preset's
+    bool                     tower = true;
+    bool                     by_object = false;
+    bool                     both_in_each = false;         // by layer too: walls with filament 1, infill with filament 2
+    bool                     one_hotend = false;
+    bool                     old_template = false;         // one that names retract_length_toolchange at every change
+};
+
+struct RackChange
+{
+    int                 filament;
+    double              parked;    // the incoming hotend's retraction when the change starts
+    std::vector<double> reported;  // M620.10 R, M983.3 R
+    double              unretract = 0.; // after the change, up to the first extrusion
+};
+
+struct RackPrint
+{
+    std::vector<RackChange> changes;
+    std::string             nozzle_map;
+    std::string             gcode;
+};
+
+RackPrint slice_rack_plate(const RackPlate &plate)
+{
+    PresetBundle     &b    = h3c_bundle();
+    const std::string at   = std::string(" @BBL ") + plate.printer;
+    const std::string pla  = "Bambu PLA Basic" + at, second = std::string("Bambu ") + plate.second + at;
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab " + std::string(plate.printer) + " 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard" + at, true));
+    REQUIRE(b.filaments.find_preset(second) != nullptr);
+    b.set_num_filaments(2, std::vector<std::string>{ "#E01919", "#1919E0" });
+    b.filament_presets     = { pla, second };
+    DynamicPrintConfig cfg = b.full_config_secure();
+    // A big flush between the two filaments puts them on two hotends.
+    cfg.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({ 0., 300., 300., 0. }));
+    if (plate.one_hotend)
+        cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionInts{ 1 });
+    cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(plate.tower));
+    cfg.set_deserialize_strict("print_sequence", plate.by_object ? "by object" : "by layer");
+    cfg.set_deserialize_strict({ { "exclude_object", "1" }, { "gcode_label_objects", "1" } });
+    if (plate.second_toolchange > 0.) {
+        // A filament may carry a value for each flow type.
+        const size_t        at = get_config_idx(cfg, ConfigFlowDomain::Filament, 1u);
+        std::vector<double> own(at + 1, ConfigOptionFloatsNullable::nil_value());
+        own[at] = plate.second_toolchange;
+        cfg.set_key_value("filament_retract_length_toolchange", new ConfigOptionFloatsNullable(own));
+    }
+    if (plate.old_template) {
+        std::string      &gcode = cfg.option<ConfigOptionString>("change_filament_gcode")->value;
+        const std::string placeholder = "new_extruder_retracted_length";
+        for (size_t pos = gcode.find(placeholder); pos != std::string::npos; pos = gcode.find(placeholder))
+            gcode.replace(pos, placeholder.size(), "retract_length_toolchange[0]");
+    }
+
+    Print print;
+    Model model;
+    for (int i = 0; i < 2; ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube" + std::to_string(i);
+        TriangleMesh cube = Test::mesh(Test::TestMesh::cube_20x20x20);
+        cube.scale(Vec3f(0.5f, 0.5f, 0.15f));
+        object->add_volume(std::move(cube));
+        object->add_instance();
+        object->center_around_origin();
+        object->instances.front()->set_offset(Vec3d(60. + 100. * i, 100., 0.));
+        object->ensure_on_bed();
+        // By object: both filaments in each.
+        object->volumes.front()->config.set("extruder", plate.by_object || plate.both_in_each ? 1 : i + 1);
+        if (plate.by_object || plate.both_in_each)
+            for (const char *key : { "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" })
+                object->config.set(key, 2);
+    }
+    print.is_BBL_printer() = true;
+    print.apply(model, cfg);
+    print.validate();
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+
+    RackPrint        out;
+    out.gcode = gcode;
+    std::vector<int> hotend;
+    if (const size_t pos = gcode.find("\n; filament_nozzle_map = "); pos != std::string::npos) {
+        out.nozzle_map = gcode.substr(pos + 25, gcode.find('\n', pos + 1) - pos - 25);
+        hotend         = { std::atoi(out.nozzle_map.c_str()), std::atoi(out.nozzle_map.c_str() + out.nozzle_map.find(',') + 1) };
+    }
+    REQUIRE(hotend.size() == 2);
+    CHECK((hotend[0] == hotend[1]) == plate.one_hotend);
+
+    std::map<int, double> retracted; // by hotend
+    int                   filament = 0;
+    bool                  in_span = false, after_span = false;
+    std::istringstream    in(gcode);
+    for (std::string line; std::getline(in, line);) {
+        auto word = [&line](const char *axis, double &value) {
+            const size_t p = line.find(axis);
+            if (p == std::string::npos)
+                return false;
+            value = std::atof(line.c_str() + p + 2);
+            return true;
+        };
+        double value = 0.;
+        if (line == "; FilamentChangeGCodeStart") {
+            in_span    = true;
+            after_span = false;
+        } else if (line == "; FilamentChangeGCodeEnd") {
+            in_span    = false;
+            after_span = true;
+        } else if (in_span) {
+            if (line[0] == 'T' && std::isdigit((unsigned char) line[1]))
+                filament = std::atoi(line.c_str() + 1);
+            if (line.rfind("M620 S", 0) == 0) {
+                const int next = std::atoi(line.c_str() + 6);
+                out.changes.push_back({ next, retracted[hotend[size_t(next)]], {}, 0. });
+            } else if ((line.rfind("M620.10 R", 0) == 0 || line.rfind("M983.3 ", 0) == 0) && word(" R", value))
+                out.changes.back().reported.push_back(value);
+        } else if (!out.changes.empty() && line.rfind("G1 ", 0) == 0 && word(" E", value)) {
+            double     xy    = 0.;
+            const bool moves = word(" X", xy) || word(" Y", xy);
+            if (moves && value > 0.)
+                after_span = false;
+            else {
+                retracted[hotend[size_t(filament)]] -= value;
+                if (after_span)
+                    out.changes.back().unretract += value;
+            }
+            if (moves && value > 0.) // what is left of it is a negative "extra length on restart"
+                retracted[hotend[size_t(filament)]] = 0.;
+        }
+    }
+    REQUIRE(out.changes.size() > 5);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Rack hotends: a change gives back what the filament in the new hotend was retracted by", "[BblH3C][HotendAsExtruder][RackRetraction]")
+{
+    RackPlate plate;
+    plate.printer   = GENERATE("H3C", "P3C");
+    plate.second    = GENERATE("PVA", "PLA Basic");
+    plate.tower     = GENERATE(true, false);
+    plate.by_object = GENERATE(false, true);
+    if (plate.tower && plate.by_object)
+        return;
+    // Two PLAs that a tool change retracts by 2 mm (the printer's) and 5 mm.
+    if (std::string(plate.second) == "PLA Basic")
+        plate.second_toolchange = 5.;
+    CAPTURE(plate.printer, plate.second, plate.tower, plate.by_object);
+    const RackPrint print = slice_rack_plate(plate);
+
+    // PVA: 12 mm, 2 mm less on restart (filament_retract_restart_extra_toolchange -2).
+    const bool   pva           = plate.second_toolchange == 0.;
+    const double toolchange[2] = { 2., pva ? 12. : 5. };
+    const double extra[2]      = { 0., pva ? -2. : 0. };
+    bool         used[2]       = { false, false };
+    for (size_t i = 0; i < print.changes.size(); ++i) {
+        const RackChange &c = print.changes[i];
+        INFO("change " << i << " to filament " << c.filament + 1);
+        const double expected = used[c.filament] ? toolchange[c.filament] : 0.;
+        CHECK(c.parked == Approx(expected).margin(1e-3));
+        REQUIRE(c.reported.size() == 3);
+        for (double r : c.reported)
+            CHECK(r == Approx(expected).margin(1e-3));
+        CHECK(c.unretract == Approx(used[c.filament] ? expected + extra[c.filament] : 0.).margin(1e-3));
+        used[c.filament] = true;
+    }
+    CHECK((used[0] && used[1]));
+}
+
+TEST_CASE("Rack hotends: skipping an object leaves the others the retraction of the complete print", "[BblH3C][HotendAsExtruder][RackRetraction]")
+{
+    RackPlate plate;
+    plate.printer      = GENERATE("H3C", "P3C");
+    plate.second       = "PVA";
+    plate.tower        = false;
+    plate.by_object    = GENERATE(false, true);
+    plate.both_in_each = true;
+    CAPTURE(plate.printer, plate.by_object);
+    const RackPrint print = slice_rack_plate(plate);
+
+    // How far the hotend is retracted at every extrusion outside the `skipped` object's label blocks, which a printer
+    // that skips it drops. A change leaves the hotend with the retraction it names (M620.10 R).
+    std::vector<std::string> labels;
+    auto                     run = [&](const std::string &skipped) {
+        std::map<int, double>                       retracted;
+        std::vector<std::pair<std::string, double>> out;
+        std::string                                 label, block;
+        int                                         filament = 0;
+        bool                                        in_span  = false;
+        std::istringstream                          in(print.gcode);
+        for (std::string line; std::getline(in, line);) {
+            const std::string start = "; start printing object, unique label id: ";
+            if (line.rfind(start, 0) == 0) {
+                label = line.substr(start.size());
+                if (std::find(labels.begin(), labels.end(), label) == labels.end())
+                    labels.push_back(label);
+            } else if (line.rfind("M624", 0) == 0)
+                block = label;
+            else if (line.rfind("M625", 0) == 0)
+                block.clear();
+            if (!skipped.empty() && block == skipped)
+                continue;
+            if (line == "; FilamentChangeGCodeStart" || line == "; FilamentChangeGCodeEnd")
+                in_span = line == "; FilamentChangeGCodeStart";
+            else if (line[0] == 'T' && line.size() > 1 && std::isdigit((unsigned char) line[1]) && std::atoi(line.c_str() + 1) < 2)
+                filament = std::atoi(line.c_str() + 1);
+            else if (in_span && line.rfind("M620.10 R", 0) == 0)
+                retracted[filament] = std::atof(line.c_str() + 9);
+            else if (const size_t e = line.find(" E"); !in_span && line.rfind("G1 ", 0) == 0 && e != std::string::npos) {
+                const double value = std::atof(line.c_str() + e + 2);
+                if (value > 0. && (line.find(" X") != std::string::npos || line.find(" Y") != std::string::npos))
+                    out.emplace_back(block, retracted[filament]);
+                else
+                    retracted[filament] -= value;
+            }
+        }
+        return out;
+    };
+    const auto full = run("");
+    REQUIRE(labels.size() == 2);
+    for (const std::string &skipped : std::vector<std::string>(labels)) {
+        INFO("skipping " << skipped);
+        auto       expected = full;
+        expected.erase(std::remove_if(expected.begin(), expected.end(), [&](const auto &x) { return x.first == skipped; }), expected.end());
+        const auto left = run(skipped);
+        REQUIRE(left.size() == expected.size());
+        double most = 0.;
+        for (size_t i = 0; i < left.size(); ++i)
+            most = std::max(most, std::abs(left[i].second - expected[i].second));
+        CHECK(most < 0.01);
+    }
+}
+
+TEST_CASE("Rack hotends: two filaments in one hotend share its retraction", "[BblH3C][HotendAsExtruder][RackRetraction]")
+{
+    RackPlate plate;
+    plate.printer    = GENERATE("H3C", "P3C");
+    plate.second     = GENERATE("PVA", "PLA Basic");
+    plate.tower      = GENERATE(true, false);
+    plate.one_hotend = true;
+    if (std::string(plate.second) == "PLA Basic")
+        plate.second_toolchange = 5.;
+    CAPTURE(plate.printer, plate.second, plate.tower);
+    const RackPrint print = slice_rack_plate(plate);
+
+    // The outgoing filament's. PVA that shares a hotend is unloaded like any other: the printer's 2 mm.
+    const double toolchange[2] = { 2., plate.second_toolchange > 0. ? 5. : 2. };
+    for (size_t i = 0; i < print.changes.size(); ++i) {
+        const RackChange &c = print.changes[i];
+        INFO("change " << i << " to filament " << c.filament + 1);
+        const double expected = i == 0 ? 0. : toolchange[print.changes[i - 1].filament];
+        CHECK(c.parked == Approx(expected).margin(1e-3));
+        for (double r : c.reported)
+            CHECK(r == Approx(expected).margin(1e-3));
+        CHECK(c.unretract == Approx(expected).margin(1e-3));
+    }
+}
+
+TEST_CASE("Rack hotends: a change G-code that reports a fixed retraction keeps getting that one back", "[BblH3C][HotendAsExtruder][RackRetraction]")
+{
+    // The H3C's before 20261118, in saved projects.
+    RackPlate plate;
+    plate.tower        = GENERATE(true, false);
+    plate.old_template = true;
+    const RackPrint print = slice_rack_plate(plate);
+    for (size_t i = 1; i < print.changes.size(); ++i) {
+        INFO("change " << i << " to filament " << print.changes[i].filament + 1);
+        for (double r : print.changes[i].reported)
+            CHECK(r == Approx(2.));
+        CHECK(print.changes[i].unretract == Approx(2.).margin(1e-3));
+    }
 }

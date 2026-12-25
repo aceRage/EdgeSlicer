@@ -1308,16 +1308,21 @@ bool IMSlider::render(int canvas_width, int canvas_height)
         ImVec2 size  = ImVec2(canvas_width - 2 * std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width), HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale);
         imgui.set_next_window_pos(0.5f * static_cast<float>(canvas_width), canvas_height, ImGuiCond_Always, 0.5f, 1.0f);
         imgui.begin(std::string("moves_slider"), windows_flag);
+        imgui.name_window("Moves slider");
         int value = GetHigherValue();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
         if (horizontal_slider("moves_slider", &value, GetMinValue(), GetMaxValue(), size, scale)) {
             result = true;
             SetHigherValue(value);
         }
+        imgui.record_named_item("Moves slider", "slider", at, at + size, -1, std::to_string(GetHigherValue()));
         imgui.end();
     } else {
         ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, 0.8f * canvas_height);
         imgui.set_next_window_pos(canvas_width, 0.5f * static_cast<float>(canvas_height), ImGuiCond_Always, 1.0f, 0.5f);
         imgui.begin(std::string("laysers_slider"), windows_flag);
+        imgui.name_window("Layers slider");
+        const ImVec2 at = ImGui::GetCursorScreenPos();
 
         int higher_value = GetHigherValue();
         int lower_value = GetLowerValue();
@@ -1333,19 +1338,23 @@ bool IMSlider::render(int canvas_width, int canvas_height)
                 SetLowerValue(lower_value);
             result = true;
         }
+        imgui.record_named_item("Layers slider", "slider", at, at + size, -1, lower_label + "-" + higher_label);
         render_menu();
         imgui.end();
 
         imgui.set_next_window_pos(canvas_width, canvas_height, ImGuiCond_Always, 1.0f, 1.0f);
         ImGui::SetNextWindowSize((ONE_LAYER_BUTTON_SIZE + ONE_LAYER_MARGIN) * m_scale, 0);
         imgui.begin(std::string("one_layer_button"), windows_flag);
+        imgui.name_window("One layer mode");
         ImTextureID normal_id = m_is_dark ?
             is_one_layer() ? m_one_layer_on_dark_id : m_one_layer_off_dark_id :
             is_one_layer() ? m_one_layer_on_id : m_one_layer_off_id;
         ImTextureID hover_id  = m_is_dark ?
             is_one_layer() ? m_one_layer_on_hover_dark_id : m_one_layer_off_hover_dark_id :
             is_one_layer() ? m_one_layer_on_hover_id : m_one_layer_off_hover_id;
-        if (ImGui::ImageButton3(normal_id, hover_id, ONE_LAYER_BUTTON_SIZE * m_scale)) {
+        const bool one_layer_clicked = ImGui::ImageButton3(normal_id, hover_id, ONE_LAYER_BUTTON_SIZE * m_scale);
+        imgui.record_named_item("One layer mode", "button", is_one_layer() ? 1 : 0);
+        if (one_layer_clicked) {
             switch_one_layer_mode();
         }
         imgui.end();
@@ -1356,9 +1365,12 @@ bool IMSlider::render(int canvas_width, int canvas_height)
             imgui.set_next_window_pos(canvas_width, canvas_height - stack_off, ImGuiCond_Always, 1.0f, 1.0f);
             ImGui::SetNextWindowSize((ONE_LAYER_BUTTON_SIZE + ONE_LAYER_MARGIN) * m_scale, 0);
             imgui.begin(std::string("slice_compare_button"), windows_flag);
+            imgui.name_window("Compare slices");
             ImTextureID cmp_normal = m_is_dark ? m_compare_dark_id : m_compare_id;
             ImTextureID cmp_hover  = m_is_dark ? m_compare_hover_dark_id : m_compare_hover_id;
-            if (ImGui::ImageButton3(cmp_normal, cmp_hover, ONE_LAYER_BUTTON_SIZE * m_scale)) {
+            const bool compare_clicked = ImGui::ImageButton3(cmp_normal, cmp_hover, ONE_LAYER_BUTTON_SIZE * m_scale);
+            imgui.record_named_item("Compare slices");
+            if (compare_clicked) {
                 open_slice_compare_frame(wxGetApp().GetTopWindow(), false);
             }
             if (ImGui::IsItemHovered())
