@@ -12,7 +12,7 @@ stored in a project or G-code file show the smoothed shading too.
 
 ## Where it applies
 
-The option is **Preferences > Graphics > Smooth normals** (`opengl_phong_smooth_normals`), off by default.
+The option is **Preferences > 3D View > Smooth normals** (`opengl_phong_smooth_normals`), off by default.
 `GLModel::init_from(const indexed_triangle_set &)` reads it when it builds the vertex buffer, so it covers every model
 built from a mesh, and objects that are already loaded need "Reload All" to take a change. The setting is read only
 through a real `GUI_App`: command-line thumbnails run with no wx application, and the theme tests install a plain
