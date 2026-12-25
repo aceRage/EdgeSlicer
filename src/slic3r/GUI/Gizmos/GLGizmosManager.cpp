@@ -629,7 +629,7 @@ bool GLGizmosManager::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_p
         return false;
 }
 
-bool GLGizmosManager::is_paint_gizmo()
+bool GLGizmosManager::is_paint_gizmo() const
 {
     return m_current == EType::FdmSupports ||
            m_current == EType::MmSegmentation ||
@@ -684,6 +684,14 @@ void GLGizmosManager::flush_pending_paint(bool commit)
         return;
     if (auto *mmu = dynamic_cast<GLGizmoMmuSegmentation *>(m_gizmos[m_current].get()))
         mmu->airbrush_flush_pending(commit);
+}
+
+bool GLGizmosManager::paint_pending() const
+{
+    if (m_current != MmSegmentation)
+        return false;
+    const auto *mmu = dynamic_cast<const GLGizmoMmuSegmentation *>(m_gizmos[m_current].get());
+    return mmu != nullptr && mmu->airbrush_pending();
 }
 
 bool GLGizmosManager::wants_reslice_supports_on_undo() const

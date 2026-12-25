@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 
+#include "AgentPointer.hpp"
 #include "GLToolbar.hpp"
 #include "Event.hpp"
 #include "Selection.hpp"
@@ -927,6 +928,7 @@ public:
     // Showcase canvas: draws every frame of this canvas (owned by ShowcaseView).
     ShowcaseRenderer* m_showcase_renderer{ nullptr };
     friend class ShowcaseRenderer;
+    bool m_agent_sending{ false }; // inside agent_send_mouse()
 public:
     explicit GLCanvas3D(wxGLCanvas* canvas, Bed3D &bed);
     ~GLCanvas3D();
@@ -1287,6 +1289,23 @@ public:
 
     Size get_canvas_size() const;
     Vec2d get_local_mouse_position() const;
+
+    // Edge: agent test mode only, for the canvas commands (Mcp/Tools/CanvasTools.cpp); outside it nothing is sent and
+    // the answer is false. A mouse or key event for this canvas with what `state` holds (AgentPointer.hpp).
+    bool agent_send_mouse(wxEventType type, const AgentPointer::State& state);
+    bool agent_send_key(int key, bool down, const AgentPointer::State& state);
+    // What a press at this canvas pixel meets, without moving anything: an icon of a toolbar, else the handle, part or
+    // plate the picking would hover (in a painting tool, the surface its brush would touch). ImGui windows are not asked.
+    struct AgentProbe
+    {
+        std::string            toolbar;     // main, assemble, collapse, gizmos; empty: none
+        std::string            button;      // its item's name; empty between two items
+        int                    gizmo = -1;  // toolbar gizmos: the tool's GLGizmosManager::EType
+        SceneRaycaster::EType  type = SceneRaycaster::EType::None;
+        int                    id   = -1;   // Volume: index into get_volumes(); Gizmo: the handle; Bed: plate * GRABBER_COUNT + icon
+        Vec3d                  position = Vec3d::Zero(), normal = Vec3d::Zero(); // world
+    };
+    AgentProbe agent_probe(const Vec2d& pos) const;
 
     // store opening position of menu
     std::optional<Vec2d> m_popup_menu_positon; // position of mouse right click

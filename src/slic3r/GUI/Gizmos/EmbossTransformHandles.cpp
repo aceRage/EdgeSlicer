@@ -1,6 +1,7 @@
 #include "EmbossTransformHandles.hpp"
 
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/CanvasInput.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Camera.hpp"
@@ -423,7 +424,7 @@ void EmbossTransformHandles::drag(const UpdateData &data)
 
     Transform3d delta = Transform3d::Identity();
     if (is_move(m_drag_id)) {
-        const double snap = wxGetKeyState(WXK_SHIFT) ? EMBOSS_HANDLES_MOVE_SNAP : 0.;
+        const double snap = canvas_key_down(WXK_SHIFT) ? EMBOSS_HANDLES_MOVE_SNAP : 0.;
         m_distance = EmbossFreeTransform::axis_drag_distance(m_start_point, m_axis, data.mouse_ray.a, data.mouse_ray.unit_vector(), snap);
         delta.translate(m_axis * m_distance);
     } else {
