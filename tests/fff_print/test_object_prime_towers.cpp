@@ -1351,8 +1351,8 @@ TEST_CASE("By object without a plate tower, flush into infill and objects change
     CHECK(slice("flush_into_infill") == off);
 }
 
-// The same by layer, on a printer with a nozzle per filament: without the tower its tool changes purge nothing.
-TEST_CASE("By layer without a tower, flush into infill and objects changes no filament where no tool change purges", "[FlushInto]")
+// The same by layer: a nozzle per filament, a Bambu chute, and one extruder for all filaments.
+TEST_CASE("By layer without a tower, flush into infill and objects changes no filament", "[FlushInto]")
 {
     // Extruding moves per tool and feature.
     using Uses         = std::map<std::pair<int, std::string>, size_t>;
@@ -1362,33 +1362,38 @@ TEST_CASE("By layer without a tower, flush into infill and objects changes no fi
         std::string        type;
         std::istringstream lines(gcode);
         for (std::string line; std::getline(lines, line);) {
-            if (line.rfind(";TYPE:", 0) == 0)
-                type = line.substr(6);
-            else if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9')
-                tool = std::atoi(line.c_str() + 1);
-            else if (line.rfind("G1 ", 0) == 0 && line.find(" X") != std::string::npos && line.find(" E") != std::string::npos &&
-                     line.find(" E-") == std::string::npos && !type.empty() && type != "Custom")
+            if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0)
+                type = line.substr(line.find(':') + 1);
+            else if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9') {
+                if (const int t = std::atoi(line.c_str() + 1); t < 2) // Bambu templates use T255 and T1000
+                    tool = t;
+            } else if (line.rfind("G1 ", 0) == 0 && line.find(" X") != std::string::npos && line.find(" E") != std::string::npos &&
+                     line.find(" E-") == std::string::npos && !type.empty() && type.find("Custom") == std::string::npos)
                 ++out[{ tool, type }];
         }
         return out;
     };
-    // One cube of two colours, or two cubes of one colour each.
-    const bool two_objects = GENERATE(false, true);
-    INFO((two_objects ? "two objects" : "one object"));
+    const Machine *machine = GENERATE(&U1, &X1C, &Voron);
+    // Infill filaments; the walls print in filament 1, or in 2 as well for the last cube.
+    const auto plate = GENERATE(table<std::string, std::vector<int>, bool>({
+        { "one object of two colours", { 2 }, false },
+        { "two objects of one colour each", { 1, 2 }, true },
+        { "two objects, filament 2 in the infill of one", { 1, 2 }, false } }));
+    INFO(machine->printer << ", " << std::get<0>(plate));
     const auto slice = [&](const char *key) {
         Print print;
         Model model;
-        add_row(model, U1, two_objects ? std::vector<int>{ 1, 2 } : std::vector<int>{ 2 }, 60.);
-        if (two_objects)
+        add_row(model, *machine, std::get<1>(plate), 60.);
+        if (std::get<2>(plate))
             model.objects.back()->config.set("wall_filament", 2);
-        DynamicPrintConfig cfg = machine_config(U1, false, false, false);
+        DynamicPrintConfig cfg = machine_config(*machine, false, false, false);
         // One shell layer each, so the 1 mm cubes have sparse infill for a flush to take.
         cfg.set_deserialize_strict({ { "flush_into_support", "0" }, { "sparse_infill_density", "20%" },
                                      { "top_shell_layers", "1" }, { "bottom_shell_layers", "1" },
                                      { "top_shell_thickness", "0" }, { "bottom_shell_thickness", "0" } });
         if (key != nullptr)
             cfg.set_deserialize_strict({ { key, "1" } });
-        process(print, model, cfg, U1);
+        process(print, model, cfg, *machine);
         REQUIRE_FALSE(print.has_wipe_tower());
         return uses_of(Test::gcode(print));
     };
