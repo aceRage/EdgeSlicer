@@ -14,6 +14,7 @@
 #include "../Geometry/ConvexHull.hpp"
 #include "../PlateBedTypes.hpp"
 #include "ToolOrderUtils.hpp"
+#include "SupportFilament.hpp"
 
 // #define SLIC3R_DEBUG
 
@@ -32,6 +33,7 @@
 #include <string>
 #include <exception>
 #include <iterator>
+#include <optional>
 
 #include <boost/log/trivial.hpp>
 
@@ -2835,6 +2837,9 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
         }
     }
 
+    // The map is final now, and the order below and the tower plan see the added filaments.
+    this->schedule_reaching_support_filaments();
+
     // Get wiping matrix to get number of extruders and convert vector<double> to vector<float>:
     std::vector<float> flush_matrix(cast<float>(print_config->flush_volumes_matrix.values));
     const unsigned int number_of_extruders = (unsigned int) (sqrt(flush_matrix.size()) + EPSILON);
@@ -2982,6 +2987,88 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
         }
         current_extruder_id = lt.extruders.back();
     }
+}
+
+void ToolOrdering::schedule_reaching_support_filaments()
+{
+    const Print *print = m_print_object_ptr != nullptr ? m_print_object_ptr->print() : m_print;
+    if (print == nullptr)
+        return;
+    const SupportReach reach(*print);
+    if (! reach.active())
+        return;
+    std::vector<const PrintObject *> objects;
+    if (m_print_object_ptr != nullptr)
+        objects.push_back(m_print_object_ptr);
+    else
+        for (const PrintObject *object : print->objects())
+            objects.push_back(object);
+
+    // Only a filament the print uses has a nozzle.
+    std::set<unsigned int> printing;
+    for (const LayerTools &lt : m_layer_tools)
+        printing.insert(lt.extruders.begin(), lt.extruders.end());
+
+    auto filaments_of = [&](const PrintObject &object, const SupportLayer &layer, const LayerTools &lt, const std::vector<unsigned int> &extruders) {
+        const LayerToolsGradientObject gradient_scope(lt, &object);
+        return support_layer_filaments(*print, object, layer, lt, extruders, reach);
+    };
+    // The layers changed, each with the filaments it had.
+    std::map<LayerTools *, std::vector<unsigned int>> changed;
+    for (const PrintObject *object : objects) {
+        if (object->config().support_filament.value != 0 && object->config().support_interface_filament.value != 0)
+            continue;
+        const std::vector<unsigned int> own = object->object_extruders();
+        for (const SupportLayer *layer : object->support_layers()) {
+            if (layer->support_fills.entities.empty())
+                continue;
+            LayerTools &lt = this->tools_for_layer(layer->print_z);
+            if (lt.extruders.empty() || filaments_of(*object, *layer, lt, lt.extruders).reached)
+                continue;
+            for (const unsigned int filament : own) {
+                if (lt.has_extruder(filament) || printing.count(filament) == 0)
+                    continue;
+                std::vector<unsigned int> with_own = lt.extruders;
+                with_own.push_back(filament);
+                if (filaments_of(*object, *layer, lt, with_own).reached) {
+                    changed.emplace(&lt, lt.extruders);
+                    lt.extruders = std::move(with_own);
+                    break;
+                }
+            }
+        }
+    }
+    if (changed.empty())
+        return;
+
+    if (LayerTools &first = m_layer_tools.front(); changed.count(&first) != 0 && m_print_full_config != nullptr) {
+        // The user's order of the first layer (1-based) holds for the added filament too.
+        for (unsigned int &extruder : first.extruders)
+            ++ extruder;
+        apply_first_layer_order(m_print_full_config, first.extruders);
+        for (unsigned int &extruder : first.extruders)
+            -- extruder;
+    }
+    // A layer of free support alone carries the filament loaded below it (reorder_extruders). When all its support went to
+    // the added filaments, that one prints nothing: no tool change for it. Not on the first layer: the brim and the skirt.
+    std::map<LayerTools *, std::set<unsigned int>> used;
+    for (const PrintObject *object : objects)
+        for (const SupportLayer *layer : object->support_layers()) {
+            LayerTools &lt = this->tools_for_layer(layer->print_z);
+            if (changed.count(&lt) == 0)
+                continue;
+            for (const auto &[filament, fills] : layer->interface_by_extruder)
+                used[&lt].insert(filament);
+            if (! layer->support_fills.entities.empty()) {
+                const SupportFilaments filaments = filaments_of(*object, *layer, lt, lt.extruders);
+                used[&lt].insert(filaments.base_filament);
+                used[&lt].insert(filaments.interface_filament);
+            }
+        }
+    for (const auto &[lt, before] : changed)
+        if (lt != &m_layer_tools.front() && ! lt->has_object && before.size() == 1 && used[lt].count(before.front()) == 0)
+            lt->extruders.erase(std::find(lt->extruders.begin(), lt->extruders.end(), before.front()));
+    BOOST_LOG_TRIVIAL(info) << "Support reach: the object's own filament added on " << changed.size() << " layers";
 }
 
 // Layers are marked for infinite skirt aka draft shield. Not all the layers have to be printed.
@@ -3297,6 +3384,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
     //  - then all the others to mark infills (in case that !infill_first, we must also check that the perimeter is finished already
     // this is controlled by the following variable:
     bool perimeters_done = false;
+    // Built when a support is asked for.
+    std::optional<SupportReach> support_reach;
 
     for (int i=0 ; i<(int)object_list.size() + (perimeters_done ? 0 : 1); ++i) {
         if (!perimeters_done && (i==(int)object_list.size() || !object_list[i]->config().flush_into_objects)) { // we passed the last dedicated object in list
@@ -3417,6 +3506,13 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
                         support_overriddable = false;
                     if (this_support_layer->planned_interface_filament_id > 0)
                         support_intf_overriddable = false;
+                    // Dual-nozzle reach: no purge into support the new filament's nozzle does not reach.
+                    if (! support_reach)
+                        support_reach.emplace(print);
+                    if (support_reach->active()) {
+                        support_overriddable      = support_overriddable && support_reach->reaches(new_extruder, *object, *this_support_layer, true, false);
+                        support_intf_overriddable = support_intf_overriddable && support_reach->reaches(new_extruder, *object, *this_support_layer, false, true);
+                    }
                     if (support_overriddable && !is_support_overridden(object) && !(object_config.support_interface_not_for_body.value && !support_intf_overriddable &&(new_extruder==object_config.support_interface_filament-1||old_extruder==object_config.support_interface_filament-1))) {
                         set_support_extruder_override(object, copy, new_extruder, num_of_copies);
                         for (const ExtrusionEntity* ee : entities) {
