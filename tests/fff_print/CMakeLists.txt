@@ -72,6 +72,7 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_process_gcode.cpp
 	test_tool_slots_gcode.cpp
 	test_nozzle_widths_gcode.cpp
+	test_h2d_nozzle_size_guard.cpp
 	test_adaptive_layer_merge_live.cpp
 	test_adaptive_layer_merge_support.cpp
 	test_nozzle_override_gcode.cpp

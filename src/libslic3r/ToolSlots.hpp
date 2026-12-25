@@ -151,8 +151,10 @@ std::vector<MultiNozzleUtils::NozzleInfo> grouping_nozzle_list(const ConfigBase 
 int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<MultiNozzleUtils::NozzleInfo> &nozzle_list,
                               const std::vector<unsigned int> &used_filaments, std::vector<int> &filament_nozzle_map);
 // Per layer, whether every filament prints on a nozzle of the diameter it was sliced for. Empty when it does,
-// else a message naming the first filament, layer and diameters that do not match.
-std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group);
+// else a message naming the first filament, layer and diameters that do not match. With `full_config` (the print's full
+// config) also what grouped_extruder_mismatch() finds (NozzleProcess.hpp).
+std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group,
+                                        const ConfigBase *full_config = nullptr);
 // Whether the grouping puts the plate's filaments on two or more different nozzle diameters of ONE extruder's rack, on a
 // two-extruder rack machine (H2C: nozzle_diameter.size() == 2 and extruder_max_nozzle_count > 1). H2C firmware refuses an
 // in-job swap between rack hotends of different diameters ("Hotend type mismatch detected during printing"). A single-extruder

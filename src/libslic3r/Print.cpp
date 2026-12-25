@@ -7345,6 +7345,10 @@ void Print::group_print_by_object()
                 grouping.reset();
             }
         }
+        // As ToolOrdering does for a plate printed by layer.
+        if (grouping)
+            if (const std::string mismatch = check_rack_nozzle_diameters(print.config(), *grouping, &print.full_print_config()); !mismatch.empty())
+                throw Slic3r::SlicingError(mismatch);
         // Always replace: a result from an earlier by-layer slice of this Print must not describe this one.
         print.set_nozzle_group_result(grouping);
     } else if (is_bbl_printers && print.config().print_sequence == PrintSequence::ByObject && print.config().nozzle_diameter.size() < 2 &&

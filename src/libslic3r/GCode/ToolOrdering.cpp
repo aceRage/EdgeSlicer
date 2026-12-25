@@ -2373,7 +2373,8 @@ void ToolOrdering::group_print_by_object_hotends(Print *print, const std::vector
                                                       print->get_geometric_unprintable_filaments(), print->get_filament_unprintable_flow(used_filaments));
         if (!grouping.get_used_filaments().empty()) {
             // Per-nozzle process P4: the geometry was cut for each filament's rack nozzle size.
-            if (const std::string mismatch = check_rack_nozzle_diameters(print_config, grouping); !mismatch.empty())
+            if (const std::string mismatch = check_rack_nozzle_diameters(print_config, grouping, &print->full_print_config());
+                !mismatch.empty())
                 throw Slic3r::SlicingError(mismatch);
             stored = std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(grouping);
         }
@@ -2790,8 +2791,8 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
             m_print->set_nozzle_group_result(std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(grouping));
             grouped_this_pass = true;
             // Per-nozzle process P4: the geometry was cut for each filament's rack nozzle size; refuse a grouping
-            // that would print it with another size on any layer.
-            if (const std::string mismatch = check_rack_nozzle_diameters(*print_config, grouping); !mismatch.empty())
+            // that would print it with another size on any layer, or on an extruder of another size or process.
+            if (const std::string mismatch = check_rack_nozzle_diameters(*print_config, grouping, m_print_full_config); !mismatch.empty())
                 throw Slic3r::SlicingError(mismatch);
             // Ultra (Phase 6): write the 1-based filament->extruder map into the live config so process (wipe
             // tower), the config block, and gcode all route filaments to their assigned nozzle. This is the

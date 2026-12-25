@@ -20,6 +20,7 @@ namespace Slic3r {
 
 class ConfigBase;
 class DynamicPrintConfig;
+namespace MultiNozzleUtils { class LayeredNozzleGroupResult; }
 
 // The non-empty entries of nozzle_process_presets, or an empty list when it names none.
 std::vector<std::string> nozzle_process_preset_names(const ConfigBase &config);
@@ -410,6 +411,15 @@ std::map<std::string, std::string> nozzle_slot_process_names(const ConfigBase &c
 std::vector<std::string>           serialize_nozzle_slot_process_names(const std::map<std::string, std::string> &names);
 // A size tool's version of nozzle_process_missing_error().
 std::string nozzle_size_group_missing_error(const ConfigBase &config, size_t extruder, double diameter);
+
+// ---- Stop-gap: the grouping and the nozzle the walls were cut for ----
+//
+// An automatic filament map is decided after the walls are cut (filament_map_decides_extruder), so the grouping can print a
+// filament with the other nozzle of a two-extruder printer. Returns a message when that nozzle has another size, or a process
+// that would have cut other lines; empty otherwise. `full_config` holds the per-filament values the slice was cut with.
+// Remove once the map is decided before the cut.
+std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBase &full_config,
+                                      const MultiNozzleUtils::LayeredNozzleGroupResult &group);
 
 } // namespace Slic3r
 
