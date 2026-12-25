@@ -527,10 +527,10 @@ std::vector<ToolVisit> tool_visits(const std::string &gcode)
 }
 
 // A 15 mm wide column with a shelf on each side at two heights: support body, interface and object share layers.
-void add_stairs(Model &model, const Machine &m)
+void add_stairs(Model &model, const Machine &m, double x = 0.)
 {
     ModelObject *object = model.add_object();
-    object->name        = "stairs";
+    object->name        = "stairs" + std::to_string(model.objects.size());
     for (const auto &[size, pos] : { std::pair(Vec3f(10.f, 15.f, 12.f), Vec3f(0.f, 0.f, 0.f)), std::pair(Vec3f(12.f, 15.f, 2.f), Vec3f(10.f, 0.f, 6.f)),
                                      std::pair(Vec3f(12.f, 15.f, 2.f), Vec3f(-12.f, 0.f, 10.f)) }) {
         TriangleMesh box = make_cube(size.x(), size.y(), size.z());
@@ -539,7 +539,7 @@ void add_stairs(Model &model, const Machine &m)
     }
     object->add_instance();
     object->center_around_origin();
-    object->instances.front()->set_offset(Vec3d(m.bed_center.x(), m.bed_center.y(), 0.));
+    object->instances.front()->set_offset(Vec3d(m.bed_center.x() + x, m.bed_center.y(), 0.));
     object->ensure_on_bed();
 }
 
@@ -562,6 +562,7 @@ struct FlushSlice
     bool                   flushed = false;
 };
 
+// One object beside the plate's tower, or (per_object) two with a tower each.
 FlushSlice slice_flush(const Machine &m, const FlushCase &flush, bool on, bool by_object, bool per_object = false)
 {
     const bool         objects = flush.key == INTO_OBJECTS.key;
@@ -583,7 +584,9 @@ FlushSlice slice_flush(const Machine &m, const FlushCase &flush, bool on, bool b
         cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,1,1" } });
     Print print;
     Model model;
-    add_stairs(model, m);
+    add_stairs(model, m, per_object ? -55. : 0.);
+    if (per_object)
+        add_stairs(model, m, 55.);
     print.is_BBL_printer() = m.bbl;
     print.apply(model, cfg);
     const StringObjectException error = print.validate();
@@ -592,15 +595,22 @@ FlushSlice slice_flush(const Machine &m, const FlushCase &flush, bool on, bool b
     print.set_status_silent();
     print.process();
     REQUIRE(print.has_wipe_tower() == ! per_object);
-    REQUIRE(print.object_wipe_towers().size() == (per_object ? 1 : 0));
+    REQUIRE(print.object_wipe_towers().size() == (per_object ? 2 : 0));
     FlushSlice out;
-    out.visits                = tool_visits(Test::gcode(print));
-    const WipeTowerData &data = per_object ? *print.object_wipe_towers().front()->data : print.wipe_tower_data();
-    out.flushed               = data.flush_into_print;
-    for (const std::vector<WipeTower::ToolChangeResult> &layer : data.tool_changes)
-        for (const WipeTower::ToolChangeResult &t : layer)
-            if (m.bbl && t.initial_tool != t.new_tool)
-                out.planned.push_back(t.purge_volume);
+    out.visits = tool_visits(Test::gcode(print));
+    std::vector<const WipeTowerData *> towers;
+    if (per_object)
+        for (const std::unique_ptr<ObjectWipeTower> &tower : print.object_wipe_towers())
+            towers.push_back(tower->data.get());
+    else
+        towers.push_back(&print.wipe_tower_data());
+    for (const WipeTowerData *data : towers) {
+        out.flushed |= data->flush_into_print;
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : data->tool_changes)
+            for (const WipeTower::ToolChangeResult &t : layer)
+                if (m.bbl && t.initial_tool != t.new_tool)
+                    out.planned.push_back(t.purge_volume);
+    }
     return out;
 }
 
@@ -671,6 +681,7 @@ TEST_CASE("A copy's own prime tower takes the whole flush", "[WipeTowerData][Flu
     INFO(machine->printer << ", " << flush.key);
     const FlushSlice on = slice_flush(*machine, flush, true, true, true), off = slice_flush(*machine, flush, false, true, true);
     CHECK_FALSE(on.flushed);
+    CHECK(on.visits.size() > 2);
     CHECK(on.planned == off.planned);
     check_same_visits(on.visits, off.visits);
 }

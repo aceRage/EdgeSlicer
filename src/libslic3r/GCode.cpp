@@ -4703,6 +4703,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         }
 
         has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
+        // One copy beside the plate's tower: only the ordering the tower was planned from says which extrusions take the
+        // flush that the tower leaves out.
+        if (has_wipe_tower && print.wipe_tower_data().flush_into_print)
+            tool_ordering = print.tool_ordering();
     } else {
         // Find tool ordering for all the objects at once, and the initial extruder ID.
         // If the tool ordering has been pre-calculated by Print class for wipe tower already, reuse it.

@@ -7468,8 +7468,6 @@ void Print::plan_print_by_object()
 
 ToolOrdering Print::by_object_tool_ordering(const PrintObject &object, unsigned int first_extruder) const
 {
-    if (m_wipe_tower_data.flush_into_print)
-        return m_tool_ordering;
     if (const ToolOrdering *stored = m_by_object_plan.find(&object, first_extruder))
         return *stored;
     ++m_by_object_plan_misses;
