@@ -754,6 +754,16 @@ bool ultranet_casefold_inside(const boost::filesystem::path& candidate, const bo
     return true;
 }
 
+// The folder above `path`, empty at the top. parent_path() alone does not stop there on Windows: above
+// "C:\" it gives "C:", which is not the drive but the current folder on it.
+boost::filesystem::path folder_above(const boost::filesystem::path& path)
+{
+    if (path.has_root_directory() && path.relative_path().empty())
+        return {};
+    boost::filesystem::path parent = path.parent_path();
+    return parent == path ? boost::filesystem::path() : parent;
+}
+
 boost::filesystem::path nearest_existing_ancestor(const boost::filesystem::path& path)
 {
     namespace fs = boost::filesystem;
@@ -765,10 +775,7 @@ boost::filesystem::path nearest_existing_ancestor(const boost::filesystem::path&
         const fs::file_status status = fs::symlink_status(cur, ec);
         if (!ec && status.type() != fs::file_not_found && status.type() != fs::status_error)
             return cur;
-        fs::path parent = cur.parent_path();
-        if (parent.empty() || parent == cur)
-            break;
-        cur = std::move(parent);
+        cur = folder_above(cur);
     }
     return {};
 }
@@ -778,20 +785,16 @@ boost::filesystem::path nearest_existing_ancestor(const boost::filesystem::path&
 // same-inode case alias on APFS/NTFS. Does not walk equivalent() against data_dir() itself.
 bool ultranet_equivalent_inside(const boost::filesystem::path& candidate, const boost::filesystem::path& ultranet)
 {
-    namespace fs            = boost::filesystem;
-    const fs::path existing = nearest_existing_ancestor(candidate);
-    if (existing.empty())
-        return false;
-
+    namespace fs = boost::filesystem;
     boost::system::error_code ec;
-    for (fs::path p = existing;;) {
+    // Spelled out from the root: "name", "\name" and "C:name" lie below folders their own text does not show.
+    fs::path full = fs::system_complete(candidate, ec);
+    if (ec)
+        full = candidate;
+    for (fs::path p = nearest_existing_ancestor(full); !p.empty(); p = folder_above(p)) {
         ec.clear();
         if (fs::equivalent(p, ultranet, ec) && !ec)
             return true;
-        fs::path parent = p.parent_path();
-        if (parent.empty() || parent == p)
-            break;
-        p = std::move(parent);
     }
     return false;
 }
