@@ -222,6 +222,15 @@ Vec3d turned_about(const Vec3d& from, const Vec3d& center, const Vec3d& axis, do
     return center + Eigen::AngleAxisd(degrees * M_PI / 180., unit) * arm;
 }
 
+Vec3d short_angles(const Vec3d& degrees)
+{
+    const auto  wrap  = [](double d) { return std::remainder(d, 360.); };
+    const Vec3d as_is(wrap(degrees.x()), wrap(degrees.y()), wrap(degrees.z()));
+    // Rz * Ry * Rx: the same turn is also (x + 180, 180 - y, z + 180).
+    const Vec3d other(wrap(degrees.x() + 180.), wrap(180. - degrees.y()), wrap(degrees.z() + 180.));
+    return other.cwiseAbs().sum() + 1e-6 < as_is.cwiseAbs().sum() ? other : as_is;
+}
+
 std::string handle_name(const std::string& gizmo, int id)
 {
     const std::vector<std::string>* names = handle_names(gizmo);

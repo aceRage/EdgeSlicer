@@ -74,6 +74,10 @@ std::vector<ScreenPoint> drag_moves(const std::vector<ScreenPoint>& stops, int s
 // axis, and brought to `reach` ring radii from the center (0: as far as it was).
 Vec3d turned_about(const Vec3d& from, const Vec3d& center, const Vec3d& axis, double degrees, double reach, double radius);
 
+// Degrees about x, y and z as Geometry::extract_rotation() gives them, as the smaller of the two triples that mean the
+// same turn: (180, -180, 150) is (0, 0, -30).
+Vec3d short_angles(const Vec3d& degrees);
+
 // ---- handles ----------------------------------------------------------------------------------
 
 // The name of handle `id` of the tool `gizmo` ("move", "rotate", "scale"): "x", "+x", "-x-y"; a number for any other.

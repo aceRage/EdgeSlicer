@@ -646,7 +646,7 @@ Snapshot take_snapshot(GLCanvas3D& canvas, Plater& plater)
 
 json place_json(const Geometry::Transformation& t)
 {
-    return {{"offset", vec_json(t.get_offset())}, {"rotation", vec_json(t.get_rotation() * (180. / PI))}, {"scale", vec_json(t.get_scaling_factor())}};
+    return {{"offset", vec_json(t.get_offset())}, {"rotation", vec_json(short_angles(t.get_rotation() * (180. / PI)))}, {"scale", vec_json(t.get_scaling_factor())}};
 }
 
 void placed_changes(const std::vector<Snapshot::Placed>& before, const std::vector<Snapshot::Placed>& after, const json& what, const char* key, json& out)
@@ -945,7 +945,7 @@ void send_gesture(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gestu
         press(1, "up", false);
         press(2, "double click", true);
     }
-    if (g.places.size() > 1)
+    if (g.places.size() > 1) {
         for (const ScreenPoint& to : run->moves) {
             wait_ms(ctx, g.step_ms);
             ctx.run_ui([run, &g, to]() -> json {
@@ -953,6 +953,14 @@ void send_gesture(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gestu
                 return {};
             });
         }
+        // A hand comes to rest in moves of less than a pixel, and the rotate and scale tools apply the angle or size
+        // of the move before (GLGizmoRotate3D::on_mouse(), GLGizmoScale3D::on_mouse()): without another move at the
+        // last place they would stay one of these steps short.
+        ctx.run_ui([run, &g]() -> json {
+            move_to(*run, g, run->moves.back());
+            return {};
+        });
+    }
     wait_ms(ctx, g.hold_ms);
     press(1, "up", false);
     ctx.run_ui([run, &g]() -> json {
@@ -980,7 +988,8 @@ ToolResult perform(ToolContext& ctx, const Gesture& g)
     }
 
     // The canvas's own events (a selection to the object list, a drag's end) are in the queue before each of these
-    // closures; an airbrush stroke is baked in the background and lands later.
+    // closures; an airbrush stroke is baked in the background and lands later, and a button may have started a job
+    // (arrange, orient).
     AutomationRuntime& runtime = ctx.runtime();
     bool               settled = false, dialog = false;
     int                quiet = 0;
@@ -994,7 +1003,7 @@ ToolResult perform(ToolContext& ctx, const Gesture& g)
             if (GLCanvas3D::is_frame_in_progress())
                 return {{"pending", true}};
             draw(*canvas);
-            return {{"pending", canvas->get_gizmos_manager().paint_pending()}};
+            return {{"pending", canvas->get_gizmos_manager().paint_pending() || !ui_plater().get_ui_job_worker().is_idle()}};
         });
         dialog = now.value("dialog", false);
         quiet  = now.value("pending", false) ? 0 : quiet + 1;
@@ -1103,7 +1112,8 @@ Gesture read_common(const json& args)
 }
 
 const char* const kReplyHelp =
-    "The reply comes once the view has taken everything and is drawn again (`settled`; an airbrush stroke is waited for until it is in the model): "
+    "The reply comes once the view has taken everything and is drawn again (`settled`; an airbrush stroke and a job a button "
+    "started, like arrange, are waited for, at most 20 s): "
     "`landed_on` what the press met, `changes` what is different (moved: offset, rotation in degrees and scale before and after; painted: per state "
     "triangle_count, area and box; selection; camera; tool), `undo` the steps added. ";
 const char* const kRefusalHelp =

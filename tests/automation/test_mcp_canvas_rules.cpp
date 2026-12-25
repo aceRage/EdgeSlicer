@@ -177,6 +177,20 @@ TEST_CASE("canvas drag: a turn about a ring", "[Mcp][McpCanvas]")
     CHECK_THAT(other_way.y(), WithinAbs(88.5, 1e-9));
 }
 
+TEST_CASE("canvas drag: a turn reads as its shorter angles", "[Mcp][McpCanvas]")
+{
+    const auto same = [](const Vec3d& given, const Vec3d& wanted) {
+        const Vec3d got = short_angles(given);
+        INFO(got.transpose());
+        CHECK((got - wanted).norm() < 1e-9);
+    };
+    same({180., -180., 150.}, {0., 0., -30.});
+    same({0., 0., 300.}, {0., 0., -60.});
+    same({0., 0., 30.}, {0., 0., 30.});
+    same({90., 0., 0.}, {90., 0., 0.});
+    same({10., 20., 30.}, {10., 20., 30.});
+}
+
 TEST_CASE("canvas handles: names of the move, rotate and scale tools", "[Mcp][McpCanvas]")
 {
     CHECK(handle_name("move", 0) == "x");
