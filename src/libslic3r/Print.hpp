@@ -1200,10 +1200,12 @@ struct FakeWipeTower
     float depth;
     std::vector<std::pair<float, float>> z_and_depth_pairs;
     float brim_width;
-    float rotation_angle;
+    float rotation_angle { 0.f };
     float cone_angle;
     Vec2d plate_origin;
     std::map<float, Polylines> outer_wall;
+    // A Type 1 tower's wall without ribs, for the conflict check only: outer_wall also trims the object brims.
+    std::map<float, Polylines> plain_wall;
 
     void set_fake_extrusion_data(Vec2f p, float w, float h, float lh, float d, float bd, Vec2d o)
     {

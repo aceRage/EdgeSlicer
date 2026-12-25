@@ -1278,6 +1278,94 @@ TEST_CASE("The conflict check finds a Type 2 tower under an object on every plat
 
 namespace {
 
+struct TowerBlockSlice
+{
+    bool  conflict = false;
+    bool  with_tower = false;
+    Vec2d min, max; // the tower's wall in the tower's own frame
+};
+
+// Two filaments, a tower with its corner at (80, 80) and, unless its size is zero, a block standing with its corner at `at`.
+TowerBlockSlice slice_block_at_tower(const std::string &type, const std::string &wall, const std::string &rotation, const Vec2d &at, const Vec2d &size)
+{
+    DynamicPrintConfig config = cone_reservation_config(wall.c_str(), "0");
+    config.set_deserialize_strict({ { "wipe_tower_type", type }, { "wipe_tower_x", "80" }, { "wipe_tower_rotation_angle", rotation } });
+    Print print;
+    Model model;
+    if (size.x() > 0.) {
+        ModelObject *block = model.add_object();
+        block->name        = "block.stl";
+        block->add_volume(make_cube(size.x(), size.y(), 8.));
+        block->add_instance()->set_offset(Vec3d(at.x(), at.y(), 0.));
+        block->ensure_on_bed();
+    }
+    load_cube_and_pillar(print, model, config, Vec3d::Zero(), Vec3d(100., 20., 0.));
+    print.process();
+    REQUIRE(print.has_wipe_tower());
+    REQUIRE(print.wipe_tower_type() == (type == "type1" ? WipeTowerType::Type1 : WipeTowerType::Type2));
+
+    TowerBlockSlice out;
+    out.conflict = print.get_conflict_result().has_value();
+    if (out.conflict)
+        out.with_tower = print.get_conflict_result()->_objName1 == "WipeTower" && print.get_conflict_result()->_objName2 == "block.stl";
+    out.min = Vec2d::Zero();
+    out.max = Vec2d(print.wipe_tower_data().width, print.wipe_tower_data().depth);
+    if (const auto &walls = print.get_fake_wipe_tower().outer_wall; ! walls.empty()) {
+        const BoundingBox bbox = get_extents(walls.rbegin()->second.front());
+        out.min = unscaled(bbox.min);
+        out.max = unscaled(bbox.max);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("The conflict check finds an object in the prime tower whatever its wall", "[Wipe][WipeTower][Regression]")
+{
+    const auto [type, wall] = GENERATE(table<std::string, std::string>({
+        { "type1", "rectangle" }, { "type1", "cone" }, { "type1", "rib" }, { "type2", "rectangle" }, { "type2", "rib" } }));
+    CAPTURE(type, wall);
+    const TowerBlockSlice alone = slice_block_at_tower(type, wall, "0", Vec2d::Zero(), Vec2d::Zero());
+    CHECK_FALSE(alone.conflict);
+    const Vec2d corner(80., 80.);
+    const Vec2d centre = corner + 0.5 * (alone.min + alone.max);
+    CAPTURE(alone.min, alone.max);
+    REQUIRE((alone.max - alone.min).minCoeff() > 6.);
+
+    // Wholly inside, then through the left wall.
+    const TowerBlockSlice inside = slice_block_at_tower(type, wall, "0", centre - Vec2d(2., 2.), Vec2d(4., 4.));
+    CHECK(inside.conflict);
+    CHECK(inside.with_tower);
+    const TowerBlockSlice across = slice_block_at_tower(type, wall, "0", Vec2d(corner.x() + alone.min.x() - 5., centre.y() - 2.), Vec2d(10., 4.));
+    CHECK(across.conflict);
+    CHECK(across.with_tower);
+}
+
+TEST_CASE("An object beside a Type 1 tower without ribs has no conflict with it", "[Wipe][WipeTower][Regression]")
+{
+    const std::string wall = GENERATE(as<std::string>{}, "rectangle", "cone");
+    const double      gap  = GENERATE(0., 1.); // on the tower's 3 mm brim, as before
+    CAPTURE(wall, gap);
+    const TowerBlockSlice alone = slice_block_at_tower("type1", wall, "0", Vec2d::Zero(), Vec2d::Zero());
+    const Vec2d           size(10., 10.);
+    CHECK_FALSE(slice_block_at_tower("type1", wall, "0", Vec2d(80. - gap - size.x(), 80.), size).conflict);
+    CHECK_FALSE(slice_block_at_tower("type1", wall, "0", Vec2d(80. + alone.max.x() + gap, 80.), size).conflict);
+    CHECK_FALSE(slice_block_at_tower("type1", wall, "0", Vec2d(80., 80. - gap - size.y()), size).conflict);
+    CHECK_FALSE(slice_block_at_tower("type1", wall, "0", Vec2d(80., 80. + alone.max.y() + gap), size).conflict);
+}
+
+TEST_CASE("The conflict check finds a turned Type 2 tower where it prints", "[Wipe][WipeTower][Regression]")
+{
+    const TowerBlockSlice alone  = slice_block_at_tower("type2", "rectangle", "90", Vec2d::Zero(), Vec2d::Zero());
+    const Vec2d           centre = 0.5 * (alone.min + alone.max);
+    // Turned a quarter about its corner: (x, y) prints at (-y, x).
+    const Vec2d           size(4., 4.);
+    CHECK(slice_block_at_tower("type2", "rectangle", "90", Vec2d(80. - centre.y(), 80. + centre.x()) - 0.5 * size, size).with_tower);
+    CHECK_FALSE(slice_block_at_tower("type2", "rectangle", "90", Vec2d(80. + centre.x(), 80. + centre.y()) - 0.5 * size, size).conflict);
+}
+
+namespace {
+
 // The points of the first wipe after each prime tower region, in G-code coordinates.
 std::vector<Vec2d> wipes_after_tower(const std::string &gcode)
 {
