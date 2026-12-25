@@ -180,6 +180,14 @@ static std::string stamp(long long unix_seconds)
 
 // ------------------------------------------------------------------- meta ----
 
+int gcode_tool_of(const std::vector<int>& tool_filaments, int filament)
+{
+    for (size_t t = 0; t < tool_filaments.size(); ++t)
+        if (tool_filaments[t] == filament)
+            return (int) t == filament ? -1 : (int) t;
+    return -1;
+}
+
 Meta meta_for_plate(int plate, const std::string& mode)
 {
     // Shared, not captured by reference: a call that times out leaves the lambda queued, and it
@@ -196,10 +204,10 @@ Meta meta_for_plate(int plate, const std::string& mode)
         m.project_path  = plater->get_project_filename().ToUTF8().data();
         if (auto* model = bundle->printers.get_edited_preset().config.option<ConfigOptionString>("printer_model"))
             m.printer_model = model->value;
-        // Work List (PR 4): the nozzle of every extruder, as the printer preset slices for it.
-        if (auto* nozzles = bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter"))
-            for (double d : nozzles->values)
-                if (std::isfinite(d) && d > 0) m.nozzle_diameters.push_back(d);
+        // Work List (PR 4): the nozzle of every extruder, as the plate is sliced for it: the printer
+        // preset's, or the size this project gives the tool.
+        for (double d : bundle->effective_nozzle_diameters())
+            if (std::isfinite(d) && d > 0) m.nozzle_diameters.push_back(d);
 
         PartPlateList& plates = plater->get_partplate_list();
         const int      index  = (plate >= 0 && plate < plates.get_plate_count()) ? plate : plates.get_curr_plate_index();
@@ -233,6 +241,7 @@ Meta meta_for_plate(int plate, const std::string& mode)
                 f.colour       = kv.first < colours.size() ? colours[kv.first] : "";
                 const double d = kv.first < density.size() ? density[kv.first] : 1.24;
                 f.grams        = kv.second / 1000.0 * d;
+                f.tool         = gcode_tool_of(p->get_slice_result()->output_tool_filaments, f.index);
                 m.estimated_weight_g += f.grams;
                 m.filaments.push_back(f);
             }
@@ -280,8 +289,10 @@ json sidecar_json(const Meta& m)
     j["mode"]          = m.mode;
     j["sent_name"]     = m.file_name; // the name the printer was given, before the archive tidied it
     j["filaments"]     = json::array();
-    for (const Filament& f : m.filaments)
+    for (const Filament& f : m.filaments) {
         j["filaments"].push_back({ { "index", f.index }, { "type", f.type }, { "colour", f.colour }, { "grams", f.grams } });
+        if (f.tool >= 0) j["filaments"].back()["tool"] = f.tool;
+    }
     if (m.estimated_time_s > 0)     j["estimated_time_s"] = m.estimated_time_s;
     if (m.estimated_weight_g > 0.0) j["estimated_weight_g"] = m.estimated_weight_g;
     if (!m.mapping.empty())         j["mapping"] = m.mapping;

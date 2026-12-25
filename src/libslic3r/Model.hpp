@@ -74,6 +74,7 @@ class ModelWipeTower;
 class Print;
 class SLAPrint;
 class TriangleSelector;
+struct TexturedMesh;
 //BBS: add Preset
 class Preset;
 class BBLProject;
@@ -1344,7 +1345,8 @@ private:
     std::shared_ptr<const TriangleMesh> m_convex_hull;
     //BBS: add convex hull 2d related logic
     mutable Polygon                     m_convex_hull_2d; //BBS, used for convex_hell_2d acceleration
-    mutable Transform3d                 m_cached_trans_matrix; //BBS, used for convex_hell_2d acceleration
+    // Read before the first hull is made. Eigen leaves it uninitialized by default, and its SVD never returns for some junk.
+    mutable Transform3d                 m_cached_trans_matrix { Transform3d::Identity() }; //BBS, used for convex_hell_2d acceleration
     mutable Polygon                     m_cached_2d_polygon;   //BBS, used for convex_hell_2d acceleration
     Geometry::Transformation        	m_transformation;
 
@@ -1907,6 +1909,11 @@ public:
     // Showcase tab: the per-plate presentation scenes and their images (Metadata/showcase/ in the
     // 3MF). A plain value member like image_assets: no object id, not part of undo/redo.
     Showcase::Project showcase;
+
+    // Texture-to-Multicolor: FBX (Assimp) textured mesh captured at import; consumed by
+    // TextureImportDialog in Plater. glTF/OBJ keep the existing cgltf + ObjColorDialog path in v1
+    // and do not set this field.
+    std::shared_ptr<TexturedMesh> texture_mesh;
 
     //makerlab information
     std::string mk_name;

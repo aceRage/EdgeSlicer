@@ -15,12 +15,6 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 
-// Orca #14080: smooth normals (Preferences > Graphics).
-#if defined(L)
-#undef L
-#endif
-#include <igl/per_corner_normals.h>
-
 #include <glad/gl.h>
 
 namespace Slic3r {
@@ -437,19 +431,15 @@ void GLModel::init_from(const indexed_triangle_set& its)
                                             gui_app->app_config->get_bool(SETTING_OPENGL_PHONG_SMOOTH_NORMALS);
 
     if (smooth_normals_enabled) {
-        // Use per-corner smooth normals (via IGL): faces meeting at less than 5 degrees share their normal.
-        using MapMatrixXfUnaligned = Eigen::Map<const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor | Eigen::DontAlign>>;
-        using MapMatrixXiUnaligned = Eigen::Map<const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor | Eigen::DontAlign>>;
-        Eigen::MatrixXd vertices = MapMatrixXfUnaligned(its.vertices.front().data(), Eigen::Index(its.vertices.size()), 3).cast<double>();
-        Eigen::MatrixXi indices = MapMatrixXiUnaligned(its.indices.front().data(), Eigen::Index(its.indices.size()), 3);
-        Eigen::MatrixXd corner_normals;
-        igl::per_corner_normals(vertices, indices, 5.0, corner_normals);
+        // Per-corner smooth normals: faces meeting at less than 5 degrees share their normal.
+        // Mesh files often keep three decimals.
+        const std::vector<Vec3f> corner_normals = its_smooth_corner_normals(its, 5.0, 0.001);
 
         unsigned int vertices_counter = 0;
         for (uint32_t i = 0; i < its.indices.size(); ++i) {
             const stl_triangle_vertex_indices face = its.indices[i];
             for (size_t j = 0; j < 3; ++j) {
-                const Vec3f normal = corner_normals.row(Eigen::Index(i * 3 + j)).cast<float>();
+                const Vec3f normal = corner_normals[i * 3 + j];
                 data.add_vertex(its.vertices[face[j]], normal);
             }
             data.add_triangle(vertices_counter, vertices_counter + 1, vertices_counter + 2);

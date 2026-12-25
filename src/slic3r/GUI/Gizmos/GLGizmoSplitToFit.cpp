@@ -668,8 +668,8 @@ void GLGizmoSplitToFit::sync_grabbers()
     for (size_t i = 0; i < m_plan.planes.size(); ++i) {
         const int a           = m_plan.planes[i].axis;
         Grabber  &g           = m_grabbers[i];
-        g.color               = AXES_COLOR[size_t(a)];
-        g.hover_color         = AXES_HOVER_COLOR[size_t(a)];
+        g.color               = axis_color(size_t(a));
+        g.hover_color         = axis_hover_color(size_t(a));
         // The arrows show the one direction the handle moves in.
         static const EGrabberExtension ext[3] = { EGrabberExtension(int(EGrabberExtension::PosX) | int(EGrabberExtension::NegX)),
                                                   EGrabberExtension(int(EGrabberExtension::PosY) | int(EGrabberExtension::NegY)),
@@ -1229,6 +1229,11 @@ void GLGizmoSplitToFit::on_render()
     // P3: the plane handles, on top of the scene (picking agrees, see on_register_raycasters_for_picking()).
     if (!m_grabbers.empty() && m_grabbers.size() == m_plan.planes.size()) {
         update_grabbers();
+        // the color set can change without a new plan, see sync_grabbers()
+        for (size_t i = 0; i < m_grabbers.size(); ++i) {
+            m_grabbers[i].color       = axis_color(size_t(m_plan.planes[i].axis));
+            m_grabbers[i].hover_color = axis_hover_color(size_t(m_plan.planes[i].axis));
+        }
         glsafe(::glClear(GL_DEPTH_BUFFER_BIT));
         render_grabbers(0, m_grabbers.size() - 1, 0.f, false);
     }

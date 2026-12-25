@@ -30,7 +30,7 @@
 		"Direct Drive Standard"
 	],
 	"print_settings_id": "",
-	"sparse_infill_pattern": "adaptivecubic",
+	"sparse_infill_pattern": "crosshatch",
 	"sparse_infill_speed": "100",
 	"support_style": "default",
 	"support_type": "tree(auto)",
