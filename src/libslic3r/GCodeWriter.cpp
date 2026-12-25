@@ -1636,6 +1636,7 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
         }
         // Neutral blocks: see the header.
         double retract_after = 0., retract_after_restart_extra = 0.;
+        bool   retract_after_toolchange = false;
         if (m_neutral_object_blocks) {
             m_object_block_give_back = 0.;
             gcode += this->retract_at_object_block_end();
@@ -1647,6 +1648,8 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
                 } else if (m_object_blocks_both_ways && give_back < -EPSILON) {
                     retract_after               = m_extruder->retracted();
                     retract_after_restart_extra = m_extruder->restart_extra();
+                    // A tool change's extra length still to be primed: the next travel must not replace it with its own.
+                    retract_after_toolchange    = m_extruder->toolchange_restart_extra() != 0.;
                     gcode += this->unretract_to(m_object_block_start_retracted, "back to the retraction at the start of the object");
                 }
             }
@@ -1661,7 +1664,7 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
         if (!this->config.use_relative_e_distances)
             gcode += reset_e(true);
         if (retract_after > 0.)
-            gcode += this->_retract(retract_after, retract_after_restart_extra, "retract as the next object asks");
+            gcode += this->_retract(retract_after, retract_after_restart_extra, "retract as the next object asks", retract_after_toolchange);
     }
 }
 
