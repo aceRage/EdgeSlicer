@@ -88,7 +88,7 @@ const PanelTab* shown_tab(const std::vector<PanelTab>& tabs)
     return nullptr;
 }
 
-// The pages a tab's strip shows, in strip order, with each page's own title.
+// The pages a tab's page list shows (TabCtrl, or its drop-down form TabDropDown), in its order, with each page's own title.
 std::vector<PageName> strip_pages(Tab& tab)
 {
     std::vector<PageName> out;
@@ -268,8 +268,8 @@ void register_reach_tools(CommandCatalog& catalog)
         "settings_list_pages", L("List settings pages"),
         "The Process panel of the sidebar: `region` (global, the process preset; objects, the settings of what the object "
         "list has selected), `shown` (the settings tab on screen: process, object, part, height_range or plate; null when "
-        "Objects has nothing selected), `page` (the page picked on its strip) and `tabs`: each tab's strip of pages "
-        "(index, `title` as settings_page_select takes it, `label` as the strip shows it), the page picked, whether it is "
+        "Objects has nothing selected), `page` (the page picked in its page list) and `tabs`: each tab's list of pages, "
+        "whether it is open or closed (index, `title` as settings_page_select takes it, `label` as the page list shows it), the page picked, whether it is "
         "shown and, for the object tabs, `has_target` (it holds an object's, part's or range's settings). It only reads; "
         "widget_list then reads the rows of the page on screen.",
         object_schema({{"type", tab_prop}}),
@@ -285,8 +285,8 @@ void register_reach_tools(CommandCatalog& catalog)
         "Show a page of the Process panel, as clicks do: `region` turns its Global / Objects switch; `object` (index in "
         "object_list) selects that object's row in the object list, with `part` (its index in the object; an object of "
         "one part has no part rows) a part's or modifier's row, or with `min_z` and `max_z` a height range's row; "
-        "`page` then picks a tab of the strip by its title or label, any case (Quality, Strength, Speed, Support, "
-        "Multimaterial, Others, ...). An object row turns the switch to Objects unless `region` says otherwise. Nothing "
+        "`page` then picks a page of the page list by its title or label, any case (Quality, Strength, Speed, Support, "
+        "Multimaterial, Others, Filament, ...). An object row turns the switch to Objects unless `region` says otherwise. Nothing "
         "changes a setting. The page draws a moment later: read it with settings_list_pages and widget_list. Refused: "
         "no_such_page (the reply lists the pages), not_shown (Objects with nothing selected has no page to pick). The "
         "sidebar shows on Prepare and Preview; from another tab this shows Prepare.",
