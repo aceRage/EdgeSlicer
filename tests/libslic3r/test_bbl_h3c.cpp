@@ -689,7 +689,7 @@ RackPrint slice_rack_plate(const RackPlate &plate)
         object->ensure_on_bed();
         if (i == 1 && !plate.object_retraction.empty()) {
             DynamicPrintConfig own;
-            own.set_deserialize_strict({ { "obj_retraction_length", plate.object_retraction }, { "obj_z_hop", "0" }, { "obj_wipe", "1" },
+            own.set_deserialize_strict({ { "obj_retraction_length", plate.object_retraction }, { "obj_z_hop", "0" }, { "obj_wipe", "on" },
                                          { "obj_retract_before_wipe", "50%" } });
             object->config.apply(own);
         }
@@ -969,6 +969,8 @@ TEST_CASE("Rack hotends: print by object heats every filament of a cube to that 
         const std::string code = line.substr(0, line.find(';'));
         if (code[0] == 'T' && code.size() > 1 && std::isdigit((unsigned char) code[1]) && std::atoi(code.c_str() + 1) < 2)
             filament = std::atoi(code.c_str() + 1);
+        else if (line.rfind(";VM109 S", 0) == 0)
+            target[filament] = std::atoi(line.c_str() + 8); // a change's own wait, read by the printer: the pre-heat stops 10 C short of it
         else if (code.rfind("M104", 0) == 0 || code.rfind("M109", 0) == 0) {
             const size_t s = code.find(" S"), i = code.find(" I");
             if (s != std::string::npos)
