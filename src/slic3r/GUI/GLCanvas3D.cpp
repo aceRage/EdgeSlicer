@@ -7294,7 +7294,7 @@ void GLCanvas3D::force_set_focus() {
 
 void GLCanvas3D::on_set_focus(wxFocusEvent& evt)
 {
-    if (!wxGetKeyState(WXK_CONTROL))
+    if (!canvas_key_down(WXK_CONTROL))
         ctrl_key_released();
     m_tooltip_enabled = false;
     if (m_canvas_type == ECanvasType::CanvasPreview) {
