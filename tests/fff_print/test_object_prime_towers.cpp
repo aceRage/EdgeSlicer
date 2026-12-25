@@ -23,6 +23,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // Per-object prime towers, PR 3 and PR 4 (tests/design_per_object_prime_towers.md): with prime_tower_per_object on a plate
@@ -220,6 +221,47 @@ TowerMoves tower_moves(const std::string &block)
             out.box.merge(Vec2d(x, y));
             out.max_z = std::max(out.max_z, z);
             ++out.extrusions;
+        }
+    }
+    return out;
+}
+
+// Where a block prints its outer walls, and how much filament they take (the relative E of the moves).
+struct WallMoves
+{
+    BoundingBoxf box;
+    double       e = 0.;
+};
+
+WallMoves outer_wall_moves(const std::string &block)
+{
+    WallMoves          out;
+    bool               in_wall = false;
+    std::istringstream lines(block);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0) {
+            in_wall = line.find("Outer wall") != std::string::npos;
+            continue;
+        }
+        if (!in_wall || line.rfind("G1 ", 0) != 0)
+            continue;
+        if (const size_t comment = line.find(';'); comment != std::string::npos)
+            line.resize(comment);
+        std::istringstream words(line);
+        bool               has_x = false, has_y = false;
+        double             x = 0., y = 0., e = 0.;
+        for (std::string word; words >> word;) {
+            const double value = std::atof(word.c_str() + 1);
+            switch (word.front()) {
+            case 'X': x = value; has_x = true; break;
+            case 'Y': y = value; has_y = true; break;
+            case 'E': e = value; break;
+            default: break;
+            }
+        }
+        if (has_x && has_y && e > 0.) {
+            out.box.merge(Vec2d(x, y));
+            out.e += e;
         }
     }
     return out;
@@ -575,6 +617,46 @@ TEST_CASE("Object towers: two copies of one object get a tower each", "[ObjectTo
     const std::string gcode = Test::gcode(print);
     for (const std::string &block : blocks_of(gcode))
         CHECK(count_of(block, TOWER_START) > 0);
+}
+
+// Every copy printed in every copy's turn: the tower next to a block re-sorted the block's instances by all copies.
+TEST_CASE("Object towers: a block prints its own copy and no other (copies of one object)", "[ObjectTowers]")
+{
+    const Machine *machine = GENERATE(&U1, &X1C, &Voron);
+    const int      copies  = GENERATE(2, 1);
+    INFO(machine->printer << ", " << copies << " copies");
+    const double first_x = machine->bed_center.x() - (copies == 1 ? 0. : 55.);
+    // The walls' filament per block, without towers and with one per copy.
+    std::vector<double> plain;
+    for (const bool per_object : { false, true }) {
+        INFO("prime tower per object " << per_object);
+        Print        print;
+        Model        model;
+        ModelObject *object = add_cube(model, "twin", 2);
+        place(object, Vec2d(first_x, machine->bed_center.y()));
+        if (copies == 2)
+            object->add_instance()->set_offset(Vec3d(first_x + 110., machine->bed_center.y(), object->instances.front()->get_offset().z()));
+        process(print, model, machine_config(*machine, per_object, true, per_object), *machine);
+        REQUIRE(print.objects().size() == 1);
+        // One copy has the plate tower, several have one each.
+        CHECK(print.has_wipe_tower() == (per_object && copies == 1));
+        CHECK(print.object_wipe_towers().size() == (per_object && copies == 2 ? 2 : 0));
+        const std::vector<std::string> blocks = blocks_of(Test::gcode(print));
+        REQUIRE(blocks.size() == size_t(copies));
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            INFO("block " << i);
+            const WallMoves walls = outer_wall_moves(blocks[i]);
+            REQUIRE(walls.e > 0.);
+            const Vec2d at(first_x + 110. * double(i), machine->bed_center.y());
+            INFO("walls " << walls.box.min.transpose() << " - " << walls.box.max.transpose() << ", copy at " << at.transpose());
+            // 20 mm cubes, 110 mm apart; the X1C's nozzle offset moves its walls by 2 mm.
+            CHECK(BoundingBoxf(at - Vec2d(14., 14.), at + Vec2d(14., 14.)).contains(walls.box));
+            if (!per_object)
+                plain.push_back(walls.e);
+            else
+                CHECK(walls.e == Approx(plain[i]).epsilon(0.01));
+        }
+    }
 }
 
 TEST_CASE("Object towers: a tower follows its copy when the copy moves", "[ObjectTowers]")
@@ -1203,4 +1285,68 @@ TEST_CASE("Object towers: a tall copy's tower does not break the rod order (owne
         const StringObjectException error = apply_validate(print, model, cfg, U1);
         CHECK_FALSE(error.string.empty());
     }
+}
+
+// Flush into infill / objects needs the plate's tower. In a copy's own turn nothing is flushed into it, yet the tool order
+// left out the filaments of all it might have taken: the second object printed in the first one's.
+TEST_CASE("By object without a plate tower, flush into infill and objects changes no filament", "[ObjectTowers][FlushInto]")
+{
+    // Extruding moves per block, tool and feature, the prime tower's left out.
+    using Uses             = std::map<std::tuple<size_t, int, std::string>, size_t>;
+    const auto uses_of     = [](const std::string &gcode) {
+        Uses               out;
+        size_t             block = 0;
+        int                tool  = 0;
+        std::string        type;
+        std::istringstream lines(gcode);
+        for (std::string line; std::getline(lines, line);) {
+            if (line.find("move to origin position for next object") != std::string::npos)
+                ++block;
+            if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0)
+                type = line.substr(line.find(':') + 1);
+            else if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9') {
+                if (const int t = std::atoi(line.c_str() + 1); t < 2) // Bambu templates use T255 and T1000
+                    tool = t;
+            } else if (line.rfind("G1 ", 0) == 0 && line.find(" X") != std::string::npos && line.find(" E") != std::string::npos &&
+                       line.find(" E-") == std::string::npos && type.find("rime tower") == std::string::npos && !type.empty() &&
+                       type.find("Custom") == std::string::npos)
+                ++out[{ block, tool, type }];
+        }
+        return out;
+    };
+    const Machine *machine    = GENERATE(&U1, &X1C);
+    const bool     per_object = GENERATE(false, true);
+    INFO(machine->printer << ", prime tower per object " << per_object);
+    const auto slice = [&](const char *key) {
+        Print print;
+        Model model;
+        // One object of two colours, and one all in filament 2.
+        add_row(model, *machine, { 2, 2 }, 110.);
+        model.objects.back()->config.set("wall_filament", 2);
+        DynamicPrintConfig cfg = machine_config(*machine, per_object, true, per_object);
+        // One shell layer each, so the 1 mm cubes have sparse infill for a flush to take.
+        cfg.set_deserialize_strict({ { "flush_into_support", "0" }, { "sparse_infill_density", "20%" },
+                                     { "top_shell_layers", "1" }, { "bottom_shell_layers", "1" },
+                                     { "top_shell_thickness", "0" }, { "bottom_shell_thickness", "0" } });
+        if (key != nullptr)
+            cfg.set_deserialize_strict({ { key, "1" } });
+        process(print, model, cfg, *machine);
+        REQUIRE_FALSE(print.has_wipe_tower());
+        CHECK(print.object_wipe_towers().size() == (per_object ? 1 : 0));
+        return uses_of(Test::gcode(print));
+    };
+    const Uses off = slice(nullptr);
+    size_t     first[2] = { 0, 0 }, second[2] = { 0, 0 }, sparse = 0;
+    for (const auto &[use, moves] : off) {
+        (std::get<0>(use) == 0 ? first : second)[std::get<1>(use)] += moves;
+        if (std::get<2>(use).find("Sparse infill") != std::string::npos)
+            sparse += moves;
+    }
+    REQUIRE(sparse > 0);
+    CHECK(first[0] > 0);
+    CHECK(first[1] > 0);
+    CHECK(second[0] == 0);
+    CHECK(second[1] > 0);
+    CHECK(slice("flush_into_objects") == off);
+    CHECK(slice("flush_into_infill") == off);
 }

@@ -9502,7 +9502,7 @@ LayerResult GCode::process_layer(const Print& print,
             if (print_object == nullptr)
                 continue;
 
-            const size_t layer_id = size_t(layer_to_print.object_layer->id());
+            const size_t layer_id = local_z_layer_id(*layer_to_print.object_layer);
             const auto& intervals = print_object->local_z_intervals();
             const auto& plans     = print_object->local_z_sublayer_plan();
             if (intervals.empty() || plans.empty())
@@ -9656,7 +9656,7 @@ LayerResult GCode::process_layer(const Print& print,
             const PrintObject* print_object = layer_to_print.original_object != nullptr ? layer_to_print.original_object : layer_to_print.object();
             if (print_object == nullptr)
                 continue;
-            const size_t layer_id = size_t(layer_to_print.object_layer->id());
+            const size_t layer_id = local_z_layer_id(*layer_to_print.object_layer);
             const auto& intervals = print_object->local_z_intervals();
             auto it_interval = std::find_if(intervals.begin(), intervals.end(), [layer_id](const LocalZInterval& interval) {
                 return interval.layer_id == layer_id;
@@ -10306,6 +10306,15 @@ LayerResult GCode::process_layer(const Print& print,
                         // This extrusion is part of certain Region, which tells us which extruder should be used for it:
                         int correct_extruder_id = configured_extruder_id(entity_type, *filtered_extrusions, region);
 
+                        // Walls are cut into filaments (image row, outer wall filament, wall pattern) unless some
+                        // copy prints them whole with another filament to take a flush. Per collection: a flush
+                        // into the infill or into another object leaves these walls alone.
+                        const bool splits_walls =
+                            entity_type == ObjectByExtruder::Island::Region::PERIMETERS &&
+                            !(is_anything_overridden && const_cast<LayerTools&>(layer_tools)
+                                                            .wiping_extrusions()
+                                                            .is_overridden_in_any_copy(filtered_extrusions, layer_to_print.original_object));
+
                         // Phase 4 (image row on WALLS): an ImageWeighted row bound to this
                         // region's wall filament dithers the OUTER perimeter (and, when the
                         // region has more than one wall loop, the first inner one) into short
@@ -10322,8 +10331,7 @@ LayerResult GCode::process_layer(const Print& print,
                         // here also means sampling AFTER fuzzy skin (applied inside
                         // PerimeterGenerator), so run boundaries land on the jittered geometry
                         // the nozzle really follows. See src/libslic3r/ImageRowWalls.hpp.
-                        if (!is_anything_overridden &&
-                            entity_type == ObjectByExtruder::Island::Region::PERIMETERS &&
+                        if (splits_walls &&
                             layer_tools.extruder_override == 0) {
                             // Phase 5a: the PrintObject's own region (layerm->region()), not the
                             // print-wide one, so the owning volume and a painted sub-region's
@@ -10480,8 +10488,7 @@ LayerResult GCode::process_layer(const Print& print,
 
                         // Ultra: outer walls may print with their own filament - split the island's
                         // perimeter collection into outer/inner sub-collections, one per extruder.
-                        if (!is_anything_overridden &&
-                            entity_type == ObjectByExtruder::Island::Region::PERIMETERS &&
+                        if (splits_walls &&
                             layer_tools.outer_wall_filament(region) != layer_tools.wall_filament(region)) {
                             auto entity_is_outer = [](const ExtrusionEntity* e) -> bool {
                                 auto paths_outer = [](const ExtrusionPaths& paths, int inset_idx) -> bool {
@@ -10537,8 +10544,7 @@ LayerResult GCode::process_layer(const Print& print,
                                                                                    : layer_tools.wall_filament(region));
                         }
 
-                        if (!is_anything_overridden &&
-                            entity_type == ObjectByExtruder::Island::Region::PERIMETERS &&
+                        if (splits_walls &&
                             layer_tools.mixed_mgr != nullptr &&
                             layer_tools.num_physical > 0 &&
                             correct_extruder_id >= 0) {
@@ -11511,8 +11517,11 @@ LayerResult GCode::process_layer(const Print& print,
             continue;
 
         // BBS: ordering instances by extruder
+        // Not in a copy's own turn (single_object_instance_idx set): the ordering names every copy of the object, so each
+        // turn printed them all when the copies have prime towers of their own.
         std::vector<InstanceToPrint> instances_to_print;
-        bool                         has_prime_tower = this->prime_tower_takes_changes() && print.extruders().size() > 1 &&
+        bool                         has_prime_tower = single_object_instance_idx == size_t(-1) &&
+                               this->prime_tower_takes_changes() && print.extruders().size() > 1 &&
                                ((print.config().print_sequence == PrintSequence::ByLayer &&
                                  print.config().print_order == PrintOrder::Default) ||
                                 (print.config().print_sequence == PrintSequence::ByObject && print.objects().size() == 1));
