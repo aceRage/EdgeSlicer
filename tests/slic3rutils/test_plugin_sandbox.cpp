@@ -944,7 +944,7 @@ TEST_CASE("sandboxed child cannot connect to a dbus-daemon unix socket", "[Plugi
 }
 #endif
 
-TEST_CASE("shutdown while a sandbox prompt is pending does not hang", "[PluginSandbox][fail-closed]")
+TEST_CASE("shutdown while a sandbox prompt is pending does not hang", "[PluginSandbox][fail-closed][prompt_shutdown]")
 {
     if (!plugin_ipc::helper_exists())
         SKIP("edge-plugin-host is not next to the test binary");
@@ -979,12 +979,17 @@ class Pkg(orca.base):
     std::string error;
     REQUIRE(load_and_wait(manager, "Ipc_Echo", error));
 
+    // Under load the steps before the prompt alone take several seconds, so every limit here is far above
+    // that. What tells a hang is that the prompt left because it was told to, not when its own limit ran out.
+    constexpr auto    k_step_limit = std::chrono::seconds(60);
     std::atomic<bool> in_prompt{false};
-    plugin_ipc::set_sandbox_unavailable_prompt_for_testing([&in_prompt](const std::string&, const std::string&) {
+    std::atomic<bool> prompt_was_aborted{false};
+    plugin_ipc::set_sandbox_unavailable_prompt_for_testing([&](const std::string&, const std::string&) {
         in_prompt.store(true, std::memory_order_release);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        const auto deadline = std::chrono::steady_clock::now() + 3 * k_step_limit;
         while (!plugin_ipc::sandbox_unavailable_prompt_aborted() && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        prompt_was_aborted.store(plugin_ipc::sandbox_unavailable_prompt_aborted(), std::memory_order_release);
         return plugin_ipc::SandboxUnavailableChoice::DontRun;
     });
 
@@ -998,13 +1003,14 @@ class Pkg(orca.base):
         done       = true;
         cv.notify_all();
     }));
-    const auto entered = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto entered = std::chrono::steady_clock::now() + k_step_limit;
     while (!in_prompt.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < entered)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     REQUIRE(in_prompt.load(std::memory_order_acquire));
     PluginHostClient::instance().shutdown();
     std::unique_lock<std::mutex> lock(mutex);
-    CHECK(cv.wait_for(lock, std::chrono::seconds(5), [&] { return done; }));
+    CHECK(cv.wait_for(lock, k_step_limit, [&] { return done; }));
+    CHECK(prompt_was_aborted.load(std::memory_order_acquire));
     CHECK_FALSE(completion.error.empty());
 
     plugin_ipc::set_sandbox_unavailable_prompt_for_testing({});
@@ -3178,7 +3184,7 @@ TEST_CASE("AppContainer sweep drops journal sessions with an empty profile_name"
     CHECK_FALSE(journal_file_exists(plugin_ipc::win_acl_journal_path_for_testing()));
 }
 
-TEST_CASE("AppContainer sweep caps leftover grant revoke and keeps the remainder", "[PluginSandbox][windows][acl]")
+TEST_CASE("AppContainer sweep caps leftover grant revoke and keeps the remainder", "[PluginSandbox][windows][acl][slow]")
 {
     const auto probe = plugin_ipc::probe_os_sandbox();
     if (!probe.appcontainer)
