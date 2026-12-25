@@ -689,7 +689,7 @@ RackPrint slice_rack_plate(const RackPlate &plate)
         object->ensure_on_bed();
         if (i == 1 && !plate.object_retraction.empty()) {
             DynamicPrintConfig own;
-            own.set_deserialize_strict({ { "obj_retraction_length", plate.object_retraction }, { "obj_z_hop", "0" }, { "obj_wipe", "1" },
+            own.set_deserialize_strict({ { "obj_retraction_length", plate.object_retraction }, { "obj_z_hop", "0" }, { "obj_wipe", "on" },
                                          { "obj_retract_before_wipe", "50%" } });
             object->config.apply(own);
         }
