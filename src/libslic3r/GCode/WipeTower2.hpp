@@ -356,6 +356,9 @@ public:
     };
 
     const std::map<float, Polylines>& get_outer_wall() const { return m_outer_wall; }
+    // The wall and the brim loops of every layer that is printed, where the G-code lays them in the tower's frame. The
+    // conflict checker reads it; the object brim does not.
+    const std::map<float, Polylines>& get_printed_wall() const { return m_printed_wall; }
 
 private:
     struct WipeTowerInfo;
@@ -472,6 +475,7 @@ private:
 
     bool   m_enable_arc_fitting           = false;
     std::map<float, Polylines> m_outer_wall; // for wipe tower out wall and brim
+    std::map<float, Polylines> m_printed_wall; // see get_printed_wall()
 
 	// G-code generator parameters.
     float           m_cooling_tube_retraction   = 0.f;

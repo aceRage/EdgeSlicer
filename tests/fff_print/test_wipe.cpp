@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Geometry.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
@@ -1362,6 +1364,222 @@ TEST_CASE("The conflict check finds a turned Type 2 tower where it prints", "[Wi
     const Vec2d           size(4., 4.);
     CHECK(slice_block_at_tower("type2", "rectangle", "90", Vec2d(80. - centre.y(), 80. + centre.x()) - 0.5 * size, size).with_tower);
     CHECK_FALSE(slice_block_at_tower("type2", "rectangle", "90", Vec2d(80. + centre.x(), 80. + centre.y()) - 0.5 * size, size).conflict);
+}
+
+namespace {
+
+struct TowerPart
+{
+    Vec3d size;
+    Vec3d pos;
+};
+
+// A Type 2 tower with its corner at (100, 80) and, if any, an object "part.stl" of the given boxes. Two more objects change
+// the filament on every layer up to z 10.
+struct Type2TowerPrint
+{
+    Print print;
+    Model model;
+
+    Type2TowerPrint(const std::string &wall, const std::string &rotation, const std::string &brim, const std::vector<TowerPart> &part,
+                    std::initializer_list<ConfigBase::SetDeserializeItem> options = {})
+    {
+        // A cone wide enough to stand out of a tower of this height.
+        DynamicPrintConfig config = cone_reservation_config(wall.c_str(), "90");
+        config.set_deserialize_strict({ { "wipe_tower_type", "type2" }, { "wipe_tower_x", "100" }, { "wipe_tower_rotation_angle", rotation },
+                                        { "prime_tower_brim_width", brim }, { "skirt_loops", "0" } });
+        config.set_deserialize_strict(options);
+        if (! part.empty()) {
+            ModelObject *object = model.add_object();
+            object->name        = "part.stl";
+            const Vec3d origin  = part.front().pos;
+            for (const TowerPart &box : part) {
+                TriangleMesh mesh = make_cube(box.size.x(), box.size.y(), box.size.z());
+                const Vec3d  move = box.pos - origin;
+                mesh.translate(float(move.x()), float(move.y()), float(move.z()));
+                object->add_volume(mesh);
+            }
+            object->add_instance()->set_offset(origin);
+        }
+        load_cube_and_pillar(print, model, config, Vec3d::Zero(), Vec3d(10., 20., 0.));
+    }
+
+    void process()
+    {
+        print.process();
+        REQUIRE(print.has_wipe_tower());
+        REQUIRE(print.wipe_tower_type() == WipeTowerType::Type2);
+    }
+
+    bool conflict()
+    {
+        this->process();
+        const ConflictResultOpt &result = print.get_conflict_result();
+        if (result.has_value()) {
+            CHECK(result->_objName1 == "WipeTower");
+            CHECK(result->_objName2 == "part.stl");
+        }
+        return result.has_value();
+    }
+
+    // The tower's wall on the first layer, without its brim, or the brim's outer loop, on the plate.
+    Polygon first_layer_outline(bool brim) const
+    {
+        REQUIRE_FALSE(print.get_fake_wipe_tower().conflict_wall.empty());
+        Polygons loops;
+        for (const Polyline &loop : print.get_fake_wipe_tower().conflict_wall.begin()->second)
+            loops.emplace_back(loop.points);
+        std::sort(loops.begin(), loops.end(), [](const Polygon &a, const Polygon &b) { return std::abs(a.area()) < std::abs(b.area()); });
+        Polygon outline = brim ? loops.back() : loops.front();
+        outline.rotate(Geometry::deg2rad(print.config().wipe_tower_rotation_angle.value));
+        outline.translate(Point::new_scale(100., 80.));
+        return outline;
+    }
+};
+
+// The box around everything the G-code extrudes for a role ("Prime tower", "Brim"), per z in 1/100 mm.
+std::map<int, BoundingBoxf> extruded_boxes(const std::string &gcode, const std::string &role)
+{
+    std::map<int, BoundingBoxf> boxes;
+    const std::string           tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    bool                        in_role = false;
+    GCodeReader                 reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string comment(line.comment());
+        if (comment.rfind(tag, 0) == 0)
+            in_role = comment.substr(tag.size()) == role;
+        else if (in_role && line.extruding(self) && line.dist_XY(self) > EPSILON) {
+            BoundingBoxf &box = boxes[int(std::lround(100. * self.z()))];
+            box.merge(Vec2d(self.x(), self.y()));
+            box.merge(Vec2d(line.new_X(self), line.new_Y(self)));
+        }
+    });
+    return boxes;
+}
+
+} // namespace
+
+TEST_CASE("The conflict check sees a Type 2 tower where the G-code prints it, on every layer", "[Wipe][WipeTower][ConflictChecker][Regression]")
+{
+    const std::string wall     = GENERATE(as<std::string>{}, "rectangle", "rib", "cone");
+    const std::string rotation = GENERATE(as<std::string>{}, "0", "30");
+    const std::string brim     = GENERATE(as<std::string>{}, "0", "3");
+    CAPTURE(wall, rotation, brim);
+
+    Type2TowerPrint                   tower(wall, rotation, brim, {});
+    const std::map<int, BoundingBoxf> printed = extruded_boxes(Test::gcode(tower.print), "Prime tower");
+    REQUIRE(tower.print.wipe_tower_type() == WipeTowerType::Type2);
+    CHECK(printed.size() > 30);
+
+    std::map<int, BoundingBoxf> checked;
+    for (const auto &[z, loops] : tower.print.get_fake_wipe_tower().conflict_wall)
+        for (Polyline loop : loops) {
+            loop.rotate(Geometry::deg2rad(std::stod(rotation)));
+            for (const Point &p : loop.points)
+                checked[int(std::lround(100. * z))].merge(unscaled(p) + Vec2d(100., 80.));
+        }
+    // Only the last purge goes on top of the walls.
+    REQUIRE_FALSE(checked.empty());
+    CHECK(size_t(std::distance(printed.begin(), printed.upper_bound(checked.rbegin()->first))) == checked.size());
+    for (const auto &[z, box] : printed) {
+        if (z > checked.rbegin()->first)
+            break;
+        INFO("z " << z / 100.);
+        REQUIRE(checked.count(z) == 1);
+        CHECK((checked[z].min - box.min).cwiseAbs().maxCoeff() < 0.02);
+        CHECK((checked[z].max - box.max).cwiseAbs().maxCoeff() < 0.02);
+    }
+}
+
+TEST_CASE("The conflict check finds a part in a Type 2 tower with no brim and above its brim", "[Wipe][WipeTower][ConflictChecker][Regression]")
+{
+    const std::string wall = GENERATE(as<std::string>{}, "rectangle", "rib", "cone");
+    const auto [rotation, brim] = GENERATE(table<std::string, std::string>({ { "0", "0" }, { "0", "3" }, { "30", "0" } }));
+    CAPTURE(wall, rotation, brim);
+    Type2TowerPrint alone(wall, rotation, brim, {});
+    CHECK_FALSE(alone.conflict());
+    const Vec2d       centre = unscaled(alone.first_layer_outline(false).centroid());
+    const BoundingBox bbox   = get_extents(alone.first_layer_outline(true));
+    const double      left   = unscaled(bbox.min.x());
+
+    SECTION("standing in it") {
+        CHECK(Type2TowerPrint(wall, rotation, brim, { { { 4., 4., 8. }, { centre.x() - 2., centre.y() - 2., 0. } } }).conflict());
+    }
+    SECTION("standing through its wall") {
+        CHECK(Type2TowerPrint(wall, rotation, brim, { { { centre.x() - left + 5., 4., 8. }, { left - 5., centre.y() - 2., 0. } } }).conflict());
+    }
+    SECTION("an arm that reaches into it at z 4") {
+        // The post stands clear of the brim.
+        CHECK(Type2TowerPrint(wall, rotation, brim, { { { 6., 6., 8. }, { left - 8., centre.y() - 3., 0. } },
+                                                      { { centre.x() - left + 8., 4., 4. }, { left - 8., centre.y() - 2., 4. } } }).conflict());
+    }
+    SECTION("an arm above it") {
+        CHECK_FALSE(Type2TowerPrint(wall, rotation, brim, { { { 6., 6., 14. }, { left - 8., centre.y() - 3., 0. } },
+                                                            { { centre.x() - left + 8., 4., 3. }, { left - 8., centre.y() - 2., 11. } } }).conflict());
+    }
+}
+
+TEST_CASE("A part that stands clear of a Type 2 tower has no conflict with it", "[Wipe][WipeTower][ConflictChecker][Regression]")
+{
+    const std::string wall     = GENERATE(as<std::string>{}, "rectangle", "rib", "cone");
+    const std::string rotation = GENERATE(as<std::string>{}, "0", "30");
+    CAPTURE(wall, rotation);
+    Type2TowerPrint alone(wall, rotation, "0", {});
+    CHECK_FALSE(alone.conflict());
+    const Polygon      outline = alone.first_layer_outline(false);
+    const BoundingBoxf box(unscaled(get_extents(outline).min), unscaled(get_extents(outline).max));
+    const Vec2d        centre = box.center();
+    constexpr double   GAP    = 0.3; // less than a line between the part and the middle of the tower's wall
+
+    SECTION("on each side") {
+        const Vec2d side = GENERATE(Vec2d(-1., 0.), Vec2d(1., 0.), Vec2d(0., -1.), Vec2d(0., 1.));
+        CAPTURE(side);
+        const Vec2d corner = centre + side.cwiseProduct(0.5 * box.size() + Vec2d(5. + GAP, 5. + GAP)) - Vec2d(5., 5.);
+        CHECK_FALSE(Type2TowerPrint(wall, rotation, "0", { { { 10., 10., 8. }, { corner.x(), corner.y(), 0. } } }).conflict());
+    }
+    SECTION("in a corner of the box around a turned tower") {
+        if (rotation == "30") {
+            // A small post in the box, outside the outline.
+            int posts = 0;
+            for (const Vec2d &corner : { Vec2d(box.min.x() + 0.5, box.min.y() + 0.5), Vec2d(box.max.x() - 3.5, box.min.y() + 0.5),
+                                         Vec2d(box.min.x() + 0.5, box.max.y() - 3.5), Vec2d(box.max.x() - 3.5, box.max.y() - 3.5) }) {
+                const Polygon post = Polygon::new_scale({ corner, corner + Vec2d(3., 0.), corner + Vec2d(3., 3.), corner + Vec2d(0., 3.) });
+                if (! intersection(Polygons{ outline }, Polygons{ post }).empty())
+                    continue;
+                ++posts;
+                CAPTURE(corner);
+                CHECK_FALSE(Type2TowerPrint(wall, rotation, "0", { { { 3., 3., 8. }, { corner.x(), corner.y(), 0. } } }).conflict());
+            }
+            CHECK(posts > 0);
+        }
+    }
+}
+
+// The brim was left out where the tower would stand unturned, and printed over the turned one.
+TEST_CASE("An object's brim leaves room for a turned Type 2 tower", "[Wipe][WipeTower][Brim][Regression]")
+{
+    const std::string rotation = GENERATE(as<std::string>{}, "0", "90");
+    CAPTURE(rotation);
+    Type2TowerPrint alone(std::string("rectangle"), rotation, "3", {});
+    alone.process();
+    const Polygon     tower = alone.first_layer_outline(true);
+    const BoundingBox bbox  = get_extents(tower);
+    // 2 mm left of the tower's brim, with a brim of its own of 6 mm.
+    const Vec2d corner(unscaled(bbox.min.x()) - 12., unscaled(bbox.center().y()) - 5.);
+    Type2TowerPrint both(std::string("rectangle"), rotation, "3", { { { 10., 10., 8. }, { corner.x(), corner.y(), 0. } } });
+    ModelConfigObject &part_config = both.model.objects.front()->config;
+    part_config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
+    part_config.set_key_value("brim_width", new ConfigOptionFloat(6.));
+    part_config.set_key_value("brim_object_gap", new ConfigOptionFloat(0.));
+    DynamicPrintConfig config = both.print.full_print_config();
+    both.print.apply(both.model, config);
+    const std::map<int, BoundingBoxf> brims = extruded_boxes(Test::gcode(both.print), "Brim");
+    REQUIRE(brims.size() == 1);
+    CHECK_FALSE(both.print.get_conflict_result().has_value());
+    // The brim goes all the way round on the far side and stops at the tower's outermost loop, give or take a line.
+    CHECK(brims.begin()->second.min.x() < corner.x() - 5.);
+    CHECK(brims.begin()->second.max.x() > corner.x() + 10.5);
+    CHECK(brims.begin()->second.max.x() < unscaled(bbox.min.x()) + 0.45);
 }
 
 namespace {
