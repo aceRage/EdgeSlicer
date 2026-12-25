@@ -479,6 +479,9 @@ private:
     std::vector<unsigned int> generate_first_layer_tool_order(const Print& print);
     std::vector<unsigned int> generate_first_layer_tool_order(const PrintObject& object);
     void                      update_mixed_layer_height_settings();
+    // The physical filament (1-based) a configured wall filament prints the first object layer with: itself, or what a
+    // mixed one resolves to on the first object that has it there.
+    unsigned int              first_layer_wall_filament(unsigned int filament_id_1based) const;
 
     // Resolve a 1-based filament ID through the mixed-filament manager.
     // Returns the resolved physical extruder (1-based).  If the ID is not a

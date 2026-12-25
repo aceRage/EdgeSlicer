@@ -1818,3 +1818,54 @@ TEST_CASE("Mixed Z gradient: a ramp outside the split zone is planned with carri
     REQUIRE(h > 0.);
     CHECK_THAT(a / h, WithinAbs(0.8, 0.03));
 }
+
+// ---- Rafts ------------------------------------------------------------------------------------------------
+
+TEST_CASE("Mixed filament: a raft prints with a loaded filament", "[MixedSublayer][Slice][Raft]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const int  raft_layers = GENERATE(2, 3, 5);
+    const bool plain_part  = GENERATE(false, true);
+    CAPTURE(raft_layers, plain_part);
+
+    DynamicPrintConfig config = mixed_sublayer_config(false, false);
+    config.set_deserialize_strict({ { "raft_layers", std::to_string(raft_layers) }, { "enable_support", "0" } });
+    Print print;
+    Model model;
+    auto  add_cube = [&model](double size, double x, int filament) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube";
+        object->add_volume(TriangleMesh(its_make_cube(size, size, 3.)))->config.set("extruder", filament);
+        object->add_instance()->set_offset(Vec3d(x, 0., 0.));
+        object->ensure_on_bed();
+    };
+    // The mixed row is filament 3. A plain part beside it is the smaller one, so the mixed one leads the first layer's order.
+    add_cube(20., 0., 3);
+    if (plain_part)
+        add_cube(8., 60., 1);
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.slicing_parameters().raft_layers() == size_t(raft_layers));
+    const double first_object_z = object.layers().front()->print_z;
+    auto         check          = [first_object_z](const ToolOrdering &ordering) {
+        std::set<unsigned int> raft;
+        size_t                 object_layers = 0;
+        for (const LayerTools &lt : ordering) {
+            INFO("layer at " << lt.print_z);
+            for (unsigned int extruder : lt.extruders)
+                CHECK(extruder < 2);
+            if (lt.print_z < first_object_z - EPSILON)
+                raft.insert(lt.extruders.begin(), lt.extruders.end());
+            else
+                ++object_layers;
+        }
+        CHECK(object_layers > 10);
+        // One filament for the whole raft, the one the mixed part starts with (A).
+        CHECK(raft == std::set<unsigned int>{ 0 });
+    };
+    SECTION("all objects at once") { check(ToolOrdering(print, (unsigned int) -1, false)); }
+    SECTION("one object")          { check(ToolOrdering(object, (unsigned int) -1, false)); }
+}
