@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <map>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -209,7 +211,7 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
                                "plate_select", "plate_slice", "get_gcode_layers", "export_gcode", "job_cancel", "view_set", "vendor_list", "preset_add_system",
                                "preset_list", "preset_select", "settings_get", "settings_set",
                                "settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings",
-                               "skip_objects_sample"})
+                               "skip_objects_sample", "web_list", "web_read", "web_click", "web_set", "web_scroll", "web_wait"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.
     for (const char* absent : {"dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_save_screenshot", "recording_",
@@ -382,6 +384,50 @@ TEST_CASE("Phase 3: no call site drives the system pointer or keyboard", "[Agent
     INFO("in-app input only: synthesize wx events or call the handler; never the system's pointer or keyboard");
     CHECK(found == std::vector<std::string>{});
     CHECK(allowed_hits <= 1);
+}
+
+// Every raw outbound connection (one that does not go through Http, MQTT or a client class with its own check) asks
+// AgentTestMode a few lines above it, or is on the list below with the reason it needs no check. A page of the app or
+// a plug-in can lead to any of them, so a new one must not be able to reach a printer from a test copy unseen.
+TEST_CASE("Agent test mode: every raw outbound connection is refused or cannot leave this computer", "[AgentTestMode]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path root = fs::path(EDGE_SOURCE_DIR) / "src" / "slic3r";
+    REQUIRE(fs::is_directory(root / "GUI"));
+    static const std::map<std::string, int> allowed{
+        {"DiscordIPC.cpp", 1},         // a local socket file
+        {"HttpServer.cpp", 1},         // this process's own page server
+        {"LoopbackAcceptLoop.cpp", 1}, // loopback
+        {"MoonRaker.cpp", 1},          // UDP, asks the system for the own address; sends nothing
+        {"RemoteHub.cpp", 2},          // the same, and go2rtc on 127.0.0.1
+        {"RemoteSnapmaker.cpp", 1},    // the same as MoonRaker.cpp
+        {"SSWCP.cpp", 1},              // the log console on 127.0.0.1
+        {"U1MoonrakerProbe.cpp", 1},   // run(), the only way in, asks for the host
+    };
+    const std::regex             raw(R"(\basync_connect\(|\b(asio|net)::connect\(|(^|[^\w.>])::connect\(\w+, *(\(|reinterpret)|\b(s|up|test_socket)\.connect\()");
+    static constexpr std::size_t kAbove = 75; // lines
+    std::vector<std::string>     open;
+    std::map<std::string, int>   listed;
+    for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
+        const std::string ext = it->path().extension().string();
+        if (!fs::is_regular_file(it->path()) || (ext != ".cpp" && ext != ".hpp" && ext != ".mm"))
+            continue;
+        boost::nowide::ifstream in(it->path().string().c_str());
+        std::size_t             asked = 0, number = 0;
+        for (std::string line; std::getline(in, line);) {
+            ++number;
+            const std::string code = line.substr(0, line.find("//"));
+            if (code.find("AgentTestMode::refuse") != std::string::npos)
+                asked = number;
+            if (code.find("connect(") == std::string::npos || !std::regex_search(code, raw) || (asked != 0 && number - asked <= kAbove))
+                continue;
+            const std::string name = it->path().filename().string();
+            if (const auto known = allowed.find(name); known == allowed.end() || ++listed[name] > known->second)
+                open.push_back(name + ":" + std::to_string(number));
+        }
+    }
+    INFO("ask AgentTestMode::refuse_host() before connecting (libslic3r/AgentTestMode.hpp)");
+    CHECK(open == std::vector<std::string>{});
 }
 #endif
 

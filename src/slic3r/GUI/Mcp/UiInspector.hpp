@@ -6,7 +6,8 @@
 // it ports: what a window is (kind_of, label_of, value_of, checked_of), the rows of lists, the walk, the main menus,
 // the list of top-level windows, and one action, click(), for a menu item, button, toggle or tab by its ref. Not
 // ported, and absent rather than stubbed: every other action (input, key, mouse, reveal, popup menu capture), the
-// canvas' GL toolbars, gizmos and plate icons, and the elements of web pages. A web view is listed as one node.
+// canvas' GL toolbars, gizmos and plate icons, and the elements of web pages. A web view is listed as one node
+// (Edge: Tools/WebTools.cpp reads what is in it).
 // The 3D canvas is one node plus the ImGui items its last frame recorded (buttons, menus, sliders), listed by
 // name; widget_click and widget_set still refuse those items.
 //
