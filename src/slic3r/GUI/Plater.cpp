@@ -2669,6 +2669,8 @@ Sidebar::Sidebar(Plater *parent)
     // Orca #17655: physical filaments only (this list holds no mixed slots); 0 is "Default".
     Choice::register_dynamic_list("brim_filament_id", &dynamic_filament_list);
     Choice::register_dynamic_list("wipe_tower_filament", &dynamic_filament_list);
+    // Object filament overrides: physical filaments only (design 4.4); 0 is "Default" (every filament).
+    Choice::register_dynamic_list("obj_override_filament", &dynamic_filament_list);
 
     p->scrolled = new wxPanel(this);
     p->scrolled->SetBackgroundColour(*wxWHITE);

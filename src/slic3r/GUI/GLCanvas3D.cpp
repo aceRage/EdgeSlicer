@@ -5366,6 +5366,8 @@ void GLCanvas3D::load_sla_preview()
     _set_warning_notification_if_needed(EWarning::ToolpathOutside);
 }*/
 
+static void ctrl_key_released();
+
 void GLCanvas3D::bind_event_handlers()
 {
     if (m_canvas != nullptr) {
@@ -5397,6 +5399,8 @@ void GLCanvas3D::bind_event_handlers()
         m_canvas->Bind(wxEVT_SET_FOCUS, &GLCanvas3D::on_set_focus, this);
         m_canvas->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& evt) {
                 ImGui::SetWindowFocus(nullptr);
+                // KEY_UP may never arrive after Alt+Tab; do not treat the next Ctrl press as a repeat.
+                ctrl_key_released();
                 render();
                 evt.Skip();
             });
@@ -5947,6 +5951,22 @@ public:
     }
 };
 
+// wxGTK does not report IsAutoRepeat(), and Linux may still use wx 3.0, so track
+// Ctrl KEY_DOWN ourselves. Windows repeats that event while Ctrl is held.
+static bool s_ctrl_key_held = false;
+
+static bool ctrl_key_down_is_repeat()
+{
+    const bool repeat = s_ctrl_key_held;
+    s_ctrl_key_held = true;
+    return repeat;
+}
+
+static void ctrl_key_released()
+{
+    s_ctrl_key_held = false;
+}
+
 void GLCanvas3D::on_key(wxKeyEvent& evt)
 {
     static GLCanvas3D const * thiz = nullptr;
@@ -6050,8 +6070,10 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
                     }
 #endif
                 }
-                else if (keyCode == WXK_CONTROL)
+                else if (keyCode == WXK_CONTROL) {
+                    ctrl_key_released();
                     m_dirty = true;
+                }
                 else if (m_gizmos.is_enabled() && !m_selection.is_empty() && m_canvas_type != CanvasAssembleView) {
                     translationProcessor.process(evt);
 
@@ -6130,7 +6152,7 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 //                        set_cursor(Cross);
                     }
                 }
-                else if (keyCode == WXK_CONTROL)
+                else if (keyCode == WXK_CONTROL && !ctrl_key_down_is_repeat())
                     m_dirty = true;
                 else if (m_gizmos.is_enabled() && !m_selection.is_empty() && m_canvas_type != CanvasAssembleView) {
                     auto _do_rotate = [this](double angle_z_rad) {
@@ -7272,6 +7294,8 @@ void GLCanvas3D::force_set_focus() {
 
 void GLCanvas3D::on_set_focus(wxFocusEvent& evt)
 {
+    if (!wxGetKeyState(WXK_CONTROL))
+        ctrl_key_released();
     m_tooltip_enabled = false;
     if (m_canvas_type == ECanvasType::CanvasPreview) {
         // update thumbnails and update plate toolbar

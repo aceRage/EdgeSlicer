@@ -55,12 +55,13 @@ TEST_CASE("the per-plate keys are the prime tower's position", "[McpReach]")
 TEST_CASE("a settings page is found by its title or label, case and spacing aside", "[McpReach]")
 {
     const std::vector<PageName> pages{{"Quality", "Quality"}, {"Strength", "Festigkeit"}, {"Speed", "Speed"}, {"Support", "Support"},
-                                      {"Multimaterial", "Multimaterial"}, {"Others", "Others"}};
+                                      {"Multimaterial", "Multimaterial"}, {"Others", "Others"}, {"Filament", "Filament"}};
     CHECK(match_settings_page(pages, "Quality") == 0);
     CHECK(match_settings_page(pages, "support") == 3);
     CHECK(match_settings_page(pages, "SUPPORT") == 3);
     CHECK(match_settings_page(pages, "multi material") == 4);
     CHECK(match_settings_page(pages, "multi_material") == 4);
+    CHECK(match_settings_page(pages, "filament") == 6);
     CHECK(match_settings_page(pages, "festigkeit") == 1);
     CHECK(match_settings_page(pages, "Strength") == 1);
     CHECK(match_settings_page(pages, "Other") == -1);

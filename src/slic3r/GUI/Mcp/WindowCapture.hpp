@@ -26,7 +26,7 @@
 
 #include <string>
 
-class wxTopLevelWindow;
+class wxNonOwnedWindow;
 
 namespace Slic3r { namespace GUI {
 
@@ -51,9 +51,9 @@ GLCanvas3D* shown_canvas();
 // The canvas's frame at its own size. UI thread. False with `err` and a `code` (not_shown, capture_failed).
 bool capture_canvas(GLCanvas3D& canvas, WindowCapture& out, std::string& err, std::string& code);
 
-// A top-level window of this process, frame and title bar included, with the shown 3D canvas filled in. UI
+// A top-level window (or an open popup) of this process, frame and title bar included, with the shown 3D canvas filled in. UI
 // thread. False with `err` and a `code`: unsupported (not Windows), not_shown (hidden or minimized),
 // not_own_window, capture_failed.
-bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& err, std::string& code);
+bool capture_window(wxNonOwnedWindow& window, WindowCapture& out, std::string& err, std::string& code);
 
 }}} // namespace Slic3r::GUI::Mcp

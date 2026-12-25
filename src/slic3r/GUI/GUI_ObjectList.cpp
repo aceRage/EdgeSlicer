@@ -753,13 +753,20 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
         else if (node->HasSinking())
             tooltip = _(L("Click the icon to shift this object to the bed"));
     }
-    else if (col->GetModelColumn() == (unsigned int)colName && (pt.x >= 2 * wxGetApp().em_unit() && pt.x <= 4 * wxGetApp().em_unit()))
+    // Object filament overrides PR 6: the spool badge follows the warning and cut icons, so the icon area is wider then.
+    else if (col->GetModelColumn() == (unsigned int)colName && pt.x >= 2 * wxGetApp().em_unit() &&
+             pt.x <= (node->has_filament_overrides() ? 8 : 4) * wxGetApp().em_unit())
     {
         if (const ItemType type = m_objects_model->GetItemType(item);
             type & (itObject | itVolume)) {
             int obj_idx = m_objects_model->GetObjectIdByItem(item);
             int vol_idx = type & itVolume ? m_objects_model->GetVolumeIdByItem(item) : -1;
             tooltip = get_mesh_errors_info(obj_idx, vol_idx).tooltip;
+            if (node->has_filament_overrides() && obj_idx >= 0 && size_t(obj_idx) < m_objects->size()) {
+                const wxString overrides = filament_overrides_tooltip((*m_objects)[obj_idx]);
+                if (!overrides.empty())
+                    tooltip = tooltip.empty() ? overrides : tooltip + "\n\n" + overrides;
+            }
         }
     }
 
@@ -813,7 +820,8 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
 
         static const char *keys[] = {"wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
-                                     "support_filament", "support_interface_filament", "brim_filament_id"};
+                                     "support_filament", "support_interface_filament", "brim_filament_id",
+                                     "obj_override_filament"};
         for (auto key : keys)
             if (object->config.has(key) && object->config.opt_int(key) > filaments_count)
                 object->config.erase(key);
@@ -931,6 +939,43 @@ void ObjectList::object_config_options_changed(const ObjectVolumeID& ov_id)
             m_objects_model->DeleteSettings(obj_item);
         }
     }
+    // Object filament overrides PR 6: the badge follows the object's own settings.
+    update_filament_overrides_badge(mo);
+}
+
+void ObjectList::update_filament_overrides_badge(const ModelObject* mo)
+{
+    if (mo == nullptr || m_objects_model == nullptr)
+        return;
+    const wxDataViewItem item = m_objects_model->GetObjectItem(mo);
+    if (!item.IsOk())
+        return;
+    m_objects_model->UpdateFilamentOverridesIcon(item, !object_filament_override_keys(mo->config.get()).empty());
+}
+
+wxString ObjectList::filament_overrides_tooltip(const ModelObject* mo)
+{
+    if (mo == nullptr)
+        return {};
+    const std::vector<std::pair<std::string, std::string>> keys = object_filament_override_keys(mo->config.get());
+    if (keys.empty())
+        return {};
+    wxString tooltip = _L("Filament overrides of this object (instead of the filament's values):");
+    for (const auto& [key, value] : keys) {
+        const ConfigOptionDef* def   = print_config_def.get(key);
+        wxString               label = from_u8(key);
+        wxString               shown = from_u8(value);
+        if (def != nullptr) {
+            label = _(def->full_label.empty() ? def->label : def->full_label);
+            const auto it = std::find(def->enum_values.begin(), def->enum_values.end(), value);
+            if (it != def->enum_values.end() && size_t(it - def->enum_values.begin()) < def->enum_labels.size())
+                shown = _(def->enum_labels[size_t(it - def->enum_values.begin())]);
+            else if (!def->sidetext.empty() && !value.empty() && value.back() != '%')
+                shown += " " + _(def->sidetext);
+        }
+        tooltip += "\n" + label + ": " + shown;
+    }
+    return tooltip;
 }
 
 void ObjectList::printable_state_changed(const std::vector<ObjectVolumeID>& ov_ids)
@@ -1006,7 +1051,8 @@ void ObjectList::update_filament_values_for_items_when_delete_filament(const siz
 
         static const char* keys[] = {"wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
-                                     "support_filament", "support_interface_filament", "brim_filament_id"};
+                                     "support_filament", "support_interface_filament", "brim_filament_id",
+                                     "obj_override_filament"};
         for (auto key : keys) {
             if (object->config.has(key)) {
                 if (object->config.opt_int(key) == filament_id + 1)
@@ -2911,6 +2957,13 @@ void ObjectList::del_settings_from_config(const wxDataViewItem& parent_item)
     if (is_layer_settings)
         m_config->set_key_value("layer_height", new ConfigOptionFloat(layer_height));
 
+    // Object filament overrides PR 6: the object's own overrides are gone with its settings.
+    if (m_objects_model->GetItemType(parent_item) & itObject) {
+        const int obj_idx = m_objects_model->GetObjectIdByItem(parent_item);
+        if (obj_idx >= 0 && m_objects != nullptr && size_t(obj_idx) < m_objects->size())
+            update_filament_overrides_badge((*m_objects)[obj_idx]);
+    }
+
     changed_object();
 }
 
@@ -4352,6 +4405,12 @@ wxDataViewItem ObjectList::add_settings_item(wxDataViewItem parent_item, const D
     const bool is_object_settings = m_objects_model->GetItemType(parent_item) == itObject;
     const bool is_volume_settings = m_objects_model->GetItemType(parent_item) == itVolume;
     const bool is_layer_settings = m_objects_model->GetItemType(parent_item) == itLayer;
+    // Object filament overrides PR 6: the badge follows the object's own settings (added, loaded, undone).
+    if (is_object_settings) {
+        const int obj_idx = m_objects_model->GetObjectIdByItem(parent_item);
+        if (obj_idx >= 0 && m_objects != nullptr && size_t(obj_idx) < m_objects->size())
+            update_filament_overrides_badge((*m_objects)[obj_idx]);
+    }
     if (!is_object_settings) {
         ModelVolumeType volume_type = m_objects_model->GetVolumeType(parent_item);
         if (volume_type == ModelVolumeType::NEGATIVE_VOLUME || volume_type == ModelVolumeType::SUPPORT_BLOCKER || volume_type == ModelVolumeType::SUPPORT_ENFORCER || is_precise_seam(volume_type))

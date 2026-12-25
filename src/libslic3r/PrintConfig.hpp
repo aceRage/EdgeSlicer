@@ -623,6 +623,23 @@ enum SupportAnchorsMode {
     samOff, samAuto, samPainted
 };
 
+// Object filament overrides (tests/design_object_filament_overrides.md, PR 1): an on/off filament value set for an
+// object or on the Process tab. Follow = the filament's own value (design D1 fallback: a sentinel, not a nil).
+enum class FilamentOverrideSwitch {
+    Follow, On, Off
+};
+
+// Object filament overrides: the z-hop type, or the filament's own (Follow).
+enum class FilamentOverrideZHopType {
+    Follow, Auto, Normal, Slope, Spiral
+};
+
+// Object filament overrides PR 4: the overhang fan threshold, or the filament's own (Follow). The others are
+// OverhangFanThreshold + 1.
+enum class FilamentOverrideOverhangThreshold {
+    Follow, P0, P10, P25, P50, P75, P95
+};
+
 // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): off, or low cone-shaped wedges joined to the
 // part by full-height webs. Auto: one at every sharp corner of the first layer plus one at every Brim Ears point (BF-1,
 // BF-2). Painted: at the Brim Ears points only (BF-2).
@@ -1500,6 +1517,9 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintModeType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideSwitch)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideZHopType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideOverhangThreshold)
 
 #undef CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS
 
@@ -2083,6 +2103,47 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,                   under_top_infill_density))
     ((ConfigOptionEnum<UnderTopInfillScope>, under_top_infill_scope))
     ((ConfigOptionFloat,                     under_top_infill_min_width))
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): filament travel values set for an
+    // object (object config) or for every object (Process tab). A negative number or Follow = the filament's own value.
+    // Read by GCode only (ObjectFilamentOverrides).
+    ((ConfigOptionInt,                obj_override_filament))
+    ((ConfigOptionFloat,              obj_z_hop))
+    ((ConfigOptionEnum<FilamentOverrideZHopType>, obj_z_hop_types))
+    ((ConfigOptionFloat,              obj_retract_lift_above))
+    ((ConfigOptionFloat,              obj_retract_lift_below))
+    ((ConfigOptionFloat,              obj_retraction_length))
+    ((ConfigOptionFloat,              obj_retraction_speed))
+    ((ConfigOptionFloat,              obj_deretraction_speed))
+    ((ConfigOptionFloat,              obj_retraction_minimum_travel))
+    ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_wipe))
+    ((ConfigOptionFloat,              obj_wipe_distance))
+    ((ConfigOptionPercent,            obj_retract_before_wipe))
+    // Object filament overrides PR 2: the flow cap (mm3/s) and a fixed pressure advance. -1 = the filament's own.
+    ((ConfigOptionFloat,              obj_filament_max_volumetric_speed))
+    ((ConfigOptionFloat,              obj_pressure_advance))
+    // Object filament overrides PR 3: the part cooling fan and the auxiliary fans. -1 = the filament's own.
+    ((ConfigOptionFloat,              obj_fan_min_speed))
+    ((ConfigOptionFloat,              obj_fan_max_speed))
+    ((ConfigOptionFloat,              obj_fan_cooling_layer_time))
+    ((ConfigOptionFloat,              obj_additional_cooling_fan_speed))
+    ((ConfigOptionFloat,              obj_optional_cooling_fan_speed))
+    // Object filament overrides PR 4: role fan speeds, the first layers' fan, the layer-time slowdown. -1 / Follow =
+    // the filament's own.
+    ((ConfigOptionFloat,              obj_overhang_fan_speed))
+    ((ConfigOptionEnum<FilamentOverrideOverhangThreshold>, obj_overhang_fan_threshold))
+    ((ConfigOptionFloat,              obj_internal_bridge_fan_speed))
+    ((ConfigOptionFloat,              obj_support_material_interface_fan_speed))
+    ((ConfigOptionFloat,              obj_ironing_fan_speed))
+    ((ConfigOptionFloat,              obj_close_fan_the_first_x_layers))
+    ((ConfigOptionFloat,              obj_full_fan_speed_layer))
+    ((ConfigOptionFloat,              obj_slow_down_layer_time))
+    ((ConfigOptionFloat,              obj_slow_down_min_speed))
+    ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_dont_slow_down_outer_wall))
+    ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_slow_down_for_layer_cooling))
+    // Object filament overrides PR 5: a nozzle temperature delta (0 = the filament's own temperatures) and the Developer
+    // opt-in that lets it change the temperature inside layers where the filament is shared (no waits there).
+    ((ConfigOptionInt,                obj_nozzle_temperature_delta))
+    ((ConfigOptionBool,               obj_temperature_change_in_layers))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.
