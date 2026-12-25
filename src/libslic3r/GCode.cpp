@@ -563,6 +563,34 @@ static BambuFlushPlaceholders bambu_flush_placeholders(const PrintConfig& config
     return out;
 }
 
+// The nozzle temperature of the layers above the first. A nozzle_temperature of 0 means "keep the first layer's": written
+// as it is, it would turn the heater off.
+static int other_layers_nozzle_temperature(const PrintConfig &config, unsigned int filament_id)
+{
+    const int temperature = get_value_at(config, config.nozzle_temperature, ConfigFlowDomain::Filament, filament_id);
+    return temperature != 0 ? temperature :
+                              get_value_at(config, config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament_id);
+}
+
+// The same for the lists change_filament_gcode may read instead of new_filament_temp ("M109 S{temperature[next_extruder]}").
+// Taken from the parser, as its lists may be in the G-code's tool order (filament_values_to_tool_space()).
+static void set_other_layers_temperature_placeholders(DynamicConfig &config, const PlaceholderParser &parser)
+{
+    const auto *first_layer = dynamic_cast<const ConfigOptionInts *>(parser.option("nozzle_temperature_initial_layer"));
+    if (first_layer == nullptr)
+        return;
+    for (const char *key : { "temperature", "nozzle_temperature" }) {
+        const auto *option = dynamic_cast<const ConfigOptionInts *>(parser.option(key));
+        if (option == nullptr || std::find(option->values.begin(), option->values.end(), 0) == option->values.end())
+            continue;
+        std::vector<int> temperatures = option->values;
+        for (size_t i = 0; i < std::min(temperatures.size(), first_layer->values.size()); ++i)
+            if (temperatures[i] == 0)
+                temperatures[i] = first_layer->values[i];
+        config.set_key_value(key, new ConfigOptionInts(std::move(temperatures)));
+    }
+}
+
 // Return true if tch_prefix is found in custom_gcode
 static bool custom_gcode_changes_tool(const std::string& custom_gcode, const std::string& tch_prefix, unsigned next_extruder)
 {
@@ -1604,10 +1632,10 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
             int   old_filament_temp             = gcode_writer.extruder() != nullptr ?
                                                       (gcodegen.filament_in_first_layer_phase(previous_extruder_id) ?
                                                            get_value_at(full_config, full_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, previous_extruder_id) :
-                                                           get_value_at(full_config, full_config.nozzle_temperature, ConfigFlowDomain::Filament, previous_extruder_id)) :
+                                                           other_layers_nozzle_temperature(full_config, previous_extruder_id)) :
                                                       210;
             int   new_filament_temp = gcodegen.filament_in_first_layer_phase(new_extruder_id) ? get_value_at(full_config, full_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, new_extruder_id) :
-                                                                  get_value_at(full_config, full_config.nozzle_temperature, ConfigFlowDomain::Filament, new_extruder_id);
+                                                                  other_layers_nozzle_temperature(full_config, new_extruder_id);
             Vec3d nozzle_pos        = gcode_writer.get_position();
 
             float purge_volume  = tcr.purge_volume < EPSILON ? 0 : std::max(tcr.purge_volume, g_min_purge_volume);
@@ -1749,6 +1777,7 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         // filament's pair is published after the change, below.
         if (previous_extruder_id >= 0)
             set_ec_retraction_placeholders(gcodegen.placeholder_parser(), gcodegen.m_config, size_t(previous_extruder_id));
+        set_other_layers_temperature_placeholders(config, gcodegen.placeholder_parser());
         toolchange_gcode_str = gcodegen.placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_extruder_id, &config);
         check_add_eol(toolchange_gcode_str);
 
@@ -15919,7 +15948,7 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         // Firmware can change the temperature on a T command, so set it again, as the multi-extruder path does.
         if (!toolchange_command.empty() && m_config.single_extruder_multi_material && !this->prime_tower_takes_changes()) {
             const int temp = (m_layer_index <= 0 ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
-                                                   get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, extruder_id));
+                                                   other_layers_nozzle_temperature(m_config, extruder_id));
             gcode += m_writer.set_temperature(temp, false);
         }
         // Append the filament start G-code.
@@ -16031,7 +16060,7 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     float new_retract_length            = m_config.retraction_length.get_at(extruder_id);
     float new_retract_length_toolchange = m_config.retract_length_toolchange.get_at(extruder_id);
     int   new_filament_temp             = this->filament_in_first_layer_phase(extruder_id) ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
-                                                                   get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, extruder_id);
+                                                                   other_layers_nozzle_temperature(m_config, extruder_id);
     // BBS: if print_z == 0 use first layer temperature
     if (abs(print_z) < EPSILON)
         new_filament_temp = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id);
@@ -16072,7 +16101,7 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         old_retract_length            = m_config.retraction_length.get_at(previous_extruder_id);
         old_retract_length_toolchange = m_config.retract_length_toolchange.get_at(previous_extruder_id);
         old_filament_temp             = this->filament_in_first_layer_phase(previous_extruder_id) ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, previous_extruder_id) :
-                                                                 get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, previous_extruder_id);
+                                                                 other_layers_nozzle_temperature(m_config, previous_extruder_id);
         // Orca: always calculate wipe volume and hence provide correct flush_length, so that MMU devices with cutter and purge bin (e.g.
         // ERCF_v2 with a filament cutter or Filametrix can take advantage of it)
         // Orca #15289: bounds-check flush_volumes_matrix — partial/legacy configs can be shorter than filament count.
@@ -16234,6 +16263,7 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         // filament's pair only after the template (GCode.cpp 8905 then 8953-8959).
         if (previous_extruder_id >= 0)
             set_ec_retraction_placeholders(this->placeholder_parser(), m_config, size_t(previous_extruder_id));
+        set_other_layers_temperature_placeholders(dyn_config, this->placeholder_parser());
         toolchange_gcode_parsed = placeholder_parser_process("change_filament_gcode", change_filament_gcode, extruder_id, &dyn_config);
         check_add_eol(toolchange_gcode_parsed);
         // FanMover skips spans bracketed by "; custom gcode" ... "; custom gcode end" (prefix match,
@@ -16292,7 +16322,7 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     // Set the temperature if the wipe tower didn't (not needed for non-single extruder MM)
     if (m_config.single_extruder_multi_material && !this->prime_tower_takes_changes()) {
         int temp = (m_layer_index <= 0 ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
-                                         get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, extruder_id));
+                                         other_layers_nozzle_temperature(m_config, extruder_id));
 
         gcode += m_writer.set_temperature(temp, false);
     }

@@ -1141,10 +1141,11 @@ public:
 		return *this;
     }
 
-	// Set speed factor override percentage.
+	// Set speed factor override percentage. Marlin only: elsewhere nothing restores the speed set on the printer.
 	WipeTowerWriter& speed_override(int speed)
 	{
-        m_gcode += "M220 S" + std::to_string(speed) + "\n";
+        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware)
+            m_gcode += "M220 S" + std::to_string(speed) + "\n";
 		return *this;
     }
 
@@ -2113,6 +2114,9 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
     m_filpar[idx].is_support = config.filament_is_support.get_at(idx);
     m_filpar[idx].nozzle_temperature = get_value_at(config, config.nozzle_temperature, ConfigFlowDomain::Filament, idx);
     m_filpar[idx].nozzle_temperature_initial_layer = get_value_at(config, config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, idx);
+    // 0 means "keep the first layer's". Written as it is, it would turn the heater off.
+    if (m_filpar[idx].nozzle_temperature == 0)
+        m_filpar[idx].nozzle_temperature = m_filpar[idx].nozzle_temperature_initial_layer;
 
     // If this is a single extruder MM printer, we will use all the SE-specific config values.
     // Otherwise, the defaults will be used to turn off the SE stuff.

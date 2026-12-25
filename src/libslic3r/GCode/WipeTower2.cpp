@@ -1140,31 +1140,35 @@ public:
         return *this;
     }
 
-    // Set speed factor override percentage.
+    // Whether the firmware can back up and restore the speed override (M220 B / M220 R).
+    // This is only supported by Prusa at this point (https://github.com/prusa3d/PrusaSlicer/issues/3114)
+    // u1 特殊处理
+    bool has_speed_override_backup() const
+    {
+        return m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware || is_snapmaker_u1();
+    }
+
+    // Set speed factor override percentage. Not where it can't be restored: it would undo the speed set on the printer.
     WipeTowerWriter2& speed_override(int speed)
     {
-        m_gcode += "M220 S" + std::to_string(speed) + "\n";
+        if (has_speed_override_backup())
+            m_gcode += "M220 S" + std::to_string(speed) + "\n";
         return *this;
     }
 
     // Let the firmware back up the active speed override value.
     WipeTowerWriter2& speed_override_backup()
     {
-        // This is only supported by Prusa at this point (https://github.com/prusa3d/PrusaSlicer/issues/3114)
-        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware || is_snapmaker_u1()) {
-            // u1 特殊处理
+        if (has_speed_override_backup())
             m_gcode += "M220 B\n";
-        }
         return *this;
     }
 
     // Let the firmware restore the active speed override value.
     WipeTowerWriter2& speed_override_restore()
     {
-        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware || is_snapmaker_u1()) {
-            // u1 特殊处理
+        if (has_speed_override_backup())
             m_gcode += "M220 R\n";
-        }
         return *this;
     }
 
@@ -1827,6 +1831,9 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
     m_filpar[idx].temperature = get_value_at(config, config.nozzle_temperature, ConfigFlowDomain::Filament, filament_id);
     m_filpar[idx].first_layer_temperature =
         get_value_at(config, config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament_id);
+    // 0 means "keep the first layer's". Written as it is, it would turn the heater off.
+    if (m_filpar[idx].temperature == 0)
+        m_filpar[idx].temperature = m_filpar[idx].first_layer_temperature;
     m_filpar[idx].filament_minimal_purge_on_wipe_tower =
         get_value_at(config, config.filament_minimal_purge_on_wipe_tower, ConfigFlowDomain::Filament, filament_id);
     m_filpar[idx].flat_iron_area                       = config.filament_tower_ironing_area.get_at(idx);
