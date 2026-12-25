@@ -89,6 +89,16 @@ void filter_paths(nlohmann::json& snapshot, const std::string& plugin_key)
 }
 } // namespace
 
+std::vector<std::string> host_rpc_methods_for_testing()
+{
+    std::vector<std::string> out(allowed_methods().begin(), allowed_methods().end());
+    for (const std::string& m : PluginHostUi::bridge_methods())
+        out.push_back(m);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 HostResult handle_host_call(const HostCall& call)
 {
     if (call.plugin_key.empty())
