@@ -8,6 +8,7 @@
 // way out of the refusal); paint_facets keeps the refusal.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/Mcp/Tools/PaintStates.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -58,18 +59,27 @@ std::string paint_depth_refusal(bool depth_bounded, bool object_mm_painted, bool
     return {};
 }
 
+const char* paint_kind_name(PaintKind kind)
+{
+    switch (kind) {
+    case PaintKind::Supports: return "supports";
+    case PaintKind::Seam: return "seam";
+    case PaintKind::MultiMaterial: return "multi_material";
+    case PaintKind::FuzzySkin: return "fuzzy_skin";
+    }
+    return "supports";
+}
+
 namespace {
 
 // Review fix (#1541 a): every part of a call builds one TriangleSelector (its neighbour tables) on the UI thread, then
 // serialises it twice (the no-change test and the store). The cap keeps that bounded. Not measured at the cap; the
 // self-check timed a paint of 3DBenchy (see the PR body). get_painting only reads and keeps the higher cap.
-constexpr size_t k_max_paint_facets = 300000;
+// The cap is k_max_paint_facets, in PaintStates.hpp.
 constexpr size_t k_max_facets   = 1000000;
 constexpr double k_band_margin  = 1.;
 constexpr double k_band_tol     = 1e-3;
 constexpr double k_angle_tol    = 1e-5;
-
-enum class PaintKind { Supports, Seam, MultiMaterial, FuzzySkin };
 
 void refuse_while_busy(Plater& plater)
 {
@@ -97,17 +107,6 @@ PaintKind paint_kind_of(const std::string& name)
     fail("invalid_argument", "kind is supports, seam, multi_material or fuzzy_skin");
 }
 
-const char* paint_kind_name(PaintKind kind)
-{
-    switch (kind) {
-    case PaintKind::Supports: return "supports";
-    case PaintKind::Seam: return "seam";
-    case PaintKind::MultiMaterial: return "multi_material";
-    case PaintKind::FuzzySkin: return "fuzzy_skin";
-    }
-    return "supports";
-}
-
 FacetsAnnotation& annotation_of(ModelVolume& volume, PaintKind kind)
 {
     switch (kind) {
@@ -119,10 +118,14 @@ FacetsAnnotation& annotation_of(ModelVolume& volume, PaintKind kind)
     return volume.supported_facets;
 }
 
+} // namespace
+
 const FacetsAnnotation& annotation_of(const ModelVolume& volume, PaintKind kind)
 {
     return annotation_of(const_cast<ModelVolume&>(volume), kind);
 }
+
+namespace {
 
 bool paint_depth_bounded()
 {
@@ -298,6 +301,43 @@ json states_json(PaintKind kind, TriangleSelector& selector, const Transform3d& 
         out.push_back(std::move(row));
     return out;
 }
+
+} // namespace
+
+json painted_states_json(const ModelVolume& volume, PaintKind kind, const TriangleSelector::TriangleSplittingData& data, const Transform3d& world)
+{
+    json out = json::array();
+    if (data.triangles_to_split.empty())
+        return out;
+    TriangleSelector selector(volume.mesh());
+    selector.deserialize(data, false);
+    std::vector<indexed_triangle_set> per_type;
+    selector.get_facets(per_type);
+    for (size_t type = 0; type < per_type.size(); ++type) {
+        const indexed_triangle_set& its = per_type[type];
+        if (type == size_t(EnforcerBlockerType::NONE) || its.indices.empty())
+            continue;
+        double        area = 0.;
+        BoundingBoxf3 box;
+        for (const stl_triangle_vertex_indices& face : its.indices) {
+            const Vec3d a = world * its.vertices[face[0]].cast<double>();
+            const Vec3d b = world * its.vertices[face[1]].cast<double>();
+            const Vec3d c = world * its.vertices[face[2]].cast<double>();
+            area += (b - a).cross(c - a).norm() / 2.;
+            box.merge(a);
+            box.merge(b);
+            box.merge(c);
+        }
+        out.push_back({{"state", state_to_json(kind, EnforcerBlockerType(type))},
+                       {"triangle_count", int(its.indices.size())},
+                       {"area", area},
+                       {"min", {box.min.x(), box.min.y(), box.min.z()}},
+                       {"max", {box.max.x(), box.max.y(), box.max.z()}}});
+    }
+    return out;
+}
+
+namespace {
 
 void paint_all(TriangleSelector& selector, int facet_count, EnforcerBlockerType state)
 {

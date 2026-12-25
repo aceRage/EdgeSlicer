@@ -1,6 +1,7 @@
 #include "GLGizmoMove.hpp"
 #include "GizmoViewSize.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/CanvasInput.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 //BBS: GUI refactor
 #include "slic3r/GUI/Plater.hpp"
@@ -401,7 +402,7 @@ double GLGizmoMove3D::calc_projection(const UpdateData& data) const
         projection = inters_vec.dot(starting_vec.normalized());
     }
 
-    if (wxGetKeyState(WXK_SHIFT))
+    if (canvas_key_down(WXK_SHIFT))
         projection = m_snap_step * (double)std::round(projection / m_snap_step);
 
     return projection;
@@ -922,7 +923,7 @@ void GLGizmoMove3D::snap_update_drag()
 {
     // Holding Alt while dragging releases the target surface: the contact face then follows whatever
     // other object is under the cursor, and the target takes over again when Alt is let go.
-    const bool use_target = m_snap_target.valid && !wxGetKeyState(WXK_ALT);
+    const bool use_target = m_snap_target.valid && !canvas_key_down(WXK_ALT);
     SurfaceHit target;
     if (use_target ? !snap_target_hit(target) : !snap_raycast(false, target))
         return; // off every other object (or no usable target): stay where the last surface put it

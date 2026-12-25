@@ -1821,7 +1821,9 @@ json UiInspector::click(const std::string& ref)
                               kSupported,
                           {{"code", "unsupported"}});
     if (t->kind == UiTarget::Kind::ImGuiItem)
-        throw ToolFailure(std::string("widget_click does not click an ImGui item of the 3D canvas yet; it clicks ") + kSupported,
+        throw ToolFailure(std::string("widget_click does not click an ImGui item of the 3D canvas: canvas_click {at:{x, y}} does, at the item's place in "
+                                      "widget_list; it clicks ") +
+                              kSupported,
                           {{"code", "unsupported"}});
     if (t->kind != UiTarget::Kind::Window)
         throw ToolFailure(std::string("widget_click does not click a list row yet; it clicks ") + kSupported, {{"code", "unsupported"}});
@@ -1946,7 +1948,8 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
     static const char* const kSupported = "a text field, a number field, a checkbox, switch or toggle, a radio button or group, "
                                           "a combo box, a choice, a list box and a slider";
     if (t.kind == UiTarget::Kind::ImGuiItem)
-        throw ToolFailure(std::string("widget_set does not set an ImGui item of the 3D canvas yet; it sets ") + kSupported,
+        throw ToolFailure(std::string("widget_set does not set an ImGui item of the 3D canvas; canvas_click and canvas_drag work it as a mouse would; it sets ") +
+                              kSupported,
                           {{"code", "unsupported"}});
     if (t.kind != UiTarget::Kind::Window || t.page >= 0)
         throw ToolFailure(std::string("widget_set sets no menu item, tab, toolbar button or list row (widget_click clicks the first two); it sets ") +

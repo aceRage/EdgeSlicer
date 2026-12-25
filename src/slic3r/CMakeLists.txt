@@ -91,6 +91,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/CameraPopup.hpp
     GUI/CameraUtils.cpp
     GUI/CameraUtils.hpp
+    GUI/AgentPointer.cpp
+    GUI/AgentPointer.hpp
+    GUI/CanvasInput.hpp
     GUI/ApplyTransformDialog.cpp
     GUI/ApplyTransformDialog.hpp
     GUI/CloneDialog.cpp
@@ -649,6 +652,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/McpReachKeys.cpp
     GUI/Mcp/Tools/ViewTools.cpp
     GUI/Mcp/Tools/WebTools.cpp
+    GUI/Mcp/Tools/CanvasTools.cpp
+    GUI/Mcp/Tools/PaintStates.hpp
     GUI/Mcp/UiInspector.cpp
     GUI/Mcp/UiInspector.hpp
     GUI/Mcp/UiRefs.cpp
@@ -1553,6 +1558,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/Mcp/Tools/SceneTools.cpp                  # short file-local names (objects_arg, make_shape_mesh, ...)
     GUI/Mcp/Tools/HeightRangeTools.cpp            # short file-local names (ranges_json, find_range, ...)
     GUI/Mcp/Tools/ExportTools.cpp                 # short file-local names (mcp_out_dir, plate_for_export, ...)
+    GUI/Mcp/Tools/CanvasTools.cpp                 # short file-local names (Run, Resolved, handles_json, ...)
     GUI/Mcp/Tools/WebTools.cpp                    # short file-local names (view_json, page_secret, Pending, ...)
     GUI/Mcp/Tools/PaintingTools.cpp               # short file-local names (paint_all, paint_height_band, ...)
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours

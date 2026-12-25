@@ -1,5 +1,6 @@
 #include "Plater.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
+#include "slic3r/GUI/AgentPointer.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/StartupProfile.hpp"
 #include "AccountStatus.hpp"
@@ -21529,6 +21530,16 @@ void Plater::priv::show_right_click_menu(Vec2d mouse_position, wxMenu *menu)
     // specified (even though the position is sane).
     position = wxDefaultPosition;
 #endif
+    // Edge: agent test mode: the menu's own loop would hold the canvas command that clicked (AgentPointer.hpp).
+    if (AgentPointer::input_active()) {
+        AgentPointer::menu_suppressed(menu == menus.plate_menu()                      ? "plate" :
+                                      menu == menus.default_menu()                    ? "empty_space" :
+                                      get_selection().is_single_full_object() ||
+                                      get_selection().is_single_full_instance()       ? "object" :
+                                      get_selection().is_single_volume_or_modifier()  ? "part" :
+                                                                                        "multi_selection");
+        return;
+    }
     GLCanvas3D &canvas = *q->canvas3D();
     canvas.apply_retina_scale(mouse_position);
     canvas.set_popup_menu_position(mouse_position);

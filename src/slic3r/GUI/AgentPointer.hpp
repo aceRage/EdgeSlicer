@@ -1,0 +1,41 @@
+#pragma once
+
+// Edge: the simulated pointer and modifier keys of agent test mode. The canvas commands (Mcp/Tools/CanvasTools.cpp)
+// hand GLCanvas3D the wx events a mouse would, and what the 3D view's code asks the system for on top of an event (is
+// Shift held, where is the pointer) is answered from here once such an event was sent, through CanvasInput.hpp. No
+// real pointer is moved and no real key is pressed.
+//
+// Every setter does nothing and answers false outside agent test mode, so for everybody else engaged() is false and
+// the wrappers read the system as before. UI thread only. No wx here, so tests can use it without a window.
+
+#include <string>
+
+namespace Slic3r { namespace GUI { namespace AgentPointer {
+
+struct State
+{
+    const void* canvas = nullptr; // the wxGLCanvas the pointer is over; another canvas reads it as outside
+    double      x = -1., y = -1.; // canvas pixels from the top left
+    bool        inside = false;
+    bool        left = false, middle = false, right = false;
+    bool        shift = false, ctrl = false, alt = false;
+
+    bool any_button() const { return left || middle || right; }
+};
+
+// Whether the simulated pointer stands in for the real one: from the first set() until let_go().
+bool         engaged();
+const State& state();
+bool         set(const State& state);
+// The real pointer takes over again: a person pressed a button in the view of a test copy they have in front of them.
+void let_go();
+
+// While input is on its way no context menu is opened: a native menu runs a loop of its own that no command can
+// answer. The canvas's right-click menu asks menu_suppressed() with its name; the command reports it.
+void        begin_input();
+void        end_input();
+bool        input_active();
+bool        menu_suppressed(const std::string& menu); // true: do not open it
+std::string take_suppressed_menu();                   // the last one since begin_input(), then forgotten
+
+}}} // namespace Slic3r::GUI::AgentPointer
