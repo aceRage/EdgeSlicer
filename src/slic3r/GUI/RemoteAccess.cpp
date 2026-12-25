@@ -26,6 +26,7 @@
 #include "RemotePaintV1.hpp"
 #include "RemoteSend.hpp"
 #include "WorkListAddPlate.hpp"
+#include "slic3r/Utils/WorkListDispatch.hpp"
 #include "RemoteSliceV1.hpp"
 #include "LibVGCode/LibVGCodeWrapper.hpp"
 #include <boost/format.hpp>
@@ -2834,6 +2835,146 @@ RemoteAccess::ApiResponse RemoteAccess::api_archive_send(const std::string& id, 
     return r;
 }
 
+// Work List PR 5: execute a manual Start the hub authorised. Form: ticket=<32 hex>. Answers 200 at
+// once (the hub is waiting on this call); a worker then redeems the ticket at the hub (single use),
+// prepares the queued job's own file (RemoteSend::prepare_from_payload - never forced, always a
+// print), runs the same RemoteSend::run() as a phone send under the same single-flight lock, and
+// reports the end back to the hub: sent, failed (refused before anything left the PC) or lost (it
+// went wrong after the transfer began: the printer may have it). SNORCA_SEND_DRYRUN=1 still forces a
+// dry run; EDGE_WORKLIST_NO_DISPATCH=1 refuses every dispatch.
+RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string& form_body)
+{
+    using json = nlohmann::json;
+    ApiResponse       r;
+    const std::string ticket = query_param(form_body, "ticket");
+    if (!WorkListDispatch::valid_ticket(ticket)) { r.status = 400; r.body = json_error("not a dispatch ticket"); return r; }
+    if (RemoteHub::no_hub()) {
+        r.status = 409;
+        r.body   = json_error("this copy does not own the hub, so it does not send Work List jobs");
+        return r;
+    }
+    if (const char* off = std::getenv("EDGE_WORKLIST_NO_DISPATCH"); off && std::string(off) == "1") {
+        r.status = 409;
+        r.body   = json_error("Work List sends are switched off in this window (EDGE_WORKLIST_NO_DISPATCH)");
+        return r;
+    }
+    Job job;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_send_running) { r.status = 409; r.body = json_error("a send is already running; wait for it to finish"); return r; }
+        m_send_running = true; // released by finish_job()
+        job.id      = m_next_job++;
+        job.plate   = -1;
+        job.kind    = "send";
+        job.state   = "running";
+        job.mode    = "print";
+        job.text    = "Work List: picking up the job";
+        m_jobs.push_back(job);
+        if (m_jobs.size() > 50) m_jobs.erase(m_jobs.begin());
+    }
+    const int jid = job.id;
+    std::thread([this, ticket, jid]() {
+        auto hub_post = [](const std::string& sub, const json& body) {
+            std::pair<int, std::string> res(502, std::string());
+            try { res = RemoteHub::worklist_call("POST", sub, body.dump()); } catch (...) {}
+            return res;
+        };
+        // 1. The ticket, once.
+        const auto rd = hub_post("/tickets/redeem", json{ { "ticket", ticket } });
+        const json t  = json::parse(rd.second, nullptr, false);
+        if (rd.first != 200 || !t.is_object()) {
+            finish_job(jid, false, "the hub did not hand over the job (" + std::to_string(rd.first) + ")", json::object());
+            return; // the hub fails the attempt itself when the ticket is not redeemed
+        }
+        const json        jobj    = t.value("job", json::object());
+        const std::string job_id  = jobj.value("id", std::string());
+        const std::string attempt = t.value("attempt", std::string());
+        const std::string printer = t.value("printer", std::string());
+        const bool        dry_run = t.value("dry_run", false);
+        auto report = [job_id, attempt, hub_post](const std::string& result, const std::string& error, const json& details) {
+            json o = { { "attempt", attempt }, { "result", result }, { "error", error } };
+            if (details.is_object()) {
+                if (details.contains("archived") && details["archived"].is_string()) o["archive_id"] = details["archived"];
+                if (details.contains("history_uid") && details["history_uid"].is_string()) o["history_uid"] = details["history_uid"];
+                if (details.contains("filename") && details["filename"].is_string()) o["file"] = details["filename"];
+                else if (details.contains("upload_path") && details["upload_path"].is_string()) o["file"] = details["upload_path"];
+                json d = json::object();
+                for (const char* k : { "kind", "mode", "dry_run", "uploaded", "post_action", "two_step", "canvas_guard", "qidi_guard", "call" })
+                    if (details.contains(k)) d[k] = details[k];
+                o["details"] = d;
+            }
+            const auto res = hub_post("/jobs/" + job_id + "/outcome", o);
+            if (res.first != 200) BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List outcome not taken by the hub: " << res.first;
+        };
+        // 2. The send the job asks for.
+        const WorkListDispatch::SendPlan plan = WorkListDispatch::send_plan(jobj, printer, t.value("overrides", json::object()), dry_run);
+        RemoteSend::Request req;
+        req.plate              = -1;
+        req.printer            = plan.printer;
+        req.mode               = plan.mode;
+        req.confirm            = true;
+        req.dry_run            = plan.dry_run;
+        req.name               = plan.name;
+        req.mapping            = plan.mapping;
+        req.ams_mapping        = plan.ams_mapping;
+        req.unload_at_end      = plan.unload_at_end;
+        req.bed_leveling       = plan.bed_leveling;
+        req.flow_cali          = plan.flow_cali;
+        req.timelapse          = plan.timelapse;
+        req.use_ams            = plan.use_ams;
+        req.nozzle_offset_cali = plan.nozzle_offset_cali;
+        req.worklist_job       = job_id;
+        req.worklist_input_hash = jobj.value("input_hash", std::string());
+        GcodeArchive::Record payload;
+        payload.path = t.value("payload_path", std::string());
+        payload.file = t.value("payload_name", std::string());
+        payload.size = t.value("payload_size", 0LL);
+        payload.json = WorkListDispatch::payload_sidecar(jobj, printer);
+        payload.json["title"] = jobj.value("title", std::string());
+        std::shared_ptr<RemoteSend::Prepared> p;
+        std::pair<int, std::string>           prep(500, "not run");
+        update_job(jid, 1, "Work List: preparing the send");
+        try {
+            prep = RemoteSend::prepare_from_payload(req, payload, p);
+        } catch (const std::exception& e) {
+            prep = { 500, std::string("preparing the send failed: ") + e.what() };
+        } catch (...) {
+            prep = { 500, "preparing the send failed" };
+        }
+        if (prep.first != 200 || !p) {
+            const std::string why = prep.first == 200 ? std::string("preparing the send failed") : prep.second;
+            report(dry_run ? "dry_run_failed" : "failed", why, json::object());
+            finish_job(jid, false, why, json::object());
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (Job& j : m_jobs)
+                if (j.id == jid) j.printer = p->printer_id;
+        }
+        // 3. Run it, and say how it ended.
+        auto max_pct = std::make_shared<std::atomic<int>>(0);
+        RemoteSend::Sink sink;
+        sink.progress = [this, jid, max_pct](int pct, const std::string& text) {
+            if (pct > max_pct->load()) max_pct->store(pct);
+            update_job(jid, pct, text);
+        };
+        const std::string kind = p->kind;
+        sink.done = [this, jid, report, dry_run, max_pct, kind](bool ok, const std::string& error, const nlohmann::json& res) {
+            // Past the start of the transfer, a failure may still have reached the printer.
+            const bool transfer_started = (res.is_object() && (res.value("uploaded", false) || res.value("reused_file", false))) ||
+                                          (kind == "bambu" && max_pct->load() > 5);
+            const bool dry = dry_run || (res.is_object() && res.value("dry_run", false));
+            report(dry ? (ok ? "dry_run" : "dry_run_failed") : WorkListDispatch::outcome_word(ok, false, transfer_started), error, res);
+            finish_job(jid, ok, error, res);
+        };
+        RemoteSend::run(p, sink);
+    }).detach();
+    r.status = 200; // not 202: this router has no 202 status line (it would go out as 500)
+    r.body   = json{ { "job", jid }, { "accepted", true } }.dump();
+    return r;
+}
+
 // A Bambu reprint's mapping sheet, before anything is sent (RemoteSend::preview_record): the job
 // read back from the archived .gcode.3mf, matched against the target printer's AMS the way the
 // desktop's send dialog matches a plate. Form: [printer=<id>][&mode=print|upload][&ams_mapping=
@@ -4890,6 +5031,7 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "GET"},  {"path", "/api/archive/{id}/thumbnail.png"}, {"description", "the plate preview stored with that record"} },
             { {"method", "POST"}, {"path", "/api/archive/{id}/send"},     {"description", "form [printer={id}][&mode=upload|print]&confirm=1[&force=1][&dry_run=1][&name=][&mapping=0:1,1:2][&ams_mapping=0:0-2,1:128-0][&use_ams=&bed_leveling=&flow_cali=&timelapse=&nozzle_offset_cali=]: send that archived file to a printer again - the stored bytes are the payload, so nothing is re-sliced and no project has to be open. `printer` and every option not given fall back to the record; confirm=1 is always required. Returns the same job id and progress shape as /api/plates/{index}/send (kind send, followed through /api/jobs/{id}). 404 for an unknown record, 409 when its file is gone or the target printer is of another kind (a .gcode.3mf cannot go to a Moonraker host); reprinting over the PC's Snapmaker connection (\"connect\") is not supported. `printer` may name another printer of the same kind and model as the record's (a sliced file fits any printer of its model); a record with no known model may only go back to its own printer, and a file is started in place only on the very printer it was sent to. A Bambu printer gets the job read back from the .gcode.3mf and sent the way the desktop's send dialog sends a plate: `ams_mapping` is the AMS slot per filament (<filament>:<ams_id>-<slot_id>, what /preview proposes; empty = the automatic mapping), the options default to the dialog's remembered choices, and the send is refused with the reason when the printer is offline, busy, of another model or nozzle diameter, has no usable storage, or a filament has no slot of its type on the side it was sliced for. Every reprint is added to the record's `reprints` history"} },
             { {"method", "POST"}, {"path", "/api/archive/{id}/preview"},  {"description", "form [printer={id}][&mode=print|upload][&ams_mapping=][&use_ams=&bed_leveling=&flow_cali=&timelapse=&nozzle_offset_cali=][&force=1]: a Bambu reprint's mapping sheet, nothing sent. Selects the printer on the PC (connecting it) and answers within ~25 s with {record, mode, file, printer {id, name, model, model_name, dual, has_ams, lan_mode, nozzle_rack}, job {plate, model, model_name, dual, nozzle_diameters, bed_type, estimated_time_s, estimated_weight_g}, filaments [{index, type, colour, grams, side L|R|\"\", tray \"<ams>-<slot>\"|null, auto, problems []}], trays [{id \"<ams>-<slot>\", ams_id, slot_id, name A1|HT-A, side, exists, ready, type, match_type, colour}], mapping (the ams_mapping to send back), problems [{filament, code unmapped|type|side, text}], options {bed_leveling|flow_cali|timelapse|use_ams|nozzle_offset_cali: {value, shown}}, warnings [], nozzle_mapping {applies, state accepted|refused|no_answer, reason?} (H2C, advisory), can_send}. 409 with the reason when the printer cannot take the job at all (offline, busy, another model or nozzle, no storage, no LAN access)"} },
+            { {"method", "POST"}, {"path", "/api/worklist/dispatch"},     {"description", "form ticket=<32 hex>: the hub hands this window a Work List Start it decided (loopback only, never proxied to the phone). Answers 200 {job} at once; the window then redeems the ticket at the hub (single use), sends the queued job's own file with RemoteSend (always a print, never forced) under the send single-flight lock, and reports sent / failed / lost / dry_run back to the hub. 409 in a copy that does not own the hub, while another send runs, or with EDGE_WORKLIST_NO_DISPATCH=1"} },
             { {"method", "POST"}, {"path", "/api/archive/{id}/delete"},   {"description", "delete one stored file with its details and preview"} },
             { {"method", "DELETE"}, {"path", "/api/archive/{id}"},        {"description", "delete one stored file with its details and preview (the same as POST /api/archive/{id}/delete)"} }
         });
@@ -5161,6 +5303,10 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
         if (what == "/preview" && method == "POST")
             return api_archive_preview(rest.substr(0, slash), body.empty() ? query : body);
     }
+    // Work List PR 5: the hub hands this window a Start's single-use ticket. Loopback only, and
+    // never proxied to the phone (RemoteHub's instance_api_allowed has no /api/worklist route).
+    if (path == "/worklist/dispatch" && method == "POST")
+        return api_worklist_dispatch(body.empty() ? query : body);
     r.status = 404;
     r.body   = json_error("no such route; see /api");
     return r;

@@ -1501,47 +1501,14 @@ static std::pair<int, std::string> preview_plate_bambu(const Request& req, const
     return { 200, "" };
 }
 
-std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
+// The send sheet for what prepare() (or the payload's prepare) worked out, for every printer but a
+// Bambu one: a Snapmaker's toolheads, an Elegoo CANVAS or a QIDI Box read from the printer, or
+// "none". Shared by the plate send preview and the Work List's confirm sheet. Never sends.
+static json send_sheet_of(const Request& req_in, const std::string& mode, const std::shared_ptr<Prepared>& p,
+                          const std::vector<SnapmakerLan::FileFilament>& used)
 {
-    const std::string mode = req_in.mode.empty() ? std::string("print") : req_in.mode;
-    if (mode != "upload" && mode != "print") return { 400, "mode must be upload or print" };
-    if (req_in.printer.empty()) return { 400, "printer is required" };
-    const std::string kind = printer_kind_of(req_in.printer);
-
-    if (kind == "bambu") {
-        const auto rc = preview_plate_bambu(req_in, mode, out);
-        if (rc.first == 200) {
-            out["plate"] = req_in.plate;
-            out["mode"]  = mode;
-        }
-        return rc;
-    }
-
-    // Everything else: prepare() itself works out what the send would do (the file, the U1's
-    // toolheads and mapping, the CANVAS / QIDI Box guards), with nothing recorded and nothing sent.
-    Request req = req_in;
-    req.mode    = mode;
-    req.confirm = true; // a preview is not a print; prepare() only wants it for mode=print
-    req.dry_run = true;
-    req.preview = true;
-    req.force   = true; // an empty U1 toolhead is a problem on the sheet, not a refusal
-    auto prepared = std::make_shared<std::shared_ptr<Prepared>>();
-    auto rc       = std::make_shared<std::pair<int, std::string>>(500, "not run");
-    auto used     = std::make_shared<std::vector<SnapmakerLan::FileFilament>>();
-    if (!on_main([rc, prepared, used, req]() {
-            *rc = prepare(req, *prepared);
-            if (rc->first == 200) {
-                PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_plate(req.plate);
-                *used            = file_filaments_of(plate);
-            }
-        }, 5 * 60 * 1000))
-        return { 503, "the slicer is busy" };
-    if (rc->first != 200) return *rc;
-    std::shared_ptr<Prepared> p = *prepared;
-    if (!p) return { 500, "preparing the preview failed" };
-
     SliceV1::Sheet sheet;
-    sheet.filaments = sheet_filaments(*used);
+    sheet.filaments = sheet_filaments(used);
     json unload     = nullptr;
     if (p->kind == "snapmaker" && mode == "print") {
         // A Snapmaker U1: the file's filaments to toolheads, auto-matched the way its own app does.
@@ -1651,8 +1618,7 @@ std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
         }
     }
 
-    out                  = SliceV1::sheet_json(sheet);
-    out["plate"]         = req_in.plate;
+    json out             = SliceV1::sheet_json(sheet);
     out["mode"]          = mode;
     out["printer"]       = { { "id", req_in.printer }, { "name", p->printer_name }, { "kind", p->kind }, { "has_ams", false } };
     out["options"]       = json::object();
@@ -1660,6 +1626,50 @@ std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
     out["source"]        = "live"; // read from the printer (or its own status cache) for this preview
     out["needs_live"]    = false;
     out["ams_age_s"]     = nullptr;
+    return out;
+}
+
+std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
+{
+    const std::string mode = req_in.mode.empty() ? std::string("print") : req_in.mode;
+    if (mode != "upload" && mode != "print") return { 400, "mode must be upload or print" };
+    if (req_in.printer.empty()) return { 400, "printer is required" };
+    const std::string kind = printer_kind_of(req_in.printer);
+
+    if (kind == "bambu") {
+        const auto rc = preview_plate_bambu(req_in, mode, out);
+        if (rc.first == 200) {
+            out["plate"] = req_in.plate;
+            out["mode"]  = mode;
+        }
+        return rc;
+    }
+
+    // Everything else: prepare() itself works out what the send would do (the file, the U1's
+    // toolheads and mapping, the CANVAS / QIDI Box guards), with nothing recorded and nothing sent.
+    Request req = req_in;
+    req.mode    = mode;
+    req.confirm = true; // a preview is not a print; prepare() only wants it for mode=print
+    req.dry_run = true;
+    req.preview = true;
+    req.force   = true; // an empty U1 toolhead is a problem on the sheet, not a refusal
+    auto prepared = std::make_shared<std::shared_ptr<Prepared>>();
+    auto rc       = std::make_shared<std::pair<int, std::string>>(500, "not run");
+    auto used     = std::make_shared<std::vector<SnapmakerLan::FileFilament>>();
+    if (!on_main([rc, prepared, used, req]() {
+            *rc = prepare(req, *prepared);
+            if (rc->first == 200) {
+                PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_plate(req.plate);
+                *used            = file_filaments_of(plate);
+            }
+        }, 5 * 60 * 1000))
+        return { 503, "the slicer is busy" };
+    if (rc->first != 200) return *rc;
+    std::shared_ptr<Prepared> p = *prepared;
+    if (!p) return { 500, "preparing the preview failed" };
+
+    out          = send_sheet_of(req_in, mode, p, *used);
+    out["plate"] = req_in.plate;
     // prepare() named the file after the current plate (a preview does not switch to the requested
     // one); the sheet names the requested plate's own file, as a send of it would.
     if (req_in.name.empty()) {
@@ -1675,6 +1685,8 @@ std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
     return { 200, "" };
 }
 
+static std::pair<int, std::string> prepare_archived(const Request& req, const GcodeArchive::Record& rec, std::shared_ptr<Prepared>& out);
+
 std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_ptr<Prepared>& out)
 {
     if (req.record.empty())
@@ -1688,7 +1700,13 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
     boost::system::error_code ec;
     if (rec.path.empty() || !fs::is_regular_file(fs::path(rec.path), ec))
         return { 409, "the file of record " + rec.id + " is gone (evicted, or the archive folder moved); it cannot be sent again" };
+    return prepare_archived(req, rec, out);
+}
 
+// prepare_from_record() once the record is found and its file is there; prepare_from_payload()
+// for a Work List job's frozen file (rec.id empty, req.worklist_job set).
+static std::pair<int, std::string> prepare_archived(const Request& req, const GcodeArchive::Record& rec, std::shared_ptr<Prepared>& out)
+{
     const json& j  = rec.json;
     const json  jp = (j.contains("printer") && j["printer"].is_object()) ? j["printer"] : json::object();
     const std::string recorded    = jp.value("id", std::string());
@@ -1780,6 +1798,17 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
         // A record made before it named the tools of moved filaments: the archived G-code still tells them.
         if (std::none_of(p->file_filaments.begin(), p->file_filaments.end(), [](const auto& f) { return f.tool >= 0; }))
             SnapmakerLan::restore_gcode_tools(p->file_filaments, meta, WorkListPage::used_tools(rec.path));
+        // Work List: a tool the G-code prints with that no filament of the job stands for would be left out
+        // of the printer's toolhead map (and print from whatever the last job set). Never sent.
+        if (!req.worklist_job.empty()) {
+            std::set<int> mapped;
+            for (const SnapmakerLan::FileFilament& f : p->file_filaments)
+                if (f.used) mapped.insert(f.gcode_tool());
+            for (int t : WorkListPage::used_tools(rec.path))
+                if (!mapped.count(t))
+                    return { 409, "the job does not say which filament prints on the file's tool " + std::to_string(t + 1) +
+                                      "; add the plate or file to the Work List again" };
+        }
         SnapmakerLan::apply_sliced_nozzles(p->file_filaments, p->toolheads, meta);
         // A reprint unloads if the print it replays did. A record written before this existed has
         // no such key and reprints the way it always has.
@@ -1904,12 +1933,167 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
     return { 200, "" };
 }
 
+// ------------------------------------------------- Work List PR 5: a queued job's payload ----
+
+// The archive meta a Work List send records, from the payload's sidecar (the job as queued).
+static GcodeArchive::Meta worklist_meta(const GcodeArchive::Record& payload, const Prepared& p)
+{
+    GcodeArchive::Meta m;
+    const json& j      = payload.json;
+    const json  jp     = j.contains("printer") && j["printer"].is_object() ? j["printer"] : json::object();
+    m.printer_id       = p.printer_id;
+    m.printer_kind     = p.kind;
+    m.printer_name     = p.printer_name;
+    m.printer_model    = jp.value("model", std::string());
+    m.source           = "worklist";
+    m.mode             = "print";
+    m.file_name        = p.kind == "snapmaker" ? p.lan_filename : payload.file;
+    m.project_title    = j.value("title", std::string());
+    if (p.kind == "snapmaker")
+        for (size_t i = 0; i < p.mapping.size(); ++i) {
+            if (p.mapping[i] < 0) continue;
+            if (!m.mapping.empty()) m.mapping += ",";
+            m.mapping += std::to_string((int) i) + ":" + std::to_string(p.mapping[i]);
+        }
+    m.unload_at_end    = p.unload_at_end;
+    m.nozzle_diameters = GcodeArchive::nozzle_diameters_of(j);
+    if (j.contains("filaments") && j["filaments"].is_array())
+        for (const json& f : j["filaments"])
+            if (f.is_object()) {
+                GcodeArchive::Filament a;
+                a.index  = f.value("index", 0);
+                a.type   = f.value("type", std::string());
+                a.colour = f.value("colour", std::string());
+                a.grams  = f.value("grams", 0.0);
+                a.tool   = f.value("tool", -1);
+                // A job queued without the tools: what the send read back from the G-code.
+                if (p.kind == "snapmaker" && a.index >= 0 && (size_t) a.index < p.file_filaments.size()) a.tool = p.file_filaments[a.index].tool;
+                m.filaments.push_back(a);
+            }
+    return m;
+}
+
+// The open project's plate this job was queued from: the one plate whose input fingerprint is the
+// job's, or -1 (none, several, or another project). GUI thread.
+static int worklist_plate_of(const std::string& input_hash)
+{
+    if (input_hash.empty()) return -1;
+    Plater* plater = wxGetApp().plater();
+    if (!plater) return -1;
+    PartPlateList& plates = plater->get_partplate_list();
+    int            found  = -1;
+    for (int i = 0; i < plates.get_plate_count(); ++i) {
+        PartPlate* plate = plates.get_plate(i);
+        if (plate && plate->input_fingerprint() == input_hash) {
+            if (found >= 0) return -1;
+            found = i;
+        }
+    }
+    return found;
+}
+
+std::pair<int, std::string> prepare_from_payload(const Request& req_in, const GcodeArchive::Record& payload, std::shared_ptr<Prepared>& out)
+{
+    if (req_in.worklist_job.empty()) return { 400, "the Work List job is not named" };
+    if (!payload.id.empty()) return { 400, "a Work List payload is not an archive record" };
+    boost::system::error_code ec;
+    if (payload.path.empty() || !fs::is_regular_file(fs::path(payload.path), ec))
+        return { 409, "the Work List file of this job is missing" };
+    Request req = req_in;
+    req.confirm = true;   // the hub's ticket is the person's Start
+    req.force   = false;  // design 4.3: never forced past a check
+    req.mode    = "print";
+    // The sidecar names the target printer, so this is always the "same printer" path: the model was
+    // checked by the hub when the job was queued and again when it was started.
+    std::shared_ptr<Prepared> p;
+    const auto                rc = prepare_archived(req, payload, p);
+    if (rc.first != 200) return rc;
+    if (!p) return { 500, "preparing the Work List send failed" };
+    p->worklist_job = req.worklist_job;
+    p->record_id.clear();
+    p->reuse_remote = false; // a Work List send always uploads its own frozen file
+    p->archive_meta = worklist_meta(payload, *p);
+    auto plate      = std::make_shared<int>(-1);
+    const std::string hash = req.worklist_input_hash;
+    on_main([plate, hash]() { *plate = worklist_plate_of(hash); }, 5000);
+    p->plate = *plate;
+    out      = p;
+    return { 200, "" };
+}
+
+std::pair<int, std::string> preview_payload(const Request& req_in, const GcodeArchive::Record& payload, json& out)
+{
+    boost::system::error_code ec;
+    if (payload.path.empty() || !fs::is_regular_file(fs::path(payload.path), ec))
+        return { 409, "the Work List file of this job is missing" };
+    const json        jp      = payload.json.contains("printer") && payload.json["printer"].is_object() ? payload.json["printer"] : json::object();
+    const std::string printer = req_in.printer.empty() ? jp.value("id", std::string()) : req_in.printer;
+    if (printer.empty()) return { 400, "printer is required" };
+    const std::string kind = printer_kind_of(printer);
+    if (kind == "connect") return { 409, "the PC's Snapmaker connection cannot take Work List jobs" };
+    Request req = req_in;
+    req.printer = printer;
+    req.mode    = "print";
+    if (kind == "bambu") {
+        std::shared_ptr<Prepared> unused;
+        const auto rc = prepare_bambu_record(req, payload, printer, printer, "bambu", jp.value("model", std::string()), true, "print",
+                                             unused, &out);
+        if (rc.first == 200) out["printer"]["kind"] = "bambu";
+        return rc;
+    }
+    req.confirm = true;
+    req.dry_run = true;
+    req.preview = true;
+    req.force   = true; // an empty toolhead is a problem on the sheet, not a refusal
+    std::shared_ptr<Prepared> p;
+    const auto                rc = prepare_archived(req, payload, p);
+    if (rc.first != 200) return rc;
+    if (!p) return { 500, "preparing the preview failed" };
+    out                = send_sheet_of(req, "print", p, file_filaments_of_record(payload.json));
+    out["upload_name"] = p->kind == "snapmaker" ? p->lan_filename : payload.file;
+    return { 200, "" };
+}
+
 // -------------------------------------------------------------------- run ----
+
+// Where a reprint's or a Work List job's bytes come from, without a path (no paths on the wire).
+static std::string source_tag(const Prepared& p)
+{
+    return p.worklist_job.empty() ? "archive:" + p.record_id : "worklist:" + p.worklist_job;
+}
 
 // Ultra: the file has reached the printer - keep a copy if the user asked for one. Archiving is a
 // side note to a send: it reports into the result and can never turn a good send into a failure.
 static void archive_sent(std::shared_ptr<Prepared> p, const std::string& path, json& result)
 {
+    // Work List PR 5: a queued job's file. Archived like a fresh send (source "worklist"); plate
+    // print history only for the open plate it was queued from; never a reprint note.
+    if (!p->worklist_job.empty()) {
+        result["worklist_job"] = p->worklist_job;
+        if (p->dry_run) return;
+        if (p->plate >= 0) {
+            try {
+                PlateHistoryRecorder::Send h;
+                h.plates        = { p->plate };
+                h.printer_name  = p->printer_name;
+                h.printer_model = p->archive_meta.printer_model;
+                h.connection    = "worklist";
+                h.file_name     = p->archive_meta.file_name;
+                const bool started = p->kind == "bambu" || (p->kind == "printhost" && !p->two_step);
+                h.action           = started ? PlateHistory::Action::SentAndStarted : PlateHistory::Action::UploadedOnly;
+                h.uid              = PlateHistory::make_uid();
+                p->history_uid     = h.uid;
+                PlateHistoryRecorder::record(h);
+                result["history_uid"] = h.uid;
+            } catch (...) {
+                BOOST_LOG_TRIVIAL(warning) << "RemoteSend: recording the plate history failed";
+            }
+        }
+        if (!GcodeArchive::enabled()) return;
+        const GcodeArchive::Record r = GcodeArchive::archive(path, p->archive_meta);
+        if (!r.id.empty()) result["archived"] = r.id;
+        return;
+    }
     // A reprint replays bytes the archive already holds: recording them a second time would burn
     // one of the user's kept records on a file that is already there (stage 3 appends to sent[]).
     if (p->from_record) {
@@ -1992,9 +2176,9 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
     result["params"]  = params_json(p->params);
     if (p->from_record) {
         // A reprint's source is inside the archive folder, and the phone never learns where that
-        // is (no paths on the wire): its id says everything.
+        // is (no paths on the wire): its id says everything. A Work List job's the same way.
         result["record"]             = p->record_id;
-        result["params"]["filename"] = "archive:" + p->record_id;
+        result["params"]["filename"] = source_tag(*p);
     }
     if (!agent) { sink.done(false, "the network plugin is not loaded", result); return; }
     if (p->dry_run) {
@@ -2327,7 +2511,7 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
     result["url"]         = p->host->get_host();
     // A reprint's source is inside the archive folder, and the phone must never learn where that
     // is (the design's privacy line: no paths on the wire). Its id says everything it needs.
-    result["source"]      = p->from_record ? ("archive:" + p->record_id) : p->upload.source_path.string();
+    result["source"]      = p->from_record ? source_tag(*p) : p->upload.source_path.string();
     result["upload_path"] = p->upload.upload_path.string();
     result["post_action"] = p->upload.post_action == PrintHostPostUploadAction::StartPrint ? "start_print" : "none";
     result["two_step"]    = p->two_step;
@@ -2410,7 +2594,7 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
     result["mode"]     = p->mode;
     result["printer"]  = { { "id", p->printer_id }, { "name", p->printer_name } };
     result["url"]      = SnapmakerLan::base_url(p->lan);
-    result["source"]   = p->from_record ? ("archive:" + p->record_id) : p->upload.source_path.string();
+    result["source"]   = p->from_record ? source_tag(*p) : p->upload.source_path.string();
     result["filename"] = p->lan_filename;
     if (p->from_record) result["record"] = p->record_id;
     json filaments = json::array();
