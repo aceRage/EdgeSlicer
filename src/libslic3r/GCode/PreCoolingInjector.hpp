@@ -129,6 +129,16 @@ public:
     };
     std::vector<ObjectBlock> object_blocks;
 
+    // Object filament overrides, print by object: a filament's temperature from this line on
+    // (ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG). None on other plates: InjectorParams::filament_nozzle_temps.
+    struct FilamentTemperature
+    {
+        unsigned int line_id;
+        int          filament;
+        int          temperature;
+    };
+    std::vector<FilamentTemperature> filament_temperatures;
+
 private:
     void handle_filament_change(int filament_id, unsigned int line_id, int nozzle_id);
 
@@ -205,7 +215,9 @@ public:
     {}
 
     void build_extruder_free_blocks(const std::vector<FilamentUsageBlock> &filament_blocks, const std::vector<ExtruderUsageBlock> &extruder_blocks);
-    void process_pre_cooling_and_heating(InsertedLines &inserted_lines) const;
+    // filament_temperatures: UsageBlockBuilder's, in line order.
+    void process_pre_cooling_and_heating(InsertedLines &inserted_lines,
+                                         const std::vector<UsageBlockBuilder::FilamentTemperature> &filament_temperatures = {}) const;
 
     const std::vector<ExtruderFreeBlock> &free_blocks() const { return m_free_blocks; }
 

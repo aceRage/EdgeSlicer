@@ -23,6 +23,7 @@
 #include "Geometry/ConvexHull.hpp"
 #include "GCode/RequiredPlaceholders.hpp"
 #include "GCode/PrintExtents.hpp"
+#include "GCode/SupportFilament.hpp"
 #include "GCode/Thumbnails.hpp"
 #include "ImageRowWalls.hpp"
 #include "GCode/WipeTower.hpp"
@@ -31,6 +32,7 @@
 #include "MixedFilament.hpp"
 #include "Print.hpp"
 #include "Utils.hpp"
+#include "Brim.hpp"
 #include "BrimFilament.hpp"
 #include "ClipperUtils.hpp"
 #include "libslic3r.h"
@@ -1373,6 +1375,14 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
 
     // BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
     gcodegen.m_writer.add_object_end_labels(gcode);
+    // Object filament overrides: the tower and the change G-code count on the filament's own retraction (D13).
+    gcode += gcodegen.m_writer.end_object_retraction();
+    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
+    // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
+    // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
+    // PR 5: and its own nozzle temperature (review #1576 (a)).
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline() +
+             gcodegen.object_override_temperature_baseline();
 
     double current_z = gcodegen.writer().get_position().z();
     if (z == -1.) // in case no specific z was provided, print at current_z pos
@@ -2052,7 +2062,21 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     // Close the object's label before anything of the tool change: the retraction, wipe and lift,
     // the T and the filament start G-code belong to no object, so cancelling the object (Klipper
     // EXCLUDE_OBJECT, M486) must not skip them. append_tcr (Type 1) does the same.
+    // Object filament overrides, Bambu printer: the block must end as far retracted as it started. Retract and wipe first
+    // then, or the block would retract in place and the wipe below once more.
+    if (gcodegen.m_writer.object_blocks_both_ways() && !gcodegen.m_writer.is_object_end_str_empty()) {
+        gcode += gcodegen.retract();
+        gcodegen.m_wipe.reset_path();
+    }
     gcodegen.m_writer.add_object_end_labels(gcode);
+    // The tower and the change G-code count on the filament's own retraction (D13).
+    gcode += gcodegen.m_writer.end_object_retraction();
+    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
+    // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
+    // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
+    // PR 5: and its own nozzle temperature (review #1576 (a)).
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline() +
+             gcodegen.object_override_temperature_baseline();
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -3839,6 +3863,10 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_curr_print = print;
     m_overhang_layers_cache.valid = false;
     m_skirt_group_done.clear();
+    m_skirt_group_cut.clear();
+    m_cut_brim_objects.clear();
+    m_cut_brim_nozzles.clear();
+    m_cut_skirt_nozzles.clear();
     m_infill_vibration.reset();
 
     GCodeWriter::full_gcode_comment = print->config().gcode_comments;
@@ -4591,6 +4619,34 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // infill flow compensation) never saw the process preset's value.
     m_config.apply(print.default_object_config());
     m_config.apply(print.default_region_config());
+    // Object filament overrides (PR 1): resolved before set_extruders() below, which reads turns_wipe_on().
+    m_obj_filament_overrides.init(print);
+    // Review #1573 (a): what must sit outside every object label block. No hook on a plate without overrides.
+    if (m_obj_filament_overrides.any())
+        m_writer.set_object_label_hook([this](bool start) { return this->object_override_label_hook(start); });
+    else
+        m_writer.set_object_label_hook(nullptr);
+    m_obj_pa_written.reset();
+    m_obj_baselines_at_change = false;
+    m_obj_pa_filament      = 0;
+    m_obj_cap_marker_on    = false;
+    m_obj_cap_marker       = -1.;
+    m_obj_cap_marker_layer = -1;
+    // PR 3: the fan tags, only when some object sets a fan value.
+    m_obj_fan_tag_on = m_obj_filament_overrides.sets_fans();
+    m_obj_fan_written.clear();
+    // PR 5: the nozzle temperature deltas GCode writes itself (case A is already in m_config). The plate's temperature
+    // vectors for case B are taken at the first object block (m_config is final there).
+    m_obj_temp_by_object.clear();
+    m_obj_temp_in_layers.clear();
+    m_obj_temp_base_other.clear();
+    m_obj_temp_base_first.clear();
+    m_obj_temp_block_delta.clear();
+    m_obj_temp_written.reset();
+    if (m_obj_filament_overrides.any()) {
+        m_obj_temp_by_object = print.object_temperature_deltas().by_object;
+        m_obj_temp_in_layers = print.object_temperature_deltas().in_layers;
+    }
 
     // m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
@@ -4822,6 +4878,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     if (m_config.layer_time_speed_smoothing.value != ltssmOff && !this->consistent_layer_time_acts()) {
         m_layer_time_speed_smoothing = make_unique<LayerTimeSpeedSmoothingFilter>(m_config);
         m_layer_time_speed_smoothing->set_current_extruder(initial_extruder_id);
+    }
+    // Object filament overrides PR 2: the object flow-cap tags, only for an override plate where a layer-time stage
+    // may speed moves up. The smoothing stage (not in spiral vase, where it passes the G-code through) reads them after
+    // CoolingBuffer, so CoolingBuffer leaves them to it.
+    {
+        const bool smoothing_reads = m_layer_time_speed_smoothing && !m_config.spiral_mode.value;
+        m_obj_cap_marker_on = m_obj_filament_overrides.any() && (this->consistent_layer_time_acts() || smoothing_reads);
+        m_cooling_buffer->set_keep_object_max_volumetric_speed_tags(m_obj_cap_marker_on && smoothing_reads);
     }
 
     // Orca: Initialise AdaptivePA processor filter
@@ -5874,6 +5938,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     this->m_objsWithBrim.clear();
     m_brim_done = false;
+    m_nozzle_reach = NozzleReach(print);
     // Mixed first slab: the layer each filament's bed slab is extruded on (LayerRegion::bed_slab(), and a support slab
     // that reaches down to the bed). Empty without one, which leaves every first layer rule as it was.
     m_bed_slab_top_z.clear();
@@ -6014,6 +6079,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 this->set_origin(unscale((*print_object_instance_sequential_active)->shift));
                 if (m_object_tower_plate)
                     set_object_tower_placeholders(object_tower);
+                // Object filament overrides PR 5, case B: this copy's nozzle temperatures go into m_config before the
+                // tool change and the first layer temperatures below; the wait is written after them.
+                const std::string object_temperature_wait =
+                    this->begin_object_temperature_block(object, initial_extruder_id, finished_objects == 0);
+                file.write(this->object_temperature_tags());
 
                 // BBS: prime extruder if extruder change happens before this object instance
                 bool prime_extruder = false;
@@ -6063,9 +6133,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                     this->_print_first_layer_extruder_temperatures(file, print, printing_by_object_gcode, initial_extruder_id, false);
                     file.writeln(printing_by_object_gcode);
                 }
+                // PR 5: the wait for this copy's temperature, before its first layer (never inside a layer).
+                file.write(object_temperature_wait);
                 // Reset the cooling buffer internal state (the current position, feed rate, accelerations).
                 m_cooling_buffer->reset(this->writer().get_position());
                 m_cooling_buffer->set_current_extruder(initial_extruder_id);
+                // Object filament overrides PR 3: the reset put CoolingBuffer back on the filament's own fans.
+                m_obj_fan_written.clear();
                 if (m_layer_time_speed_smoothing) {
                     m_layer_time_speed_smoothing->reset();
                     m_layer_time_speed_smoothing->set_current_extruder(initial_extruder_id);
@@ -6126,6 +6200,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             // The end G-code sees the plate as the start G-code did.
             if (m_object_tower_plate)
                 set_object_tower_placeholders(nullptr);
+            // PR 5: and the plate's nozzle temperatures.
+            this->end_object_temperature_blocks();
         } else {
             // Sort layers by Z.
             // All extrusion moves with the same top layer height are extruded uninterrupted.
@@ -6195,7 +6271,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             }
             // Bambu printers drop a skipped object's label blocks whole. Without a prime tower a tool change comes between
             // two objects: it must be outside their blocks, and the blocks must not change what it leaves behind.
-            m_writer.set_neutral_object_blocks(is_bbl_printers && !m_wipe_tower && tool_ordering.all_extruders().size() > 1);
+            // Object filament overrides: nor must they when objects set their own retraction or z-hop, tower or not.
+            {
+                const bool own_travel = is_bbl_printers && m_obj_filament_overrides.changes_retraction_or_lift();
+                m_writer.set_neutral_object_blocks(own_travel || (is_bbl_printers && !m_wipe_tower && tool_ordering.all_extruders().size() > 1),
+                                                   0., own_travel);
+            }
             m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
             // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
@@ -6237,6 +6318,17 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 file.write(m_wipe_tower->finalize(*this));
         }
     }
+    // Object filament overrides PR 6: one slice notice, after every layer went through the cooling buffer (which times
+    // the auxiliary fan override visits, D9). Nothing unless a value is ignored or limited; no G-code either way.
+    if (m_obj_filament_overrides.any()) {
+        ObjectFilamentOverrideNotices notices = collect_object_filament_override_notices(print, this->consistent_layer_time_acts());
+        if (m_cooling_buffer)
+            add_object_aux_fan_notice(notices, m_cooling_buffer->object_aux_fan_visits(), m_cooling_buffer->object_aux_fan_visit_time());
+        if (const std::string text = object_filament_override_notice_text(print, notices); !text.empty())
+            print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text,
+                                          PrintStateBase::SlicingObjectFilamentOverrides);
+    }
+    this->warn_cut_to_reach(print);
     // BBS: the last retraction
     //  Write end commands to file.
     file.write(this->restore_temp_retract_grid_retraction(print));
@@ -6279,6 +6371,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         file.write("M981 S0 P20000 ; close spaghetti detector\n");
     }
 
+    // Object filament overrides PR 2: the end G-code runs with the filament's own pressure advance (D13).
+    file.write(this->object_override_pa_baseline());
+    // PR 5: and with its own nozzle temperature.
+    file.write(this->object_override_temperature_baseline());
     // adds tag for processor
     file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(),
                       ExtrusionEntity::role_to_string(erCustom).c_str());
@@ -6959,7 +7055,9 @@ void GCode::plan_sequential_object_blocks(const Print                     &print
                                           const std::vector<LayerToPrint> &layers)
 {
     // Its own prime tower takes the copy's tool changes, outside the blocks.
-    const bool neutral = !has_own_tower && m_writer.extruder() != nullptr && print.extruders().size() > 1;
+    // Object filament overrides: also when an object of the plate sets its own retraction or z-hop.
+    const bool own_travel = m_writer.extruder() != nullptr && m_obj_filament_overrides.changes_retraction_or_lift();
+    const bool neutral    = own_travel || (!has_own_tower && m_writer.extruder() != nullptr && print.extruders().size() > 1);
     m_writer.set_neutral_object_blocks(false);
     m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
     if (!neutral)
@@ -6984,15 +7082,15 @@ void GCode::plan_sequential_object_blocks(const Print                     &print
         below_z = layer.print_z();
     }
     // The Local-Z passes change the filament outside the layer's order: all changes go outside the blocks.
-    if (!object.local_z_sublayer_plan().empty())
+    if (has_own_tower || !object.local_z_sublayer_plan().empty())
         m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
 
     // The blocks all start and end at one retraction, the longest of the copy's filaments.
     double ends_retraction = 0.;
     for (const Extruder &filament : m_writer.extruders())
         if (used.count(filament.id()) > 0)
-            ends_retraction = std::max(ends_retraction, filament.retraction_length());
-    m_writer.set_neutral_object_blocks(true, ends_retraction);
+            ends_retraction = std::max(ends_retraction, m_obj_filament_overrides.longest_retraction(object, filament.id(), filament.retraction_length()));
+    m_writer.set_neutral_object_blocks(true, ends_retraction, own_travel);
 }
 
 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
@@ -8632,7 +8730,8 @@ std::string GCode::generate_skirt(const Print&                     print,
                                   const LayerTools&                layer_tools,
                                   const Layer&                     layer,
                                   unsigned int                     extruder_id,
-                                  std::vector<coordf_t>&           skirt_done)
+                                  std::vector<coordf_t>&           skirt_done,
+                                  std::optional<Polygons>&         skirt_cut)
 {
     bool        first_layer = (layer.id() == 0 && abs(layer.bottom_z()) < EPSILON);
     std::string gcode;
@@ -8659,6 +8758,18 @@ std::string GCode::generate_skirt(const Print&                     print,
         //   start from loops.second - 1 (just one loop).
         const size_t start_idx = (first_layer || !print.m_config.single_loop_draft_shield) ? loops.first : (loops.second - 1);
 
+        // Dual-nozzle printers: cut to the reach of the nozzle that lays it, the loaded filament's.
+        if (!m_nozzle_reach.empty() && m_writer.extruder() != nullptr) {
+            const int nozzle = nozzle_of_filament(print, m_writer.extruder()->id(), m_layer_index);
+            for (size_t i = start_idx; i < loops.second; ++i)
+                if (!m_nozzle_reach.reaches(nozzle, *skirt.entities[i])) {
+                    const Polygons &area = m_nozzle_reach.area(nozzle);
+                    skirt_cut            = skirt_cut ? intersection(*skirt_cut, area) : area;
+                    m_cut_skirt_nozzles.insert(nozzle);
+                    break;
+                }
+        }
+
         // Loop over the skirt loops and extrude
         for (size_t i = start_idx; i < loops.second; ++i) {
             // Adjust flow according to this layer's layer height.
@@ -8666,6 +8777,16 @@ std::string GCode::generate_skirt(const Print&                     print,
             for (ExtrusionPath& path : loop.paths) {
                 path.height     = layer_skirt_flow.height();
                 path.mm3_per_mm = mm3_per_mm;
+            }
+            if (skirt_cut) {
+                ExtrusionPath piece = loop.paths.front();
+                for (Polyline& line : cut_line_to_area(loop.as_polyline(), *skirt_cut, float(scale_(piece.width)))) {
+                    piece.polyline = std::move(line);
+                    gcode += this->extrude_path(piece, "skirt", this->process_flow_value(m_config.support_speed));
+                }
+                if (!first_layer && print.m_config.single_loop_draft_shield)
+                    break;
+                continue;
             }
 
             // FIXME using the support_speed of the 1st object printed.
@@ -8709,11 +8830,14 @@ std::string GCode::generate_object_skirt_group(const Print &print,
         const Layer& layer,
         unsigned int extruder_id)
 {
-    if (print.config().skirt_type != stPerObject || !layer_tools.has_skirt || print.skirt_brim_groups().empty())
+    if (!print.skirt_per_object() || !layer_tools.has_skirt || print.skirt_brim_groups().empty())
         return {};
 
     const size_t group_idx = find_skirt_brim_group_idx(print, object.id(), instance_id);
     if (group_idx == size_t(-1) || print.skirt_brim_groups()[group_idx].skirt.empty())
+        return {};
+    // Left to a filament that visits the group later on this layer, whose nozzle reaches all of the skirt.
+    if (const int filament = m_skirt_group_filament[group_idx]; filament >= 0 && unsigned(filament) != extruder_id)
         return {};
 
     LayerTools object_skirt_tools = layer_tools;
@@ -8721,7 +8845,62 @@ std::string GCode::generate_object_skirt_group(const Print &print,
     object_skirt_tools.has_skirt  = true;
 
     return generate_skirt(print, print.skirt_brim_groups()[group_idx].skirt, Point(0, 0), object.config().skirt_start_angle,
-                          object_skirt_tools, layer, extruder_id, m_skirt_group_done[group_idx]);
+                          object_skirt_tools, layer, extruder_id, m_skirt_group_done[group_idx], m_skirt_group_cut[group_idx]);
+}
+
+const ExtrusionEntityCollection& GCode::brim_within_reach(const Print &print,
+        unsigned int extruder_id,
+        const ExtrusionEntityCollection &brim,
+        const ExPolygons &area,
+        const std::vector<ObjectID> &objects,
+        ExtrusionEntityCollection &cut)
+{
+    if (m_nozzle_reach.empty())
+        return brim;
+    const int nozzle = nozzle_of_filament(print, extruder_id, m_layer_index);
+    if (m_nozzle_reach.reaches(nozzle, brim))
+        return brim;
+    const Polygons &reach = m_nozzle_reach.area(nozzle);
+    if (!area.empty())
+        cut = makeBrimInfillFromPlateCoordinates(intersection_ex(area, reach), print, {});
+    else {
+        const Flow flow = print.brim_flow();
+        for (const Polyline &line : brim.as_polylines())
+            extrusion_entities_append_paths(cut.entities, cut_line_to_area(line, reach, float(flow.scaled_spacing())), erBrim,
+                                            flow.mm3_per_mm(), float(flow.width()), float(print.skirt_first_layer_height()));
+    }
+    for (const ObjectID &object : objects)
+        if (std::find(m_cut_brim_objects.begin(), m_cut_brim_objects.end(), object) == m_cut_brim_objects.end())
+            m_cut_brim_objects.push_back(object);
+    m_cut_brim_nozzles.insert(nozzle);
+    return cut;
+}
+
+void GCode::warn_cut_to_reach(Print &print) const
+{
+    // Only printers with a left and a right nozzle get here (NozzleReach).
+    if (!m_cut_brim_objects.empty()) {
+        // In the plate's order, each name once; at most three.
+        std::vector<std::string> objects;
+        for (const PrintObject *object : print.objects())
+            if (std::find(m_cut_brim_objects.begin(), m_cut_brim_objects.end(), object->id()) != m_cut_brim_objects.end())
+                objects.push_back(object->model_object()->name);
+        std::string names;
+        for (size_t i = 0; i < objects.size() && i < 3; ++i)
+            names += (i == 0 ? "" : ", ") + objects[i];
+        if (objects.size() > 3)
+            names += Slic3r::format(_(L(" and %1% more")), objects.size() - 3);
+        const std::string text = m_cut_brim_nozzles.size() > 1 ? _(L("Brim of %1% shortened at the edge of each nozzle's reach.")) :
+                                 *m_cut_brim_nozzles.begin() == 0 ? _(L("Brim of %1% shortened at the edge of the left nozzle's reach.")) :
+                                                                    _(L("Brim of %1% shortened at the edge of the right nozzle's reach."));
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, Slic3r::format(text, names), PrintStateBase::SlicingBrimCutToReach);
+    }
+    if (!m_cut_skirt_nozzles.empty())
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                      m_cut_skirt_nozzles.size() > 1 ? _(L("Skirt shortened at the edge of each nozzle's reach.")) :
+                                      *m_cut_skirt_nozzles.begin() == 0 ? _(L("Skirt shortened at the edge of the left nozzle's reach.")) :
+                                                                          _(L("Skirt shortened at the edge of the right nozzle's reach.")),
+                                      PrintStateBase::SlicingSkirtCutToReach);
 }
 
 // shared_brims: emit only the brims shared by several instances (Combine brims, merged fallback),
@@ -8736,14 +8915,20 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
     if (const int brim_filament = object.config().brim_filament_id.value; brim_filament > 0 && unsigned(brim_filament - 1) != extruder_id)
         return {};
 
-    auto emit_brim = [this](const ExtrusionEntityCollection& brim, const std::vector<ObjectInstanceID>& instances) {
+    auto emit_brim = [this, &print, extruder_id](const Print::SkirtBrimGroup::Brim& group_brim) {
+        const std::vector<ObjectInstanceID>& instances = group_brim.instances;
         std::string gcode;
         const bool already_emitted = std::none_of(instances.begin(), instances.end(), [this](const ObjectInstanceID& instance) {
             return m_objsWithBrim.find(instance) != m_objsWithBrim.end();
         });
-        if (already_emitted || brim.empty())
+        if (already_emitted || group_brim.brim.empty())
             return gcode;
 
+        std::vector<ObjectID> objects;
+        for (const ObjectInstanceID& instance : instances)
+            objects.push_back(instance.object_id);
+        ExtrusionEntityCollection        cut;
+        const ExtrusionEntityCollection& brim = this->brim_within_reach(print, extruder_id, group_brim.brim, group_brim.area, objects, cut);
         this->set_origin(0., 0.);
         m_avoid_crossing_perimeters.use_external_mp();
         for (const ExtrusionEntity* ee : brim.entities)
@@ -8763,7 +8948,7 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
         for (const Print::SkirtBrimGroup::Brim& brim : print.skirt_brim_groups()[group_idx].brims)
             if ((brim.instances.size() > 1) == shared_brims &&
                 std::find(brim.instances.begin(), brim.instances.end(), object_instance_id) != brim.instances.end())
-                gcode += emit_brim(brim.brim, brim.instances);
+                gcode += emit_brim(brim);
         return gcode;
     }
 
@@ -9187,6 +9372,9 @@ LayerResult GCode::process_layer(const Print& print,
     }
 
     if (!first_layer && !m_second_layer_things_done) {
+        // Object filament overrides PR 5: an object's in-layer temperature (case C) ends here; the switch below then sets
+        // the other layers' temperatures and the next visit its own again.
+        gcode += this->object_override_temperature_baseline();
         // Orca #11582 / #11616: set power loss recovery as the printer profile asks (Bambu Lab
         // profiles enable it, as Bambu Studio always did; Marlin 2 gets M413).
         gcode += m_writer.enable_power_loss_recovery(print.config().enable_power_loss_recovery.value);
@@ -9304,6 +9492,10 @@ LayerResult GCode::process_layer(const Print& print,
             if (m_nozzle_temp_transition_done.count(filament) != 0 || this->filament_in_first_layer_phase(filament))
                 continue;
             m_nozzle_temp_transition_done.insert(filament);
+            // Object filament overrides PR 5: an object's in-layer temperature for this filament ends here, as at the
+            // layer 2 switch.
+            if (m_obj_temp_written && m_obj_temp_written->first == filament)
+                gcode += this->object_override_temperature_baseline();
             const bool printing = m_writer.extruder() != nullptr && m_writer.extruder()->id() == filament;
             if (! printing && (printing_tool_only || m_writer.extruder() == nullptr))
                 continue;
@@ -9714,283 +9906,11 @@ LayerResult GCode::process_layer(const Print& print,
                 // site (spec, "GCode support-bucket mirror check") is the reason to keep
                 // it in lock-step with ToolOrdering.cpp's copy regardless.
                 bool          has_interface = support_role_needs_interface_extruder(role);
-                // Extruder ID of the support base. -1 if "don't care".
-                // Mixed virtual IDs must be resolved the same way ToolOrdering::collect_extruders
-                // does (LayerTools::resolve_mixed_1based_at → resolve_mixed_with_layer_heights),
-                // including the auto-row A/B layer-height cycle. mixed_mgr->resolve() alone
-                // files support under a tool that is not in layer_tools.extruders, and
-                // process_layer skips it.
-                auto resolve_mixed_filament_0based = [&](int filament_1based) -> unsigned int {
-                    if (filament_1based <= 0)
-                        return (unsigned int) -1;
-                    const unsigned int id1 = layer_tools.resolve_mixed_1based_at(unsigned(filament_1based),
-                                                                                 float(support_layer.print_z),
-                                                                                 float(support_layer.height),
-                                                                                 &object);
-                    return id1 >= 1 ? id1 - 1 : (unsigned int) -1;
-                };
-                unsigned int support_extruder = resolve_mixed_filament_0based(object.config().support_filament.value);
-                // Shall the support be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
-                bool support_dontcare = object.config().support_filament.value == 0;
-                // Extruder ID of the support interface. -1 if "don't care".
-                unsigned int interface_extruder = resolve_mixed_filament_0based(object.config().support_interface_filament.value);
-                // Shall the support interface be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
-                bool interface_dontcare = object.config().support_interface_filament.value == 0;
-
-                // Ultra (support groups, plan 2026-09-02 2c): the extruders a support group pins
-                // for ITS OWN part's interface. They live in SupportLayer::interface_by_extruder
-                // and are emitted from there; everything still in support_fills belongs to the
-                // other groups and must never borrow them. Without this, an object whose support
-                // filament is "don't care" resolved both the base and the neighbouring part's
-                // interface to whatever extruder happened to be first/active on the layer - which,
-                // once a group had forced its own filament onto that layer, was the group's. That
-                // is what put the group's colour under every part. Empty for every object with no
-                // such group, so nothing below this line can move for them.
-                const std::vector<unsigned int> group_interface_extruders = object.support_group_interface_extruders();
-                auto is_group_pinned = [&group_interface_extruders](unsigned int extruder_id) {
-                    return std::binary_search(group_interface_extruders.begin(), group_interface_extruders.end(), extruder_id);
-                };
-
-                // BBS: apply wiping overridden extruders
-                WipingExtrusions& wiping_extrusions = const_cast<LayerTools&>(layer_tools).wiping_extrusions();
-                if (support_dontcare) {
-                    int extruder_override = wiping_extrusions.get_support_extruder_overrides(&object);
-                    if (extruder_override >= 0) {
-                        support_extruder = extruder_override;
-                        support_dontcare = false;
-                    }
-                }
-
-                if (interface_dontcare) {
-                    int extruder_override = wiping_extrusions.get_support_interface_extruder_overrides(&object);
-                    if (extruder_override >= 0) {
-                        interface_extruder = extruder_override;
-                        interface_dontcare = false;
-                    }
-                }
-
-                // v2.5a Task 2b (spec: "mechanism B pin" - promoted from the original
-                // spec's named "known remaining gap" to REQUIRED once the user's own
-                // profile confirmed flush_into_support/flush_into_infill are both off:
-                // mechanism A's WipingExtrusions override just above never fires for a
-                // mode-active object in that profile shape - is_support_overriddable's
-                // own v2.5a residual pin, ToolOrdering.cpp, already makes both
-                // get_support_extruder_overrides/get_support_interface_extruder_
-                // overrides above return -1 unconditionally for such an object,
-                // flush_into_support or not - so mechanism B below - the "don't care"
-                // resolution falling through to whatever extruder happens to be
-                // first/active on THIS SPECIFIC layer - is the actual, dominant cause
-                // of the reported khaki-randomly-mixed-into-white/teal-support
-                // symptom: it varies layer to layer with toolchange order, with no
-                // relationship to what geometry is actually nearby).
-                //
-                // A mode-active object (support_filament_matching.value) whose
-                // support layer has at least one matched bucket
-                // (support_layer.interface_by_extruder, populated per-layer by
-                // chameleon_assign_support_interfaces, Print.cpp) pins any STILL-
-                // "don't care" residual slot(s) - base and/or interface, whichever of
-                // the two remain dontcare at this point - to that layer's DOMINANT
-                // matched bucket's extruder instead: the bucket with the largest
-                // total_path_length_mm (ties -> lowest extruder id, deterministic).
-                // Both slots share the SAME one dominant extruder - interface_by_
-                // extruder is a single map holding both roles' matched buckets (v2.1
-                // Task 3), not two separate per-role maps, so there is only one
-                // "dominant bucket" per layer to pick from. This introduces NO new
-                // toolchange: that extruder is already registered on this exact layer
-                // via ToolOrdering.cpp's own interface_by_extruder registration loop
-                // (collect_extruders, ~734-736), since the bucket exists there in the
-                // first place.
-                //
-                // A wholly-fallback layer (interface_by_extruder empty - nothing
-                // matched on this layer at all) is untouched by this and keeps
-                // falling through to the pre-v2.5a first/active-extruder rule below -
-                // a documented, now much smaller, remaining gap (see this task's own
-                // report: still deterministic per run, but layer-varying, same as
-                // before this fix).
-                //
-                // Ultra (support groups, plan 2026-09-02 2c): the pin reads interface_by_extruder
-                // as "what Chameleon matched on this layer", but since Stage 3 a support group's
-                // own interface filament writes that very same map (SupportCommon.cpp) - and for
-                // such an object the Chameleon pass itself has already stood down (Print.cpp), so
-                // every bucket there is a GROUP's, not a match. Pinning to it handed the layer's
-                // whole don't-care support - base and the other parts' interface alike - to the
-                // group's filament, which is exactly the "the group's colour is under both parts"
-                // report. The interlock is the same one the Chameleon pass, WipingExtrusions and
-                // is_support_overriddable already use.
-                if (object.config().support_filament_matching.value
-                    && group_interface_extruders.empty()
-                    && (support_dontcare || interface_dontcare)) {
-                    // chameleon_dominant_matched_extruder (BrimFilament.hpp/.cpp) is
-                    // the pure/testable core of this pin: largest total_path_length_mm
-                    // bucket, ties -> lowest extruder id, -1 when interface_by_extruder
-                    // is empty or holds only empty buckets (nothing matched this
-                    // layer - falls through to the pre-v2.5a rule below unchanged).
-                    const int dominant_extruder = chameleon_dominant_matched_extruder(support_layer.interface_by_extruder);
-                    if (dominant_extruder >= 0) {
-                        if (support_dontcare) {
-                            support_extruder   = unsigned(dominant_extruder);
-                            support_dontcare   = false;
-                        }
-                        if (interface_dontcare) {
-                            interface_extruder = unsigned(dominant_extruder);
-                            interface_dontcare = false;
-                        }
-                    }
-                }
-
-                // Support filament matching: a layer with nothing matched (no bucket for the pin
-                // above) - the plate layer with the support brim pads, a layer without wall
-                // samples, a layer whose buckets were all gated away - prints its leftover support
-                // in the filament the pass chose for it (SupportLayer::chameleon_residual_extruder,
-                // Print.cpp) instead of whatever extruder happens to be active. The plate layer
-                // without a raft (chameleon_residual_all_roles) takes it for a configured filament
-                // too, so its pads print with the columns standing on them. -1 on every layer of
-                // an object that does not match, so nothing changes there. ToolOrdering's
-                // collect_extruders registers the same extruder for the same condition.
-                if (support_layer.chameleon_residual_extruder >= 0) {
-                    const unsigned int pinned = unsigned(support_layer.chameleon_residual_extruder);
-                    if (support_dontcare || support_layer.chameleon_residual_all_roles) {
-                        support_extruder = pinned;
-                        support_dontcare = false;
-                    }
-                    if (interface_dontcare || support_layer.chameleon_residual_all_roles) {
-                        interface_extruder = pinned;
-                        interface_dontcare = false;
-                    }
-                }
-
-                // Mixed nozzle diameters (AdaptiveLayerMerge step 4, BambuStudio v02.09.01.70 GCode.cpp:5281-5288): a
-                // "don't care" support slab the merge plan made thicker than the object layers, or a contact/interface
-                // layer it planned, can only be extruded by the nozzle it was planned for. 0 on every single-diameter
-                // plate. ToolOrdering::collect_extruders() schedules the same filament, and flush into support leaves
-                // such a layer alone, so the wiping override above never fires for it.
-                if (object.config().support_filament.value == 0 && support_layer.planned_filament_id > 0) {
-                    const unsigned int planned = resolve_mixed_filament_0based(support_layer.planned_filament_id);
-                    if (planned != (unsigned int) -1) {
-                        support_extruder = planned;
-                        support_dontcare = false;
-                    }
-                }
-                if (object.config().support_interface_filament.value == 0 && support_layer.planned_interface_filament_id > 0) {
-                    const unsigned int planned = resolve_mixed_filament_0based(support_layer.planned_interface_filament_id);
-                    if (planned != (unsigned int) -1) {
-                        interface_extruder = planned;
-                        interface_dontcare = false;
-                    }
-                }
-
-                // Mixed nozzle diameters (AdaptiveLayerMerge, BambuStudio v02.09.01.70 GCode.cpp:5310-5330
-                // nozzle_can_print_height): the printable layer height window of a filament's nozzle. Only used to
-                // correct a "don't care" choice whose nozzle cannot extrude this support layer height at all, and only
-                // when another filament of this layer can, so the pick never gets worse than it was. The window is
-                // Edge's per-nozzle clamp (adaptive_layer_height_range_for_nozzle, the one the merge plan sizes its
-                // candidates with) instead of Bambu's bare diameter window. The tree generators keep base and roof on
-                // one SupportLayer and record a merged thickness in base_slab_height / interface_slab_height, so those
-                // are checked where set. Off on every single-diameter plate, which therefore picks exactly as before.
-                const bool check_nozzle_height = (support_dontcare || interface_dontcare) && print.uses_multiple_nozzle_diameters();
-                std::vector<unsigned int> used_filaments;
-                if (check_nozzle_height)
-                    print.used_printing_filaments(used_filaments);
-                const coordf_t support_slab_height   = support_layer.base_slab_height > EPSILON ? support_layer.base_slab_height : support_layer.height;
-                const coordf_t interface_slab_height = support_layer.interface_slab_height > EPSILON ? support_layer.interface_slab_height : support_layer.height;
-                // The same widened window the merge plan cuts this nozzle's slabs in (adaptive_ladder_height_range).
-                auto nozzle_can_print_height = [&print, &object, &used_filaments](unsigned int extruder_id, coordf_t height) {
-                    const double nozzle = nozzle_diameter_for_filament(print.config(), extruder_id + 1);
-                    return nozzle <= EPSILON ||
-                           adaptive_ladder_height_range(
-                               adaptive_layer_height_range_for_nozzle(print.config(), extruder_id + 1, used_filaments), nozzle,
-                               print.adaptive_merge_reference_nozzle(), object.slicing_parameters().layer_height).contains(height);
-                };
-                // Only the roles still resolved here constrain the choice: a filament already pinned above (merge plan,
-                // wiping override, Chameleon) is not picked by the code below.
-                auto nozzle_can_print_layer = [&nozzle_can_print_height, check_nozzle_height, support_dontcare, interface_dontcare,
-                                               support_slab_height, interface_slab_height](unsigned int extruder_id) {
-                    return ! check_nozzle_height ||
-                           ((! support_dontcare || nozzle_can_print_height(extruder_id, support_slab_height)) &&
-                            (! interface_dontcare || nozzle_can_print_height(extruder_id, interface_slab_height)));
-                };
-
-                // BBS: try to print support base with a filament other than interface filament
-                if (support_dontcare && !interface_dontcare) {
-                    unsigned int dontcare_extruder = first_extruder_id;
-                    for (unsigned int extruder_id : layer_tools.extruders) {
-                        if (print.config().filament_soluble.get_at(extruder_id))
-                            continue;
-
-                        // BBS: now we don't consider interface filament used in other object
-                        if (extruder_id == interface_extruder)
-                            continue;
-                        // Ultra (support groups): a group's own interface filament is not a
-                        // candidate for anybody else's support base.
-                        if (is_group_pinned(extruder_id))
-                            continue;
-
-                        dontcare_extruder = extruder_id;
-                        break;
-                    }
-                    if (! nozzle_can_print_layer(dontcare_extruder)) {
-                        bool found = false;
-                        for (unsigned int extruder_id : layer_tools.extruders) {
-                            if (print.config().filament_soluble.get_at(extruder_id) || extruder_id == interface_extruder ||
-                                is_group_pinned(extruder_id))
-                                continue;
-                            if (nozzle_can_print_layer(extruder_id)) {
-                                dontcare_extruder = extruder_id;
-                                found             = true;
-                                break;
-                            }
-                        }
-                        // Edge: Bambu stops here and keeps the unprintable pick. On a two-filament 0.4 + 0.8 plate whose
-                        // 0.4 object has its interface pinned to the 0.4 by the merge plan, that leaves the base on the
-                        // 0.8 at a height it cannot extrude. Printing the base with the interface filament is what this
-                        // branch does anyway when no other filament is on the layer, so it is the last resort.
-                        if (! found && dontcare_extruder != interface_extruder &&
-                            std::find(layer_tools.extruders.begin(), layer_tools.extruders.end(), interface_extruder) != layer_tools.extruders.end() &&
-                            ! print.config().filament_soluble.get_at(interface_extruder) && ! is_group_pinned(interface_extruder) &&
-                            nozzle_can_print_layer(interface_extruder))
-                            dontcare_extruder = interface_extruder;
-                    }
-#if 0
-                    //BBS: not found a suitable extruder in current layer ,dontcare_extruider==first_extruder_id==interface_extruder
-                    if (dontcare_extruder == interface_extruder && (object.config().support_interface_not_for_body && object.config().support_interface_filament.value!=0)) {
-                        // BBS : get a suitable extruder from other layer
-                        auto all_extruders = print.extruders();
-                        dontcare_extruder = get_next_extruder(dontcare_extruder, all_extruders);
-                    }
-#endif
-
-                    if (support_dontcare)
-                        support_extruder = dontcare_extruder;
-                } else if (support_dontcare || interface_dontcare) {
-                    // Some support will be printed with "don't care" material, preferably non-soluble.
-                    // Is the current extruder assigned a soluble filament?
-                    unsigned int dontcare_extruder = first_extruder_id;
-                    // Ultra (support groups): ... or the first/active extruder is one a support
-                    // group pinned for its own interface, in which case falling through to it
-                    // would paint this object's other support with the group's filament.
-                    if (print.config().filament_soluble.get_at(dontcare_extruder) || is_group_pinned(dontcare_extruder)) {
-                        // The last extruder printed on the previous layer extrudes soluble filament.
-                        // Try to find a non-soluble extruder on the same layer.
-                        for (unsigned int extruder_id : layer_tools.extruders)
-                            if (!print.config().filament_soluble.get_at(extruder_id) && !is_group_pinned(extruder_id)) {
-                                dontcare_extruder = extruder_id;
-                                break;
-                            }
-                    }
-                    if (! nozzle_can_print_layer(dontcare_extruder)) {
-                        // The active filament's nozzle cannot extrude this support layer height.
-                        for (unsigned int extruder_id : layer_tools.extruders)
-                            if (! print.config().filament_soluble.get_at(extruder_id) && ! is_group_pinned(extruder_id) &&
-                                nozzle_can_print_layer(extruder_id)) {
-                                dontcare_extruder = extruder_id;
-                                break;
-                            }
-                    }
-                    if (support_dontcare)
-                        support_extruder = dontcare_extruder;
-                    if (interface_dontcare)
-                        interface_extruder = dontcare_extruder;
-                }
+                // The filament of the base and of the interface: ToolOrdering schedules the layer with the same function.
+                const SupportFilaments chosen = support_layer_filaments(print, object, support_layer, layer_tools, layer_tools.extruders,
+                                                                        SupportReach(print));
+                const unsigned int support_extruder   = chosen.base_filament;
+                const unsigned int interface_extruder = chosen.interface_filament;
                 // Both the support and the support interface are printed with the same extruder, therefore
                 // the interface may be interleaved with the support base.
                 bool single_extruder = !has_support || support_extruder == interface_extruder;
@@ -10842,6 +10762,8 @@ LayerResult GCode::process_layer(const Print& print,
                 m_config.apply(print.default_region_config());
                 m_config.apply(instance_to_print.print_object.config(), true);
                 gcode += this->apply_temp_retract_grid_object(print, instance_to_print.print_object);
+                // Object filament overrides: this Local-Z pass of the object.
+                const ObjectOverrideVisit override_visit(*this, instance_to_print.print_object);
                 m_layer                  = layer_to_print.layer();
                 m_object_layer_over_raft = object_layer_over_raft;
                 const bool saved_reduce_crossing_wall = m_config.reduce_crossing_wall.value;
@@ -11184,29 +11106,77 @@ LayerResult GCode::process_layer(const Print& print,
         deferred_time_tower = int(layer_extruders.front());
     // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
     m_skirt_group_done.resize(print.skirt_brim_groups().size());
-    for (unsigned int extruder_id : layer_extruders) {
-        if (print.config().skirt_type == stCombined && !print.skirt_brim_groups().empty()) {
-            for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
-                const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
-                if (group.skirt.empty())
+    m_skirt_group_cut.resize(print.skirt_brim_groups().size());
+    m_skirt_group_filament.assign(print.skirt_brim_groups().size(), -1);
+    // Dual-nozzle printers: when the nozzle whose turn it is does not reach all of a skirt, the first filament of the
+    // layer whose nozzle does lays it. A skirt no nozzle reaches is laid as planned and cut (generate_skirt()).
+    if (!m_nozzle_reach.empty() && layer_tools.has_skirt)
+        for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
+            const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
+            if (group.skirt.empty())
+                continue;
+            const size_t first_loop = first_layer || !print.config().single_loop_draft_shield ? 0 : group.skirt.entities.size() - 1;
+            int          loaded     = m_writer.extruder() != nullptr ? int(m_writer.extruder()->id()) : -1;
+            // A skirt round each object is laid by the first filament that visits one of the group's copies.
+            std::vector<unsigned int> order = layer_extruders;
+            if (print.skirt_per_object()) {
+                order.erase(std::remove_if(order.begin(), order.end(), [&](unsigned int filament) {
+                    const auto visits = by_extruder.find(filament);
+                    if (visits == by_extruder.end())
+                        return true;
+                    for (size_t i = 0; i < visits->second.size() && i < layers.size(); ++i) {
+                        const ObjectByExtruder &visit = visits->second[i];
+                        if ((!visit.islands.empty() || (visit.support != nullptr && !visit.support->empty())) && layers[i].original_object != nullptr &&
+                            std::any_of(group.instances.begin(), group.instances.end(), [&](const ObjectInstanceID &instance) {
+                                return instance.object_id == layers[i].original_object->id();
+                            }))
+                            return false;
+                    }
+                    return true;
+                }), order.end());
+                if (order.empty())
                     continue;
-
-                // Shared tool pass (S2): the skirt is a visit at the anchor Z, left by a lift; nothing if it prints nothing.
-                const SharedPassLayer saved_shared_pass = m_shared_pass_layer;
-                const coordf_t        saved_nominal_z   = m_nominal_z;
-                this->shared_pass_visit(print_z);
-                std::string skirt_gcode = generate_skirt(print, group.skirt, Point(0, 0), layer.object()->config().skirt_start_angle,
-                                                         layer_tools, layer, extruder_id, m_skirt_group_done[group_idx]);
-                if (m_shared_pass_layer.active) {
-                    if (skirt_gcode.empty()) {
-                        m_shared_pass_layer = saved_shared_pass;
-                        m_nominal_z         = saved_nominal_z;
-                    } else
-                        skirt_gcode += this->shared_pass_lift();
-                }
-                gcode += std::move(skirt_gcode);
+                loaded = int(order.front());
             }
+            if (const SkirtLayerFilament lays = skirt_layer_filament(print, m_nozzle_reach, group.skirt, first_loop, order, loaded, m_layer_index);
+                !lays.as_planned)
+                m_skirt_group_filament[group_idx] = int(lays.filament);
         }
+    // The skirts round the whole plate: before the tool change of the layer's first filament (moved off), or after the
+    // tool change of the filament that lays them instead.
+    const auto emit_combined_skirts = [&](unsigned int extruder_id, bool moved) {
+        if (print.skirt_per_object())
+            return;
+        for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
+            const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
+            if (group.skirt.empty() || moved != (m_skirt_group_filament[group_idx] >= 0) ||
+                (moved && unsigned(m_skirt_group_filament[group_idx]) != extruder_id))
+                continue;
+
+            std::optional<LayerTools> moved_tools;
+            if (moved) {
+                moved_tools.emplace(layer_tools);
+                moved_tools->extruders = { extruder_id };
+            }
+            // Shared tool pass (S2): the skirt is a visit at the anchor Z, left by a lift; nothing if it prints nothing.
+            const SharedPassLayer saved_shared_pass = m_shared_pass_layer;
+            const coordf_t        saved_nominal_z   = m_nominal_z;
+            this->shared_pass_visit(print_z);
+            std::string skirt_gcode = generate_skirt(print, group.skirt, Point(0, 0), layer.object()->config().skirt_start_angle,
+                                                     moved_tools ? *moved_tools : layer_tools, layer, extruder_id,
+                                                     m_skirt_group_done[group_idx], m_skirt_group_cut[group_idx]);
+            if (m_shared_pass_layer.active) {
+                if (skirt_gcode.empty()) {
+                    m_shared_pass_layer = saved_shared_pass;
+                    m_nominal_z         = saved_nominal_z;
+                } else
+                    skirt_gcode += this->shared_pass_lift();
+            }
+            gcode += std::move(skirt_gcode);
+        }
+    };
+    for (unsigned int extruder_id : layer_extruders) {
+        emit_combined_skirts(extruder_id, false);
 
         std::string gcode_toolchange;
         has_insert_timelapse_gcode |= m_farthest_point_timelapse.inserted_this_layer;
@@ -11274,12 +11244,15 @@ LayerResult GCode::process_layer(const Print& print,
         if (!gcode_toolchange.empty()) {
             // Disable vase mode for layers that has toolchange
             result.spiral_vase_enable = false;
+            gcode_toolchange += this->object_temperature_after_change(extruder_id);
         }
         gcode += std::move(gcode_toolchange);
 
         // let analyzer tag generator aware of a role type change
         if (layer_tools.has_wipe_tower && m_wipe_tower)
             m_last_processor_extrusion_role = erWipeTower;
+
+        emit_combined_skirts(extruder_id, true);
 
         // Chameleon brim: print this extruder's foreign brim partitions (layer 0 only).
         // MUST run after the toolchange gcode above: this extruder isn't actually
@@ -11300,9 +11273,11 @@ LayerResult GCode::process_layer(const Print& print,
                 auto it = obj_entry->second.find(extruder_id);
                 if (it == obj_entry->second.end() || it->second.entities.empty())
                     continue;
+                ExtrusionEntityCollection        cut;
+                const ExtrusionEntityCollection& brim = this->brim_within_reach(print, extruder_id, it->second, {}, { obj->id() }, cut);
                 this->set_origin(0., 0.);
                 m_avoid_crossing_perimeters.use_external_mp();
-                for (const ExtrusionEntity* ee : it->second.entities)
+                for (const ExtrusionEntity* ee : brim.entities)
                     gcode += this->extrude_entity(*ee, "brim", this->process_flow_value(m_config.support_speed));
                 m_avoid_crossing_perimeters.use_external_mp(false);
                 m_avoid_crossing_perimeters.disable_once();
@@ -11334,6 +11309,8 @@ LayerResult GCode::process_layer(const Print& print,
                     // The brim takes this object's speed and flow, as on a visit.
                     m_config.apply(print.default_region_config());
                     m_config.apply(object->config(), true);
+                    // Object filament overrides: the brim belongs to the object (D5).
+                    const ObjectOverrideVisit override_visit(*this, *object);
                     m_layer                  = ltp.layer();
                     m_object_layer_over_raft = false;
                     out += generate_object_brim(print, *object, i, first_layer, true, extruder_id);
@@ -11370,6 +11347,8 @@ LayerResult GCode::process_layer(const Print& print,
                 for (size_t i = i_begin; i < i_end && i < object->instances().size(); ++ i) {
                     m_config.apply(print.default_region_config());
                     m_config.apply(object->config(), true);
+                    // Object filament overrides: the object's skirt group and brim (D5).
+                    const ObjectOverrideVisit override_visit(*this, *object);
                     m_layer                  = ltp.layer();
                     m_object_layer_over_raft = false;
                     gcode += generate_object_skirt_group(print, *object, i, layer_tools, layer, extruder_id);
@@ -11415,6 +11394,8 @@ LayerResult GCode::process_layer(const Print& print,
             // or a previous layer's object), not this partition's own object.
             m_config.apply(print.default_region_config());
             m_config.apply(obj.config(), true);
+            // Object filament overrides: the object's support (D5).
+            const ObjectOverrideVisit override_visit(*this, obj);
             m_layer                  = ltp.support_layer;
             m_object_layer_over_raft = false;
             for (const PrintInstance& instance : obj.instances()) {
@@ -11593,6 +11574,9 @@ LayerResult GCode::process_layer(const Print& print,
                 m_config.apply(print.default_region_config());
                 m_config.apply(instance_to_print.print_object.config(), true);
                 gcode += this->apply_temp_retract_grid_object(print, instance_to_print.print_object);
+                // Object filament overrides: the visit, its skirt group and brim included (D5). The travel to the
+                // object is part of it, so it takes the arriving object's values (D6).
+                const ObjectOverrideVisit override_visit(*this, instance_to_print.print_object);
                 m_layer                  = layer_to_print.layer();
                 m_object_layer_over_raft = object_layer_over_raft;
                 if (m_config.reduce_crossing_wall)
@@ -12364,6 +12348,337 @@ void GCode::set_extruders(const std::vector<unsigned int>& extruder_ids)
             m_wipe.enable = true;
             break;
         }
+    // Object filament overrides: an object may wipe on a filament that does not.
+    if (m_obj_filament_overrides.turns_wipe_on())
+        m_wipe.enable = true;
+}
+
+// Object filament overrides PR 2: what the next extrusion needs, written before its travel. Retimer marker: the
+// object's flow cap for the layer-time stages, written only while one of them is on. Nothing is written on a plate
+// without overrides, nor when the state does not change. The pressure advance is object_override_visit_state().
+std::string GCode::object_override_extrusion_state()
+{
+    if (!m_obj_filament_overrides.any() || m_writer.extruder() == nullptr)
+        return {};
+    std::string                         gcode;
+    const ObjectFilamentOverrideValues *values   = m_obj_filament_overrides.active_values();
+
+    // PR 3: the object's fans (or the filament's again), as a tag CoolingBuffer reads. An open role fan region (overhang,
+    // bridge, support interface, ironing) is closed first: its speed is worked out from the fans in force, and the
+    // next path opens it again.
+    if (m_obj_fan_tag_on && m_enable_cooling_markers) {
+        std::string wanted = values != nullptr && values->any_fan() ? ObjectFilamentOverrides::fan_tag(values) : std::string();
+        if (wanted != m_obj_fan_written) {
+            gcode += this->close_role_based_fan_regions();
+            gcode += wanted.empty() ? ObjectFilamentOverrides::fan_tag(nullptr) : wanted;
+            m_obj_fan_written = std::move(wanted);
+        }
+    }
+
+    if (m_obj_cap_marker_on) {
+        const double cap = values != nullptr && values->max_volumetric_speed ? *values->max_volumetric_speed : -1.;
+        // The stages read the tag per layer (CoolingBuffer forgets it between layers), so a layer that starts inside
+        // such an object writes it again.
+        if (std::abs(cap - m_obj_cap_marker) > EPSILON || (cap >= 0. && m_layer_index != m_obj_cap_marker_layer)) {
+            m_obj_cap_marker_layer = m_layer_index;
+            char buf[64];
+            sprintf(buf, "%.4f", cap);
+            gcode += ObjectFilamentOverrides::MAX_VOLUMETRIC_SPEED_TAG;
+            gcode += buf;
+            gcode += '\n';
+            m_obj_cap_marker = cap;
+        }
+    }
+    return gcode;
+}
+
+// Object filament overrides PR 4: the overhang fan threshold of the object being printed, or the filament's.
+int GCode::object_overhang_fan_threshold(int filament_threshold) const
+{
+    const ObjectFilamentOverrideValues *values = m_obj_filament_overrides.active_values();
+    return values != nullptr && values->overhang_fan_threshold ? *values->overhang_fan_threshold : filament_threshold;
+}
+
+// Object filament overrides PR 3: end the role fan regions open now (CoolingBuffer then returns to the layer's fan).
+std::string GCode::close_role_based_fan_regions()
+{
+    static const std::pair<ExtrusionRole, const char *> regions[] = { { erOverhangPerimeter, ";_OVERHANG_FAN_END\n" },
+                                                                      { erInternalBridgeInfill, ";_INTERNAL_BRIDGE_FAN_END\n" },
+                                                                      { erSupportMaterialInterface, ";_SUPP_INTERFACE_FAN_END\n" },
+                                                                      { erIroning, ";_IRONING_FAN_END\n" } };
+    std::string gcode;
+    for (const auto &[role, marker] : regions)
+        if (m_is_role_based_fan_on[role]) {
+            gcode += marker;
+            m_is_role_based_fan_on[role]           = false;
+            m_role_based_fan_marker_layer[role]    = -1;
+            m_role_based_fan_marker_extruder[role] = -1;
+        }
+    return gcode;
+}
+
+// Object filament overrides PR 3: the filament's own fans again, if an object's are in force. Called outside object
+// visits, before shared G-code: the wipe tower and a tool change (D13). The end G-code turns every fan off itself.
+// Outside the cooling pipeline (a tool change between by-object copies) no tag is written: CoolingBuffer is reset
+// there, which puts it back on the filament's fans too.
+std::string GCode::object_override_fan_baseline()
+{
+    if (m_obj_fan_written.empty())
+        return {};
+    m_obj_fan_written.clear();
+    if (!m_enable_cooling_markers)
+        return {};
+    return this->close_role_based_fan_regions() + ObjectFilamentOverrides::fan_tag(nullptr);
+}
+
+// The pressure advance the object being printed asks of `filament`: its fixed value inside a visit that sets one (only
+// for a filament with pressure advance on, D11); none = the filament's own.
+std::optional<double> GCode::object_override_wanted_pa(unsigned int filament)
+{
+    const ObjectFilamentOverrideValues *values = m_obj_filament_overrides.active_values();
+    if (values != nullptr && values->pressure_advance && m_filament_flow.enable_pressure_advance_for(m_config, filament))
+        return values->pressure_advance;
+    return std::nullopt;
+}
+
+// PR 5, case C with the opt-in: the nozzle temperature the object being printed asks of `filament` (shared on a
+// by-layer plate); none = the filament's own.
+std::optional<int> GCode::object_override_wanted_temperature(unsigned int filament)
+{
+    const ObjectFilamentOverrideValues *values = m_obj_filament_overrides.active_values();
+    if (m_obj_temp_in_layers.empty() || values == nullptr || !values->temperature_change_in_layers ||
+        m_obj_temp_in_layers.count(filament) == 0)
+        return std::nullopt;
+    const int base = this->filament_nozzle_temperature_now(filament);
+    const int temp = object_nozzle_temperature(base, values->temperature_delta_for(filament),
+                                               m_config.nozzle_temperature_range_low.values.empty() ? 0 :
+                                                   m_config.nozzle_temperature_range_low.get_at(filament),
+                                               m_config.nozzle_temperature_range_high.values.empty() ? 0 :
+                                                   m_config.nozzle_temperature_range_high.get_at(filament));
+    return temp != base ? std::optional<int>(temp) : std::nullopt;
+}
+
+// Object filament overrides PR 2: the object's pressure advance for the next extrusion, the filament's own again
+// after it. Written after the travel's label change (review #1573 (a)), so on a printer that skips whole label blocks
+// the object's value is inside the object's own block: skipping the object before it no longer loses it.
+std::string GCode::object_override_visit_state()
+{
+    if (!m_obj_filament_overrides.any() || m_writer.extruder() == nullptr)
+        return {};
+    std::string        gcode;
+    const unsigned int filament  = m_writer.extruder()->id();
+    const auto         wanted_pa = this->object_override_wanted_pa(filament);
+    if (wanted_pa) {
+        if (!m_obj_pa_written || m_obj_pa_filament != filament || std::abs(*m_obj_pa_written - *wanted_pa) > EPSILON) {
+            gcode += this->object_override_pa_baseline_for_other_filament(filament);
+            gcode += m_writer.set_pressure_advance(*wanted_pa);
+            gcode += this->reset_adaptive_pa(*wanted_pa);
+            m_obj_pa_written  = wanted_pa;
+            m_obj_pa_filament = filament;
+        }
+    } else
+        gcode += this->object_override_pa_baseline();
+
+    // PR 5, case C with the opt-in: the object's temperature (M104, no wait) for a filament shared on a by-layer plate,
+    // the filament's own again outside such a visit. Inside the object's own label block too (review #1576 (a)).
+    if (!m_obj_temp_in_layers.empty()) {
+        if (const std::optional<int> wanted = this->object_override_wanted_temperature(filament); wanted) {
+            if (!m_obj_temp_written || m_obj_temp_written->first != filament || m_obj_temp_written->second != *wanted) {
+                if (m_obj_temp_written && m_obj_temp_written->first != filament)
+                    gcode += this->object_override_temperature_baseline();
+                gcode += this->write_filament_nozzle_temperature(filament, *wanted, false);
+                m_obj_temp_written = std::make_pair(filament, *wanted);
+            }
+        } else
+            gcode += this->object_override_temperature_baseline();
+    }
+    return gcode;
+}
+
+// Object filament overrides, review #1573 (a): a Bambu printer drops every line of a skipped object's label block
+// (M624 ... M625). An object's value is written inside its own block (object_override_visit_state()), so the
+// filament's own value is written again outside every block: right after each end label (`start` false), and right
+// before a start label whose object wants another value (`start` true; a value written outside blocks, for the
+// object's skirt or brim, is still in force there). What is in force outside blocks is then what the generator
+// believes, whichever objects the printer skips. Klipper (EXCLUDE_OBJECT), Marlin and RepRap (M486) only drop moves:
+// nothing to do for them.
+std::string GCode::object_override_label_hook(bool start)
+{
+    if (!this->is_BBL_Printer() || (!m_obj_pa_written && !m_obj_temp_written))
+        return {};
+    if (!start || m_writer.extruder() == nullptr)
+        return this->object_override_pa_baseline() + this->object_override_temperature_baseline();
+    std::string        gcode;
+    const unsigned int filament = m_writer.extruder()->id();
+    if (m_obj_pa_written) {
+        const auto wanted_pa = this->object_override_wanted_pa(filament);
+        if (!wanted_pa || m_obj_pa_filament != filament || std::abs(*m_obj_pa_written - *wanted_pa) > EPSILON)
+            gcode += this->object_override_pa_baseline();
+    }
+    // PR 5, review #1576 (a): the case C temperature the same way.
+    if (m_obj_temp_written) {
+        const auto wanted = this->object_override_wanted_temperature(filament);
+        if (!wanted || m_obj_temp_written->first != filament || m_obj_temp_written->second != *wanted)
+            gcode += this->object_override_temperature_baseline();
+    }
+    return gcode;
+}
+
+// An object's pressure advance written for another filament: put that filament's back first (a tool change normally
+// did, through object_override_pa_baseline()).
+std::string GCode::object_override_pa_baseline_for_other_filament(unsigned int filament)
+{
+    return m_obj_pa_written && m_obj_pa_filament != filament ? this->object_override_pa_baseline() : std::string();
+}
+
+// The filament's own pressure advance again, if an object's is in force. Called outside object visits, before
+// shared G-code: the wipe tower, a tool change and the end G-code (D13).
+std::string GCode::object_override_pa_baseline()
+{
+    if (!m_obj_pa_written)
+        return {};
+    m_obj_pa_written.reset();
+    // The object's value was only written for a filament with pressure advance on, so this always writes a line.
+    return this->set_filament_pressure_advance(m_obj_pa_filament);
+}
+
+// Object filament overrides PR 5: the filament's own nozzle temperature again after an object's in-layer one (case C).
+std::string GCode::object_override_temperature_baseline()
+{
+    if (!m_obj_temp_written)
+        return {};
+    const unsigned int filament = m_obj_temp_written->first;
+    m_obj_temp_written.reset();
+    const int temperature = this->filament_nozzle_temperature_now(filament);
+    return temperature > 0 ? this->write_filament_nozzle_temperature(filament, temperature, false) : std::string();
+}
+
+int GCode::filament_nozzle_temperature_now(unsigned int filament) const
+{
+    const int other = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, filament);
+    if (m_layer == nullptr || m_layer->id() == 0 || this->filament_in_first_layer_phase(filament) || other == 0)
+        return get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament);
+    return other;
+}
+
+// Names the tool as the layer 1 -> 2 switch does: the print mode's nozzle, the Bambu dual-nozzle printers' physical
+// hotend, else the filament (the writer leaves T out for one extruder and single extruder multi material).
+std::string GCode::write_filament_nozzle_temperature(unsigned int filament, int temperature, bool wait)
+{
+    if (temperature <= 0)
+        return {};
+    if (m_print_mode.forced())
+        return GCodeWriter::set_temperature(unsigned(temperature), m_config.gcode_flavor.value, wait,
+                                            int(m_writer.output_tool(filament)));
+    if (is_bbl_multi_extruder() && !m_config.single_extruder_multi_material.value)
+        return m_writer.set_temperature(unsigned(temperature), wait, temperature_tool_for_filament(int(filament)));
+    return m_writer.set_temperature(unsigned(temperature), wait, int(filament));
+}
+
+// Object filament overrides PR 5, case B (print by object, design 7.2): `object`'s temperatures for its block.
+std::string GCode::begin_object_temperature_block(const PrintObject &object, unsigned int filament, bool first_copy)
+{
+    if (m_obj_temp_by_object.empty())
+        return {};
+    if (m_obj_temp_base_other.empty() && m_obj_temp_base_first.empty()) {
+        m_obj_temp_base_other = m_config.nozzle_temperature.values;
+        m_obj_temp_base_first = m_config.nozzle_temperature_initial_layer.values;
+    }
+    // The first copy starts with the filament the start G-code loaded, which need not be the first one of its tool ordering.
+    if (first_copy && m_writer.extruder() != nullptr)
+        filament = m_writer.extruder()->id();
+    // The temperature `filament` was left at: the start G-code's first layer one, else the last copy's other layers'.
+    const int before = first_copy ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament) :
+                                    this->filament_nozzle_temperature_now(filament);
+    m_config.nozzle_temperature.values             = m_obj_temp_base_other;
+    m_config.nozzle_temperature_initial_layer.values = m_obj_temp_base_first;
+    const ObjectFilamentOverrideValues *values = m_obj_filament_overrides.find(object);
+    std::map<unsigned int, int>         deltas;
+    for (unsigned int f : m_obj_temp_by_object) {
+        const int delta = values != nullptr ? values->temperature_delta_for(f) : 0;
+        deltas[f]       = delta;
+        if (delta == 0)
+            continue;
+        const int low  = m_config.nozzle_temperature_range_low.values.empty() ? 0 : m_config.nozzle_temperature_range_low.get_at(f);
+        const int high = m_config.nozzle_temperature_range_high.values.empty() ? 0 : m_config.nozzle_temperature_range_high.get_at(f);
+        for (ConfigOptionInts *opt : { &m_config.nozzle_temperature, &m_config.nozzle_temperature_initial_layer }) {
+            if (opt->values.empty())
+                continue;
+            const size_t slot = get_config_idx(m_config, ConfigFlowDomain::Filament, f);
+            const int    temp = object_nozzle_temperature(opt->get_at(slot), delta, low, high);
+            if (slot >= opt->values.size())
+                opt->values.resize(slot + 1, opt->values.front());
+            opt->values[slot] = temp;
+        }
+    }
+    // A wait only where this copy's delta differs from the last copy's (the first copy: from none), so two copies with the
+    // same delta write nothing more than before.
+    std::string gcode;
+    if (m_obj_temp_by_object.count(filament) != 0) {
+        const auto last  = m_obj_temp_block_delta.find(filament);
+        const int  prev  = last == m_obj_temp_block_delta.end() ? 0 : last->second;
+        const int  after = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament);
+        if (deltas[filament] != prev && after > 0) {
+            // The estimate: the printer waits for the nozzle (GCodeProcessor books the tag as estimate-only time).
+            const int     extruder = std::max(0, this->logical_extruder_for_filament(int(filament)));
+            const auto   &rates    = after >= before ? m_config.hotend_heating_rate.values : m_config.hotend_cooling_rate.values;
+            double        rate     = rates.empty() ? 2. : rates[std::min(size_t(extruder), rates.size() - 1)];
+            if (!(rate > 0.))
+                rate = 2.;
+            const double seconds = before > 0 ? std::abs(after - before) / rate : 0.;
+            char         buf[96];
+            // Whole seconds: no locale decimal point to read back.
+            std::snprintf(buf, sizeof(buf), "%s%d\n", ObjectFilamentOverrides::TEMPERATURE_WAIT_TAG, int(std::lround(seconds)));
+            gcode += buf;
+            gcode += this->write_filament_nozzle_temperature(filament, after, true);
+        }
+    }
+    m_obj_temp_block_delta = std::move(deltas);
+    return gcode;
+}
+
+std::string GCode::object_temperature_tags() const
+{
+    std::string gcode;
+    if (m_pre_cooling_markers)
+        for (unsigned int f : m_obj_temp_by_object) {
+            int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, f);
+            if (temperature == 0) // "Other layers" of 0 keeps the first layer's
+                temperature = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, f);
+            gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" + std::to_string(temperature) + "\n";
+        }
+    return gcode;
+}
+
+std::string GCode::object_temperature_after_change(unsigned int filament)
+{
+    if (m_obj_temp_by_object.empty() || !is_bbl_multi_extruder())
+        return {};
+    return this->write_filament_nozzle_temperature(filament, this->filament_nozzle_temperature_now(filament), false);
+}
+
+void GCode::end_object_temperature_blocks()
+{
+    if (m_obj_temp_base_other.empty() && m_obj_temp_base_first.empty())
+        return;
+    m_config.nozzle_temperature.values               = m_obj_temp_base_other;
+    m_config.nozzle_temperature_initial_layer.values = m_obj_temp_base_first;
+}
+
+GCode::ObjectOverrideVisit::ObjectOverrideVisit(GCode &gcodegen, const PrintObject &object)
+{
+    if (!gcodegen.m_obj_filament_overrides.any() || gcodegen.m_writer.extruder() == nullptr)
+        return;
+    gcodegen.m_obj_filament_overrides.enter(object, gcodegen.m_writer.extruder()->id(), gcodegen.m_config,
+                                            gcodegen.m_writer.config);
+    if (gcodegen.m_obj_filament_overrides.entered())
+        m_gcodegen = &gcodegen;
+}
+
+GCode::ObjectOverrideVisit::~ObjectOverrideVisit()
+{
+    if (m_gcodegen != nullptr)
+        m_gcodegen->m_obj_filament_overrides.leave(m_gcodegen->m_config, m_gcodegen->m_writer.config);
 }
 
 void GCode::set_origin(const Vec2d& pointf)
@@ -13369,7 +13684,8 @@ double GCode::sloped_path_z(const ExtrusionPathSloped &path, double z_ratio) con
 // _extrude_moves() writes the extrusion.
 std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_description, double speed, const OverhangRampPath *ramp)
 {
-    std::string gcode;
+    // Object filament overrides PR 2: the object's flow-cap marker, before the travel to the path.
+    std::string gcode = this->object_override_extrusion_state();
 
     const std::string  bridge_description = is_bridge(path.role()) ? path_description + " (bridge)" : std::string();
     const std::string &description        = bridge_description.empty() ? path_description : bridge_description;
@@ -13475,6 +13791,8 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
     // if needed, write the gcode_label_objects_end then gcode_label_objects_start
     // should be already done by travel_to, but just in case
     m_writer.add_object_change_labels(gcode);
+    // Object filament overrides: the object's pressure advance, inside its own label block (review #1573 (a)).
+    gcode += this->object_override_visit_state();
 
     // compensate retraction
     gcode += this->unretract();
@@ -13938,8 +14256,14 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
     // reason the writer guard reports: the user must be told WHICH value was ignored.
     // Orca #12688 / BBS: with adaptive volumetric speed on, the cap is also limited by the fit of this
     // path's layer height and line width. Off (every stock preset): the cached value, unchanged.
+    // Object filament overrides PR 2: the object's flow cap replaces the filament's (it may be higher or lower, D10);
+    // the adaptive fit still caps it.
+    const ObjectFilamentOverrideValues *obj_override = m_obj_filament_overrides.active_values();
     const double filament_max_volumetric_speed = m_filament_flow.adaptive_max_volumetric_speed(
-        m_writer.extruder()->id(), m_filament_flow.max_volumetric_speed_for(m_config, m_writer.extruder()->id()),
+        m_writer.extruder()->id(),
+        obj_override != nullptr && obj_override->max_volumetric_speed ?
+            *obj_override->max_volumetric_speed :
+            m_filament_flow.max_volumetric_speed_for(m_config, m_writer.extruder()->id()),
         path.height, path.width);
     const bool speed_was_invalid = !(speed >= 1e-6);
     if (speed_was_invalid)
@@ -14138,7 +14462,7 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
         float fan_overlap_threshold = -1.f;
         if (EXTRUDER_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers && path.role() != erBridgeInfill &&
             path.role() != erOverhangPerimeter)
-            fan_overlap_threshold = overhang_fan_overlap_threshold(EXTRUDER_CONFIG(overhang_fan_threshold));
+            fan_overlap_threshold = overhang_fan_overlap_threshold(this->object_overhang_fan_threshold(EXTRUDER_CONFIG(overhang_fan_threshold)));
 
         auto oh1_fop = this->process_flow_value(m_config.overhang_1_4_speed);
         auto oh2_fop = this->process_flow_value(m_config.overhang_2_4_speed);
@@ -14340,7 +14664,9 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
                        m_curr_print->calib_mode() == CalibMode::Calib_PA_Pattern || m_curr_print->calib_mode() == CalibMode::Calib_PA_Tower;
     bool evaluate_adaptive_pa = false;
     bool role_change          = (m_last_extrusion_role != path.role());
-    const bool enable_pressure_advance = m_filament_flow.enable_pressure_advance_for(m_config, m_writer.extruder()->id());
+    // Object filament overrides PR 2 (D11): adaptive PA is off while an object's fixed pressure advance is in force.
+    const bool enable_pressure_advance = m_filament_flow.enable_pressure_advance_for(m_config, m_writer.extruder()->id()) &&
+                                         !m_obj_pa_written.has_value();
     if (!is_pa_calib && EXTRUDER_CONFIG(adaptive_pressure_advance) && enable_pressure_advance) {
         evaluate_adaptive_pa = true;
         // If we have already emmited a PA change because the m_multi_flow_segment_path_pa_set is set
@@ -14461,7 +14787,8 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
         }
     }
 
-    auto overhang_fan_threshold     = EXTRUDER_CONFIG(overhang_fan_threshold);
+    // Object filament overrides PR 4: the object's threshold, if it sets one.
+    auto overhang_fan_threshold     = this->object_overhang_fan_threshold(EXTRUDER_CONFIG(overhang_fan_threshold));
     auto enable_overhang_bridge_fan = EXTRUDER_CONFIG(enable_overhang_bridge_fan);
 
     auto check_overhang_fan = [&overhang_fan_threshold](float overlap, ExtrusionRole role) {
@@ -14505,9 +14832,16 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
             }
         }
     };
+    // Object filament overrides PR 4: an object's support interface / ironing fan speed opens the region even where the
+    // filament's is -1 (no region). CoolingBuffer then reads the speed from the object's fan tag.
+    const ObjectFilamentOverrideValues *role_fan_override = m_obj_filament_overrides.active_values();
     auto apply_role_based_fan_speed = [&path, &append_role_based_fan_marker,
-                                       supp_interface_fan_speed = EXTRUDER_CONFIG(support_material_interface_fan_speed),
-                                       ironing_fan_speed        = EXTRUDER_CONFIG(ironing_fan_speed)] {
+                                       supp_interface_fan_speed = role_fan_override != nullptr && role_fan_override->support_material_interface_fan_speed ?
+                                                                      int(*role_fan_override->support_material_interface_fan_speed + 0.5) :
+                                                                      EXTRUDER_CONFIG(support_material_interface_fan_speed),
+                                       ironing_fan_speed        = role_fan_override != nullptr && role_fan_override->ironing_fan_speed ?
+                                                                      int(*role_fan_override->ironing_fan_speed + 0.5) :
+                                                                      EXTRUDER_CONFIG(ironing_fan_speed)] {
         append_role_based_fan_marker(erSupportMaterialInterface, "_SUPP_INTERFACE"sv,
                                      supp_interface_fan_speed >= 0 && path.role() == erSupportMaterialInterface);
         append_role_based_fan_marker(erIroning, "_IRONING"sv, ironing_fan_speed >= 0 && path.role() == erIroning);
@@ -15872,6 +16206,47 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
 {
     if (!m_writer.need_toolchange(extruder_id))
         return "";
+    // Object filament overrides PR 2: the outgoing filament's own pressure advance before the tool change (D13), so a
+    // new filament that sets none keeps what it kept before. Empty without an object's pressure advance in force.
+    if (!this->object_override_change_pending())
+        return this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+    // Review follow-up (#1573 (a)): on a Bambu printer a tool change without a tower comes while the last object's label
+    // block is still open. set_extruder_impl() then closes it after the retraction and writes the baselines after the
+    // M625, so a skipped object does not take them along. Its early returns (no filament loaded yet, one filament, print
+    // modes) do not get there: the baselines then come first, as before.
+    if (this->is_BBL_Printer()) {
+        m_obj_baselines_at_change = true;
+        std::string gcode         = this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+        if (!m_obj_baselines_at_change)
+            return gcode;
+        m_obj_baselines_at_change = false;
+        return this->object_override_change_baselines() + gcode;
+    }
+    std::string gcode = this->object_override_change_baselines();
+    return gcode + this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+}
+
+// Object filament overrides: an object's value written into the G-code is still in force, so a tool change writes the
+// filament's own first.
+// PR 3: the object's fans too. PR 5: and an object's in-layer temperature.
+bool GCode::object_override_change_pending() const
+{
+    return m_obj_pa_written.has_value() || !m_obj_fan_written.empty() || m_obj_temp_written.has_value();
+}
+
+// The filament's own values again before a tool change (D13). PR 3: and the filament's own fans (a tag for
+// CoolingBuffer, inside the layer pipeline only). PR 5: and the outgoing filament's own nozzle temperature (an idle
+// tool must not stay at an object's).
+std::string GCode::object_override_change_baselines()
+{
+    std::string gcode = this->object_override_fan_baseline();
+    gcode += this->object_override_pa_baseline();
+    gcode += this->object_override_temperature_baseline();
+    return gcode;
+}
+
+std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait)
+{
 
     // EdgeSlicer print modes: in Single / Copy / Mirror the start G-code selects the tool itself (Single "T<n>", Copy /
     // Mirror "T1" and the COPY_PRINT / MIRROR_PRINT macro), and nothing changes the tool later. Bookkeeping only: no
@@ -16025,15 +16400,25 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     // Always reset the extrusion path, even if the tool change retract is set to zero.
     m_wipe.reset_path();
 
-    if (close_object_block) {
+    if (close_object_block)
         m_writer.add_object_end_labels(gcode);
-        if (retract_in_two)
-            gcode += this->retract(true, false);
-    }
+    // Object filament overrides: an object's longer retraction ends before the change G-code (empty otherwise).
+    gcode += m_writer.end_object_retraction();
+    if (retract_in_two)
+        gcode += this->retract(true, false);
 
     // BBS: insert skip object label before change filament while by object
     if (by_object)
         m_writer.add_object_change_labels(gcode);
+    // Object filament overrides (see set_extruder()): close the last object's block, then the filament's own values.
+    // A change that stays in the object's block (print by object) leaves it open: the values and the change are dropped
+    // together, and what follows the block is written after its M625.
+    if (m_obj_baselines_at_change) {
+        m_obj_baselines_at_change = false;
+        if (!in_object_block || close_object_block)
+            m_writer.add_object_end_labels(gcode);
+        gcode += this->object_override_change_baselines();
+    }
 
     if (m_writer.extruder() != nullptr) {
         // Process the custom filament_end_gcode. set_extruder() is only called if there is no wipe tower

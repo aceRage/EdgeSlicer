@@ -848,6 +848,33 @@ ExtrusionEntityCollection makeBrimInfillFromPlateCoordinates(const ExPolygons& s
     return makeBrimInfillImpl(singleBrimArea, print, islands_area, false);
 }
 
+// The brim area of every copy, plate-local; returns their union.
+static ExPolygons brim_areas_by_instance(const Print& print, std::map<ObjectInstanceID, ExPolygons>& brimAreaMap,
+    std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
+    std::vector<unsigned int>& printExtruders)
+{
+    ExPolygons islands_area_ex = outer_inner_brim_area(print,
+        float(print.brim_flow().scaled_spacing()), brimAreaMap, objPrintVec, printExtruders);
+
+    if (!print.config().combine_brims) {
+        ExPolygons claimed_area;
+        for (auto& [_, areas] : brimAreaMap) {
+            areas = diff_ex(areas, claimed_area);
+            expolygons_append(claimed_area, areas);
+        }
+    }
+    return islands_area_ex;
+}
+
+std::map<ObjectInstanceID, ExPolygons> make_brim_areas(const Print& print,
+    std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
+    std::vector<unsigned int>& printExtruders)
+{
+    std::map<ObjectInstanceID, ExPolygons> brimAreaMap;
+    brim_areas_by_instance(print, brimAreaMap, objPrintVec, printExtruders);
+    return brimAreaMap;
+}
+
 //BBS: an overload of the orignal brim generator that generates the brim by obj and by extruders
 void make_brim(const Print& print, PrintTryCancel try_cancel, Polygons& islands_area,
     std::map<ObjectID, ExtrusionEntityCollection>& brimMap,
@@ -857,17 +884,7 @@ void make_brim(const Print& print, PrintTryCancel try_cancel, Polygons& islands_
     std::map<ObjectInstanceID, ExPolygons>* objectBrimAreasByInstanceOut)
 {
     std::map<ObjectInstanceID, ExPolygons> brimAreaMap;
-    Flow                 flow = print.brim_flow();
-    ExPolygons           islands_area_ex = outer_inner_brim_area(print,
-        float(flow.scaled_spacing()), brimAreaMap, objPrintVec, printExtruders);
-
-    if (!print.config().combine_brims) {
-        ExPolygons claimed_area;
-        for (auto& [_, areas] : brimAreaMap) {
-            areas = diff_ex(areas, claimed_area);
-            expolygons_append(claimed_area, areas);
-        }
-    }
+    ExPolygons           islands_area_ex = brim_areas_by_instance(print, brimAreaMap, objPrintVec, printExtruders);
 
     // BBS: Find boundingbox of the first layer
     for (const ObjectID printObjID : print.print_object_ids()) {

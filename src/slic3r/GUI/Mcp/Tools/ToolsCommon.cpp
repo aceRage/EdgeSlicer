@@ -40,6 +40,7 @@ const CommandCatalog& edge_commands()
         register_preset_tools(*built);
         register_reach_tools(*built);
         register_sample_tools(*built);
+        register_web_tools(*built);
         built->seal();
         return built;
     }();
