@@ -1610,6 +1610,8 @@ std::string GCodeWriter::set_exhaust_fan( int speed,bool add_eol)
 void GCodeWriter::add_object_start_labels(std::string& gcode)
 {
     if (!m_gcode_label_objects_start.empty()) {
+        if (m_object_label_hook)
+            gcode += m_object_label_hook(true);
         if (m_neutral_object_blocks) {
             gcode += this->give_back_object_block_retraction();
             gcode += this->retract_at_object_block_end();
@@ -1663,6 +1665,8 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
         // ref to: https://github.com/SoftFever/OrcaSlicer/pull/205/commits/7f1fe0bd544077626080aa1a9a0576aa735da1a4#r1083470162
         if (!this->config.use_relative_e_distances)
             gcode += reset_e(true);
+        if (m_object_label_hook)
+            gcode += m_object_label_hook(false);
         if (retract_after > 0.)
             gcode += this->_retract(retract_after, retract_after_restart_extra, "retract as the next object asks", retract_after_toolchange);
     }

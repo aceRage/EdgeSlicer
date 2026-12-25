@@ -35,6 +35,9 @@ public:
     // Per-nozzle process P4: the filament each G-code tool prints when the G-code names assigned tools
     // (output_tool_filaments); a T<n> is read back as that filament.
     void        set_output_tool_filaments(std::vector<int> tool_filaments) { m_output_tool_filaments = std::move(tool_filaments); }
+    // Object filament overrides PR 2: leave the object flow-cap tag lines in the output for LayerTimeSpeedSmoothingFilter
+    // (it reads and drops them) instead of dropping them here.
+    void        set_keep_object_max_volumetric_speed_tags(bool keep) { m_keep_obj_max_vol_tags = keep; }
     // Mixed first slab (review S7): per filament (0-based), the layer ids above the first on which its bed slab is
     // extruded; its fans count those as layer 0. Set before the layers are processed; empty without a bed slab.
     void        set_first_layer_phase_layer_ids(std::map<unsigned int, std::set<size_t>> layer_ids) { m_first_layer_phase_layer_ids = std::move(layer_ids); }
@@ -172,6 +175,10 @@ private:
     float                       m_parse_layer_height { 0.f };
     // Edge (consistent layer time PR 4): the parse is between the time tower's CLT_PACE tags.
     bool                        m_parse_pace { false };
+    // Object filament overrides PR 2: the flow cap (mm3/s) of the object the parse is in, from its tag; < 0 = the
+    // filament's. GCode writes the tag again on each layer that starts inside such an object, so it resets per parse.
+    float                       m_parse_obj_max_vol { -1.f };
+    bool                        m_keep_obj_max_vol_tags { false };
 
     // Edge (consistent layer time PR 7). The mode acts (a manual target above 0, or the automatic target).
     bool                        m_clt_acts { false };

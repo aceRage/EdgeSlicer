@@ -275,6 +275,10 @@ public:
     // True once after a neutral block that left the head at another Z than it found it, with no z-hop pending that would
     // write the Z anyway: the next travel must name its Z, a printer that dropped the block is still at the old one.
     bool take_object_block_z_left() { bool left = m_object_block_z_left; m_object_block_z_left = false; return left; }
+    // Object filament overrides: G-code that must sit outside every object label block, so that skipping an object
+    // (Bambu M624 / M625 drop the whole block) never takes it along. Called with false right after an end label is
+    // written and with true right before a start label is written. Unset on a plate without overrides.
+    void set_object_label_hook(std::function<std::string(bool)> hook) { m_object_label_hook = std::move(hook); }
 
     //BBS:
     void set_current_position_clear(bool clear) { m_is_current_pos_clear = clear; };
@@ -370,6 +374,7 @@ public:
     bool        m_object_block_joined { false };
     double      m_object_block_ends_retraction { 0. };
     std::string retract_at_object_block_end();
+    std::function<std::string(bool)> m_object_label_hook;
 
     //SoftFever
     bool            m_is_bbl_printers = false;

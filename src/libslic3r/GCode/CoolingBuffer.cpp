@@ -5,6 +5,7 @@
 #include "../ConsistentLayerTime.hpp"
 #include "../ExtrusionEntity.hpp"
 #include "MinLayerTimePause.hpp"
+#include "ObjectFilamentOverrides.hpp"
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/algorithm/string/trim.hpp>
@@ -167,6 +168,8 @@ struct CoolingLine
         TYPE_MIN_LAYER_PAUSE           = 1 << 22,
         // Bambu Studio 02.09.02.62: M624, the start of an object the printer may skip (pre_start_fan_time).
         TYPE_OBJECT_START              = 1 << 23,
+        // Object filament overrides PR 2: an object's flow-cap tag, dropped from the output.
+        TYPE_OBJ_MAX_VOL               = 1 << 24,
     };
 
     CoolingLine(unsigned int type, size_t  line_start, size_t  line_end) :
@@ -211,6 +214,8 @@ struct CoolingLine
     // support body) the mode may retime, and the filament the block extrudes (mm of E), for its volumetric cap.
     bool    clt_eligible { false };
     float   extruded { 0.f };
+    // Object filament overrides PR 2: the flow cap (mm3/s) of the object this block belongs to; < 0 = the filament's.
+    float   obj_max_vol { -1.f };
     // Edge (consistent layer time PR 4): a time tower move between the CLT_PACE tags that sets its own feed rate and
     // extrudes: the mode slows these down (and nothing else of the tower) to spend the time a layer lacks.
     bool    clt_pace { false };
@@ -849,6 +854,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
     std::string layer_start_setup = this->timer_setup(current_extruder, current_pos);
     m_timed_from = std::string::npos;
     m_parse_pace = false;
+    m_parse_obj_max_vol = -1.f;
     // Bambu Studio 2.9.1 (GCodeEditor.cpp:143, 216, 298-301): walls of circles under the auto circle
     // compensation ("; Slow Down Start" .. "; Slow Down End") keep their speed, which the compensation
     // coefficients were measured at; the layer-time slowdown leaves them alone.
@@ -864,6 +870,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
         if (*line_end == '\n')
             ++ line_end;
         CoolingLine line(0, line_start - gcode.c_str(), line_end - gcode.c_str());
+        line.obj_max_vol = m_parse_obj_max_vol;
         // Edge (min_layer_time_pause): the park-and-return block is one opaque line. It takes no time here (the
         // dwell is decided from the layer time) and returns to where it started, so the position is unchanged.
         if (boost::starts_with(sline, MinLayerTimePause::START_TAG)) {
@@ -880,6 +887,15 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 adjustment->lines.emplace_back(std::move(line));
                 continue;
             }
+        }
+        // Object filament overrides PR 2: the flow cap of the object the following blocks belong to.
+        if (boost::starts_with(sline, ObjectFilamentOverrides::MAX_VOLUMETRIC_SPEED_TAG)) {
+            m_parse_obj_max_vol = float(atof_decimal_point(std::string_view(sline).substr(strlen(ObjectFilamentOverrides::MAX_VOLUMETRIC_SPEED_TAG))));
+            if (! m_keep_obj_max_vol_tags) {
+                line.type = CoolingLine::TYPE_OBJ_MAX_VOL;
+                adjustment->lines.emplace_back(std::move(line));
+            }
+            continue;
         }
         this->remember_motion_setting(sline);
         // Edge (consistent layer time PR 4): the time tower's paced loops.
@@ -1335,7 +1351,7 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
     std::vector<Eligible> eligible;
     for (PerExtruderAdjustments &adj : per_extruder_adjustments) {
         const unsigned int filament = adj.extruder_id;
-        const double       max_vol  = get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
+        const double       filament_max_vol = get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
         const double       diameter = m_config.filament_diameter.get_at(filament);
         const double       area     = 0.25 * PI * diameter * diameter;
         // Edge: the filament's own speed limit (mm/s, 0 = none) caps a speed-up too.
@@ -1348,6 +1364,8 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
             if (adj.slow_down_min_speed > 0.f && line.feedrate <= adj.slow_down_min_speed + 1e-3f)
                 continue;
             float cap = FLT_MAX;
+            // Object filament overrides PR 2: an object's own flow cap replaces the filament's (0 = no cap).
+            const double max_vol = line.obj_max_vol >= 0.f ? double(line.obj_max_vol) : filament_max_vol;
             if (max_vol > 0. && area > 0. && line.extruded > 0.f) {
                 const double mm3_per_mm = double(line.extruded) * area / double(line.length);
                 if (mm3_per_mm > 0.)
@@ -2000,6 +2018,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
         }
         else if (line->type & CoolingLine::TYPE_EXTRUDE_END) {
             // Just remove this comment.
+        } else if (line->type & CoolingLine::TYPE_OBJ_MAX_VOL) {
+            // Object filament overrides PR 2: internal to the cooling pass.
         } else if (line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE) {
             // Edge (min_layer_time_pause): keep the block, with the dwell for the time the layer still lacks,
             // or drop it when the layer is long enough. Edge (consistent layer time PR 3): or as the mode decided.

@@ -72,7 +72,8 @@ void apply_writer_keys(const ObjectFilamentOverrideValues &v, size_t i, bool fir
 bool ObjectFilamentOverrideValues::any() const
 {
     return z_hop || z_hop_type || retract_lift_above || retract_lift_below || retraction_length || retraction_speed ||
-           deretraction_speed || retraction_minimum_travel || wipe || wipe_distance || retract_before_wipe;
+           deretraction_speed || retraction_minimum_travel || wipe || wipe_distance || retract_before_wipe ||
+           max_volumetric_speed || pressure_advance;
 }
 
 ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObjectConfig &config)
@@ -90,6 +91,8 @@ ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObject
     v.wipe                      = follow_switch(config.obj_wipe.value);
     v.wipe_distance             = follow_if_negative(config.obj_wipe_distance.value);
     v.retract_before_wipe       = follow_if_negative(config.obj_retract_before_wipe.value);
+    v.max_volumetric_speed      = follow_if_negative(config.obj_filament_max_volumetric_speed.value);
+    v.pressure_advance          = follow_if_negative(config.obj_pressure_advance.value);
     return v;
 }
 
@@ -118,6 +121,7 @@ void ObjectFilamentOverrides::clear()
     m_objects.clear();
     m_firmware_retraction = false;
     m_entered             = false;
+    m_active              = nullptr;
 }
 
 void ObjectFilamentOverrides::init(const Print &print)
@@ -218,6 +222,7 @@ void ObjectFilamentOverrides::enter(const PrintObject &object, unsigned int fila
     m_saved_writer = save(writer_config, filament_id);
     m_filament     = filament_id;
     m_entered      = true;
+    m_active       = values;
     apply_object_filament_overrides_to_print_config(*values, filament_id, m_firmware_retraction, gcode_config);
     apply_object_filament_overrides(*values, filament_id, m_firmware_retraction, writer_config);
 }
@@ -229,6 +234,7 @@ void ObjectFilamentOverrides::leave(PrintConfig &gcode_config, GCodeConfig &writ
     restore(m_saved_gcode, m_filament, gcode_config);
     restore(m_saved_writer, m_filament, writer_config);
     m_entered = false;
+    m_active  = nullptr;
 }
 
 } // namespace Slic3r

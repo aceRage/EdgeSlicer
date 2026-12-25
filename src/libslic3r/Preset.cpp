@@ -1331,6 +1331,7 @@ static std::vector<std::string> s_Preset_print_options {
      "obj_override_filament", "obj_z_hop", "obj_z_hop_types", "obj_retract_lift_above", "obj_retract_lift_below", "obj_retraction_length",
      "obj_retraction_speed", "obj_deretraction_speed", "obj_retraction_minimum_travel",
      "obj_wipe", "obj_wipe_distance", "obj_retract_before_wipe",
+     "obj_filament_max_volumetric_speed", "obj_pressure_advance",
      "initial_layer_infill_speed", "only_one_wall_top", 
      "timelapse_type",
      "wall_generator", "wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle",
