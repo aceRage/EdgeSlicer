@@ -288,7 +288,7 @@ std::string GCodeWriter::set_temperature(unsigned int temperature, GCodeFlavor f
     return gcode.str();
 }
 
-std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, int tool) const
+int GCodeWriter::temperature_tool(int tool) const
 {
     // set tool to -1 to make sure we won't emit T parameter for single extruder or SEMM
     if (!this->multiple_extruders || m_single_extruder_multi_material)
@@ -296,7 +296,12 @@ std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, in
     // Per-nozzle process P4: the T a filament's temperature names is the tool the G-code names for it.
     if (tool >= 0)
         tool = int(this->output_tool(unsigned(tool)));
-    return set_temperature(temperature, this->config.gcode_flavor, wait, tool);
+    return tool;
+}
+
+std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, int tool) const
+{
+    return set_temperature(temperature, this->config.gcode_flavor, wait, this->temperature_tool(tool));
 }
 
 // BBS
@@ -710,6 +715,16 @@ std::string GCodeWriter::toolchange_prefix() const
            FLAVOR_IS(gcfSailfish)  ? "M108 T" : "T";
 }
 
+void GCodeWriter::set_filament_paths(std::function<size_t(unsigned int)> path_of_filament)
+{
+    m_path_of_filament = std::move(path_of_filament);
+    if (!m_path_of_filament)
+        return;
+    Extruder::reset_shared_retractions();
+    for (Extruder &e : m_extruders)
+        e.set_shared_retraction(m_path_of_filament(e.id()));
+}
+
 std::string GCodeWriter::toolchange(unsigned int extruder_id)
 {
     // set the new extruder
@@ -726,6 +741,8 @@ std::string GCodeWriter::toolchange(unsigned int extruder_id)
         throw SlicingError(msg);
     }
     m_extruder = &*it_extruder;
+    if (m_path_of_filament)
+        m_extruder->set_shared_retraction(m_path_of_filament(extruder_id));
     m_object_block_give_back = 0.;
 
     // return the toolchange command
@@ -1289,12 +1306,14 @@ std::string GCodeWriter::retract_for_toolchange(bool before_wipe, double retract
     assert(factor >= 0. && factor <= 1. + EPSILON);
     return this->_retract(
         retract_length > EPSILON ? retract_length : factor * m_extruder->retract_length_toolchange(),
-        factor * m_extruder->retract_restart_extra_toolchange(),
-        "retract for toolchange"
+        // The firmware unretracts what it retracted (G11), it cannot take an extra length.
+        this->config.use_firmware_retraction ? 0. : factor * m_extruder->retract_restart_extra_toolchange(),
+        "retract for toolchange",
+        true
     );
 }
 
-std::string GCodeWriter::_retract(double length, double restart_extra, const std::string &comment)
+std::string GCodeWriter::_retract(double length, double restart_extra, const std::string &comment, bool toolchange)
 {
     /*  If firmware retraction is enabled, we use a fake value of 1
     since we ignore the actual configured retract_length which
@@ -1306,7 +1325,7 @@ std::string GCodeWriter::_retract(double length, double restart_extra, const std
         m_object_block_give_back = std::max(0., std::min(m_object_block_give_back, m_extruder->retracted() - length));
 
     std::string gcode;
-    if (double dE = m_extruder->retract(length, restart_extra);  !is_zero(dE)) {
+    if (double dE = m_extruder->retract(length, restart_extra, toolchange);  !is_zero(dE)) {
         if (this->config.use_firmware_retraction) {
             gcode = FLAVOR_IS(gcfMachinekit) ? "G22 ; retract\n" : "G10 ; retract\n";
         }
@@ -1382,6 +1401,17 @@ std::string GCodeWriter::lift(LiftType lift_type, bool spiral_vase)
         }
     }
     return "";
+}
+
+std::string GCodeWriter::apply_pending_lift()
+{
+    if (m_extruder == nullptr || std::abs(m_to_lift) <= EPSILON || std::abs(m_lifted) > EPSILON)
+        return "";
+    // Always a straight lift: the tower travel that follows is raw G-code, so a spiral or slope
+    // would start from a position the writer does not track through that travel.
+    m_lifted  = m_to_lift;
+    m_to_lift = 0.;
+    return this->_travel_to_z(m_pos(2) + m_lifted, "normal lift Z");
 }
 
 std::string GCodeWriter::unlift()
@@ -1585,7 +1615,9 @@ void GCodeWriter::add_object_start_labels(std::string& gcode)
         if (m_neutral_object_blocks) {
             gcode += this->give_back_object_block_retraction();
             gcode += this->retract_at_object_block_end();
-            m_object_block_start_retracted = m_extruder != nullptr ? m_extruder->retracted() : 0.;
+            // What the block gives back is what it has to end retracted by: after a tool change, with its extra length.
+            m_object_block_start_extra     = m_extruder != nullptr ? m_extruder->toolchange_restart_extra() : 0.;
+            m_object_block_start_retracted = m_extruder != nullptr ? m_extruder->retracted() + m_object_block_start_extra : 0.;
             m_object_block_start_z         = this->physical_z();
         }
         gcode += m_gcode_label_objects_start;

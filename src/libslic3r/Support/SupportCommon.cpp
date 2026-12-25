@@ -469,6 +469,9 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             else {
                 SupportGeneratorLayersPtr out(in1.size() + in2.size(), nullptr);
                 std::merge(in1.begin(), in1.end(), in2.begin(), in2.end(), out.begin(), [](auto* l, auto* r) { return l->print_z < r->print_z; });
+                // EdgeSlicer: a precomputed organic layer reused above is in both lists, at the same print_z. Keep it
+                // once: with support groups every layer listed at a print_z is printed (generate_support_toolpaths).
+                out.erase(std::unique(out.begin(), out.end()), out.end());
                 return out;
             }
         };
