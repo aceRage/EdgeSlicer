@@ -194,7 +194,9 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"obj_retraction_length", "",6}, {"obj_retraction_speed", "",7}, {"obj_deretraction_speed", "",8},
                     {"obj_retraction_minimum_travel", "",9},
                     {"obj_wipe", "",10}, {"obj_wipe_distance", "",11}, {"obj_retract_before_wipe", "",12},
-                    {"obj_filament_max_volumetric_speed", "",13}, {"obj_pressure_advance", "",14}
+                    {"obj_filament_max_volumetric_speed", "",13}, {"obj_pressure_advance", "",14},
+                    {"obj_fan_min_speed", "",15}, {"obj_fan_max_speed", "",16}, {"obj_fan_cooling_layer_time", "",17},
+                    {"obj_additional_cooling_fan_speed", "",18}, {"obj_optional_cooling_fan_speed", "",19}
                     }}
 };
 

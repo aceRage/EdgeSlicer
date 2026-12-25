@@ -5,6 +5,7 @@
 #include "../PrintConfig.hpp"
 #include "GCodeProcessor.hpp"
 #include "../ConsistentLayerTime.hpp"
+#include <array>
 #include <map>
 #include <set>
 #include <utility>
@@ -179,6 +180,12 @@ private:
     // filament's. GCode writes the tag again on each layer that starts inside such an object, so it resets per parse.
     float                       m_parse_obj_max_vol { -1.f };
     bool                        m_keep_obj_max_vol_tags { false };
+    // Object filament overrides PR 3: the fan values of the last object fan tag (ObjectFilamentOverrides::FAN_TAG): part
+    // fan min, max, fan-speed layer time, aux fan, optional aux fan; -1 = the filament's own. Kept from layer to layer
+    // like the fan speeds themselves (GCode writes a tag only when they change); reset() puts the filament's back.
+    std::array<float, 5>        m_obj_fan { -1.f, -1.f, -1.f, -1.f, -1.f };
+    // A tag set some fan value: M624 (Bambu skippable object) then writes the fans in force again.
+    bool                        m_obj_fan_seen { false };
 
     // Edge (consistent layer time PR 7). The mode acts (a manual target above 0, or the automatic target).
     bool                        m_clt_acts { false };

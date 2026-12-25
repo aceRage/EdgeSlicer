@@ -1332,6 +1332,8 @@ static std::vector<std::string> s_Preset_print_options {
      "obj_retraction_speed", "obj_deretraction_speed", "obj_retraction_minimum_travel",
      "obj_wipe", "obj_wipe_distance", "obj_retract_before_wipe",
      "obj_filament_max_volumetric_speed", "obj_pressure_advance",
+     "obj_fan_min_speed", "obj_fan_max_speed", "obj_fan_cooling_layer_time", "obj_additional_cooling_fan_speed",
+     "obj_optional_cooling_fan_speed",
      "initial_layer_infill_speed", "only_one_wall_top", 
      "timelapse_type",
      "wall_generator", "wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle",

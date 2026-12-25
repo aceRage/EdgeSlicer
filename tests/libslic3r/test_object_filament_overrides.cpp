@@ -17,6 +17,9 @@
 #include <boost/filesystem.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -48,7 +51,7 @@ PrintObjectConfig resolve_levels(const DynamicPrintConfig &process, const Dynami
 TEST_CASE("Object filament overrides follow the filament by default", "[ObjectFilamentOverrides][Config]")
 {
     const std::vector<std::string> keys = obj_override_keys();
-    REQUIRE(keys.size() == 14);
+    REQUIRE(keys.size() == 19);
     CHECK_FALSE(resolve_object_filament_overrides(PrintObjectConfig()).any());
 
     const std::vector<std::string> &process_keys = Preset::print_options();
@@ -309,4 +312,53 @@ TEST_CASE("PR 2: the flow cap and pressure advance overrides", "[ObjectFilamentO
     const ObjectFilamentOverrideValues f = resolve_object_filament_overrides(resolve_levels(process, follow));
     CHECK_FALSE(f.pressure_advance);
     CHECK_FALSE(f.any());
+}
+
+TEST_CASE("PR 3: the part fan and auxiliary fan overrides", "[ObjectFilamentOverrides][Config]")
+{
+    std::vector<std::string> labels;
+    for (const char *key : { "obj_fan_min_speed", "obj_fan_max_speed", "obj_fan_cooling_layer_time",
+                             "obj_additional_cooling_fan_speed", "obj_optional_cooling_fan_speed" }) {
+        INFO("option " << key);
+        const ConfigOptionDef *def = print_config_def.get(key);
+        REQUIRE(def != nullptr);
+        // Advanced mode (design D15), -1 = follow the filament.
+        CHECK(def->mode == comAdvanced);
+        CHECK_THAT(def->get_default_value<ConfigOptionFloat>()->value, WithinAbs(-1., 1e-9));
+        // Each has its own label (the base keys are all "Fan speed").
+        CHECK(std::find(labels.begin(), labels.end(), def->label) == labels.end());
+        labels.push_back(def->label);
+    }
+
+    DynamicPrintConfig process;
+    process.set_deserialize_strict({ { "obj_fan_max_speed", "70" } });
+    DynamicPrintConfig object;
+    object.set_deserialize_strict({ { "obj_additional_cooling_fan_speed", "0" } });
+    const ObjectFilamentOverrideValues v = resolve_object_filament_overrides(resolve_levels(process, object));
+    CHECK(v.any());
+    CHECK(v.any_fan());
+    // 0 is a value (fan off), not "follow".
+    REQUIRE(v.additional_cooling_fan_speed);
+    CHECK_THAT(*v.additional_cooling_fan_speed, WithinAbs(0., 1e-9));
+    REQUIRE(v.fan_max_speed);
+    CHECK_THAT(*v.fan_max_speed, WithinAbs(70., 1e-9));
+    CHECK_FALSE(v.fan_min_speed);
+    CHECK_FALSE(v.retraction_length);
+
+    // The tag CoolingBuffer reads: the values in order, -1 for the filament's.
+    const std::string tag = ObjectFilamentOverrides::fan_tag(&v);
+    REQUIRE(tag.rfind(ObjectFilamentOverrides::FAN_TAG, 0) == 0);
+    REQUIRE(tag.back() == '\n');
+    const std::array<float, ObjectFilamentOverrides::FAN_VALUES> read = ObjectFilamentOverrides::parse_fan_tag(
+        std::string_view(tag).substr(strlen(ObjectFilamentOverrides::FAN_TAG), tag.size() - strlen(ObjectFilamentOverrides::FAN_TAG) - 1));
+    CHECK_THAT(read[0], WithinAbs(-1., 1e-6));
+    CHECK_THAT(read[1], WithinAbs(70., 1e-6));
+    CHECK_THAT(read[2], WithinAbs(-1., 1e-6));
+    CHECK_THAT(read[3], WithinAbs(0., 1e-6));
+    CHECK_THAT(read[4], WithinAbs(-1., 1e-6));
+    // No fan value: every value -1, the same tag as "the filament's again".
+    const ObjectFilamentOverrideValues none;
+    CHECK(ObjectFilamentOverrides::fan_tag(&none) == ObjectFilamentOverrides::fan_tag(nullptr));
+    for (float f : ObjectFilamentOverrides::parse_fan_tag("-1 -1 -1 -1 -1"))
+        CHECK(f < 0.f);
 }

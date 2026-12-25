@@ -130,6 +130,8 @@ void CoolingBuffer::reset(const Vec3d &position)
     m_current_fan_speed = -1;
     m_fan_speed_unknown = false;
     m_last_layer_slowed_down = false;
+    // Object filament overrides PR 3: the filament's own fans (GCode forgets its last fan tag at the same reset).
+    m_obj_fan.fill(-1.f);
 }
 
 struct CoolingLine
@@ -170,6 +172,8 @@ struct CoolingLine
         TYPE_OBJECT_START              = 1 << 23,
         // Object filament overrides PR 2: an object's flow-cap tag, dropped from the output.
         TYPE_OBJ_MAX_VOL               = 1 << 24,
+        // Object filament overrides PR 3: an object's fan tag, dropped from the output.
+        TYPE_OBJ_FAN                   = 1 << 25,
     };
 
     CoolingLine(unsigned int type, size_t  line_start, size_t  line_end) :
@@ -895,6 +899,13 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 line.type = CoolingLine::TYPE_OBJ_MAX_VOL;
                 adjustment->lines.emplace_back(std::move(line));
             }
+            continue;
+        }
+        // Object filament overrides PR 3: the fans of the object the following lines belong to. Read when the layer is
+        // written (apply_layer_cooldown()), never here: a layer may be parsed more than once.
+        if (boost::starts_with(sline, ObjectFilamentOverrides::FAN_TAG)) {
+            line.type = CoolingLine::TYPE_OBJ_FAN;
+            adjustment->lines.emplace_back(std::move(line));
             continue;
         }
         this->remember_motion_setting(sline);
@@ -1714,12 +1725,17 @@ std::string CoolingBuffer::apply_layer_cooldown(
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
         &ironing_fan_control, &ironing_fan_speed, &pre_start_overhang_fan_time
-    ](bool immediately_apply) {
+    ](bool immediately_apply, bool defer_part_fan = false) {
 #define EXTRUDER_CONFIG(OPT) m_config.OPT.get_at(m_current_extruder)
         // Mixed first slab (review S7, deviates from Bambu Studio): a filament whose bed slab is extruded on this layer
         // still prints its first layer, so its fans count it as layer 0.
         const size_t layer_id = this->fan_layer_id(sliced_layer_id);
-        float fan_min_speed = get_value_at(m_config, m_config.fan_min_speed, ConfigFlowDomain::Filament, m_current_extruder);
+        // Object filament overrides PR 3: an object's fan value in force (m_obj_fan, from its tag) replaces the
+        // filament's. The rules around it (first layers, first-layer speed, ramp) stay the filament's.
+        const auto obj_fan = [this](size_t i, double filament_value) {
+            return m_obj_fan[i] >= 0.f ? double(m_obj_fan[i]) : filament_value;
+        };
+        float fan_min_speed = float(obj_fan(0, get_value_at(m_config, m_config.fan_min_speed, ConfigFlowDomain::Filament, m_current_extruder)));
         float fan_speed_new = EXTRUDER_CONFIG(reduce_fan_stop_start_freq) ? fan_min_speed : 0;
         int close_fan_the_first_x_layers = EXTRUDER_CONFIG(close_fan_the_first_x_layers);
         // Bambu Studio 02.09.01.70 (GCodeEditor.cpp:469-479): each auxiliary fan has its own early layers, early speed
@@ -1728,13 +1744,13 @@ std::string CoolingBuffer::apply_layer_cooldown(
         std::vector<int> aux_fan_speed_new(m_aux_fan_slots.size(), 0);
         for (size_t i = 0; i < m_aux_fan_slots.size(); ++i) {
             if (m_aux_fan_slots[i].optional)
-                aux_fan_speed_new[i] = calc_aux_fan_speed(layer_id, EXTRUDER_CONFIG(optional_cooling_fan_speed),
+                aux_fan_speed_new[i] = calc_aux_fan_speed(layer_id, int(obj_fan(4, EXTRUDER_CONFIG(optional_cooling_fan_speed)) + 0.5),
                                                           int(EXTRUDER_CONFIG(first_x_layer_optional_fan_speed)),
                                                           EXTRUDER_CONFIG(close_optional_fan_first_x_layers),
                                                           EXTRUDER_CONFIG(optional_fan_full_speed_layer));
             else
                 aux_fan_speed_new[i] = calc_aux_fan_speed(layer_id,
-                                                          int(get_value_at(m_config, m_config.additional_cooling_fan_speed, ConfigFlowDomain::Filament, m_current_extruder)),
+                                                          int(obj_fan(3, get_value_at(m_config, m_config.additional_cooling_fan_speed, ConfigFlowDomain::Filament, m_current_extruder)) + 0.5),
                                                           int(EXTRUDER_CONFIG(first_x_layer_fan_speed)),
                                                           aux_fan_initial_layers(EXTRUDER_CONFIG(close_additional_fan_first_x_layers), close_fan_the_first_x_layers),
                                                           EXTRUDER_CONFIG(additional_fan_full_speed_layer));
@@ -1772,9 +1788,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
             ironing_fan_control         = false;
             // The auxiliary fans keep their own speeds (independent of the part-cooling override).
         } else if (int(layer_id) >= close_fan_the_first_x_layers) {
-            float   fan_max_speed             = get_value_at(m_config, m_config.fan_max_speed, ConfigFlowDomain::Filament, m_current_extruder);
+            float   fan_max_speed             = float(obj_fan(1, get_value_at(m_config, m_config.fan_max_speed, ConfigFlowDomain::Filament, m_current_extruder)));
             float slow_down_layer_time = float(EXTRUDER_CONFIG(slow_down_layer_time));
-            float fan_cooling_layer_time      = float(EXTRUDER_CONFIG(fan_cooling_layer_time));
+            float fan_cooling_layer_time      = float(obj_fan(2, EXTRUDER_CONFIG(fan_cooling_layer_time)));
             //BBS: always enable the fan speed interpolation according to layer time
             //if (EXTRUDER_CONFIG(cooling)) {
                 if (layer_time < slow_down_layer_time) {
@@ -1843,7 +1859,11 @@ std::string CoolingBuffer::apply_layer_cooldown(
         // still running at the previous filament's overhang speed. Restore the base speed before
         // emitting G-code for the new tool in that case.
         // EDGE: also when tool change G-code may have set the fan (see m_fan_speed_unknown).
-        if (fan_speed_new != m_fan_speed ||
+        if (defer_part_fan) {
+            // Object filament overrides PR 3: at an object's fan tag the caller writes the part fan (need_set_fan), so a
+            // role fan region keeps its speed and an unchanged speed writes nothing.
+            m_fan_speed = int(fan_speed_new);
+        } else if (fan_speed_new != m_fan_speed ||
             (immediately_apply && (m_current_fan_speed != fan_speed_new || m_fan_speed_unknown))) {
             m_fan_speed = fan_speed_new;
             m_current_fan_speed = fan_speed_new;
@@ -1869,6 +1889,28 @@ std::string CoolingBuffer::apply_layer_cooldown(
 
     const char         *pos               = gcode.c_str();
     int                 current_feedrate  = 0;
+    // Object filament overrides PR 3: an object's fan tag (or the filament's again) sets m_obj_fan; true when it changed.
+    const auto read_obj_fan_tag = [this, &gcode](const CoolingLine &line) {
+        std::string_view text(gcode.c_str() + line.line_start, line.line_end - line.line_start);
+        text.remove_prefix(std::min(text.size(), strlen(ObjectFilamentOverrides::FAN_TAG)));
+        while (! text.empty() && (text.back() == '\n' || text.back() == '\r'))
+            text.remove_suffix(1);
+        const std::array<float, ObjectFilamentOverrides::FAN_VALUES> values = ObjectFilamentOverrides::parse_fan_tag(text);
+        if (values == m_obj_fan)
+            return false;
+        m_obj_fan = values;
+        m_obj_fan_seen |= std::any_of(values.begin(), values.end(), [](float v) { return v >= 0.f; });
+        return true;
+    };
+    // PR 3: a fan tag before the layer's first extrusion and tool change is in force from the layer's start, so the
+    // layer's first fan commands are the object's (no filament speed written just to be replaced).
+    for (const CoolingLine *line : lines) {
+        if ((line->type & (CoolingLine::TYPE_SET_TOOL | CoolingLine::TYPE_FORCE_RESUME_FAN | CoolingLine::TYPE_ADJUSTABLE |
+                           CoolingLine::TYPE_EXTERNAL_PERIMETER)) || line->extruded > 0.f)
+            break;
+        if (line->type & CoolingLine::TYPE_OBJ_FAN)
+            read_obj_fan_tag(*line);
+    }
     change_extruder_set_fan(true);
 
     // Orca: Reduce set fan commands by deferring the GCodeWriter::set_fan calls. Inspired by SuperSlicer
@@ -1907,7 +1949,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
                    m_current_fan_speed < overhang_fan_speed && ! role_fan_active(); ++ search_index) {
                 const CoolingLine *ahead = lines[search_index];
                 // Not past a filament change: its G-code sets the fan itself (EDGE: nor past the tool change line).
-                if (ahead->type & (CoolingLine::TYPE_FORCE_RESUME_FAN | CoolingLine::TYPE_SET_TOOL))
+                // Object filament overrides PR 3: nor past an object's fan tag (another object's fans).
+                if (ahead->type & (CoolingLine::TYPE_FORCE_RESUME_FAN | CoolingLine::TYPE_SET_TOOL | CoolingLine::TYPE_OBJ_FAN))
                     break;
                 search_time += ahead->time;
                 if (ahead->type & CoolingLine::TYPE_OVERHANG_FAN_START) {
@@ -2013,13 +2056,27 @@ std::string CoolingBuffer::apply_layer_cooldown(
                     new_gcode += GCodeWriter::set_additional_fan(m_aux_fan_slots[i].gcode_index, m_aux_fan_speeds[i]);
         } else if (line->type & CoolingLine::TYPE_OBJECT_START) {
             new_gcode.append(line_start, line_end - line_start);
-            if (pre_started && m_current_fan_speed != -1)
+            // Object filament overrides PR 3: on a plate where an object sets its own fans, the fans in force are written
+            // again too: the object skipped before this one may have dropped its fan commands, the restore included.
+            if ((pre_started || m_obj_fan_seen) && m_current_fan_speed != -1)
                 new_gcode += GCodeWriter::set_fan(m_config.gcode_flavor, m_current_fan_speed, part_cooling_fan_min_pwm);
+            if (m_obj_fan_seen)
+                for (size_t i = 0; i < m_aux_fan_slots.size(); ++ i)
+                    if (m_aux_fan_speeds[i] != -1)
+                        new_gcode += GCodeWriter::set_additional_fan(m_aux_fan_slots[i].gcode_index, m_aux_fan_speeds[i]);
         }
         else if (line->type & CoolingLine::TYPE_EXTRUDE_END) {
             // Just remove this comment.
         } else if (line->type & CoolingLine::TYPE_OBJ_MAX_VOL) {
             // Object filament overrides PR 2: internal to the cooling pass.
+        } else if (line->type & CoolingLine::TYPE_OBJ_FAN) {
+            // Object filament overrides PR 3: the object's fans from here on (or the filament's again). The tag is dropped;
+            // the auxiliary fans are written at once where they change, the part fan below (need_set_fan) where its speed
+            // changes. GCode closed any role fan region before the tag.
+            if (read_obj_fan_tag(*line)) {
+                change_extruder_set_fan(true, true);
+                need_set_fan = true;
+            }
         } else if (line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE) {
             // Edge (min_layer_time_pause): keep the block, with the dwell for the time the layer still lacks,
             // or drop it when the layer is long enough. Edge (consistent layer time PR 3): or as the mode decided.

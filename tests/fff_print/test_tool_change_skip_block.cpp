@@ -516,6 +516,7 @@ struct NozzlePart
     double height;
     double size  = 12.;
     int    top   = 0; // the filament of the top surface, 0: the infill's
+    DynamicPrintConfig overrides = {}; // object filament overrides (obj_* keys)
 };
 
 std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const NozzlePlate &plate)
@@ -563,6 +564,7 @@ std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const Nozzl
             object->config.set(key, part.infill);
         if (part.top > 0)
             object->config.set("top_surface_filament", part.top);
+        object->config.apply(part.overrides);
         object->ensure_on_bed();
     }
     print.is_BBL_printer() = true;
@@ -1048,6 +1050,47 @@ TEST_CASE("Skipping a part of a Bambu plate leaves the other parts their fans", 
                     NozzlePlate plate{ printer, { 1, std::string(printer) == "H2D" ? 2 : 1 }, mode == 2, mode == 1 };
                     plate.second_abs = true;
                     check_fans(slice_nozzle_parts(parts, plate), parts.size());
+                }
+}
+
+TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own fan speeds and the others theirs", "[ToolChangeSkip][Fan][ObjectFilamentOverrides]")
+{
+    // The speeds of a fan (part fan "1", auxiliary fan "2") while a part prints.
+    const auto speeds_of = [](const std::vector<FanState> &states, const std::string &part, const std::string &fan) {
+        std::set<int> out;
+        for (const FanState &x : states)
+            if (auto it = x.fans.find(fan); x.part == part && it != x.fans.end())
+                out.insert(it->second);
+        return out;
+    };
+    const std::vector<std::pair<const char *, std::vector<NozzlePart>>> plates = {
+        { "one filament each", { { 1, 1, 2.4 }, { 2, 2, 3. }, { 1, 1, 2. } } },
+        { "two filaments in some parts", { { 1, 2, 2.4 }, { 2, 2, 3. }, { 1, 1, 2. } } },
+    };
+    for (const char *printer : { "X1C", "P2S", "H2D", "H3C" })
+        for (const auto &[name, plain] : plates)
+            for (int mode = 0; mode < 3; ++mode)
+                DYNAMIC_SECTION(printer << (mode == 0 ? ", by layer, " : mode == 1 ? ", by layer with a prime tower, " : ", by object, ") << name)
+                {
+                    std::vector<NozzlePart> parts = plain;
+                    // 22 % and 37 % are no speed of the filaments: 56 and 94 of 255. The third part keeps the filament's.
+                    parts[0].overrides.set_deserialize_strict({ { "obj_additional_cooling_fan_speed", "22" }, { "obj_fan_min_speed", "37" }, { "obj_fan_max_speed", "37" } });
+                    parts[1].overrides.set_deserialize_strict({ { "obj_fan_max_speed", "51" }, { "obj_fan_min_speed", "51" } });
+                    NozzlePlate plate{ printer, { 1, std::string(printer) == "H2D" ? 2 : 1 }, mode == 2, mode == 1 };
+                    plate.second_abs        = true;
+                    const std::string gcode = slice_nozzle_parts(parts, plate);
+                    const auto        full  = run_fans(read_lines(gcode), "");
+                    CHECK(speeds_of(full, PART_NAMES[0], "1").count(int(255. * 0.37)) == 1);
+                    CHECK(speeds_of(full, PART_NAMES[1], "1").count(int(255. * 0.51)) == 1);
+                    for (const char *part : { PART_NAMES[1], PART_NAMES[2] }) {
+                        CHECK(speeds_of(full, part, "1").count(int(255. * 0.37)) == 0);
+                        CHECK(speeds_of(full, part, "2").count(int(255. * 0.22)) == 0);
+                    }
+                    CHECK(speeds_of(full, PART_NAMES[0], "1").count(int(255. * 0.51)) == 0);
+                    CHECK(speeds_of(full, PART_NAMES[2], "1").count(int(255. * 0.51)) == 0);
+                    if (const std::set<int> aux = speeds_of(full, PART_NAMES[0], "2"); std::any_of(aux.begin(), aux.end(), [](int s) { return s > 0; }))
+                        CHECK(aux.count(int(255. * 0.22)) == 1);
+                    check_fans(gcode, parts.size());
                 }
 }
 

@@ -1377,9 +1377,10 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     gcodegen.m_writer.add_object_end_labels(gcode);
     // Object filament overrides: the tower and the change G-code count on the filament's own retraction (D13).
     gcode += gcodegen.m_writer.end_object_retraction();
-    // Object filament overrides PR 2: the tower prints with the filament's own pressure advance (D13). After the end
-    // label (review #1573 (b)): inside the last object's block it would be lost with that object.
-    gcode += gcodegen.object_override_pa_baseline();
+    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
+    // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
+    // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline();
 
     double current_z = gcodegen.writer().get_position().z();
     if (z == -1.) // in case no specific z was provided, print at current_z pos
@@ -2068,9 +2069,10 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     gcodegen.m_writer.add_object_end_labels(gcode);
     // The tower and the change G-code count on the filament's own retraction (D13).
     gcode += gcodegen.m_writer.end_object_retraction();
-    // Object filament overrides PR 2: the tower prints with the filament's own pressure advance (D13). After the end
-    // label (review #1573 (b)): inside the last object's block it would be lost with that object.
-    gcode += gcodegen.object_override_pa_baseline();
+    // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
+    // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
+    // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline();
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -4626,6 +4628,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     m_obj_cap_marker_on    = false;
     m_obj_cap_marker       = -1.;
     m_obj_cap_marker_layer = -1;
+    // PR 3: the fan tags, only when some object sets a fan value.
+    m_obj_fan_tag_on = m_obj_filament_overrides.sets_fans();
+    m_obj_fan_written.clear();
 
     // m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
@@ -6110,6 +6115,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 // Reset the cooling buffer internal state (the current position, feed rate, accelerations).
                 m_cooling_buffer->reset(this->writer().get_position());
                 m_cooling_buffer->set_current_extruder(initial_extruder_id);
+                // Object filament overrides PR 3: the reset put CoolingBuffer back on the filament's own fans.
+                m_obj_fan_written.clear();
                 if (m_layer_time_speed_smoothing) {
                     m_layer_time_speed_smoothing->reset();
                     m_layer_time_speed_smoothing->set_current_extruder(initial_extruder_id);
@@ -12311,6 +12318,18 @@ std::string GCode::object_override_extrusion_state()
     std::string                         gcode;
     const ObjectFilamentOverrideValues *values   = m_obj_filament_overrides.active_values();
 
+    // PR 3: the object's fans (or the filament's again), as a tag CoolingBuffer reads. An open role fan region (overhang,
+    // bridge, support interface, ironing) is closed first: its speed is worked out from the fans in force, and the
+    // next path opens it again.
+    if (m_obj_fan_tag_on && m_enable_cooling_markers) {
+        std::string wanted = values != nullptr && values->any_fan() ? ObjectFilamentOverrides::fan_tag(values) : std::string();
+        if (wanted != m_obj_fan_written) {
+            gcode += this->close_role_based_fan_regions();
+            gcode += wanted.empty() ? ObjectFilamentOverrides::fan_tag(nullptr) : wanted;
+            m_obj_fan_written = std::move(wanted);
+        }
+    }
+
     if (m_obj_cap_marker_on) {
         const double cap = values != nullptr && values->max_volumetric_speed ? *values->max_volumetric_speed : -1.;
         // The stages read the tag per layer (CoolingBuffer forgets it between layers), so a layer that starts inside
@@ -12326,6 +12345,38 @@ std::string GCode::object_override_extrusion_state()
         }
     }
     return gcode;
+}
+
+// Object filament overrides PR 3: end the role fan regions open now (CoolingBuffer then returns to the layer's fan).
+std::string GCode::close_role_based_fan_regions()
+{
+    static const std::pair<ExtrusionRole, const char *> regions[] = { { erOverhangPerimeter, ";_OVERHANG_FAN_END\n" },
+                                                                      { erInternalBridgeInfill, ";_INTERNAL_BRIDGE_FAN_END\n" },
+                                                                      { erSupportMaterialInterface, ";_SUPP_INTERFACE_FAN_END\n" },
+                                                                      { erIroning, ";_IRONING_FAN_END\n" } };
+    std::string gcode;
+    for (const auto &[role, marker] : regions)
+        if (m_is_role_based_fan_on[role]) {
+            gcode += marker;
+            m_is_role_based_fan_on[role]           = false;
+            m_role_based_fan_marker_layer[role]    = -1;
+            m_role_based_fan_marker_extruder[role] = -1;
+        }
+    return gcode;
+}
+
+// Object filament overrides PR 3: the filament's own fans again, if an object's are in force. Called outside object
+// visits, before shared G-code: the wipe tower and a tool change (D13). The end G-code turns every fan off itself.
+// Outside the cooling pipeline (a tool change between by-object copies) no tag is written: CoolingBuffer is reset
+// there, which puts it back on the filament's fans too.
+std::string GCode::object_override_fan_baseline()
+{
+    if (m_obj_fan_written.empty())
+        return {};
+    m_obj_fan_written.clear();
+    if (!m_enable_cooling_markers)
+        return {};
+    return this->close_role_based_fan_regions() + ObjectFilamentOverrides::fan_tag(nullptr);
 }
 
 // The pressure advance the object being printed asks of `filament`: its fixed value inside a visit that sets one (only
@@ -15954,10 +16005,17 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
 
 // Object filament overrides: an object's value written into the G-code is still in force, so a tool change writes the
 // filament's own first.
-bool GCode::object_override_change_pending() const { return m_obj_pa_written.has_value(); }
+// PR 3: the object's fans too.
+bool GCode::object_override_change_pending() const { return m_obj_pa_written.has_value() || !m_obj_fan_written.empty(); }
 
-// The filament's own values again before a tool change (D13).
-std::string GCode::object_override_change_baselines() { return this->object_override_pa_baseline(); }
+// The filament's own values again before a tool change (D13). PR 3: and the filament's own fans (a tag for
+// CoolingBuffer, inside the layer pipeline only).
+std::string GCode::object_override_change_baselines()
+{
+    std::string gcode = this->object_override_fan_baseline();
+    gcode += this->object_override_pa_baseline();
+    return gcode;
+}
 
 std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait)
 {
