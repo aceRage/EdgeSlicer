@@ -527,7 +527,8 @@ static indexed_triangle_set fan_with_scattered_faces(int segments, int grid)
 }
 
 // How many times longer smoothing takes than computing the face normals of the same mesh, best of 3 runs each.
-static double smoothing_time_ratio(const indexed_triangle_set &its, double rounding)
+// Other work on the machine can slow one of the two, so a ratio over the limit is measured again, 5 times at most.
+static double smoothing_time_ratio(const indexed_triangle_set &its, double rounding, double limit)
 {
     const auto best_ms = [](const auto &run) {
         double best = std::numeric_limits<double>::max();
@@ -538,9 +539,13 @@ static double smoothing_time_ratio(const indexed_triangle_set &its, double round
         }
         return best;
     };
-    const double face_normals_ms = best_ms([&its] { REQUIRE(its_face_normals(its).size() == its.indices.size()); });
-    const double smoothing_ms    = best_ms([&its, rounding] { REQUIRE(its_smooth_corner_normals(its, 5., rounding).size() == 3 * its.indices.size()); });
-    return smoothing_ms / face_normals_ms;
+    double ratio = std::numeric_limits<double>::max();
+    for (int attempt = 0; attempt < 5 && ratio >= limit; ++attempt) {
+        const double face_normals_ms = best_ms([&its] { REQUIRE(its_face_normals(its).size() == its.indices.size()); });
+        const double smoothing_ms    = best_ms([&its, rounding] { REQUIRE(its_smooth_corner_normals(its, 5., rounding).size() == 3 * its.indices.size()); });
+        ratio = std::min(ratio, smoothing_ms / face_normals_ms);
+    }
+    return ratio;
 }
 
 TEST_CASE("Smooth corner normals match libigl's per-corner normals", "[its]")
@@ -652,30 +657,30 @@ TEST_CASE("Smooth corner normals are zero for a mesh with an index outside its v
         CHECK_THAT(normal.norm(), WithinAbs(0., 0.));
 }
 
-TEST_CASE("Smoothing a large tilted flat fan far from the origin costs a small multiple of its face normals", "[its]")
+TEST_CASE("Smoothing a large tilted flat fan far from the origin costs a small multiple of its face normals", "[its][slow]")
 {
     // Tilted, so rounding its vertices to float scatters the face normals.
     indexed_triangle_set its = fan_with_degenerate_face(30000, 50., Vec3d::Zero(), 0.);
     its_transform(its, Geometry::translation_transform({150., 150., 100.}) * Geometry::rotation_transform({0.5, 0.3, 0.}));
-    const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001));
+    const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001), 100.);
     // Comparing every pair of faces around the apex takes thousands of times longer.
     CHECK(ratio < 100.);
 }
 
-TEST_CASE("Smoothing a fan with thousands of faces that repeat its apex costs a small multiple of its face normals", "[its]")
+TEST_CASE("Smoothing a fan with thousands of faces that repeat its apex costs a small multiple of its face normals", "[its][slow]")
 {
     const int            segments = 30000;
     indexed_triangle_set its      = fan_with_degenerate_face(segments, 10., Vec3d::Zero(), 0.);
     for (int i = 1; i <= segments; ++i)
         its.indices.emplace_back(0, 0, i);
-    const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001));
+    const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001), 100.);
     // Looking for the neighbors of those faces around the apex takes hundreds of times longer.
     CHECK(ratio < 100.);
 }
 
-TEST_CASE("Smoothing a vertex shared by one large flat group and thousands of small ones costs a small multiple of its face normals", "[its]")
+TEST_CASE("Smoothing a vertex shared by one large flat group and thousands of small ones costs a small multiple of its face normals", "[its][slow]")
 {
-    const double ratio = smoothing_time_ratio(fan_with_scattered_faces(1000000, 80), GENERATE(0., 0.001));
+    const double ratio = smoothing_time_ratio(fan_with_scattered_faces(1000000, 80), GENERATE(0., 0.001), 100.);
     // Scanning every face once per group, or every group for each face, takes hundreds of times longer.
     CHECK(ratio < 100.);
 }
