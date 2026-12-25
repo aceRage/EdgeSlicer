@@ -818,8 +818,12 @@ void GLGizmoSVG::on_render() {
         glsafe(::glClear(GL_DEPTH_BUFFER_BIT));
         // while one of them is dragged, only that one is drawn
         const bool is_handle_dragging = m_handles.is_handle_dragging();
-        if (!is_handle_dragging)
+        if (!is_handle_dragging) {
+            // the color set can change while the gizmo is open, see update_handles_visibility()
+            if (m_handles.is_visible())
+                m_rotate_gizmo.set_highlight_color(axis_color(2));
             m_rotate_gizmo.render();
+        }
         if (!m_dragging || is_handle_dragging)
             m_handles.render();
     }
