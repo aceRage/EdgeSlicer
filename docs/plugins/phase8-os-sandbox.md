@@ -345,7 +345,8 @@ the others, because no two of them share a package SID:
   a permanent entry that an earlier version wrote there is removed at the next start.
 - **One data folder opened twice.** The second EdgeSlicer takes the next slot, so another name: the first
   one under which the journal lists no other running EdgeSlicer. Up to 8 at a time. A free slot is used
-  again, so a plugin normally keeps slot 0.
+  again, so a plugin normally keeps slot 0. Removing the plugin leaves the profile of a slot that another
+  running EdgeSlicer uses.
 
 Folders granted for writing can still be shared (a user folder; `plugin_host` and the plugin's storage when
 one data folder is open twice). Their Low label, their inheritable owner entries and the labels of the files
@@ -370,8 +371,8 @@ keys with one such hash are easy to make, and would have shared one AppContainer
   name. The sweep at start-up and before every helper start accepts both forms and revokes them. A
   session whose EdgeSlicer still runs is left alone, as before.
 - The old profiles themselves hold no grant. They stay until the plugin is removed
-  (`delete_parent_sandbox_profile` deletes the old name and the names of the current data folder) or EdgeSlicer is uninstalled
-  (`--remove-plugin-profiles`): an older EdgeSlicer of the same Windows user may still use them.
+  (`delete_parent_sandbox_profile` deletes the old name and the names of the current data folder) or
+  EdgeSlicer is uninstalled (`--remove-plugin-profiles`): an older EdgeSlicer of the same Windows user may still use them.
 - What a plugin wrote to its container's own `%LOCALAPPDATA%` (`Packages\<name>\AC`) is not carried
   over; that folder was only ever a scratch place. Its storage folder is not affected.
 

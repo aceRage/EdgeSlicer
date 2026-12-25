@@ -4689,6 +4689,11 @@ plugin_ipc::SandboxSpec two_apps_spec(const std::string& key, const fs::path& da
     spec.extra_paths = {{(data / "plugin_host").string(), true, true},
                         {(data / "orca_plugins" / "plugin_data" / key).string(), true, true, false, /*own_storage=*/true},
                         {user_folder.string(), true, true, /*fail_closed_low=*/true}};
+    const std::string packages = (data / "python" / "packages").string();
+    if (fs::exists(packages)) {
+        spec.extra_paths.push_back({packages, false});
+        spec.shared_runtime_paths = {packages};
+    }
     return spec;
 }
 
@@ -4721,13 +4726,20 @@ public:
     std::wstring open()
     {
         std::ofstream((m_dir / "open").string()) << "1";
-        if (!m_alive || !wait_for_path(m_dir / "opened", std::chrono::seconds(60)))
+        if (!m_alive || !wait_for_path(m_dir / "opened", std::chrono::seconds(60))) {
+            error = "no answer from the second process";
             return {};
-        std::ifstream in((m_dir / "opened").string());
-        std::string   sid, rest;
-        std::getline(in, sid);
-        std::getline(in, error);
-        return boost::nowide::widen(sid);
+        }
+        // The name shows up a moment before the rename lets go of the file: read until both lines are there.
+        for (int i = 0; i < 1000; ++i) {
+            std::ifstream in((m_dir / "opened").string());
+            std::string   sid;
+            if (std::getline(in, sid) && std::getline(in, error))
+                return boost::nowide::widen(sid);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        error = "the second process's answer cannot be read";
+        return {};
     }
     bool close()
     {
@@ -4939,6 +4951,35 @@ TEST_CASE("AppContainer: closing one of two EdgeSlicers leaves the same plugin i
     CHECK_FALSE(plugin_ipc::win_folder_baseline_exists_for_testing(user_b.string()));
 }
 
+TEST_CASE("AppContainer: removing a plugin leaves the profile another EdgeSlicer runs it under", "[PluginSandbox][windows][acl][two_apps]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    ScopedDataDir      data("plugin-sandbox-two-remove");
+    ScopedTemporaryDir shared("plugin-sandbox-two-remove-shared");
+    const std::string  key     = unique_test_plugin_key("Two_Remove");
+    const fs::path     user_rw = shared.path() / "models";
+    const fs::path     python  = shared.path() / "python";
+    write_text(python / "python.dll", "x");
+    write_text(user_rw / "mine.stl", "x");
+    write_text(data.dir / "orca_plugins" / key / "plugin.py", "x");
+    fs::create_directories(data.dir / "orca_plugins" / "plugin_data" / key);
+    fs::create_directories(data.dir / "plugin_host");
+
+    OtherEdgeSlicer other(shared.path() / "other", key, data.dir, user_rw, python);
+    REQUIRE_FALSE(other.open().empty());
+    REQUIRE(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
+    plugin_ipc::delete_parent_sandbox_profile(key);
+    CHECK(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
+
+    // Once that EdgeSlicer is gone, a removal takes the profile too.
+    other.kill();
+    plugin_ipc::sweep_stale_parent_sandbox_grants();
+    plugin_ipc::delete_parent_sandbox_profile(key);
+    CHECK_FALSE(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
+}
+
 TEST_CASE("AppContainer: a running plugin still reads and writes its files after the same plugin closed in another EdgeSlicer",
           "[PluginSandbox][windows][acl][two_apps][Python][slow]")
 {
@@ -4970,6 +5011,14 @@ TEST_CASE("AppContainer: a running plugin still reads and writes its files after
     write_text(storage / "note.txt", "kept");
     REQUIRE(plugin_ipc::win_apply_low_integrity_label_for_testing((storage / "note.txt").string()));
 
+    // The other data folder's copy of the plugin has these; its EdgeSlicer grants them to its own helper.
+    const fs::path their_note    = b / "orca_plugins" / "plugin_data" / key / "theirs.txt";
+    const fs::path their_package = b / "python" / "packages" / "theirs.py";
+    if (!same_data) {
+        write_text(their_note, "theirs");
+        write_text(their_package, "x");
+    }
+
     std::string source = R"PY(# /// script
 # requires-python = ">=3.12"
 # requires-orca-api = "1.0.0"
@@ -4978,7 +5027,29 @@ TEST_CASE("AppContainer: a running plugin still reads and writes its files after
 # name = "Two Apps"
 # type = "script"
 # ///
-import orca
+import ctypes, orca
+from ctypes import wintypes
+# Straight to Windows, past the checks EdgeSlicer adds in Python.
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.CreateFileW.restype = wintypes.HANDLE
+k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+k32.CloseHandle.argtypes = [wintypes.HANDLE]
+def attempt(path, access):
+    h = k32.CreateFileW(path, access, 7, None, 3, 0, None)
+    if h == wintypes.HANDLE(-1).value:
+        return "err%d" % ctypes.get_last_error()
+    k32.CloseHandle(h)
+    return "ok"
+READ, WRITE = 0x80000000, 0x40000000
+class Reach(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "Reach"
+    def execute(self):
+        return orca.ExecutionResult.success("|".join([
+            "own=" + attempt(r'''__STORAGE__\note.txt''', READ | WRITE),
+            "note=" + attempt(r'''__THEIR_NOTE__''', READ),
+            "write=" + attempt(r'''__THEIR_NOTE__''', WRITE),
+            "package=" + attempt(r'''__THEIR_PACKAGE__''', READ)]))
 class Echo(orca.script.ScriptPluginCapabilityBase):
     def get_name(self):
         return "Echo"
@@ -4998,8 +5069,11 @@ class Pkg(orca.base):
     def register_capabilities(self):
         orca.request_permissions(fs_readwrite=[r"""__RW__/*"""])
         orca.register_capability(Echo)
+        orca.register_capability(Reach)
 )PY";
     source = replace_all(source, "__STORAGE__", storage.string());
+    source = replace_all(source, "__THEIR_NOTE__", their_note.string());
+    source = replace_all(source, "__THEIR_PACKAGE__", their_package.string());
     source = replace_all(source, "__RW__", user_rw.string());
     write_plugin(data, key, source);
     PluginManager& manager = PluginManager::instance();
@@ -5025,6 +5099,16 @@ class Pkg(orca.base):
     const auto both = wait_for_script(manager, key, "Echo");
     CHECK(both.error == "");
     CHECK(both.result.message == "kept+");
+    if (!same_data) {
+        // Both files are open to the other helper by now.
+        LocalSid their_sid(other_sid.c_str());
+        CHECK(path_dacl_has_sid(their_note.string(), their_sid.sid));
+        LocalSid their_packages(boost::nowide::widen(plugin_ipc::data_folder_runtime_capability_sid(b.string())).c_str());
+        CHECK(path_dacl_has_sid(their_package.string(), their_packages.sid));
+        const auto reach = wait_for_script(manager, key, "Reach");
+        CHECK(reach.error == "");
+        CHECK(reach.result.message == "own=ok|note=err5|write=err5|package=err5");
+    }
     CHECK(other.close());
     const auto after = wait_for_script(manager, key, "Echo");
     CHECK(after.error == "");

@@ -372,8 +372,9 @@ void delete_parent_sandbox_profile(const std::string& plugin_key);
 // Test-only: DeleteAppContainerProfile iff this process's CreateAppContainerProfile
 // succeeded (not ERROR_ALREADY_EXISTS). No-op on POSIX and for pre-existing profiles.
 void delete_test_created_parent_sandbox_profile(const std::string& plugin_key);
-// Test-only: the same for every key, at the end of a test run.
-void delete_all_test_created_parent_sandbox_profiles();
+// Test-only: the same for every key, after a test case and at the end of a test run. `keep_last` leaves
+// the profile created last: its helper may still run.
+void delete_all_test_created_parent_sandbox_profiles(bool keep_last = false);
 // Test harness: honour `test.` plugin keys as EdgeSlicer.t.* AppContainer monikers.
 // Production never enables this; without it, `test.*` hashes to EdgeSlicer.ph.* like any other key.
 void set_test_only_plugin_keys_for_testing(bool enable);

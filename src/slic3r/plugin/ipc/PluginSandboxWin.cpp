@@ -784,6 +784,8 @@ std::vector<std::string>        g_known_journal_data_dirs;
 // Plugin key -> profile names for which CreateAppContainerProfile succeeded (not ALREADY_EXISTS). The names,
 // not the key alone: the current data folder may be another one by the time they are deleted.
 std::unordered_map<std::string, std::vector<std::wstring>> g_created_profiles;
+std::wstring                                               g_profile_in_use; // of the last session opened
+std::mutex                                                 g_created_profiles_guard;
 // Package SIDs whose close left grants in the journal. This process still runs, so a sweep would take
 // their sessions for live ones; with this it finishes them.
 std::unordered_set<std::string> g_unrevoked_sids;
@@ -2609,6 +2611,14 @@ static void add_session_grant(const DirGrant& grant)
 // The profile name for a new session of this plugin: the first one that no other running EdgeSlicer has a
 // session under in this data folder's journal. Two EdgeSlicers on one data folder so never share a SID,
 // and each can close without a look at the other. The caller holds the journal lock.
+static bool other_edgeslicer_uses(const std::vector<JournalSession>& sessions, const std::wstring& name)
+{
+    const std::string text = boost::nowide::narrow(name);
+    return std::any_of(sessions.begin(), sessions.end(), [&](const JournalSession& session) {
+        return session.profile_name == text && session.owner_pid != ::GetCurrentProcessId() && session_owner_alive(session);
+    });
+}
+
 static std::wstring pick_profile(const std::string& plugin_key, const std::string& data_dir, std::string& error)
 {
     const std::vector<JournalSession> sessions = load_journal_sessions_at(g_win.journal_path);
@@ -2618,11 +2628,7 @@ static std::wstring pick_profile(const std::string& plugin_key, const std::strin
             error = "cannot name the plugin's AppContainer: SHA-256 is not available";
             return {};
         }
-        const std::string text  = boost::nowide::narrow(name);
-        const bool        taken = std::any_of(sessions.begin(), sessions.end(), [&](const JournalSession& session) {
-            return session.profile_name == text && session.owner_pid != ::GetCurrentProcessId() && session_owner_alive(session);
-        });
-        if (!taken)
+        if (!other_edgeslicer_uses(sessions, name))
             return name;
     }
     error = "too many EdgeSlicers run this plugin from " + data_dir + " at the same time";
@@ -2720,6 +2726,7 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
     } else if (SUCCEEDED(hr) && sid != nullptr) {
         // Only profiles this process actually created. ERROR_ALREADY_EXISTS is a pre-existing
         // profile (previous run, another test, or a real plugin) and must not be torn down.
+        std::lock_guard<std::mutex> lock(g_created_profiles_guard);
         g_created_profiles[spec.plugin_key].push_back(name);
     }
     if (FAILED(hr) || sid == nullptr) {
@@ -2729,6 +2736,10 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
     g_win.sid            = sid;
     g_win.profile_name   = name;
     g_last_package_sid   = sid_to_string(sid);
+    {
+        std::lock_guard<std::mutex> lock(g_created_profiles_guard);
+        g_profile_in_use = name;
+    }
     {
         std::uint64_t earliest = g_win.granted_at;
         if (prior_granted_at != 0 && prior_profile == name && prior_granted_at < earliest)
@@ -3556,15 +3567,31 @@ void delete_win_appcontainer_profile(const std::string& plugin_key)
 {
     if (plugin_key.empty())
         return;
-    for (unsigned slot = 0; slot < k_max_profile_slots; ++slot)
-        delete_profile_named(profile_name(plugin_key, Slic3r::data_dir(), slot), plugin_key);
     // The one an earlier version used for it, if any (deleting a missing profile succeeds).
     delete_profile_named(legacy_profile_name(plugin_key), plugin_key);
+    // Not one another EdgeSlicer on this data folder runs the plugin under: Windows does not refuse that
+    // reliably, and folders its helper writes to are recognised by the profile. The uninstaller takes it.
+    AclWaitBudget         budget(k_acl_wait_close_ms);
+    const auto            journal_path = acl_journal_path_for(Slic3r::data_dir());
+    const JournalFileLock lock(journal_path);
+    if (!lock.ok() && !journal_path.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer profiles of " << plugin_key << " stay: the ACL journal is in use";
+        return;
+    }
+    std::vector<JournalSession> sessions;
+    if (!journal_path.empty())
+        sessions = load_journal_sessions_at(journal_path);
+    for (unsigned slot = 0; slot < k_max_profile_slots; ++slot) {
+        const std::wstring name = profile_name(plugin_key, Slic3r::data_dir(), slot);
+        if (!other_edgeslicer_uses(sessions, name))
+            delete_profile_named(name, plugin_key);
+    }
 }
 
 void delete_win_test_created_appcontainer_profile(const std::string& plugin_key)
 {
-    const auto created = g_created_profiles.find(plugin_key);
+    std::lock_guard<std::mutex> lock(g_created_profiles_guard);
+    const auto                  created = g_created_profiles.find(plugin_key);
     if (created == g_created_profiles.end())
         return;
     for (const std::wstring& name : created->second)
@@ -3572,10 +3599,21 @@ void delete_win_test_created_appcontainer_profile(const std::string& plugin_key)
     g_created_profiles.erase(created);
 }
 
-void delete_all_win_test_created_appcontainer_profiles()
+void delete_all_win_test_created_appcontainer_profiles(bool keep_last)
 {
-    while (!g_created_profiles.empty())
-        delete_win_test_created_appcontainer_profile(std::string(g_created_profiles.begin()->first));
+    std::lock_guard<std::mutex> lock(g_created_profiles_guard);
+    for (auto it = g_created_profiles.begin(); it != g_created_profiles.end();) {
+        std::vector<std::wstring>& names = it->second;
+        names.erase(std::remove_if(names.begin(), names.end(),
+                                   [&](const std::wstring& name) {
+                                       if (keep_last && name == g_profile_in_use)
+                                           return false;
+                                       delete_profile_named(name, it->first);
+                                       return true;
+                                   }),
+                    names.end());
+        it = names.empty() ? g_created_profiles.erase(it) : std::next(it);
+    }
 }
 
 void set_test_only_plugin_keys_for_testing(bool enable) { g_test_only_plugin_keys.store(enable, std::memory_order_release); }
