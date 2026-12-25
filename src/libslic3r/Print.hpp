@@ -94,6 +94,8 @@ struct MixedRatioMergeStats
     size_t whole_bands { 0 };         // band tops printed in one colour: no pass reached above the swallowed layers
     size_t reordered_top_bands { 0 }; // Bambu Studio order asked for (or a top surface), but the first pass had to change
 };
+// LocalZInterval::layer_id and SubLayerPlan::layer_id count the object's own layers. Layer::id() counts the raft's too.
+size_t local_z_layer_id(const Layer &layer);
 // The Local-Z interval prints through sub-layer passes: two or more, or a single Ratio pass.
 bool local_z_interval_has_passes(const LocalZInterval &interval, const std::vector<SubLayerPlan> &plans);
 // The 1-based filament of the top Ratio pass of mixed row `row_idx` on the layer printed at `print_z`, or 0 when
@@ -1201,10 +1203,12 @@ struct FakeWipeTower
     float depth;
     std::vector<std::pair<float, float>> z_and_depth_pairs;
     float brim_width;
-    float rotation_angle;
+    float rotation_angle { 0.f };
     float cone_angle;
     Vec2d plate_origin;
     std::map<float, Polylines> outer_wall;
+    // A Type 1 tower's wall without ribs, for the conflict check only: outer_wall also trims the object brims.
+    std::map<float, Polylines> plain_wall;
 
     void set_fake_extrusion_data(Vec2f p, float w, float h, float lh, float d, float bd, Vec2d o)
     {
