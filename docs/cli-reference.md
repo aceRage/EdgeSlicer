@@ -481,6 +481,8 @@ Whether the plate data is "sliced" depends on `--slice` in the same run: `--slic
 
 * `return_code` and `error_string` repeat the exit status and its meaning. `plate_index` names the plate
   the run stopped on (0 for a failure before slicing).
+* `error_detail` appears when slicing or the G-code export stopped a plate: the reason in words, as printed on stderr
+  (for example which part of which object the nozzle cannot reach).
 * `time_s` is the estimated print time in seconds; `filament_g` and `filament_mm3` the estimated usage.
 * **New keys (added in the CLI gaps change; every key above is unchanged).** Per sliced plate:
   `layers`; `filaments` (one entry per filament slot that extruded: `index`, `preset`, `type`, `colour`,

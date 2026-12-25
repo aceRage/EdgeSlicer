@@ -214,6 +214,9 @@ inline bool is_bbl_special_tool_command(int tool_number)
             // EDGE: an actual-speed profile point (internal_only, no time, its extruder delta interpolated
             // for the preview). Not a piece of a G-code move: code that sums moves must skip it.
             bool actual_speed_point{ false };
+            // EDGE: inside a filament change's custom G-code ("; custom gcode start" / "end") or a flush block
+            // (Flush_Start_Tag). Such a move keeps the role of whatever was printed before it.
+            bool custom_gcode{ false };
 
             float volumetric_rate() const { return feedrate * mm3_per_mm; }
             float actual_volumetric_rate() const { return actual_feedrate * mm3_per_mm; }
@@ -961,6 +964,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
         std::unordered_map<std::string, KlipperGCodeState> m_klipper_gcode_states;
         bool m_wiping;
         bool m_flushing;
+        // EDGE: between "; custom gcode start" and "; custom gcode end" (MoveVertex::custom_gcode).
+        bool m_custom_gcode_span{ false };
         // Between "; VFLUSH_START" and "; VFLUSH_END" (VFlush_Start_Tag).
         bool m_virtual_flushing;
         bool m_wipe_tower;

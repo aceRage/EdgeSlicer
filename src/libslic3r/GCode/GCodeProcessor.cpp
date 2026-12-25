@@ -1518,6 +1518,7 @@ void GCodeProcessor::reset()
     m_klipper_gcode_states.clear();
     m_wiping = false;
     m_flushing = false;
+    m_custom_gcode_span = false;
     m_virtual_flushing = false;
     m_wipe_tower = false;
     m_track_retracted_filament = false;
@@ -2546,6 +2547,16 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     if (boost::starts_with(comment, reserved_tag(ETags::Wipe_Tower_End))) {
         m_wipe_tower = false;
         m_used_filaments.process_wipe_tower_cache(this);
+        return;
+    }
+
+    // EDGE: the span GCode writes around a filament change's custom G-code.
+    if (boost::starts_with(comment, " custom gcode start")) {
+        m_custom_gcode_span = true;
+        return;
+    }
+    if (boost::starts_with(comment, " custom gcode end")) {
+        m_custom_gcode_span = false;
         return;
     }
 
@@ -6011,6 +6022,7 @@ void GCodeProcessor::store_move_vertex(EMoveType type, bool internal_only)
         bind_consistent_layer_time_record(move.layer_id);
     move.internal_only  = internal_only;
     move.prepare_stage  = m_processing_start_custom_gcode;
+    move.custom_gcode   = m_custom_gcode_span || m_flushing;
     m_result.moves.push_back(move);
 
     if (type == EMoveType::Seam) {

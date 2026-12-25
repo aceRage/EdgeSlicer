@@ -41,6 +41,7 @@
 #include "GCode/OverhangRamp.hpp"
 #include "GCode/PreCoolingInjector.hpp"
 #include "GCode/HeadCollisionCheck.hpp"
+#include "GCode/ExtruderReachCheck.hpp"
 #include "HeadClearance.hpp"
 #include "CurvedTops.hpp"
 #include <algorithm>
@@ -4036,7 +4037,9 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_processor.finalize(true);
     // EdgeSlicer: check-only head clearance pass. Returns at once unless an object is Z contoured or
     // has curved tops on. On a curved-tops print a contact is an error: no G-code file is left behind.
+    // The reach check (dual-nozzle Bambu printers only) ends the same way.
     try {
+        check_gcode_extruder_reach(*print, m_processor.result());
         check_head_clearance(*print, m_processor.result());
     } catch (const Slic3r::SlicingError & EDGE_LIFECYCLE_ONLY(ex)) {
         boost::nowide::remove(path_tmp.c_str());
