@@ -1145,13 +1145,10 @@ TEST_CASE("A part's own nozzle temperature is on top of the first layer's when t
     const auto commands = [](const std::string &gcode) {
         std::vector<std::string> out;
         std::istringstream       in(gcode);
-        bool                     started = false; // the shipped start G-code reads nozzle_temperature by itself
         for (std::string line; std::getline(in, line);) {
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
-            // The X1C's start G-code has no end marker.
-            started |= line.rfind("; MACHINE_START_GCODE_END", 0) == 0 || line.rfind("; CHANGE_LAYER", 0) == 0;
-            if (started && !line.empty() && line[0] != ';')
+            if (!line.empty() && line[0] != ';')
                 out.push_back(line);
         }
         return out;

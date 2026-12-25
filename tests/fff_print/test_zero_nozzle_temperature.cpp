@@ -238,7 +238,7 @@ TEST_CASE("Every custom G-code reads a nozzle temperature of 0 as the first laye
         names.insert(names.end(), { "time_lapse_gcode", "machine_pause_gcode", "template_custom_gcode" });
 
     const std::string lists = " {temperature[0]} {temperature[1]} {nozzle_temperature[0]} {nozzle_temperature[1]}";
-    auto commands = [&](const char *first_layer, const char *other_layers) {
+    auto commands = [&](const char *first_layer, const char *other_layers, const char *object_change = "0") {
         DynamicPrintConfig config = placeholder_config(first_layer, other_layers);
         for (const std::string &name : names)
             config.set_key_value(name, new ConfigOptionString("M118 " + name + lists + "\n"));
@@ -249,6 +249,7 @@ TEST_CASE("Every custom G-code reads a nozzle temperature of 0 as the first laye
             config.set_key_value(name, new ConfigOptionStrings(std::vector<std::string>(2, "M118 " + name + lists + " own [nozzle_temperature]\n")));
         if (swapped)
             config.option<ConfigOptionInts>("filament_nozzle_assignment", true)->values = { 2, 1 };
+        config.set_deserialize_strict({ { "obj_nozzle_temperature_delta", object_change } });
         std::vector<CustomGCode::Item> by_height;
         if (by_object)
             // The cubes stand 25 mm apart.
@@ -269,6 +270,11 @@ TEST_CASE("Every custom G-code reads a nozzle temperature of 0 as the first laye
     }
     CHECK(count_prefix(zero, "M118 leveling 0") == 0);
     CHECK(count_containing(zero, " mode 0") == 0);
+
+    // Every object asks for 10 degrees more: that much on top of the first layer's temperature, once.
+    const std::vector<std::string> raised = commands("205,225", "0,0", "10");
+    check_same(raised, commands("205,225", "205,225", "10"));
+    CHECK(count_prefix(raised, swapped ? "M118 layer_change_gcode 235 215 235 215" : "M118 layer_change_gcode 215 235 215 235") > 10);
 
     // Each filament on its own, and 0 where the first layer has 0 as well (food printers).
     check_same(commands("205,225", "0,235"), commands("205,225", "205,235"));

@@ -12546,10 +12546,9 @@ std::string GCode::object_override_temperature_baseline()
 
 int GCode::filament_nozzle_temperature_now(unsigned int filament) const
 {
-    const int other = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, filament);
-    if (m_layer == nullptr || m_layer->id() == 0 || this->filament_in_first_layer_phase(filament) || other == 0)
+    if (m_layer == nullptr || m_layer->id() == 0 || this->filament_in_first_layer_phase(filament))
         return get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament);
-    return other;
+    return other_layers_nozzle_temperature(m_config, filament);
 }
 
 // Names the tool as the layer 1 -> 2 switch does: the print mode's nozzle, the Bambu dual-nozzle printers' physical
@@ -12632,12 +12631,9 @@ std::string GCode::object_temperature_tags() const
 {
     std::string gcode;
     if (m_pre_cooling_markers)
-        for (unsigned int f : m_obj_temp_by_object) {
-            int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, f);
-            if (temperature == 0) // "Other layers" of 0 keeps the first layer's
-                temperature = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, f);
-            gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" + std::to_string(temperature) + "\n";
-        }
+        for (unsigned int f : m_obj_temp_by_object)
+            gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" +
+                     std::to_string(other_layers_nozzle_temperature(m_config, f)) + "\n";
     return gcode;
 }
 
