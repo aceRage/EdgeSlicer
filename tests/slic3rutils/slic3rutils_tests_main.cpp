@@ -17,6 +17,7 @@ EDGE_TEST_TEMPORARY_DIR_LISTENER("edgeslicer_slic3rutils_tests_")
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginPreferences.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/ipc/PluginSandbox.hpp>
 
 namespace {
 
@@ -48,6 +49,9 @@ struct PythonInterpreterRunEnd : Catch::TestEventListenerBase
             Slic3r::PluginManager::instance().shutdown();
             Slic3r::PythonInterpreter::instance().shutdown();
         }
+        // AppContainer profiles belong to the Windows user and outlive the test's folders. A profile is one
+        // plugin in one data folder, so every run makes new ones: take away those this run made.
+        Slic3r::plugin_ipc::delete_all_test_created_parent_sandbox_profiles();
         TestEventListenerBase::testRunEnded(stats);
     }
 };

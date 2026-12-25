@@ -66,8 +66,10 @@ signed `EdgeSlicer.exe` (plugins do not run).
 ## AppContainer access to the install tree
 
 Every plugin helper token carries the custom capability `edgeSlicerPluginRuntime` (#1335). The
-install folder, `python\`, `resources\` and `{data_dir}\python\packages\<abi>` need one read-only,
-inheritable ACE for it, unless ALL APPLICATION PACKAGES can already read them.
+install folder, `python\` and `resources\` need one read-only, inheritable ACE for it, unless ALL
+APPLICATION PACKAGES can already read them. `{data_dir}\python\packages\<abi>` and the certificates in the
+data folder have one for a capability of that data folder instead (`edgeSlicerPluginData.<hash>`); only the
+app writes it.
 
 | Install | Who can fix the ACL | What happens |
 |---|---|---|

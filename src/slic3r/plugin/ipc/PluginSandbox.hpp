@@ -365,12 +365,15 @@ void  close_parent_sandbox();
 // directory is created; spawn fails only when no data dir is resolvable.
 void sweep_stale_parent_sandbox_grants();
 // Windows: DeleteAppContainerProfile for this exact plugin_key on **permanent uninstall**
-// only (also under the name an earlier version gave it). Never general cleanup, never close_host, never test teardown of a pre-existing
-// profile. No-op elsewhere, if the profile is missing, or while a host still uses it.
+// only: its profiles for the current data folder, and the one under an earlier version's name.
+// Never general cleanup, never close_host, never test teardown of a pre-existing profile.
+// No-op elsewhere, if the profile is missing, or while a host still uses it.
 void delete_parent_sandbox_profile(const std::string& plugin_key);
 // Test-only: DeleteAppContainerProfile iff this process's CreateAppContainerProfile
 // succeeded (not ERROR_ALREADY_EXISTS). No-op on POSIX and for pre-existing profiles.
 void delete_test_created_parent_sandbox_profile(const std::string& plugin_key);
+// Test-only: the same for every key, at the end of a test run.
+void delete_all_test_created_parent_sandbox_profiles();
 // Test harness: honour `test.` plugin keys as EdgeSlicer.t.* AppContainer monikers.
 // Production never enables this; without it, `test.*` hashes to EdgeSlicer.ph.* like any other key.
 void set_test_only_plugin_keys_for_testing(bool enable);
@@ -378,8 +381,12 @@ void set_test_only_plugin_keys_for_testing(bool enable);
 #ifdef _WIN32
 // Named-pipe SECURITY_ATTRIBUTES that lets the AppContainer SID connect. nullptr when unused.
 void* parent_sandbox_pipe_security_attributes();
-// Fixed-length profile name: a prefix and 192 bits of the key's SHA-256. Empty when SHA-256 is not available.
-std::wstring win_appcontainer_profile_name(const std::string& plugin_key);
+// Fixed-length profile name: a prefix and 192 bits of a SHA-256 over the data folder, the slot (0, or the
+// next free one when the same data folder is open in several EdgeSlicers) and the key. Empty when SHA-256
+// is not available.
+std::wstring win_appcontainer_profile_name(const std::string& plugin_key, const std::string& data_dir, unsigned slot = 0);
+// The capability that opens the shared packages and certificates of one data folder to its helpers.
+std::string data_folder_runtime_capability_sid(const std::string& data_dir);
 // The name before that (64-bit FNV-1a), which is only cleaned up after, and the check that says which
 // profile names are EdgeSlicer's.
 std::wstring win_legacy_appcontainer_profile_name_for_testing(const std::string& plugin_key);
@@ -414,6 +421,9 @@ bool win_apply_low_integrity_label_for_testing(const std::string& path);
 void        win_clear_low_integrity_label(const std::string& path);
 std::string win_acl_journal_path_for_testing();
 bool        win_low_label_used_copy_replace_for_testing();
+// Whether the original permissions of a folder granted for writing are still noted (they are until the
+// last helper that may write there is gone).
+bool        win_folder_baseline_exists_for_testing(const std::string& path);
 // Packages\<family>\AC when the current AppContainer SID is known; empty otherwise.
 std::wstring win_appcontainer_localappdata_path();
 // Pre-create a profile without recording it as test-created (simulates a leftover).

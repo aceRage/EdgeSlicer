@@ -97,7 +97,9 @@ bool volume_keeps_file_permissions(const std::string&, std::string*) { return tr
 #include <cwctype>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -172,10 +174,60 @@ const wchar_t* profile_prefix(const std::string& plugin_key)
     return plugin_key_is_test_only(plugin_key) ? k_test_profile_prefix : k_profile_prefix;
 }
 
-// Empty when SHA-256 is not available: the caller must refuse, not fall back to anything weaker.
-std::wstring profile_name(const std::string& plugin_key)
+std::wstring win_path_key(const boost::filesystem::path& path);
+
+// One spelling for one folder, whatever short name, letter case, link or drive substitution leads to it:
+// the name Windows itself gives the open folder. The part that does not exist yet is added as written.
+std::wstring folder_identity(const std::string& folder)
 {
-    const std::string digest = plugin_trust::sha256_hex(reinterpret_cast<const unsigned char*>(plugin_key.data()), plugin_key.size());
+    namespace fs = boost::filesystem;
+    if (folder.empty())
+        return {};
+    boost::system::error_code ec;
+    fs::path                  existing = fs::absolute(fs::path(boost::nowide::widen(folder)), ec).lexically_normal();
+    if (ec)
+        return win_path_key(folder);
+    fs::path missing;
+    for (;;) {
+        HANDLE h = ::CreateFileW(existing.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            std::wstring name(32768, L'\0');
+            const DWORD  n = ::GetFinalPathNameByHandleW(h, name.data(), static_cast<DWORD>(name.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+            ::CloseHandle(h);
+            if (n == 0 || n >= name.size())
+                break;
+            name.resize(n);
+            while (!name.empty() && name.back() == L'\\')
+                name.pop_back();
+            for (const fs::path& part : missing) {
+                name += L'\\';
+                name += part.wstring();
+            }
+            return name;
+        }
+        if (existing.relative_path().empty())
+            break;
+        const fs::path last = existing.filename();
+        if (!last.empty() && last != ".")
+            missing = missing.empty() ? last : last / missing;
+        existing = existing.parent_path();
+    }
+    return win_path_key(folder);
+}
+
+// The profile of one plugin in one data folder. The package SID comes from this name alone, and what a
+// SID may open is what its grants say, so each data folder has SIDs of its own: closing one EdgeSlicer
+// cannot take back what another one uses, and a plugin's helper cannot read the storage that the same
+// plugin (or one that claims its key) has in another data folder. `slot` tells apart EdgeSlicers that
+// have the same data folder open at the same time: 0 for the first, 1 for the second (pick_profile).
+// Empty when SHA-256 is not available: the caller must refuse, not fall back to anything weaker.
+std::wstring profile_name(const std::string& plugin_key, const std::string& data_dir, unsigned slot = 0)
+{
+    // The length first, so no folder name and key together read as another folder name and key.
+    const std::string folder = boost::nowide::narrow(folder_identity(data_dir));
+    const std::string text   = "2|" + std::to_string(folder.size()) + "|" + folder + "|" + std::to_string(slot) + "|" + plugin_key;
+    const std::string digest = plugin_trust::sha256_hex(reinterpret_cast<const unsigned char*>(text.data()), text.size());
     if (digest.size() < k_profile_digest_hex)
         return {};
     return profile_prefix(plugin_key) + boost::nowide::widen(digest.substr(0, k_profile_digest_hex));
@@ -384,6 +436,9 @@ struct AclEditLock
     bool ok() const { return locked; }
 };
 
+// How many EdgeSlicers can run one plugin from one data folder at the same time.
+constexpr unsigned k_max_profile_slots = 8;
+
 bool apply_dir_acl(PSID sid, const std::string& path, DWORD permissions, DWORD inheritance, ACCESS_MODE mode)
 {
     if (path.empty() || sid == nullptr)
@@ -558,6 +613,9 @@ std::wstring capture_dacl_sddl(const std::string& path)
     return out;
 }
 
+// Takes the inheritable owner entries (apply_owner_aces) off a folder again. Only those: whatever else
+// changed in the permissions since `sddl` was taken stays, another EdgeSlicer's or program's entry too.
+// They are the explicit inherit-only entries of the user and SYSTEM; the ones `sddl` had come back.
 bool restore_dacl_sddl(const std::string& path, const std::wstring& sddl)
 {
     if (path.empty() || sddl.empty())
@@ -575,6 +633,36 @@ bool restore_dacl_sddl(const std::string& path, const std::wstring& sddl)
         log_win32_failure("DACL restore GetSecurityDescriptorDacl", path, err);
         return false;
     }
+    std::vector<BYTE> user_buf;
+    PSID              user = nullptr;
+    if (!token_user_sid(user_buf, user)) {
+        const DWORD err = ::GetLastError();
+        ::LocalFree(sd);
+        log_win32_failure("DACL restore TokenUser", path, err);
+        return false;
+    }
+    using Ace = std::vector<BYTE>;
+    const auto aces_of = [](PACL acl) {
+        std::vector<Ace>     out;
+        ACL_SIZE_INFORMATION info{};
+        if (acl != nullptr && ::GetAclInformation(acl, &info, sizeof(info), AclSizeInformation))
+            for (DWORD i = 0; i < info.AceCount; ++i) {
+                LPVOID ace = nullptr;
+                if (::GetAce(acl, i, &ace) && ace != nullptr) {
+                    const BYTE* bytes = static_cast<const BYTE*>(ace);
+                    out.emplace_back(bytes, bytes + static_cast<const ACE_HEADER*>(ace)->AceSize);
+                }
+            }
+        return out;
+    };
+    const auto is_owner_entry = [user](const Ace& ace) {
+        const auto* header = reinterpret_cast<const ACE_HEADER*>(ace.data());
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || (header->AceFlags & INHERITED_ACE) != 0 || (header->AceFlags & INHERIT_ONLY_ACE) == 0)
+            return false;
+        PSID sid = const_cast<DWORD*>(&reinterpret_cast<const ACCESS_ALLOWED_ACE*>(ace.data())->SidStart);
+        return ::EqualSid(sid, user) || ::IsWellKnownSid(sid, WinLocalSystemSid);
+    };
+
     const AclEditLock lock;
     if (!lock.ok()) {
         ::LocalFree(sd);
@@ -587,9 +675,45 @@ bool restore_dacl_sddl(const std::string& path, const std::wstring& sddl)
     if (h == INVALID_HANDLE_VALUE) {
         rc = ::GetLastError();
     } else {
+        PACL                 next    = present ? dacl : nullptr; // no DACL before: as it was
+        PACL                 current = nullptr;
+        PSECURITY_DESCRIPTOR now     = nullptr;
+        std::vector<BYTE>    merged;
+        if (next != nullptr)
+            rc = ::GetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &current, nullptr, &now);
+        if (rc == ERROR_SUCCESS && next != nullptr && current != nullptr) {
+            std::vector<Ace> before = aces_of(dacl);
+            std::vector<Ace> after  = aces_of(current);
+            after.erase(std::remove_if(after.begin(), after.end(), is_owner_entry), after.end());
+            const auto inherited = std::find_if(after.begin(), after.end(), [](const Ace& ace) {
+                return (reinterpret_cast<const ACE_HEADER*>(ace.data())->AceFlags & INHERITED_ACE) != 0;
+            });
+            std::vector<Ace> own;
+            std::copy_if(before.begin(), before.end(), std::back_inserter(own), is_owner_entry);
+            after.insert(inherited, own.begin(), own.end());
+            std::vector<Ace> a = before, b = after;
+            std::sort(a.begin(), a.end());
+            std::sort(b.begin(), b.end());
+            if (a != b) { // the same entries: `sddl` itself, so their order is the old one too
+                size_t size = sizeof(ACL);
+                for (const Ace& ace : after)
+                    size += ace.size();
+                merged.resize((size + 3) & ~size_t(3));
+                next = reinterpret_cast<PACL>(merged.data());
+                const DWORD revision = current->AclRevision;
+                if (size > 0xffff || !::InitializeAcl(next, static_cast<DWORD>(merged.size()), revision))
+                    rc = ERROR_INVALID_ACL;
+                for (size_t i = 0; rc == ERROR_SUCCESS && i < after.size(); ++i)
+                    if (!::AddAce(next, revision, MAXDWORD, after[i].data(), static_cast<DWORD>(after[i].size())))
+                        rc = ::GetLastError();
+            }
+        }
         // SetSecurityInfo does not propagate to children, so pre-grant DACLs stay put.
         // The protected bit is unchanged: grant/owner stamps never pass UNPROTECTED.
-        rc = ::SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, present ? dacl : nullptr, nullptr);
+        if (rc == ERROR_SUCCESS)
+            rc = ::SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, next, nullptr);
+        if (now)
+            ::LocalFree(now);
         ::CloseHandle(h);
     }
     ::LocalFree(sd);
@@ -637,6 +761,7 @@ struct WinState
     // Network capability SIDs (internetClient, privateNetworkClientServer), LocalFree'd on release.
     std::vector<PSID>               cap_sids;
     std::vector<SID_AND_ATTRIBUTES> cap_attrs;
+    PSID                         folder_cap = nullptr; // data_folder_runtime_sid() of the session's data folder
     SECURITY_CAPABILITIES        caps{};
     LPPROC_THREAD_ATTRIBUTE_LIST attr_list = nullptr;
     SECURITY_ATTRIBUTES          pipe_sa{};
@@ -656,7 +781,9 @@ struct WinState
 };
 
 std::vector<std::string>        g_known_journal_data_dirs;
-std::unordered_set<std::string> g_created_profile_keys; // CreateAppContainerProfile succeeded (not ALREADY_EXISTS)
+// Plugin key -> profile names for which CreateAppContainerProfile succeeded (not ALREADY_EXISTS). The names,
+// not the key alone: the current data folder may be another one by the time they are deleted.
+std::unordered_map<std::string, std::vector<std::wstring>> g_created_profiles;
 // Package SIDs whose close left grants in the journal. This process still runs, so a sweep would take
 // their sessions for live ones; with this it finishes them.
 std::unordered_set<std::string> g_unrevoked_sids;
@@ -830,6 +957,10 @@ bool path_is_acl_journal_tree(const std::string& path)
     }
     return false;
 }
+
+// Every AppContainer profile of this user has a key named after its SID here, with its name in "Moniker".
+constexpr const wchar_t* k_appcontainer_mappings =
+    L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
 
 // A name profile_name() or legacy_profile_name() could have made. The old form stays accepted, so that
 // grants an earlier version left in the journal are still revoked and its profiles still deleted.
@@ -1545,6 +1676,146 @@ bool remove_session_from_journals(const std::string& package_sid)
     return persist_sessions_at(g_win.journal_path, all);
 }
 
+// ---- Writable folders that more than one EdgeSlicer has granted -----------------------------------
+// Two EdgeSlicers can have one folder granted for writing at the same time: a user folder, or the data
+// folder's own work folders when it is open twice. Each has a package SID of its own there, but the Low
+// label, the inheritable owner entries and the labels of the files inside serve them all. So a close
+// takes back its own SID only while another plugin helper's SID is still on the folder, and the last one
+// out puts the folder back as the first one found it. What that was is kept per user in the registry
+// (medium integrity: no helper can write there) from the first grant to the last revoke, because the
+// journals of two data folders do not know of each other. Read and written under the ACL lock.
+struct FolderBaseline
+{
+    std::wstring  file_id;           // the folder itself; another one at the same path starts afresh
+    bool          low_label = false; // EdgeSlicer added the Low label
+    std::wstring  label;             // SDDL before that; empty = none
+    std::wstring  dacl;              // SDDL before the inheritable owner entries; empty = not added
+    std::uint64_t granted_at = 0;
+};
+
+constexpr const wchar_t* k_folder_baselines = L"Software\\EdgeSlicer\\PluginFolderAcl";
+
+std::wstring folder_file_id(const std::string& path)
+{
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!query_file_info(boost::nowide::widen(path), info))
+        return {};
+    wchar_t text[64];
+    swprintf(text, std::size(text), L"%08lx-%08lx%08lx-%08lx%08lx", info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow,
+             info.ftCreationTime.dwHighDateTime, info.ftCreationTime.dwLowDateTime);
+    return text;
+}
+
+std::wstring folder_baseline_key(const std::string& path)
+{
+    const std::string id     = boost::nowide::narrow(folder_identity(path));
+    const std::string digest = plugin_trust::sha256_hex(reinterpret_cast<const unsigned char*>(id.data()), id.size());
+    return digest.size() < 32 ? std::wstring() : std::wstring(k_folder_baselines) + L"\\" + boost::nowide::widen(digest.substr(0, 32));
+}
+
+bool read_folder_baseline(const std::string& path, FolderBaseline& out)
+{
+    const std::wstring key = folder_baseline_key(path);
+    if (key.empty())
+        return false;
+    const auto text = [&](const wchar_t* name, std::wstring& value) {
+        DWORD bytes = 0;
+        if (::RegGetValueW(HKEY_CURRENT_USER, key.c_str(), name, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS || bytes == 0)
+            return false;
+        value.assign(bytes / sizeof(wchar_t), L'\0');
+        if (::RegGetValueW(HKEY_CURRENT_USER, key.c_str(), name, RRF_RT_REG_SZ, nullptr, value.data(), &bytes) != ERROR_SUCCESS)
+            return false;
+        value.resize(std::wcslen(value.c_str()));
+        return true;
+    };
+    DWORD low = 0, low_n = sizeof(low), time_n = sizeof(out.granted_at);
+    if (!text(L"file_id", out.file_id) || !text(L"label", out.label) || !text(L"dacl", out.dacl) ||
+        ::RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"low_label", RRF_RT_REG_DWORD, nullptr, &low, &low_n) != ERROR_SUCCESS ||
+        ::RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"granted_at", RRF_RT_REG_QWORD, nullptr, &out.granted_at, &time_n) != ERROR_SUCCESS)
+        return false;
+    out.low_label = low != 0;
+    return !out.file_id.empty() && out.file_id == folder_file_id(path);
+}
+
+void delete_folder_baseline(const std::string& path)
+{
+    const std::wstring key = folder_baseline_key(path);
+    if (!key.empty())
+        ::RegDeleteKeyW(HKEY_CURRENT_USER, key.c_str());
+}
+
+bool write_folder_baseline(const std::string& path, const FolderBaseline& baseline)
+{
+    const std::wstring key = folder_baseline_key(path);
+    if (key.empty() || baseline.file_id.empty())
+        return false;
+    const auto text = [&](const wchar_t* name, const std::wstring& value) {
+        return ::RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), name, REG_SZ, value.c_str(),
+                                 static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+    };
+    const DWORD low = baseline.low_label ? 1 : 0;
+    // "file_id" last: without it the rest does not count.
+    const bool ok = text(L"path", boost::nowide::widen(path)) && text(L"label", baseline.label) && text(L"dacl", baseline.dacl) &&
+                    ::RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), L"low_label", REG_DWORD, &low, sizeof(low)) == ERROR_SUCCESS &&
+                    ::RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), L"granted_at", REG_QWORD, &baseline.granted_at,
+                                      sizeof(baseline.granted_at)) == ERROR_SUCCESS &&
+                    text(L"file_id", baseline.file_id);
+    if (!ok) {
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: could not note the original permissions of " << path;
+        delete_folder_baseline(path);
+    }
+    return ok;
+}
+
+// The package SID of one of EdgeSlicer's own profiles (Windows keeps each profile's name under its SID).
+bool sid_is_edgeslicer_package(PSID sid)
+{
+    if (sid == nullptr || !::IsValidSid(sid) || *::GetSidSubAuthorityCount(sid) < 8 || *::GetSidSubAuthority(sid, 0) != 2)
+        return false;
+    const SID_IDENTIFIER_AUTHORITY app_package = {0, 0, 0, 0, 0, 15};
+    if (std::memcmp(::GetSidIdentifierAuthority(sid), &app_package, sizeof(app_package)) != 0)
+        return false;
+    const std::wstring key          = std::wstring(k_appcontainer_mappings) + L"\\" + sid_to_string(sid);
+    wchar_t            moniker[256] = {};
+    DWORD              bytes        = sizeof(moniker);
+    return ::RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"Moniker", RRF_RT_REG_SZ, nullptr, moniker, &bytes) == ERROR_SUCCESS &&
+           is_edgeslicer_profile_name(moniker);
+}
+
+// Another plugin helper may write here: an entry for the SID of another EdgeSlicer profile, on the path
+// itself (`own_entries_only`) or also one it inherits.
+bool other_helper_can_write(const std::string& path, PSID own_sid, bool own_entries_only)
+{
+    const std::wstring   wide = boost::nowide::widen(path);
+    PACL                 dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd   = nullptr;
+    if (::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
+                                nullptr, &sd) != ERROR_SUCCESS)
+        return false;
+    bool                 found = false;
+    ACL_SIZE_INFORMATION info{};
+    if (dacl != nullptr && ::GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation)) {
+        GENERIC_MAPPING mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+        for (DWORD i = 0; i < info.AceCount && !found; ++i) {
+            LPVOID ace = nullptr;
+            if (!::GetAce(dacl, i, &ace) || ace == nullptr)
+                continue;
+            auto* header = static_cast<ACE_HEADER*>(ace);
+            if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || (header->AceFlags & INHERIT_ONLY_ACE) != 0 ||
+                (own_entries_only && (header->AceFlags & INHERITED_ACE) != 0))
+                continue;
+            auto*       allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+            PSID        sid     = reinterpret_cast<PSID>(&allowed->SidStart);
+            ACCESS_MASK mask    = allowed->Mask;
+            ::MapGenericMask(&mask, &mapping);
+            found = (mask & FILE_WRITE_DATA) != 0 && (own_sid == nullptr || !::EqualSid(sid, own_sid)) && sid_is_edgeslicer_package(sid);
+        }
+    }
+    if (sd)
+        ::LocalFree(sd);
+    return found;
+}
+
 // Explicit (non-inherited) user+SYSTEM ACE so restoring the grant root's original
 // DACL cannot strip owner access from helper-created children. Same grant-time
 // filter as copy-replace: pre-grant files keep their DACL. GRANT_ACCESS never
@@ -1598,7 +1869,7 @@ void ensure_owner_aces_in_tree(const std::string& root, std::uint64_t granted_at
 // grant time that are Low-labelled, have one link, and have no extra ADS.
 // Pre-grant / hard-linked / ADS files are left labelled (policy skip, not a
 // grant failure) so MOTW and sibling names survive.
-bool strip_low_labels_in_tree(const std::string& root, std::uint64_t granted_at)
+bool strip_low_labels_in_tree(const std::string& root, std::uint64_t granted_at, PSID own_sid)
 {
     namespace fs = boost::filesystem;
     boost::system::error_code ec;
@@ -1611,6 +1882,9 @@ bool strip_low_labels_in_tree(const std::string& root, std::uint64_t granted_at)
         if (path_is_acl_journal_tree(s))
             return;
         if (!path_has_low_integrity_label(s))
+            return;
+        // Inside a folder another EdgeSlicer granted (its grant is above or below this one's root).
+        if (other_helper_can_write(s, own_sid, /*own_entries_only=*/false))
             return;
         // Helper fopen("a") of --host-log runs after granted_at is stamped, but the log's
         // NTFS creation time can still look earlier: the parent creates plugin_host before
@@ -1788,6 +2062,20 @@ bool revoke_one_grant(PSID sid, const DirGrant& grant, GrantActionSource source,
         return false;
     }
     bool ok = true;
+    // From the look at who else uses the folder to the last change: no other EdgeSlicer grants it meanwhile.
+    std::optional<AclEditLock> whole;
+    FolderBaseline             baseline;
+    bool                       has_baseline = false;
+    if (grant.write) {
+        whole.emplace();
+        if (!whole->ok())
+            return false;
+        // Its label, owner entries and file labels are in use: only this session's own entry goes, and the
+        // last one out does the rest.
+        if (other_helper_can_write(grant.path, sid, /*own_entries_only=*/true))
+            return sid == nullptr || apply_dir_acl(sid, grant.path, grant.permissions, grant.inheritance, REVOKE_ACCESS);
+        has_baseline = read_folder_baseline(grant.path, baseline);
+    }
     // Copy-replace rewrites file bytes; only user-rw roots of this process, not a
     // recorded python_home / helper / resources tree that may now be an install dir.
     const bool allow_copy_replace = source == GrantActionSource::Live || path_in_known_root(grant.path);
@@ -1796,28 +2084,33 @@ bool revoke_one_grant(PSID sid, const DirGrant& grant, GrantActionSource source,
     // empty DACL on helper-created files, and stream/link queries then fail with 5.
     // Copy-replace creates a new file; stamp again after the strip so that file
     // has explicit owner ACEs before the parent DACL is restored.
-    const std::uint64_t granted_at = session ? session->granted_at : g_win.granted_at;
+    std::uint64_t granted_at = session ? session->granted_at : g_win.granted_at;
+    if (has_baseline && baseline.granted_at != 0 && baseline.granted_at < granted_at)
+        granted_at = baseline.granted_at; // files of an EdgeSlicer that closed before this one count too
     if (grant.write && allow_copy_replace && grant.keep_low_children) {
         // The plugin's own storage folder: its files stay Low (the next helper must be able to
         // write them), only the owner ACEs are made explicit before the DACL is restored.
         ensure_owner_aces_in_tree(grant.path, granted_at);
     } else if (grant.write && allow_copy_replace) {
         ensure_owner_aces_in_tree(grant.path, granted_at);
-        if (!strip_low_labels_in_tree(grant.path, granted_at))
+        if (!strip_low_labels_in_tree(grant.path, granted_at, sid))
             ok = false;
         ensure_owner_aces_in_tree(grant.path, granted_at);
     } else if (grant.write && source == GrantActionSource::Journal && !allow_copy_replace)
         BOOST_LOG_TRIVIAL(warning) << "AppContainer ACL journal skipped copy-replace outside known user-rw roots: " << grant.path;
     if (sid != nullptr && !apply_dir_acl(sid, grant.path, grant.permissions, grant.inheritance, REVOKE_ACCESS))
         ok = false;
-    if (grant.low_label) {
-        // Restore only a label this process added (original_label captured at grant).
+    if (has_baseline ? baseline.low_label : grant.low_label) {
+        // Restore only a label EdgeSlicer added (the original one captured at the first grant).
         // Never copy-replace the grant root itself to strip a user folder's label.
-        if (!restore_label_sddl(grant.path, grant.original_label, false))
+        if (!restore_label_sddl(grant.path, has_baseline ? baseline.label : grant.original_label, false))
             ok = false;
     }
-    if (grant.owner_inherit && !restore_dacl_sddl(grant.path, grant.original_dacl))
+    if (has_baseline ? !restore_dacl_sddl(grant.path, baseline.dacl) :
+                       grant.owner_inherit && !restore_dacl_sddl(grant.path, grant.original_dacl))
         ok = false;
+    if (ok && grant.write)
+        delete_folder_baseline(grant.path);
     return ok;
 }
 
@@ -1867,6 +2160,10 @@ void release_win_handles()
             ::LocalFree(cap);
     g_win.cap_sids.clear();
     g_win.cap_attrs.clear();
+    if (g_win.folder_cap) {
+        ::LocalFree(g_win.folder_cap);
+        g_win.folder_cap = nullptr;
+    }
     if (g_win.pipe_acl) {
         ::LocalFree(g_win.pipe_acl);
         g_win.pipe_acl = nullptr;
@@ -2030,29 +2327,44 @@ bool package_rx_inherited(const std::string& path, PSID package_sid)
 constexpr const wchar_t* k_shared_runtime_capability = L"edgeSlicerPluginRuntime";
 std::atomic<std::uint64_t> g_shared_runtime_writes{0};
 
+PSID derive_capability(const std::wstring& name) // LocalFree
+{
+    resolve_apis();
+    if (!p_DeriveCaps)
+        return nullptr;
+    PSID  sid        = nullptr;
+    PSID* group_sids = nullptr;
+    DWORD group_n    = 0;
+    PSID* cap_sids   = nullptr;
+    DWORD cap_count  = 0;
+    if (p_DeriveCaps(name.c_str(), &group_sids, &group_n, &cap_sids, &cap_count) && cap_count > 0) {
+        sid = cap_sids[0];
+        for (DWORD i = 1; i < cap_count; ++i)
+            ::LocalFree(cap_sids[i]);
+        ::LocalFree(cap_sids);
+        for (DWORD i = 0; i < group_n; ++i)
+            ::LocalFree(group_sids[i]);
+        ::LocalFree(group_sids);
+    }
+    return sid;
+}
+
 PSID shared_runtime_sid()
 {
-    static std::once_flag once;
-    static PSID           sid = nullptr; // process lifetime, never freed
-    std::call_once(once, [] {
-        resolve_apis();
-        if (!p_DeriveCaps)
-            return;
-        PSID* group_sids = nullptr;
-        DWORD group_n    = 0;
-        PSID* cap_sids   = nullptr;
-        DWORD cap_count  = 0;
-        if (p_DeriveCaps(k_shared_runtime_capability, &group_sids, &group_n, &cap_sids, &cap_count) && cap_count > 0) {
-            sid = cap_sids[0];
-            for (DWORD i = 1; i < cap_count; ++i)
-                ::LocalFree(cap_sids[i]);
-            ::LocalFree(cap_sids);
-            for (DWORD i = 0; i < group_n; ++i)
-                ::LocalFree(group_sids[i]);
-            ::LocalFree(group_sids);
-        }
-    });
+    static PSID sid = derive_capability(k_shared_runtime_capability); // process lifetime, never freed
     return sid;
+}
+
+// The same for the runtime folders inside a data folder (shared packages, certificates). Each data folder
+// has a capability of its own, so a plugin that runs from one cannot read the packages of another.
+// The caller frees it (LocalFree); nullptr when it cannot be derived.
+PSID data_folder_runtime_sid(const std::string& data_dir)
+{
+    const std::string folder = boost::nowide::narrow(folder_identity(data_dir));
+    const std::string digest = plugin_trust::sha256_hex(reinterpret_cast<const unsigned char*>(folder.data()), folder.size());
+    if (folder.empty() || digest.size() < k_profile_digest_hex)
+        return nullptr;
+    return derive_capability(L"edgeSlicerPluginData." + boost::nowide::widen(digest.substr(0, k_profile_digest_hex)));
 }
 
 enum class SharedAce { None, Inherited, Explicit };
@@ -2108,13 +2420,12 @@ SharedAce shared_ace_state(const std::string& path, PSID sid)
 // PACKAGES already has read+execute (a Program Files install, which a non-admin process could not
 // change anyway), or the shared capability ACE is there, or this call wrote it. False: the caller
 // falls back to today's per-plugin grant for this tree (one warning line).
-bool ensure_shared_runtime_grant(const std::string& path)
+bool ensure_shared_runtime_grant(const std::string& path, PSID sid)
 {
     if (path.empty())
         return true;
     if (package_rx_kind(path, nullptr) == PackageRxKind::AllApplicationPackages)
         return true;
-    PSID sid = shared_runtime_sid();
     if (sid == nullptr) {
         BOOST_LOG_TRIVIAL(warning) << "AppContainer: plugin runtime capability unavailable; per-plugin grant for " << path;
         return false;
@@ -2140,11 +2451,11 @@ bool ensure_shared_runtime_grant(const std::string& path)
     return true;
 }
 
-// A shared root that now reaches a secret store: drop the permanent ACE written on it earlier. False
-// when it could not even look (the lock): the helper must not start then.
-bool withdraw_shared_runtime_grant(const std::string& path)
+// Drops the permanent ACE written on a shared root earlier: the root now reaches a secret store, or it is
+// inside a data folder and an earlier version gave it the capability that every data folder's plugins
+// have. False when it could not even look (the lock): the helper must not start then.
+bool withdraw_shared_runtime_grant(const std::string& path, PSID sid, const char* why)
 {
-    PSID sid = shared_runtime_sid();
     if (path.empty() || sid == nullptr)
         return true;
     const AclEditLock lock;
@@ -2153,7 +2464,7 @@ bool withdraw_shared_runtime_grant(const std::string& path)
     if (shared_ace_state(path, sid) != SharedAce::Explicit)
         return true;
     if (apply_dir_acl(sid, path, k_acl_ro, k_acl_inherit, REVOKE_ACCESS))
-        BOOST_LOG_TRIVIAL(warning) << "AppContainer: plugin runtime ACE removed from " << path << " (it now reaches a secret store)";
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: plugin runtime ACE removed from " << path << " (" << why << ")";
     return true;
 }
 
@@ -2284,6 +2595,40 @@ bool probe_win_sandbox(SandboxProbe& probe)
     return g_apis_ok;
 }
 
+// One entry for one path: a start that takes over leftovers grants the same folders again.
+static void add_session_grant(const DirGrant& grant)
+{
+    for (DirGrant& existing : g_win.grants)
+        if (existing.path == grant.path) {
+            existing = grant;
+            return;
+        }
+    g_win.grants.push_back(grant);
+}
+
+// The profile name for a new session of this plugin: the first one that no other running EdgeSlicer has a
+// session under in this data folder's journal. Two EdgeSlicers on one data folder so never share a SID,
+// and each can close without a look at the other. The caller holds the journal lock.
+static std::wstring pick_profile(const std::string& plugin_key, const std::string& data_dir, std::string& error)
+{
+    const std::vector<JournalSession> sessions = load_journal_sessions_at(g_win.journal_path);
+    for (unsigned slot = 0; slot < k_max_profile_slots; ++slot) {
+        const std::wstring name = profile_name(plugin_key, data_dir, slot);
+        if (name.empty()) {
+            error = "cannot name the plugin's AppContainer: SHA-256 is not available";
+            return {};
+        }
+        const std::string text  = boost::nowide::narrow(name);
+        const bool        taken = std::any_of(sessions.begin(), sessions.end(), [&](const JournalSession& session) {
+            return session.profile_name == text && session.owner_pid != ::GetCurrentProcessId() && session_owner_alive(session);
+        });
+        if (!taken)
+            return name;
+    }
+    error = "too many EdgeSlicers run this plugin from " + data_dir + " at the same time";
+    return {};
+}
+
 static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
 {
     resolve_apis();
@@ -2359,19 +2704,23 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
     g_win.owner_pid             = ::GetCurrentProcessId();
     g_win.owner_start           = process_start_filetime(::GetCurrentProcess());
 
-    const std::wstring name = profile_name(spec.plugin_key);
-    if (name.empty()) {
-        error = "cannot name the plugin's AppContainer: SHA-256 is not available";
+    // From the choice of the name until the journal has this session under it.
+    std::optional<JournalFileLock> naming(std::in_place, g_win.journal_path);
+    if (!naming->ok()) {
+        error = "AppContainer ACL journal lock failed";
         return false;
     }
+    const std::wstring name = pick_profile(spec.plugin_key, journal_root, error);
+    if (name.empty())
+        return false;
     PSID    sid = nullptr;
     HRESULT hr  = p_CreateProfile(name.c_str(), L"EdgeSlicer plugin host", L"OS sandbox for edge-plugin-host", nullptr, 0, &sid);
     if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
         hr = p_DeriveSid(name.c_str(), &sid);
-    } else if (SUCCEEDED(hr) && sid != nullptr && !spec.plugin_key.empty()) {
+    } else if (SUCCEEDED(hr) && sid != nullptr) {
         // Only profiles this process actually created. ERROR_ALREADY_EXISTS is a pre-existing
         // profile (previous run, another test, or a real plugin) and must not be torn down.
-        g_created_profile_keys.insert(spec.plugin_key);
+        g_created_profiles[spec.plugin_key].push_back(name);
     }
     if (FAILED(hr) || sid == nullptr) {
         error = "CreateAppContainerProfile failed";
@@ -2389,12 +2738,18 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
             earliest = journaled;
         g_win.granted_at = earliest;
     }
+    // What a crash or a timed-out clean-up left under this name is this session's now: its close takes it
+    // back with the rest. Writing the session without it would forget it.
+    for (JournalSession& session : load_journal_sessions_at(g_win.journal_path))
+        if (session.package_sid == boost::nowide::narrow(sid_to_string(sid)))
+            g_win.grants = std::move(session.grants);
     // Journal exists before the first ACE is applied. Parent-only, AppContainer-unwritable.
     if (!persist_acl_journal(sid)) {
         error = "AppContainer ACL journal failed";
         clear_win_state();
         return false;
     }
+    naming.reset();
 
     // Read-only grants inside another read-only folder grant of this spec are granted last, and only
     // when the outer grant's inherited ACE does not already reach them (nested_readonly_grants).
@@ -2406,12 +2761,25 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
     std::vector<std::string> shared_roots = spec.shared_runtime_paths;
     std::stable_sort(shared_roots.begin(), shared_roots.end(), [](const std::string& a, const std::string& b) { return a.size() < b.size(); });
     std::vector<std::string> shared_covered;
-    for (const std::string& path : shared_roots)
-        if (ensure_shared_runtime_grant(path))
+    g_win.folder_cap = data_folder_runtime_sid(journal_root);
+    const auto withdraw = [&](const std::string& path, PSID capability, const char* why) {
+        if (withdraw_shared_runtime_grant(path, capability, why))
+            return true;
+        error = "AppContainer ACL lock failed for " + path;
+        return false;
+    };
+    for (const std::string& path : shared_roots) {
+        const bool in_data_folder = path_is_under_root(path, journal_root);
+        if (in_data_folder && !withdraw(path, shared_runtime_sid(), "each data folder has its own now")) {
+            clear_win_state();
+            return false;
+        }
+        if (ensure_shared_runtime_grant(path, in_data_folder ? g_win.folder_cap : shared_runtime_sid()))
             shared_covered.push_back(path);
+    }
     for (const std::string& path : spec.shared_runtime_withdrawn)
-        if (!withdraw_shared_runtime_grant(path)) {
-            error = "AppContainer ACL lock failed for " + path;
+        if (!withdraw(path, shared_runtime_sid(), "it now reaches a secret store") ||
+            !withdraw(path, g_win.folder_cap, "it now reaches a secret store")) {
             clear_win_state();
             return false;
         }
@@ -2451,10 +2819,9 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
                 grant.inheritance = k_acl_inherit;
                 grant.write       = false;
                 grant.existing    = true;
-                g_win.grants.push_back(grant);
+                add_session_grant(grant);
                 if (!persist_acl_journal(sid)) {
                     error = "AppContainer ACL journal failed for " + path;
-                    g_win.grants.pop_back();
                     return false;
                 }
                 return true;
@@ -2466,30 +2833,71 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
         grant.inheritance = k_acl_inherit;
         grant.write       = write;
         grant.keep_low_children = write && own_storage;
-        // Only restore a Low label this process added. A folder that was already Low stays Low.
-        const bool already_low = apply_low && path_has_low_integrity_label(path);
-        grant.low_label        = apply_low && !already_low;
-        if (apply_low)
-            grant.original_label = capture_label_sddl(path);
-        // Helper-created files inherit only inheritable ACEs. GRANT_ACCESS user+SYSTEM
-        // (no child propagate) so a non-inheritable parent user ACE cannot leave
-        // children with only the package SID, and an existing FILE_ALL_ACCESS ACE is
-        // not replaced before the Low label.
+        // A folder granted for writing: one step for other EdgeSlicers, from the look at its label and
+        // permissions to this session's entry on it. A close beside this one sees the entry and leaves the
+        // label, or is through and this one starts from the folder as it was. The journal lock comes first.
+        std::optional<JournalFileLock> journal_lock;
+        std::optional<AclEditLock>     whole;
+        FolderBaseline                 baseline;
+        bool                           add_low = false;
         if (write) {
-            const AclEditLock lock; // the captured DACL is the one the owner ACE is added to
-            grant.original_dacl = lock.ok() ? capture_dacl_sddl(path) : std::wstring();
-            if (!grant.original_dacl.empty() && apply_owner_aces(path, k_acl_inherit))
-                grant.owner_inherit = true;
-            else
+            journal_lock.emplace(g_win.journal_path);
+            if (journal_lock->ok())
+                whole.emplace();
+            if (!whole || !whole->ok()) {
+                error = "AppContainer ACL lock failed for " + path;
+                return false;
+            }
+            const bool known   = read_folder_baseline(path, baseline);
+            const bool is_low  = path_has_low_integrity_label(path);
+            add_low            = apply_low && !is_low;
+            if (!known) {
+                baseline            = {};
+                baseline.file_id    = folder_file_id(path);
+                baseline.granted_at = g_win.granted_at;
+                // A leftover of this name from before there were baselines: the folder is still changed.
+                for (const DirGrant& left : g_win.grants)
+                    if (left.path == path && left.write) {
+                        baseline.low_label = left.low_label;
+                        baseline.label     = left.low_label ? left.original_label : std::wstring();
+                        baseline.dacl      = left.owner_inherit ? left.original_dacl : std::wstring();
+                    }
+            }
+            // Only restore a Low label EdgeSlicer added. A folder that was already Low stays Low.
+            if (add_low && !baseline.low_label) {
+                baseline.low_label = true;
+                baseline.label     = capture_label_sddl(path);
+            }
+            // Helper-created files inherit only inheritable ACEs. GRANT_ACCESS user+SYSTEM
+            // (no child propagate) so a non-inheritable parent user ACE cannot leave
+            // children with only the package SID, and an existing FILE_ALL_ACCESS ACE is
+            // not replaced before the Low label.
+            const bool owner_known = !baseline.dacl.empty();
+            if (!owner_known)
+                baseline.dacl = capture_dacl_sddl(path);
+            grant.low_label      = baseline.low_label;
+            grant.original_label = baseline.label;
+            grant.original_dacl  = baseline.dacl;
+            grant.owner_inherit  = !baseline.dacl.empty();
+            write_folder_baseline(path, baseline); // before the first change
+            add_session_grant(grant);
+            if (!persist_acl_journal(sid)) {
+                error = "AppContainer ACL journal failed for " + path;
+                return false;
+            }
+            if (!grant.owner_inherit || !apply_owner_aces(path, k_acl_inherit)) {
                 BOOST_LOG_TRIVIAL(warning) << "AppContainer inheritable owner ACE skipped for " << path;
-        }
-        g_win.grants.push_back(grant);
-        if (!persist_acl_journal(sid)) {
-            error = "AppContainer ACL journal failed for " + path;
-            if (grant.owner_inherit)
-                restore_dacl_sddl(path, grant.original_dacl);
-            g_win.grants.pop_back();
-            return false;
+                if (!owner_known) {
+                    baseline.dacl.clear();
+                    write_folder_baseline(path, baseline);
+                }
+            }
+        } else {
+            add_session_grant(grant);
+            if (!persist_acl_journal(sid)) {
+                error = "AppContainer ACL journal failed for " + path;
+                return false;
+            }
         }
         if (!apply_dir_acl(sid, path, perms, k_acl_inherit, SET_ACCESS)) {
             error = "AppContainer ACL grant failed for " + path;
@@ -2498,14 +2906,17 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
         // Low IL is required for AppContainer writes (no-write-up). User fs_readwrite
         // fail-closes when WRITE_OWNER is missing rather than leaving the root read-only.
         // Edge work dirs warn and continue (r22). Do not copy-replace the folder to apply a label.
-        if (grant.low_label && !label_low_integrity(path)) {
+        if (add_low && !label_low_integrity(path)) {
             if (fail_closed_low) {
                 error = "AppContainer Low-IL label failed for " + path +
                         " (WRITE_OWNER is required to make this folder writable to the helper)";
                 return false;
             }
             BOOST_LOG_TRIVIAL(warning) << "AppContainer low-IL label skipped for " << path;
-            g_win.grants.back().low_label = false;
+            baseline.low_label = false;
+            write_folder_baseline(path, baseline);
+            grant.low_label = false;
+            add_session_grant(grant);
             if (!persist_acl_journal(sid)) {
                 error = "AppContainer ACL journal failed for " + path;
                 return false;
@@ -2542,7 +2953,7 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
             grant.path        = data_dir;
             grant.permissions = k_data_dir_traverse;
             grant.inheritance = NO_INHERITANCE;
-            g_win.grants.push_back(grant);
+            add_session_grant(grant);
             if (!persist_acl_journal(sid)) {
                 error = "AppContainer ACL journal failed for " + data_dir;
                 clear_win_state();
@@ -2650,6 +3061,12 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error)
     if (PSID shared = shared_runtime_sid()) {
         SID_AND_ATTRIBUTES attr{};
         attr.Sid        = shared;
+        attr.Attributes = SE_GROUP_ENABLED;
+        g_win.cap_attrs.push_back(attr);
+    }
+    if (g_win.folder_cap != nullptr) {
+        SID_AND_ATTRIBUTES attr{};
+        attr.Sid        = g_win.folder_cap;
         attr.Attributes = SE_GROUP_ENABLED;
         g_win.cap_attrs.push_back(attr);
     }
@@ -2912,7 +3329,7 @@ bool install_shared_runtime_acl(const std::string& install_root, std::vector<std
             report.push_back(std::string(before == SharedAce::Explicit ? "read-only ACE already present: " : "read-only ACE inherited: ") + path);
             continue;
         }
-        if (ensure_shared_runtime_grant(path)) {
+        if (ensure_shared_runtime_grant(path, sid)) {
             report.push_back("read-only ACE added: " + path);
         } else {
             report.push_back("could not add the read-only ACE: " + path);
@@ -2960,13 +3377,10 @@ int delete_all_plugin_appcontainer_profiles(std::vector<std::string>& report)
         report.push_back("DeleteAppContainerProfile is not available: nothing deleted");
         return 0;
     }
-    // Every AppContainer profile of this user has a key named after its SID here, with its name in
-    // the "Moniker" value. Only EdgeSlicer.ph.* / EdgeSlicer.t.* (is_edgeslicer_profile_name) are ours.
-    constexpr const wchar_t* k_mappings =
-        L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+    // Only EdgeSlicer.ph.* / EdgeSlicer.t.* (is_edgeslicer_profile_name) are ours.
     std::vector<std::wstring> names;
     HKEY                      key = nullptr;
-    if (::RegOpenKeyExW(HKEY_CURRENT_USER, k_mappings, 0, KEY_READ, &key) == ERROR_SUCCESS) {
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, k_appcontainer_mappings, 0, KEY_READ, &key) == ERROR_SUCCESS) {
         for (DWORD i = 0;; ++i) {
             wchar_t sub[256];
             DWORD   sub_n = static_cast<DWORD>(std::size(sub));
@@ -3127,7 +3541,7 @@ std::string win_acl_journal_path_for_testing()
 static void delete_profile_named(const std::wstring& name, const std::string& plugin_key)
 {
     resolve_apis();
-    if (!p_DeleteProfile || name.empty() || plugin_key.empty())
+    if (!p_DeleteProfile || name.empty())
         return;
     const HRESULT hr = p_DeleteProfile(name.c_str());
     if (SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND) ||
@@ -3140,16 +3554,28 @@ static void delete_profile_named(const std::wstring& name, const std::string& pl
 // call this for a profile they did not create in this process.
 void delete_win_appcontainer_profile(const std::string& plugin_key)
 {
-    delete_profile_named(profile_name(plugin_key), plugin_key);
+    if (plugin_key.empty())
+        return;
+    for (unsigned slot = 0; slot < k_max_profile_slots; ++slot)
+        delete_profile_named(profile_name(plugin_key, Slic3r::data_dir(), slot), plugin_key);
     // The one an earlier version used for it, if any (deleting a missing profile succeeds).
     delete_profile_named(legacy_profile_name(plugin_key), plugin_key);
 }
 
 void delete_win_test_created_appcontainer_profile(const std::string& plugin_key)
 {
-    if (g_created_profile_keys.erase(plugin_key) == 0)
+    const auto created = g_created_profiles.find(plugin_key);
+    if (created == g_created_profiles.end())
         return;
-    delete_profile_named(profile_name(plugin_key), plugin_key);
+    for (const std::wstring& name : created->second)
+        delete_profile_named(name, plugin_key);
+    g_created_profiles.erase(created);
+}
+
+void delete_all_win_test_created_appcontainer_profiles()
+{
+    while (!g_created_profiles.empty())
+        delete_win_test_created_appcontainer_profile(std::string(g_created_profiles.begin()->first));
 }
 
 void set_test_only_plugin_keys_for_testing(bool enable) { g_test_only_plugin_keys.store(enable, std::memory_order_release); }
@@ -3161,7 +3587,7 @@ bool win_create_appcontainer_profile_for_testing(const std::string& plugin_key, 
         error = "CreateAppContainerProfile APIs are not available";
         return false;
     }
-    const std::wstring name = profile_name(plugin_key);
+    const std::wstring name = profile_name(plugin_key, Slic3r::data_dir());
     if (name.empty()) {
         error = "SHA-256 is not available";
         return false;
@@ -3183,7 +3609,7 @@ bool win_appcontainer_profile_exists_for_testing(const std::string& plugin_key)
     resolve_apis();
     if (plugin_key.empty())
         return false;
-    const std::wstring name = profile_name(plugin_key);
+    const std::wstring name = profile_name(plugin_key, Slic3r::data_dir());
     if (name.empty())
         return false;
     namespace fs       = boost::filesystem;
@@ -3224,6 +3650,12 @@ bool win_appcontainer_profile_exists_for_testing(const std::string& plugin_key)
     return false;
 }
 
+bool win_folder_baseline_exists_for_testing(const std::string& path)
+{
+    FolderBaseline baseline;
+    return read_folder_baseline(path, baseline);
+}
+
 bool win_low_label_used_copy_replace_for_testing() { return g_low_label_used_copy_replace; }
 
 std::wstring win_appcontainer_localappdata_path()
@@ -3242,7 +3674,19 @@ std::wstring win_appcontainer_localappdata_path()
     return out;
 }
 
-std::wstring win_appcontainer_profile_name(const std::string& plugin_key) { return profile_name(plugin_key); }
+std::wstring win_appcontainer_profile_name(const std::string& plugin_key, const std::string& data_dir, unsigned slot)
+{
+    return profile_name(plugin_key, data_dir, slot);
+}
+
+std::string data_folder_runtime_capability_sid(const std::string& data_dir)
+{
+    PSID              sid  = data_folder_runtime_sid(data_dir);
+    const std::string text = sid ? boost::nowide::narrow(sid_to_string(sid)) : std::string();
+    if (sid)
+        ::LocalFree(sid);
+    return text;
+}
 
 std::wstring win_legacy_appcontainer_profile_name_for_testing(const std::string& plugin_key) { return legacy_profile_name(plugin_key); }
 

@@ -931,6 +931,15 @@ void delete_test_created_parent_sandbox_profile(const std::string& plugin_key)
 #endif
 }
 
+void delete_all_test_created_parent_sandbox_profiles()
+{
+#ifdef _WIN32
+    if (in_child_process())
+        return;
+    delete_all_win_test_created_appcontainer_profiles();
+#endif
+}
+
 #ifdef _WIN32
 std::vector<std::string> parent_sandbox_known_roots()
 {
