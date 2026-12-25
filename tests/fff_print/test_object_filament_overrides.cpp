@@ -1596,3 +1596,300 @@ TEST_CASE("PR 5: a zero delta leaves the G-code as it was", "[ObjectFilamentOver
     const std::string set = slice_parts(config, { { object_config({ { "obj_nozzle_temperature_delta", "5" } }), 1 }, { DynamicPrintConfig(), 2 } });
     CHECK(gm_lines(plain) != gm_lines(set));
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 6: the slice notice (PrintStateBase::SlicingObjectFilamentOverrides). Each trigger is checked where it fires and
+// where it must not (negative controls), first through collect_object_filament_override_notices(), then through the
+// export, which raises the notice and must not change the G-code.
+
+namespace {
+
+using NoticeKind = ObjectFilamentOverrideNotices::Kind;
+
+ObjectFilamentOverrideNotices collect_parts(const DynamicPrintConfig &config, const std::vector<std::pair<DynamicPrintConfig, int>> &parts,
+                                            bool consistent_layer_time_acts = false)
+{
+    Print print;
+    Model model;
+    build_model(model, parts);
+    print.apply(model, config);
+    return collect_object_filament_override_notices(print, consistent_layer_time_acts);
+}
+
+struct NoticeSlice
+{
+    std::string gcode;
+    bool        has_notice = false;
+    std::string notice;
+};
+
+NoticeSlice notice_slice(const DynamicPrintConfig &config, const std::vector<std::pair<DynamicPrintConfig, int>> &parts)
+{
+    Print print;
+    Model model;
+    build_model(model, parts);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    NoticeSlice out;
+    out.gcode = Slic3r::Test::gcode(print);
+    for (const PrintStateBase::Warning &w : print.step_state_with_warnings(psGCodeExport).warnings)
+        if (w.message_id == int(PrintStateBase::SlicingObjectFilamentOverrides)) {
+            out.has_notice = true;
+            out.notice     = w.message;
+        }
+    return out;
+}
+
+bool has_text(const std::string &text, const std::string &part) { return text.find(part) != std::string::npos; }
+
+// Every print speed `speed` mm/s, no slowdown, no flow cap in the way: the object visits take about as long as the speed
+// says. A printer with an auxiliary fan.
+DynamicPrintConfig aux_visit_config(const char *speed)
+{
+    DynamicPrintConfig config = fan_config(1, false);
+    config.set_deserialize_strict({ { "auxiliary_fan", "1" }, { "filament_max_volumetric_speed", "100" },
+                                    { "outer_wall_speed", speed }, { "inner_wall_speed", speed }, { "sparse_infill_speed", speed },
+                                    { "internal_solid_infill_speed", speed }, { "top_surface_speed", speed },
+                                    { "initial_layer_speed", speed }, { "initial_layer_infill_speed", speed },
+                                    { "gap_infill_speed", speed } });
+    // Accelerations high enough that the short moves of a 10 mm cube reach the speed.
+    for (const char *key : { "default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration", "initial_layer_acceleration",
+                             "top_surface_acceleration", "travel_acceleration", "sparse_infill_acceleration",
+                             "internal_solid_infill_acceleration", "bridge_acceleration" })
+        config.set_deserialize_strict({ { key, "20000" } });
+    for (const char *key : { "machine_max_acceleration_x", "machine_max_acceleration_y", "machine_max_acceleration_extruding",
+                             "machine_max_acceleration_travel" })
+        config.set_deserialize_strict({ { key, "20000,20000" } });
+    for (const char *key : { "machine_max_speed_x", "machine_max_speed_y" })
+        config.set_deserialize_strict({ { key, "1000,1000" } });
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("PR 6: no notice on a plate without overrides", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig config = temperature_config(1, false);
+    CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).empty());
+    const NoticeSlice plain = notice_slice(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } });
+    CHECK_FALSE(plain.has_notice);
+    // Every key at its follow value: still nothing.
+    const DynamicPrintConfig follow = object_config({ { "obj_z_hop", "-1" }, { "obj_wipe", "follow" },
+                                                      { "obj_pressure_advance", "-1" }, { "obj_nozzle_temperature_delta", "0" },
+                                                      { "obj_override_filament", "1" } });
+    CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { follow, 1 } }).empty());
+    CHECK_FALSE(notice_slice(config, { { DynamicPrintConfig(), 1 }, { follow, 1 } }).has_notice);
+}
+
+TEST_CASE("PR 6: overrides that all apply give no notice", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = temperature_config(1, false);
+    SECTION("one object of two")
+    {
+        const NoticeSlice s = notice_slice(config, { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_z_hop", "0" } }), 1 } });
+        CHECK_FALSE(s.has_notice);
+        CHECK(s.notice.empty());
+        CHECK_FALSE(has_text(s.gcode, "filament overrides"));
+    }
+    SECTION("a Process-tab value on every object")
+    {
+        config.set_deserialize_strict({ { "obj_z_hop", "0" } });
+        CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).empty());
+        const NoticeSlice s = notice_slice(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } });
+        CHECK_FALSE(s.has_notice);
+    }
+    SECTION("the text starts with the first entry, with no summary line")
+    {
+        ObjectFilamentOverrideNotices n;
+        CHECK(object_filament_override_notice_text(Print(), n).empty());
+        ObjectFilamentOverrideNotices::Entry e{ NoticeKind::FirmwareRetraction, "X" };
+        n.entries.push_back(e);
+        const std::string text = object_filament_override_notice_text(Print(), n);
+        CHECK(text.rfind("Object \"X\":", 0) == 0);
+    }
+}
+
+TEST_CASE("PR 6: an object's pressure advance on a filament that keeps it off is reported", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig pa = object_config({ { "obj_pressure_advance", "0.05" } });
+    SECTION("pressure advance off: reported")
+    {
+        DynamicPrintConfig config = pa_config(1, false);
+        config.option<ConfigOptionBools>("enable_pressure_advance")->values = { 0 };
+        const ObjectFilamentOverrideNotices n = collect_parts(config, { { DynamicPrintConfig(), 1 }, { pa, 1 } });
+        REQUIRE(n.count(NoticeKind::PressureAdvanceOff) == 1);
+        CHECK(n.entries.front().object == B);
+        CHECK(n.entries.front().filament == 0);
+        CHECK_THAT(n.entries.front().value, WithinAbs(0.05, 1e-9));
+        CHECK(has_text(notice_slice(config, { { DynamicPrintConfig(), 1 }, { pa, 1 } }).notice, "pressure advance 0.05 is not used"));
+    }
+    SECTION("pressure advance on: not reported")
+    {
+        CHECK(collect_parts(pa_config(1, false), { { DynamicPrintConfig(), 1 }, { pa, 1 } }).count(NoticeKind::PressureAdvanceOff) == 0);
+    }
+    SECTION("no object pressure advance: not reported")
+    {
+        DynamicPrintConfig config = pa_config(1, false);
+        config.option<ConfigOptionBools>("enable_pressure_advance")->values = { 0 };
+        CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_z_hop", "0" } }), 1 } })
+                  .count(NoticeKind::PressureAdvanceOff) == 0);
+    }
+    SECTION("the filament selector leaves out a filament the value does not apply to")
+    {
+        DynamicPrintConfig config = pa_config(2, false);
+        config.option<ConfigOptionBools>("enable_pressure_advance")->values = { 1, 0 };
+        // ofo_b prints with filament 2 (PA off), the value applies to filament 1 only.
+        const DynamicPrintConfig pa_f1 = object_config({ { "obj_pressure_advance", "0.05" }, { "obj_override_filament", "1" } });
+        CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { pa_f1, 2 } }).count(NoticeKind::PressureAdvanceOff) == 0);
+        CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { pa, 2 } }).count(NoticeKind::PressureAdvanceOff) == 1);
+    }
+}
+
+TEST_CASE("PR 6: retraction overrides under firmware retraction are reported (D12)", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig fw = base_config(1, false);
+    fw.set_deserialize_strict({ { "use_firmware_retraction", "1" }, { "gcode_flavor", "marlin2" } });
+    const DynamicPrintConfig length = object_config({ { "obj_retraction_length", "2" } });
+    CHECK(collect_parts(fw, { { DynamicPrintConfig(), 1 }, { length, 1 } }).count(NoticeKind::FirmwareRetraction) == 1);
+    CHECK(collect_parts(fw, { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_deretraction_speed", "20" } }), 1 } })
+              .count(NoticeKind::FirmwareRetraction) == 1);
+    // Negative controls: no firmware retraction; or only a z-hop override (it still acts).
+    CHECK(collect_parts(base_config(1, false), { { DynamicPrintConfig(), 1 }, { length, 1 } }).count(NoticeKind::FirmwareRetraction) == 0);
+    CHECK(collect_parts(fw, { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_z_hop", "0" } }), 1 } })
+              .count(NoticeKind::FirmwareRetraction) == 0);
+}
+
+TEST_CASE("PR 6: slowdown values under consistent layer time are reported", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig slow = object_config({ { "obj_slow_down_layer_time", "60" } });
+    SECTION("the trigger")
+    {
+        const DynamicPrintConfig config = slowdown_config();
+        CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { slow, 1 } }, true).count(NoticeKind::SlowdownConsistentLayerTime) == 1);
+        CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { slow, 1 } }, false).count(NoticeKind::SlowdownConsistentLayerTime) == 0);
+        CHECK(collect_parts(config, { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_fan_max_speed", "50" } }), 1 } }, true)
+                  .count(NoticeKind::SlowdownConsistentLayerTime) == 0);
+    }
+    SECTION("the export passes whether the mode acts")
+    {
+        DynamicPrintConfig config = slowdown_config();
+        const NoticeSlice off = notice_slice(config, { { DynamicPrintConfig(), 1 }, { slow, 1 } });
+        CHECK_FALSE(off.has_notice);
+        config.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "15" },
+                                        { "consistent_layer_time_tolerance", "1" },
+                                        { "consistent_layer_time_max_speedup", "300%" }, { "consistent_layer_time_wait", "off" } });
+        const NoticeSlice on = notice_slice(config, { { DynamicPrintConfig(), 1 }, { slow, 1 } });
+        REQUIRE(on.has_notice);
+        CHECK(has_text(on.notice, "slowdown values are not used while consistent layer time is on"));
+    }
+}
+
+TEST_CASE("PR 6: ignored and clamped temperature changes are reported", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig plus10 = object_config({ { "obj_nozzle_temperature_delta", "10" } });
+    SECTION("shared by layer: ignored, with the reason")
+    {
+        const DynamicPrintConfig config = temperature_config(1, false);
+        const ObjectFilamentOverrideNotices n = collect_parts(config, { { DynamicPrintConfig(), 1 }, { plus10, 1 } });
+        REQUIRE(n.count(NoticeKind::TemperatureIgnored) == 1);
+        CHECK(n.entries.front().reason == int(ObjectTemperatureDeltas::Ignored::SharedByLayer));
+        CHECK(n.entries.front().object == B);
+        const NoticeSlice s = notice_slice(config, { { DynamicPrintConfig(), 1 }, { plus10, 1 } });
+        CHECK(has_text(s.notice, "nozzle temperature change +10"));
+        CHECK(has_text(s.notice, "is not used: the filament also prints objects with another change"));
+    }
+    SECTION("the in-layers opt-in under consistent layer time: ignored, with that reason")
+    {
+        DynamicPrintConfig config = temperature_config(1, false);
+        config.set_deserialize_strict({ { "consistent_layer_time", "1" } });
+        const ObjectFilamentOverrideNotices n = collect_parts(
+            config, { { DynamicPrintConfig(), 1 },
+                      { object_config({ { "obj_nozzle_temperature_delta", "10" }, { "obj_temperature_change_in_layers", "1" } }), 1 } });
+        REQUIRE(n.count(NoticeKind::TemperatureIgnored) == 1);
+        CHECK(n.entries.front().reason == int(ObjectTemperatureDeltas::Ignored::ConsistentLayerTime));
+    }
+    SECTION("a support interface temperature on the filament: it wins, reported with that reason")
+    {
+        // Model and support body in filament 1, interface in filament 2, which prints no model. Object B's change also
+        // applies to its interface filament (D5), where the interface temperature wins.
+        auto iface = [](int interface_temperature) {
+            DynamicPrintConfig config = temperature_config(2, false);
+            config.set_deserialize_strict({ { "enable_support", "1" },
+                                            { "support_filament", "1" },
+                                            { "support_interface_filament", "2" },
+                                            { "support_interface_nozzle_temperature", std::to_string(interface_temperature) } });
+            return config;
+        };
+        auto interface_entries = [](const ObjectFilamentOverrideNotices &n) {
+            std::vector<ObjectFilamentOverrideNotices::Entry> out;
+            for (const ObjectFilamentOverrideNotices::Entry &e : n.entries)
+                if (e.kind == NoticeKind::TemperatureIgnored && e.reason == int(ObjectTemperatureDeltas::Ignored::InterfaceTemperature))
+                    out.push_back(e);
+            return out;
+        };
+        const std::vector<ObjectFilamentOverrideNotices::Entry> set = interface_entries(
+            collect_parts(iface(235), { { DynamicPrintConfig(), 1 }, { plus10, 1 } }));
+        REQUIRE(set.size() == 1);
+        CHECK(set.front().filament == 1);
+        CHECK(set.front().object == B);
+        // No interface temperature: not reported for that reason.
+        CHECK(interface_entries(collect_parts(iface(0), { { DynamicPrintConfig(), 1 }, { plus10, 1 } })).empty());
+    }
+    SECTION("its own filament (case A): used, not reported")
+    {
+        const ObjectFilamentOverrideNotices n = collect_parts(temperature_config(2, false), { { DynamicPrintConfig(), 1 }, { plus10, 2 } });
+        CHECK(n.count(NoticeKind::TemperatureIgnored) == 0);
+        CHECK(n.count(NoticeKind::TemperatureClamped) == 0);
+        CHECK(n.empty());
+    }
+    SECTION("cut at the filament's range (210 + 40 > 240): reported with the change made")
+    {
+        const ObjectFilamentOverrideNotices n = collect_parts(
+            temperature_config(2, false), { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_nozzle_temperature_delta", "40" } }), 2 } });
+        REQUIRE(n.count(NoticeKind::TemperatureClamped) == 1);
+        CHECK(n.entries.front().filament == 1);
+        CHECK(n.entries.front().got == 30);
+        // Inside the range: not reported.
+        CHECK(collect_parts(temperature_config(2, false),
+                            { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_nozzle_temperature_delta", "20" } }), 2 } })
+                  .count(NoticeKind::TemperatureClamped) == 0);
+    }
+    SECTION("a Process-tab value on every object gives one merged line")
+    {
+        DynamicPrintConfig config = temperature_config(1, false);
+        config.set_deserialize_strict({ { "obj_nozzle_temperature_delta", "40" } });
+        const ObjectFilamentOverrideNotices n = collect_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } });
+        REQUIRE(n.count(NoticeKind::TemperatureClamped) == 1);
+        CHECK(n.entries.front().objects == 2);
+        CHECK(has_text(object_filament_override_notice_text(Print(), n), "2 objects: the nozzle temperature change +40"));
+    }
+}
+
+TEST_CASE("PR 6: auxiliary fan overrides on short object visits are reported (D9)", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig aux_off = object_config({ { "obj_additional_cooling_fan_speed", "0" } });
+    SECTION("fast visits on a printer with an auxiliary fan: reported")
+    {
+        const NoticeSlice s = notice_slice(aux_visit_config("300"), { { DynamicPrintConfig(), 1 }, { aux_off, 1 } });
+        REQUIRE(s.has_notice);
+        CHECK(has_text(s.notice, "Auxiliary fan overrides change the fan for object visits of"));
+    }
+    SECTION("slow visits: not reported")
+    {
+        const NoticeSlice s = notice_slice(aux_visit_config("5"), { { DynamicPrintConfig(), 1 }, { aux_off, 1 } });
+        CHECK_FALSE(s.has_notice);
+    }
+    SECTION("no auxiliary fan on the printer: not reported")
+    {
+        DynamicPrintConfig config = aux_visit_config("300");
+        config.set_deserialize_strict({ { "auxiliary_fan", "0" } });
+        CHECK_FALSE(has_text(notice_slice(config, { { DynamicPrintConfig(), 1 }, { aux_off, 1 } }).notice, "Auxiliary fan"));
+    }
+    SECTION("a Process-tab value: the fan is set once for the whole print, not reported")
+    {
+        DynamicPrintConfig config = aux_visit_config("300");
+        config.set_deserialize_strict({ { "obj_additional_cooling_fan_speed", "0" } });
+        CHECK_FALSE(has_text(notice_slice(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).notice, "Auxiliary fan"));
+    }
+}

@@ -51,6 +51,11 @@ public:
     std::string consistent_layer_time_summary() const;
     // The automatic target's plan, once the last layer is in; nullptr with a manual target or the mode off.
     const ConsistentLayerTimeAutoPlan *consistent_layer_time_auto_plan() const { return m_clt_auto_done ? &m_clt_plan : nullptr; }
+    // Object filament overrides PR 6 (D9): the object visits on which an auxiliary fan override was in force (each start
+    // of such a visit: an object fan tag that turns one on or changes its value), and their time in all (s), as the
+    // layers were written. Only on a printer with an auxiliary fan; read after the last layer.
+    size_t      object_aux_fan_visits() const { return m_obj_aux_visits; }
+    double      object_aux_fan_visit_time() const { return m_obj_aux_visit_time; }
     // Orca #17540: remembers the motion limits that G-code outside the layers sets, such as the start G-code,
     // to time the layers.
     void        remember_motion_settings(const std::string &gcode);
@@ -192,6 +197,10 @@ private:
     float                       m_parse_obj_threshold { -1.f };
     // A tag set some fan value: M624 (Bambu skippable object) then writes the fans in force again.
     bool                        m_obj_fan_seen { false };
+    // PR 6 (D9): an auxiliary fan override is in force (m_obj_fan), and the visits / time counted while one was.
+    bool                        m_obj_aux_on { false };
+    size_t                      m_obj_aux_visits { 0 };
+    double                      m_obj_aux_visit_time { 0. };
 
     // Edge (consistent layer time PR 7). The mode acts (a manual target above 0, or the automatic target).
     bool                        m_clt_acts { false };

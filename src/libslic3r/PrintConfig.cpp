@@ -12883,7 +12883,7 @@ void PrintConfigDef::init_fff_params()
     }
 
     // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): filament travel values for an
-    // object (Add settings > Filament overrides) or for every object (Process tab). Design D1 fallback: plain values
+    // object (its settings, category "Filament overrides"; no right-click Add settings entry, owner 2026-12-21) or for every object (Process tab, page "Filament"). Design D1 fallback: plain values
     // with a "follow the filament" sentinel (-1 or Follow), the default, so nothing changes until one is set.
     // Precedence: printer < filament preset and its overrides < Process tab < object.
     {

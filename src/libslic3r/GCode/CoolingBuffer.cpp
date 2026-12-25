@@ -132,6 +132,8 @@ void CoolingBuffer::reset(const Vec3d &position)
     m_last_layer_slowed_down = false;
     // Object filament overrides PR 3: the filament's own fans (GCode forgets its last fan tag at the same reset).
     m_obj_fan.fill(-1.f);
+    // PR 6: no auxiliary fan override in force; the counts go on.
+    m_obj_aux_on = false;
 }
 
 struct CoolingLine
@@ -1962,6 +1964,19 @@ std::string CoolingBuffer::apply_layer_cooldown(
         const std::array<float, ObjectFilamentOverrides::FAN_VALUES> values = ObjectFilamentOverrides::parse_fan_tag(text);
         if (values == m_obj_fan)
             return false;
+        // PR 6 (D9): a visit with an auxiliary fan override starts where one comes into force or changes its value, on a
+        // printer that has that fan.
+        using OFO = ObjectFilamentOverrides;
+        const auto aux_set = [this](const std::array<float, OFO::FAN_VALUES> &v) {
+            return std::any_of(m_aux_fan_slots.begin(), m_aux_fan_slots.end(), [&v](const AuxFanSlot &slot) {
+                return v[slot.optional ? OFO::FAN_OPTIONAL_AUX : OFO::FAN_AUX] >= 0.f;
+            });
+        };
+        const bool aux_on = aux_set(values);
+        if (aux_on && (! m_obj_aux_on || values[OFO::FAN_AUX] != m_obj_fan[OFO::FAN_AUX] ||
+                       values[OFO::FAN_OPTIONAL_AUX] != m_obj_fan[OFO::FAN_OPTIONAL_AUX]))
+            ++ m_obj_aux_visits;
+        m_obj_aux_on = aux_on;
         m_obj_fan = values;
         // PR 4: fan values only; slowdown values alone write no fan lines after M624.
         m_obj_fan_seen |= std::any_of(values.begin(), values.begin() + ObjectFilamentOverrides::FAN_SLOWDOWN_FIRST,
@@ -2007,6 +2022,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
 
     for (size_t line_idx = 0; line_idx < lines.size(); ++ line_idx) {
         const CoolingLine *line = lines[line_idx];
+        // Object filament overrides PR 6 (D9): the time spent with an auxiliary fan override in force.
+        if (m_obj_aux_on)
+            m_obj_aux_visit_time += double(line->time);
         if (pre_start_overhang_fan_time > 0.f && overhang_fan_control && overhang_fan_speed > m_fan_speed) {
             cumulative_time += line->time;
             search_index = std::max(search_index, line_idx);

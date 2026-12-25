@@ -1772,6 +1772,24 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     bool lightning_options = config->opt_enum<InfillPattern>("sparse_infill_pattern") == InfillPattern::ipLightning && have_infill;
     for (auto el : { "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle" })
         toggle_line(el, lightning_options);
+
+    // Object filament overrides PR 6: grey out the override values that cannot act. With firmware retraction the printer
+    // keeps the retraction length and speeds (D12); wipe set Off leaves the wipe values unused; z-hop 0 leaves the lift
+    // type and heights unused. Greyed, not hidden, so the values stay visible.
+    {
+        const auto *fw = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("use_firmware_retraction");
+        const bool  own_retraction = fw == nullptr || !fw->value;
+        for (auto el : { "obj_retraction_length", "obj_retraction_speed", "obj_deretraction_speed" })
+            toggle_field(el, own_retraction);
+        const ConfigOption *wipe     = config->option("obj_wipe");
+        const bool          wipe_off = wipe != nullptr && wipe->getInt() == int(FilamentOverrideSwitch::Off);
+        for (auto el : { "obj_wipe_distance", "obj_retract_before_wipe" })
+            toggle_field(el, !wipe_off);
+        const ConfigOption *z_hop     = config->option("obj_z_hop");
+        const bool          z_hop_off = z_hop != nullptr && z_hop->getFloat() == 0.;
+        for (auto el : { "obj_z_hop_types", "obj_retract_lift_above", "obj_retract_lift_below" })
+            toggle_field(el, !z_hop_off);
+    }
 }
 
 void ConfigManipulation::update_print_sla_config(DynamicPrintConfig* config, const bool is_global_config/* = false*/)

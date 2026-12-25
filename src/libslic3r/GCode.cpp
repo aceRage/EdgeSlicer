@@ -6318,6 +6318,16 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 file.write(m_wipe_tower->finalize(*this));
         }
     }
+    // Object filament overrides PR 6: one slice notice, after every layer went through the cooling buffer (which times
+    // the auxiliary fan override visits, D9). Nothing unless a value is ignored or limited; no G-code either way.
+    if (m_obj_filament_overrides.any()) {
+        ObjectFilamentOverrideNotices notices = collect_object_filament_override_notices(print, this->consistent_layer_time_acts());
+        if (m_cooling_buffer)
+            add_object_aux_fan_notice(notices, m_cooling_buffer->object_aux_fan_visits(), m_cooling_buffer->object_aux_fan_visit_time());
+        if (const std::string text = object_filament_override_notice_text(print, notices); !text.empty())
+            print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text,
+                                          PrintStateBase::SlicingObjectFilamentOverrides);
+    }
     this->warn_cut_to_reach(print);
     // BBS: the last retraction
     //  Write end commands to file.
