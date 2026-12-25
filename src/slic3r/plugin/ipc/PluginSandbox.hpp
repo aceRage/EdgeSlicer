@@ -275,7 +275,8 @@ bool install_shared_runtime_acl(const std::string& install_root, std::vector<std
 // remove: drop that ACE where it is explicit (the folder, python/, resources/). Uninstall only.
 bool remove_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report);
 // Delete this Windows user's EdgeSlicer plugin AppContainer profiles (monikers EdgeSlicer.ph.* and
-// EdgeSlicer.t.*): their registry mappings and %LOCALAPPDATA%\Packages folders. A real uninstall
+// EdgeSlicer.t.*, those of earlier versions included): their registry mappings and
+// %LOCALAPPDATA%\Packages folders. A real uninstall
 // only (the installer skips it on the silent uninstall an upgrade runs). Returns how many it deleted.
 int delete_all_plugin_appcontainer_profiles(std::vector<std::string>& report);
 // False when the volume holding `path` keeps no file permissions (FAT32 / exFAT): an AppContainer
@@ -315,7 +316,16 @@ bool apply_os_sandbox(const SandboxSpec& spec, SandboxReport& report, std::strin
 
 // Parent: Windows AppContainer + ACLs around CreateProcess. No-op on POSIX (child-applied).
 // Returns false when the platform requires a parent-applied sandbox and it cannot be set up.
-bool  prepare_parent_sandbox(const SandboxSpec& spec, std::string& error);
+// `running_profile`: the profile a running helper was started under (SpawnedHost::sandbox_profile), when
+// it gets its grants back. Empty for a new helper, which gets the first profile no other EdgeSlicer uses.
+bool  prepare_parent_sandbox(const SandboxSpec& spec, std::string& error, const std::string& running_profile = {});
+// Windows: marks the profile of the session just prepared as this EdgeSlicer's until the release, and
+// returns its name. The journal cannot say that: a parked helper has no grants and so no entry there. While
+// it is held no other EdgeSlicer starts a helper under it or deletes it. `share` makes it last as long as
+// the helper process too, should this EdgeSlicer die first.
+bool  hold_parent_sandbox_profile(std::string& profile, std::string& error);
+void  share_parent_sandbox_profile_hold(const std::string& profile, void* helper_process);
+void  release_parent_sandbox_profile(const std::string& profile);
 void* parent_sandbox_security_capabilities(); // Windows STARTUPINFOEX blob; nullptr elsewhere
 void  close_parent_sandbox();
 // Windows: revoke package-SID ACEs and restore Low-IL labels listed in the grant journal
@@ -327,8 +337,8 @@ void  close_parent_sandbox();
 // The path is resolved once at grant time and stored on the session; close/revoke never
 // re-reads the global. An explicit DACL excludes the package SID and ALL APPLICATION
 // PACKAGES. Sweep accepts only SIDs that match a derived `EdgeSlicer.ph.*` /
-// test `EdgeSlicer.t.*` profile name stored on the session (empty profile_name
-// is rejected). ACE revoke and Low-label restore on a recorded grant path are
+// test `EdgeSlicer.t.*` profile name stored on the session, today's or an earlier
+// version's form (empty profile_name is rejected). ACE revoke and Low-label restore on a recorded grant path are
 // allowed for that session's python_home / helper / resources / data_dir even when
 // those paths sit outside this process's current roots (moved install, portable
 // copy, test binary vs GUI). Hosted `fs_readwrite` trees (`<dir>/*`) get package-SID
@@ -354,18 +364,28 @@ void  close_parent_sandbox();
 // journal is deleted only after every grant in every session is removed.
 // Sweep skips a session whose recorded owner pid is still alive (same start
 // time), so two Edge processes sharing a data_dir do not revoke each other.
-// Journal load-modify-write is serialized with a per-path Local\\ mutex.
+// Journal load-modify-write is serialized with a per-path Local\\ mutex. The permission lists of the
+// folders themselves are changed under a second, PC-wide lock (Global\\EdgeSlicer.plugin_acl_edit,
+// always taken last), since EdgeSlicers with other data folders share the install and user folders.
+// Waiting for either is bounded: a start is then refused with a message, a close or sweep leaves the
+// rest in the journal, and a later start in the same EdgeSlicer (or the next one) finishes it.
 // Leftover package-SID ACEs are recorded even when RX is already present.
 // ALL APPLICATION PACKAGES RX (Program Files) is not journaled. A missing journal
 // directory is created; spawn fails only when no data dir is resolvable.
 void sweep_stale_parent_sandbox_grants();
 // Windows: DeleteAppContainerProfile for this exact plugin_key on **permanent uninstall**
-// only. Never general cleanup, never close_host, never test teardown of a pre-existing
-// profile. No-op elsewhere, if the profile is missing, or while a host still uses it.
+// only: its profiles for the current data folder, except one that another EdgeSlicer uses. The one under an
+// earlier version's name stays for the uninstaller: it belongs to every data folder of this Windows user,
+// and nothing tells whether an older EdgeSlicer runs the plugin under it.
+// Never general cleanup, never close_host, never test teardown of a pre-existing profile.
+// No-op elsewhere, if the profile is missing, or while a host still uses it.
 void delete_parent_sandbox_profile(const std::string& plugin_key);
 // Test-only: DeleteAppContainerProfile iff this process's CreateAppContainerProfile
 // succeeded (not ERROR_ALREADY_EXISTS). No-op on POSIX and for pre-existing profiles.
 void delete_test_created_parent_sandbox_profile(const std::string& plugin_key);
+// Test-only: the same for every key, after a test case and at the end of a test run. `keep_last` leaves
+// the profile created last: its helper may still run.
+void delete_all_test_created_parent_sandbox_profiles(bool keep_last = false);
 // Test harness: honour `test.` plugin keys as EdgeSlicer.t.* AppContainer monikers.
 // Production never enables this; without it, `test.*` hashes to EdgeSlicer.ph.* like any other key.
 void set_test_only_plugin_keys_for_testing(bool enable);
@@ -373,8 +393,16 @@ void set_test_only_plugin_keys_for_testing(bool enable);
 #ifdef _WIN32
 // Named-pipe SECURITY_ATTRIBUTES that lets the AppContainer SID connect. nullptr when unused.
 void* parent_sandbox_pipe_security_attributes();
-// Fixed-length FNV-1a profile name (no truncation collisions). Tests cover the hash.
-std::wstring win_appcontainer_profile_name(const std::string& plugin_key);
+// Fixed-length profile name: a prefix and 192 bits of a SHA-256 over the data folder, the slot (0, or the
+// next free one when the same data folder is open in several EdgeSlicers) and the key. Empty when SHA-256
+// is not available.
+std::wstring win_appcontainer_profile_name(const std::string& plugin_key, const std::string& data_dir, unsigned slot = 0);
+// The capability that opens the shared packages and certificates of one data folder to its helpers.
+std::string data_folder_runtime_capability_sid(const std::string& data_dir);
+// The name before that (64-bit FNV-1a), which is only cleaned up after, and the check that says which
+// profile names are EdgeSlicer's.
+std::wstring win_legacy_appcontainer_profile_name_for_testing(const std::string& plugin_key);
+bool         win_is_plugin_profile_name_for_testing(const std::wstring& name);
 // Named-pipe SECURITY_DESCRIPTOR used for AppContainer IPC. DACL grants GENERIC_ALL to the
 // package SID, the current process TokenUser, and SYSTEM (not BA: a non-elevated token has
 // Administrators as deny-only, so the user/groups check fails). SACL is Low IL + no-write-up.
@@ -391,6 +419,13 @@ std::wstring             win_current_package_sid_string_for_testing();
 std::wstring             win_last_package_sid_string_for_testing();
 // Drop in-memory grant state without revoking or deleting the journal (crash simulation).
 void win_abandon_grants_for_testing();
+// The lock around every DACL edit, the lock of one journal file, and how long one start, close or
+// sweep waits for them (0: the built-in limits). A test that holds the first one for long gives it a name
+// of its own ("" = the real one), so it does not hold up test processes beside it.
+std::wstring win_acl_edit_mutex_name_for_testing();
+void         win_set_acl_edit_mutex_name_for_testing(const std::wstring& name);
+std::wstring win_acl_journal_mutex_name_for_testing(const std::string& journal);
+void         win_set_acl_wait_for_testing(unsigned ms);
 bool win_path_has_low_integrity_label(const std::string& path);
 bool win_apply_low_integrity_label_for_testing(const std::string& path);
 // Restore the default (no Low ML ACE). Used after Edge writes hosted G-code out of plugin_data.
@@ -398,6 +433,9 @@ bool win_apply_low_integrity_label_for_testing(const std::string& path);
 void        win_clear_low_integrity_label(const std::string& path);
 std::string win_acl_journal_path_for_testing();
 bool        win_low_label_used_copy_replace_for_testing();
+// Whether the original permissions of a folder granted for writing are still noted (they are until the
+// last helper that may write there is gone).
+bool        win_folder_baseline_exists_for_testing(const std::string& path);
 // Packages\<family>\AC when the current AppContainer SID is known; empty otherwise.
 std::wstring win_appcontainer_localappdata_path();
 // Pre-create a profile without recording it as test-created (simulates a leftover).

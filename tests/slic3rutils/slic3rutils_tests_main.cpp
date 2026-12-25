@@ -17,6 +17,7 @@ EDGE_TEST_TEMPORARY_DIR_LISTENER("edgeslicer_slic3rutils_tests_")
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginPreferences.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/ipc/PluginSandbox.hpp>
 
 namespace {
 
@@ -42,12 +43,22 @@ struct PythonInterpreterRunEnd : Catch::TestEventListenerBase
 {
     using TestEventListenerBase::TestEventListenerBase;
 
+    // AppContainer profiles belong to the Windows user and outlive the test's folders. A profile is one plugin
+    // in one data folder, so every run makes new ones: take away those it made. After every case, because a run
+    // that is killed does not get to its end.
+    void testCaseEnded(Catch::TestCaseStats const &stats) override
+    {
+        Slic3r::plugin_ipc::delete_all_test_created_parent_sandbox_profiles(/*keep_last=*/true);
+        TestEventListenerBase::testCaseEnded(stats);
+    }
+
     void testRunEnded(Catch::TestRunStats const &stats) override
     {
         if (Slic3r::PythonInterpreter::instance().is_initialized()) {
             Slic3r::PluginManager::instance().shutdown();
             Slic3r::PythonInterpreter::instance().shutdown();
         }
+        Slic3r::plugin_ipc::delete_all_test_created_parent_sandbox_profiles();
         TestEventListenerBase::testRunEnded(stats);
     }
 };

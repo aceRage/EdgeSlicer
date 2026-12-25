@@ -383,6 +383,8 @@ TEST_CASE("plugin ids starting with test. are reserved", "[PluginInstall][Plugin
     CHECK(is_valid_plugin_id("test"));
     CHECK(is_valid_plugin_id("testing.foo"));
     CHECK(is_valid_plugin_id("alpha"));
+    CHECK(is_valid_plugin_id("alpha.beta"));
+    CHECK_FALSE(is_valid_plugin_id("alpha."));
 
     ScopedDataDir     data_dir_guard("reserved-test-prefix");
     const std::string pep = "# /// script\n"
@@ -405,6 +407,51 @@ TEST_CASE("plugin ids starting with test. are reserved", "[PluginInstall][Plugin
     error.clear();
     REQUIRE_FALSE(plugin_loader::install_plugin(py, /*cloud_user_id=*/"test-user", cloud, error));
     CHECK_THAT(error, Catch::Matchers::Contains("valid identifier"));
+}
+
+TEST_CASE("two plugins whose ids name one data folder: the second is not installed, and neither loads", "[PluginInstall][Python]")
+{
+    CHECK_FALSE(plugin_ids_share_a_folder("Twin", "Twin2"));
+    CHECK(plugin_ids_share_a_folder("Twin", "Twin"));
+#ifdef _WIN32
+    CHECK(plugin_ids_share_a_folder("Twin", "Twin."));
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__)
+    CHECK_FALSE(plugin_ids_share_a_folder("Twin", "twin"));
+#else
+    CHECK(plugin_ids_share_a_folder("Twin", "twin"));
+
+    ScopedDataDir  python_dir("twin-python");
+    PluginManager& manager = PluginManager::instance();
+    struct Shutdown
+    {
+        ~Shutdown() { PluginManager::instance().shutdown(); }
+    } shutdown;
+    if (!manager.initialize())
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    ScopedDataDir     data("twin-ids");
+    const std::string text = "# /// script\n# requires-python = \">=3.12\"\n#\n# [tool.orcaslicer.plugin]\n# name = \"Twin\"\n"
+                             "# type = \"script\"\n# ///\n";
+    write_py_file(data.plugins_dir() / "first", "Twin_Id.py", text);
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    const fs::path   incoming = write_py_file(data.dir / "download", "twin_id.py", text);
+    PluginDescriptor descriptor;
+    std::string      error;
+    CHECK_FALSE(manager.install_plugin(incoming, descriptor, error));
+    CHECK(error.find("Twin_Id") != std::string::npos);
+    CHECK_FALSE(fs::exists(data.plugins_dir() / "twin_id.py"));
+
+    // Put there by hand.
+    write_py_file(data.plugins_dir() / "second", "twin_id.py", text);
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    for (const std::string key : {"Twin_Id", "twin_id"}) {
+        REQUIRE(approve_plugin_for_test(key, error));
+        manager.load_plugin(key, /*skip_deps=*/true);
+        CHECK_FALSE(manager.wait_for_plugin_load(key, std::chrono::seconds(30), error));
+        CHECK(error.find("data folder") != std::string::npos);
+    }
+#endif
 }
 
 TEST_CASE("install_plugin rejects a cloud UUID containing path traversal", "[PluginInstall]")

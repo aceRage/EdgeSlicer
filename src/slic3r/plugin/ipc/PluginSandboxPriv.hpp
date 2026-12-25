@@ -10,11 +10,15 @@ bool apply_linux_sandbox(const SandboxSpec& spec, SandboxReport& report, std::st
 bool apply_win_child_sandbox(const SandboxSpec& spec, SandboxReport& report, std::string& error);
 bool apply_mac_sandbox(const SandboxSpec& spec, SandboxReport& report, std::string& error);
 
-bool  prepare_win_appcontainer(const SandboxSpec& spec, std::string& error);
+bool  prepare_win_appcontainer(const SandboxSpec& spec, std::string& error, const std::string& running_profile);
+bool  hold_win_appcontainer_profile(std::string& profile, std::string& error);
+void  share_win_appcontainer_profile_hold(const std::string& profile, void* helper_process);
+void  release_win_appcontainer_profile(const std::string& profile);
 void  close_win_appcontainer();
 void  sweep_win_acl_journal();
 void  delete_win_appcontainer_profile(const std::string& plugin_key);
 void  delete_win_test_created_appcontainer_profile(const std::string& plugin_key);
+void  delete_all_win_test_created_appcontainer_profiles(bool keep_last);
 void* win_security_capabilities();
 void* win_pipe_security_attributes();
 #ifdef _WIN32

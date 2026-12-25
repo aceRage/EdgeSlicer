@@ -144,6 +144,163 @@ TEST_CASE("H5: hub, relay, access-code, cloud, config and trust stores are denie
     }
 }
 
+#ifdef _WIN32
+namespace {
+struct ScopedCurrentFolder
+{
+    fs::path previous = fs::current_path();
+    explicit ScopedCurrentFolder(const fs::path& to) { fs::current_path(to); }
+    ~ScopedCurrentFolder()
+    {
+        boost::system::error_code ec;
+        fs::current_path(previous, ec);
+    }
+    ScopedCurrentFolder(const ScopedCurrentFolder&)            = delete;
+    ScopedCurrentFolder& operator=(const ScopedCurrentFolder&) = delete;
+};
+
+// base/install (an install folder), base/data (the data folder, with secrets), both on one drive.
+struct SecretStoreTree
+{
+    ScopedTemporaryDir base{"plugin-secret-cwd"};
+    std::string        previous = data_dir();
+    fs::path           root     = fs::canonical(base.path());
+    fs::path           install  = root / "install";
+    fs::path           data     = root / "data";
+
+    SecretStoreTree()
+    {
+        write_text(install / "app.dll", "x");
+        write_text(install / "resources" / "a.json", "x");
+        write_text(data / "hub" / "hub.json", "x");
+        write_text(data / "user" / "a.json", "x");
+        set_data_dir(data.string());
+    }
+    ~SecretStoreTree() { set_data_dir(previous); }
+
+    std::string drive() const { return root.root_name().string(); } // "C:"
+};
+} // namespace
+
+// The check walks up from a path to its drive's root. A step further, from "C:\" to "C:", is not the
+// drive any more but the current folder on it: every secret on that drive then seemed to lie in the
+// current folder. EdgeSlicer started from its shortcut has the install folder as current folder.
+TEST_CASE("H5: an install folder that is the current folder does not hold the secrets of its drive",
+          "[PluginLanding][H5][audit][windows][secret_climb]")
+{
+    SecretStoreTree tree;
+    {
+        ScopedCurrentFolder elsewhere(tree.root.root_path());
+        CHECK_FALSE(PluginAuditManager::grant_reaches_secret_store(tree.install));
+    }
+    ScopedCurrentFolder at_install(tree.install);
+    CHECK_FALSE(PluginAuditManager::grant_reaches_secret_store(tree.install));
+    CHECK_FALSE(PluginAuditManager::grant_reaches_secret_store(tree.install / "*"));
+    CHECK_FALSE(PluginAuditManager::grant_reaches_secret_store(tree.install / "resources"));
+
+    // So the install folder is granted as one folder, not as a list of its entries.
+    plugin_ipc::SandboxSpec spec;
+    spec.extra_paths = {{tree.install.string(), false}};
+    plugin_ipc::narrow_grants_around_secret_stores(spec);
+    REQUIRE(spec.extra_paths.size() == 1);
+    CHECK(spec.extra_paths.front().path == tree.install.string());
+}
+
+TEST_CASE("H5: a current folder that is a secret store does not make other paths of its drive secret",
+          "[PluginLanding][H5][audit][windows][secret_climb]")
+{
+    SecretStoreTree     tree;
+    ScopedCurrentFolder in_secret(tree.data / "hub");
+    PluginAuditManager& audit = PluginAuditManager::instance();
+    CHECK_FALSE(audit.is_secret_store_path(tree.install / "app.dll"));
+    CHECK_FALSE(audit.is_secret_store_path(tree.data / "user" / "a.json"));
+    CHECK(audit.is_secret_store_path(tree.data / "hub"));
+    CHECK(audit.is_secret_store_path(tree.data / "hub" / "not_yet_written.json"));
+}
+
+TEST_CASE("H5: secrets stay secret however the path is written and whatever the current folder is",
+          "[PluginLanding][H5][audit][windows][secret_climb]")
+{
+    SecretStoreTree     tree;
+    PluginAuditManager& audit = PluginAuditManager::instance();
+    const std::string   drive = tree.drive();
+    REQUIRE(drive.size() == 2);
+    const fs::path hub      = tree.data / "hub";
+    const auto     relative = [](const fs::path& p) { return p.relative_path().string(); };
+    const auto     reaches  = [](const std::string& p) { return PluginAuditManager::grant_reaches_secret_store(p); };
+
+    for (const fs::path& current : {tree.root.root_path(), tree.root, tree.install, tree.data, hub}) {
+        ScopedCurrentFolder at(current);
+        INFO("current folder " << current.string());
+        // The drive itself, with and without a wildcard.
+        CHECK(reaches(drive + "\\"));
+        CHECK(reaches(drive + "/"));
+        CHECK(reaches(drive + "\\*"));
+        // Every folder above a secret, and the secret itself.
+        for (fs::path p = hub; !p.relative_path().empty(); p = p.parent_path()) {
+            INFO(p.string());
+            CHECK(reaches(p.string()));
+            CHECK(reaches((p / "*").string()));
+        }
+        CHECK(audit.is_secret_store_path(hub / "hub.json"));
+        CHECK(audit.is_secret_store_path(hub / "new" / "file.json"));
+        // Rooted without a drive, and the \\?\ and \\.\ forms of the same folder.
+        CHECK(reaches("\\" + relative(hub)));
+        for (const char* prefix : {"\\\\?\\", "\\\\.\\"}) {
+            INFO(prefix);
+            CHECK(audit.is_secret_store_path(prefix + hub.string()));
+            CHECK(reaches(prefix + tree.data.string()));
+            CHECK_FALSE(reaches(prefix + tree.install.string()));
+        }
+        CHECK_FALSE(audit.is_secret_store_path(tree.install / "app.dll"));
+        CHECK_FALSE(reaches(tree.install.string()));
+        // Another computer's share: no secret of this PC, whatever the current folder is.
+        CHECK_FALSE(reaches("\\\\localhost\\edge_no_such_share\\folder"));
+    }
+
+    // "C:" and "C:name" mean the current folder of the drive.
+    {
+        ScopedCurrentFolder at(hub);
+        CHECK(reaches(drive));
+        CHECK(audit.is_secret_store_path(drive + "hub.json"));
+        CHECK(audit.is_secret_store_path(drive + "new\\file.json"));
+        CHECK(audit.is_secret_store_path("hub.json"));
+    }
+    {
+        ScopedCurrentFolder at(hub.parent_path());
+        CHECK(reaches(drive));
+        CHECK(reaches(drive + "hub"));
+        CHECK(reaches("hub"));
+        CHECK(audit.is_secret_store_path(drive + "hub\\new.json"));
+        CHECK_FALSE(reaches(drive + "user"));
+    }
+    {
+        ScopedCurrentFolder at(tree.root);
+        CHECK(reaches(drive));
+        CHECK(reaches(drive + "data"));
+        CHECK_FALSE(reaches(drive + "install"));
+    }
+    {
+        ScopedCurrentFolder at(tree.install);
+        CHECK(reaches(drive)); // the current folder holds no secret, but the text could mean the drive
+        CHECK(reaches(drive + "..\\data\\hub"));
+        CHECK(reaches(drive + ".."));
+        CHECK(reaches("..\\data"));
+    }
+
+    // The same folder through this PC's administrative share, where this account may open it.
+    const std::string admin = "\\\\localhost\\" + drive.substr(0, 1) + "$\\";
+    boost::system::error_code ec;
+    if (fs::exists(admin + relative(hub), ec) && !ec) {
+        ScopedCurrentFolder at(tree.install);
+        CHECK(audit.is_secret_store_path(admin + relative(hub)));
+        CHECK_FALSE(reaches(admin + relative(tree.install)));
+    } else {
+        WARN("the administrative share is not open to this account: that spelling was not checked");
+    }
+}
+#endif
+
 TEST_CASE("H5: OS grants never reach a secret store; covering grants are narrowed", "[PluginLanding][H5][PluginSandbox]")
 {
     ScopedTemporaryDir home("plugin-landing-h5-home");

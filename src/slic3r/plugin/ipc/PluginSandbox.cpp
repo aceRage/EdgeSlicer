@@ -865,7 +865,7 @@ bool apply_os_sandbox(const SandboxSpec& spec, SandboxReport& report, std::strin
 #endif
 }
 
-bool prepare_parent_sandbox(const SandboxSpec& spec, std::string& error)
+bool prepare_parent_sandbox(const SandboxSpec& spec, std::string& error, const std::string& running_profile)
 {
 #ifdef _WIN32
     if (in_child_process()) {
@@ -874,11 +874,42 @@ bool prepare_parent_sandbox(const SandboxSpec& spec, std::string& error)
     }
     if (sandbox_env_disable_requested() || sandbox_env_force_unavailable())
         return true;
-    return prepare_win_appcontainer(spec, error);
+    return prepare_win_appcontainer(spec, error, running_profile);
 #else
     (void) spec;
     (void) error;
+    (void) running_profile;
     return true;
+#endif
+}
+
+bool hold_parent_sandbox_profile(std::string& profile, std::string& error)
+{
+#ifdef _WIN32
+    return hold_win_appcontainer_profile(profile, error);
+#else
+    (void) profile;
+    (void) error;
+    return true;
+#endif
+}
+
+void share_parent_sandbox_profile_hold(const std::string& profile, void* helper_process)
+{
+#ifdef _WIN32
+    share_win_appcontainer_profile_hold(profile, helper_process);
+#else
+    (void) profile;
+    (void) helper_process;
+#endif
+}
+
+void release_parent_sandbox_profile(const std::string& profile)
+{
+#ifdef _WIN32
+    release_win_appcontainer_profile(profile);
+#else
+    (void) profile;
 #endif
 }
 
@@ -928,6 +959,17 @@ void delete_test_created_parent_sandbox_profile(const std::string& plugin_key)
     delete_win_test_created_appcontainer_profile(plugin_key);
 #else
     (void) plugin_key;
+#endif
+}
+
+void delete_all_test_created_parent_sandbox_profiles(bool keep_last)
+{
+#ifdef _WIN32
+    if (in_child_process())
+        return;
+    delete_all_win_test_created_appcontainer_profiles(keep_last);
+#else
+    (void) keep_last;
 #endif
 }
 

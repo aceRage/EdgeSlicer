@@ -92,8 +92,9 @@ missing, unsigned macOS helper, and so on) Edge **does not** silently fall back.
   Preferences > Python plugins > "Allow plugins on the early slicing steps (unsandboxed)";
   off by default, so a pipeline plugin then only post-processes the G-code in the helper.
 - Landing changes (review H1, H5, M1, M2, M4, M8): Python starts with `site` off and the
-  shared packages join `sys.path` only after the audit hook (app) or the OS sandbox
-  (helper); OS grants are narrowed around EdgeSlicer's secret stores
+  shared packages join `sys.path` only in the helper, after the OS sandbox (EdgeSlicer's own
+  process never has them, see "Python packages" below); OS grants are narrowed around
+  EdgeSlicer's secret stores
   (`PluginAuditManager::secret_store_paths()`), and `trust.json` is no longer granted (the
   helper checks the tree hash Edge sends); the Linux helper gets `/dev/null` stdio, only
   null/zero/random/urandom from `/dev`, no TIOCSTI/TIOCLINUX and signals only to itself;
@@ -155,8 +156,10 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
 - Linux: `setpgid` in parent and child, `kill(-pid, SIGKILL)` on host kill, `setsid` denied.
   Edge is **not** a subreaper (no reap path; orphans would become Edge zombies). Init reaps.
 - Windows: the Job object kills every assigned process; `ACTIVE_PROCESS=1` stops them spawning.
-  AppContainer profile names are a fixed-length FNV hash of `plugin_key` (no truncation
-  collisions). Directory ACLs are granted at the folder with inheritance (not a recursive
+  AppContainer profile names are `EdgeSlicer.ph.` plus the first 48 hex digits (192 bits) of a
+  SHA-256 over the data folder, a slot number and `plugin_key`: Windows derives the package SID, and
+  so every file grant, from the name, and allows 64 characters, so all 64 digits do not fit. See "Two
+  EdgeSlicers at once" and "Profile names of earlier versions" below. Directory ACLs are granted at the folder with inheritance (not a recursive
   walk). Every **read-only** grant (helper dir, `resources_dir`, `python_home`, packages,
   `plugin_root`, extras) first checks whether the package half of the AppContainer access
   check already allows `FILE_GENERIC_READ|FILE_GENERIC_EXECUTE`: the DACL is walked for
@@ -208,8 +211,22 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
   in every session is removed. Each session records the Edge process that
   granted it; sweep skips a session whose owner pid is still alive with the
   same process start time, so two instances sharing a `data_dir` do not
-  revoke each other. Journal load-modify-write is serialized with a named
-  mutex (`Local\EdgeSlicer.acl_journal.<hash>`). Parent
+  revoke each other. What a sweep could not take back under a name is taken over by the next start
+  under it, and revoked when that closes. Journal load-modify-write is serialized with a named
+  mutex (`Local\EdgeSlicer.acl_journal.<hash>`), one per data folder. The
+  folders the journal lists are a different matter: the install, `python`,
+  `resources` and granted user folders are shared by every EdgeSlicer on the
+  PC, and a grant is a read, a change and a write of the permission list plus
+  a walk of the tree. Each such edit holds a second, PC-wide mutex
+  (`Global\EdgeSlicer.plugin_acl_edit`), taken after the journal's and never
+  the other way round; signed-in users and the elevated installer can open it,
+  a sandboxed helper cannot. The wait for the two is bounded: 15 s in all for a
+  helper start, 5 s in all for a close, 30 s in all for `--runtime-acl`, and 5 s
+  for each folder in a sweep, which may have hundreds. A start
+  is then refused with a message, a close or sweep keeps the grants in the
+  journal, and the next start of the same EdgeSlicer, or the sweep of a later
+  one, takes them back. EdgeSlicer versions from before this lock do not
+  take it. Parent
   `PluginManager::initialize` and CLI after `set_data_dir` (gcode-viewer /
   headless share that CLI sweep) revoke anything the journal still lists
   except the live session and sessions whose owner process is still alive.
@@ -254,7 +271,8 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
   ADS: an empty DACL (only the inherited package-SID ACE, then revoked)
   makes those queries fail even when there are no streams. Write-granted
   directories also get an inheritable user/SYSTEM ACE (`GRANT_ACCESS`, no
-  child propagate), journaled and restored on close, so helper-created files
+  child propagate), journaled and taken off again on close (only that entry: other changes to the
+  folder's permissions stay), so helper-created files
   under `plugin_host` and user `fs_readwrite` keep a user DACL after the
   package ACE is removed. The stamp does not replace an existing
   `FILE_ALL_ACCESS` ACE (Low-label still needs `WRITE_OWNER`). Close stamps
@@ -311,8 +329,89 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
   restricted to `SOCK_STREAM` so a `SOCK_DGRAM` pair cannot `sendto()` journald. `AF_UNIX`
   `socket()` stays denied. Landlock ABI < 6 reports `degraded` (missing abstract-unix and
   signal scopes).
-- `.whl` plugin entries extract under `plugin_data/<key>/__whl_extracted__`, not
-  read-only `plugin_root`.
+- `.whl` plugin entries extract under `plugin_data/<key>/__whl_extracted__` in the sandboxed
+  helper, not read-only `plugin_root`.
+
+## Two EdgeSlicers at once
+
+One Windows user can run several EdgeSlicers with the same plugin. Closing one takes nothing away from
+the others, because no two of them share a package SID:
+
+- **Different data folders.** The data folder is part of the profile name (the folder as Windows itself
+  names it, so a short name, other letter case, a link or a trailing slash make no difference). The
+  helper of one data folder has no entry on the plugin storage of another one, even for the same plugin
+  key. The shared Python packages and certificates in a data folder are open to a capability of that
+  data folder (`edgeSlicerPluginData.<hash>`), not to `edgeSlicerPluginRuntime`, which every helper has;
+  a permanent entry that an earlier version wrote there is removed at the next start.
+- **One data folder opened twice.** The second EdgeSlicer takes the next slot, so another name: the first
+  one that no other running EdgeSlicer uses. Up to 8 at a time. A free slot is used again, so a plugin
+  normally keeps slot 0. Removing the plugin leaves the profile of a slot that another running EdgeSlicer
+  uses.
+- **A running helper keeps its slot until it ends.** Its token cannot change. When it was parked (it has a
+  window, another plugin ran) and gets its folders back, they go to the profile it was started with
+  (`SpawnedHost::sandbox_profile`), also when a lower slot has become free. Only a new helper looks for a
+  free slot, also one that replaces a crashed helper.
+- **What "uses" means.** A session of another running EdgeSlicer in the journal, or the named event
+  `Global\<profile name>.held`. A parked helper has no grants and so no journal entry; the event says that
+  its slot is taken. EdgeSlicer makes it at the helper's start and closes it when the helper has ended. The
+  helper process has a handle to it too (without any rights), so the event also outlasts an EdgeSlicer that
+  crashed, for as long as its helper runs. Nothing of it is left on disk or in the registry.
+
+Folders granted for writing can still be shared (a user folder; `plugin_host` and the plugin's storage when
+one data folder is open twice). Their Low label, their inheritable owner entries and the labels of the files
+in them serve every helper there. A close therefore first looks for the entry of another EdgeSlicer profile
+on the folder. If there is one, it removes its own entry and nothing else; the last one out puts the folder
+back as the first one found it. That original state is noted in
+`HKCU\Software\EdgeSlicer\PluginFolderAcl\<hash of the folder>` from the first grant to the last revoke,
+since two data folders do not read each other's journals. Looking and changing are one step under the PC-wide
+lock. After a crash the crashed one's entry still counts as "in use", until a sweep of its journal removes it
+and finishes the job.
+
+EdgeSlicer versions from before this change use a name without the data folder, restore a shared folder's old
+permission list as a whole, and do not look for others. Beside one of those, the old behaviour remains.
+
+## Profile names of earlier versions
+
+Until December 2026 a profile name was a 64-bit FNV-1a hash of the plugin key (16 hex digits). Two
+keys with one such hash are easy to make, and would have shared one AppContainer and its grants.
+
+- Nothing starts a helper under an old name any more, so no process of this version has an old SID.
+- Grants an earlier version left behind (a crash) are in the ACL journal with their old profile
+  name. The sweep at start-up and before every helper start accepts both forms and revokes them. A
+  session whose EdgeSlicer still runs is left alone, as before.
+- The old profiles themselves hold no grant. They stay until EdgeSlicer is uninstalled
+  (`--remove-plugin-profiles`). Removing a plugin deletes only its names for the current data folder: an old
+  name is the same for every data folder of the Windows user, and nothing tells whether an older EdgeSlicer
+  runs the plugin under it.
+- What a plugin wrote to its container's own `%LOCALAPPDATA%` (`Packages\<name>\AC`) is not carried
+  over; that folder was only ever a scratch place. Its storage folder is not affected.
+
+## Data folders
+
+`plugin_data/<plugin_key>` is granted read-write to that plugin's helper. Plugin keys are compared
+exactly, folder names are not: on Windows and macOS `Foo` and `foo` are one folder, and Windows drops
+a trailing dot. A key may not end in a dot, a package whose key names the data folder of another
+installed plugin is not installed, and two such plugins that are there already do not load.
+
+## Python packages
+
+| Where the plugin's code runs | Folder on `sys.path` |
+|---|---|
+| Sandboxed helper | `python/packages/<abi>`, shared by all of them |
+| Helper without the sandbox | its own, `python/packages_private/<key>-<hash16>/<abi>` |
+| EdgeSlicer's own process | its own, `python/packages_private/<key>-<hash16>.app/<abi>` |
+
+Any plugin's requirement can put a module into the shared folder, so nothing with the user's rights
+imports from it; `PythonInterpreter::add_shared_packages_to_sys_path` refuses outside the helper.
+EdgeSlicer's process runs plugin code only for a plugin signed by a shipped publisher key while the
+early slicing steps are allowed. If such a plugin declares dependencies they are installed twice: into
+the shared folder for its scripts and post-process steps (which run in the sandboxed helper), and
+into its own for the in-process import. If the second fails the plugin is not loaded. Its wheels are
+unpacked there too, not in `plugin_data`, which its sandboxed helper can write to. The folder goes
+behind the standard library, is readable and not writable for plugin code in the process, and is
+deleted at a later start once the plugin or that version of its files is gone. Plugins in that
+process share one interpreter, so one can see modules another has imported; all of them come from
+a shipped publisher.
 
 ## Running a plugin without the sandbox (the user's choice)
 

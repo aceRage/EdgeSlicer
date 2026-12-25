@@ -28,11 +28,13 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <ctime>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -85,6 +87,13 @@ struct ScopedPluginManager
     ScopedPluginManager() { initialized = PluginManager::instance().initialize(); }
     ~ScopedPluginManager() { PluginManager::instance().shutdown(); }
 };
+
+void write_text(const fs::path& path, const std::string& text)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path.string(), std::ios::binary | std::ios::trunc);
+    out << text;
+}
 
 fs::path write_plugin(const ScopedDataDir& data_dir_guard, const std::string& stem, const std::string& source)
 {
@@ -944,7 +953,7 @@ TEST_CASE("sandboxed child cannot connect to a dbus-daemon unix socket", "[Plugi
 }
 #endif
 
-TEST_CASE("shutdown while a sandbox prompt is pending does not hang", "[PluginSandbox][fail-closed]")
+TEST_CASE("shutdown while a sandbox prompt is pending does not hang", "[PluginSandbox][fail-closed][prompt_shutdown]")
 {
     if (!plugin_ipc::helper_exists())
         SKIP("edge-plugin-host is not next to the test binary");
@@ -979,12 +988,17 @@ class Pkg(orca.base):
     std::string error;
     REQUIRE(load_and_wait(manager, "Ipc_Echo", error));
 
+    // Under load the steps before the prompt alone take several seconds, so every limit here is far above
+    // that. What tells a hang is that the prompt left because it was told to, not when its own limit ran out.
+    constexpr auto    k_step_limit = std::chrono::seconds(60);
     std::atomic<bool> in_prompt{false};
-    plugin_ipc::set_sandbox_unavailable_prompt_for_testing([&in_prompt](const std::string&, const std::string&) {
+    std::atomic<bool> prompt_was_aborted{false};
+    plugin_ipc::set_sandbox_unavailable_prompt_for_testing([&](const std::string&, const std::string&) {
         in_prompt.store(true, std::memory_order_release);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        const auto deadline = std::chrono::steady_clock::now() + 3 * k_step_limit;
         while (!plugin_ipc::sandbox_unavailable_prompt_aborted() && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        prompt_was_aborted.store(plugin_ipc::sandbox_unavailable_prompt_aborted(), std::memory_order_release);
         return plugin_ipc::SandboxUnavailableChoice::DontRun;
     });
 
@@ -998,13 +1012,14 @@ class Pkg(orca.base):
         done       = true;
         cv.notify_all();
     }));
-    const auto entered = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto entered = std::chrono::steady_clock::now() + k_step_limit;
     while (!in_prompt.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < entered)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     REQUIRE(in_prompt.load(std::memory_order_acquire));
     PluginHostClient::instance().shutdown();
     std::unique_lock<std::mutex> lock(mutex);
-    CHECK(cv.wait_for(lock, std::chrono::seconds(5), [&] { return done; }));
+    CHECK(cv.wait_for(lock, k_step_limit, [&] { return done; }));
+    CHECK(prompt_was_aborted.load(std::memory_order_acquire));
     CHECK_FALSE(completion.error.empty());
 
     plugin_ipc::set_sandbox_unavailable_prompt_for_testing({});
@@ -1261,28 +1276,107 @@ TEST_CASE("spawn fails fast when the helper exits before connecting", "[PluginSa
     CHECK(error.find("exit code 42") != std::string::npos);
 }
 
-TEST_CASE("AppContainer profile names are a fixed-length FNV hash", "[PluginSandbox][windows]")
+TEST_CASE("AppContainer profile names are a prefix and 192 bits of a SHA-256", "[PluginSandbox][windows]")
 {
-    const auto a     = plugin_ipc::win_appcontainer_profile_name("alpha");
-    const auto b     = plugin_ipc::win_appcontainer_profile_name("beta");
-    const auto long1 = plugin_ipc::win_appcontainer_profile_name(std::string(400, 'x'));
-    const auto long2 = plugin_ipc::win_appcontainer_profile_name(std::string(400, 'y'));
-    CHECK(a != b);
-    CHECK(long1 != long2);
+    ScopedTemporaryDir data("orca-profile-names");
+    const auto         name  = [&](const std::string& key) { return plugin_ipc::win_appcontainer_profile_name(key, data.path().string()); };
+    const auto         a     = name("alpha");
+    const auto         long1 = name(std::string(400, 'x'));
+    CHECK(a != name("beta"));
+    CHECK(long1 != name(std::string(400, 'y')));
     CHECK(a.size() == long1.size());
     CHECK(a.find(L"EdgeSlicer.ph.") == 0);
-    CHECK(a.size() == 14 + 16);
+    CHECK(a.size() == 14 + 48);
+    // The limit of CreateAppContainerProfile.
+    CHECK(a.size() <= 64);
+    CHECK(plugin_ipc::win_is_plugin_profile_name_for_testing(a));
     plugin_ipc::set_test_only_plugin_keys_for_testing(false);
-    CHECK(plugin_ipc::win_appcontainer_profile_name("test.alpha").find(L"EdgeSlicer.ph.") == 0);
+    CHECK(name("test.alpha").find(L"EdgeSlicer.ph.") == 0);
     plugin_ipc::set_test_only_plugin_keys_for_testing(true);
     struct ResetTestKeys
     {
         ~ResetTestKeys() { plugin_ipc::set_test_only_plugin_keys_for_testing(false); }
     } reset;
-    const auto t = plugin_ipc::win_appcontainer_profile_name("test.alpha");
+    const auto t = name("test.alpha");
     CHECK(t.find(L"EdgeSlicer.t.") == 0);
-    CHECK(t.size() == 13 + 16);
+    CHECK(t.size() == 13 + 48);
     CHECK(t.find(L"EdgeSlicer.ph.") == std::wstring::npos);
+}
+
+TEST_CASE("AppContainer profile names: one per data folder and per EdgeSlicer on it, however the folder is written",
+          "[PluginSandbox][windows][profile_folder]")
+{
+    ScopedTemporaryDir tmp("orca-profile-folder");
+    const fs::path     root = fs::canonical(tmp.path());
+    const fs::path     one  = root / "A Long Folder Name";
+    const fs::path     two  = root / "A Long Folder Name 2";
+    fs::create_directories(one);
+    fs::create_directories(two);
+    const auto name = [](const std::string& folder, unsigned slot = 0) {
+        return plugin_ipc::win_appcontainer_profile_name("alpha", folder, slot);
+    };
+    const std::wstring mine = name(one.string());
+    CHECK(mine != name(two.string()));
+    CHECK(mine != name(root.string()));
+    CHECK(mine != name(one.string(), 1));
+    CHECK(name(one.string(), 1) != name(two.string(), 1));
+
+    std::string upper = one.string();
+    std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    CHECK(name(upper) == mine);
+    CHECK(name(one.string() + "\\") == mine);
+    CHECK(name(one.generic_string() + "/") == mine);
+    CHECK(name((two / ".." / one.filename()).string()) == mine);
+    CHECK(name("\\\\?\\" + one.string()) == mine);
+    wchar_t short_name[MAX_PATH] = {};
+    const DWORD n = ::GetShortPathNameW(one.wstring().c_str(), short_name, MAX_PATH);
+    if (n > 0 && n < MAX_PATH)
+        CHECK(name(boost::nowide::narrow(short_name)) == mine);
+    const std::string junction = (root / "junction").string();
+    const std::string cmd      = "cmd /c mklink /J \"" + junction + "\" \"" + one.string() + "\" >nul 2>&1";
+    REQUIRE(std::system(cmd.c_str()) == 0);
+    CHECK(name(junction) == mine);
+    REQUIRE(::RemoveDirectoryW(boost::nowide::widen(junction).c_str()));
+    REQUIRE(fs::is_directory(one));
+
+    // The same name before the folder is there and after.
+    const fs::path     later  = root / "later" / "data";
+    const std::wstring before = name(later.string());
+    CHECK(before != mine);
+    fs::create_directories(later);
+    CHECK(name(later.string()) == before);
+}
+
+TEST_CASE("AppContainer profile names: two keys that shared the old name have two now", "[PluginSandbox][windows]")
+{
+    // A published pair of strings with one 64-bit FNV-1a hash.
+    const std::string one = "8yn0iYCKYHlIj4-BwPqk", two = "GReLUrM4wMqfg9yzV3KQ";
+    CHECK(plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(one) ==
+          plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(two));
+    const std::string folder = fs::temp_directory_path().string();
+    CHECK(plugin_ipc::win_appcontainer_profile_name(one, folder) != plugin_ipc::win_appcontainer_profile_name(two, folder));
+}
+
+TEST_CASE("AppContainer profile names: today's form and the old one are EdgeSlicer's, nothing near them is", "[PluginSandbox][windows]")
+{
+    const auto ours = [](const std::wstring& name) { return plugin_ipc::win_is_plugin_profile_name_for_testing(name); };
+    CHECK(plugin_ipc::win_legacy_appcontainer_profile_name_for_testing("alpha") == L"EdgeSlicer.ph.8ac625bb85ed202b");
+    for (const std::wstring prefix : {L"EdgeSlicer.ph.", L"EdgeSlicer.t."}) {
+        for (const std::size_t digits : {std::size_t(16), std::size_t(48)}) {
+            const std::wstring name = prefix + std::wstring(digits, L'a');
+            CHECK(ours(name));
+            CHECK_FALSE(ours(name + L"a"));
+            CHECK_FALSE(ours(name.substr(0, name.size() - 1)));
+            CHECK_FALSE(ours(name.substr(0, name.size() - 1) + L"g"));
+            CHECK_FALSE(ours(L"x" + name));
+        }
+        CHECK_FALSE(ours(prefix));
+        CHECK_FALSE(ours(prefix + std::wstring(32, L'a')));
+        CHECK_FALSE(ours(prefix + std::wstring(64, L'a')));
+    }
+    CHECK_FALSE(ours(L""));
+    CHECK_FALSE(ours(L"EdgeSlicer.px." + std::wstring(48, L'a')));
+    CHECK_FALSE(ours(L"Microsoft.WindowsCalculator_8wekyb3d8bbwe"));
 }
 
 namespace {
@@ -3145,7 +3239,7 @@ TEST_CASE("AppContainer sweep drops journal sessions with an empty profile_name"
     CHECK_FALSE(journal_file_exists(plugin_ipc::win_acl_journal_path_for_testing()));
 }
 
-TEST_CASE("AppContainer sweep caps leftover grant revoke and keeps the remainder", "[PluginSandbox][windows][acl]")
+TEST_CASE("AppContainer sweep caps leftover grant revoke and keeps the remainder", "[PluginSandbox][windows][acl][slow]")
 {
     const auto probe = plugin_ipc::probe_os_sandbox();
     if (!probe.appcontainer)
@@ -3162,7 +3256,7 @@ TEST_CASE("AppContainer sweep caps leftover grant revoke and keeps the remainder
     REQUIRE(plugin_ipc::prepare_parent_sandbox(spec, error));
     const std::wstring sid_str = plugin_ipc::win_current_package_sid_string_for_testing();
     REQUIRE_FALSE(sid_str.empty());
-    const std::wstring profile = plugin_ipc::win_appcontainer_profile_name(spec.plugin_key);
+    const std::wstring profile = plugin_ipc::win_appcontainer_profile_name(spec.plugin_key, spec.data_dir);
     plugin_ipc::close_parent_sandbox();
 
     nlohmann::json grants = nlohmann::json::array();
@@ -3208,7 +3302,7 @@ TEST_CASE("AppContainer sweep keeps skipped journal entries and does not delete 
     REQUIRE(plugin_ipc::prepare_parent_sandbox(spec, error));
     const std::wstring sid_str = plugin_ipc::win_current_package_sid_string_for_testing();
     REQUIRE_FALSE(sid_str.empty());
-    const std::wstring profile     = plugin_ipc::win_appcontainer_profile_name(spec.plugin_key);
+    const std::wstring profile     = plugin_ipc::win_appcontainer_profile_name(spec.plugin_key, spec.data_dir);
     const std::string  journal     = plugin_ipc::win_acl_journal_path_for_testing();
     const std::string  journal_dir = fs::path(journal).parent_path().string();
     plugin_ipc::close_parent_sandbox();
@@ -3294,6 +3388,225 @@ TEST_CASE("AppContainer sweep revokes python_home and helper ACEs outside this p
     CHECK_FALSE(journal_file_exists(journal));
 }
 
+namespace {
+
+using DeriveSid_fn = HRESULT(WINAPI*)(PCWSTR, PSID*);
+
+// The SID Windows derives from a profile name; the profile need not exist.
+std::wstring sid_of_profile_name(const std::wstring& name)
+{
+    HMODULE    userenv = ::LoadLibraryW(L"userenv.dll");
+    const auto derive  = userenv ? reinterpret_cast<DeriveSid_fn>(::GetProcAddress(userenv, "DeriveAppContainerSidFromAppContainerName")) :
+                                   nullptr;
+    PSID       sid     = nullptr;
+    if (derive == nullptr || FAILED(derive(name.c_str(), &sid)) || sid == nullptr)
+        return {};
+    LPWSTR       text = nullptr;
+    std::wstring out;
+    if (::ConvertSidToStringSidW(sid, &text) && text != nullptr) {
+        out = text;
+        ::LocalFree(text);
+    }
+    ::FreeSid(sid);
+    return out;
+}
+
+// The capability SIDs in a process's token, as text.
+std::vector<std::string> process_capability_sids(void* process)
+{
+    std::vector<std::string> out;
+    HANDLE                   token = nullptr;
+    if (!::OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &token))
+        return out;
+    DWORD size = 0;
+    ::GetTokenInformation(token, TokenCapabilities, nullptr, 0, &size);
+    std::vector<unsigned char> buffer(size);
+    if (size > 0 && ::GetTokenInformation(token, TokenCapabilities, buffer.data(), size, &size)) {
+        const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+        for (DWORD i = 0; i < groups->GroupCount; ++i) {
+            LPWSTR text = nullptr;
+            if (::ConvertSidToStringSidW(groups->Groups[i].Sid, &text) && text != nullptr) {
+                out.push_back(boost::nowide::narrow(text));
+                ::LocalFree(text);
+            }
+        }
+    }
+    ::CloseHandle(token);
+    return out;
+}
+
+bool add_inheritable_read(const std::string& path, PSID sid)
+{
+    std::wstring         wide = boost::nowide::widen(path);
+    PACL                 prev = nullptr, next = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (::GetNamedSecurityInfoW(wide.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &prev, nullptr, &sd) != ERROR_SUCCESS)
+        return false;
+    EXPLICIT_ACCESSW ea{};
+    ea.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+    ea.grfAccessMode        = SET_ACCESS;
+    ea.grfInheritance       = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    ea.Trustee.TrusteeForm  = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType  = TRUSTEE_IS_UNKNOWN;
+    ea.Trustee.ptstrName    = static_cast<LPWSTR>(sid);
+    const bool ok = ::SetEntriesInAclW(1, &ea, prev, &next) == ERROR_SUCCESS &&
+                    ::SetNamedSecurityInfoW(wide.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, next, nullptr) == ERROR_SUCCESS;
+    if (next)
+        ::LocalFree(next);
+    ::LocalFree(sd);
+    return ok;
+}
+
+} // namespace
+
+TEST_CASE("AppContainer sweep revokes what an earlier version granted under the old profile name", "[PluginSandbox][windows][acl]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+
+    ScopedDataDir      data("plugin-sandbox-old-name");
+    const std::string  key      = unique_test_plugin_key("Old_Name");
+    const std::wstring old_name = plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(key);
+    const std::wstring old_sid  = sid_of_profile_name(old_name);
+    REQUIRE_FALSE(old_sid.empty());
+    CHECK(old_sid != sid_of_profile_name(plugin_ipc::win_appcontainer_profile_name(key, data.dir.string())));
+    LocalSid package(old_sid.c_str());
+    REQUIRE(package.sid != nullptr);
+
+    // The plugin's storage and a file in it, as an earlier version left them when it was killed.
+    const fs::path storage = data.plugins_dir() / "plugin_data" / key;
+    fs::create_directories(storage);
+    std::ofstream((storage / "note.txt").string()) << "x";
+    REQUIRE(add_inheritable_read(storage.string(), package.sid));
+    REQUIRE(path_dacl_has_sid(storage.string(), package.sid));
+    REQUIRE(path_dacl_has_sid((storage / "note.txt").string(), package.sid));
+    write_acl_journal(nlohmann::json::array({
+        {{"package_sid", boost::nowide::narrow(old_sid)},
+         {"profile_name", boost::nowide::narrow(old_name)},
+         {"data_dir", data.dir.string()},
+         {"python_home", ""},
+         {"helper_dir", ""},
+         {"resources_dir", ""},
+         {"grants", nlohmann::json::array({{{"path", storage.string()},
+                                            {"permissions", 1179817},
+                                            {"inheritance", 3},
+                                            {"write", false},
+                                            {"low_label", false},
+                                            {"existing", false},
+                                            {"original_label", ""}}})}},
+    }));
+    const std::string journal = plugin_ipc::win_acl_journal_path_for_testing();
+    REQUIRE(journal_file_exists(journal));
+
+    // Starting the plugin again under its new name takes the old grant off, as start-up does.
+    SECTION("at start-up") { plugin_ipc::sweep_stale_parent_sandbox_grants(); }
+    SECTION("when the plugin starts")
+    {
+        CloseSandbox            close_guard;
+        plugin_ipc::SandboxSpec spec;
+        spec.plugin_key        = key;
+        close_guard.plugin_key = key;
+        spec.data_dir          = data.dir.string();
+        std::string error;
+        const bool  ok = plugin_ipc::prepare_parent_sandbox(spec, error);
+        INFO(error);
+        REQUIRE(ok);
+        CHECK(plugin_ipc::win_current_package_sid_string_for_testing() == sid_of_profile_name(plugin_ipc::win_appcontainer_profile_name(key, data.dir.string())));
+    }
+    CHECK_FALSE(path_dacl_has_sid(storage.string(), package.sid));
+    CHECK_FALSE(path_dacl_has_sid((storage / "note.txt").string(), package.sid));
+    CHECK_FALSE(journal_file_exists(journal));
+}
+
+TEST_CASE("AppContainer: removing a plugin leaves the profile an earlier version made for it", "[PluginSandbox][windows][OldProfile]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    using Create_fn = HRESULT(WINAPI*)(PCWSTR, PCWSTR, PCWSTR, PSID_AND_ATTRIBUTES, DWORD, PSID*);
+    using Delete_fn = HRESULT(WINAPI*)(PCWSTR);
+    HMODULE    userenv = ::LoadLibraryW(L"userenv.dll");
+    const auto create  = reinterpret_cast<Create_fn>(::GetProcAddress(userenv, "CreateAppContainerProfile"));
+    const auto remove  = reinterpret_cast<Delete_fn>(::GetProcAddress(userenv, "DeleteAppContainerProfile"));
+    REQUIRE(create != nullptr);
+    REQUIRE(remove != nullptr);
+
+    // Only ever this run's own test key.
+    const std::string  key  = unique_test_plugin_key("Old_Profile");
+    const std::wstring name = plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(key);
+    REQUIRE(name.find(L"EdgeSlicer.t.") == 0);
+    const auto make = [&] {
+        PSID          sid = nullptr;
+        const HRESULT hr  = create(name.c_str(), L"EdgeSlicer test", L"EdgeSlicer test", nullptr, 0, &sid);
+        if (sid != nullptr)
+            ::FreeSid(sid);
+        return hr;
+    };
+    REQUIRE(make() == S_OK);
+    CHECK(make() == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
+    plugin_ipc::delete_parent_sandbox_profile(key);
+    // An older EdgeSlicer may run the plugin under it, in any data folder of this Windows user.
+    CHECK(make() == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
+    CHECK(SUCCEEDED(remove(name.c_str())));
+}
+
+// The AppContainer identity a running helper really has (empty: none).
+static std::wstring package_sid_of_process(void* process)
+{
+    HANDLE token = nullptr;
+    if (process == nullptr || !::OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &token))
+        return {};
+    alignas(TOKEN_APPCONTAINER_INFORMATION) unsigned char buffer[512];
+    DWORD                                                 size = 0;
+    std::wstring                                          out;
+    if (::GetTokenInformation(token, TokenAppContainerSid, buffer, sizeof(buffer), &size)) {
+        const PSID sid  = reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(buffer)->TokenAppContainer;
+        LPWSTR     text = nullptr;
+        if (sid != nullptr && ::ConvertSidToStringSidW(sid, &text) && text != nullptr) {
+            out = text;
+            ::LocalFree(text);
+        }
+    }
+    ::CloseHandle(token);
+    return out;
+}
+
+TEST_CASE("AppContainer: a helper runs under the SID of its plugin's new profile name", "[PluginSandbox][windows][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    if (!test_os_sandbox_will_apply())
+        SKIP("OS sandbox is not applied in this environment: " + plugin_ipc::probe_os_sandbox().reason);
+    ScopedDataDir data("plugin-sandbox-token-sid");
+    fs::create_directories(data.plugins_dir());
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key  = unique_test_plugin_key("Token_Sid");
+    spec.data_dir    = data.dir.string();
+    spec.python_home = PythonInterpreter::bundled_python_home();
+    spec.plugin_root = data.plugins_dir().string();
+    ScopedSpawnedHost spawned;
+    spawned.sandbox_plugin_key = spec.plugin_key;
+    CloseSandbox close_guard{spec.plugin_key};
+    std::string  error;
+    const bool   ok = plugin_ipc::spawn_host(spawned.host, spec, error);
+    INFO("spawn error: " << error);
+    REQUIRE(ok);
+
+    const std::wstring actual = package_sid_of_process(spawned.host.process);
+    CHECK_FALSE(actual.empty());
+    CHECK(actual == sid_of_profile_name(plugin_ipc::win_appcontainer_profile_name(spec.plugin_key, spec.data_dir)));
+    CHECK(actual != sid_of_profile_name(plugin_ipc::win_legacy_appcontainer_profile_name_for_testing(spec.plugin_key)));
+
+    // It can open the shared packages of its own data folder, and no other folder's.
+    ScopedTemporaryDir other_data("plugin-sandbox-token-other");
+    const auto         caps = process_capability_sids(spawned.host.process);
+    const auto         has  = [&](const std::string& sid) { return std::find(caps.begin(), caps.end(), sid) != caps.end(); };
+    CHECK(has(plugin_ipc::shared_runtime_capability_sid()));
+    CHECK(has(plugin_ipc::data_folder_runtime_capability_sid(spec.data_dir)));
+    CHECK_FALSE(has(plugin_ipc::data_folder_runtime_capability_sid(other_data.path().string())));
+}
+
 TEST_CASE("AppContainer sweep keeps the journal session when a revoke fails", "[PluginSandbox][windows][acl]")
 {
     const auto probe = plugin_ipc::probe_os_sandbox();
@@ -3335,6 +3648,58 @@ TEST_CASE("AppContainer sweep keeps the journal session when a revoke fails", "[
     plugin_ipc::sweep_stale_parent_sandbox_grants();
     REQUIRE(journal_file_exists(journal));
     CHECK(journal_grant_path_count(journal) >= 1);
+
+    // Once the folder can be changed again the next sweep finishes, and leaves nothing behind.
+    REQUIRE(restrict_dacl_full_noninheritable(dir.string()));
+    plugin_ipc::sweep_stale_parent_sandbox_grants();
+    CHECK_FALSE(journal_file_exists(journal));
+    CHECK_FALSE(plugin_ipc::win_folder_baseline_exists_for_testing(dir.string()));
+}
+
+TEST_CASE("AppContainer: a start keeps the grants of its own name that the sweep before it could not take back",
+          "[PluginSandbox][windows][acl][takeover]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+
+    ScopedDataDir           data("plugin-sandbox-takeover");
+    ScopedTemporaryDir      tmp("orca-takeover");
+    const fs::path          dir = tmp.path() / "work";
+    fs::create_directories(dir);
+    CloseSandbox            close_guard;
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key        = unique_test_plugin_key("Takeover");
+    close_guard.plugin_key = spec.plugin_key;
+    spec.data_dir          = data.dir.string();
+    spec.write_root        = dir.string();
+    std::string error;
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec, error));
+    LocalSid          sid(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+    const std::string journal = plugin_ipc::win_acl_journal_path_for_testing();
+    REQUIRE(path_dacl_has_sid(dir.string(), sid.sid));
+    plugin_ipc::win_abandon_grants_for_testing(); // a crash
+
+    // The sweeps from here on cannot take this folder back (one also stops after 512 folders).
+    const auto listed = [&] {
+        boost::nowide::ifstream in(journal);
+        const std::string       text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        return text.find(dir.filename().string() + "\"") != std::string::npos;
+    };
+    REQUIRE(listed());
+    REQUIRE(restrict_dacl_to_modify(dir.string())); // the folder cannot be relabelled: the revoke fails
+    plugin_ipc::sweep_stale_parent_sandbox_grants();
+    REQUIRE(listed());
+
+    plugin_ipc::SandboxSpec next = spec;
+    next.write_root.clear(); // this start has no use for the folder
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(next, error));
+    CHECK(plugin_ipc::win_current_package_sid_string_for_testing() == plugin_ipc::win_last_package_sid_string_for_testing());
+    CHECK(listed());
+    REQUIRE(restrict_dacl_full_noninheritable(dir.string()));
+    plugin_ipc::close_parent_sandbox();
+    CHECK_FALSE(journal_file_exists(journal));
+    CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label(dir.string()));
 }
 
 TEST_CASE("AppContainer sweep treats a vanished grant path as already revoked", "[PluginSandbox][windows][acl]")
@@ -3354,7 +3719,7 @@ TEST_CASE("AppContainer sweep treats a vanished grant path as already revoked", 
     REQUIRE(plugin_ipc::prepare_parent_sandbox(spec, error));
     const std::wstring sid_str = plugin_ipc::win_current_package_sid_string_for_testing();
     REQUIRE_FALSE(sid_str.empty());
-    const std::wstring profile = plugin_ipc::win_appcontainer_profile_name(spec.plugin_key);
+    const std::wstring profile = plugin_ipc::win_appcontainer_profile_name(spec.plugin_key, spec.data_dir);
     plugin_ipc::close_parent_sandbox();
 
     const fs::path vanished = fs::temp_directory_path() / fs::unique_path("orca-vanished-%%%%-%%%%");
@@ -4081,6 +4446,1265 @@ TEST_CASE("Packaging: the installer's runtime ACL command adds, keeps and remove
     CHECK_FALSE(plugin_ipc::install_shared_runtime_acl((root / "missing").string(), report));
     report.clear();
     CHECK(plugin_ipc::remove_shared_runtime_acl((root / "missing").string(), report));
+}
+
+// ---- Two EdgeSlicers, two data folders, one install ----------------------------------------------
+namespace {
+struct AclRaceResult
+{
+    int refused = 0; // grant sessions that did not open
+    int lost    = 0; // sessions whose own ACE was missing somewhere in the shared tree
+    int stale   = 0; // sessions whose ACE was still somewhere in the shared tree after the close
+    std::string error;
+};
+
+// One EdgeSlicer's side: sandbox sessions for its own plugin, one after another, each with a read grant
+// on the shared folder. What a helper start needs is an ACE for its own package SID on every file.
+AclRaceResult run_acl_race_side(const fs::path& install, const char* stem, int rounds)
+{
+    ScopedDataDir           data(std::string("plugin-sandbox-race-") + stem);
+    CloseSandbox            close_guard;
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key        = unique_test_plugin_key(stem);
+    close_guard.plugin_key = spec.plugin_key;
+    spec.data_dir          = data.dir.string();
+    spec.extra_paths.push_back({install.string(), false, false});
+
+    std::vector<std::string> entries{install.string()};
+    for (fs::recursive_directory_iterator it(install), end; it != end; ++it)
+        entries.push_back(it->path().string());
+
+    AclRaceResult out;
+    for (int round = 0; round < rounds; ++round) {
+        std::string error;
+        if (!plugin_ipc::prepare_parent_sandbox(spec, error)) {
+            ++out.refused;
+            out.error = error;
+            continue;
+        }
+        LocalSid sid(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+        if (!std::all_of(entries.begin(), entries.end(), [&](const std::string& p) { return path_dacl_has_sid(p, sid.sid); }))
+            ++out.lost;
+        plugin_ipc::close_parent_sandbox();
+        if (std::any_of(entries.begin(), entries.end(), [&](const std::string& p) { return path_dacl_has_sid(p, sid.sid); }))
+            ++out.stale;
+    }
+    return out;
+}
+
+constexpr const char* k_acl_race_env    = "EDGE_TEST_ACL_RACE_DIR";
+constexpr int         k_acl_race_rounds = 25;
+
+bool wait_for_path(const fs::path& path, std::chrono::seconds limit)
+{
+    const auto                deadline = std::chrono::steady_clock::now() + limit;
+    boost::system::error_code ec;
+    while (!fs::exists(path, ec)) {
+        if (std::chrono::steady_clock::now() > deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+} // namespace
+
+// Hidden: started by the case below in a second process of this test program.
+TEST_CASE("AppContainer ACL race: the other EdgeSlicer", "[.][acl_race_child]")
+{
+    const char* dir = std::getenv(k_acl_race_env);
+    if (dir == nullptr || *dir == '\0')
+        SKIP("only for the two-process case");
+    const fs::path base(dir);
+    std::ofstream((base / "ready").string()) << "1";
+    REQUIRE(wait_for_path(base / "go", std::chrono::seconds(30)));
+    const AclRaceResult r = run_acl_race_side(base / "install", "Race_B", k_acl_race_rounds);
+    nlohmann::json      j = {{"refused", r.refused}, {"lost", r.lost}, {"stale", r.stale}, {"error", r.error}};
+    std::ofstream((base / "result.tmp").string()) << j.dump();
+    fs::rename(base / "result.tmp", base / "result.json");
+}
+
+TEST_CASE("AppContainer ACLs: two EdgeSlicers with two data folders do not lose each other's grants on one install",
+          "[PluginSandbox][windows][acl][acl_race][slow]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    ScopedTemporaryDir tmp("orca-acl-race");
+    const fs::path     base    = tmp.path();
+    const fs::path     install = base / "install";
+    for (int d = 0; d < 10; ++d) {
+        const fs::path sub = install / ("folder" + std::to_string(d));
+        fs::create_directories(sub);
+        for (int f = 0; f < 20; ++f)
+            std::ofstream((sub / ("file" + std::to_string(f) + ".dll")).string()) << "x";
+    }
+
+    wchar_t exe[MAX_PATH * 4] = {};
+    REQUIRE(::GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe))) > 0);
+    std::wstring line = L"\"" + std::wstring(exe) + L"\" [acl_race_child]";
+    REQUIRE(::SetEnvironmentVariableW(boost::nowide::widen(k_acl_race_env).c_str(), base.wstring().c_str()));
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    const BOOL started = ::CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    ::SetEnvironmentVariableW(boost::nowide::widen(k_acl_race_env).c_str(), nullptr);
+    REQUIRE(started);
+    struct Child
+    {
+        PROCESS_INFORMATION& pi;
+        ~Child()
+        {
+            if (::WaitForSingleObject(pi.hProcess, 60000) != WAIT_OBJECT_0)
+                ::TerminateProcess(pi.hProcess, 1); // our own child only
+            ::CloseHandle(pi.hThread);
+            ::CloseHandle(pi.hProcess);
+        }
+    } child{pi};
+    REQUIRE(wait_for_path(base / "ready", std::chrono::seconds(60)));
+    std::ofstream((base / "go").string()) << "1";
+
+    const AclRaceResult a = run_acl_race_side(install, "Race_A", k_acl_race_rounds);
+    REQUIRE(wait_for_path(base / "result.json", std::chrono::seconds(60)));
+    std::ifstream in((base / "result.json").string());
+    const auto    b = nlohmann::json::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    INFO("this process: refused " << a.refused << " lost " << a.lost << " stale " << a.stale << " " << a.error);
+    INFO("other process: " << b.dump());
+    CHECK(a.refused == 0);
+    CHECK(a.lost == 0);
+    CHECK(a.stale == 0);
+    CHECK(b.value("refused", -1) == 0);
+    CHECK(b.value("lost", -1) == 0);
+    CHECK(b.value("stale", -1) == 0);
+}
+
+namespace {
+// Another EdgeSlicer that holds a named lock: a thread of this process (a mutex belongs to a thread).
+class LockHolder
+{
+public:
+    explicit LockHolder(const std::wstring& name)
+    {
+        m_thread = std::thread([this, name] {
+            HANDLE mutex = ::CreateMutexExW(nullptr, name.c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
+            m_holding    = mutex != nullptr && ::WaitForSingleObject(mutex, 5000) == WAIT_OBJECT_0;
+            ::SetEvent(m_held);
+            ::WaitForSingleObject(m_let_go, 60000);
+            if (m_release && m_holding)
+                ::ReleaseMutex(mutex);
+            // Not released: the thread ends as the owner, as a killed EdgeSlicer does.
+            if (mutex)
+                ::CloseHandle(mutex);
+        });
+        ::WaitForSingleObject(m_held, 10000);
+    }
+    ~LockHolder()
+    {
+        let_go(true);
+        ::CloseHandle(m_held);
+        ::CloseHandle(m_let_go);
+    }
+    bool holding() const { return m_holding; }
+    void let_go(bool release)
+    {
+        if (!m_thread.joinable())
+            return;
+        m_release = release;
+        ::SetEvent(m_let_go);
+        m_thread.join();
+    }
+
+private:
+    HANDLE            m_held    = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE            m_let_go  = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::atomic<bool> m_holding{false};
+    std::atomic<bool> m_release{true};
+    std::thread       m_thread;
+};
+
+struct ScopedAclWait
+{
+    explicit ScopedAclWait(unsigned ms) { plugin_ipc::win_set_acl_wait_for_testing(ms); }
+    ~ScopedAclWait() { plugin_ipc::win_set_acl_wait_for_testing(0); }
+};
+
+double seconds_of(const std::function<void()>& what)
+{
+    const auto start = std::chrono::steady_clock::now();
+    what();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+} // namespace
+
+TEST_CASE("AppContainer shared packages: a data folder's own capability opens them, not the one every data folder has",
+          "[PluginSandbox][windows][acl][profile_folder]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    ScopedDataDir      data("plugin-sandbox-packages-cap");
+    ScopedTemporaryDir other("plugin-sandbox-packages-other");
+    ScopedTemporaryDir install("plugin-sandbox-packages-install");
+    LocalSid           everyone(boost::nowide::widen(plugin_ipc::shared_runtime_capability_sid()).c_str());
+    LocalSid           mine(boost::nowide::widen(plugin_ipc::data_folder_runtime_capability_sid(data.dir.string())).c_str());
+    REQUIRE(everyone.sid != nullptr);
+    REQUIRE(mine.sid != nullptr);
+    CHECK(plugin_ipc::data_folder_runtime_capability_sid(data.dir.string()) !=
+          plugin_ipc::data_folder_runtime_capability_sid(other.path().string()));
+
+    const fs::path packages = data.dir / "python" / "packages";
+    const fs::path file     = packages / "module.py";
+    write_text(file, "x");
+    write_text(install.path() / "app.dll", "x");
+    // As an earlier version left it.
+    REQUIRE(add_inheritable_read(packages.string(), everyone.sid));
+    REQUIRE(path_dacl_has_sid(file.string(), everyone.sid));
+
+    CloseSandbox            close_guard;
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key        = unique_test_plugin_key("Packages_Cap");
+    close_guard.plugin_key = spec.plugin_key;
+    spec.data_dir          = data.dir.string();
+    spec.extra_paths       = {{packages.string(), false}, {install.path().string(), false}};
+    spec.shared_runtime_paths = {packages.string(), install.path().string()};
+    std::string error;
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec, error));
+    for (const fs::path& p : {packages, file}) {
+        INFO(p.string());
+        CHECK(path_dacl_has_sid(p.string(), mine.sid));
+        CHECK_FALSE(path_dacl_has_sid(p.string(), everyone.sid));
+    }
+    CHECK(path_dacl_has_sid((install.path() / "app.dll").string(), everyone.sid));
+    CHECK_FALSE(path_dacl_has_sid((install.path() / "app.dll").string(), mine.sid));
+    // Once: the next start finds it there.
+    const std::uint64_t writes = plugin_ipc::shared_runtime_ace_writes_for_testing();
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec, error));
+    CHECK(plugin_ipc::shared_runtime_ace_writes_for_testing() == writes);
+}
+
+// ---- The same plugin in two EdgeSlicers ---------------------------------------------------------
+namespace {
+constexpr const char* k_two_apps_env = "EDGE_TEST_TWO_APPS_DIR";
+
+// What one EdgeSlicer grants one plugin: its own folders in the data folder, and a folder of the user.
+plugin_ipc::SandboxSpec two_apps_spec(const std::string& key, const fs::path& data, const fs::path& user_folder, const fs::path& python)
+{
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key  = key;
+    spec.data_dir    = data.string();
+    spec.python_home = python.string();
+    spec.plugin_root = (data / "orca_plugins" / key).string();
+    spec.extra_paths = {{(data / "plugin_host").string(), true, true},
+                        {(data / "orca_plugins" / "plugin_data" / key).string(), true, true, false, /*own_storage=*/true},
+                        {user_folder.string(), true, true, /*fail_closed_low=*/true}};
+    const std::string packages = (data / "python" / "packages").string();
+    if (fs::exists(packages)) {
+        spec.extra_paths.push_back({packages, false});
+        spec.shared_runtime_paths = {packages};
+    }
+    return spec;
+}
+
+// A second EdgeSlicer: this test program again, with one sandbox session it opens and closes on request.
+class OtherEdgeSlicer
+{
+public:
+    OtherEdgeSlicer(const fs::path& dir, const std::string& key, const fs::path& data, const fs::path& user_folder, const fs::path& python)
+        : m_dir(dir)
+    {
+        fs::create_directories(dir);
+        nlohmann::json j = {{"key", key}, {"data", data.string()}, {"user_folder", user_folder.string()}, {"python", python.string()}};
+        std::ofstream((dir / "spec.json").string()) << j.dump();
+        wchar_t exe[MAX_PATH * 4] = {};
+        ::GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+        std::wstring line = L"\"" + std::wstring(exe) + L"\" [two_apps_child]";
+        ::SetEnvironmentVariableW(boost::nowide::widen(k_two_apps_env).c_str(), dir.wstring().c_str());
+        STARTUPINFOW si{};
+        si.cb   = sizeof(si);
+        m_alive = ::CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &m_pi) != 0;
+        ::SetEnvironmentVariableW(boost::nowide::widen(k_two_apps_env).c_str(), nullptr);
+    }
+    ~OtherEdgeSlicer()
+    {
+        if (!m_alive)
+            return;
+        kill();
+    }
+    // The package SID of its session, empty when it could not open one.
+    std::wstring open()
+    {
+        std::ofstream((m_dir / "open").string()) << "1";
+        if (!m_alive || !wait_for_path(m_dir / "opened", std::chrono::seconds(60))) {
+            error = "no answer from the second process";
+            return {};
+        }
+        // The name shows up a moment before the rename lets go of the file: read until both lines are there.
+        for (int i = 0; i < 1000; ++i) {
+            std::ifstream in((m_dir / "opened").string());
+            std::string   sid;
+            if (std::getline(in, sid) && std::getline(in, error))
+                return boost::nowide::widen(sid);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        error = "the second process's answer cannot be read";
+        return {};
+    }
+    // Its helper stays, another plugin of it has the folder permissions now.
+    bool park()
+    {
+        std::ofstream((m_dir / "park").string()) << "1";
+        return m_alive && wait_for_path(m_dir / "parked", std::chrono::seconds(60));
+    }
+    bool close()
+    {
+        std::ofstream((m_dir / "close").string()) << "1";
+        const bool ok = m_alive && ::WaitForSingleObject(m_pi.hProcess, 60000) == WAIT_OBJECT_0;
+        kill();
+        return ok && fs::exists(m_dir / "closed");
+    }
+    void kill()
+    {
+        if (!m_alive)
+            return;
+        ::TerminateProcess(m_pi.hProcess, 1); // our own child only
+        ::WaitForSingleObject(m_pi.hProcess, 10000);
+        ::CloseHandle(m_pi.hThread);
+        ::CloseHandle(m_pi.hProcess);
+        m_alive = false;
+    }
+    std::string error;
+
+private:
+    fs::path            m_dir;
+    PROCESS_INFORMATION m_pi{};
+    bool                m_alive = false;
+};
+
+// What the plugin's helper needs that it does not have (empty: nothing). `helper_files` were written by a
+// helper in the user folder.
+std::string missing_access(const plugin_ipc::SandboxSpec& spec, const std::wstring& sid_text, const std::vector<fs::path>& helper_files)
+{
+    LocalSid    sid(sid_text.c_str());
+    std::string out;
+    const auto  need = [&](const std::string& path, bool write) {
+        if (!path_dacl_has_sid(path, sid.sid))
+            out += " no entry on " + path + ";";
+        if (write && !plugin_ipc::win_path_has_low_integrity_label(path))
+            out += " not writable (label): " + path + ";";
+    };
+    need(spec.python_home, false);
+    need(spec.data_dir, false);
+    need(spec.plugin_root, false);
+    need(spec.plugin_root + "\\plugin.py", false);
+    for (const auto& p : spec.extra_paths)
+        need(p.path, p.write);
+    for (const fs::path& file : helper_files)
+        need(file.string(), true);
+    return out;
+}
+} // namespace
+
+// Hidden: the second EdgeSlicer of the cases below.
+TEST_CASE("AppContainer: the same plugin in the other EdgeSlicer", "[.][two_apps_child]")
+{
+    const char* env = std::getenv(k_two_apps_env);
+    if (env == nullptr || *env == '\0')
+        SKIP("only for the two-process cases");
+    const fs::path dir(env);
+    std::ifstream  in((dir / "spec.json").string());
+    const auto     j = nlohmann::json::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    plugin_ipc::set_test_only_plugin_keys_for_testing(true);
+    set_data_dir(j["data"].get<std::string>());
+    const auto spec = two_apps_spec(j["key"], j["data"].get<std::string>(), j["user_folder"].get<std::string>(), j["python"].get<std::string>());
+    REQUIRE(wait_for_path(dir / "open", std::chrono::seconds(60)));
+    std::string error;
+    const bool  ok = plugin_ipc::prepare_parent_sandbox(spec, error);
+    std::ofstream((dir / "opened.tmp").string())
+        << (ok ? boost::nowide::narrow(plugin_ipc::win_current_package_sid_string_for_testing()) : std::string()) << "\n" << error << "\n";
+    fs::rename(dir / "opened.tmp", dir / "opened");
+    REQUIRE(ok);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
+    while (!fs::exists(dir / "close") && !fs::exists(dir / "park") && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::string profile;
+    if (fs::exists(dir / "park")) {
+        REQUIRE(plugin_ipc::hold_parent_sandbox_profile(profile, error));
+        plugin_ipc::close_parent_sandbox();
+        std::ofstream((dir / "parked").string()) << "1";
+    }
+    REQUIRE(wait_for_path(dir / "close", std::chrono::seconds(300)));
+    plugin_ipc::close_parent_sandbox();
+    plugin_ipc::release_parent_sandbox_profile(profile);
+    std::ofstream((dir / "closed").string()) << "1";
+}
+
+TEST_CASE("AppContainer: closing one of two EdgeSlicers leaves the same plugin in the other its access, and the last one leaves nothing",
+          "[PluginSandbox][windows][acl][two_apps][slow]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+
+    enum class Folders { SameData, TwoData, TwoDataNested };
+    enum class End { ThisFirst, OtherFirst, OtherCrashes, ThisTimesOut };
+    const Folders folders         = GENERATE(Folders::SameData, Folders::TwoData, Folders::TwoDataNested);
+    const End     end             = GENERATE(End::ThisFirst, End::OtherFirst, End::OtherCrashes, End::ThisTimesOut);
+    const bool    other_opens_first = GENERATE(false, true);
+    INFO((folders == Folders::SameData ? "one data folder" : folders == Folders::TwoData ? "two data folders" : "two data folders, nested user folders")
+         << (other_opens_first ? ", the other opens first" : ", this one opens first")
+         << (end == End::ThisFirst    ? ", this one closes first" :
+             end == End::OtherFirst   ? ", the other closes first" :
+             end == End::OtherCrashes ? ", the other crashes" :
+                                        ", this one runs out of time closing"));
+
+    ScopedDataDir      data_a("plugin-sandbox-two-a");
+    ScopedTemporaryDir second("plugin-sandbox-two-b");
+    ScopedTemporaryDir shared("plugin-sandbox-two-shared");
+    const std::string  key    = unique_test_plugin_key("Two_Apps");
+    const fs::path     a      = data_a.dir;
+    const fs::path     b      = folders == Folders::SameData ? a : second.path();
+    const fs::path     user_a = shared.path() / "models";
+    const fs::path     user_b = folders == Folders::TwoDataNested ? user_a / "inner" : user_a;
+    const fs::path     python = shared.path() / "python";
+    write_text(python / "python.dll", "x");
+    write_text(user_b / "mine.stl", "x");
+    for (const fs::path& data : {a, b}) {
+        write_text(data / "orca_plugins" / key / "plugin.py", "x");
+        write_text(data / "plugin_host" / "old.txt", "x");
+        write_text(data / "orca_plugins" / "plugin_data" / key / "note.txt", "x");
+    }
+    const plugin_ipc::SandboxSpec spec_a = two_apps_spec(key, a, user_a, python);
+    const plugin_ipc::SandboxSpec spec_b = two_apps_spec(key, b, user_b, python);
+    std::vector<fs::path>         all;
+    for (const fs::path& top : {a, b, shared.path()})
+        for (fs::recursive_directory_iterator it(top), stop; it != stop; ++it)
+            all.push_back(it->path());
+    std::map<std::string, std::string> before;
+    for (const auto* spec : {&spec_a, &spec_b})
+        for (const auto& p : spec->extra_paths)
+            before[p.path] = path_dacl_sddl(p.path);
+
+    CloseSandbox    close_guard{key};
+    OtherEdgeSlicer other(shared.path() / "other", key, b, user_b, python);
+    std::string     error;
+    std::wstring    sid_a, sid_b;
+    const auto      open_a = [&] {
+        if (plugin_ipc::prepare_parent_sandbox(spec_a, error))
+            sid_a = plugin_ipc::win_current_package_sid_string_for_testing();
+    };
+    if (other_opens_first) {
+        sid_b = other.open();
+        open_a();
+    } else {
+        open_a();
+        sid_b = other.open();
+    }
+    INFO("this: " << error << " other: " << other.error);
+    REQUIRE_FALSE(sid_a.empty());
+    REQUIRE_FALSE(sid_b.empty());
+    CHECK(sid_a != sid_b);
+
+    // A file a helper wrote while both run.
+    const fs::path written = user_b / "from_helper.txt";
+    write_text(written, "x");
+    all.push_back(written);
+    REQUIRE(plugin_ipc::win_apply_low_integrity_label_for_testing(written.string()));
+    CHECK(missing_access(spec_a, sid_a, {written}) == "");
+    CHECK(missing_access(spec_b, sid_b, {written}) == "");
+    // Nothing of the other data folder.
+    if (folders != Folders::SameData) {
+        LocalSid package_a(sid_a.c_str()), package_b(sid_b.c_str());
+        for (fs::recursive_directory_iterator it(b), stop; it != stop; ++it)
+            CHECK_FALSE(path_dacl_has_sid(it->path().string(), package_a.sid));
+        for (fs::recursive_directory_iterator it(a), stop; it != stop; ++it)
+            CHECK_FALSE(path_dacl_has_sid(it->path().string(), package_b.sid));
+    }
+
+    if (end == End::ThisFirst) {
+        plugin_ipc::close_parent_sandbox();
+        CHECK(missing_access(spec_b, sid_b, {written}) == "");
+        CHECK(other.close());
+    } else if (end == End::OtherFirst) {
+        CHECK(other.close());
+        CHECK(missing_access(spec_a, sid_a, {written}) == "");
+        plugin_ipc::close_parent_sandbox();
+    } else if (end == End::OtherCrashes) {
+        other.kill();
+        CHECK(missing_access(spec_a, sid_a, {written}) == "");
+        plugin_ipc::close_parent_sandbox();
+        // The next start on the crashed one's data folder.
+        set_data_dir(b.string());
+        plugin_ipc::sweep_stale_parent_sandbox_grants();
+        plugin_ipc::delete_parent_sandbox_profile(key); // the killed one could not: this run's own test key
+        set_data_dir(a.string());
+    } else {
+        struct RealLockAgain
+        {
+            ~RealLockAgain() { plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L""); }
+        } real_lock_again;
+        const std::wstring name = L"Local\\edge_test_two_apps_" + std::to_wstring(::GetCurrentProcessId());
+        plugin_ipc::win_set_acl_edit_mutex_name_for_testing(name);
+        {
+            LockHolder holder(name);
+            REQUIRE(holder.holding());
+            ScopedAclWait wait(300);
+            plugin_ipc::close_parent_sandbox();
+        }
+        plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L"");
+        CHECK(missing_access(spec_b, sid_b, {written}) == "");
+        CHECK(other.close());
+        plugin_ipc::sweep_stale_parent_sandbox_grants(); // the next start of this one
+    }
+
+    LocalSid package_a(sid_a.c_str()), package_b(sid_b.c_str());
+    for (const fs::path& path : all) {
+        INFO(path.string());
+        CHECK_FALSE(path_dacl_has_sid(path.string(), package_a.sid));
+        CHECK_FALSE(path_dacl_has_sid(path.string(), package_b.sid));
+    }
+    for (const auto& [path, dacl] : before) {
+        INFO(path);
+        CHECK(path_dacl_sddl(path) == dacl);
+        CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label(path));
+    }
+    CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label(written.string()));
+    CHECK(path_current_user_can_rw(written.string()));
+    for (const fs::path& data : {a, b})
+        CHECK_FALSE(journal_file_exists((data / "plugin_host_acl" / "acl_journal.json").string()));
+    CHECK_FALSE(plugin_ipc::win_folder_baseline_exists_for_testing(user_a.string()));
+    CHECK_FALSE(plugin_ipc::win_folder_baseline_exists_for_testing(user_b.string()));
+}
+
+TEST_CASE("AppContainer: removing a plugin leaves the profile another EdgeSlicer runs it under", "[PluginSandbox][windows][acl][two_apps]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    ScopedDataDir      data("plugin-sandbox-two-remove");
+    ScopedTemporaryDir shared("plugin-sandbox-two-remove-shared");
+    const std::string  key     = unique_test_plugin_key("Two_Remove");
+    const fs::path     user_rw = shared.path() / "models";
+    const fs::path     python  = shared.path() / "python";
+    write_text(python / "python.dll", "x");
+    write_text(user_rw / "mine.stl", "x");
+    write_text(data.dir / "orca_plugins" / key / "plugin.py", "x");
+    fs::create_directories(data.dir / "orca_plugins" / "plugin_data" / key);
+    fs::create_directories(data.dir / "plugin_host");
+
+    OtherEdgeSlicer other(shared.path() / "other", key, data.dir, user_rw, python);
+    REQUIRE_FALSE(other.open().empty());
+    REQUIRE(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
+    plugin_ipc::delete_parent_sandbox_profile(key);
+    CHECK(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
+    // Nor while the helper there has no folder permissions, because another plugin runs.
+    REQUIRE(other.park());
+    CHECK_FALSE(journal_file_exists((data.dir / "plugin_host_acl" / "acl_journal.json").string()));
+    plugin_ipc::delete_parent_sandbox_profile(key);
+    CHECK(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
+
+    // Once that EdgeSlicer is gone, a removal takes the profile too.
+    other.kill();
+    plugin_ipc::sweep_stale_parent_sandbox_grants();
+    plugin_ipc::delete_parent_sandbox_profile(key);
+    CHECK_FALSE(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
+}
+
+TEST_CASE("AppContainer: a running helper keeps the identity it was started with, and no other EdgeSlicer gets that one",
+          "[PluginSandbox][windows][acl][two_apps][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    if (!test_os_sandbox_will_apply())
+        SKIP("OS sandbox is not applied in this environment: " + plugin_ipc::probe_os_sandbox().reason);
+
+    // Plugin F and plugin S in this EdgeSlicer, F also in others on the same data folder.
+    ScopedDataDir      data("plugin-sandbox-keep-slot");
+    ScopedTemporaryDir shared("plugin-sandbox-keep-slot-shared");
+    const std::string  key_f   = unique_test_plugin_key("Keep_Slot_F");
+    const std::string  key_s   = unique_test_plugin_key("Keep_Slot_S");
+    const fs::path     user_f  = shared.path() / "models";
+    const fs::path     user_s  = shared.path() / "other_models";
+    const fs::path     python  = PythonInterpreter::bundled_python_home();
+    const std::string  journal = (data.dir / "plugin_host_acl" / "acl_journal.json").string();
+    for (const std::string& key : {key_f, key_s}) {
+        write_text(data.dir / "orca_plugins" / key / "plugin.py", "x");
+        write_text(data.dir / "orca_plugins" / "plugin_data" / key / "note.txt", "x");
+    }
+    write_text(user_f / "mine.stl", "x");
+    fs::create_directories(user_s);
+    fs::create_directories(data.dir / "plugin_host");
+    plugin_ipc::SandboxSpec spec_f = two_apps_spec(key_f, data.dir, user_f, python);
+    plugin_ipc::SandboxSpec spec_s = two_apps_spec(key_s, data.dir, user_s, python);
+    spec_f.shared_runtime_paths.push_back(spec_f.python_home); // the permanent entry, as in the app
+    spec_s.shared_runtime_paths.push_back(spec_s.python_home);
+    const std::string note   = (data.dir / "orca_plugins" / "plugin_data" / key_f / "note.txt").string();
+    const std::string code   = (data.dir / "orca_plugins" / key_f / "plugin.py").string();
+    const std::string model  = (user_f / "mine.stl").string();
+    const std::string before = path_dacl_sddl(user_f.string());
+    const auto        reachable_by = [&](const std::wstring& sid_text) {
+        LocalSid    sid(sid_text.c_str());
+        std::string out;
+        for (const auto& [name, path] : {std::pair<std::string, std::string>("note ", note), {"code ", code}, {"model ", model}})
+            if (path_dacl_has_sid(path, sid.sid))
+                out += name;
+        return out;
+    };
+
+    std::string error;
+    const auto  must = [&](bool ok) {
+        INFO("error: " << error);
+        REQUIRE(ok);
+    };
+    OtherEdgeSlicer first(shared.path() / "first", key_f, data.dir, user_f, python);
+    const auto      sid_first = first.open();
+    INFO("first: " << first.error);
+    REQUIRE_FALSE(sid_first.empty());
+
+    ScopedSpawnedHost f, s;
+    f.sandbox_plugin_key = key_f;
+    s.sandbox_plugin_key = key_s;
+    CloseSandbox close_f{key_f}, close_s{key_s};
+    must(plugin_ipc::spawn_host(f.host, spec_f, error));
+    const std::wstring sid_f = package_sid_of_process(f.host.process);
+    REQUIRE_FALSE(sid_f.empty());
+    CHECK(sid_f != sid_first);
+    CHECK(reachable_by(sid_f) == "note code model ");
+
+    // S runs: F is parked, without permissions. The first EdgeSlicer ends.
+    must(plugin_ipc::spawn_host(s.host, spec_s, error));
+    CHECK(reachable_by(sid_f) == "");
+    CHECK(first.close());
+
+    SECTION("F runs again")
+    {
+        // In between the first identity is free. F's helper cannot change to it.
+        must(plugin_ipc::regrant_host_sandbox(f.host, spec_f, error));
+        CHECK(package_sid_of_process(f.host.process) == sid_f);
+        CHECK(plugin_ipc::win_current_package_sid_string_for_testing() == sid_f);
+        CHECK(reachable_by(sid_f) == "note code model ");
+        CHECK(reachable_by(sid_first) == "");
+        // Back and forth, once more.
+        must(plugin_ipc::regrant_host_sandbox(s.host, spec_s, error));
+        CHECK(reachable_by(sid_f) == "");
+        must(plugin_ipc::regrant_host_sandbox(f.host, spec_f, error));
+        CHECK(reachable_by(sid_f) == "note code model ");
+        plugin_ipc::kill_host(s.host);
+        plugin_ipc::close_host_keep_grants(s.host);
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host(f.host);
+    }
+    SECTION("other EdgeSlicers start F while it is parked here")
+    {
+        OtherEdgeSlicer second(shared.path() / "second", key_f, data.dir, user_f, python);
+        OtherEdgeSlicer third(shared.path() / "third", key_f, data.dir, user_f, python);
+        const auto      sid_second = second.open();
+        const auto      sid_third  = third.open();
+        INFO("second: " << second.error << " third: " << third.error);
+        REQUIRE_FALSE(sid_second.empty());
+        REQUIRE_FALSE(sid_third.empty());
+        CHECK(sid_second == sid_first); // free again
+        CHECK(sid_third != sid_f);
+        CHECK(sid_third != sid_second);
+        CHECK(reachable_by(sid_f) == "");
+        must(plugin_ipc::regrant_host_sandbox(f.host, spec_f, error));
+        CHECK(reachable_by(sid_f) == "note code model ");
+        CHECK(second.close());
+        CHECK(third.close());
+        CHECK(reachable_by(sid_f) == "note code model ");
+        CHECK(reachable_by(sid_second) == "");
+        CHECK(reachable_by(sid_third) == "");
+        plugin_ipc::kill_host(s.host);
+        plugin_ipc::close_host_keep_grants(s.host);
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host(f.host);
+    }
+    SECTION("F's helper ends while it is parked, and starts again")
+    {
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host_keep_grants(f.host);
+        must(plugin_ipc::spawn_host(f.host, spec_f, error));
+        const std::wstring again = package_sid_of_process(f.host.process);
+        CHECK(again == sid_first); // a new helper takes the first free one
+        CHECK(reachable_by(again) == "note code model ");
+        CHECK(reachable_by(sid_f) == "");
+        // The one it had is free for others.
+        OtherEdgeSlicer second(shared.path() / "second", key_f, data.dir, user_f, python);
+        CHECK(second.open() == sid_f);
+        CHECK(second.close());
+        plugin_ipc::kill_host(s.host);
+        plugin_ipc::close_host_keep_grants(s.host);
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host(f.host);
+    }
+    SECTION("the hold ends with the helper, not with EdgeSlicer's part of it")
+    {
+        // What a crash of this EdgeSlicer leaves for a moment: its own handle is gone, the helper's is not.
+        const std::string profile = f.host.sandbox_profile;
+        plugin_ipc::release_parent_sandbox_profile(profile);
+        OtherEdgeSlicer second(shared.path() / "second", key_f, data.dir, user_f, python);
+        OtherEdgeSlicer third(shared.path() / "third", key_f, data.dir, user_f, python);
+        CHECK(second.open() == sid_first);
+        const auto sid_third = third.open();
+        CHECK_FALSE(sid_third.empty());
+        CHECK(sid_third != sid_f);
+        CHECK(third.close());
+        CHECK(second.close());
+        plugin_ipc::kill_host(f.host);
+        plugin_ipc::close_host_keep_grants(f.host);
+        plugin_ipc::kill_host(s.host);
+        plugin_ipc::close_host(s.host);
+    }
+
+    // Nothing is left.
+    CHECK(reachable_by(sid_f) == "");
+    CHECK(reachable_by(sid_first) == "");
+    CHECK(path_dacl_sddl(user_f.string()) == before);
+    CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label(user_f.string()));
+    CHECK_FALSE(journal_file_exists(journal));
+    CHECK_FALSE(plugin_ipc::win_folder_baseline_exists_for_testing(user_f.string()));
+}
+
+TEST_CASE("AppContainer: a plugin with a window keeps its files when another plugin ran and the first EdgeSlicer closed",
+          "[PluginSandbox][windows][acl][two_apps][Python][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    if (!test_os_sandbox_will_apply())
+        SKIP("OS sandbox is not applied in this environment: " + plugin_ipc::probe_os_sandbox().reason);
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir      data("plugin-sandbox-keep-slot-run");
+    ScopedTemporaryDir shared("plugin-sandbox-keep-slot-run-shared");
+    const std::string  key_f  = "Keep_Run_F";
+    const std::string  key_s  = "Keep_Run_S";
+    const fs::path     python = shared.path() / "python";
+    write_text(python / "python.dll", "x");
+    fs::create_directories(shared.path() / "models");
+    for (const std::string& key : {key_f, key_s}) {
+        std::string source = R"PY(# /// script
+# requires-python = ">=3.12"
+# requires-orca-api = "1.0.0"
+#
+# [tool.orcaslicer.plugin]
+# name = "Keep Run"
+# type = "script"
+# ///
+import os, orca
+class Echo(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "__KEY__"
+    def execute(self):
+        note = r'''__STORAGE__\note.txt'''
+        with open(note, "a", encoding="utf-8") as f:
+            f.write("+")
+        with open(note, encoding="utf-8") as f:
+            return orca.ExecutionResult.success("%d %s" % (os.getpid(), f.read()))
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Echo)
+)PY";
+        const fs::path storage = data.dir / "orca_plugins" / "plugin_data" / key;
+        fs::create_directories(storage);
+        write_plugin(data, key, replace_all(replace_all(source, "__STORAGE__", storage.string()), "__KEY__", key));
+    }
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    for (const std::string& key : {key_f, key_s}) {
+        const bool loaded = load_and_wait(manager, key, error);
+        INFO("load: " << error);
+        REQUIRE(loaded);
+    }
+    struct Windowed
+    {
+        explicit Windowed(const std::string& key) { plugin_ipc::PluginHostClient::set_windowed_plugin_for_testing(key); }
+        ~Windowed() { plugin_ipc::PluginHostClient::set_windowed_plugin_for_testing(std::string()); }
+    } windowed(key_f);
+    const auto run = [&](const std::string& key) {
+        const auto done = wait_for_script(manager, key, key);
+        return done.error.empty() ? done.result.message : "error: " + done.error + " " + done.result.message;
+    };
+
+    OtherEdgeSlicer other(shared.path() / "other", key_f, data.dir, shared.path() / "models", python);
+    const auto      sid_other = other.open();
+    INFO("other: " << other.error);
+    REQUIRE_FALSE(sid_other.empty());
+    const std::string first = run(key_f);
+    REQUIRE(first.size() > 2);
+    REQUIRE(first.substr(first.size() - 2) == " +");
+    const std::string pid = first.substr(0, first.size() - 2);
+    CHECK(plugin_ipc::win_last_package_sid_string_for_testing() != sid_other);
+    CHECK(run(key_s).find(" +") != std::string::npos);
+    CHECK(other.close());
+    CHECK(run(key_f) == pid + " ++"); // the same helper
+    CHECK(run(key_s).find(" ++") != std::string::npos);
+    CHECK(run(key_f) == pid + " +++");
+
+    plugin_ipc::PluginHostClient::instance().shutdown();
+    CHECK_FALSE(journal_file_exists((data.dir / "plugin_host_acl" / "acl_journal.json").string()));
+}
+
+TEST_CASE("AppContainer: a running plugin still reads and writes its files after the same plugin closed in another EdgeSlicer",
+          "[PluginSandbox][windows][acl][two_apps][Python][slow]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const bool same_data = GENERATE(true, false);
+    INFO((same_data ? "one data folder" : "two data folders"));
+    const std::string  key = "Sandbox_TwoApps";
+    ScopedDataDir      data("plugin-sandbox-two-run");
+    ScopedTemporaryDir second("plugin-sandbox-two-run-b");
+    ScopedTemporaryDir shared("plugin-sandbox-two-run-shared");
+    const fs::path     b       = same_data ? data.dir : second.path();
+    const fs::path     user_rw = shared.path() / "models";
+    const fs::path     python  = shared.path() / "python";
+    fs::create_directories(user_rw);
+    write_text(python / "python.dll", "x");
+    for (const fs::path& d : {data.dir, b})
+        fs::create_directories(d / "orca_plugins" / "plugin_data" / key);
+    fs::create_directories(b / "orca_plugins" / key);
+    const fs::path storage = data.dir / "orca_plugins" / "plugin_data" / key;
+    // Kept from an earlier version, whose helper ran under another name.
+    write_text(storage / "note.txt", "kept");
+    REQUIRE(plugin_ipc::win_apply_low_integrity_label_for_testing((storage / "note.txt").string()));
+
+    // The other data folder's copy of the plugin has these; its EdgeSlicer grants them to its own helper.
+    const fs::path their_note    = b / "orca_plugins" / "plugin_data" / key / "theirs.txt";
+    const fs::path their_package = b / "python" / "packages" / "theirs.py";
+    if (!same_data) {
+        write_text(their_note, "theirs");
+        write_text(their_package, "x");
+    }
+
+    std::string source = R"PY(# /// script
+# requires-python = ">=3.12"
+# requires-orca-api = "1.0.0"
+#
+# [tool.orcaslicer.plugin]
+# name = "Two Apps"
+# type = "script"
+# ///
+import ctypes, orca
+from ctypes import wintypes
+# Straight to Windows, past the checks EdgeSlicer adds in Python.
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.CreateFileW.restype = wintypes.HANDLE
+k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+k32.CloseHandle.argtypes = [wintypes.HANDLE]
+def attempt(path, access):
+    h = k32.CreateFileW(path, access, 7, None, 3, 0, None)
+    if h == wintypes.HANDLE(-1).value:
+        return "err%d" % ctypes.get_last_error()
+    k32.CloseHandle(h)
+    return "ok"
+READ, WRITE = 0x80000000, 0x40000000
+class Reach(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "Reach"
+    def execute(self):
+        return orca.ExecutionResult.success("|".join([
+            "own=" + attempt(r'''__STORAGE__\note.txt''', READ | WRITE),
+            "note=" + attempt(r'''__THEIR_NOTE__''', READ),
+            "write=" + attempt(r'''__THEIR_NOTE__''', WRITE),
+            "package=" + attempt(r'''__THEIR_PACKAGE__''', READ)]))
+class Echo(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "Echo"
+    def execute(self):
+        note = r"""__STORAGE__\note.txt"""
+        with open(note, encoding="utf-8") as f:
+            text = f.read()
+        with open(note, "a", encoding="utf-8") as f:
+            f.write("+")
+        with open(r"""__RW__\out.txt""", "a", encoding="utf-8") as f:
+            f.write("+")
+        with open(r"""__RW__\new%d.txt""" % len(text), "w", encoding="utf-8") as f:
+            f.write("+")
+        return orca.ExecutionResult.success(text)
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.request_permissions(fs_readwrite=[r"""__RW__/*"""])
+        orca.register_capability(Echo)
+        orca.register_capability(Reach)
+)PY";
+    source = replace_all(source, "__STORAGE__", storage.string());
+    source = replace_all(source, "__THEIR_NOTE__", their_note.string());
+    source = replace_all(source, "__THEIR_PACKAGE__", their_package.string());
+    source = replace_all(source, "__RW__", user_rw.string());
+    write_plugin(data, key, source);
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    PluginAuditManager::set_permission_message_prompt_for_testing([](const std::string&) { return true; });
+    std::string error;
+    const bool  loaded = load_and_wait(manager, key, error);
+    PluginAuditManager::set_permission_message_prompt_for_testing(nullptr);
+    INFO("load: " << error);
+    REQUIRE(loaded);
+
+    const std::string before = path_dacl_sddl(user_rw.string());
+    OtherEdgeSlicer   other(shared.path() / "other", key, b, user_rw, python);
+    const auto        first = wait_for_script(manager, key, "Echo");
+    CHECK(first.error == "");
+    CHECK(first.result.message == "kept");
+    const std::wstring sid = plugin_ipc::win_last_package_sid_string_for_testing();
+
+    const std::wstring other_sid = other.open();
+    INFO("other: " << other.error);
+    REQUIRE_FALSE(other_sid.empty());
+    CHECK(other_sid != sid);
+    const auto both = wait_for_script(manager, key, "Echo");
+    CHECK(both.error == "");
+    CHECK(both.result.message == "kept+");
+    if (!same_data) {
+        // Both files are open to the other helper by now.
+        LocalSid their_sid(other_sid.c_str());
+        CHECK(path_dacl_has_sid(their_note.string(), their_sid.sid));
+        LocalSid their_packages(boost::nowide::widen(plugin_ipc::data_folder_runtime_capability_sid(b.string())).c_str());
+        CHECK(path_dacl_has_sid(their_package.string(), their_packages.sid));
+        const auto reach = wait_for_script(manager, key, "Reach");
+        CHECK(reach.error == "");
+        CHECK(reach.result.message == "own=ok|note=err5|write=err5|package=err5");
+    }
+    CHECK(other.close());
+    const auto after = wait_for_script(manager, key, "Echo");
+    CHECK(after.error == "");
+    CHECK(after.result.message == "kept++");
+    CHECK(plugin_ipc::win_last_package_sid_string_for_testing() == sid); // the same session all along
+
+    plugin_ipc::PluginHostClient::instance().shutdown();
+    CHECK(path_dacl_sddl(user_rw.string()) == before);
+    CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label(user_rw.string()));
+    CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label((user_rw / "new4.txt").string()));
+}
+
+TEST_CASE("AppContainer ACL lock: a hung EdgeSlicer costs a bounded wait, a refused start and no lost cleanup",
+          "[PluginSandbox][windows][acl][acl_lock][slow]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    // Its own lock: other test processes run beside this one and use the real one.
+    struct OwnLockName
+    {
+        OwnLockName() { plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L"Global\\EdgeSlicer.test_acl_edit_" + std::to_wstring(::GetCurrentProcessId())); }
+        ~OwnLockName() { plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L""); }
+    } own_lock_name;
+    ScopedDataDir      data("plugin-sandbox-acl-lock");
+    ScopedTemporaryDir tmp("orca-acl-lock");
+    const fs::path     dir_a = tmp.path() / "a";
+    const fs::path     dir_b = tmp.path() / "b";
+    fs::create_directories(dir_a / "sub");
+    fs::create_directories(dir_b / "sub");
+    CloseSandbox close_a;
+    CloseSandbox close_b;
+    auto         make_spec = [&](const char* stem, const fs::path& dir) {
+        plugin_ipc::SandboxSpec spec;
+        spec.plugin_key = unique_test_plugin_key(stem);
+        spec.data_dir   = data.dir.string();
+        spec.extra_paths.push_back({dir.string(), false, false});
+        return spec;
+    };
+    const plugin_ipc::SandboxSpec spec_a = make_spec("Lock_A", dir_a);
+    const plugin_ipc::SandboxSpec spec_b = make_spec("Lock_B", dir_b);
+    close_a.plugin_key                   = spec_a.plugin_key;
+    close_b.plugin_key                   = spec_b.plugin_key;
+    std::string error;
+    // The other side holds on for 60 s. Generous, since EdgeSlicer's own work around the 400 ms wait can
+    // take seconds on a busy PC.
+    constexpr double k_bounded_s = 20.0;
+
+    SECTION("the folder lock")
+    {
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error));
+        LocalSid sid_a(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+        REQUIRE(path_dacl_has_sid((dir_a / "sub").string(), sid_a.sid));
+        const std::wstring package_a = plugin_ipc::win_current_package_sid_string_for_testing();
+        const std::string  journal = plugin_ipc::win_acl_journal_path_for_testing();
+
+        ScopedAclWait short_wait(400);
+        LockHolder    other(plugin_ipc::win_acl_edit_mutex_name_for_testing());
+        REQUIRE(other.holding());
+        // Close: gives up after one wait, not one per folder, and leaves the grant to the journal.
+        CHECK(seconds_of([] { plugin_ipc::close_parent_sandbox(); }) < k_bounded_s);
+        CHECK(path_dacl_has_sid(dir_a.string(), sid_a.sid));
+        CHECK(journal_file_exists(journal));
+        // Start: refused, with the reason, and nothing granted.
+        bool ok = true;
+        CHECK(seconds_of([&] { ok = plugin_ipc::prepare_parent_sandbox(spec_b, error); }) < k_bounded_s);
+        CHECK_FALSE(ok);
+        INFO(error);
+        CHECK(error.find("Another EdgeSlicer") != std::string::npos);
+        CHECK(plugin_ipc::win_last_package_sid_string_for_testing() == package_a); // it did not get as far as a package
+        // The installer's command says so too.
+        std::vector<std::string> report;
+        CHECK_FALSE(plugin_ipc::install_shared_runtime_acl(dir_b.string(), report));
+
+        // Free again: the next start works and first takes back what the close left.
+        other.let_go(true);
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_b, error));
+        LocalSid sid_b(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+        CHECK(path_dacl_has_sid((dir_b / "sub").string(), sid_b.sid));
+        CHECK_FALSE(path_dacl_has_sid(dir_a.string(), sid_a.sid));
+        CHECK_FALSE(path_dacl_has_sid((dir_a / "sub").string(), sid_a.sid));
+        plugin_ipc::close_parent_sandbox();
+        CHECK_FALSE(path_dacl_has_sid(dir_b.string(), sid_b.sid));
+        CHECK_FALSE(journal_file_exists(journal));
+    }
+    SECTION("the same plugin starts again while the lock is held")
+    {
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error));
+        LocalSid sid_a(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+        ScopedAclWait short_wait(400);
+        LockHolder    other(plugin_ipc::win_acl_edit_mutex_name_for_testing());
+        REQUIRE(other.holding());
+        plugin_ipc::close_parent_sandbox(); // leaves dir_a's grant to the journal
+        plugin_ipc::SandboxSpec again = spec_a;
+        again.extra_paths.clear();
+        again.extra_paths.push_back({dir_b.string(), false, false});
+        // Refused, and the journal still knows dir_a: this start has the same SID.
+        CHECK_FALSE(plugin_ipc::prepare_parent_sandbox(again, error));
+        CHECK(path_dacl_has_sid(dir_a.string(), sid_a.sid));
+        other.let_go(true);
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(again, error));
+        CHECK_FALSE(path_dacl_has_sid(dir_a.string(), sid_a.sid));
+        CHECK(path_dacl_has_sid(dir_b.string(), sid_a.sid));
+        plugin_ipc::close_parent_sandbox();
+        CHECK_FALSE(path_dacl_has_sid(dir_b.string(), sid_a.sid));
+    }
+    SECTION("the folder lock of an EdgeSlicer that died")
+    {
+        REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error)); // this process has the lock open from here on
+        LockHolder other(plugin_ipc::win_acl_edit_mutex_name_for_testing());
+        REQUIRE(other.holding());
+        other.let_go(false);
+        CHECK(plugin_ipc::prepare_parent_sandbox(spec_b, error));
+        plugin_ipc::close_parent_sandbox();
+        // Released afterwards: another thread gets it.
+        LockHolder next(plugin_ipc::win_acl_edit_mutex_name_for_testing());
+        CHECK(next.holding());
+    }
+    SECTION("the journal lock")
+    {
+        ScopedAclWait     short_wait(400);
+        const std::string journal = (data.dir / "plugin_host_acl" / "acl_journal.json").string();
+        LockHolder        other(plugin_ipc::win_acl_journal_mutex_name_for_testing(journal));
+        REQUIRE(other.holding());
+        bool ok = true;
+        CHECK(seconds_of([&] { ok = plugin_ipc::prepare_parent_sandbox(spec_b, error); }) < k_bounded_s);
+        CHECK_FALSE(ok);
+        CHECK(error.find("Another EdgeSlicer") != std::string::npos);
+        other.let_go(true);
+        CHECK(plugin_ipc::prepare_parent_sandbox(spec_b, error));
+    }
+}
+
+TEST_CASE("AppContainer ACL lock: a sweep of many folders outlasts a busy EdgeSlicer",
+          "[PluginSandbox][windows][acl][acl_lock][slow]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    struct OwnLockName
+    {
+        OwnLockName() { plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L"Global\\EdgeSlicer.test_acl_busy_" + std::to_wstring(::GetCurrentProcessId())); }
+        ~OwnLockName() { plugin_ipc::win_set_acl_edit_mutex_name_for_testing(L""); }
+    } own_lock_name;
+    ScopedDataDir           data("plugin-sandbox-acl-busy");
+    CloseSandbox            close_guard;
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key        = unique_test_plugin_key("Lock_Busy");
+    close_guard.plugin_key = spec.plugin_key;
+    spec.data_dir          = data.dir.string();
+    std::string error;
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec, error));
+    const std::string sid     = boost::nowide::narrow(plugin_ipc::win_current_package_sid_string_for_testing());
+    const std::string profile = boost::nowide::narrow(plugin_ipc::win_appcontainer_profile_name(spec.plugin_key, spec.data_dir));
+    plugin_ipc::close_parent_sandbox();
+
+    nlohmann::json grants = nlohmann::json::array();
+    for (int i = 0; i < 24; ++i)
+        grants.push_back({{"path", (data.dir / ("missing-" + std::to_string(i))).string()},
+                          {"permissions", 1179817},
+                          {"inheritance", 3},
+                          {"write", false},
+                          {"low_label", false},
+                          {"existing", false},
+                          {"original_label", ""}});
+    write_acl_journal(nlohmann::json::array({
+        {{"package_sid", sid},
+         {"profile_name", profile},
+         {"data_dir", spec.data_dir},
+         {"python_home", ""},
+         {"helper_dir", ""},
+         {"resources_dir", ""},
+         {"grants", std::move(grants)}},
+    }));
+    const std::string journal = plugin_ipc::win_acl_journal_path_for_testing();
+    REQUIRE(journal_file_exists(journal));
+
+    // The other EdgeSlicer edits one folder after another, 250 ms each: no single wait comes near the
+    // limit of 1 s, all of them together are well over it.
+    std::atomic<bool> stop{false};
+    std::thread       busy([&stop, name = plugin_ipc::win_acl_edit_mutex_name_for_testing()] {
+        HANDLE mutex = ::CreateMutexExW(nullptr, name.c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
+        while (mutex != nullptr && !stop.load()) {
+            const DWORD wait = ::WaitForSingleObject(mutex, 5000);
+            if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED)
+                break;
+            ::Sleep(250);
+            ::ReleaseMutex(mutex);
+            ::Sleep(1);
+        }
+        if (mutex)
+            ::CloseHandle(mutex);
+    });
+    {
+        ScopedAclWait short_wait(1000);
+        plugin_ipc::sweep_stale_parent_sandbox_grants();
+    }
+    stop = true;
+    busy.join();
+    CHECK_FALSE(journal_file_exists(journal)); // every folder done, nothing left for the next sweep
+}
+
+TEST_CASE("AppContainer ACL lock: a sandboxed helper can neither open nor stand in for it",
+          "[PluginSandbox][windows][acl][acl_lock][Python]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    // The control: a lock every AppContainer may open, so a refusal below is about the permissions
+    // and not about the helper looking somewhere else.
+    const std::wstring   unique = std::to_wstring(::GetCurrentProcessId());
+    const std::wstring   open_name  = L"Global\\EdgeSlicer.test_open_" + unique;
+    const std::wstring   squat_name = L"Global\\EdgeSlicer.test_squat_" + unique;
+    PSECURITY_DESCRIPTOR sd         = nullptr;
+    REQUIRE(::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;WD)(A;;GA;;;AC)S:(ML;;NW;;;LW)", SDDL_REVISION_1, &sd, nullptr));
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength              = sizeof(sa);
+    sa.lpSecurityDescriptor = sd;
+    HANDLE control          = ::CreateMutexExW(&sa, open_name.c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
+    ::LocalFree(sd);
+    REQUIRE(control != nullptr);
+    struct CloseIt
+    {
+        HANDLE h;
+        ~CloseIt() { ::CloseHandle(h); }
+    } close_control{control};
+
+    ScopedDataDir data("plugin-sandbox-acl-lock-helper");
+    std::string   source = R"PY(# /// script
+# requires-python = ">=3.12"
+# requires-orca-api = "1.0.0"
+#
+# [tool.orcaslicer.plugin]
+# name = "Lock Probe"
+# type = "script"
+# ///
+import ctypes, orca
+from ctypes import wintypes
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.OpenMutexW.restype = wintypes.HANDLE
+k32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+k32.CreateMutexExW.restype = wintypes.HANDLE
+k32.CreateMutexExW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+kept = []
+def attempt(call):
+    ctypes.set_last_error(0)
+    h = call()
+    if not h:
+        return "err%d" % ctypes.get_last_error()
+    kept.append(h)
+    return "ok"
+class Echo(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "Echo"
+    def execute(self):
+        lock = r'''__LOCK__'''
+        out = [
+            "control=" + attempt(lambda: k32.OpenMutexW(0x00100001, False, r'''__CONTROL__''')),
+            "wait=" + attempt(lambda: k32.OpenMutexW(0x00100000, False, lock)),
+            "full=" + attempt(lambda: k32.OpenMutexW(0x00100001, False, lock)),
+            "read=" + attempt(lambda: k32.OpenMutexW(0x00020000, False, lock)),
+            "create=" + attempt(lambda: k32.CreateMutexExW(None, lock, 1, 0x001f0001)),
+            "squat=" + attempt(lambda: k32.CreateMutexExW(None, r'''__SQUAT__''', 1, 0x001f0001)),
+        ]
+        return orca.ExecutionResult.success("|".join(out))
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Echo)
+)PY";
+    source = replace_all(source, "__LOCK__", boost::nowide::narrow(plugin_ipc::win_acl_edit_mutex_name_for_testing()));
+    source = replace_all(source, "__CONTROL__", boost::nowide::narrow(open_name));
+    source = replace_all(source, "__SQUAT__", boost::nowide::narrow(squat_name));
+    write_plugin(data, "Sandbox_AclLock", source);
+
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "Sandbox_AclLock", error));
+    // Starting the helper took the lock, so it exists while the script runs.
+    const ScriptCompletion completion = wait_for_script(manager, "Sandbox_AclLock", "Echo");
+    INFO("lock probe: " << completion.result.message << " err=" << completion.error);
+    REQUIRE(completion.error.empty());
+    const std::string message = completion.result.message;
+    CHECK(message.find("control=ok") != std::string::npos);
+    CHECK(message.find("wait=err5") != std::string::npos); // ERROR_ACCESS_DENIED
+    CHECK(message.find("full=err5") != std::string::npos);
+    CHECK(message.find("read=err5") != std::string::npos);
+    // Creating the name gives the helper an object in its package's own namespace, or nothing. It owns and
+    // keeps whatever it got, so EdgeSlicer could not take the lock now if that were the real one.
+    HANDLE real = ::OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE | READ_CONTROL, FALSE, plugin_ipc::win_acl_edit_mutex_name_for_testing().c_str());
+    REQUIRE(real != nullptr);
+    // What the lock on this PC really allows: signed-in users to wait and release, no package at all.
+    PSECURITY_DESCRIPTOR real_sd   = nullptr;
+    LPWSTR               real_text = nullptr;
+    const DWORD real_sd_rc = ::GetSecurityInfo(real, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, nullptr, nullptr,
+                                               nullptr, nullptr, &real_sd);
+    if (real_sd_rc == ERROR_SUCCESS)
+        ::ConvertSecurityDescriptorToStringSecurityDescriptorW(real_sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
+                                                               &real_text, nullptr);
+    const std::string real_sddl = real_text != nullptr ? boost::nowide::narrow(real_text) : std::string();
+    if (real_text != nullptr)
+        ::LocalFree(real_text);
+    if (real_sd != nullptr)
+        ::LocalFree(real_sd);
+    INFO("lock permissions: " << real_sd_rc << " " << real_sddl);
+    CHECK(real_sddl.find("(A;;0x100001;;;AU)") != std::string::npos);
+    CHECK(real_sddl.find(";;;AC)") == std::string::npos);
+    CHECK(real_sddl.find("S-1-15-") == std::string::npos);
+    CHECK(real_sddl.find(";;;ME)") != std::string::npos);
+    const DWORD real_wait = ::WaitForSingleObject(real, 10000); // another test process may be editing
+    if (real_wait == WAIT_OBJECT_0 || real_wait == WAIT_ABANDONED)
+        ::ReleaseMutex(real);
+    ::CloseHandle(real);
+    CHECK(real_wait == WAIT_OBJECT_0);
+    // A name the helper takes first is not the one EdgeSlicer sees (the helper still runs and holds it).
+    HANDLE squatted = ::OpenMutexW(READ_CONTROL, FALSE, squat_name.c_str());
+    const DWORD squat_error = ::GetLastError();
+    INFO("squat seen from EdgeSlicer: " << (squatted != nullptr) << " error " << squat_error);
+    CHECK(squatted == nullptr);
+    CHECK(squat_error == ERROR_FILE_NOT_FOUND);
+    if (squatted)
+        ::CloseHandle(squatted);
+    manager.unload_plugin("Sandbox_AclLock");
 }
 
 TEST_CASE("Packaging: an NTFS data folder keeps file permissions, a missing one is judged by its parent", "[PluginSandbox][windows]")
