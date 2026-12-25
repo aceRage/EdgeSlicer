@@ -1204,8 +1204,9 @@ struct FakeWipeTower
     float cone_angle;
     Vec2d plate_origin;
     std::map<float, Polylines> outer_wall;
-    // A Type 1 tower's wall without ribs, for the conflict check only: outer_wall also trims the object brims.
-    std::map<float, Polylines> plain_wall;
+    // For the conflict check only, as outer_wall also trims the object brims: a Type 1 tower's wall without ribs, or every
+    // printed wall and brim loop of a Type 2 tower. Empty for a Type 1 tower with ribs, which has them in outer_wall.
+    std::map<float, Polylines> conflict_wall;
 
     void set_fake_extrusion_data(Vec2f p, float w, float h, float lh, float d, float bd, Vec2d o)
     {
