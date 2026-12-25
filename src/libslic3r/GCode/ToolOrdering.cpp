@@ -1626,9 +1626,10 @@ void ToolOrdering::reorder_extruders(std::vector<unsigned int> tool_order_layer0
                     lt.extruders.push_back(extruder_id);
             }
 
-            // all extruders are zero
+            // All extruders are zero (a raft or support that takes any filament). tool_order_layer0 holds the configured wall
+            // filaments, so a mixed one is resolved to the filament it prints the object's first layer with.
             if (lt.extruders.empty()) {
-                lt.extruders.push_back(tool_order_layer0[0]);
+                lt.extruders.push_back(first_layer_wall_filament(tool_order_layer0[0]));
             }
         }
     }
@@ -3568,6 +3569,29 @@ int WipingExtrusions::get_support_interface_extruder_overrides(const PrintObject
         return iter->second;
 
     return -1;
+}
+
+unsigned int ToolOrdering::first_layer_wall_filament(unsigned int filament_id_1based) const
+{
+    if (m_mixed_mgr == nullptr || ! m_mixed_mgr->is_mixed(filament_id_1based, m_num_physical))
+        return filament_id_1based;
+    auto resolve_on = [this, filament_id_1based](const PrintObject &object) -> unsigned int {
+        if (object.layers().empty())
+            return 0;
+        const Layer &layer = *object.layers().front();
+        for (const LayerRegion *layerm : layer.regions())
+            if (layerm->region().config().wall_filament.value == int(filament_id_1based) && ! layerm->raw_slices.empty())
+                return resolve_mixed(filament_id_1based, 0, float(layer.print_z), float(layer.height), &object);
+        return 0;
+    };
+    if (m_print_object_ptr != nullptr) {
+        if (const unsigned int id = resolve_on(*m_print_object_ptr); id > 0)
+            return id;
+    } else if (m_print != nullptr)
+        for (const PrintObject *object : m_print->objects())
+            if (const unsigned int id = resolve_on(*object); id > 0)
+                return id;
+    return resolve_mixed(filament_id_1based, 0);
 }
 
 // Resolve a 1-based filament ID through the mixed-filament manager.
