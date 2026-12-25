@@ -694,6 +694,14 @@ TEST_CASE("Regrouping for support: walls before support, support before brims", 
         s.print.process();
         CHECK(s.map() == std::vector<int>{ 2 });
     }
+    SECTION("walls in the right strip, and filament 1 on the left nozzle would save flushes")
+    {
+        add_object(s.model, "right_block", { { box(330, 150, 0, 16, 16, 5), 1 } });
+        add_object(s.model, "second_right_block", { { box(330, 100, 0, 16, 16, 5), 2 } });
+        s.apply(machine_config(H2D, 2, "", SPREAD));
+        s.print.process();
+        CHECK(s.map() == std::vector<int>{ 2, 2 });
+    }
     SECTION("the same filament's brim in the right strip")
     {
         with_brim(add_object(s.model, "right_block", { { box(306, 150, 0, 16, 16, 5), 1 } }));
