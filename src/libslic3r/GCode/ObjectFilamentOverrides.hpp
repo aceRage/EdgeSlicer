@@ -28,12 +28,30 @@
 // time slows only its moves, and "slow down off" leaves them to the other objects. Consistent layer time ignores the
 // slowdown values (design 7.6). GCode opens a support interface / ironing fan region for an object value even where
 // the filament's is -1.
+//
+// PR 5: the nozzle temperature delta (design 7.2). Print resolves it per filament at the end of apply()
+// (Print::resolve_object_temperature_deltas()):
+// - every object the filament prints asks for the same delta (case A): the filament's temperatures are changed for the
+//   whole plate through the patched config the support interface temperature uses
+//   (Print::config_with_interface_temperatures()), so the tower, tool changes, pre-heat, standby and the estimate all
+//   see one value and no line is added;
+// - print by object, objects with different deltas on one filament (case B): GCode writes the object's temperatures
+//   into its config for the object's block (begin_object_temperature_block()) and waits (M109) for the first layer's
+//   temperature before the object starts;
+// - by layer, objects with different deltas on one filament (case C): ignored (D8), unless the object opts in
+//   (obj_temperature_change_in_layers, Developer). Then M104 (no wait) before the visit's first extrusion and the
+//   filament's temperature again after it, before the tower, a tool change, the layer 1 -> 2 switch and the end
+//   G-code. No waits inside layers (that is PR 7).
+// The delta is 0 by default and 0 means the filament's temperatures, so no sentinel is needed: an object at 0 under a
+// Process tab value asks for no change.
 #pragma once
 
 #include "../PrintConfig.hpp"
 
 #include <array>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -82,6 +100,10 @@ struct ObjectFilamentOverrideValues
     std::optional<double> slow_down_min_speed;                  // mm/s
     std::optional<bool>   dont_slow_down_outer_wall;
     std::optional<bool>   slow_down_for_layer_cooling;
+    // PR 5. Not a slot value: Print resolves it per filament (ObjectTemperatureDeltas). Empty = 0, no change.
+    std::optional<int>    nozzle_temperature_delta; // degC
+    // The case C opt-in. Not an override by itself.
+    bool                  temperature_change_in_layers = false;
 
     // Any value set (the filament selector alone is not an override).
     bool any() const;
@@ -89,7 +111,57 @@ struct ObjectFilamentOverrideValues
     bool any_fan() const;
     // Whether the values apply while filament `filament_id` (0-based) prints.
     bool applies_to(unsigned int filament_id) const { return filament <= 0 || unsigned(filament - 1) == filament_id; }
+    // PR 5: the delta while filament `filament_id` (0-based) prints, 0 when none applies.
+    int temperature_delta_for(unsigned int filament_id) const
+    {
+        return this->applies_to(filament_id) ? nozzle_temperature_delta.value_or(0) : 0;
+    }
 };
+
+// PR 5: `base` + `delta`, kept inside the filament's recommended range [low, high] (an unset range, 0 or low > high, is
+// not used). The range only stops the change: a base already outside it is never moved the other way. A base of 0 or
+// less (no temperature / "the first layer's") stays as it is.
+int object_nozzle_temperature(int base, int delta, int low, int high);
+
+// PR 5: the nozzle temperature deltas of a plate, resolved by Print at the end of apply(). Filaments are 0-based.
+struct ObjectTemperatureDeltas
+{
+    enum class Ignored {
+        SharedByLayer,        // by layer, the filament also prints objects with another delta (D8)
+        InterfaceTemperature, // a support interface temperature is set for the filament: it wins (design 7.2)
+        ConsistentLayerTime,  // the in-layer opt-in, refused while consistent layer time is on (design 7.2 / 7.6)
+    };
+    struct IgnoredEntry
+    {
+        Ignored     reason;
+        int         filament;
+        int         delta;
+        std::string object;
+        bool operator==(const IgnoredEntry &rhs) const
+        {
+            return reason == rhs.reason && filament == rhs.filament && delta == rhs.delta && object == rhs.object;
+        }
+    };
+    // Case A: filament -> delta for the whole plate.
+    std::map<unsigned int, int> plate;
+    // Case B: filaments whose temperatures GCode sets per object block (print by object).
+    std::set<unsigned int>      by_object;
+    // Case C with the opt-in: filaments whose temperature GCode changes inside layers, for the opted-in objects.
+    std::set<unsigned int>      in_layers;
+    // Deltas not used, for the slice notices (PR 6).
+    std::vector<IgnoredEntry>   ignored;
+
+    bool empty() const { return plate.empty() && by_object.empty() && in_layers.empty() && ignored.empty(); }
+    bool operator==(const ObjectTemperatureDeltas &rhs) const
+    {
+        return plate == rhs.plate && by_object == rhs.by_object && in_layers == rhs.in_layers && ignored == rhs.ignored;
+    }
+    bool operator!=(const ObjectTemperatureDeltas &rhs) const { return !(*this == rhs); }
+};
+
+// PR 5: writes the case A deltas into nozzle_temperature and nozzle_temperature_initial_layer of `config` at each
+// filament's flow-variant slot, each kept inside the filament's nozzle_temperature_range_low / high.
+void apply_object_temperature_deltas(ConfigBase &config, const std::map<unsigned int, int> &plate);
 
 ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObjectConfig &config);
 
@@ -115,6 +187,12 @@ public:
     // the first N layers> <full fan speed layer> <slowdown min layer time s> <slowdown min speed mm/s> <don't slow
     // outer walls 0/1> <slow down for layer cooling 0/1>" (FAN_* indices below).
     static constexpr const char *FAN_TAG = ";_OBJ_FAN ";
+    // PR 5: "<tag><seconds>" before the M109 of a case B wait (print by object). It stays in the G-code;
+    // GCodeProcessor books the seconds as estimate-only time (a M109 adds none by itself).
+    static constexpr const char *TEMPERATURE_WAIT_TAG = "; OBJ_TEMPERATURE_WAIT ";
+    // PR 5: "<tag><filament> S<temperature>", at the start of each copy of a case B plate for two nozzles: what the filament
+    // prints at from here on. It stays in the G-code; the pre-heat of an idle nozzle (PreCoolingInjector) is made to it.
+    static constexpr const char *NOZZLE_TEMPERATURE_TAG = "; OBJ_NOZZLE_TEMPERATURE F";
     enum FanValue : size_t {
         FAN_MIN = 0, FAN_MAX, FAN_LAYER_TIME, FAN_AUX, FAN_OPTIONAL_AUX,
         FAN_OVERHANG, FAN_INTERNAL_BRIDGE, FAN_SUPPORT_INTERFACE, FAN_IRONING, FAN_FIRST_LAYERS, FAN_FULL_SPEED_LAYER,

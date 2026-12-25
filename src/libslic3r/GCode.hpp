@@ -464,6 +464,10 @@ public:
     // Object filament overrides PR 3: the filament's own fans again (a fan tag for CoolingBuffer) when an object's are
     // in force (before the wipe tower and a tool change); empty otherwise, and outside the cooling pipeline.
     std::string     object_override_fan_baseline();
+    // Object filament overrides PR 5: the filament's own nozzle temperature again (M104, no wait) when an object's
+    // in-layer temperature (case C, the opt-in) is in force: before the wipe tower, a tool change, the layer 1 -> 2
+    // switch and the end G-code. Empty otherwise.
+    std::string     object_override_temperature_baseline();
     bool is_BBL_Printer();
     // Orca #12781: Print::wipe_tower_type(), Type2 without a print.
     WipeTowerType wipe_tower_type() const;
@@ -816,7 +820,39 @@ private:
     std::string                         object_override_visit_state();
     std::string                         object_override_label_hook(bool start);
     std::optional<double>               object_override_wanted_pa(unsigned int filament);
+    std::optional<int>                  object_override_wanted_temperature(unsigned int filament);
     std::string                         object_override_pa_baseline_for_other_filament(unsigned int filament);
+    // PR 5, case B (print by object): the plate's nozzle temperature vectors (m_config after the export's config is
+    // applied: interface temperatures and case A deltas in), and the case B filaments. Empty = no case B on the plate.
+    std::set<unsigned int>              m_obj_temp_by_object;
+    std::vector<int>                    m_obj_temp_base_other;
+    std::vector<int>                    m_obj_temp_base_first;
+    // The delta each case B filament had in the last block (missing = 0, the start G-code's temperatures).
+    std::map<unsigned int, int>         m_obj_temp_block_delta;
+    // Writes `object`'s case B temperatures into m_config for its block (the plate's for every other filament), so every
+    // temperature the block writes (the M104 between copies, the layer 1 -> 2 switch, tool changes) is the object's.
+    // Returns the wait (estimate tag + M109) for `filament`, the first filament of the block, when its temperature
+    // changes from the one the nozzle was left at (the start G-code's for the first copy). Empty otherwise.
+    std::string                         begin_object_temperature_block(const PrintObject &object, unsigned int filament,
+                                                                       bool first_copy);
+    // Case B on a printer whose idle nozzle is cooled and pre-heated by time: the copy's temperatures as tags
+    // (ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG), written before the copy's first tool change.
+    std::string                         object_temperature_tags() const;
+    // Case B on a Bambu printer with two nozzles, after a change to `filament` inside a copy: its temperature (M104). Its
+    // nozzle may still have the last copy's: the change G-code sets none, and a short idle time has no pre-heat. For every
+    // filament of the plate: one without a change of its own may share its nozzle with one that has.
+    std::string                         object_temperature_after_change(unsigned int filament);
+    // The plate's temperatures back into m_config (after the last copy, before the end G-code).
+    void                                end_object_temperature_blocks();
+    // PR 5, case C with the opt-in: the filaments whose temperature changes inside layers, and the (filament,
+    // temperature) last written for an object (none = the filament's own is in force).
+    std::set<unsigned int>              m_obj_temp_in_layers;
+    std::optional<std::pair<unsigned int, int>> m_obj_temp_written;
+    // The temperature `filament` prints at now, without an object's delta: the first layer's while the filament is in
+    // its first layer phase (as OozePrevention::_get_temp()), the other layers' after.
+    int                                 filament_nozzle_temperature_now(unsigned int filament) const;
+    // M104 / M109 of `temperature` for `filament`, naming its tool as the layer 1 -> 2 switch does.
+    std::string                         write_filament_nozzle_temperature(unsigned int filament, int temperature, bool wait);
     // Tool changes: the filament's own values again (set_extruder()); on a Bambu printer written by set_extruder_impl()
     // after the last object's end label when this is set.
     bool                                m_obj_baselines_at_change { false };

@@ -13086,6 +13086,34 @@ void PrintConfigDef::init_fff_params()
                            "filament's setting. Off: this object keeps its speeds, the other objects of the layer "
                            "are slowed to reach the layer time.")) + "\n" + slow_note).c_str());
         def->mode = comDevelop;
+
+        // PR 5: the nozzle temperature delta (design 7.2, D7 / D8). Advanced; the in-layer opt-in is Developer (D15).
+        def = this->add("obj_nozzle_temperature_delta", coInt);
+        def->label    = L("Nozzle temperature change");
+        def->category = L("Filament overrides");
+        def->tooltip  = L("Degrees added to the filament's nozzle temperatures (first layer and other layers) while this "
+                          "object prints, kept inside the filament's recommended range. 0 = the filament's own temperatures.\n"
+                          "It applies when every object that filament prints asks for the same change (the filament's "
+                          "temperature is then changed for the whole plate: prime tower, pre-heat and estimate included), "
+                          "and in print by object, where the nozzle waits for the object's temperature before the object "
+                          "starts. On a by-layer plate where the filament also prints objects with another change it is "
+                          "ignored, unless \"Change temperature inside layers\" is on. A support interface temperature "
+                          "set for the filament wins over it.");
+        def->sidetext = "°C";
+        def->min      = -100;
+        def->max      = 100;
+        def->mode     = comAdvanced;
+        def->set_default_value(new ConfigOptionInt(0));
+
+        def = this->add("obj_temperature_change_in_layers", coBool);
+        def->label    = L("Change temperature inside layers");
+        def->category = L("Filament overrides");
+        def->tooltip  = L("Lets this object's nozzle temperature change apply on a by-layer plate where its filament also "
+                          "prints other objects: the temperature is set when the object starts printing in a layer and set "
+                          "back after it, without waiting for it to be reached, so on short visits the nozzle only gets "
+                          "part of the way. Ignored while consistent layer time is on.");
+        def->mode     = comDevelop;
+        def->set_default_value(new ConfigOptionBool(false));
     }
 
     def = this->add("detect_narrow_internal_solid_infill", coBool);

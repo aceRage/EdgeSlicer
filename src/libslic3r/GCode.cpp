@@ -1380,7 +1380,9 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
     // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
     // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
-    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline();
+    // PR 5: and its own nozzle temperature (review #1576 (a)).
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline() +
+             gcodegen.object_override_temperature_baseline();
 
     double current_z = gcodegen.writer().get_position().z();
     if (z == -1.) // in case no specific z was provided, print at current_z pos
@@ -2072,7 +2074,9 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     // Object filament overrides PR 2 / PR 3: the tower prints with the filament's own pressure advance and fans (D13).
     // After the end label (review #1573 (b), #1574 (a)): inside the last object's block they would be lost with that
     // object, and CoolingBuffer would believe the filament's auxiliary fan speed was written.
-    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline();
+    // PR 5: and its own nozzle temperature (review #1576 (a)).
+    gcode += gcodegen.object_override_fan_baseline() + gcodegen.object_override_pa_baseline() +
+             gcodegen.object_override_temperature_baseline();
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -4631,6 +4635,18 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // PR 3: the fan tags, only when some object sets a fan value.
     m_obj_fan_tag_on = m_obj_filament_overrides.sets_fans();
     m_obj_fan_written.clear();
+    // PR 5: the nozzle temperature deltas GCode writes itself (case A is already in m_config). The plate's temperature
+    // vectors for case B are taken at the first object block (m_config is final there).
+    m_obj_temp_by_object.clear();
+    m_obj_temp_in_layers.clear();
+    m_obj_temp_base_other.clear();
+    m_obj_temp_base_first.clear();
+    m_obj_temp_block_delta.clear();
+    m_obj_temp_written.reset();
+    if (m_obj_filament_overrides.any()) {
+        m_obj_temp_by_object = print.object_temperature_deltas().by_object;
+        m_obj_temp_in_layers = print.object_temperature_deltas().in_layers;
+    }
 
     // m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
@@ -6063,6 +6079,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 this->set_origin(unscale((*print_object_instance_sequential_active)->shift));
                 if (m_object_tower_plate)
                     set_object_tower_placeholders(object_tower);
+                // Object filament overrides PR 5, case B: this copy's nozzle temperatures go into m_config before the
+                // tool change and the first layer temperatures below; the wait is written after them.
+                const std::string object_temperature_wait =
+                    this->begin_object_temperature_block(object, initial_extruder_id, finished_objects == 0);
+                file.write(this->object_temperature_tags());
 
                 // BBS: prime extruder if extruder change happens before this object instance
                 bool prime_extruder = false;
@@ -6112,6 +6133,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                     this->_print_first_layer_extruder_temperatures(file, print, printing_by_object_gcode, initial_extruder_id, false);
                     file.writeln(printing_by_object_gcode);
                 }
+                // PR 5: the wait for this copy's temperature, before its first layer (never inside a layer).
+                file.write(object_temperature_wait);
                 // Reset the cooling buffer internal state (the current position, feed rate, accelerations).
                 m_cooling_buffer->reset(this->writer().get_position());
                 m_cooling_buffer->set_current_extruder(initial_extruder_id);
@@ -6177,6 +6200,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             // The end G-code sees the plate as the start G-code did.
             if (m_object_tower_plate)
                 set_object_tower_placeholders(nullptr);
+            // PR 5: and the plate's nozzle temperatures.
+            this->end_object_temperature_blocks();
         } else {
             // Sort layers by Z.
             // All extrusion moves with the same top layer height are extruded uninterrupted.
@@ -6338,6 +6363,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     // Object filament overrides PR 2: the end G-code runs with the filament's own pressure advance (D13).
     file.write(this->object_override_pa_baseline());
+    // PR 5: and with its own nozzle temperature.
+    file.write(this->object_override_temperature_baseline());
     // adds tag for processor
     file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(),
                       ExtrusionEntity::role_to_string(erCustom).c_str());
@@ -9335,6 +9362,9 @@ LayerResult GCode::process_layer(const Print& print,
     }
 
     if (!first_layer && !m_second_layer_things_done) {
+        // Object filament overrides PR 5: an object's in-layer temperature (case C) ends here; the switch below then sets
+        // the other layers' temperatures and the next visit its own again.
+        gcode += this->object_override_temperature_baseline();
         // Orca #11582 / #11616: set power loss recovery as the printer profile asks (Bambu Lab
         // profiles enable it, as Bambu Studio always did; Marlin 2 gets M413).
         gcode += m_writer.enable_power_loss_recovery(print.config().enable_power_loss_recovery.value);
@@ -9452,6 +9482,10 @@ LayerResult GCode::process_layer(const Print& print,
             if (m_nozzle_temp_transition_done.count(filament) != 0 || this->filament_in_first_layer_phase(filament))
                 continue;
             m_nozzle_temp_transition_done.insert(filament);
+            // Object filament overrides PR 5: an object's in-layer temperature for this filament ends here, as at the
+            // layer 2 switch.
+            if (m_obj_temp_written && m_obj_temp_written->first == filament)
+                gcode += this->object_override_temperature_baseline();
             const bool printing = m_writer.extruder() != nullptr && m_writer.extruder()->id() == filament;
             if (! printing && (printing_tool_only || m_writer.extruder() == nullptr))
                 continue;
@@ -11200,6 +11234,7 @@ LayerResult GCode::process_layer(const Print& print,
         if (!gcode_toolchange.empty()) {
             // Disable vase mode for layers that has toolchange
             result.spiral_vase_enable = false;
+            gcode_toolchange += this->object_temperature_after_change(extruder_id);
         }
         gcode += std::move(gcode_toolchange);
 
@@ -12396,6 +12431,23 @@ std::optional<double> GCode::object_override_wanted_pa(unsigned int filament)
     return std::nullopt;
 }
 
+// PR 5, case C with the opt-in: the nozzle temperature the object being printed asks of `filament` (shared on a
+// by-layer plate); none = the filament's own.
+std::optional<int> GCode::object_override_wanted_temperature(unsigned int filament)
+{
+    const ObjectFilamentOverrideValues *values = m_obj_filament_overrides.active_values();
+    if (m_obj_temp_in_layers.empty() || values == nullptr || !values->temperature_change_in_layers ||
+        m_obj_temp_in_layers.count(filament) == 0)
+        return std::nullopt;
+    const int base = this->filament_nozzle_temperature_now(filament);
+    const int temp = object_nozzle_temperature(base, values->temperature_delta_for(filament),
+                                               m_config.nozzle_temperature_range_low.values.empty() ? 0 :
+                                                   m_config.nozzle_temperature_range_low.get_at(filament),
+                                               m_config.nozzle_temperature_range_high.values.empty() ? 0 :
+                                                   m_config.nozzle_temperature_range_high.get_at(filament));
+    return temp != base ? std::optional<int>(temp) : std::nullopt;
+}
+
 // Object filament overrides PR 2: the object's pressure advance for the next extrusion, the filament's own again
 // after it. Written after the travel's label change (review #1573 (a)), so on a printer that skips whole label blocks
 // the object's value is inside the object's own block: skipping the object before it no longer loses it.
@@ -12416,6 +12468,20 @@ std::string GCode::object_override_visit_state()
         }
     } else
         gcode += this->object_override_pa_baseline();
+
+    // PR 5, case C with the opt-in: the object's temperature (M104, no wait) for a filament shared on a by-layer plate,
+    // the filament's own again outside such a visit. Inside the object's own label block too (review #1576 (a)).
+    if (!m_obj_temp_in_layers.empty()) {
+        if (const std::optional<int> wanted = this->object_override_wanted_temperature(filament); wanted) {
+            if (!m_obj_temp_written || m_obj_temp_written->first != filament || m_obj_temp_written->second != *wanted) {
+                if (m_obj_temp_written && m_obj_temp_written->first != filament)
+                    gcode += this->object_override_temperature_baseline();
+                gcode += this->write_filament_nozzle_temperature(filament, *wanted, false);
+                m_obj_temp_written = std::make_pair(filament, *wanted);
+            }
+        } else
+            gcode += this->object_override_temperature_baseline();
+    }
     return gcode;
 }
 
@@ -12428,15 +12494,24 @@ std::string GCode::object_override_visit_state()
 // nothing to do for them.
 std::string GCode::object_override_label_hook(bool start)
 {
-    if (!this->is_BBL_Printer() || !m_obj_pa_written)
+    if (!this->is_BBL_Printer() || (!m_obj_pa_written && !m_obj_temp_written))
         return {};
     if (!start || m_writer.extruder() == nullptr)
-        return this->object_override_pa_baseline();
-    const unsigned int filament  = m_writer.extruder()->id();
-    const auto         wanted_pa = this->object_override_wanted_pa(filament);
-    if (!wanted_pa || m_obj_pa_filament != filament || std::abs(*m_obj_pa_written - *wanted_pa) > EPSILON)
-        return this->object_override_pa_baseline();
-    return {};
+        return this->object_override_pa_baseline() + this->object_override_temperature_baseline();
+    std::string        gcode;
+    const unsigned int filament = m_writer.extruder()->id();
+    if (m_obj_pa_written) {
+        const auto wanted_pa = this->object_override_wanted_pa(filament);
+        if (!wanted_pa || m_obj_pa_filament != filament || std::abs(*m_obj_pa_written - *wanted_pa) > EPSILON)
+            gcode += this->object_override_pa_baseline();
+    }
+    // PR 5, review #1576 (a): the case C temperature the same way.
+    if (m_obj_temp_written) {
+        const auto wanted = this->object_override_wanted_temperature(filament);
+        if (!wanted || m_obj_temp_written->first != filament || m_obj_temp_written->second != *wanted)
+            gcode += this->object_override_temperature_baseline();
+    }
+    return gcode;
 }
 
 // An object's pressure advance written for another filament: put that filament's back first (a tool change normally
@@ -12455,6 +12530,129 @@ std::string GCode::object_override_pa_baseline()
     m_obj_pa_written.reset();
     // The object's value was only written for a filament with pressure advance on, so this always writes a line.
     return this->set_filament_pressure_advance(m_obj_pa_filament);
+}
+
+// Object filament overrides PR 5: the filament's own nozzle temperature again after an object's in-layer one (case C).
+std::string GCode::object_override_temperature_baseline()
+{
+    if (!m_obj_temp_written)
+        return {};
+    const unsigned int filament = m_obj_temp_written->first;
+    m_obj_temp_written.reset();
+    const int temperature = this->filament_nozzle_temperature_now(filament);
+    return temperature > 0 ? this->write_filament_nozzle_temperature(filament, temperature, false) : std::string();
+}
+
+int GCode::filament_nozzle_temperature_now(unsigned int filament) const
+{
+    const int other = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, filament);
+    if (m_layer == nullptr || m_layer->id() == 0 || this->filament_in_first_layer_phase(filament) || other == 0)
+        return get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament);
+    return other;
+}
+
+// Names the tool as the layer 1 -> 2 switch does: the print mode's nozzle, the Bambu dual-nozzle printers' physical
+// hotend, else the filament (the writer leaves T out for one extruder and single extruder multi material).
+std::string GCode::write_filament_nozzle_temperature(unsigned int filament, int temperature, bool wait)
+{
+    if (temperature <= 0)
+        return {};
+    if (m_print_mode.forced())
+        return GCodeWriter::set_temperature(unsigned(temperature), m_config.gcode_flavor.value, wait,
+                                            int(m_writer.output_tool(filament)));
+    if (is_bbl_multi_extruder() && !m_config.single_extruder_multi_material.value)
+        return m_writer.set_temperature(unsigned(temperature), wait, temperature_tool_for_filament(int(filament)));
+    return m_writer.set_temperature(unsigned(temperature), wait, int(filament));
+}
+
+// Object filament overrides PR 5, case B (print by object, design 7.2): `object`'s temperatures for its block.
+std::string GCode::begin_object_temperature_block(const PrintObject &object, unsigned int filament, bool first_copy)
+{
+    if (m_obj_temp_by_object.empty())
+        return {};
+    if (m_obj_temp_base_other.empty() && m_obj_temp_base_first.empty()) {
+        m_obj_temp_base_other = m_config.nozzle_temperature.values;
+        m_obj_temp_base_first = m_config.nozzle_temperature_initial_layer.values;
+    }
+    // The first copy starts with the filament the start G-code loaded, which need not be the first one of its tool ordering.
+    if (first_copy && m_writer.extruder() != nullptr)
+        filament = m_writer.extruder()->id();
+    // The temperature `filament` was left at: the start G-code's first layer one, else the last copy's other layers'.
+    const int before = first_copy ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament) :
+                                    this->filament_nozzle_temperature_now(filament);
+    m_config.nozzle_temperature.values             = m_obj_temp_base_other;
+    m_config.nozzle_temperature_initial_layer.values = m_obj_temp_base_first;
+    const ObjectFilamentOverrideValues *values = m_obj_filament_overrides.find(object);
+    std::map<unsigned int, int>         deltas;
+    for (unsigned int f : m_obj_temp_by_object) {
+        const int delta = values != nullptr ? values->temperature_delta_for(f) : 0;
+        deltas[f]       = delta;
+        if (delta == 0)
+            continue;
+        const int low  = m_config.nozzle_temperature_range_low.values.empty() ? 0 : m_config.nozzle_temperature_range_low.get_at(f);
+        const int high = m_config.nozzle_temperature_range_high.values.empty() ? 0 : m_config.nozzle_temperature_range_high.get_at(f);
+        for (ConfigOptionInts *opt : { &m_config.nozzle_temperature, &m_config.nozzle_temperature_initial_layer }) {
+            if (opt->values.empty())
+                continue;
+            const size_t slot = get_config_idx(m_config, ConfigFlowDomain::Filament, f);
+            const int    temp = object_nozzle_temperature(opt->get_at(slot), delta, low, high);
+            if (slot >= opt->values.size())
+                opt->values.resize(slot + 1, opt->values.front());
+            opt->values[slot] = temp;
+        }
+    }
+    // A wait only where this copy's delta differs from the last copy's (the first copy: from none), so two copies with the
+    // same delta write nothing more than before.
+    std::string gcode;
+    if (m_obj_temp_by_object.count(filament) != 0) {
+        const auto last  = m_obj_temp_block_delta.find(filament);
+        const int  prev  = last == m_obj_temp_block_delta.end() ? 0 : last->second;
+        const int  after = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament);
+        if (deltas[filament] != prev && after > 0) {
+            // The estimate: the printer waits for the nozzle (GCodeProcessor books the tag as estimate-only time).
+            const int     extruder = std::max(0, this->logical_extruder_for_filament(int(filament)));
+            const auto   &rates    = after >= before ? m_config.hotend_heating_rate.values : m_config.hotend_cooling_rate.values;
+            double        rate     = rates.empty() ? 2. : rates[std::min(size_t(extruder), rates.size() - 1)];
+            if (!(rate > 0.))
+                rate = 2.;
+            const double seconds = before > 0 ? std::abs(after - before) / rate : 0.;
+            char         buf[96];
+            // Whole seconds: no locale decimal point to read back.
+            std::snprintf(buf, sizeof(buf), "%s%d\n", ObjectFilamentOverrides::TEMPERATURE_WAIT_TAG, int(std::lround(seconds)));
+            gcode += buf;
+            gcode += this->write_filament_nozzle_temperature(filament, after, true);
+        }
+    }
+    m_obj_temp_block_delta = std::move(deltas);
+    return gcode;
+}
+
+std::string GCode::object_temperature_tags() const
+{
+    std::string gcode;
+    if (m_pre_cooling_markers)
+        for (unsigned int f : m_obj_temp_by_object) {
+            int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, f);
+            if (temperature == 0) // "Other layers" of 0 keeps the first layer's
+                temperature = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, f);
+            gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" + std::to_string(temperature) + "\n";
+        }
+    return gcode;
+}
+
+std::string GCode::object_temperature_after_change(unsigned int filament)
+{
+    if (m_obj_temp_by_object.empty() || !is_bbl_multi_extruder())
+        return {};
+    return this->write_filament_nozzle_temperature(filament, this->filament_nozzle_temperature_now(filament), false);
+}
+
+void GCode::end_object_temperature_blocks()
+{
+    if (m_obj_temp_base_other.empty() && m_obj_temp_base_first.empty())
+        return;
+    m_config.nozzle_temperature.values               = m_obj_temp_base_other;
+    m_config.nozzle_temperature_initial_layer.values = m_obj_temp_base_first;
 }
 
 GCode::ObjectOverrideVisit::ObjectOverrideVisit(GCode &gcodegen, const PrintObject &object)
@@ -16020,15 +16218,20 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
 
 // Object filament overrides: an object's value written into the G-code is still in force, so a tool change writes the
 // filament's own first.
-// PR 3: the object's fans too.
-bool GCode::object_override_change_pending() const { return m_obj_pa_written.has_value() || !m_obj_fan_written.empty(); }
+// PR 3: the object's fans too. PR 5: and an object's in-layer temperature.
+bool GCode::object_override_change_pending() const
+{
+    return m_obj_pa_written.has_value() || !m_obj_fan_written.empty() || m_obj_temp_written.has_value();
+}
 
 // The filament's own values again before a tool change (D13). PR 3: and the filament's own fans (a tag for
-// CoolingBuffer, inside the layer pipeline only).
+// CoolingBuffer, inside the layer pipeline only). PR 5: and the outgoing filament's own nozzle temperature (an idle
+// tool must not stay at an object's).
 std::string GCode::object_override_change_baselines()
 {
     std::string gcode = this->object_override_fan_baseline();
     gcode += this->object_override_pa_baseline();
+    gcode += this->object_override_temperature_baseline();
     return gcode;
 }
 

@@ -12,9 +12,11 @@
 #include "test_data.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -1226,5 +1228,371 @@ TEST_CASE("PR 4 overrides set to follow the filament leave the G-code as it was"
     CHECK(gm_lines(plain) == gm_lines(followed));
     // Negative control: a set value does change the G-code.
     const std::string set = slice_two(config, object_config({ { "obj_slow_down_layer_time", "60" } }));
+    CHECK(gm_lines(plain) != gm_lines(set));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 5: the nozzle temperature delta (obj_nozzle_temperature_delta, design 7.2). Case A: a filament every object of which
+// asks for the same delta takes it for the whole plate. Case B: print by object, a wait before each copy whose delta
+// differs. Case C: by layer and shared, ignored unless the object opts in (obj_temperature_change_in_layers): then M104
+// without waits inside the layer.
+
+namespace {
+
+const std::string C = "ofo_c";
+
+// First layer 215, other layers 210, recommended range 190-240, for every filament. Marlin 2.
+DynamicPrintConfig temperature_config(int filaments, bool tower)
+{
+    DynamicPrintConfig config = base_config(filaments, tower);
+    const size_t n = size_t(filaments);
+    config.option<ConfigOptionInts>("nozzle_temperature_initial_layer")->values = std::vector<int>(n, 215);
+    config.option<ConfigOptionInts>("nozzle_temperature")->values               = std::vector<int>(n, 210);
+    config.option<ConfigOptionInts>("nozzle_temperature_range_low")->values     = std::vector<int>(n, 190);
+    config.option<ConfigOptionInts>("nozzle_temperature_range_high")->values    = std::vector<int>(n, 240);
+    config.set_deserialize_strict({ { "gcode_flavor", "marlin2" }, { "enable_arc_fitting", "0" } });
+    return config;
+}
+
+// Cubes "ofo_a", "ofo_b", "ofo_c" 40 mm apart, each with its object config and 1-based filament.
+void build_model(Model &model, const std::vector<std::pair<DynamicPrintConfig, int>> &parts)
+{
+    const std::string names[] = { A, B, C };
+    for (size_t i = 0; i < parts.size(); ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = names[i];
+        object->add_volume(make_cube(10., 10., 2.));
+        object->add_instance()->set_offset(Vec3d(40. + 40. * double(i), 60., 0.));
+        object->config.apply(parts[i].first);
+        if (parts[i].second > 1)
+            object->volumes.front()->config.set("extruder", parts[i].second);
+        object->ensure_on_bed();
+    }
+}
+
+std::string slice_parts(const DynamicPrintConfig &config, const std::vector<std::pair<DynamicPrintConfig, int>> &parts,
+                        double *estimated_time = nullptr)
+{
+    Print print;
+    Model model;
+    build_model(model, parts);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    GCodeProcessorResult result;
+    const std::string gcode = Slic3r::Test::gcode(print, result);
+    if (estimated_time != nullptr)
+        *estimated_time = double(result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time);
+    return gcode;
+}
+
+ObjectTemperatureDeltas resolve_parts(const DynamicPrintConfig &config, const std::vector<std::pair<DynamicPrintConfig, int>> &parts)
+{
+    Print print;
+    Model model;
+    build_model(model, parts);
+    print.apply(model, config);
+    return print.object_temperature_deltas();
+}
+
+void add_distinct_temp(std::vector<int> &values, int v)
+{
+    if (std::find(values.begin(), values.end(), v) == values.end())
+        values.push_back(v);
+}
+
+// The nozzle temperature of the printing tool at every extrusion move, per object visit (first layer and the others
+// apart) and outside the visits, and every temperature line.
+struct Temps
+{
+    std::map<std::string, std::vector<int>> first_layer; // distinct temperatures at the visit's extrusions, Z <= 0.2
+    std::map<std::string, std::vector<int>> other_layers;
+    std::vector<int>                        outside_at_extrusion;
+    std::vector<int>                        outside_values;     // S > 0 of the M104 / M109 outside visits after the first extrusion
+    std::vector<std::string>                lines;              // every M104 / M109 line
+    int                                     waits_after_start = 0; // M109 after the first extrusion
+    std::vector<int>                        wait_tags;          // the seconds of each OBJ_TEMPERATURE_WAIT tag
+};
+
+Temps read_temps(const std::string &gcode)
+{
+    Temps              out;
+    std::istringstream in(gcode);
+    std::string        line, open;
+    std::map<int, int> temp;
+    int                tool = 0;
+    double             z    = 0.;
+    bool               extruded = false;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+            line.pop_back();
+        if (line.rfind("; printing object ", 0) == 0) {
+            open = line.substr(18, line.find(' ', 18) - 18);
+            continue;
+        }
+        if (line.rfind("; stop printing object ", 0) == 0) {
+            open.clear();
+            continue;
+        }
+        if (line.rfind("; OBJ_TEMPERATURE_WAIT ", 0) == 0) {
+            out.wait_tags.push_back(std::atoi(line.c_str() + 23));
+            continue;
+        }
+        if (line.size() > 1 && line[0] == 'T' && std::isdigit((unsigned char) line[1])) {
+            tool = std::atoi(line.c_str() + 1);
+            continue;
+        }
+        const std::string code = line.substr(0, line.find(';'));
+        if (code.rfind("M104 ", 0) == 0 || code.rfind("M109 ", 0) == 0) {
+            out.lines.push_back(code);
+            bool has_s, has_t;
+            const int s = int(word_value(code.substr(5), 'S', has_s));
+            const int t = int(word_value(code.substr(5), 'T', has_t));
+            if (has_s)
+                temp[has_t ? t : tool] = s;
+            if (extruded && code[3] == '9')
+                ++out.waits_after_start;
+            // The end G-code's heaters off (S0) is not a print temperature.
+            if (extruded && open.empty() && has_s && s > 0)
+                add_distinct_temp(out.outside_values, s);
+            continue;
+        }
+        if (code.rfind("G1 ", 0) != 0 && code.rfind("G0 ", 0) != 0)
+            continue;
+        bool has_x, has_y, has_z, has_e;
+        word_value(code.substr(3), 'X', has_x);
+        word_value(code.substr(3), 'Y', has_y);
+        const double nz = word_value(code.substr(3), 'Z', has_z);
+        const double e  = word_value(code.substr(3), 'E', has_e);
+        if (has_z)
+            z = nz;
+        if (!(has_e && e > 0. && (has_x || has_y)))
+            continue;
+        extruded = true;
+        const int t = temp.count(tool) ? temp[tool] : -1;
+        if (open.empty())
+            add_distinct_temp(out.outside_at_extrusion, t);
+        else
+            add_distinct_temp(z <= 0.2 + 1e-6 ? out.first_layer[open] : out.other_layers[open], t);
+    }
+    return out;
+}
+
+bool only_temp(const std::map<std::string, std::vector<int>> &m, const std::string &object, int v)
+{
+    auto it = m.find(object);
+    return it != m.end() && it->second == std::vector<int>{ v };
+}
+
+} // namespace
+
+TEST_CASE("PR 5: how the temperature delta is resolved per filament", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig plus10 = object_config({ { "obj_nozzle_temperature_delta", "10" } });
+    const DynamicPrintConfig plus10_in_layers = object_config({ { "obj_nozzle_temperature_delta", "10" },
+                                                                { "obj_temperature_change_in_layers", "1" } });
+    using Ignored = ObjectTemperatureDeltas::Ignored;
+    SECTION("nothing set: nothing")
+    {
+        CHECK(resolve_parts(temperature_config(1, false), { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).empty());
+    }
+    SECTION("the filament prints only that object: the whole plate (case A)")
+    {
+        const ObjectTemperatureDeltas d = resolve_parts(temperature_config(2, false), { { DynamicPrintConfig(), 1 }, { plus10, 2 } });
+        CHECK(d.plate == std::map<unsigned int, int>{ { 1u, 10 } });
+        CHECK(d.by_object.empty());
+        CHECK(d.ignored.empty());
+    }
+    SECTION("the same delta on every object (Process tab): the whole plate (case A)")
+    {
+        DynamicPrintConfig config = temperature_config(1, false);
+        config.set_deserialize_strict({ { "obj_nozzle_temperature_delta", "-5" } });
+        CHECK(resolve_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }).plate ==
+              std::map<unsigned int, int>{ { 0u, -5 } });
+    }
+    SECTION("shared by layer: ignored (D8)")
+    {
+        const ObjectTemperatureDeltas d = resolve_parts(temperature_config(1, false), { { DynamicPrintConfig(), 1 }, { plus10, 1 } });
+        CHECK(d.plate.empty());
+        CHECK(d.in_layers.empty());
+        REQUIRE(d.ignored.size() == 1);
+        CHECK(d.ignored.front().reason == Ignored::SharedByLayer);
+        CHECK(d.ignored.front().object == B);
+        CHECK(d.ignored.front().delta == 10);
+    }
+    SECTION("shared by layer, the object opts in: inside layers (case C)")
+    {
+        const ObjectTemperatureDeltas d = resolve_parts(temperature_config(1, false), { { DynamicPrintConfig(), 1 }, { plus10_in_layers, 1 } });
+        CHECK(d.in_layers == std::set<unsigned int>{ 0u });
+        CHECK(d.ignored.empty());
+    }
+    SECTION("the opt-in is refused while consistent layer time is on")
+    {
+        DynamicPrintConfig config = temperature_config(1, false);
+        config.set_deserialize_strict({ { "consistent_layer_time", "1" } });
+        const ObjectTemperatureDeltas d = resolve_parts(config, { { DynamicPrintConfig(), 1 }, { plus10_in_layers, 1 } });
+        CHECK(d.in_layers.empty());
+        REQUIRE(d.ignored.size() == 1);
+        CHECK(d.ignored.front().reason == Ignored::ConsistentLayerTime);
+    }
+    SECTION("shared, print by object: per object block (case B)")
+    {
+        DynamicPrintConfig config = temperature_config(1, false);
+        config.set_deserialize_strict({ { "print_sequence", "by object" } });
+        const ObjectTemperatureDeltas d = resolve_parts(config, { { DynamicPrintConfig(), 1 }, { plus10, 1 } });
+        CHECK(d.by_object == std::set<unsigned int>{ 0u });
+        CHECK(d.plate.empty());
+    }
+    SECTION("the filament selector names a filament the object does not print: nothing")
+    {
+        const DynamicPrintConfig sel = object_config({ { "obj_nozzle_temperature_delta", "10" }, { "obj_override_filament", "2" } });
+        CHECK(resolve_parts(temperature_config(2, false), { { DynamicPrintConfig(), 1 }, { sel, 1 } }).empty());
+    }
+}
+
+TEST_CASE("PR 5: a filament that prints only the object takes its delta for the whole plate (case A)", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig plus10 = object_config({ { "obj_nozzle_temperature_delta", "10" } });
+    SECTION("no tower")
+    {
+        const DynamicPrintConfig config = temperature_config(2, false);
+        const Temps plain = read_temps(slice_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 2 } }));
+        const Temps v     = read_temps(slice_parts(config, { { DynamicPrintConfig(), 1 }, { plus10, 2 } }));
+        CHECK(only_temp(plain.first_layer, B, 215));
+        CHECK(only_temp(plain.other_layers, B, 210));
+        CHECK(only_temp(v.first_layer, B, 225));
+        CHECK(only_temp(v.other_layers, B, 220));
+        CHECK(only_temp(v.first_layer, A, 215));
+        CHECK(only_temp(v.other_layers, A, 210));
+        // No line added: the filament's own temperature lines carry it, no wait anywhere.
+        CHECK(v.lines.size() == plain.lines.size());
+        CHECK(v.waits_after_start == plain.waits_after_start);
+        CHECK(v.wait_tags.empty());
+    }
+    SECTION("with a prime tower: the tower heats the filament to the plate's temperature, nothing more is written")
+    {
+        const DynamicPrintConfig config = temperature_config(2, true);
+        const Temps plain = read_temps(slice_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 2 } }));
+        const Temps v     = read_temps(slice_parts(config, { { DynamicPrintConfig(), 1 }, { plus10, 2 } }));
+        CHECK(only_temp(v.first_layer, B, 225));
+        CHECK(only_temp(v.other_layers, B, 220));
+        CHECK(only_temp(v.other_layers, A, 210));
+        CHECK(v.lines.size() == plain.lines.size());
+        CHECK(v.waits_after_start == plain.waits_after_start);
+    }
+    SECTION("kept inside the filament's range")
+    {
+        const Temps v = read_temps(slice_parts(temperature_config(2, false),
+                                               { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_nozzle_temperature_delta", "40" } }), 2 } }));
+        CHECK(only_temp(v.first_layer, B, 240));
+        CHECK(only_temp(v.other_layers, B, 240));
+    }
+}
+
+TEST_CASE("PR 5: a delta on a shared filament by layer is ignored without the opt-in", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig config = temperature_config(1, false);
+    const std::string plain = slice_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } });
+    const std::string v     = slice_parts(config, { { DynamicPrintConfig(), 1 }, { object_config({ { "obj_nozzle_temperature_delta", "10" } }), 1 } });
+    CHECK(gm_lines(plain) == gm_lines(v));
+    CHECK(v.find("OBJ_TEMPERATURE_WAIT") == std::string::npos);
+}
+
+TEST_CASE("PR 5: with the opt-in, a shared filament changes temperature inside layers without waits (case C)", "[ObjectFilamentOverrides]")
+{
+    const DynamicPrintConfig plus10_in_layers = object_config({ { "obj_nozzle_temperature_delta", "10" },
+                                                                { "obj_temperature_change_in_layers", "1" } });
+    SECTION("one filament")
+    {
+        const DynamicPrintConfig config = temperature_config(1, false);
+        const Temps plain = read_temps(slice_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }));
+        const Temps v     = read_temps(slice_parts(config, { { DynamicPrintConfig(), 1 }, { plus10_in_layers, 1 } }));
+        CHECK(only_temp(v.first_layer, B, 225));
+        CHECK(only_temp(v.other_layers, B, 220));
+        CHECK(only_temp(v.first_layer, A, 215));
+        CHECK(only_temp(v.other_layers, A, 210));
+        // No wait inside the layers (that is PR 7), no estimate tag.
+        CHECK(v.waits_after_start == plain.waits_after_start);
+        CHECK(v.wait_tags.empty());
+        // Outside the visits only the filament's own temperatures are written.
+        for (int t : v.outside_values) {
+            INFO("outside value " << t);
+            CHECK((t == 215 || t == 210));
+        }
+    }
+    SECTION("two filaments and a prime tower: the tower and the tool changes keep the filament's temperatures (D13)")
+    {
+        const DynamicPrintConfig config = temperature_config(2, true);
+        const std::vector<std::pair<DynamicPrintConfig, int>> parts = { { DynamicPrintConfig(), 1 }, { plus10_in_layers, 1 },
+                                                                         { DynamicPrintConfig(), 2 } };
+        const Temps v = read_temps(slice_parts(config, parts));
+        CHECK(only_temp(v.other_layers, B, 220));
+        CHECK(only_temp(v.other_layers, A, 210));
+        CHECK(only_temp(v.other_layers, C, 210));
+        for (int t : v.outside_values) {
+            INFO("outside value " << t);
+            CHECK((t == 215 || t == 210));
+        }
+        for (int t : v.outside_at_extrusion) {
+            INFO("tower / outside extrusion at " << t);
+            CHECK((t == 215 || t == 210));
+        }
+        CHECK(v.wait_tags.empty());
+    }
+}
+
+TEST_CASE("PR 5: print by object waits for each copy's temperature (case B)", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = temperature_config(1, false);
+    config.set_deserialize_strict({ { "print_sequence", "by object" } });
+    double      plain_time = 0.;
+    const Temps plain      = read_temps(slice_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 1 } }, &plain_time));
+    CHECK(plain.wait_tags.empty());
+    SECTION("the second copy")
+    {
+        double      time = 0.;
+        const Temps v    = read_temps(slice_parts(config, { { DynamicPrintConfig(), 1 },
+                                                            { object_config({ { "obj_nozzle_temperature_delta", "10" } }), 1 } }, &time));
+        CHECK(only_temp(v.first_layer, A, 215));
+        CHECK(only_temp(v.other_layers, A, 210));
+        CHECK(only_temp(v.first_layer, B, 225));
+        CHECK(only_temp(v.other_layers, B, 220));
+        // One wait, from ofo_a's 210 to ofo_b's first layer 225 at the default 2 degC/s: 7.5 s, booked as 8 s.
+        REQUIRE(v.wait_tags == std::vector<int>{ 8 });
+        CHECK(v.waits_after_start == plain.waits_after_start + 1);
+        CHECK(time - plain_time > 7.5);
+    }
+    SECTION("the first copy, then back to the filament's for the second")
+    {
+        const Temps v = read_temps(slice_parts(config, { { object_config({ { "obj_nozzle_temperature_delta", "10" } }), 1 },
+                                                         { DynamicPrintConfig(), 1 } }));
+        CHECK(only_temp(v.first_layer, A, 225));
+        CHECK(only_temp(v.other_layers, A, 220));
+        CHECK(only_temp(v.first_layer, B, 215));
+        CHECK(only_temp(v.other_layers, B, 210));
+        // From the start G-code's 215 to 225 (5 s), then from 220 down to 215 (2.5 s at the default cooling rate).
+        CHECK(v.wait_tags == std::vector<int>{ 5, 3 });
+    }
+    SECTION("two copies with the same delta: no wait between them")
+    {
+        const DynamicPrintConfig plus10 = object_config({ { "obj_nozzle_temperature_delta", "10" } });
+        const Temps v = read_temps(slice_parts(config, { { plus10, 1 }, { plus10, 1 }, { DynamicPrintConfig(), 1 } }));
+        CHECK(only_temp(v.other_layers, B, 220));
+        CHECK(only_temp(v.other_layers, C, 210));
+        CHECK(v.wait_tags.size() == 2);
+    }
+}
+
+TEST_CASE("PR 5: a zero delta leaves the G-code as it was", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = temperature_config(2, true);
+    const std::string plain = slice_parts(config, { { DynamicPrintConfig(), 1 }, { DynamicPrintConfig(), 2 } });
+    config.set_deserialize_strict({ { "obj_nozzle_temperature_delta", "0" }, { "obj_temperature_change_in_layers", "1" } });
+    const std::string zero = slice_parts(config, { { object_config({ { "obj_nozzle_temperature_delta", "0" } }), 1 }, { DynamicPrintConfig(), 2 } });
+    CHECK(gm_lines(plain) == gm_lines(zero));
+    CHECK(zero.find("_OBJ_") == std::string::npos);
+    CHECK(zero.find("OBJ_TEMPERATURE_WAIT") == std::string::npos);
+    // Negative control: a delta does change it.
+    const std::string set = slice_parts(config, { { object_config({ { "obj_nozzle_temperature_delta", "5" } }), 1 }, { DynamicPrintConfig(), 2 } });
     CHECK(gm_lines(plain) != gm_lines(set));
 }

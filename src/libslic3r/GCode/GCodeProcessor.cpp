@@ -2491,6 +2491,16 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
     }
 
+    // EDGE (object filament overrides PR 5): "; OBJ_TEMPERATURE_WAIT <s>" before the M109 of a print-by-object wait for an
+    // object's nozzle temperature (ObjectFilamentOverrides::TEMPERATURE_WAIT_TAG). A M109 books no time by itself, so the
+    // generator's estimate of the wait is booked here, in the estimate only (as a Bambu "SYNC T" wait).
+    if (boost::starts_with(comment, " OBJ_TEMPERATURE_WAIT ")) {
+        const int seconds = std::atoi(std::string(comment.substr(22)).c_str());
+        if (seconds > 0)
+            add_estimate_only_time(float(seconds));
+        return;
+    }
+
     // EDGE (consistent layer time PR 7): the summary after the layers.
     if (boost::starts_with(comment, " CONSISTENT_LAYER_TIME_SUMMARY ")) {
         parse_consistent_layer_time_summary(comment, m_result.consistent_layer_time_summary);
@@ -5930,7 +5940,7 @@ std::map<unsigned int, std::vector<std::string>> GCodeProcessor::plan_pre_coolin
     PreCooling::PreCoolingInjector injector(moves, *plan.group, plan.params, builder.skippable_blocks, builder.machine_start_gcode_end_id,
                                             builder.machine_end_gcode_start_id);
     injector.build_extruder_free_blocks(builder.filament_blocks, builder.extruder_blocks);
-    injector.process_pre_cooling_and_heating(out);
+    injector.process_pre_cooling_and_heating(out, builder.filament_temperatures);
     // The rack hotends of an H3C / P3C too: with a prime tower the pre-heat is the only line that sets their temperature.
     // Without one GCode::set_extruder() sets it after the change, but the hotend would start to heat only there.
     PreCooling::repeat_pre_heats_after_object_blocks(builder, out);

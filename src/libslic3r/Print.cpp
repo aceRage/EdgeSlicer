@@ -644,6 +644,7 @@ void Print::clear()
     m_object_tower_statistics.clear();
     m_support_reach.clear();
     m_support_interface_temperatures = {};
+    m_object_temperature_deltas      = {};
 }
 
 void apply_support_interface_temperatures(ConfigBase &config, const std::map<unsigned int, int> &temperatures)
@@ -722,11 +723,98 @@ SupportInterfaceTemperatures Print::resolve_support_interface_temperatures() con
 
 const PrintConfig &Print::config_with_interface_temperatures(PrintConfig &storage) const
 {
-    if (m_support_interface_temperatures.temperatures.empty())
+    if (m_support_interface_temperatures.temperatures.empty() && m_object_temperature_deltas.plate.empty())
         return m_config;
     storage = m_config;
     apply_support_interface_temperatures(storage, m_support_interface_temperatures.temperatures);
+    // Object filament overrides PR 5, case A. A filament with an interface temperature never has one (resolve below).
+    apply_object_temperature_deltas(storage, m_object_temperature_deltas.plate);
     return storage;
+}
+
+std::set<unsigned int> Print::object_filaments_for_temperature(const PrintObject &object) const
+{
+    const size_t           filaments = m_config.filament_diameter.size();
+    std::set<unsigned int> out;
+    for (unsigned int f : object.object_extruders())
+        if (f < filaments)
+            out.insert(f);
+    const PrintObjectConfig &cfg = object.config();
+    auto add_1based = [&out, filaments](int id) {
+        if (id > 0 && size_t(id) <= filaments)
+            out.insert(unsigned(id - 1));
+    };
+    // "Current filament" (0) prints with a model filament, already in the set.
+    if (object.has_support_material()) {
+        add_1based(cfg.support_filament.value);
+        add_1based(cfg.support_interface_filament.value);
+    }
+    if (cfg.brim_type.value != btNoBrim)
+        add_1based(cfg.brim_filament_id.value);
+    return out;
+}
+
+// Object filament overrides PR 5 (design 7.2, D7 / D8): per filament, the deltas of every object that may print with it.
+ObjectTemperatureDeltas Print::resolve_object_temperature_deltas() const
+{
+    ObjectTemperatureDeltas out;
+    // Calibration plates never take overrides (ObjectFilamentOverrides::init()).
+    if (this->calib_mode() != CalibMode::Calib_None)
+        return out;
+    std::vector<ObjectFilamentOverrideValues> values;
+    values.reserve(m_objects.size());
+    bool any_set = false;
+    for (const PrintObject *object : m_objects) {
+        values.emplace_back(resolve_object_filament_overrides(object->config()));
+        any_set |= values.back().nozzle_temperature_delta.has_value();
+    }
+    if (!any_set)
+        return out;
+    // Print by object takes the by-object path of the export only without a plate tower (GCode::_do_export).
+    const bool by_object = m_config.print_sequence.value == PrintSequence::ByObject && !this->has_wipe_tower();
+    const bool clt       = m_config.consistent_layer_time.value;
+    // filament -> (object index, delta) of every object that may print with it.
+    std::map<unsigned int, std::vector<std::pair<size_t, int>>> users;
+    for (size_t i = 0; i < m_objects.size(); ++i)
+        for (unsigned int f : this->object_filaments_for_temperature(*m_objects[i]))
+            users[f].emplace_back(i, values[i].temperature_delta_for(f));
+    auto add_ignored = [&out](ObjectTemperatureDeltas::Ignored reason, unsigned int filament, int delta, const std::string &object) {
+        ObjectTemperatureDeltas::IgnoredEntry e{ reason, int(filament), delta, object };
+        if (std::find(out.ignored.begin(), out.ignored.end(), e) == out.ignored.end())
+            out.ignored.push_back(std::move(e));
+    };
+    for (const auto &[filament, list] : users) {
+        const bool any_delta = std::any_of(list.begin(), list.end(), [](const auto &e) { return e.second != 0; });
+        if (!any_delta)
+            continue;
+        if (m_support_interface_temperatures.temperatures.count(filament) != 0) {
+            for (const auto &[i, delta] : list)
+                if (delta != 0)
+                    add_ignored(ObjectTemperatureDeltas::Ignored::InterfaceTemperature, filament, delta, m_objects[i]->model_object()->name);
+            continue;
+        }
+        const int  first = list.front().second;
+        const bool same  = std::all_of(list.begin(), list.end(), [first](const auto &e) { return e.second == first; });
+        if (same) {
+            out.plate.emplace(filament, first);
+            continue;
+        }
+        if (by_object) {
+            out.by_object.insert(filament);
+            continue;
+        }
+        for (const auto &[i, delta] : list) {
+            if (delta == 0)
+                continue;
+            if (values[i].temperature_change_in_layers && !clt)
+                out.in_layers.insert(filament);
+            else
+                add_ignored(values[i].temperature_change_in_layers ? ObjectTemperatureDeltas::Ignored::ConsistentLayerTime :
+                                                                     ObjectTemperatureDeltas::Ignored::SharedByLayer,
+                            filament, delta, m_objects[i]->model_object()->name);
+        }
+    }
+    return out;
 }
 
 // Ultra (dual-nozzle): classify each filament as model-only / support-only / hybrid from object extruder

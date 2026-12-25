@@ -1,4 +1,4 @@
-// Object filament overrides (tests/design_object_filament_overrides.md, PR 1-4). See the header.
+// Object filament overrides (tests/design_object_filament_overrides.md, PR 1-5). See the header.
 #include "ObjectFilamentOverrides.hpp"
 
 #include "../LocalesUtils.hpp"
@@ -81,7 +81,7 @@ bool ObjectFilamentOverrideValues::any() const
 {
     return z_hop || z_hop_type || retract_lift_above || retract_lift_below || retraction_length || retraction_speed ||
            deretraction_speed || retraction_minimum_travel || wipe || wipe_distance || retract_before_wipe ||
-           max_volumetric_speed || pressure_advance || this->any_fan();
+           max_volumetric_speed || pressure_advance || nozzle_temperature_delta || this->any_fan();
 }
 
 bool ObjectFilamentOverrideValues::any_fan() const
@@ -176,7 +176,58 @@ ObjectFilamentOverrideValues resolve_object_filament_overrides(const PrintObject
     v.slow_down_min_speed                  = follow_if_negative(config.obj_slow_down_min_speed.value);
     v.dont_slow_down_outer_wall            = follow_switch(config.obj_dont_slow_down_outer_wall.value);
     v.slow_down_for_layer_cooling          = follow_switch(config.obj_slow_down_for_layer_cooling.value);
+    // PR 5: 0 is the neutral value (no change).
+    if (config.obj_nozzle_temperature_delta.value != 0)
+        v.nozzle_temperature_delta = config.obj_nozzle_temperature_delta.value;
+    v.temperature_change_in_layers = config.obj_temperature_change_in_layers.value;
     return v;
+}
+
+int object_nozzle_temperature(int base, int delta, int low, int high)
+{
+    if (base <= 0 || delta == 0)
+        return base;
+    int        out       = base + delta;
+    const bool has_range = low > 0 && high > 0 && low <= high;
+    if (has_range) {
+        if (delta > 0)
+            out = std::min(out, std::max(high, base));
+        else
+            out = std::max(out, std::min(low, base));
+    }
+    // Never off or negative.
+    return std::max(out, 1);
+}
+
+void apply_object_temperature_deltas(ConfigBase &config, const std::map<unsigned int, int> &plate)
+{
+    if (plate.empty())
+        return;
+    const size_t filaments = flow_variant_filament_count(config);
+    const auto  *low_opt   = config.option<ConfigOptionInts>("nozzle_temperature_range_low");
+    const auto  *high_opt  = config.option<ConfigOptionInts>("nozzle_temperature_range_high");
+    for (const char *key : { "nozzle_temperature", "nozzle_temperature_initial_layer" }) {
+        auto *opt = config.option<ConfigOptionInts>(key);
+        if (opt == nullptr || opt->values.empty())
+            continue;
+        // Slots and values first, then the writes (as apply_support_interface_temperatures): a short vector is widened
+        // so the other filaments keep reading what they read before.
+        std::vector<std::pair<size_t, int>> writes;
+        for (const auto &[filament, delta] : plate) {
+            if (filament >= filaments)
+                continue;
+            const size_t slot = get_config_idx(config, ConfigFlowDomain::Filament, filament);
+            const int    base = opt->get_at(slot);
+            const int    low  = low_opt == nullptr || low_opt->values.empty() ? 0 : low_opt->get_at(filament);
+            const int    high = high_opt == nullptr || high_opt->values.empty() ? 0 : high_opt->get_at(filament);
+            writes.emplace_back(slot, object_nozzle_temperature(base, delta, low, high));
+        }
+        for (const auto &[slot, temperature] : writes) {
+            if (slot >= opt->values.size())
+                opt->values.resize(slot + 1, opt->values.front());
+            opt->values[slot] = temperature;
+        }
+    }
 }
 
 void apply_object_filament_overrides(const ObjectFilamentOverrideValues &values, unsigned int filament_id,

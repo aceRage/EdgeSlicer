@@ -51,7 +51,7 @@ PrintObjectConfig resolve_levels(const DynamicPrintConfig &process, const Dynami
 TEST_CASE("Object filament overrides follow the filament by default", "[ObjectFilamentOverrides][Config]")
 {
     const std::vector<std::string> keys = obj_override_keys();
-    REQUIRE(keys.size() == 30);
+    REQUIRE(keys.size() == 32);
     CHECK_FALSE(resolve_object_filament_overrides(PrintObjectConfig()).any());
 
     const std::vector<std::string> &process_keys = Preset::print_options();
@@ -443,4 +443,93 @@ TEST_CASE("PR 4: role fan, first layers and slowdown overrides", "[ObjectFilamen
     CHECK_THAT(old[OFO::FAN_MAX], WithinAbs(70., 1e-6));
     for (size_t i = OFO::FAN_OVERHANG; i < OFO::FAN_VALUES; ++i)
         CHECK(old[i] < 0.f);
+}
+
+TEST_CASE("PR 5: the nozzle temperature delta", "[ObjectFilamentOverrides][Config]")
+{
+    // The delta: Advanced, 0 = the filament's temperatures. The in-layer opt-in: Developer, off (design D8 / D15).
+    {
+        const ConfigOptionDef *def = print_config_def.get("obj_nozzle_temperature_delta");
+        REQUIRE(def != nullptr);
+        CHECK(def->mode == comAdvanced);
+        CHECK(def->get_default_value<ConfigOptionInt>()->value == 0);
+        const ConfigOptionDef *opt_in = print_config_def.get("obj_temperature_change_in_layers");
+        REQUIRE(opt_in != nullptr);
+        CHECK(opt_in->mode == comDevelop);
+        CHECK_FALSE(opt_in->get_default_value<ConfigOptionBool>()->value);
+    }
+    // Nothing set: no override at all.
+    CHECK_FALSE(resolve_object_filament_overrides(PrintObjectConfig()).nozzle_temperature_delta);
+
+    DynamicPrintConfig process;
+    process.set_deserialize_strict({ { "obj_nozzle_temperature_delta", "10" } });
+    SECTION("the Process tab value applies to every filament of an object")
+    {
+        const ObjectFilamentOverrideValues v = resolve_object_filament_overrides(resolve_levels(process, DynamicPrintConfig()));
+        CHECK(v.any());
+        CHECK_FALSE(v.any_fan());
+        CHECK(v.temperature_delta_for(0) == 10);
+        CHECK(v.temperature_delta_for(3) == 10);
+        CHECK_FALSE(v.temperature_change_in_layers);
+    }
+    SECTION("an object at 0 asks for no change, whatever the Process tab sets")
+    {
+        DynamicPrintConfig object;
+        object.set_deserialize_strict({ { "obj_nozzle_temperature_delta", "0" } });
+        const ObjectFilamentOverrideValues v = resolve_object_filament_overrides(resolve_levels(process, object));
+        CHECK_FALSE(v.nozzle_temperature_delta);
+        CHECK_FALSE(v.any());
+        CHECK(v.temperature_delta_for(0) == 0);
+    }
+    SECTION("the filament selector limits the delta to one filament")
+    {
+        DynamicPrintConfig object;
+        object.set_deserialize_strict({ { "obj_nozzle_temperature_delta", "-15" }, { "obj_override_filament", "2" },
+                                        { "obj_temperature_change_in_layers", "1" } });
+        const ObjectFilamentOverrideValues v = resolve_object_filament_overrides(resolve_levels(process, object));
+        CHECK(v.temperature_delta_for(1) == -15);
+        CHECK(v.temperature_delta_for(0) == 0);
+        CHECK(v.temperature_change_in_layers);
+    }
+}
+
+TEST_CASE("PR 5: the delta is kept inside the filament's range", "[ObjectFilamentOverrides]")
+{
+    // No range set: the plain sum.
+    CHECK(object_nozzle_temperature(220, 15, 0, 0) == 235);
+    CHECK(object_nozzle_temperature(220, -15, 0, 0) == 205);
+    // A range: the change stops at its edge.
+    CHECK(object_nozzle_temperature(220, 15, 190, 230) == 230);
+    CHECK(object_nozzle_temperature(200, -15, 190, 230) == 190);
+    CHECK(object_nozzle_temperature(220, 5, 190, 230) == 225);
+    // A base already outside the range is never moved the other way.
+    CHECK(object_nozzle_temperature(240, 10, 190, 230) == 240);
+    CHECK(object_nozzle_temperature(240, -5, 190, 230) == 235);
+    CHECK(object_nozzle_temperature(180, -5, 190, 230) == 180);
+    // A bad range (low > high) is not used.
+    CHECK(object_nozzle_temperature(220, 15, 230, 190) == 235);
+    // No delta, or no temperature (0 = the first layer's / off): unchanged.
+    CHECK(object_nozzle_temperature(220, 0, 190, 230) == 220);
+    CHECK(object_nozzle_temperature(0, 10, 190, 230) == 0);
+    // Never 0 or below.
+    CHECK(object_nozzle_temperature(30, -100, 0, 0) == 1);
+}
+
+TEST_CASE("PR 5: the plate-wide delta goes into the filament's temperatures only", "[ObjectFilamentOverrides]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_filaments(3);
+    config.option<ConfigOptionFloats>("filament_diameter")->values               = { 1.75, 1.75, 1.75 };
+    config.option<ConfigOptionInts>("nozzle_temperature")->values               = { 220, 230, 240 };
+    config.option<ConfigOptionInts>("nozzle_temperature_initial_layer")->values = { 225, 235, 245 };
+    config.option<ConfigOptionInts>("nozzle_temperature_range_low")->values     = { 190, 190, 190 };
+    config.option<ConfigOptionInts>("nozzle_temperature_range_high")->values    = { 240, 240, 250 };
+    apply_object_temperature_deltas(config, { { 1u, 8 }, { 2u, -20 } });
+    CHECK(config.option<ConfigOptionInts>("nozzle_temperature")->values == std::vector<int>({ 220, 238, 220 }));
+    // The first layer's too, each kept inside the range (filament 2: 235 + 8 stops at 240).
+    CHECK(config.option<ConfigOptionInts>("nozzle_temperature_initial_layer")->values == std::vector<int>({ 225, 240, 225 }));
+    // Nothing to write: unchanged.
+    DynamicPrintConfig same = config;
+    apply_object_temperature_deltas(same, {});
+    CHECK(same.option<ConfigOptionInts>("nozzle_temperature")->values == config.option<ConfigOptionInts>("nozzle_temperature")->values);
 }
