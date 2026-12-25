@@ -225,6 +225,47 @@ TowerMoves tower_moves(const std::string &block)
     return out;
 }
 
+// Where a block prints its outer walls, and how much filament they take (the relative E of the moves).
+struct WallMoves
+{
+    BoundingBoxf box;
+    double       e = 0.;
+};
+
+WallMoves outer_wall_moves(const std::string &block)
+{
+    WallMoves          out;
+    bool               in_wall = false;
+    std::istringstream lines(block);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0) {
+            in_wall = line.find("Outer wall") != std::string::npos;
+            continue;
+        }
+        if (!in_wall || line.rfind("G1 ", 0) != 0)
+            continue;
+        if (const size_t comment = line.find(';'); comment != std::string::npos)
+            line.resize(comment);
+        std::istringstream words(line);
+        bool               has_x = false, has_y = false;
+        double             x = 0., y = 0., e = 0.;
+        for (std::string word; words >> word;) {
+            const double value = std::atof(word.c_str() + 1);
+            switch (word.front()) {
+            case 'X': x = value; has_x = true; break;
+            case 'Y': y = value; has_y = true; break;
+            case 'E': e = value; break;
+            default: break;
+            }
+        }
+        if (has_x && has_y && e > 0.) {
+            out.box.merge(Vec2d(x, y));
+            out.e += e;
+        }
+    }
+    return out;
+}
+
 // G-code per block on a Type 2 printer: each block prints its own tower, where that tower stands, no higher than its copy;
 // no print-start priming, no final purge.
 void check_type2_blocks(Print &print)
@@ -575,6 +616,45 @@ TEST_CASE("Object towers: two copies of one object get a tower each", "[ObjectTo
     const std::string gcode = Test::gcode(print);
     for (const std::string &block : blocks_of(gcode))
         CHECK(count_of(block, TOWER_START) > 0);
+}
+
+// Every copy printed in every copy's turn: the tower next to a block re-sorted the block's instances by all copies.
+TEST_CASE("Object towers: a block prints its own copy and no other (copies of one object)", "[ObjectTowers]")
+{
+    const Machine *machine = GENERATE(&U1, &X1C, &Voron);
+    const int      copies  = GENERATE(2, 1);
+    INFO(machine->printer << ", " << copies << " copies");
+    const double first_x = machine->bed_center.x() - (copies == 1 ? 0. : 55.);
+    // The walls' filament per block, without towers and with one per copy.
+    std::vector<double> plain;
+    for (const bool per_object : { false, true }) {
+        INFO("prime tower per object " << per_object);
+        Print        print;
+        Model        model;
+        ModelObject *object = add_cube(model, "twin", 2);
+        place(object, Vec2d(first_x, machine->bed_center.y()));
+        if (copies == 2)
+            object->add_instance()->set_offset(Vec3d(first_x + 110., machine->bed_center.y(), object->instances.front()->get_offset().z()));
+        process(print, model, machine_config(*machine, per_object, true, per_object), *machine);
+        REQUIRE(print.objects().size() == 1);
+        // One copy has the plate tower, several have one each.
+        CHECK(print.has_wipe_tower() == (per_object && copies == 1));
+        CHECK(print.object_wipe_towers().size() == (per_object && copies == 2 ? 2 : 0));
+        const std::vector<std::string> blocks = blocks_of(Test::gcode(print));
+        REQUIRE(blocks.size() == size_t(copies));
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            INFO("block " << i);
+            const WallMoves walls = outer_wall_moves(blocks[i]);
+            REQUIRE(walls.e > 0.);
+            const Vec2d at(first_x + 110. * double(i), machine->bed_center.y());
+            INFO("walls " << walls.box.min.transpose() << " - " << walls.box.max.transpose() << ", copy at " << at.transpose());
+            CHECK(BoundingBoxf(at - Vec2d(11., 11.), at + Vec2d(11., 11.)).contains(walls.box));
+            if (!per_object)
+                plain.push_back(walls.e);
+            else
+                CHECK(walls.e == Approx(plain[i]).epsilon(0.01));
+        }
+    }
 }
 
 TEST_CASE("Object towers: a tower follows its copy when the copy moves", "[ObjectTowers]")
