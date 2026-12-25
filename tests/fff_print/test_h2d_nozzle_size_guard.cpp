@@ -58,8 +58,10 @@ struct Nozzles
 const Nozzles SAME{};
 const Nozzles MIXED{ { 0.4, 0.6 }, {}, {} };
 
-// The H2D 0.4 with these nozzles and an automatic map, or the manual one given.
-DynamicPrintConfig h2d_config(const Nozzles &nozzles, size_t filaments, const std::string &manual_map, bool by_object = false)
+// The H2D 0.4 with these nozzles and an automatic map, or the manual one given. `saved_map` is what the project holds when
+// the per-nozzle values are filled in.
+DynamicPrintConfig h2d_config(const Nozzles &nozzles, size_t filaments, const std::string &manual_map, bool by_object = false,
+                              const std::vector<int> &saved_map = { 1 })
 {
     const std::string filament = "Bambu PLA Basic @BBL H2D";
     PresetBundle     &b        = guard_bundle();
@@ -73,10 +75,12 @@ DynamicPrintConfig h2d_config(const Nozzles &nozzles, size_t filaments, const st
     b.project_config.set_key_value("nozzle_diameter_override", new ConfigOptionFloats(nozzles.sizes.empty() ? std::vector<double>{ 0. } : nozzles.sizes));
     b.project_config.set_key_value("nozzle_process_presets", new ConfigOptionStrings(nozzles.processes));
     b.project_config.set_key_value("nozzle_process_edits", new ConfigOptionStrings(nozzles.changes));
+    b.project_config.set_key_value("filament_map", new ConfigOptionInts(saved_map));
     DynamicPrintConfig cfg = b.full_config_secure();
     b.project_config.set_key_value("nozzle_diameter_override", new ConfigOptionFloats{ 0. });
     b.project_config.set_key_value("nozzle_process_presets", new ConfigOptionStrings());
     b.project_config.set_key_value("nozzle_process_edits", new ConfigOptionStrings());
+    b.project_config.set_key_value("filament_map", new ConfigOptionInts{ 1 });
     cfg.set_deserialize_strict({ { "wipe_tower_x", 150. }, { "wipe_tower_y", 250. }, { "brim_type", "no_brim" }, { "skirt_loops", 0 },
                                  { "print_sequence", by_object ? "by object" : "by layer" } });
     // The plate's own map comes after the per-nozzle values were filled in, as in the GUI and the CLI.
@@ -227,14 +231,27 @@ TEST_CASE("H2D with a process of its own on one nozzle", "[NozzleSizeGuard][GCod
                                        "right nozzle, which has another process. Set the filament map to manual"));
         CHECK(slice(print, model, h2d_config(strong, 2, "2,1")).error == "");
     }
-    SECTION("three filaments, one cut for each nozzle: as with two")
+    SECTION("three filaments, one of them cut for the right nozzle: refused, and a manual map moves the values")
     {
+        const auto region_values = [](const ConfigBase &config) {
+            return dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_region_values"))->vserialize();
+        };
         const Nozzles strong{ {}, { "0.20mm Standard @BBL H2D", "0.20mm Balanced Strength @BBL H2D" }, {} };
-        DynamicPrintConfig cfg = h2d_config(strong, 3, "");
         add_box(model, 160., 3);
-        // The saved map 1,1,1 cuts nothing for the right nozzle: its values are not known, and a manual map would not bring
-        // them in either.
-        CHECK(slice(print, model, cfg).error == "");
+        const DynamicPrintConfig       cfg = h2d_config(strong, 3, "", false, { 1, 2, 1 });
+        const std::vector<std::string> cut = region_values(cfg);
+        REQUIRE(cut.size() == 3);
+        REQUIRE(cut[0] != cut[1]);
+        CHECK_THAT(slice(print, model, cfg).error, Contains("Filament 1 was sliced with the process of the left nozzle"));
+        CHECK(slice(print, model, h2d_config(strong, 3, "2,1,2", false, { 1, 2, 1 })).error == "");
+        CHECK(region_values(print.full_print_config()) == std::vector<std::string>{ cut[1], cut[0], cut[1] });
+    }
+    SECTION("three filaments, all cut for the left nozzle: not refused")
+    {
+        // The right nozzle's values are not known then, and a manual map would not bring them in either.
+        const Nozzles strong{ {}, { "0.20mm Standard @BBL H2D", "0.20mm Balanced Strength @BBL H2D" }, {} };
+        add_box(model, 160., 3);
+        CHECK(slice(print, model, h2d_config(strong, 3, "", false, { 1, 1, 1 })).error == "");
     }
     SECTION("other speeds only: they follow the grouping, so nothing is wrong")
     {
