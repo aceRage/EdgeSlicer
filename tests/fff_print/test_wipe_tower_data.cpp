@@ -584,9 +584,10 @@ FlushSlice slice_flush(const Machine &m, const FlushCase &flush, bool on, bool b
         cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,1,1" } });
     Print print;
     Model model;
-    add_stairs(model, m, per_object ? -55. : 0.);
+    const double x = per_object ? 0.45 * m.bed_center.x() : 0.;
+    add_stairs(model, m, -x);
     if (per_object)
-        add_stairs(model, m, 55.);
+        add_stairs(model, m, x);
     print.is_BBL_printer() = m.bbl;
     print.apply(model, cfg);
     const StringObjectException error = print.validate();
