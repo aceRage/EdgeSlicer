@@ -1,4 +1,5 @@
 #include "RemoteTimelapse.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
@@ -383,6 +384,11 @@ void moon_video(tcp::socket& client, const Target& t, const std::string& name, c
     HttpTarget ht;
     if (!parse_base_url(t.base, ht)) { write_answer(client, fail(502, "printer_error", "this printer has no usable address")); return; }
     if (ht.tls) { write_answer(client, fail(501, "unsupported", "streaming a video from an https print host is not supported")); return; }
+
+    if (Slic3r::AgentTestMode::refuse_host(ht.host, "timelapse video from a printer")) {
+        write_answer(client, fail(403, "refused", Slic3r::AgentTestMode::refusal("timelapse video from a printer")));
+        return;
+    }
 
     asio::io_context ioc;
     tcp::socket      up(ioc);

@@ -4508,6 +4508,7 @@ static void relay_h264(tcp::socket& client, const std::string& url)
     std::string host = hostport, port = "80";
     const size_t colon = hostport.rfind(':');
     if (colon != std::string::npos) { host = hostport.substr(0, colon); port = hostport.substr(colon + 1); }
+    if (Slic3r::AgentTestMode::refuse_host(host, "camera stream relay")) { respond(client, 403, "text/plain", "refused in agent test mode"); return; }
     asio::io_context          ioc;
     tcp::resolver             resolver(ioc);
     boost::system::error_code ec;

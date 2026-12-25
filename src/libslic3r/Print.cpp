@@ -12,6 +12,7 @@
 #include "Brim.hpp"
 #include "CostEstimate.hpp"
 #include "BrimFilament.hpp"
+#include "BrimSkirtReach.hpp"
 #include "ClipperUtils.hpp"
 #include "Extruder.hpp"
 #include "Flow.hpp"
@@ -32,6 +33,7 @@
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
 #include "GCode/MixedLayeringTower.hpp"
+#include "GCode/SupportFilament.hpp"
 #include "MixedFilamentCliGates.hpp"
 #include "Geometry.hpp"
 #include "Utils.hpp"
@@ -640,6 +642,7 @@ void Print::clear()
     m_object_wipe_towers.clear();
     m_object_towers_signature.clear();
     m_object_tower_statistics.clear();
+    m_support_reach.clear();
     m_support_interface_temperatures = {};
     m_object_temperature_deltas      = {};
 }
@@ -8056,7 +8059,16 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                                 geometric_unprintables[e].insert(int(f));
             }
         }
+        add_support_geometric_unprintables(*this, geometric_unprintables);
         this->set_geometric_unprintable_filaments(geometric_unprintables);
+    }
+
+    // A moved copy leaves the tower step done. When other nozzles reach its support now, the grouping and the tool ordering
+    // were planned with the wrong reach: take the step back.
+    if (std::vector<unsigned int> support_reach = support_reach_by_layer(*this); support_reach != m_support_reach) {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
+        m_support_reach = std::move(support_reach);
     }
 
     // Print by object: group the filaments onto the nozzles and plan every copy's chained tool ordering before the
@@ -8064,6 +8076,13 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     // grouped on every export: moving a copy changes the print order but leaves psWipeTower done.
     this->group_print_by_object();
     this->plan_print_by_object();
+    // A moved copy leaves the tower step done, and with it the automatic filament map. When its brim is within reach of
+    // other nozzles now, make both again: the map was steered by the brims as they were.
+    if (m_brim_reach_demands && this->is_step_done(psWipeTower) && !m_tool_ordering.empty() &&
+        brim_reach_demands(*this, m_tool_ordering.front()) != *m_brim_reach_demands) {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
+    }
     // Per-object prime towers are planned from that plan. A change of the clearance settings re-orders the blocks but
     // only invalidates the G-code: make them again now, unless the skirt step below re-runs and does (with its notices).
     if (this->object_tower_mode() && this->is_step_done(psWipeTower) && this->is_step_done(psSkirtBrim) &&
@@ -8073,6 +8092,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     if (this->set_started(psWipeTower)) {
         m_wipe_tower_data.clear();
         m_tool_ordering.clear();
+        m_brim_reach_demands.reset();
         // Orca: _make_wipe_tower() sets it up only for a tower it generates, so none is left from an earlier
         // slicing of the plate, nor uninitialized when the plate turns out to change no filament.
         m_fake_wipe_tower = FakeWipeTower();
@@ -8080,6 +8100,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         this->make_object_wipe_towers();
         if (this->has_wipe_tower()) {
             this->_make_wipe_tower(m_wipe_tower_data, nullptr, this->plate_wipe_tower_position());
+            // By object (one object), the filaments were grouped only now, after the plan above. Which filament prints
+            // support that not every nozzle reaches follows the map, so plan again.
+            if (m_config.print_sequence == PrintSequence::ByObject && ! m_support_reach.empty())
+                this->plan_print_by_object();
             this->warn_if_tower_flush_large();
             this->warn_mixed_layering();
         } else if (this->config().print_sequence != PrintSequence::ByObject) {
@@ -8097,6 +8121,11 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
+        // Whether the skirt is laid per object follows the filament map just made (_make_skirt).
+        if (m_config.skirt_loops.value > 0 && m_config.skirt_type == stCombined && !NozzleReach(*this).empty()) {
+            std::scoped_lock<std::mutex> lock(this->state_mutex());
+            this->invalidate_steps_without_cancel({ psSkirtBrim });
+        }
     }
     if (this->has_wipe_tower()) {
         // Validated on every process() run rather than only when the wipe tower step is (re)generated.
@@ -8511,6 +8540,58 @@ std::string Print::export_gcode(const std::string& path_template, GCodeProcessor
 
 void Print::_make_skirt()
 {
+    m_skirt_split_for_reach = false;
+    this->make_skirt_brim_groups();
+    // A dual-nozzle printer: no nozzle may reach round the whole plate. Each object's own filament then lays a skirt round
+    // it. Not printing object by object: the clearance between the objects was checked without skirts of their own, and
+    // the skirt is cut at export instead, as it is where the parts of the plate are one group anyway.
+    if (m_config.skirt_type != stCombined || m_config.print_sequence == PrintSequence::ByObject || this->combined_skirt_within_reach())
+        return;
+    const auto skirts = [this]() {
+        return std::count_if(m_skirt_brim_groups.begin(), m_skirt_brim_groups.end(), [](const SkirtBrimGroup &group) { return !group.skirt.empty(); });
+    };
+    m_skirt_split_for_reach = true;
+    m_skirt_convex_hull.clear();
+    this->make_skirt_brim_groups();
+    if (skirts() > 1) {
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                      _u8L("Skirt laid per object: no nozzle reaches around the whole plate."),
+                                      PrintStateBase::SlicingSkirtPerObjectForReach);
+        return;
+    }
+    m_skirt_split_for_reach = false;
+    m_skirt_convex_hull.clear();
+    this->make_skirt_brim_groups();
+}
+
+bool Print::combined_skirt_within_reach() const
+{
+    const NozzleReach reach(*this);
+    if (reach.empty())
+        return true;
+    const auto group = std::find_if(m_skirt_brim_groups.begin(), m_skirt_brim_groups.end(), [](const SkirtBrimGroup &g) { return !g.skirt.empty(); });
+    if (group == m_skirt_brim_groups.end())
+        return true;
+    int    loaded = -1, layer = -1;
+    size_t laid   = 0;
+    for (const LayerTools &tools : m_tool_ordering) {
+        ++layer;
+        const std::vector<unsigned int> order = tools.nominal_extruder_order(loaded);
+        if (order.empty())
+            continue;
+        if (tools.has_skirt && (this->has_infinite_skirt() || laid < size_t(std::max(0, m_config.skirt_height.value)))) {
+            const size_t first_loop = laid > 0 && m_config.single_loop_draft_shield ? group->skirt.entities.size() - 1 : 0;
+            if (!skirt_layer_filament(*this, reach, group->skirt, first_loop, order, loaded, layer).reached)
+                return false;
+            ++laid;
+        }
+        loaded = int(order.back());
+    }
+    return true;
+}
+
+void Print::make_skirt_brim_groups()
+{
     const bool generate_skirt = this->has_skirt() || this->has_infinite_skirt();
 
     // First off we need to decide how tall the skirt must be.
@@ -8716,7 +8797,7 @@ void Print::_make_skirt()
         };
 
         // Orca: Combined skirt starts with all items in the same group.
-        if (m_config.skirt_type == stCombined && !group_items.empty())
+        if (!this->skirt_per_object() && !group_items.empty())
             for (size_t i = 1; i < group_items.size(); ++i)
                 unite(0, i);
 
@@ -8738,7 +8819,7 @@ void Print::_make_skirt()
             return grouped;
         };
 
-        bool groups_changed = m_config.skirt_type == stPerObject;
+        bool groups_changed = this->skirt_per_object();
         while (groups_changed) {
             groups_changed = false;
             auto grouped_points = build_skirt_brim_groups();
@@ -8784,7 +8865,8 @@ void Print::_make_skirt()
                 owners.push_back({ instance.object_id, i });
             return owners;
         };
-        auto make_brims_for_skirt_brim_group = [this, &brim_owners](const std::vector<ObjectInstanceID>& group_instances) {
+        const bool keep_brim_areas = !NozzleReach(*this).empty();
+        auto make_brims_for_skirt_brim_group = [this, &brim_owners, keep_brim_areas](const std::vector<ObjectInstanceID>& group_instances) {
             std::vector<SkirtBrimGroup::Brim> brims;
             std::vector<ObjectInstanceID> brim_instances;
             for (const ObjectInstanceID& instance : group_instances) {
@@ -8793,10 +8875,16 @@ void Print::_make_skirt()
                     brim_instances.push_back(instance);
             }
 
+            // None for a brim merged from several copies: its lines are cut instead.
+            auto brim_area = [this, keep_brim_areas](const ObjectInstanceID& instance) {
+                const auto area = m_objectBrimAreasByInstance.find(instance);
+                return keep_brim_areas && area != m_objectBrimAreasByInstance.end() && m_brimMergedObjects.count(instance.object_id) == 0 ?
+                    area->second : ExPolygons();
+            };
             const bool combine_group_brims = m_config.combine_brims && brim_instances.size() > 1;
             if (!combine_group_brims) {
                 for (const ObjectInstanceID& instance : brim_instances)
-                    brims.push_back({ m_brimMapByInstance.at(instance), brim_owners(instance) });
+                    brims.push_back({ m_brimMapByInstance.at(instance), brim_owners(instance), brim_area(instance) });
                 return brims;
             }
 
@@ -8844,7 +8932,7 @@ void Print::_make_skirt()
             for (const auto& [_, instances] : combined_brim_ids) {
                 if (instances.size() == 1) {
                     const ObjectInstanceID& instance = instances.front();
-                    brims.push_back({ m_brimMapByInstance.at(instance), brim_owners(instance) });
+                    brims.push_back({ m_brimMapByInstance.at(instance), brim_owners(instance), brim_area(instance) });
                     continue;
                 }
 
@@ -8857,7 +8945,8 @@ void Print::_make_skirt()
                 combined_area = offset2_ex(combined_area, brim_cleanup_delta, -brim_cleanup_delta, jtRound, scaled_resolution);
 
                 Polygons islands_area;
-                brims.push_back({ makeBrimInfillFromPlateCoordinates(combined_area, *this, islands_area), instances });
+                brims.push_back({ makeBrimInfillFromPlateCoordinates(combined_area, *this, islands_area), instances,
+                                  keep_brim_areas ? combined_area : ExPolygons() });
             }
 
             return brims;
@@ -8873,7 +8962,7 @@ void Print::_make_skirt()
             if (generate_skirt)
                 append_skirt_loops_for_hull(Geometry::convex_hull(group.points), group_skirt, true);
             // Edge: only a skirt that really has loops can be shared (skirt_loops 0 keeps skirt_height > 0).
-            if (generate_skirt && m_config.skirt_type == stPerObject && group.instances.size() > 1 && !group_skirt.empty())
+            if (generate_skirt && this->skirt_per_object() && group.instances.size() > 1 && !group_skirt.empty())
                 m_has_shared_per_object_skirt = true;
             std::vector<SkirtBrimGroup::Brim> group_brims = make_brims_for_skirt_brim_group(group.instances);
             if (!group_skirt.empty()) {

@@ -62,6 +62,9 @@ set(SLIC3R_AUTOMATION_SOURCES
     Operations/RunStatus.cpp
     Operations/RunStatus.hpp
     Mcp/UiInvoker.hpp
+    Mcp/WebPageRules.cpp
+    Mcp/WebPageRules.hpp
+    Mcp/WebPageScript.cpp
     Mcp/WindowNames.hpp
 )
 

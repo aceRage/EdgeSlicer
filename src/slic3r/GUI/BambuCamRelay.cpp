@@ -1,4 +1,5 @@
 #include "BambuCamRelay.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "ElegooCamRelay.hpp"
 
 #include <boost/asio.hpp>
@@ -97,6 +98,13 @@ static void serve_client(tcp::socket client)
             ip.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.:-_") != std::string::npos) {
             static const char br[] = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n";
             write_all(client, br, sizeof(br) - 1);
+            return;
+        }
+
+        // Agent test mode: the relay listens on this computer, but no camera of another one is opened through it.
+        if (Slic3r::AgentTestMode::refuse_host(ip, "printer camera connection")) {
+            static const char fb[] = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n";
+            write_all(client, fb, sizeof(fb) - 1);
             return;
         }
 

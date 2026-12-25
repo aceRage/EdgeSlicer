@@ -2,6 +2,7 @@
 #define slic3r_GCode_hpp_
 
 #include "libslic3r.h"
+#include "BrimSkirtReach.hpp"
 #include "ExPolygon.hpp"
 #include "GCodeWriter.hpp"
 #include "InfillVibration.hpp"
@@ -577,13 +578,24 @@ private:
         const LayerTools &layer_tools,
         const Layer& layer,
         unsigned int extruder_id,
-        std::vector<coordf_t> &skirt_done);
+        std::vector<coordf_t> &skirt_done,
+        std::optional<Polygons> &skirt_cut);
     std::string generate_object_skirt_group(const Print &print,
         const PrintObject &object,
         size_t instance_id,
         const LayerTools &layer_tools,
         const Layer& layer,
         unsigned int extruder_id);
+    // `brim` as it is, or `cut`: its part within reach of the nozzle that prints extruder_id. `area`: what the lines
+    // fill, empty when not known.
+    const ExtrusionEntityCollection& brim_within_reach(const Print &print,
+        unsigned int extruder_id,
+        const ExtrusionEntityCollection &brim,
+        const ExPolygons &area,
+        const std::vector<ObjectID> &objects,
+        ExtrusionEntityCollection &cut);
+    // One notice for the plate's cut brims and one for its cut skirts.
+    void        warn_cut_to_reach(Print &print) const;
     std::string generate_object_brim(const Print &print,
         const PrintObject &object,
         size_t instance_id,
@@ -1013,6 +1025,18 @@ private:
     
     // Heights (print_z) at which each grouped skirt has already been extruded.
     std::vector<std::vector<coordf_t>>   m_skirt_group_done;
+    // Dual-nozzle printers (BrimSkirtReach.hpp); empty on every other printer, and then none of this does anything.
+    NozzleReach                          m_nozzle_reach;
+    // Per skirt group: what the skirt is cut to from the first layer on that its nozzle does not reach. Kept for the
+    // layers above, so a skirt of several layers never prints past the end of the layer below.
+    std::vector<std::optional<Polygons>> m_skirt_group_cut;
+    // Per skirt group: the filament that lays it on the layer being printed when the one whose turn it is does not reach
+    // all of it, else -1.
+    std::vector<int>                     m_skirt_group_filament;
+    // For the notices: the objects whose brims were cut and the nozzles (0-based) that laid them, and the skirts' nozzles.
+    std::vector<ObjectID>                m_cut_brim_objects;
+    std::set<int>                        m_cut_brim_nozzles;
+    std::set<int>                        m_cut_skirt_nozzles;
     // Has the brim been extruded already? Brim is being extruded only for the first object of a multi-object print.
     bool                                m_brim_done;
     // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
