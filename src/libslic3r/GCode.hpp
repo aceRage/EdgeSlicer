@@ -808,6 +808,8 @@ private:
     bool                                m_obj_fan_tag_on { false };
     std::string                         m_obj_fan_written;
     std::string                         close_role_based_fan_regions();
+    // PR 4: the overhang fan threshold of the object being printed (OverhangFanThreshold), or `filament_threshold`.
+    int                                 object_overhang_fan_threshold(int filament_threshold) const;
     std::string                         object_override_extrusion_state();
     // Review #1573 (a): the object's pressure advance, written after the travel's label change so that it sits inside
     // the object's own label block; object_override_label_hook() writes the filament's again outside every block.

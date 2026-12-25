@@ -5,6 +5,7 @@
 #include "../PrintConfig.hpp"
 #include "GCodeProcessor.hpp"
 #include "../ConsistentLayerTime.hpp"
+#include "ObjectFilamentOverrides.hpp"
 #include <array>
 #include <map>
 #include <set>
@@ -183,7 +184,12 @@ private:
     // Object filament overrides PR 3: the fan values of the last object fan tag (ObjectFilamentOverrides::FAN_TAG): part
     // fan min, max, fan-speed layer time, aux fan, optional aux fan; -1 = the filament's own. Kept from layer to layer
     // like the fan speeds themselves (GCode writes a tag only when they change); reset() puts the filament's back.
-    std::array<float, 5>        m_obj_fan { -1.f, -1.f, -1.f, -1.f, -1.f };
+    // PR 4: also the role fans, the first layers' fan and the slowdown values (ObjectFilamentOverrides::FanValue).
+    // The parse starts from these values too: they are the ones in force when the layer starts (the previous layer
+    // was written, so every tag of it was read).
+    std::array<float, ObjectFilamentOverrides::FAN_VALUES> m_obj_fan {};
+    // PR 4: the longest object fan-speed layer time or slowdown layer time in force during the parse; < 0 = none.
+    float                       m_parse_obj_threshold { -1.f };
     // A tag set some fan value: M624 (Bambu skippable object) then writes the fans in force again.
     bool                        m_obj_fan_seen { false };
 

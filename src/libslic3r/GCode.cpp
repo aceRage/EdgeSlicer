@@ -12347,6 +12347,13 @@ std::string GCode::object_override_extrusion_state()
     return gcode;
 }
 
+// Object filament overrides PR 4: the overhang fan threshold of the object being printed, or the filament's.
+int GCode::object_overhang_fan_threshold(int filament_threshold) const
+{
+    const ObjectFilamentOverrideValues *values = m_obj_filament_overrides.active_values();
+    return values != nullptr && values->overhang_fan_threshold ? *values->overhang_fan_threshold : filament_threshold;
+}
+
 // Object filament overrides PR 3: end the role fan regions open now (CoolingBuffer then returns to the layer's fan).
 std::string GCode::close_role_based_fan_regions()
 {
@@ -14247,7 +14254,7 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
         float fan_overlap_threshold = -1.f;
         if (EXTRUDER_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers && path.role() != erBridgeInfill &&
             path.role() != erOverhangPerimeter)
-            fan_overlap_threshold = overhang_fan_overlap_threshold(EXTRUDER_CONFIG(overhang_fan_threshold));
+            fan_overlap_threshold = overhang_fan_overlap_threshold(this->object_overhang_fan_threshold(EXTRUDER_CONFIG(overhang_fan_threshold)));
 
         auto oh1_fop = this->process_flow_value(m_config.overhang_1_4_speed);
         auto oh2_fop = this->process_flow_value(m_config.overhang_2_4_speed);
@@ -14572,7 +14579,8 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
         }
     }
 
-    auto overhang_fan_threshold     = EXTRUDER_CONFIG(overhang_fan_threshold);
+    // Object filament overrides PR 4: the object's threshold, if it sets one.
+    auto overhang_fan_threshold     = this->object_overhang_fan_threshold(EXTRUDER_CONFIG(overhang_fan_threshold));
     auto enable_overhang_bridge_fan = EXTRUDER_CONFIG(enable_overhang_bridge_fan);
 
     auto check_overhang_fan = [&overhang_fan_threshold](float overlap, ExtrusionRole role) {
@@ -14616,9 +14624,16 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
             }
         }
     };
+    // Object filament overrides PR 4: an object's support interface / ironing fan speed opens the region even where the
+    // filament's is -1 (no region). CoolingBuffer then reads the speed from the object's fan tag.
+    const ObjectFilamentOverrideValues *role_fan_override = m_obj_filament_overrides.active_values();
     auto apply_role_based_fan_speed = [&path, &append_role_based_fan_marker,
-                                       supp_interface_fan_speed = EXTRUDER_CONFIG(support_material_interface_fan_speed),
-                                       ironing_fan_speed        = EXTRUDER_CONFIG(ironing_fan_speed)] {
+                                       supp_interface_fan_speed = role_fan_override != nullptr && role_fan_override->support_material_interface_fan_speed ?
+                                                                      int(*role_fan_override->support_material_interface_fan_speed + 0.5) :
+                                                                      EXTRUDER_CONFIG(support_material_interface_fan_speed),
+                                       ironing_fan_speed        = role_fan_override != nullptr && role_fan_override->ironing_fan_speed ?
+                                                                      int(*role_fan_override->ironing_fan_speed + 0.5) :
+                                                                      EXTRUDER_CONFIG(ironing_fan_speed)] {
         append_role_based_fan_marker(erSupportMaterialInterface, "_SUPP_INTERFACE"sv,
                                      supp_interface_fan_speed >= 0 && path.role() == erSupportMaterialInterface);
         append_role_based_fan_marker(erIroning, "_IRONING"sv, ironing_fan_speed >= 0 && path.role() == erIroning);
