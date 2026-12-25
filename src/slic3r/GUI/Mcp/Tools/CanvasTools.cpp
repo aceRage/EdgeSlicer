@@ -354,8 +354,8 @@ std::vector<ScreenPoint> pixels_near(const ScreenPoint& exact, int radius)
     for (int dy = -radius; dy <= radius; ++dy)
         for (int dx = -radius; dx <= radius; ++dx)
             out.push_back({cx + dx, cy + dy});
-    const auto far = [&exact](const ScreenPoint& p) { return (p.x - exact.x) * (p.x - exact.x) + (p.y - exact.y) * (p.y - exact.y); };
-    std::stable_sort(out.begin(), out.end(), [&far](const ScreenPoint& a, const ScreenPoint& b) { return far(a) < far(b); });
+    const auto distance2 = [&exact](const ScreenPoint& p) { return (p.x - exact.x) * (p.x - exact.x) + (p.y - exact.y) * (p.y - exact.y); };
+    std::stable_sort(out.begin(), out.end(), [&distance2](const ScreenPoint& a, const ScreenPoint& b) { return distance2(a) < distance2(b); });
     return out;
 }
 
@@ -611,7 +611,7 @@ json selection_of(GLCanvas3D& canvas)
 
 json camera_json(const Camera& camera)
 {
-    return {{"zoom", std::round(camera.get_zoom() * 1000.) / 1000.}, {"forward", vec_json(camera.get_dir_forward())}, {"target", vec_json(camera.get_target())}};
+    return {{"zoom", std::round(camera.get_zoom() * 1000.) / 1000.}, {"forward", vec_json(camera.get_dir_forward())}, {"position", vec_json(camera.get_position())}};
 }
 
 Snapshot take_snapshot(GLCanvas3D& canvas, Plater& plater)
