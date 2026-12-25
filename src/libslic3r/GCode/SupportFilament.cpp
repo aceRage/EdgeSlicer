@@ -93,6 +93,33 @@ unsigned SupportReach::extruders_reaching(const PrintObject &object, const Suppo
     return reaching;
 }
 
+bool SupportReach::extruder_reaches(int extruder, const PrintInstance &copy, double print_z, const ExtrusionEntity &entity) const
+{
+    if (m_areas.empty())
+        return true;
+    const Area &area = m_areas[size_t(extruder)];
+    if (area.height > 0. && print_z > area.height + SUPPORT_REACH_TOLERANCE_Z)
+        return false;
+    Points points;
+    entity.collect_points(points);
+    const Point shift = copy.shift_without_plate_offset();
+    return std::all_of(points.begin(), points.end(), [&area, &shift](const Point &p) {
+        return area.box.contains(p + shift) && (area.rectangle || point_in_area(p + shift, area.polygons));
+    });
+}
+
+bool SupportReach::all_reach(const PrintInstance &copy, double print_z, const BoundingBox &box) const
+{
+    if (! box.defined)
+        return true;
+    const Point   shift  = copy.shift_without_plate_offset();
+    const Polygon placed = BoundingBox(box.min + shift, box.max + shift).polygon();
+    return std::all_of(m_areas.begin(), m_areas.end(), [&placed, print_z](const Area &area) {
+        return (area.height <= 0. || print_z <= area.height + SUPPORT_REACH_TOLERANCE_Z) &&
+               (area.rectangle ? area.box.contains(get_extents(placed)) : diff(Polygons{ placed }, area.polygons).empty());
+    });
+}
+
 unsigned SupportReach::extruders_reaching(const PrintObject &object, const SupportLayer &layer, bool base, bool interface_part) const
 {
     Points points;
@@ -401,33 +428,55 @@ SupportFilaments support_layer_filaments(const Print &print, const PrintObject &
     if (reach.active() && (free_base || free_interface)) {
         const unsigned reaching = reach.extruders_reaching(object, support_layer, free_base, free_interface);
         const auto     reaches  = [&reach, reaching](unsigned int filament) { return ((reaching >> reach.extruder_of(filament)) & 1u) != 0; };
-        if (! reaches(free_base ? support_extruder : interface_extruder)) {
+        if (reaching != reach.all_extruders()) {
             // The filaments the choice above picks from; when there is none of them, it takes whatever is on the layer.
             const bool avoid_interface = support_dontcare && ! interface_dontcare;
             auto       ordinary        = [&](unsigned int filament) {
                 return ! print.config().filament_soluble.get_at(filament) && ! is_group_pinned(filament) &&
                        ! (avoid_interface && filament == interface_extruder);
             };
-            const bool any_ordinary = std::any_of(layer_filaments.begin(), layer_filaments.end(), ordinary);
-            auto       usable       = [&](unsigned int filament) { return nozzle_can_print_layer(filament) && reaches(filament); };
-            auto       it           = std::find_if(layer_filaments.begin(), layer_filaments.end(),
-                                                   [&](unsigned int filament) { return (! any_ordinary || ordinary(filament)) && usable(filament); });
-            out.reached = it != layer_filaments.end();
-            // Last resort, tried after the object's own filament (ToolOrdering): the interface filament for the base, or a
-            // soluble one.
-            if (! out.reached)
-                it = std::find_if(layer_filaments.begin(), layer_filaments.end(), usable);
-            if (it != layer_filaments.end()) {
-                if (support_dontcare)
-                    support_extruder = *it;
-                if (interface_dontcare)
-                    interface_extruder = *it;
+            const bool         any_ordinary = std::any_of(layer_filaments.begin(), layer_filaments.end(), ordinary);
+            const unsigned int chosen       = free_base ? support_extruder : interface_extruder;
+            out.reaching  = reaching;
+            out.may_print = { chosen };
+            for (unsigned int filament : layer_filaments)
+                if (filament != chosen && (! any_ordinary || ordinary(filament)) && nozzle_can_print_layer(filament))
+                    out.may_print.push_back(filament);
+            if (! reaches(chosen)) {
+                auto it     = std::find_if(out.may_print.begin(), out.may_print.end(), reaches);
+                out.reached = it != out.may_print.end();
+                int pick    = out.reached ? int(*it) : -1;
+                // Last resort, tried after every other filament of the print (ToolOrdering): the interface filament for the
+                // base, or a soluble one.
+                if (! out.reached)
+                    if (auto last = std::find_if(layer_filaments.begin(), layer_filaments.end(),
+                                                 [&](unsigned int filament) { return nozzle_can_print_layer(filament) && reaches(filament); });
+                        last != layer_filaments.end())
+                        pick = int(*last);
+                if (pick >= 0) {
+                    if (support_dontcare)
+                        support_extruder = unsigned(pick);
+                    if (interface_dontcare)
+                        interface_extruder = unsigned(pick);
+                }
             }
         }
     }
     out.base_filament      = support_extruder;
     out.interface_filament = interface_extruder;
     return out;
+}
+
+unsigned int last_reaching_filament(const Print &print, const PrintObject &object, double print_z, const ExtrusionEntity &part,
+                                    const std::vector<unsigned int> &layer_filaments)
+{
+    const SupportReach reach(print);
+    if (reach.active())
+        for (auto it = layer_filaments.rbegin(); it != layer_filaments.rend(); ++it)
+            if (std::all_of(object.instances().begin(), object.instances().end(),
+                            [&](const PrintInstance &copy) { return reach.reaches(*it, copy, print_z, part); }))
+                return *it;
+    return layer_filaments.back();
 }
 
 void add_support_geometric_unprintables(const Print &print, std::vector<std::set<int>> &unprintable_by_extruder)
@@ -489,7 +538,7 @@ void add_support_geometric_unprintables(const Print &print, std::vector<std::set
     }
 }
 
-std::vector<unsigned int> support_reach_by_layer(const Print &print)
+std::vector<unsigned int> tool_ordering_reach(const Print &print)
 {
     std::vector<unsigned int> out;
     const SupportReach        reach(print);
@@ -504,6 +553,20 @@ std::vector<unsigned int> support_reach_by_layer(const Print &print)
         }
     if (std::all_of(out.begin(), out.end(), [&reach](unsigned int reaching) { return reaching == reach.all_extruders(); }))
         out.clear();
+    // Which of its parts can take a flush follows the copy's place line by line, so keep the place.
+    for (const PrintObject *object : print.objects()) {
+        if (object->layers().empty() || ! (object->config().flush_into_infill.value || object->config().flush_into_objects.value))
+            continue;
+        BoundingBox box;
+        for (const Layer *layer : object->layers())
+            box.merge(get_extents(layer->lslices));
+        for (const PrintInstance &copy : object->instances())
+            if (box.defined && ! reach.all_reach(copy, object->layers().back()->print_z, box)) {
+                const Point shift = copy.shift_without_plate_offset();
+                out.push_back(unsigned(shift.x()));
+                out.push_back(unsigned(shift.y()));
+            }
+    }
     return out;
 }
 

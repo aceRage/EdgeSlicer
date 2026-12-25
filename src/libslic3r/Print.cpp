@@ -642,7 +642,8 @@ void Print::clear()
     m_object_wipe_towers.clear();
     m_object_towers_signature.clear();
     m_object_tower_statistics.clear();
-    m_support_reach.clear();
+    m_tool_ordering_reach.clear();
+    m_object_unprintable_filaments.clear();
     m_support_interface_temperatures = {};
     m_object_temperature_deltas      = {};
 }
@@ -8032,6 +8033,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     // (something it prints lies in the strip only the other nozzle reaches, or above its own height limit),
     // so an automatic grouping never assigns a filament to a nozzle that would have to leave its reach.
     // Cheap no-op (empty sets) for single-nozzle machines and the U1, which declare no extruder areas.
+    std::vector<std::set<int>> object_unprintable_filaments;
     {
         std::vector<std::set<int>> geometric_unprintables(m_config.nozzle_diameter.size());
         for (PrintObject *obj : m_objects) {
@@ -8039,6 +8041,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             for (size_t idx = 0; idx < object_unprintables.size() && idx < geometric_unprintables.size(); ++idx)
                 geometric_unprintables[idx].insert(object_unprintables[idx].begin(), object_unprintables[idx].end());
         }
+        if (const FilamentMapMode mode = m_config.filament_map_mode.value; mode != FilamentMapMode::fmmManual && mode != FilamentMapMode::fmmNozzleManual)
+            object_unprintable_filaments = geometric_unprintables;
         // The prime tower is printed on by every filament, so a nozzle that cannot reach the tower cannot print
         // any of them. Telling the grouping keeps an automatic grouping off that nozzle (a project whose
         // tower sits in a strip only one nozzle reaches would otherwise be grouped onto the other one). When
@@ -8063,12 +8067,14 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         this->set_geometric_unprintable_filaments(geometric_unprintables);
     }
 
-    // A moved copy leaves the tower step done. When other nozzles reach its support now, the grouping and the tool ordering
-    // were planned with the wrong reach: take the step back.
-    if (std::vector<unsigned int> support_reach = support_reach_by_layer(*this); support_reach != m_support_reach) {
+    // A moved copy leaves the tower step done. When other nozzles reach its walls, its support or the parts it takes flushes
+    // into now, the grouping and the tool ordering were planned with the wrong reach: take the step back.
+    if (std::vector<unsigned int> reach = tool_ordering_reach(*this);
+        reach != m_tool_ordering_reach || object_unprintable_filaments != m_object_unprintable_filaments) {
         std::scoped_lock<std::mutex> lock(this->state_mutex());
         this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
-        m_support_reach = std::move(support_reach);
+        m_tool_ordering_reach          = std::move(reach);
+        m_object_unprintable_filaments = std::move(object_unprintable_filaments);
     }
 
     // Print by object: group the filaments onto the nozzles and plan every copy's chained tool ordering before the
@@ -8101,8 +8107,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         if (this->has_wipe_tower()) {
             this->_make_wipe_tower(m_wipe_tower_data, nullptr, this->plate_wipe_tower_position());
             // By object (one object), the filaments were grouped only now, after the plan above. Which filament prints
-            // support that not every nozzle reaches follows the map, so plan again.
-            if (m_config.print_sequence == PrintSequence::ByObject && ! m_support_reach.empty())
+            // support, or takes a flush, that not every nozzle reaches follows the map, so plan again.
+            if (m_config.print_sequence == PrintSequence::ByObject && ! m_tool_ordering_reach.empty())
                 this->plan_print_by_object();
             this->warn_if_tower_flush_large();
             this->warn_mixed_layering();

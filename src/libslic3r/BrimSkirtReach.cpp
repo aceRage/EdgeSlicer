@@ -106,7 +106,7 @@ SkirtLayerFilament skirt_layer_filament(const Print &print, const NozzleReach &r
     return out;
 }
 
-bool BrimReachDemand::met(const std::vector<int> &filament_to_nozzle) const
+bool ReachDemand::met(const std::vector<int> &filament_to_nozzle) const
 {
     return std::any_of(may_lay.begin(), may_lay.end(), [&](unsigned int filament) {
         const int nozzle = filament < filament_to_nozzle.size() ? filament_to_nozzle[filament] : -1;
@@ -136,10 +136,10 @@ static bool brim_may_leave_reach(const PrintObject &object, const NozzleReach &r
     return false;
 }
 
-std::vector<BrimReachDemand> brim_reach_demands(const Print &print, const LayerTools &first_layer)
+std::vector<ReachDemand> brim_reach_demands(const Print &print, const LayerTools &first_layer)
 {
-    std::vector<BrimReachDemand> out;
-    const NozzleReach            reach(print);
+    std::vector<ReachDemand> out;
+    const NozzleReach        reach(print);
     if (reach.empty() || first_layer.extruders.empty() || !print.has_brim())
         return out;
     const Vec3d origin = print.get_plate_origin();
@@ -165,8 +165,8 @@ std::vector<BrimReachDemand> brim_reach_demands(const Print &print, const LayerT
         const PrintObject *object = print.get_object(copy.object_id);
         if (object == nullptr || area.empty())
             continue;
-        ExPolygons      placed = area;
-        BrimReachDemand demand;
+        ExPolygons  placed = area;
+        ReachDemand demand;
         demand.object = object->id();
         for (ExPolygon &p : placed)
             p.translate(plate_shift);

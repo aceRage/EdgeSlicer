@@ -10533,8 +10533,9 @@ LayerResult GCode::process_layer(const Print& print,
                         if (!layer_tools.has_extruder(correct_extruder_id)) {
                             // this entity is not overridden, but its extruder is not in layer_tools - we'll print it
                             // by last extruder on this layer (could happen e.g. when a wiping object is taller than others - dontcare
-                            // extruders are eradicated from layer_tools)
-                            correct_extruder_id = layer_tools.extruders.back();
+                            // extruders are eradicated from layer_tools). Dual-nozzle: by the last one whose nozzle reaches it.
+                            correct_extruder_id = int(last_reaching_filament(print, *layer_to_print.object(), layer_to_print.print_z(), *filtered_extrusions,
+                                                                             layer_tools.extruders));
                         }
                         printing_extruders.clear();
                         if (is_anything_overridden) {

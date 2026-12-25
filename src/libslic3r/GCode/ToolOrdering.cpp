@@ -2533,14 +2533,16 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     return result_opt ? *result_opt : LayeredNozzleGroupResult();
 }
 
-// An automatic map that leaves a brim (BrimSkirtReach.hpp) out of reach of every filament that may lay it is made again
-// with the brims' objects kept off the nozzles that do not reach them. Only then: the brims are a wish and not a limit,
-// because the engine drops a filament's limits altogether when they bar it from both nozzles (collect_unprintable_limits),
-// so a brim among them could undo the limit its own walls set. The new map is kept when more brims are within reach and
-// nothing else is lost; the brims still out of reach are cut at export.
-static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_brims(
+// An automatic map that leaves a brim (BrimSkirtReach.hpp) or a free support out of reach of every filament that may print
+// it is made again, once, with filaments kept off the nozzles that do not reach them: those of the brim's object, or one
+// that may print the support. Only then: these are wishes and not limits, because the engine drops a filament's limits
+// altogether when they bar it from both nozzles (collect_unprintable_limits), so a wish among them could undo the limit its
+// own walls set. Support goes before brims: out of reach it cannot be printed, while a brim is cut at export. The new map is
+// kept when more support, or as much support and more brims, is within reach and nothing else is lost.
+static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_reach(
     Print                                            &print,
     const LayerTools                                 &first_layer,
+    std::vector<ReachDemand>                          supports,
     FilamentMapMode                                   mode,
     MultiNozzleUtils::LayeredNozzleGroupResult        grouping,
     const std::vector<std::set<int>>                 &physical_unprintables,
@@ -2549,23 +2551,29 @@ static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_brims(
     const std::function<MultiNozzleUtils::LayeredNozzleGroupResult(const std::vector<std::set<int>> &)> &regroup)
 {
     const PrintConfig &config = print.config();
-    // Two nozzle sizes: the lines were cut for the nozzle the map gave, so a brim must not move a filament.
+    // Two nozzle sizes: the lines were cut for the nozzle the map gave, so nothing here may move a filament.
     if (config.nozzle_diameter.size() != 2 || std::abs(config.nozzle_diameter.get_at(0) - config.nozzle_diameter.get_at(1)) > EPSILON)
         return grouping;
-    // Matched to the spools in the printer: a filament moved for its brim could land where its spool is not.
+    // Matched to the spools in the printer: a filament moved here could land where its spool is not.
     if (mode == FilamentMapMode::fmmAutoForMatch) {
         const auto &spools = print.get_extruder_filament_info();
         if (std::any_of(spools.begin(), spools.end(), [](const auto &nozzle) { return !nozzle.empty(); }))
             return grouping;
     }
-    const std::vector<BrimReachDemand> demands = brim_reach_demands(print, first_layer);
-    print.set_brim_reach_demands(demands);
-    const std::vector<int>             before  = grouping.get_extruder_map(true);
-    const auto out_of_reach = [&demands](const std::vector<int> &map) {
-        return std::count_if(demands.begin(), demands.end(), [&map](const BrimReachDemand &demand) { return !demand.met(map); });
+    const std::vector<ReachDemand> brims = brim_reach_demands(print, first_layer);
+    print.set_brim_reach_demands(brims);
+    const std::vector<int>         before = grouping.get_extruder_map(true);
+    // Support layers first, then brims.
+    const auto out_of_reach = [&supports, &brims](const std::vector<int> &map) {
+        std::pair<size_t, size_t> missed{ 0, 0 };
+        for (const ReachDemand &demand : supports)
+            missed.first += demand.met(map) ? 0 : demand.layers;
+        for (const ReachDemand &demand : brims)
+            missed.second += demand.met(map) ? 0 : 1;
+        return missed;
     };
     const auto missed = out_of_reach(before);
-    if (missed == 0)
+    if (missed == std::pair<size_t, size_t>{ 0, 0 })
         return grouping;
 
     const auto barred = [&](int filament, int nozzle) {
@@ -2578,20 +2586,44 @@ static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_brims(
         const auto it = unprintable_volumes.find(filament);
         return it != unprintable_volumes.end() && !it->second.empty();
     };
-    std::vector<std::set<int>> wishes(2);
-    for (const BrimReachDemand &demand : demands)
+    // Per nozzle, the filaments to keep off it. No filament is kept off both.
+    std::vector<std::set<int>> kept_off(2);
+    // A support needs one filament on the nozzle that reaches it. Those with the least choice go first, and one that is
+    // there already stays.
+    std::stable_sort(supports.begin(), supports.end(),
+                     [](const ReachDemand &a, const ReachDemand &b) { return a.may_lay.size() < b.may_lay.size(); });
+    for (const ReachDemand &demand : supports)
+        if (demand.reached_by[0] != demand.reached_by[1]) {
+            const int  off = demand.reached_by[0] ? 1 : 0;
+            const auto can = [&](unsigned int filament) {
+                return !barred(int(filament), 1 - off) && !tied_by_flow(int(filament)) && kept_off[size_t(1 - off)].count(int(filament)) == 0;
+            };
+            const auto there = [&](unsigned int filament) { return filament < before.size() && before[filament] == 1 - off; };
+            if (std::any_of(demand.may_lay.begin(), demand.may_lay.end(),
+                            [&](unsigned int filament) { return kept_off[size_t(off)].count(int(filament)) > 0; }))
+                continue;
+            auto it = std::find_if(demand.may_lay.begin(), demand.may_lay.end(), [&](unsigned int filament) { return there(filament) && can(filament); });
+            if (it == demand.may_lay.end())
+                it = std::find_if(demand.may_lay.begin(), demand.may_lay.end(), can);
+            if (it != demand.may_lay.end())
+                kept_off[size_t(off)].insert(int(*it));
+        }
+    std::vector<std::set<int>> brim_wishes(2);
+    for (const ReachDemand &demand : brims)
         if (demand.reached_by[0] != demand.reached_by[1]) {
             const int off = demand.reached_by[0] ? 1 : 0;
             for (const unsigned int filament : demand.own)
-                if (!barred(int(filament), 1 - off) && !tied_by_flow(int(filament)))
-                    wishes[size_t(off)].insert(int(filament));
+                if (!barred(int(filament), 1 - off) && !tied_by_flow(int(filament)) && kept_off[size_t(1 - off)].count(int(filament)) == 0)
+                    brim_wishes[size_t(off)].insert(int(filament));
         }
     std::vector<std::set<int>> limits = geometric_unprintables;
     limits.resize(std::max<size_t>(limits.size(), 2));
-    for (size_t nozzle = 0; nozzle < 2; ++nozzle)
-        for (const int filament : wishes[nozzle])
-            if (wishes[1 - nozzle].count(filament) == 0)
+    for (size_t nozzle = 0; nozzle < 2; ++nozzle) {
+        limits[nozzle].insert(kept_off[nozzle].begin(), kept_off[nozzle].end());
+        for (const int filament : brim_wishes[nozzle])
+            if (brim_wishes[1 - nozzle].count(filament) == 0)
                 limits[nozzle].insert(filament);
+    }
 
     MultiNozzleUtils::LayeredNozzleGroupResult steered;
     try {
@@ -2606,8 +2638,9 @@ static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_brims(
     for (size_t filament = 0; filament < after.size(); ++filament)
         if (after[filament] != before[filament] && (barred(int(filament), after[filament]) || tied_by_flow(int(filament))))
             return grouping;
-    BOOST_LOG_TRIVIAL(info) << "Nozzle grouping made again for the brims: " << missed << " of " << demands.size()
-                            << " brims near a nozzle's edge were out of reach, now " << out_of_reach(after);
+    const auto now = out_of_reach(after);
+    BOOST_LOG_TRIVIAL(info) << "Nozzle grouping made again: out of reach were " << missed.first << " support layers and " << missed.second
+                            << " brims, now " << now.first << " and " << now.second;
     return steered;
 }
 
@@ -2861,22 +2894,25 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
         int extruder_count = 0;
         bool is_sequential = (print_config->print_sequence == PrintSequence::ByObject) && (m_print->objects().size() > 1);
         if (!is_sequential && const_cast<DynamicPrintConfig*>(m_print_full_config)->support_different_extruders(extruder_count)) {
-            LayerData layer_data = collect_layer_and_unprintable_data();
             // Ultra (Phase 10): force match mode from the Print flag (set when a live AMS is available) rather
             // than the config key, which we do NOT overwrite (the web device UI reads filament_map_mode).
             // A plate grouped by hand (filament_map_mode Manual from the plate config, the pre-slice
             // confirmation on a Bambu two-extruder printer) always wins over the live-AMS match mode.
             const FilamentMapMode config_mode = print_config->filament_map_mode.value;
             const bool            manual      = config_mode == FilamentMapMode::fmmManual || config_mode == FilamentMapMode::fmmNozzleManual;
+            // Before the filaments are grouped: a filament no layer has gets no nozzle.
+            if (manual)
+                this->schedule_reaching_parts();
+            LayerData       layer_data = collect_layer_and_unprintable_data();
             FilamentMapMode group_mode = (!manual && m_print->get_ultra_force_match_mode())
                                          ? FilamentMapMode::fmmAutoForMatch
                                          : config_mode;
             auto grouping = ToolOrdering::get_recommended_filament_maps(
                 m_print, layer_data.layer_filaments, group_mode,
                 layer_data.physical_unprintables, layer_data.geometric_unprintables, layer_data.filament_unprintable_volumes);
-            // A brim stands outside its object, so a nozzle that reaches the object need not reach it.
+            // A brim and a support stand outside their object, so a nozzle that reaches the object need not reach them.
             if (!manual)
-                grouping = steer_grouping_to_brims(*m_print, m_layer_tools.front(), group_mode, std::move(grouping),
+                grouping = steer_grouping_to_reach(*m_print, m_layer_tools.front(), this->support_reach_demands(), group_mode, std::move(grouping),
                     layer_data.physical_unprintables, layer_data.geometric_unprintables, layer_data.filament_unprintable_volumes,
                     [&](const std::vector<std::set<int>> &geometric_unprintables) {
                         return ToolOrdering::get_recommended_filament_maps(m_print, layer_data.layer_filaments, group_mode,
@@ -2931,7 +2967,7 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
     }
 
     // The map is final now, and the order below and the tower plan see the added filaments.
-    this->schedule_reaching_support_filaments();
+    this->schedule_reaching_filaments();
 
     // Get wiping matrix to get number of extruders and convert vector<double> to vector<float>:
     std::vector<float> flush_matrix(cast<float>(print_config->flush_volumes_matrix.values));
@@ -3082,70 +3118,244 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
     }
 }
 
-void ToolOrdering::schedule_reaching_support_filaments()
+ToolOrdering::ReachScope ToolOrdering::reach_scope() const
 {
-    const Print *print = m_print_object_ptr != nullptr ? m_print_object_ptr->print() : m_print;
-    if (print == nullptr)
-        return;
-    const SupportReach reach(*print);
-    if (! reach.active())
-        return;
-    std::vector<const PrintObject *> objects;
-    if (m_print_object_ptr != nullptr)
-        objects.push_back(m_print_object_ptr);
-    else
-        for (const PrintObject *object : print->objects())
-            objects.push_back(object);
-
-    // Only a filament the print uses has a nozzle.
-    std::set<unsigned int> printing;
+    ReachScope scope;
+    scope.print = m_print_object_ptr != nullptr ? m_print_object_ptr->print() : m_print;
+    if (scope.print == nullptr)
+        return scope;
     for (const LayerTools &lt : m_layer_tools)
-        printing.insert(lt.extruders.begin(), lt.extruders.end());
+        append(scope.printing, lt.extruders);
+    for (const PrintObject *object : scope.print->objects())
+        if (m_print_object_ptr == nullptr || m_print_object_ptr == object)
+            scope.objects.push_back(object);
+        else
+            // Printed in its own turn, by an ordering of its own.
+            append(scope.printing, object->object_extruders());
+    sort_remove_duplicates(scope.printing);
+    const size_t filaments = scope.print->config().filament_diameter.size();
+    scope.printing.erase(std::remove_if(scope.printing.begin(), scope.printing.end(), [filaments](unsigned int f) { return f >= filaments; }),
+                         scope.printing.end());
+    return scope;
+}
 
-    auto filaments_of = [&](const PrintObject &object, const SupportLayer &layer, const LayerTools &lt, const std::vector<unsigned int> &extruders) {
-        const LayerToolsGradientObject gradient_scope(lt, &object);
-        return support_layer_filaments(*print, object, layer, lt, extruders, reach);
+// The filaments to try where none of a layer reaches, the object's own first. Then the others the print uses, those that
+// should print nothing else last.
+static std::vector<unsigned int> reaching_filaments_to_try(const ToolOrdering::ReachScope &scope, const PrintObject &object, std::vector<unsigned int> own)
+{
+    const PrintConfig              &config = scope.print->config();
+    const std::vector<unsigned int> pinned = object.support_group_interface_extruders();
+    own.erase(std::remove_if(own.begin(), own.end(), [&scope](unsigned int f) { return ! scope.uses(f); }), own.end());
+    for (const bool last : { false, true })
+        for (const unsigned int f : scope.printing)
+            if ((config.filament_soluble.get_at(f) || config.filament_is_support.get_at(f) || std::binary_search(pinned.begin(), pinned.end(), f)) == last &&
+                std::find(own.begin(), own.end(), f) == own.end())
+                own.push_back(f);
+    return own;
+}
+
+// Flush into infill / objects gives a part that takes a flush no place on the layer for its own filament.
+void ToolOrdering::for_each_unowned_part(const ReachScope &scope, const SupportReach &reach, const std::function<void(const UnownedPart &)> &visit)
+{
+    if (! m_flush_into_extrusions || ! scope.print->has_wipe_tower())
+        return;
+    for (const PrintObject *object : scope.objects) {
+        if (! object->config().flush_into_infill.value && ! object->config().flush_into_objects.value)
+            continue;
+        for (const Layer *layer : object->layers()) {
+            const BoundingBox box = get_extents(layer->lslices);
+            LayerTools       &lt  = this->tools_for_layer(layer->print_z);
+            if (lt.extruders.empty() || std::all_of(object->instances().begin(), object->instances().end(), [&](const PrintInstance &copy) {
+                    return reach.all_reach(copy, layer->print_z, box);
+                }))
+                continue;
+            const LayerToolsGradientObject gradient_scope(lt, object);
+            for (const LayerRegion *layerm : layer->regions())
+                for (const ExtrusionEntityCollection *parts : { &layerm->perimeters, &layerm->fills })
+                    for (const ExtrusionEntity *entity : parts->entities) {
+                        const auto *part = dynamic_cast<const ExtrusionEntityCollection *>(entity);
+                        if (part == nullptr || part->entities.empty() ||
+                            ! lt.wiping_extrusions().is_overriddable(*part, scope.print->config(), *object, layerm->region()))
+                            continue;
+                        const unsigned int own = lt.extruder(*part, layerm->region());
+                        for (const PrintInstance &copy : object->instances())
+                            if (! lt.has_extruder(own))
+                                visit({ lt, *object, copy, layer->print_z, *part, own });
+                    }
+        }
+    }
+}
+
+static bool takes_flushed_parts(const PrintConfig &config, unsigned int filament)
+{
+    return ! config.filament_soluble.get_at(filament) && ! config.filament_is_support.get_at(filament);
+}
+
+static bool has_free_support(const PrintObject &object)
+{
+    return object.config().support_filament.value == 0 || object.config().support_interface_filament.value == 0;
+}
+
+static SupportFilaments support_filaments_with(const ToolOrdering::ReachScope &scope, const SupportReach &reach, const PrintObject &object,
+                                               const SupportLayer &layer, const LayerTools &lt, std::vector<unsigned int> filaments,
+                                               int added = -1)
+{
+    if (added >= 0)
+        filaments.push_back(unsigned(added));
+    const LayerToolsGradientObject gradient_scope(lt, &object);
+    return support_layer_filaments(*scope.print, object, layer, lt, filaments, reach);
+}
+
+std::vector<ReachDemand> ToolOrdering::support_reach_demands()
+{
+    std::vector<ReachDemand> out;
+    const ReachScope         scope = this->reach_scope();
+    if (scope.print == nullptr)
+        return out;
+    const SupportReach reach(*scope.print);
+    if (! reach.active())
+        return out;
+    auto add_demand = [&out, &reach](const PrintObject &object, unsigned reaching, std::vector<unsigned int> may_print) {
+        ReachDemand demand;
+        demand.object  = object.id();
+        demand.support = true;
+        for (unsigned e = 0; (reach.all_extruders() >> e) != 0; ++e)
+            demand.reached_by.push_back(((reaching >> e) & 1u) != 0);
+        demand.may_lay  = std::move(may_print);
+        const auto same = std::find_if(out.begin(), out.end(), [&demand](const ReachDemand &d) { return d == demand && d.may_lay == demand.may_lay; });
+        if (same != out.end())
+            ++ same->layers;
+        else
+            out.push_back(std::move(demand));
     };
-    // The layers changed, each with the filaments it had.
-    std::map<LayerTools *, std::vector<unsigned int>> changed;
-    for (const PrintObject *object : objects) {
-        if (object->config().support_filament.value != 0 && object->config().support_interface_filament.value != 0)
+    this->for_each_unowned_part(scope, reach, [&](const UnownedPart &p) {
+        unsigned reaching = 0;
+        for (unsigned e = 0; (reach.all_extruders() >> e) != 0; ++e)
+            if (reach.extruder_reaches(int(e), p.copy, p.print_z, p.part))
+                reaching |= 1u << e;
+        std::vector<unsigned int> may_print = p.lt.extruders;
+        if (scope.uses(p.own))
+            may_print.push_back(p.own);
+        may_print.erase(std::remove_if(may_print.begin(), may_print.end(), [&](unsigned int f) { return ! takes_flushed_parts(scope.print->config(), f); }),
+                        may_print.end());
+        if (reaching != 0 && reaching != reach.all_extruders() && ! may_print.empty())
+            add_demand(p.object, reaching, std::move(may_print));
+    });
+    for (const PrintObject *object : scope.objects) {
+        if (! has_free_support(*object))
             continue;
         const std::vector<unsigned int> own = object->object_extruders();
         for (const SupportLayer *layer : object->support_layers()) {
             if (layer->support_fills.entities.empty())
                 continue;
-            LayerTools &lt = this->tools_for_layer(layer->print_z);
-            if (lt.extruders.empty() || filaments_of(*object, *layer, lt, lt.extruders).reached)
+            const LayerTools &lt = this->tools_for_layer(layer->print_z);
+            if (lt.extruders.empty())
                 continue;
-            for (const unsigned int filament : own) {
-                if (lt.has_extruder(filament) || printing.count(filament) == 0)
-                    continue;
-                std::vector<unsigned int> with_own = lt.extruders;
-                with_own.push_back(filament);
-                if (filaments_of(*object, *layer, lt, with_own).reached) {
+            const SupportFilaments planned = support_filaments_with(scope, reach, *object, *layer, lt, lt.extruders);
+            // Reached by every nozzle, or by none.
+            if (planned.may_print.empty() || planned.reaching == 0)
+                continue;
+            std::vector<unsigned int> may_print = planned.may_print;
+            for (const unsigned int filament : own)
+                if (! lt.has_extruder(filament) && scope.uses(filament))
+                    for (const unsigned int may : support_filaments_with(scope, reach, *object, *layer, lt, lt.extruders, int(filament)).may_print)
+                        if (std::find(may_print.begin(), may_print.end(), may) == may_print.end())
+                            may_print.push_back(may);
+            add_demand(*object, planned.reaching, std::move(may_print));
+        }
+    }
+    return out;
+}
+
+static bool map_is_manual(const PrintConfig &config)
+{
+    const FilamentMapMode mode = config.filament_map_mode.value;
+    return mode == FilamentMapMode::fmmManual || mode == FilamentMapMode::fmmNozzleManual;
+}
+
+void ToolOrdering::schedule_reaching_parts()
+{
+    const ReachScope scope = this->reach_scope();
+    if (scope.print == nullptr)
+        return;
+    const SupportReach reach(*scope.print);
+    if (! reach.active())
+        return;
+    std::set<LayerTools *> changed;
+    this->for_each_unowned_part(scope, reach, [&](const UnownedPart &p) {
+        const auto prints = [&](unsigned int f) {
+            return takes_flushed_parts(scope.print->config(), f) && reach.reaches(f, p.copy, p.print_z, p.part);
+        };
+        if (std::any_of(p.lt.extruders.begin(), p.lt.extruders.end(), prints))
+            return;
+        std::vector<unsigned int> to_try = reaching_filaments_to_try(scope, p.object, { p.own });
+        // A manual map gives a nozzle to a filament no layer has yet.
+        if (map_is_manual(scope.print->config()) && ! scope.uses(p.own))
+            to_try.insert(to_try.begin(), p.own);
+        if (const auto it = std::find_if(to_try.begin(), to_try.end(), prints); it != to_try.end()) {
+            p.lt.extruders.push_back(*it);
+            changed.insert(&p.lt);
+        }
+    });
+    if (changed.count(&m_layer_tools.front()) != 0)
+        this->restore_first_layer_order();
+    if (! changed.empty())
+        BOOST_LOG_TRIVIAL(info) << "Nozzle reach: a filament added for parts that take a flush on " << changed.size() << " layers";
+}
+
+// The user's order of the first layer (1-based) holds for a filament added to it too.
+void ToolOrdering::restore_first_layer_order()
+{
+    if (m_print_full_config == nullptr)
+        return;
+    std::vector<unsigned int> &extruders = m_layer_tools.front().extruders;
+    for (unsigned int &extruder : extruders)
+        ++ extruder;
+    apply_first_layer_order(m_print_full_config, extruders);
+    for (unsigned int &extruder : extruders)
+        -- extruder;
+}
+
+void ToolOrdering::schedule_reaching_filaments()
+{
+    this->schedule_reaching_parts();
+
+    const ReachScope scope = this->reach_scope();
+    if (scope.print == nullptr)
+        return;
+    const SupportReach reach(*scope.print);
+    if (! reach.active())
+        return;
+    // The layers changed, each with the filaments it had.
+    std::map<LayerTools *, std::vector<unsigned int>> changed;
+    for (const PrintObject *object : scope.objects) {
+        if (! has_free_support(*object))
+            continue;
+        const std::vector<unsigned int> to_try = reaching_filaments_to_try(scope, *object, object->object_extruders());
+        for (const SupportLayer *layer : object->support_layers()) {
+            if (layer->support_fills.entities.empty())
+                continue;
+            LayerTools &lt = this->tools_for_layer(layer->print_z);
+            if (lt.extruders.empty() || support_filaments_with(scope, reach, *object, *layer, lt, lt.extruders).reached)
+                continue;
+            for (const unsigned int filament : to_try)
+                if (! lt.has_extruder(filament) &&
+                    support_filaments_with(scope, reach, *object, *layer, lt, lt.extruders, int(filament)).reached) {
                     changed.emplace(&lt, lt.extruders);
-                    lt.extruders = std::move(with_own);
+                    lt.extruders.push_back(filament);
                     break;
                 }
-            }
         }
     }
     if (changed.empty())
         return;
 
-    if (LayerTools &first = m_layer_tools.front(); changed.count(&first) != 0 && m_print_full_config != nullptr) {
-        // The user's order of the first layer (1-based) holds for the added filament too.
-        for (unsigned int &extruder : first.extruders)
-            ++ extruder;
-        apply_first_layer_order(m_print_full_config, first.extruders);
-        for (unsigned int &extruder : first.extruders)
-            -- extruder;
-    }
+    if (changed.count(&m_layer_tools.front()) != 0)
+        this->restore_first_layer_order();
     // A layer of free support alone carries the filament loaded below it (reorder_extruders). When all its support went to
     // the added filaments, that one prints nothing: no tool change for it. Not on the first layer: the brim and the skirt.
     std::map<LayerTools *, std::set<unsigned int>> used;
-    for (const PrintObject *object : objects)
+    for (const PrintObject *object : scope.objects)
         for (const SupportLayer *layer : object->support_layers()) {
             LayerTools &lt = this->tools_for_layer(layer->print_z);
             if (changed.count(&lt) == 0)
@@ -3153,7 +3363,7 @@ void ToolOrdering::schedule_reaching_support_filaments()
             for (const auto &[filament, fills] : layer->interface_by_extruder)
                 used[&lt].insert(filament);
             if (! layer->support_fills.entities.empty()) {
-                const SupportFilaments filaments = filaments_of(*object, *layer, lt, lt.extruders);
+                const SupportFilaments filaments = support_filaments_with(scope, reach, *object, *layer, lt, lt.extruders);
                 used[&lt].insert(filaments.base_filament);
                 used[&lt].insert(filaments.interface_filament);
             }
@@ -3161,7 +3371,7 @@ void ToolOrdering::schedule_reaching_support_filaments()
     for (const auto &[lt, before] : changed)
         if (lt != &m_layer_tools.front() && ! lt->has_object && before.size() == 1 && used[lt].count(before.front()) == 0)
             lt->extruders.erase(std::find(lt->extruders.begin(), lt->extruders.end(), before.front()));
-    BOOST_LOG_TRIVIAL(info) << "Support reach: the object's own filament added on " << changed.size() << " layers";
+    BOOST_LOG_TRIVIAL(info) << "Nozzle reach: a filament whose nozzle reaches added on " << changed.size() << " layers";
 }
 
 // Layers are marked for infinite skirt aka draft shield. Not all the layers have to be printed.
@@ -3340,22 +3550,22 @@ void WipingExtrusions::set_support_interface_extruder_override(const PrintObject
 }
 
 // Finds first non-soluble extruder on the layer
-int WipingExtrusions::first_nonsoluble_extruder_on_layer(const PrintConfig& print_config) const
+int WipingExtrusions::first_nonsoluble_extruder_on_layer(const PrintConfig& print_config, const std::function<bool(unsigned int)> &reaches) const
 {
     const LayerTools& lt = *m_layer_tools;
     for (auto extruders_it = lt.extruders.begin(); extruders_it != lt.extruders.end(); ++extruders_it)
-        if (!print_config.filament_soluble.get_at(*extruders_it) && !print_config.filament_is_support.get_at(*extruders_it))
+        if (!print_config.filament_soluble.get_at(*extruders_it) && !print_config.filament_is_support.get_at(*extruders_it) && (!reaches || reaches(*extruders_it)))
             return (*extruders_it);
 
     return (-1);
 }
 
 // Finds last non-soluble extruder on the layer
-int WipingExtrusions::last_nonsoluble_extruder_on_layer(const PrintConfig& print_config) const
+int WipingExtrusions::last_nonsoluble_extruder_on_layer(const PrintConfig& print_config, const std::function<bool(unsigned int)> &reaches) const
 {
     const LayerTools& lt = *m_layer_tools;
     for (auto extruders_it = lt.extruders.rbegin(); extruders_it != lt.extruders.rend(); ++extruders_it)
-        if (!print_config.filament_soluble.get_at(*extruders_it) && !print_config.filament_is_support.get_at(*extruders_it))
+        if (!print_config.filament_soluble.get_at(*extruders_it) && !print_config.filament_is_support.get_at(*extruders_it) && (!reaches || reaches(*extruders_it)))
             return (*extruders_it);
 
     return (-1);
@@ -3477,8 +3687,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
     //  - then all the others to mark infills (in case that !infill_first, we must also check that the perimeter is finished already
     // this is controlled by the following variable:
     bool perimeters_done = false;
-    // Built when a support is asked for.
-    std::optional<SupportReach> support_reach;
+    // Dual-nozzle reach: no purge into anything the new filament's nozzle does not reach. What is left goes to the tower.
+    const SupportReach reach(print);
 
     for (int i=0 ; i<(int)object_list.size() + (perimeters_done ? 0 : 1); ++i) {
         if (!perimeters_done && (i==(int)object_list.size() || !object_list[i]->config().flush_into_objects)) { // we passed the last dedicated object in list
@@ -3520,7 +3730,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
                             if (!lt.is_extruder_order(lt.wall_filament(region), new_extruder))
                                 continue;
 
-                        if ((!is_entity_overridden(fill, object, copy) && fill->total_volume() > min_infill_volume))
+                        if ((!is_entity_overridden(fill, object, copy) && fill->total_volume() > min_infill_volume) &&
+                            reach.reaches(new_extruder, object->instances()[copy], this_layer->print_z, *fill))
                         {     // this infill will be used to wipe this extruder
                             set_extruder_override(fill, object, copy, new_extruder, num_of_copies);
                             if ((volume_to_wipe -= float(fill->total_volume())) <= 0.f)
@@ -3535,7 +3746,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
                 {
                     for (const ExtrusionEntity* ee : layerm->perimeters.entities) {
                         auto* fill = dynamic_cast<const ExtrusionEntityCollection*>(ee);
-                        if (is_overriddable(*fill, print.config(), *object, region) && !is_entity_overridden(fill, object, copy) && fill->total_volume() > min_infill_volume) {
+                        if (is_overriddable(*fill, print.config(), *object, region) && !is_entity_overridden(fill, object, copy) && fill->total_volume() > min_infill_volume &&
+                            reach.reaches(new_extruder, object->instances()[copy], this_layer->print_z, *fill)) {
                             set_extruder_override(fill, object, copy, new_extruder, num_of_copies);
                             if ((volume_to_wipe -= float(fill->total_volume())) <= 0.f)
                             	// More material was purged already than asked for.
@@ -3599,12 +3811,9 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
                         support_overriddable = false;
                     if (this_support_layer->planned_interface_filament_id > 0)
                         support_intf_overriddable = false;
-                    // Dual-nozzle reach: no purge into support the new filament's nozzle does not reach.
-                    if (! support_reach)
-                        support_reach.emplace(print);
-                    if (support_reach->active()) {
-                        support_overriddable      = support_overriddable && support_reach->reaches(new_extruder, *object, *this_support_layer, true, false);
-                        support_intf_overriddable = support_intf_overriddable && support_reach->reaches(new_extruder, *object, *this_support_layer, false, true);
+                    if (reach.active()) {
+                        support_overriddable      = support_overriddable && reach.reaches(new_extruder, *object, *this_support_layer, true, false);
+                        support_intf_overriddable = support_intf_overriddable && reach.reaches(new_extruder, *object, *this_support_layer, false, true);
                     }
                     if (support_overriddable && !is_support_overridden(object) && !(object_config.support_interface_not_for_body.value && !support_intf_overriddable &&(new_extruder==object_config.support_interface_filament-1||old_extruder==object_config.support_interface_filament-1))) {
                         set_support_extruder_override(object, copy, new_extruder, num_of_copies);
@@ -3651,6 +3860,21 @@ void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
     unsigned int first_nonsoluble_extruder = first_nonsoluble_extruder_on_layer(print.config());
     unsigned int last_nonsoluble_extruder = last_nonsoluble_extruder_on_layer(print.config());
 
+    // Dual-nozzle reach: a part the wanted filament's nozzle does not reach goes to the next one whose nozzle does, or
+    // stays with its own filament when that one is it. ToolOrdering::schedule_reaching_filaments() put one on the layer.
+    const SupportReach reach(print);
+    const auto force_override = [&](bool last, const ExtrusionEntityCollection *part, const PrintObject *object, size_t copy, double print_z,
+                                    const PrintRegion &region) {
+        int        forced  = int(last ? last_nonsoluble_extruder : first_nonsoluble_extruder);
+        const auto reaches = [&](unsigned int filament) { return reach.reaches(filament, object->instances()[copy], print_z, *part); };
+        if (reach.active() && forced >= 0 && !reaches(unsigned(forced))) {
+            forced = last ? last_nonsoluble_extruder_on_layer(print.config(), reaches) : first_nonsoluble_extruder_on_layer(print.config(), reaches);
+            if (forced < 0 || forced == int(lt.extruder(*part, region)))
+                return;
+        }
+        set_extruder_override(part, object, copy, forced, object->instances().size());
+    };
+
     for (const PrintObject* object : print.objects()) {
         const LayerToolsGradientObject gradient_scope(lt, object);
         // Finds this layer:
@@ -3684,7 +3908,7 @@ void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
                     //|| object->config().flush_into_objects  // in this case the perimeter is overridden, so we can override by the last one safely
                     || lt.is_extruder_order(lt.wall_filament(region), last_nonsoluble_extruder    // !infill_first, but perimeter is already printed when last extruder prints
                     || ! lt.has_extruder(lt.sparse_infill_filament(region)))) // we have to force override - this could violate infill_first (FIXME)
-                        set_extruder_override(fill, object, copy, (is_infill_first ? first_nonsoluble_extruder : last_nonsoluble_extruder), num_of_copies);
+                        force_override(!is_infill_first, fill, object, copy, this_layer->print_z, region);
                     else {
                         // In this case we can (and should) leave it to be printed normally.
                         // Force overriding would mean it gets printed before its perimeter.
@@ -3695,7 +3919,7 @@ void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
                 for (const ExtrusionEntity* ee : layerm->perimeters.entities) {                      // iterate through all perimeter Collections
                     auto* fill = dynamic_cast<const ExtrusionEntityCollection*>(ee);
                     if (is_overriddable(*fill, print.config(), *object, region) && ! is_entity_overridden(fill, object, copy))
-                        set_extruder_override(fill, object, copy, (is_infill_first ? last_nonsoluble_extruder : first_nonsoluble_extruder), num_of_copies);
+                        force_override(is_infill_first, fill, object, copy, this_layer->print_z, region);
                 }
             }
         }
