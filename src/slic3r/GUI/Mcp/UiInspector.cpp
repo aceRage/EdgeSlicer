@@ -35,6 +35,7 @@
 #include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
+#include "slic3r/GUI/Widgets/TabDropDown.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 
 #include "libslic3r/Config.hpp"
@@ -1646,6 +1647,19 @@ wxTopLevelWindow* UiInspector::top_level(const std::string& ref)
     return tlw;
 }
 
+wxNonOwnedWindow* UiInspector::window_or_popup(const std::string& ref)
+{
+    std::string     err;
+    const UiTarget* t = m_refs.resolve(ref, m_ui_generation(), err);
+    if (t != nullptr && t->kind == UiTarget::Kind::Window && t->page < 0)
+        if (auto* popup = dynamic_cast<wxPopupWindow*>(t->window.get())) {
+            if (hidden_from_automation(popup))
+                throw ToolFailure("That window is hidden from automation", {{"code", "hidden"}});
+            return popup;
+        }
+    return top_level(ref);
+}
+
 // ---- click ------------------------------------------------------------------------------------
 
 namespace {
@@ -1704,6 +1718,19 @@ std::function<void(wxWindow*)> click_action(wxWindow* w)
             };
             fire(wxEVT_LEFT_DOWN);
             fire(wxEVT_LEFT_UP);
+        };
+    // Our combo box, or a page list shown as one: a press opens its list or closes the open one. A row is picked
+    // by widget_set.
+    const auto* pages = dynamic_cast<::TabDropDown*>(w);
+    if (dynamic_cast<::ComboBox*>(w) != nullptr || (pages != nullptr && pages->IsDropDown()))
+        return [](wxWindow* x) {
+            if (auto* list = dynamic_cast<::TabDropDown*>(x))
+                x = list->GetComboBox();
+            wxMouseEvent event(wxEVT_LEFT_DOWN);
+            event.SetEventObject(x);
+            event.SetId(x->GetId());
+            event.m_leftDown = true;
+            x->GetEventHandler()->ProcessEvent(event);
         };
     return {};
 }
@@ -1779,7 +1806,8 @@ json UiInspector::click(const std::string& ref)
 {
     const UiTarget*          t          = &input_target(ref);
     static const char* const kSupported =
-        "a menu item, a button, a checkbox, switch or toggle, a notebook tab, and a static text / Label";
+        "a menu item, a button, a checkbox, switch or toggle, a notebook tab, a static text / Label, and one of our combo "
+        "boxes (opens or closes its list)";
 
     if (t->kind == UiTarget::Kind::MenuItem) {
         std::string path;
@@ -1944,7 +1972,7 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
 {
     const UiTarget& t = input_target(ref);
     static const char* const kSupported = "a text field, a number field, a checkbox, switch or toggle, a radio button or group, "
-                                          "a combo box, a choice, a list box and a slider";
+                                          "a strip of page tabs, a combo box, a choice, a list box and a slider";
     if (t.kind == UiTarget::Kind::ImGuiItem)
         throw ToolFailure(std::string("widget_set does not set an ImGui item of the 3D canvas yet; it sets ") + kSupported,
                           {{"code", "unsupported"}});
@@ -1993,7 +2021,7 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
             reply["changed"] = false;
             return reply;
         }
-    } else if (auto* group = dynamic_cast<::RadioGroup*>(w)) {
+    } else if (dynamic_cast<::RadioGroup*>(w) != nullptr || dynamic_cast<::TabCtrl*>(w) != nullptr) {
         const std::optional<SelectorChoices> choices = selector_choices(w);
         const OptionPick                     pick    = pick_option(choices ? choices->options : std::vector<std::string>(), value);
         if (pick.index < 0)
@@ -2008,8 +2036,9 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
         action = [index](wxWindow* x) {
             if (auto* g = dynamic_cast<::RadioGroup*>(x))
                 g->SetSelection(index, false); // sends the group's own event; the focus stays where it is
+            else if (auto* tabs = dynamic_cast<::TabCtrl*>(x); tabs != nullptr && index < int(tabs->GetCount()))
+                tabs->SelectItem(index); // a settings page, whether its strip shows tabs or a drop-down list
         };
-        (void) group;
     } else if (auto* spin_ours = dynamic_cast<::SpinInput*>(w)) {
         const std::optional<std::string> text = wanted_text(value);
         long                             number = 0;

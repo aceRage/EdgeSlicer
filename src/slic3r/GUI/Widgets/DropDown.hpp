@@ -25,6 +25,7 @@ class DropDown : public PopupWindow
     // Optional, owned by the ComboBox: per-item action icons and disabled (header) flags.
     const std::vector<wxBitmap> *action_icons = nullptr;
     const std::vector<char> *     disabled     = nullptr;
+    const std::vector<wxColour> * text_colours = nullptr;
     bool                          need_sync  = false;
     int                         selection = -1;
     int                         hover_item = -1;
@@ -111,10 +112,12 @@ public:
     bool HandlePrintableKey(wxKeyEvent &event);
     static bool IsPrintableKey(const wxKeyEvent &event);
 
-    void SetItemExtras(const std::vector<wxBitmap> *action_icons, const std::vector<char> *disabled)
+    void SetItemExtras(const std::vector<wxBitmap> *action_icons, const std::vector<char> *disabled,
+                       const std::vector<wxColour> *text_colours = nullptr)
     {
         this->action_icons = action_icons;
         this->disabled     = disabled;
+        this->text_colours = text_colours;
     }
     bool IsItemDisabled(int n) const { return disabled && n >= 0 && n < int(disabled->size()) && (*disabled)[n]; }
     

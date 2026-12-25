@@ -92,6 +92,8 @@ set(lisbslic3r_sources
     Brim.cpp
     BrimEarsPoint.hpp
     Brim.hpp
+    BrimSkirtReach.cpp
+    BrimSkirtReach.hpp
     WallSampleIndex.cpp
     WallSampleIndex.hpp
     BrimFilament.cpp
@@ -439,6 +441,8 @@ set(lisbslic3r_sources
     GCode/ElegooGCodeProcessorHelper.cpp
     GCode/MultiAcePurge.cpp
     GCode/MultiAcePurge.hpp
+    GCode/ObjectFilamentOverrides.cpp
+    GCode/ObjectFilamentOverrides.hpp
     GCode/PreCoolingInjector.cpp
     GCode/PreCoolingInjector.hpp
     SliceCompare/Snapshot.cpp
@@ -486,6 +490,8 @@ set(lisbslic3r_sources
     GCode/RequiredPlaceholders.hpp
     GCode/StartupSound.cpp
     GCode/StartupSound.hpp
+    GCode/SupportFilament.cpp
+    GCode/SupportFilament.hpp
     GCode/Thumbnails.cpp
     GCode/Thumbnails.hpp
     GCode/ToolOrdering.cpp

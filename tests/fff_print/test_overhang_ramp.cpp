@@ -952,3 +952,125 @@ TEST_CASE("Skipping an object on a Bambu printer leaves the acceleration near ov
         CHECK(wrong == 0);
     }
 }
+
+// Object filament overrides (obj_filament_max_volumetric_speed, obj_pressure_advance) on one of two plates.
+namespace {
+
+std::string slice_two_plates(const Items &items, const Items &second_object, const std::string &pa_model = {})
+{
+    Print              print;
+    Model              model;
+    DynamicPrintConfig config = plate_config(items);
+    if (!pa_model.empty())
+        config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = { pa_model };
+    for (int i = 0; i < 2; ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "plate_" + std::to_string(i + 1);
+        object->add_volume(counterbore_plate());
+        object->add_instance()->set_offset(Vec3d(100., 60. + 40. * i, 0.));
+        if (i == 1) {
+            DynamicPrintConfig own;
+            for (const ConfigBase::SetDeserializeItem &item : second_object)
+                own.set_deserialize_strict({ item });
+            object->config.apply(own);
+        }
+        object->ensure_on_bed();
+    }
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    return Test::gcode(print);
+}
+
+std::vector<Move> extrusions_of(const std::vector<Move> &moves, bool second)
+{
+    std::vector<Move> out;
+    for (const Move &m : moves)
+        if (m.extrudes() && is_wall(m) && (m.y1 > 80.) == second)
+            out.push_back(m);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Acceleration near overhangs follows an object's own flow cap", "[OverhangRamp][ObjectFilamentOverrides]")
+{
+    // 5 mm3/s is about 60 mm/s on these walls: the step down to an overhang, and with it the zone, is much shorter than at
+    // 200 mm/s. The capped plate must get the zones it gets when the filament has that cap.
+    const std::string       cap      = "5";
+    const std::vector<Move> off      = read_moves(slice_two_plates({}, { { "obj_filament_max_volumetric_speed", cap } }));
+    const std::vector<Move> on       = read_moves(slice_two_plates(with({}, "2000"), { { "obj_filament_max_volumetric_speed", cap } }));
+    const std::vector<Move> plain    = read_moves(slice_two_plates(with({}, "2000"), {}));
+    const std::vector<Move> filament = read_moves(slice_two_plates(with({ { "filament_max_volumetric_speed", cap } }, "2000"), {}));
+    check_same_print(off, on);
+
+    const auto compare = [](const std::vector<Move> &a, const std::vector<Move> &b) {
+        REQUIRE(a.size() > 1000);
+        REQUIRE(a.size() == b.size());
+        size_t wrong = 0;
+        for (size_t i = 0; i < a.size(); ++i)
+            wrong += a[i].acc != b[i].acc || std::abs(a[i].speed - b[i].speed) > 0.1 || std::abs(a[i].length() - b[i].length()) > 2e-3;
+        CHECK(wrong == 0);
+        return std::count_if(a.begin(), a.end(), [](const Move &m) { return m.acc == RAMP_ACC; });
+    };
+    {
+        INFO("the capped plate, as with the filament's cap");
+        CHECK(compare(extrusions_of(on, true), extrusions_of(filament, true)) > 20);
+    }
+    {
+        INFO("the other plate, as without the override");
+        CHECK(compare(extrusions_of(on, false), extrusions_of(plain, false)) > 100);
+    }
+    // The cap changes the zones, so the comparison can tell the two apart.
+    const auto zone_length = [](const std::vector<Move> &moves) {
+        double out = 0.;
+        for (const Move &m : moves)
+            if (m.acc == RAMP_ACC)
+                out += m.length();
+        return out;
+    };
+    CHECK(zone_length(extrusions_of(on, true)) < 0.7 * zone_length(extrusions_of(plain, true)));
+}
+
+TEST_CASE("Acceleration near overhangs keeps an object's own pressure advance", "[OverhangRamp][AdaptivePA][ObjectFilamentOverrides]")
+{
+    // The filament's pressure advance follows the acceleration; the second plate has its own fixed one,
+    // above every value the filament's table gives.
+    const std::string gcode = slice_two_plates(with({ { "enable_pressure_advance", "1" }, { "adaptive_pressure_advance", "1" },
+                                                      { "pressure_advance", "0.1" }, { "adaptive_pressure_advance_overhangs", "1" },
+                                                      { "gcode_comments", "1" } }, "2000"),
+                                               { { "obj_pressure_advance", "0.111" } },
+                                               "0.060,0.1,1000\n0.060,5,1000\n0.060,50,1000\n0.020,0.1,10000\n0.020,5,10000\n0.020,50,10000");
+    std::istringstream in(gcode);
+    std::string        line;
+    double             y = 0., pa = -1.;
+    size_t             own = 0, own_wrong = 0;
+    std::set<double>   first_plate;
+    std::string        first;
+    while (std::getline(in, line)) {
+        if (line.rfind("; CONFIG_BLOCK_START", 0) == 0)
+            break;
+        if (const size_t pos = line.find(" K"); line.rfind("M900 ", 0) == 0 && pos != std::string::npos)
+            pa = std::atof(line.c_str() + pos + 2);
+        else if (line.rfind("G1 ", 0) == 0) {
+            const std::string code = line.substr(0, line.find(';'));
+            if (const size_t pos = code.find(" Y"); pos != std::string::npos)
+                y = std::atof(code.c_str() + pos + 2);
+            const size_t e = code.find(" E");
+            if (e == std::string::npos || code[e + 2] == '-' || code.find(" X") == std::string::npos)
+                continue;
+            if (y > 80.) {
+                ++own;
+                if (std::abs(pa - 0.111) > 1e-6 && own_wrong++ == 0)
+                    first = "PA " + std::to_string(pa) + " at " + line;
+            } else
+                first_plate.insert(pa);
+        }
+    }
+    INFO(first);
+    CHECK(own > 1000);
+    CHECK(own_wrong == 0);
+    // The other plate keeps the filament's: more than one value, never the object's.
+    CHECK(first_plate.size() > 1);
+    CHECK(first_plate.count(0.111) == 0);
+}

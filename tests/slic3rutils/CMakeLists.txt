@@ -7,6 +7,7 @@ add_executable(${_TEST_NAME}_tests
     mcp_imgui_record_tests.cpp
     mcp_setting_rules_tests.cpp
     mcp_reach_tools_tests.cpp
+    mcp_web_tools_tests.cpp
     post_processor_tests.cpp
     creality_discovery_tests.cpp
     qidi_send_policy_tests.cpp
@@ -217,6 +218,7 @@ add_executable(${_TEST_NAME}_tests
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
+    tab_drop_down_tests.cpp
     bambu_send_diagnosis_tests.cpp
     birdseye_camera_tests.cpp
     ams_match_tests.cpp

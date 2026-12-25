@@ -187,6 +187,23 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"brim_fin_web_layout","",77},{"brim_fin_web_offset","",78}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
+                    }},
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): -1 / Follow = the filament's own.
+    { L("Filament overrides"), {{"obj_override_filament", "",1},
+                    {"obj_z_hop", "",2}, {"obj_z_hop_types", "",3}, {"obj_retract_lift_above", "",4}, {"obj_retract_lift_below", "",5},
+                    {"obj_retraction_length", "",6}, {"obj_retraction_speed", "",7}, {"obj_deretraction_speed", "",8},
+                    {"obj_retraction_minimum_travel", "",9},
+                    {"obj_wipe", "",10}, {"obj_wipe_distance", "",11}, {"obj_retract_before_wipe", "",12},
+                    {"obj_filament_max_volumetric_speed", "",13}, {"obj_pressure_advance", "",14},
+                    {"obj_fan_min_speed", "",15}, {"obj_fan_max_speed", "",16}, {"obj_fan_cooling_layer_time", "",17},
+                    {"obj_additional_cooling_fan_speed", "",18}, {"obj_optional_cooling_fan_speed", "",19},
+                    {"obj_overhang_fan_speed", "",20}, {"obj_internal_bridge_fan_speed", "",21},
+                    {"obj_support_material_interface_fan_speed", "",22}, {"obj_ironing_fan_speed", "",23},
+                    {"obj_close_fan_the_first_x_layers", "",24}, {"obj_full_fan_speed_layer", "",25},
+                    {"obj_slow_down_layer_time", "",26}, {"obj_slow_down_min_speed", "",27},
+                    {"obj_dont_slow_down_outer_wall", "",28}, {"obj_slow_down_for_layer_cooling", "",29},
+                    {"obj_overhang_fan_threshold", "",30},
+                    {"obj_nozzle_temperature_delta", "",31}, {"obj_temperature_change_in_layers", "",32}
                     }}
 };
 
@@ -433,6 +450,7 @@ std::map<std::string, std::string> SettingsFactory::CATEGORY_ICON =
     { L("Bed adhesion")         , "blank_14"    },
 //  { L("Speed > Acceleration") , "time"        },
     { L("Advanced")             , "blank_14"    },
+    { L("Filament overrides")   , "spool"       },  // Object filament overrides PR 6: the badge icon
     // BBS: remove SLA categories
 };
 

@@ -6,6 +6,7 @@
 #include "ParameterUtils.hpp"
 #include "../BambuFlowSupport.hpp"
 #include "../BrimFilament.hpp"
+#include "../BrimSkirtReach.hpp"
 // Ultra (dual-nozzle): filament->nozzle grouping compute.
 #include "../FilamentGroup.hpp"
 #include "../ToolSlots.hpp"
@@ -14,6 +15,7 @@
 #include "../Geometry/ConvexHull.hpp"
 #include "../PlateBedTypes.hpp"
 #include "ToolOrderUtils.hpp"
+#include "SupportFilament.hpp"
 
 // #define SLIC3R_DEBUG
 
@@ -28,10 +30,12 @@
 #include <limits>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <exception>
 #include <iterator>
+#include <optional>
 
 #include <boost/log/trivial.hpp>
 
@@ -2529,6 +2533,84 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     return result_opt ? *result_opt : LayeredNozzleGroupResult();
 }
 
+// An automatic map that leaves a brim (BrimSkirtReach.hpp) out of reach of every filament that may lay it is made again
+// with the brims' objects kept off the nozzles that do not reach them. Only then: the brims are a wish and not a limit,
+// because the engine drops a filament's limits altogether when they bar it from both nozzles (collect_unprintable_limits),
+// so a brim among them could undo the limit its own walls set. The new map is kept when more brims are within reach and
+// nothing else is lost; the brims still out of reach are cut at export.
+static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_brims(
+    Print                                            &print,
+    const LayerTools                                 &first_layer,
+    FilamentMapMode                                   mode,
+    MultiNozzleUtils::LayeredNozzleGroupResult        grouping,
+    const std::vector<std::set<int>>                 &physical_unprintables,
+    const std::vector<std::set<int>>                 &geometric_unprintables,
+    const std::map<int, std::set<NozzleVolumeType>>  &unprintable_volumes,
+    const std::function<MultiNozzleUtils::LayeredNozzleGroupResult(const std::vector<std::set<int>> &)> &regroup)
+{
+    const PrintConfig &config = print.config();
+    // Two nozzle sizes: the lines were cut for the nozzle the map gave, so a brim must not move a filament.
+    if (config.nozzle_diameter.size() != 2 || std::abs(config.nozzle_diameter.get_at(0) - config.nozzle_diameter.get_at(1)) > EPSILON)
+        return grouping;
+    // Matched to the spools in the printer: a filament moved for its brim could land where its spool is not.
+    if (mode == FilamentMapMode::fmmAutoForMatch) {
+        const auto &spools = print.get_extruder_filament_info();
+        if (std::any_of(spools.begin(), spools.end(), [](const auto &nozzle) { return !nozzle.empty(); }))
+            return grouping;
+    }
+    const std::vector<BrimReachDemand> demands = brim_reach_demands(print, first_layer);
+    print.set_brim_reach_demands(demands);
+    const std::vector<int>             before  = grouping.get_extruder_map(true);
+    const auto out_of_reach = [&demands](const std::vector<int> &map) {
+        return std::count_if(demands.begin(), demands.end(), [&map](const BrimReachDemand &demand) { return !demand.met(map); });
+    };
+    const auto missed = out_of_reach(before);
+    if (missed == 0)
+        return grouping;
+
+    const auto barred = [&](int filament, int nozzle) {
+        for (const auto *limits : { &physical_unprintables, &geometric_unprintables })
+            if (size_t(nozzle) < limits->size() && (*limits)[size_t(nozzle)].count(filament) > 0)
+                return true;
+        return false;
+    };
+    const auto tied_by_flow = [&unprintable_volumes](int filament) {
+        const auto it = unprintable_volumes.find(filament);
+        return it != unprintable_volumes.end() && !it->second.empty();
+    };
+    std::vector<std::set<int>> wishes(2);
+    for (const BrimReachDemand &demand : demands)
+        if (demand.reached_by[0] != demand.reached_by[1]) {
+            const int off = demand.reached_by[0] ? 1 : 0;
+            for (const unsigned int filament : demand.own)
+                if (!barred(int(filament), 1 - off) && !tied_by_flow(int(filament)))
+                    wishes[size_t(off)].insert(int(filament));
+        }
+    std::vector<std::set<int>> limits = geometric_unprintables;
+    limits.resize(std::max<size_t>(limits.size(), 2));
+    for (size_t nozzle = 0; nozzle < 2; ++nozzle)
+        for (const int filament : wishes[nozzle])
+            if (wishes[1 - nozzle].count(filament) == 0)
+                limits[nozzle].insert(filament);
+
+    MultiNozzleUtils::LayeredNozzleGroupResult steered;
+    try {
+        steered = regroup(limits);
+    } catch (const Slic3r::SlicingError &) {
+        // A rack pin (bar_rack_pin_extruders) ties the filament to the other nozzle.
+        return grouping;
+    }
+    const std::vector<int> after = steered.get_extruder_map(true);
+    if (after.size() != before.size() || out_of_reach(after) >= missed || !check_rack_nozzle_diameters(config, steered).empty())
+        return grouping;
+    for (size_t filament = 0; filament < after.size(); ++filament)
+        if (after[filament] != before[filament] && (barred(int(filament), after[filament]) || tied_by_flow(int(filament))))
+            return grouping;
+    BOOST_LOG_TRIVIAL(info) << "Nozzle grouping made again for the brims: " << missed << " of " << demands.size()
+                            << " brims near a nozzle's edge were out of reach, now " << out_of_reach(after);
+    return steered;
+}
+
 ToolOrdering::LayerData ToolOrdering::collect_layer_and_unprintable_data()
 {
     LayerData data;
@@ -2792,6 +2874,14 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
             auto grouping = ToolOrdering::get_recommended_filament_maps(
                 m_print, layer_data.layer_filaments, group_mode,
                 layer_data.physical_unprintables, layer_data.geometric_unprintables, layer_data.filament_unprintable_volumes);
+            // A brim stands outside its object, so a nozzle that reaches the object need not reach it.
+            if (!manual)
+                grouping = steer_grouping_to_brims(*m_print, m_layer_tools.front(), group_mode, std::move(grouping),
+                    layer_data.physical_unprintables, layer_data.geometric_unprintables, layer_data.filament_unprintable_volumes,
+                    [&](const std::vector<std::set<int>> &geometric_unprintables) {
+                        return ToolOrdering::get_recommended_filament_maps(m_print, layer_data.layer_filaments, group_mode,
+                            layer_data.physical_unprintables, geometric_unprintables, layer_data.filament_unprintable_volumes);
+                    });
             m_print->set_nozzle_group_result(std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(grouping));
             grouped_this_pass = true;
             // Per-nozzle process P4: the geometry was cut for each filament's rack nozzle size; refuse a grouping
@@ -2839,6 +2929,9 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
             }
         }
     }
+
+    // The map is final now, and the order below and the tower plan see the added filaments.
+    this->schedule_reaching_support_filaments();
 
     // Get wiping matrix to get number of extruders and convert vector<double> to vector<float>:
     std::vector<float> flush_matrix(cast<float>(print_config->flush_volumes_matrix.values));
@@ -2987,6 +3080,88 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
         }
         current_extruder_id = lt.extruders.back();
     }
+}
+
+void ToolOrdering::schedule_reaching_support_filaments()
+{
+    const Print *print = m_print_object_ptr != nullptr ? m_print_object_ptr->print() : m_print;
+    if (print == nullptr)
+        return;
+    const SupportReach reach(*print);
+    if (! reach.active())
+        return;
+    std::vector<const PrintObject *> objects;
+    if (m_print_object_ptr != nullptr)
+        objects.push_back(m_print_object_ptr);
+    else
+        for (const PrintObject *object : print->objects())
+            objects.push_back(object);
+
+    // Only a filament the print uses has a nozzle.
+    std::set<unsigned int> printing;
+    for (const LayerTools &lt : m_layer_tools)
+        printing.insert(lt.extruders.begin(), lt.extruders.end());
+
+    auto filaments_of = [&](const PrintObject &object, const SupportLayer &layer, const LayerTools &lt, const std::vector<unsigned int> &extruders) {
+        const LayerToolsGradientObject gradient_scope(lt, &object);
+        return support_layer_filaments(*print, object, layer, lt, extruders, reach);
+    };
+    // The layers changed, each with the filaments it had.
+    std::map<LayerTools *, std::vector<unsigned int>> changed;
+    for (const PrintObject *object : objects) {
+        if (object->config().support_filament.value != 0 && object->config().support_interface_filament.value != 0)
+            continue;
+        const std::vector<unsigned int> own = object->object_extruders();
+        for (const SupportLayer *layer : object->support_layers()) {
+            if (layer->support_fills.entities.empty())
+                continue;
+            LayerTools &lt = this->tools_for_layer(layer->print_z);
+            if (lt.extruders.empty() || filaments_of(*object, *layer, lt, lt.extruders).reached)
+                continue;
+            for (const unsigned int filament : own) {
+                if (lt.has_extruder(filament) || printing.count(filament) == 0)
+                    continue;
+                std::vector<unsigned int> with_own = lt.extruders;
+                with_own.push_back(filament);
+                if (filaments_of(*object, *layer, lt, with_own).reached) {
+                    changed.emplace(&lt, lt.extruders);
+                    lt.extruders = std::move(with_own);
+                    break;
+                }
+            }
+        }
+    }
+    if (changed.empty())
+        return;
+
+    if (LayerTools &first = m_layer_tools.front(); changed.count(&first) != 0 && m_print_full_config != nullptr) {
+        // The user's order of the first layer (1-based) holds for the added filament too.
+        for (unsigned int &extruder : first.extruders)
+            ++ extruder;
+        apply_first_layer_order(m_print_full_config, first.extruders);
+        for (unsigned int &extruder : first.extruders)
+            -- extruder;
+    }
+    // A layer of free support alone carries the filament loaded below it (reorder_extruders). When all its support went to
+    // the added filaments, that one prints nothing: no tool change for it. Not on the first layer: the brim and the skirt.
+    std::map<LayerTools *, std::set<unsigned int>> used;
+    for (const PrintObject *object : objects)
+        for (const SupportLayer *layer : object->support_layers()) {
+            LayerTools &lt = this->tools_for_layer(layer->print_z);
+            if (changed.count(&lt) == 0)
+                continue;
+            for (const auto &[filament, fills] : layer->interface_by_extruder)
+                used[&lt].insert(filament);
+            if (! layer->support_fills.entities.empty()) {
+                const SupportFilaments filaments = filaments_of(*object, *layer, lt, lt.extruders);
+                used[&lt].insert(filaments.base_filament);
+                used[&lt].insert(filaments.interface_filament);
+            }
+        }
+    for (const auto &[lt, before] : changed)
+        if (lt != &m_layer_tools.front() && ! lt->has_object && before.size() == 1 && used[lt].count(before.front()) == 0)
+            lt->extruders.erase(std::find(lt->extruders.begin(), lt->extruders.end(), before.front()));
+    BOOST_LOG_TRIVIAL(info) << "Support reach: the object's own filament added on " << changed.size() << " layers";
 }
 
 // Layers are marked for infinite skirt aka draft shield. Not all the layers have to be printed.
@@ -3302,6 +3477,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
     //  - then all the others to mark infills (in case that !infill_first, we must also check that the perimeter is finished already
     // this is controlled by the following variable:
     bool perimeters_done = false;
+    // Built when a support is asked for.
+    std::optional<SupportReach> support_reach;
 
     for (int i=0 ; i<(int)object_list.size() + (perimeters_done ? 0 : 1); ++i) {
         if (!perimeters_done && (i==(int)object_list.size() || !object_list[i]->config().flush_into_objects)) { // we passed the last dedicated object in list
@@ -3422,6 +3599,13 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
                         support_overriddable = false;
                     if (this_support_layer->planned_interface_filament_id > 0)
                         support_intf_overriddable = false;
+                    // Dual-nozzle reach: no purge into support the new filament's nozzle does not reach.
+                    if (! support_reach)
+                        support_reach.emplace(print);
+                    if (support_reach->active()) {
+                        support_overriddable      = support_overriddable && support_reach->reaches(new_extruder, *object, *this_support_layer, true, false);
+                        support_intf_overriddable = support_intf_overriddable && support_reach->reaches(new_extruder, *object, *this_support_layer, false, true);
+                    }
                     if (support_overriddable && !is_support_overridden(object) && !(object_config.support_interface_not_for_body.value && !support_intf_overriddable &&(new_extruder==object_config.support_interface_filament-1||old_extruder==object_config.support_interface_filament-1))) {
                         set_support_extruder_override(object, copy, new_extruder, num_of_copies);
                         for (const ExtrusionEntity* ee : entities) {

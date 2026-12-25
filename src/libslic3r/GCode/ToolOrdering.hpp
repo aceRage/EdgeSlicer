@@ -454,6 +454,10 @@ private:
     void                mark_skirt_layers(const PrintConfig &config, coordf_t max_layer_height);
     void 				collect_extruder_statistics(bool prime_multi_material);
     void                reorder_extruders_for_minimum_flush_volume();
+    // Dual-nozzle reach: where no filament of a layer has a nozzle that reaches a free support of the layer, schedules
+    // the object's own filament whose nozzle does. Needs the filament map, so it runs after the grouping. The export
+    // picks the filament with the same function (support_layer_filaments).
+    void                schedule_reaching_support_filaments();
     // Every layer's filament order, nozzle by nozzle, by Bambu Studio's reorder_filaments_for_multi_nozzle_extruder (the
     // routine the filament grouping scores its maps with): each nozzle's filaments ordered by its extruder's flush matrix
     // from what that nozzle holds. The first layer, layers that keep their order and the layers get_custom_seq names keep

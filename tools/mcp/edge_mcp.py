@@ -6,7 +6,8 @@ MCP port phase 2 (OrcaSlicer #17819; tests/design_orca_mcp_port.md, sections 4.2
 What it does, and never more than this:
 
 * starts ``EdgeSlicer.exe --mcp --datadir <scratch>`` on a private Win32 desktop that is never shown, so no window
-  of the copy reaches the visible desktop, takes the focus or sees a mouse or a key;
+  of the copy reaches the visible desktop, takes the focus or sees a mouse or a key; the sandboxed Python plugin
+  helper gets one right on that desktop (``let_plugin_helpers_in``), without which Windows does not start it there;
 * puts the copy in a job object that ends with this script, so nothing it started outlives the run;
 * refuses a data folder inside ``%APPDATA%`` or the portable ``data_dir`` next to the executable (the app refuses
   the same on its side, before it reads anything);
@@ -224,6 +225,7 @@ if IS_WINDOWS:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
 
     HANDLE = wintypes.HANDLE
@@ -282,6 +284,15 @@ if IS_WINDOWS:
     GetForegroundWindow = _proto(user32, "GetForegroundWindow", wintypes.HWND)
     GetCursorPos = _proto(user32, "GetCursorPos", wintypes.BOOL, ctypes.POINTER(wintypes.POINT))
     PostMessageW = _proto(user32, "PostMessageW", wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    GetUserObjectSecurity = _proto(user32, "GetUserObjectSecurity", wintypes.BOOL, HANDLE, ctypes.POINTER(wintypes.DWORD),
+                                   ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    SetUserObjectSecurity = _proto(user32, "SetUserObjectSecurity", wintypes.BOOL, HANDLE, ctypes.POINTER(wintypes.DWORD),
+                                   ctypes.c_void_p)
+    SecurityToText = _proto(advapi32, "ConvertSecurityDescriptorToStringSecurityDescriptorW", wintypes.BOOL, ctypes.c_void_p,
+                            wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    TextToSecurity = _proto(advapi32, "ConvertStringSecurityDescriptorToSecurityDescriptorW", wintypes.BOOL, wintypes.LPCWSTR,
+                            wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    LocalFree = _proto(kernel32, "LocalFree", ctypes.c_void_p, ctypes.c_void_p)
     CreateCompatibleDC = _proto(gdi32, "CreateCompatibleDC", HANDLE, HANDLE)
     CreateCompatibleBitmap = _proto(gdi32, "CreateCompatibleBitmap", HANDLE, HANDLE, ctypes.c_int, ctypes.c_int)
     SelectObject = _proto(gdi32, "SelectObject", HANDLE, HANDLE, HANDLE)
@@ -313,6 +324,60 @@ if IS_WINDOWS:
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     WM_CLOSE = 0x0010
     PW_RENDERFULLCONTENT = 2
+    DESKTOP_WRITEOBJECTS = 0x0080
+    OWNER_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION = 0x1, 0x4, 0x10
+
+
+# The capability every sandboxed plugin helper has in its token and no other program uses: k_shared_runtime_capability
+# in src/slic3r/plugin/ipc/PluginSandboxWin.cpp.
+PLUGIN_HELPER_CAPABILITY = "edgeSlicerPluginRuntime"
+
+
+def capability_sid(name):
+    """The SID Windows derives from a capability's name (DeriveCapabilitySidsFromName): the SHA-256 of the upper-case
+    name in UTF-16, as eight numbers."""
+    digest = hashlib.sha256(name.upper().encode("utf-16-le")).digest()
+    return "S-1-15-3-1024-" + "-".join(str(part) for part in struct.unpack("<8I", digest))
+
+
+def object_security(handle, information=0x4):
+    """A window station's or desktop's security descriptor as text (SDDL); its access list only, unless told more."""
+    wanted, size = wintypes.DWORD(information), wintypes.DWORD(0)
+    GetUserObjectSecurity(handle, ctypes.byref(wanted), None, 0, ctypes.byref(size))
+    buffer, text = ctypes.create_string_buffer(size.value or 1), ctypes.c_void_p()
+    if (not GetUserObjectSecurity(handle, ctypes.byref(wanted), buffer, len(buffer), ctypes.byref(size)) or
+            not SecurityToText(buffer, 1, information, ctypes.byref(text), None)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return ctypes.wstring_at(text)
+    finally:
+        LocalFree(text)
+
+
+def let_plugin_helpers_in(desktop):
+    """Adds one entry to the access list of `desktop`, the private one made for a copy: DESKTOP_WRITEOBJECTS for the
+    capability of EdgeSlicer's sandboxed plugin helpers.
+
+    The helper runs in an AppContainer and inherits the copy's desktop. As soon as a process loads user32.dll, Windows
+    opens its desktop, and that needs DESKTOP_READOBJECTS and DESKTOP_WRITEOBJECTS. A new desktop already gives every
+    AppContainer the first (with ENUMERATE and SWITCHDESKTOP, taken over from the window station), but not the second,
+    so the helper ended with 0xC0000142 before its first line. The visible desktop gives every AppContainer all rights
+    but SWITCHDESKTOP; here the helper may still not create a window or a menu, set a hook, or record or play back input, any other
+    AppContainer gets nothing new, and the helper's own job object keeps it from using the copy's windows.
+
+    The window station and the visible desktop are not touched, and the entry goes with the desktop."""
+    sid = capability_sid(PLUGIN_HELPER_CAPABILITY)
+    current = object_security(desktop)
+    if sid in current:
+        return
+    changed = ctypes.c_void_p()
+    if not TextToSecurity("%s(A;;0x%x;;;%s)" % (current, DESKTOP_WRITEOBJECTS, sid), 1, ctypes.byref(changed), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not SetUserObjectSecurity(desktop, ctypes.byref(wintypes.DWORD(DACL_SECURITY_INFORMATION)), changed):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        LocalFree(changed)
 
 
 def write_png(path, bgra, width, height):
@@ -463,6 +528,10 @@ class TestCopy:
         self.desktop = CreateDesktopW(name, None, None, 0, GENERIC_ALL, None)
         if not self.desktop:
             raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            let_plugin_helpers_in(self.desktop)
+        except OSError as err:
+            self.log("sandboxed plugin helpers will not start in this copy (0xC0000142): %s" % err)
         self.job = CreateJobObjectW(None, None)
         limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE

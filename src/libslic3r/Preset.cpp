@@ -1326,6 +1326,18 @@ static std::vector<std::string> s_Preset_print_options {
      "consistent_layer_time_dip", "consistent_layer_time_dip_min_wait",
      "consistent_layer_time_tower", "consistent_layer_time_tower_loops", "consistent_layer_time_tower_min_speed",
      "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
+     // Object filament overrides PR 1: the Process-tab (global) level. obj_override_filament is not on the Process
+     // tab (there the overrides apply to every filament); it is listed so the full config always has it.
+     "obj_override_filament", "obj_z_hop", "obj_z_hop_types", "obj_retract_lift_above", "obj_retract_lift_below", "obj_retraction_length",
+     "obj_retraction_speed", "obj_deretraction_speed", "obj_retraction_minimum_travel",
+     "obj_wipe", "obj_wipe_distance", "obj_retract_before_wipe",
+     "obj_filament_max_volumetric_speed", "obj_pressure_advance",
+     "obj_fan_min_speed", "obj_fan_max_speed", "obj_fan_cooling_layer_time", "obj_additional_cooling_fan_speed",
+     "obj_optional_cooling_fan_speed",
+     "obj_overhang_fan_speed", "obj_overhang_fan_threshold", "obj_internal_bridge_fan_speed", "obj_support_material_interface_fan_speed",
+     "obj_ironing_fan_speed", "obj_close_fan_the_first_x_layers", "obj_full_fan_speed_layer",
+     "obj_slow_down_layer_time", "obj_slow_down_min_speed", "obj_dont_slow_down_outer_wall", "obj_slow_down_for_layer_cooling",
+     "obj_nozzle_temperature_delta", "obj_temperature_change_in_layers",
      "initial_layer_infill_speed", "only_one_wall_top", 
      "timelapse_type",
      "wall_generator", "wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle",
