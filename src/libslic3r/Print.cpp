@@ -98,6 +98,11 @@ Print::SlicingPipelineHookFn Print::slicing_pipeline_hook_fn()
 PrintRegion::PrintRegion(const PrintRegionConfig &config) : PrintRegion(config, config.hash()) {}
 PrintRegion::PrintRegion(PrintRegionConfig &&config) : PrintRegion(std::move(config), config.hash()) {}
 
+size_t local_z_layer_id(const Layer &layer)
+{
+    return layer.id() - std::min(layer.id(), layer.object()->slicing_parameters().raft_layers());
+}
+
 bool local_z_interval_has_passes(const LocalZInterval &interval, const std::vector<SubLayerPlan> &plans)
 {
     if (!interval.has_mixed_paint || interval.first_sublayer_idx >= plans.size())
@@ -271,7 +276,7 @@ static bool local_z_layers_have_ratio_pass(const std::vector<GCode::LayerToPrint
             layer_to_print.original_object != nullptr ? layer_to_print.original_object : layer_to_print.object();
         if (print_object == nullptr)
             continue;
-        const size_t layer_id  = size_t(layer_to_print.object_layer->id());
+        const size_t layer_id  = local_z_layer_id(*layer_to_print.object_layer);
         const auto  &intervals = print_object->local_z_intervals();
         const auto  &plans     = print_object->local_z_sublayer_plan();
         for (const LocalZInterval &interval : intervals) {
@@ -306,7 +311,7 @@ static std::vector<LocalZWipeTowerToolchange> collect_local_z_wipe_tower_toolcha
         if (print_object == nullptr)
             continue;
 
-        const size_t       layer_id   = size_t(layer_to_print.object_layer->id());
+        const size_t       layer_id   = local_z_layer_id(*layer_to_print.object_layer);
         const auto        &intervals  = print_object->local_z_intervals();
         const auto        &plans      = print_object->local_z_sublayer_plan();
         const auto interval_it = std::find_if(intervals.begin(), intervals.end(), [layer_id](const LocalZInterval &interval) {
@@ -8384,7 +8389,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         std::optional<const FakeWipeTower *> wipe_tower_opt = {};
         // Orca: only a tower that is printed can collide with the objects.
         if (this->has_wipe_tower() && m_wipe_tower_data.tool_ordering.has_wipe_tower()) {
-            m_fake_wipe_tower.set_pos({m_config.wipe_tower_x.get_at(m_plate_index), m_config.wipe_tower_y.get_at(m_plate_index)});
+            m_fake_wipe_tower.set_pos_and_rotation({float(m_config.wipe_tower_x.get_at(m_plate_index)), float(m_config.wipe_tower_y.get_at(m_plate_index))},
+                                                   float(m_config.wipe_tower_rotation_angle.value));
             wipe_tower_opt = std::make_optional<const FakeWipeTower *>(&m_fake_wipe_tower);
         }
         auto            conflictRes = ConflictChecker::find_inter_of_lines_in_diff_objs(m_objects, wipe_tower_opt);
@@ -10470,8 +10476,9 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                                                       wipe_tower.get_layer_height(), data.depth, data.brim_width,
                                                       {scale_(origin.x()), scale_(origin.y())});
             // The rib wall's real outline for the conflict checker and the object brim, as Bambu Studio
-            // hands over its outer walls; a rectangle tower keeps the box model.
+            // hands over its outer walls; a rectangle tower hands its wall to the conflict checker only.
             m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
+            m_fake_wipe_tower.plain_wall = wipe_tower.get_plain_wall();
         }
     } else {
         // A copy's tower (per-object prime towers, PR 4) starts with the filament loaded when its block starts
@@ -10735,6 +10742,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                                                       config().wipe_tower_rotation_angle, cone_angle,
                                                       {scale_(origin.x()), scale_(origin.y())});
             m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
+            m_fake_wipe_tower.plain_wall.clear();
         }
     }
 
@@ -12627,10 +12635,36 @@ int PrintObjectRegions::FuzzySkinPaintedRegion::parent_print_object_region_id(co
     return this->parent_print_object_region(layer_range)->print_object_region_id();
 }
 
+// Lines through the inside of a layer's wall, so that a part standing wholly inside the tower crosses something. The wall is
+// the smallest outline of the layer; brim loops go around it.
+static Polylines tower_inside_lines(const Polylines &outlines)
+{
+    constexpr double SPACING = 2.; // mm
+    Polygon wall;
+    double  wall_area = std::numeric_limits<double>::max();
+    for (const Polyline &outline : outlines) {
+        Polygon      polygon(outline.points);
+        const double area = std::abs(polygon.area());
+        if (area > 0. && area < wall_area) {
+            wall      = std::move(polygon);
+            wall_area = area;
+        }
+    }
+    if (wall.empty())
+        return {};
+    wall.make_counter_clockwise();
+    const BoundingBox bbox = get_extents(wall);
+    Polylines         lines;
+    for (coord_t y = bbox.min.y() + coord_t(scale_(SPACING)); y < bbox.max.y(); y += coord_t(scale_(SPACING)))
+        lines.emplace_back(Points{ Point(bbox.min.x(), y), Point(bbox.max.x(), y) });
+    return intersection_pl(lines, wall);
+}
+
 ExtrusionLayers FakeWipeTower::getTrueExtrusionLayersFromWipeTower() const 
 { 
     ExtrusionLayers wtels;
     wtels.type = ExtrusionLayersType::WIPE_TOWER;
+    const std::map<float, Polylines> &outer_wall = this->outer_wall.empty() ? plain_wall : this->outer_wall;
 
     std::vector<float> layer_heights;
     layer_heights.reserve(outer_wall.size());
@@ -12644,16 +12678,21 @@ ExtrusionLayers FakeWipeTower::getTrueExtrusionLayersFromWipeTower() const
         }
     }
     Point trans = {scale_(pos.x()), scale_(pos.y())};
+    const double rotation = Geometry::deg2rad(double(rotation_angle));
     for (auto it = outer_wall.begin(); it != outer_wall.end(); ++it) {
         int index = std::distance(outer_wall.begin(), it);
         ExtrusionLayer el;
         ExtrusionPaths paths;
-        paths.reserve(it->second.size());
-        for (auto& polyline : it->second) {
+        Polylines polylines = it->second;
+        append(polylines, tower_inside_lines(it->second));
+        paths.reserve(polylines.size());
+        for (auto& polyline : polylines) {
             ExtrusionPath path(ExtrusionRole::erWipeTower, 0.0, 0.0, layer_heights[index]);
-            path.polyline = polyline;
-            for (auto& p : path.polyline.points)
-                p += trans;
+            // As the G-code: turned about the tower's corner, then moved.
+            if (rotation != 0.)
+                polyline.rotate(rotation);
+            polyline.translate(trans);
+            path.polyline = std::move(polyline);
             paths.push_back(path);
         }
         el.paths = std::move(paths);
