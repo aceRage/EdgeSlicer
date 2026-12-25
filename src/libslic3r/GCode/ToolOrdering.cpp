@@ -501,6 +501,9 @@ ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extrude
     m_print_full_config = &object.print()->full_print_config();
     m_print_config_ptr = &object.print()->config();
     m_print_object_ptr = &object;
+    // Only the plate's tower (one copy) has its flushes marked (Print::_make_wipe_tower()). Without it, or beside a copy's
+    // own tower, no later step gives the extrusions a filament: they must keep, and schedule, their own.
+    m_flush_into_extrusions = object.print()->has_wipe_tower();
     // Mixed filament support.
     m_mixed_mgr   = &object.print()->mixed_filament_manager();
     m_num_physical = object.print()->config().filament_diameter.size();
@@ -1239,7 +1242,8 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         }
         if (has_support || has_interface) {
             layer_tools.has_support = true;
-            layer_tools.wiping_extrusions().is_support_overriddable_and_mark(role, object);
+            if (m_flush_into_extrusions)
+                layer_tools.wiping_extrusions().is_support_overriddable_and_mark(role, object);
         }
 
         // Chameleon P2: register per-layer matched interface extruders (map keys are
@@ -1283,7 +1287,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
             if (! layerm->perimeters.entities.empty()) {
                 bool something_nonoverriddable = true;
 
-                if (m_print_config_ptr) { // in this case print->config().print_sequence != PrintSequence::ByObject (see ToolOrdering constructors)
+                if (m_print_config_ptr && m_flush_into_extrusions) {
                     something_nonoverriddable = false;
                     for (const auto& eec : layerm->perimeters.entities) // let's check if there are nonoverriddable entities
                         if (!layer_tools.wiping_extrusions().is_overriddable_and_mark(dynamic_cast<const ExtrusionEntityCollection&>(*eec), *m_print_config_ptr, object, region))
@@ -1440,13 +1444,13 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                     }
                 }
 
-                if (m_print_config_ptr) {
+                if (m_print_config_ptr && m_flush_into_extrusions) {
                     if (! layer_tools.wiping_extrusions().is_overriddable_and_mark(*fill, *m_print_config_ptr, object, region))
                         something_nonoverriddable = true;
                 }
             }
 
-            if (something_nonoverriddable || !m_print_config_ptr) {
+            if (something_nonoverriddable || !m_print_config_ptr || !m_flush_into_extrusions) {
             	if (extruder_override == 0) {
 	                if (has_solid_infill) {
 		                    layer_tools.extruders.emplace_back(layer_tools.solid_infill_filament(region) + 1);
