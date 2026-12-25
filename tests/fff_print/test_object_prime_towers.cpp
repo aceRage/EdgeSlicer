@@ -648,7 +648,8 @@ TEST_CASE("Object towers: a block prints its own copy and no other (copies of on
             REQUIRE(walls.e > 0.);
             const Vec2d at(first_x + 110. * double(i), machine->bed_center.y());
             INFO("walls " << walls.box.min.transpose() << " - " << walls.box.max.transpose() << ", copy at " << at.transpose());
-            CHECK(BoundingBoxf(at - Vec2d(11., 11.), at + Vec2d(11., 11.)).contains(walls.box));
+            // 20 mm cubes, 110 mm apart; the X1C's nozzle offset moves its walls by 2 mm.
+            CHECK(BoundingBoxf(at - Vec2d(14., 14.), at + Vec2d(14., 14.)).contains(walls.box));
             if (!per_object)
                 plain.push_back(walls.e);
             else

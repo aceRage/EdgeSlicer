@@ -11491,8 +11491,11 @@ LayerResult GCode::process_layer(const Print& print,
             continue;
 
         // BBS: ordering instances by extruder
+        // Not in a copy's own turn (single_object_instance_idx set): the ordering names every copy of the object, so each
+        // turn printed them all when the copies have prime towers of their own.
         std::vector<InstanceToPrint> instances_to_print;
-        bool                         has_prime_tower = this->prime_tower_takes_changes() && print.extruders().size() > 1 &&
+        bool                         has_prime_tower = single_object_instance_idx == size_t(-1) &&
+                               this->prime_tower_takes_changes() && print.extruders().size() > 1 &&
                                ((print.config().print_sequence == PrintSequence::ByLayer &&
                                  print.config().print_order == PrintOrder::Default) ||
                                 (print.config().print_sequence == PrintSequence::ByObject && print.objects().size() == 1));
