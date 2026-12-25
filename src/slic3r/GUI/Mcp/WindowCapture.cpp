@@ -141,7 +141,7 @@ void add_note(WindowCapture& out, const std::string& text)
 
 bool window_capture_supported() { return true; }
 
-bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& err, std::string& code)
+bool capture_window(wxNonOwnedWindow& window, WindowCapture& out, std::string& err, std::string& code)
 {
     out        = WindowCapture();
     out.source = "print_window";
@@ -160,7 +160,8 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
         code = "not_own_window";
         return false;
     }
-    if (!window.IsShown() || window.IsIconized() || !::IsWindowVisible(hwnd)) {
+    const auto* tlw = dynamic_cast<wxTopLevelWindow*>(&window);
+    if (!window.IsShown() || (tlw != nullptr && tlw->IsIconized()) || !::IsWindowVisible(hwnd)) {
         err  = "The window is minimized or hidden";
         code = "not_shown";
         return false;
@@ -230,7 +231,7 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
 
 bool window_capture_supported() { return false; }
 
-bool capture_window(wxTopLevelWindow&, WindowCapture& out, std::string& err, std::string& code)
+bool capture_window(wxNonOwnedWindow&, WindowCapture& out, std::string& err, std::string& code)
 {
     out  = WindowCapture();
     err  = "Window pictures are made on Windows and macOS only in this build; target \"canvas\" gives the 3D view everywhere";

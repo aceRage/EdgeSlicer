@@ -252,7 +252,10 @@ public:
         // (raised during export_gcode). Appended, own ids.
         SlicingSkirtPerObjectForReach,
         SlicingBrimCutToReach,
-        SlicingSkirtCutToReach
+        SlicingSkirtCutToReach,
+        // Object filament overrides PR 6: the override values that were ignored or limited
+        // (object_filament_override_notice_text()). Raised at the end of export_gcode; appended, own id.
+        SlicingObjectFilamentOverrides
     };
 
     typedef size_t TimeStamp;

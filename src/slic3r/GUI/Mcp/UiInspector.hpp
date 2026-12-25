@@ -37,6 +37,7 @@
 class wxAuiToolBar;
 class wxMenu;
 class wxMenuItem;
+class wxNonOwnedWindow;
 class wxTopLevelWindow;
 
 namespace Slic3r { namespace GUI {
@@ -136,6 +137,8 @@ public:
     // ref (stale_ref), a ref of anything but a top-level window (unsupported) and a window hidden from
     // automation (hidden).
     wxTopLevelWindow* top_level(const std::string& ref);
+    // top_level(), or the open popup (a drop-down list) the ref names.
+    wxNonOwnedWindow* window_or_popup(const std::string& ref);
 
 private:
     void walk(wxWindow* window, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);

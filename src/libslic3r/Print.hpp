@@ -20,6 +20,7 @@
 #include "GCode/WipeTowerEstimate.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "GCode/GCodeProcessor.hpp"
+#include "GCode/ObjectFilamentOverrides.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "ObjectID.hpp"
 #include "MixedFilament.hpp"
@@ -1756,8 +1757,15 @@ public:
     // EdgeSlicer: support interface temperatures, resolved at the end of apply() (see SupportInterfaceTemperatures).
     const SupportInterfaceTemperatures &support_interface_temperatures() const { return m_support_interface_temperatures; }
     SupportInterfaceTemperatures        resolve_support_interface_temperatures() const;
-    // config() with the support interface temperatures written in; config() itself when there are none.
-    // `storage` holds the copy.
+    // Object filament overrides PR 5: the objects' nozzle temperature deltas, resolved at the end of apply() after the
+    // support interface temperatures (see ObjectTemperatureDeltas).
+    const ObjectTemperatureDeltas &object_temperature_deltas() const { return m_object_temperature_deltas; }
+    ObjectTemperatureDeltas        resolve_object_temperature_deltas() const;
+    // The filaments `object` may print with (0-based): its model filaments, its support and interface filaments, its
+    // brim filament.
+    std::set<unsigned int>         object_filaments_for_temperature(const PrintObject &object) const;
+    // config() with the support interface temperatures and the plate-wide object temperature deltas (PR 5, case A)
+    // written in; config() itself when there are none. `storage` holds the copy.
     const PrintConfig &config_with_interface_temperatures(PrintConfig &storage) const;
     std::vector<std::set<int>> get_physical_unprintable_filaments(const std::vector<unsigned int>& used_filaments) const;
     std::map<int, std::set<NozzleVolumeType>> get_filament_unprintable_flow(const std::vector<unsigned int>& used_filaments) const;
@@ -2263,6 +2271,8 @@ private:
     WipeTowerData                                           m_object_tower_statistics { m_object_tower_statistics_ordering };
     // EdgeSlicer: support_interface_nozzle_temperature resolved per filament (apply()).
     SupportInterfaceTemperatures                            m_support_interface_temperatures;
+    // Object filament overrides PR 5: the nozzle temperature deltas (apply()).
+    ObjectTemperatureDeltas                                 m_object_temperature_deltas;
     // Ultra (dual-nozzle): grouping inputs (see getters). Empty until an input-population pass fills them.
     std::vector<std::vector<DynamicPrintConfig>>            m_extruder_filament_info;
     // Payload handed to set_extruder_filament_info(), installed by apply() or install_pending_extruder_filament_info().

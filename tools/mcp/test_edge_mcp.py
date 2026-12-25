@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Tests of edge_mcp.py that need no EdgeSlicer: the data folder guard, the loopback rule, no proxy.
+"""Tests of edge_mcp.py that need no EdgeSlicer: the data folder guard, the loopback rule, no proxy, and on Windows
+who may use the private desktop.
 
     python -I tools/mcp/test_edge_mcp.py
 
 The "real profile" folder of these tests is a temporary folder that APPDATA (or its counterpart) is pointed at for
-the length of a test; nothing outside the temporary folder is read or written."""
+the length of a test; nothing outside the temporary folder is read or written. The private desktop's test starts
+whoami.exe in an AppContainer: it registers an AppContainer profile of its own for that and deletes it again."""
 
+import ctypes
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -131,6 +135,162 @@ class NoProxy(unittest.TestCase):
         source = Path(edge_mcp.__file__).read_text(encoding="utf-8")
         self.assertNotIn("urlopen", source)
         self.assertGreaterEqual(source.count("LOCAL.open("), 3)
+
+
+class AppContainer:
+    """Starts a small program in an AppContainer, as EdgeSlicer starts its plugin helper, under a profile that exists
+    only for the length of the `with` block. Windows only."""
+
+    WHOAMI = os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "whoami.exe")  # loads user32.dll
+
+    def __enter__(self):
+        self.name = "EdgeAgentTest.%d" % os.getpid()  # not EdgeSlicer.*: those are the app's own to clean up
+        self.userenv = ctypes.WinDLL("userenv")
+        self.package = ctypes.c_void_p()
+        self.userenv.CreateAppContainerProfile.argtypes = ([ctypes.c_wchar_p] * 3 + [ctypes.c_void_p, ctypes.c_uint32,
+                                                                                    ctypes.POINTER(ctypes.c_void_p)])
+        self.userenv.DeleteAppContainerProfile.argtypes = [ctypes.c_wchar_p]
+        result = self.userenv.CreateAppContainerProfile(self.name, self.name, self.name, None, 0, ctypes.byref(self.package))
+        if result != 0:
+            raise OSError("CreateAppContainerProfile: 0x%08X" % (result & 0xFFFFFFFF))
+        return self
+
+    def __exit__(self, *exc):
+        self.userenv.DeleteAppContainerProfile(self.name)
+        edge_mcp.advapi32.FreeSid.argtypes = [ctypes.c_void_p]
+        edge_mcp.advapi32.FreeSid(self.package)
+
+    def run(self, desktop, capability=None):
+        """The exit code of whoami.exe on the desktop of that name, with one capability SID (text) in its token."""
+        kernel32, advapi32, pointer = edge_mcp.kernel32, edge_mcp.advapi32, ctypes.c_void_p
+
+        class SidAndAttributes(ctypes.Structure):
+            _fields_ = [("sid", pointer), ("attributes", ctypes.c_uint32)]
+
+        class SecurityCapabilities(ctypes.Structure):
+            _fields_ = [("package", pointer), ("capabilities", ctypes.POINTER(SidAndAttributes)),
+                        ("count", ctypes.c_uint32), ("reserved", ctypes.c_uint32)]
+
+        class StartupInfoEx(ctypes.Structure):
+            _fields_ = [("info", edge_mcp.STARTUPINFOW), ("attributes", pointer)]
+
+        kernel32.InitializeProcThreadAttributeList.argtypes = [pointer, ctypes.c_uint32, ctypes.c_uint32, pointer]
+        kernel32.UpdateProcThreadAttribute.argtypes = [pointer, ctypes.c_uint32, ctypes.c_size_t, pointer,
+                                                       ctypes.c_size_t, pointer, pointer]
+        advapi32.ConvertStringSidToSidW.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(pointer)]
+        sid = pointer()
+        if capability and not advapi32.ConvertStringSidToSidW(capability, ctypes.byref(sid)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        granted = SidAndAttributes(sid.value, 4)  # SE_GROUP_ENABLED
+        security = SecurityCapabilities(self.package.value, ctypes.pointer(granted) if capability else None,
+                                        1 if capability else 0, 0)
+        size = ctypes.c_size_t(0)
+        kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+        attributes = ctypes.create_string_buffer(size.value)
+        startup, info = StartupInfoEx(), edge_mcp.PROCESS_INFORMATION()
+        startup.info.cb = ctypes.sizeof(startup)
+        startup.info.lpDesktop = "WinSta0\\" + desktop
+        startup.attributes = ctypes.cast(attributes, pointer)
+        try:
+            # 0x20009 = PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES; EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW
+            if (not kernel32.InitializeProcThreadAttributeList(attributes, 1, 0, ctypes.byref(size)) or
+                    not kernel32.UpdateProcThreadAttribute(attributes, 0, 0x20009, ctypes.byref(security),
+                                                           ctypes.sizeof(security), None, None) or
+                    not edge_mcp.CreateProcessW(self.WHOAMI, None, None, None, False, 0x80000 | 0x8000000, None, None,
+                                                ctypes.cast(ctypes.byref(startup), ctypes.POINTER(edge_mcp.STARTUPINFOW)),
+                                                ctypes.byref(info))):
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            edge_mcp.LocalFree(sid)
+        try:
+            if edge_mcp.WaitForSingleObject(info.hProcess, 30000) != 0:
+                edge_mcp.TerminateProcess(info.hProcess, 1)
+                raise TimeoutError("whoami.exe did not end")
+            code = ctypes.c_uint32(0)
+            edge_mcp.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
+            return code.value
+        finally:
+            edge_mcp.CloseHandle(info.hThread)
+            edge_mcp.CloseHandle(info.hProcess)
+
+
+@unittest.skipUnless(edge_mcp.IS_WINDOWS, "only Windows has private desktops")
+class DesktopAccess(unittest.TestCase):
+    """Who may use the private desktop: what Windows gives a new one, and one right for the plugin helper."""
+
+    DLL_INIT_FAILED = 0xC0000142
+    EVERYTHING = 0x1 | 0x4 | 0x10  # owner, access list, integrity label
+
+    def desktop(self, number=0):
+        name = "EdgeAgentTest%d_%d" % (os.getpid(), number)
+        handle = edge_mcp.CreateDesktopW(name, None, None, 0, edge_mcp.GENERIC_ALL, None)
+        self.assertTrue(handle)
+        self.addCleanup(edge_mcp.CloseDesktop, handle)
+        return name, handle
+
+    @staticmethod
+    def entries(text):
+        return re.findall(r"\([^)]*\)", text)
+
+    def test_the_helper_gets_one_right_and_nothing_else_changes(self):
+        _, handle = self.desktop()
+        before = edge_mcp.object_security(handle, self.EVERYTHING)
+        edge_mcp.let_plugin_helpers_in(handle)
+        after = edge_mcp.object_security(handle, self.EVERYTHING)
+        added = "(A;;LO;;;%s)" % edge_mcp.capability_sid(edge_mcp.PLUGIN_HELPER_CAPABILITY)  # LO = 0x80
+        self.assertEqual(edge_mcp.DESKTOP_WRITEOBJECTS, 0x80)
+        self.assertEqual(self.entries(after), self.entries(before) + [added])
+        self.assertEqual(re.sub(r"\([^)]*\)", "", after), re.sub(r"\([^)]*\)", "", before))
+        edge_mcp.let_plugin_helpers_in(handle)
+        self.assertEqual(edge_mcp.object_security(handle, self.EVERYTHING), after)
+
+    def test_the_window_station_and_the_threads_own_desktop_stay_as_they_are(self):
+        user32, kernel32 = edge_mcp.user32, edge_mcp.kernel32
+        user32.GetProcessWindowStation.restype = user32.GetThreadDesktop.restype = ctypes.c_void_p
+        shared = [user32.GetProcessWindowStation(), user32.GetThreadDesktop(kernel32.GetCurrentThreadId())]
+        before = [edge_mcp.object_security(handle, self.EVERYTHING) for handle in shared]
+        _, handle = self.desktop()
+        edge_mcp.let_plugin_helpers_in(handle)
+        self.assertEqual([edge_mcp.object_security(handle, self.EVERYTHING) for handle in shared], before)
+
+    def test_the_capability_is_the_one_edgeslicer_gives_its_helpers(self):
+        source = Path(__file__).resolve().parents[2] / "src" / "slic3r" / "plugin" / "ipc" / "PluginSandboxWin.cpp"
+        self.assertIn('k_shared_runtime_capability = L"%s";' % edge_mcp.PLUGIN_HELPER_CAPABILITY,
+                      source.read_text(encoding="utf-8"))
+
+    def test_the_sid_is_the_one_windows_derives(self):
+        derive, pointer = ctypes.WinDLL("kernelbase").DeriveCapabilitySidsFromName, ctypes.POINTER(ctypes.c_void_p)
+        derive.argtypes = [ctypes.c_wchar_p] + [ctypes.POINTER(pointer), ctypes.POINTER(ctypes.c_uint32)] * 2
+        groups, sids, group_count, count = pointer(), pointer(), ctypes.c_uint32(), ctypes.c_uint32()
+        self.assertTrue(derive(edge_mcp.PLUGIN_HELPER_CAPABILITY, ctypes.byref(groups), ctypes.byref(group_count),
+                               ctypes.byref(sids), ctypes.byref(count)))
+        text = ctypes.c_wchar_p()
+        edge_mcp.advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)]
+        self.assertTrue(edge_mcp.advapi32.ConvertSidToStringSidW(sids[0], ctypes.byref(text)))
+        self.assertEqual(edge_mcp.capability_sid(edge_mcp.PLUGIN_HELPER_CAPABILITY), text.value)
+
+    def test_a_helper_starts_there_and_another_appcontainer_does_not(self):
+        helper = edge_mcp.capability_sid(edge_mcp.PLUGIN_HELPER_CAPABILITY)
+        untouched, _ = self.desktop(1)
+        opened, handle = self.desktop(2)
+        edge_mcp.let_plugin_helpers_in(handle)
+        with AppContainer() as container:
+            self.assertEqual(container.run(opened, helper), 0)
+            self.assertEqual(container.run(opened), self.DLL_INIT_FAILED)
+            self.assertEqual(container.run(opened, edge_mcp.capability_sid("someOtherCapability")), self.DLL_INIT_FAILED)
+            self.assertEqual(container.run(untouched, helper), self.DLL_INIT_FAILED)
+
+    def test_a_copys_desktop_has_the_entry(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            lines = []
+            copy = edge_mcp.TestCopy(AppContainer.WHOAMI, os.path.join(scratch, "dd"), log=lines.append)  # ends at once
+            copy.start()
+            try:
+                self.assertIn("(A;;LO;;;%s)" % edge_mcp.capability_sid(edge_mcp.PLUGIN_HELPER_CAPABILITY),
+                              self.entries(edge_mcp.object_security(copy.desktop)))
+            finally:
+                copy.stop(5)
+            self.assertFalse([line for line in lines if "plugin helpers" in line])
 
 
 class FakeCopy:
