@@ -6,6 +6,7 @@
 #include "MixedFilament.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "NozzleOverride.hpp"
+#include "NozzleProcess.hpp"
 #include "Preset.hpp"
 #include "PrintConfig.hpp"
 
@@ -725,10 +726,12 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
     return moved;
 }
 
-std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group)
+std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group,
+                                        const ConfigBase *full_config)
 {
+    const auto check_extruders = [&]() { return full_config != nullptr ? grouped_extruder_mismatch(config, *full_config, group) : std::string(); };
     if (!has_mixed_rack_diameters(config))
-        return {};
+        return check_extruders();
     const int layers = std::max(1, int(group.get_layer_count()));
     for (int layer = 0; layer < layers; ++layer) {
         const int layer_id = group.get_layer_count() == 0 ? -1 : layer;
@@ -744,7 +747,7 @@ std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNo
                        (layer_id >= 0 ? " on layer " + std::to_string(layer_id + 1) : std::string()) + ".";
         }
     }
-    return {};
+    return check_extruders();
 }
 
 bool rack_group_mixes_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group)

@@ -1,0 +1,4 @@
+# Case lines for the G-code gate (GATE_EXTRA): name|@project|file|plate|args. H2D, left nozzle 0.4 mm and right 0.6 mm. The
+# automatic map prints each filament with the nozzle it was not sliced for (refused); the manual one slices right.
+h2d_sizes_auto|@project|tests/data/h2d_grouping/h2d_sizes_auto.3mf|1|
+h2d_sizes_manual|@project|tests/data/h2d_grouping/h2d_sizes_manual.3mf|1|
