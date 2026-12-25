@@ -1034,11 +1034,12 @@ TEST_CASE("Acceleration near overhangs follows an object's own flow cap", "[Over
 
 TEST_CASE("Acceleration near overhangs keeps an object's own pressure advance", "[OverhangRamp][AdaptivePA][ObjectFilamentOverrides]")
 {
-    // The filament's pressure advance follows the acceleration; the second plate has its own fixed one.
+    // The filament's pressure advance follows the acceleration; the second plate has its own fixed one,
+    // above every value the filament's table gives.
     const std::string gcode = slice_two_plates(with({ { "enable_pressure_advance", "1" }, { "adaptive_pressure_advance", "1" },
                                                       { "pressure_advance", "0.1" }, { "adaptive_pressure_advance_overhangs", "1" },
                                                       { "gcode_comments", "1" } }, "2000"),
-                                               { { "obj_pressure_advance", "0.033" } },
+                                               { { "obj_pressure_advance", "0.111" } },
                                                "0.060,0.1,1000\n0.060,5,1000\n0.060,50,1000\n0.020,0.1,10000\n0.020,5,10000\n0.020,50,10000");
     std::istringstream in(gcode);
     std::string        line;
@@ -1060,7 +1061,7 @@ TEST_CASE("Acceleration near overhangs keeps an object's own pressure advance", 
                 continue;
             if (y > 80.) {
                 ++own;
-                if (std::abs(pa - 0.033) > 1e-6 && own_wrong++ == 0)
+                if (std::abs(pa - 0.111) > 1e-6 && own_wrong++ == 0)
                     first = "PA " + std::to_string(pa) + " at " + line;
             } else
                 first_plate.insert(pa);
@@ -1071,5 +1072,5 @@ TEST_CASE("Acceleration near overhangs keeps an object's own pressure advance", 
     CHECK(own_wrong == 0);
     // The other plate keeps the filament's: more than one value, never the object's.
     CHECK(first_plate.size() > 1);
-    CHECK(first_plate.count(0.033) == 0);
+    CHECK(first_plate.count(0.111) == 0);
 }
