@@ -1741,6 +1741,7 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_wipe_tower_filament_forced         = o.m_wipe_tower_filament_forced;
     m_enable_arc_fitting                 = o.m_enable_arc_fitting;
     m_outer_wall                         = o.m_outer_wall;
+    m_printed_wall                       = o.m_printed_wall;
     m_time_tower                         = o.m_time_tower;
     m_time_tower_loops                   = o.m_time_tower_loops;
     m_time_tower_conditioning            = o.m_time_tower_conditioning;
@@ -3392,6 +3393,18 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
     if (wall_paced)
         writer.append(std::string(CLT_PACE_END_TAG) + "\n").force_feedrate_once();
 
+    // The plan's z, also with no sparse layers: the nozzle comes down to the lower tower from there, so that nothing may
+    // stand in the tower's way up to it.
+    const auto record_printed_wall = [this, &writer, laid = plan_layer_laid(size_t(m_layer_info - m_plan.begin()))](const Polygon &loop) {
+        if (! laid)
+            return;
+        Polyline printed = to_polyline(loop);
+        for (Point &p : printed.points)
+            p = Point::new_scale(writer.rotate(unscaled<float>(p)));
+        m_printed_wall[m_z_pos].push_back(std::move(printed));
+    };
+    record_printed_wall(poly);
+
     // brim with chamfer (gradual layer-by-layer reduction)
     int loops_num = (m_wipe_tower_brim_width + spacing / 2.f) / spacing;
 
@@ -3443,6 +3456,7 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
         const std::vector<TowerInterface::GapPoint> loop_gaps = interface_gaps_of_layer();
         for (int i = 0; i < loops_num; ++i) {
             poly   = offset(poly, scale_(spacing)).front();
+            record_printed_wall(poly);
             // Edge (OD16 review): a layer folded into a later one prints nothing, so the conflict checker
             // and the object brim must not see a wall at its z.
             if (! m_layer_info->combined_away) {
@@ -4289,6 +4303,7 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
 
     m_layer_info     = m_plan.begin();
     m_current_height = 0.f;
+    m_printed_wall.clear();
 
     // We don't know which extruder to start with, so take the first actual toolchange on the tower.
     for (const auto& layer : m_plan) {
