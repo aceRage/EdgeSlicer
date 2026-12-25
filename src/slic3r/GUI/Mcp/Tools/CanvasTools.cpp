@@ -716,6 +716,8 @@ json changes_json(const Snapshot& before, const Snapshot& after, Plater& plater)
 
 // ---- the gesture ------------------------------------------------------------------------------
 
+constexpr int kMaxGestureMs = 60000;
+
 struct Gesture
 {
     std::vector<CanvasTarget> places;
@@ -860,6 +862,8 @@ void send_gesture(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gestu
     ctx.run_ui([run, &g]() -> json {
         Plater& plater = ui_plater();
         refuse_while_working(plater);
+        if (AgentPointer::input_active()) // two calls at once would press and move the one pointer in turns
+            fail("busy", "Another click or drag is still being sent; wait for it (app_wait {for:\"job\"})");
         GLCanvas3D& canvas = canvas_on_screen();
         draw(canvas);
         run->canvas = &canvas;
@@ -879,6 +883,10 @@ void send_gesture(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gestu
         run->moves = drag_moves(stops, g.steps);
         if (int(run->moves.size()) > kMaxCanvasEvents)
             fail("invalid_argument", "That drag has more than " + std::to_string(kMaxCanvasEvents) + " moves; give fewer steps or places");
+        // job_cancel stops slices and exports, not this: no drag holds the button for longer than a person would wait.
+        if (const long long ms = (long long)(run->moves.size()) * g.step_ms + g.hold_ms; ms > kMaxGestureMs)
+            fail("invalid_argument", "That drag would take " + std::to_string(ms / 1000) + " s; at most " + std::to_string(kMaxGestureMs / 1000) +
+                                         " s (moves times step_ms, plus hold_ms)");
         run->before = take_snapshot(canvas, plater);
         if (AgentPointer::engaged() && AgentPointer::state().canvas == canvas.get_wxglcanvas())
             run->pointer = AgentPointer::state();
@@ -970,6 +978,8 @@ void send_gesture(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gestu
     });
 }
 
+ToolResult reply_to(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gesture& g, const json& ended);
+
 ToolResult perform(ToolContext& ctx, const Gesture& g)
 {
     const auto run = std::make_shared<Run>();
@@ -986,7 +996,17 @@ ToolResult perform(ToolContext& ctx, const Gesture& g)
             throw;
         ended = "the view was replaced before the gesture ended; the button was let go";
     }
+    try {
+        return reply_to(ctx, run, g, ended);
+    } catch (...) { // the app is closing, or the reply could not be made: the next call must not find this one still open
+        let_go_of(ctx, run, g);
+        throw;
+    }
+}
 
+// Waits until what the gesture started is done and drawn, and says what is different.
+ToolResult reply_to(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gesture& g, const json& ended)
+{
     // The canvas's own events (a selection to the object list, a drag's end) are in the queue before each of these
     // closures; an airbrush stroke is baked in the background and lands later, and a button may have started a job
     // (arrange, orient).
@@ -1252,7 +1272,7 @@ void register_canvas_tools(CommandCatalog& catalog)
                        {"ctrl", prop("boolean", "Hold Ctrl")},
                        {"alt", prop("boolean", "Hold Alt")},
                        {"steps", prop("integer", "Mouse moves between two places, 1 to 200; default 12")},
-                       {"step_ms", prop("integer", "Wait before each move, 0 to 1000; an airbrush sprays by time")},
+                       {"step_ms", prop("integer", "Wait before each move, 0 to 1000; an airbrush sprays by time; the whole drag takes at most 60 s")},
                        {"hold_ms", prop("integer", "Keep the button down this long at the end, 0 to 10000")},
                        {"trace", prop("boolean", "Also reply what the view held after each event")}},
                       {"path"}),
