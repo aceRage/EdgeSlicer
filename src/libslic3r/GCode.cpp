@@ -1375,6 +1375,8 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
 
     // BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
     gcodegen.m_writer.add_object_end_labels(gcode);
+    // Object filament overrides: the tower and the change G-code count on the filament's own retraction (D13).
+    gcode += gcodegen.m_writer.end_object_retraction();
 
     double current_z = gcodegen.writer().get_position().z();
     if (z == -1.) // in case no specific z was provided, print at current_z pos
@@ -2054,7 +2056,15 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     // Close the object's label before anything of the tool change: the retraction, wipe and lift,
     // the T and the filament start G-code belong to no object, so cancelling the object (Klipper
     // EXCLUDE_OBJECT, M486) must not skip them. append_tcr (Type 1) does the same.
+    // Object filament overrides, Bambu printer: the block must end as far retracted as it started. Retract and wipe first
+    // then, or the block would retract in place and the wipe below once more.
+    if (gcodegen.m_writer.object_blocks_both_ways() && !gcodegen.m_writer.is_object_end_str_empty()) {
+        gcode += gcodegen.retract();
+        gcodegen.m_wipe.reset_path();
+    }
     gcodegen.m_writer.add_object_end_labels(gcode);
+    // The tower and the change G-code count on the filament's own retraction (D13).
+    gcode += gcodegen.m_writer.end_object_retraction();
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -4597,6 +4607,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // infill flow compensation) never saw the process preset's value.
     m_config.apply(print.default_object_config());
     m_config.apply(print.default_region_config());
+    // Object filament overrides (PR 1): resolved before set_extruders() below, which reads turns_wipe_on().
+    m_obj_filament_overrides.init(print);
 
     // m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
@@ -6202,7 +6214,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             }
             // Bambu printers drop a skipped object's label blocks whole. Without a prime tower a tool change comes between
             // two objects: it must be outside their blocks, and the blocks must not change what it leaves behind.
-            m_writer.set_neutral_object_blocks(is_bbl_printers && !m_wipe_tower && tool_ordering.all_extruders().size() > 1);
+            // Object filament overrides: nor must they when objects set their own retraction or z-hop, tower or not.
+            {
+                const bool own_travel = is_bbl_printers && m_obj_filament_overrides.changes_retraction_or_lift();
+                m_writer.set_neutral_object_blocks(own_travel || (is_bbl_printers && !m_wipe_tower && tool_ordering.all_extruders().size() > 1),
+                                                   0., own_travel);
+            }
             m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
             // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
@@ -6967,7 +6984,9 @@ void GCode::plan_sequential_object_blocks(const Print                     &print
                                           const std::vector<LayerToPrint> &layers)
 {
     // Its own prime tower takes the copy's tool changes, outside the blocks.
-    const bool neutral = !has_own_tower && m_writer.extruder() != nullptr && print.extruders().size() > 1;
+    // Object filament overrides: also when an object of the plate sets its own retraction or z-hop.
+    const bool own_travel = m_writer.extruder() != nullptr && m_obj_filament_overrides.changes_retraction_or_lift();
+    const bool neutral    = own_travel || (!has_own_tower && m_writer.extruder() != nullptr && print.extruders().size() > 1);
     m_writer.set_neutral_object_blocks(false);
     m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
     if (!neutral)
@@ -6992,15 +7011,15 @@ void GCode::plan_sequential_object_blocks(const Print                     &print
         below_z = layer.print_z();
     }
     // The Local-Z passes change the filament outside the layer's order: all changes go outside the blocks.
-    if (!object.local_z_sublayer_plan().empty())
+    if (has_own_tower || !object.local_z_sublayer_plan().empty())
         m_tool_changes_outside_blocks_above_z = std::numeric_limits<double>::lowest();
 
     // The blocks all start and end at one retraction, the longest of the copy's filaments.
     double ends_retraction = 0.;
     for (const Extruder &filament : m_writer.extruders())
         if (used.count(filament.id()) > 0)
-            ends_retraction = std::max(ends_retraction, filament.retraction_length());
-    m_writer.set_neutral_object_blocks(true, ends_retraction);
+            ends_retraction = std::max(ends_retraction, m_obj_filament_overrides.longest_retraction(object, filament.id(), filament.retraction_length()));
+    m_writer.set_neutral_object_blocks(true, ends_retraction, own_travel);
 }
 
 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
@@ -10665,6 +10684,8 @@ LayerResult GCode::process_layer(const Print& print,
                 m_config.apply(print.default_region_config());
                 m_config.apply(instance_to_print.print_object.config(), true);
                 gcode += this->apply_temp_retract_grid_object(print, instance_to_print.print_object);
+                // Object filament overrides: this Local-Z pass of the object.
+                const ObjectOverrideVisit override_visit(*this, instance_to_print.print_object);
                 m_layer                  = layer_to_print.layer();
                 m_object_layer_over_raft = object_layer_over_raft;
                 const bool saved_reduce_crossing_wall = m_config.reduce_crossing_wall.value;
@@ -11209,6 +11230,8 @@ LayerResult GCode::process_layer(const Print& print,
                     // The brim takes this object's speed and flow, as on a visit.
                     m_config.apply(print.default_region_config());
                     m_config.apply(object->config(), true);
+                    // Object filament overrides: the brim belongs to the object (D5).
+                    const ObjectOverrideVisit override_visit(*this, *object);
                     m_layer                  = ltp.layer();
                     m_object_layer_over_raft = false;
                     out += generate_object_brim(print, *object, i, first_layer, true, extruder_id);
@@ -11245,6 +11268,8 @@ LayerResult GCode::process_layer(const Print& print,
                 for (size_t i = i_begin; i < i_end && i < object->instances().size(); ++ i) {
                     m_config.apply(print.default_region_config());
                     m_config.apply(object->config(), true);
+                    // Object filament overrides: the object's skirt group and brim (D5).
+                    const ObjectOverrideVisit override_visit(*this, *object);
                     m_layer                  = ltp.layer();
                     m_object_layer_over_raft = false;
                     gcode += generate_object_skirt_group(print, *object, i, layer_tools, layer, extruder_id);
@@ -11290,6 +11315,8 @@ LayerResult GCode::process_layer(const Print& print,
             // or a previous layer's object), not this partition's own object.
             m_config.apply(print.default_region_config());
             m_config.apply(obj.config(), true);
+            // Object filament overrides: the object's support (D5).
+            const ObjectOverrideVisit override_visit(*this, obj);
             m_layer                  = ltp.support_layer;
             m_object_layer_over_raft = false;
             for (const PrintInstance& instance : obj.instances()) {
@@ -11468,6 +11495,9 @@ LayerResult GCode::process_layer(const Print& print,
                 m_config.apply(print.default_region_config());
                 m_config.apply(instance_to_print.print_object.config(), true);
                 gcode += this->apply_temp_retract_grid_object(print, instance_to_print.print_object);
+                // Object filament overrides: the visit, its skirt group and brim included (D5). The travel to the
+                // object is part of it, so it takes the arriving object's values (D6).
+                const ObjectOverrideVisit override_visit(*this, instance_to_print.print_object);
                 m_layer                  = layer_to_print.layer();
                 m_object_layer_over_raft = object_layer_over_raft;
                 if (m_config.reduce_crossing_wall)
@@ -12239,6 +12269,25 @@ void GCode::set_extruders(const std::vector<unsigned int>& extruder_ids)
             m_wipe.enable = true;
             break;
         }
+    // Object filament overrides: an object may wipe on a filament that does not.
+    if (m_obj_filament_overrides.turns_wipe_on())
+        m_wipe.enable = true;
+}
+
+GCode::ObjectOverrideVisit::ObjectOverrideVisit(GCode &gcodegen, const PrintObject &object)
+{
+    if (!gcodegen.m_obj_filament_overrides.any() || gcodegen.m_writer.extruder() == nullptr)
+        return;
+    gcodegen.m_obj_filament_overrides.enter(object, gcodegen.m_writer.extruder()->id(), gcodegen.m_config,
+                                            gcodegen.m_writer.config);
+    if (gcodegen.m_obj_filament_overrides.entered())
+        m_gcodegen = &gcodegen;
+}
+
+GCode::ObjectOverrideVisit::~ObjectOverrideVisit()
+{
+    if (m_gcodegen != nullptr)
+        m_gcodegen->m_obj_filament_overrides.leave(m_gcodegen->m_config, m_gcodegen->m_writer.config);
 }
 
 void GCode::set_origin(const Vec2d& pointf)
@@ -15900,11 +15949,12 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     // Always reset the extrusion path, even if the tool change retract is set to zero.
     m_wipe.reset_path();
 
-    if (close_object_block) {
+    if (close_object_block)
         m_writer.add_object_end_labels(gcode);
-        if (retract_in_two)
-            gcode += this->retract(true, false);
-    }
+    // Object filament overrides: an object's longer retraction ends before the change G-code (empty otherwise).
+    gcode += m_writer.end_object_retraction();
+    if (retract_in_two)
+        gcode += this->retract(true, false);
 
     // BBS: insert skip object label before change filament while by object
     if (by_object)

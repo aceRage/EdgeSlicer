@@ -61,6 +61,13 @@ struct Part
     int    walls;
     int    infill;
     double height = 1.;
+    // Object filament overrides (obj_* keys).
+    DynamicPrintConfig overrides;
+    Part &with(std::initializer_list<DynamicPrintConfig::SetDeserializeItem> items)
+    {
+        overrides.set_deserialize_strict(items);
+        return *this;
+    }
 };
 
 // Parts in a row. The change G-code ends as Bambu's do: the head left 3 mm above the print, somewhere else, the T command
@@ -124,6 +131,7 @@ std::string slice_parts(const std::vector<Part> &parts, const Options &o)
         if (parts[i].infill != parts[i].walls)
             for (const char *key : { "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" })
                 object->config.set(key, parts[i].infill);
+        object->config.apply(parts[i].overrides);
         object->ensure_on_bed();
     }
     print.is_BBL_printer() = o.bambu;
@@ -350,6 +358,52 @@ void check_skipping_by_object(const std::string &gcode, const std::vector<Part> 
                 check_extrusions(without_part(run(lines, skipped, o, from_block, ignore_loaded, nullptr, change_sets_retraction ? &after_change : nullptr), skipped),
                                  without_part(full, skipped), filaments);
             }
+    }
+}
+
+// Parts with their own retraction or z-hop (object filament overrides), with or without a tool change on the plate: each part
+// skipped from several of its blocks. What is left, the prime tower too, must have the tool, the place, the Z and the
+// retraction of the complete print, in which every part is primed exactly (not checked for a prime tower with a nozzle per
+// filament: there the change G-code of the real printers sets the retraction of the incoming nozzle, the one here does not).
+void check_skipping_overrides(const std::string &gcode, size_t parts, const Options &o)
+{
+    const std::vector<Line>      lines = read_lines(gcode);
+    const std::vector<Extrusion> full  = run(lines, "", o);
+    std::map<std::string, int>   blocks;
+    for (const Line &l : lines)
+        if (!l.block.empty())
+            blocks[l.block] = l.block_no;
+    REQUIRE(blocks.size() == parts);
+    REQUIRE(!full.empty());
+    if (o.shared_nozzle || !o.tower)
+        CHECK(std::none_of(full.begin(), full.end(), [](const Extrusion &x) { return !x.part.empty() && std::abs(x.still_retracted) > 0.01; }));
+
+    std::map<size_t, double> after_change;
+    const bool               change_sets_retraction = !o.shared_nozzle;
+    if (change_sets_retraction)
+        run(lines, "", o, 1, false, &after_change);
+    for (size_t i = 0; i < parts; ++i) {
+        const std::string            skipped  = PART_NAMES[i];
+        const int                    last     = blocks[skipped];
+        const std::vector<Extrusion> expected = without_part(full, skipped);
+        for (int from_block : std::set<int>{ 1, std::min(2, last), (last + 1) / 2, std::max(1, last - 1), last }) {
+            INFO("skipping '" << skipped << "' from its block " << from_block << " of " << last);
+            const std::vector<Extrusion> left = without_part(
+                run(lines, skipped, o, from_block, false, nullptr, change_sets_retraction ? &after_change : nullptr), skipped);
+            REQUIRE(left.size() == expected.size());
+            size_t wrong_tool = 0, wrong_place = 0, wrong_z = 0, wrong_retraction = 0;
+            for (size_t k = 0; k < left.size(); ++k) {
+                const Extrusion &a = left[k], &b = expected[k];
+                wrong_tool += a.tool != b.tool ? 1 : 0;
+                wrong_place += std::hypot(a.x0 - b.x0, a.y0 - b.y0) > 1e-3 || std::hypot(a.x1 - b.x1, a.y1 - b.y1) > 1e-3 ? 1 : 0;
+                wrong_z += std::abs(a.z - b.z) > 1e-3 ? 1 : 0;
+                wrong_retraction += std::abs(a.still_retracted - b.still_retracted) > 0.01 ? 1 : 0;
+            }
+            CHECK(wrong_tool == 0);
+            CHECK(wrong_place == 0);
+            CHECK(wrong_z == 0);
+            CHECK(wrong_retraction == 0);
+        }
     }
 }
 
@@ -752,6 +806,47 @@ TEST_CASE("Skipping a part of a Bambu plate printed by object leaves the next pa
             check_skipping_by_object(slice_parts(parts, o), parts, o);
         }
     }
+}
+
+TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own retraction or z-hop as they were", "[ToolChangeSkip][ObjectFilamentOverrides]")
+{
+    // The travel to a part retracts and lifts by that part's own values, in the block of the part before it.
+    struct Overrides { const char *name; std::vector<std::vector<std::pair<std::string, std::string>>> parts; };
+    const std::vector<Overrides> overrides = {
+        { "a longer retraction on the second", { {}, { { "obj_retraction_length", "3" } }, {} } },
+        { "a shorter retraction on the first, none on the third", { { { "obj_retraction_length", "0.3" } }, {}, { { "obj_retraction_length", "0" } } } },
+        { "no z-hop on the last two", { {}, { { "obj_z_hop", "0" } }, { { "obj_z_hop", "0" } } } },
+        { "no retraction on short travels of the second", { {}, { { "obj_retraction_minimum_travel", "200" }, { "obj_z_hop", "0" } }, {} } },
+    };
+    const std::vector<std::pair<const char *, std::vector<Part>>> plates = {
+        { "one filament", { 1, 1, 1 } },
+        { "one filament each, 1-2-1", { 1, 2, 1 } },
+        { "one filament each, 1-2-2", { 1, 2, 2 } },
+        { "two filaments in two parts", { { 1, 2, 1. }, { 2, 1, 1. }, { 1, 1, 1. } } },
+    };
+    for (const Overrides &set : overrides)
+        for (const auto &[name, plain] : plates) {
+            std::vector<Part> parts = plain;
+            for (size_t i = 0; i < parts.size(); ++i)
+                for (const auto &[key, value] : set.parts[i])
+                    parts[i].with({ { key, value } });
+            for (int mode = 0; mode < 3; ++mode)
+                for (bool shared : { true, false }) {
+                    // One filament: no tower, one nozzle.
+                    if (&plain == &plates.front().second && (mode == 1 || !shared))
+                        continue;
+                    DYNAMIC_SECTION(set.name << ", " << name << (mode == 0 ? ", by layer" : mode == 1 ? ", by layer with a prime tower" : ", by object")
+                                             << (shared ? "" : ", a nozzle per filament"))
+                    {
+                        Options o;
+                        o.shared_nozzle = shared;
+                        o.layer_retract = true;
+                        o.tower         = mode == 1;
+                        o.by_object     = mode == 2;
+                        check_skipping_overrides(slice_parts(parts, o), parts.size(), o);
+                    }
+                }
+        }
 }
 
 TEST_CASE("Print by object keeps a part's own tool changes in its label blocks", "[ToolChangeSkip]")

@@ -187,6 +187,13 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"brim_fin_web_layout","",77},{"brim_fin_web_offset","",78}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
+                    }},
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): -1 / Follow = the filament's own.
+    { L("Filament overrides"), {{"obj_override_filament", "",1},
+                    {"obj_z_hop", "",2}, {"obj_z_hop_types", "",3}, {"obj_retract_lift_above", "",4}, {"obj_retract_lift_below", "",5},
+                    {"obj_retraction_length", "",6}, {"obj_retraction_speed", "",7}, {"obj_deretraction_speed", "",8},
+                    {"obj_retraction_minimum_travel", "",9},
+                    {"obj_wipe", "",10}, {"obj_wipe_distance", "",11}, {"obj_retract_before_wipe", "",12}
                     }}
 };
 
@@ -433,6 +440,7 @@ std::map<std::string, std::string> SettingsFactory::CATEGORY_ICON =
     { L("Bed adhesion")         , "blank_14"    },
 //  { L("Speed > Acceleration") , "time"        },
     { L("Advanced")             , "blank_14"    },
+    { L("Filament overrides")   , "blank_14"    },
     // BBS: remove SLA categories
 };
 

@@ -623,6 +623,17 @@ enum SupportAnchorsMode {
     samOff, samAuto, samPainted
 };
 
+// Object filament overrides (tests/design_object_filament_overrides.md, PR 1): an on/off filament value set for an
+// object or on the Process tab. Follow = the filament's own value (design D1 fallback: a sentinel, not a nil).
+enum class FilamentOverrideSwitch {
+    Follow, On, Off
+};
+
+// Object filament overrides: the z-hop type, or the filament's own (Follow).
+enum class FilamentOverrideZHopType {
+    Follow, Auto, Normal, Slope, Spiral
+};
+
 // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): off, or low cone-shaped wedges joined to the
 // part by full-height webs. Auto: one at every sharp corner of the first layer plus one at every Brim Ears point (BF-1,
 // BF-2). Painted: at the Brim Ears points only (BF-2).
@@ -1500,6 +1511,8 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintModeType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideSwitch)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideZHopType)
 
 #undef CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS
 
@@ -2083,6 +2096,21 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,                   under_top_infill_density))
     ((ConfigOptionEnum<UnderTopInfillScope>, under_top_infill_scope))
     ((ConfigOptionFloat,                     under_top_infill_min_width))
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): filament travel values set for an
+    // object (object config) or for every object (Process tab). A negative number or Follow = the filament's own value.
+    // Read by GCode only (ObjectFilamentOverrides).
+    ((ConfigOptionInt,                obj_override_filament))
+    ((ConfigOptionFloat,              obj_z_hop))
+    ((ConfigOptionEnum<FilamentOverrideZHopType>, obj_z_hop_types))
+    ((ConfigOptionFloat,              obj_retract_lift_above))
+    ((ConfigOptionFloat,              obj_retract_lift_below))
+    ((ConfigOptionFloat,              obj_retraction_length))
+    ((ConfigOptionFloat,              obj_retraction_speed))
+    ((ConfigOptionFloat,              obj_deretraction_speed))
+    ((ConfigOptionFloat,              obj_retraction_minimum_travel))
+    ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_wipe))
+    ((ConfigOptionFloat,              obj_wipe_distance))
+    ((ConfigOptionPercent,            obj_retract_before_wipe))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.

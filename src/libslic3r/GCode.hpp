@@ -17,6 +17,7 @@
 #include "GCode/LayerTimeSpeedSmoothingFilter.hpp"
 #include "GCode/MinLayerTimePause.hpp"
 #include "GCode/MultiAcePurge.hpp"
+#include "GCode/ObjectFilamentOverrides.hpp"
 #include "GCode/RetractWhenCrossingPerimeters.hpp"
 #include "GCode/SpiralVase.hpp"
 #include "GCode/ToolOrdering.hpp"
@@ -783,6 +784,22 @@ private:
     // filament options of m_config change during an export).
     ResolvedFilamentFlow                m_filament_flow;
     DynamicConfig                       m_calib_config;
+    // Object filament overrides (PR 1): each object's z-hop / retraction / wipe values, written into the active
+    // filament's slot of m_config and m_writer.config while the object prints (one ObjectOverrideVisit per visit).
+    ObjectFilamentOverrides             m_obj_filament_overrides;
+    // An object visit: the object's filament overrides apply until it goes out of scope. Does nothing on a
+    // plate with no override.
+    class ObjectOverrideVisit
+    {
+    public:
+        ObjectOverrideVisit(GCode &gcodegen, const PrintObject &object);
+        ~ObjectOverrideVisit();
+        ObjectOverrideVisit(const ObjectOverrideVisit &)            = delete;
+        ObjectOverrideVisit &operator=(const ObjectOverrideVisit &) = delete;
+
+    private:
+        GCode *m_gcodegen { nullptr };
+    };
     // Calib_Temp_Retract_Grid only: the writer's retraction_length is mutated per column
     // and restored at the end of the print so a later toolchange uses the preset.
     bool                                m_temp_retract_saved_retract { false };

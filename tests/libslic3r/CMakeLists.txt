@@ -26,6 +26,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_ui_keys.cpp
 	test_settings_view.cpp
 	test_bambu_nil_override.cpp
+	test_object_filament_overrides.cpp
 	test_untrusted_input.cpp
 	test_post_process_packed_gcode.cpp
 	test_post_process_after_slicing.cpp

@@ -4471,6 +4471,29 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         option.opt.height = 25;//250;
         optgroup->append_single_option_line(option, "others_settings_notes");
 
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): the filament travel values for
+    // every object (the Process tab) or for one (the object's settings). -1 / Follow filament = the filament's own.
+    page = add_options_page(L("Filament overrides"), "custom-gcode_setting_override"); // ORCA: icon only visible on placeholders
+        // The filament selector is object level only: on the Process tab the overrides apply to every filament.
+        if (m_type == Preset::TYPE_MODEL) {
+            optgroup = page->new_optgroup(L("Filament"), L"param_retraction");
+            optgroup->append_single_option_line("obj_override_filament");
+        }
+        optgroup = page->new_optgroup(L("Z-hop"), L"param_retraction");
+        optgroup->append_single_option_line("obj_z_hop");
+        optgroup->append_single_option_line("obj_z_hop_types");
+        optgroup->append_single_option_line("obj_retract_lift_above");
+        optgroup->append_single_option_line("obj_retract_lift_below");
+        optgroup = page->new_optgroup(L("Retraction"), L"param_retraction");
+        optgroup->append_single_option_line("obj_retraction_length");
+        optgroup->append_single_option_line("obj_retraction_speed");
+        optgroup->append_single_option_line("obj_deretraction_speed");
+        optgroup->append_single_option_line("obj_retraction_minimum_travel");
+        optgroup = page->new_optgroup(L("Wipe"), L"param_retraction");
+        optgroup->append_single_option_line("obj_wipe");
+        optgroup->append_single_option_line("obj_wipe_distance");
+        optgroup->append_single_option_line("obj_retract_before_wipe");
+
     // Orca: hide the dependencies tab for process for now. The UI is not ready yet.
     // page = add_options_page(L("Dependencies"), "param_profile_dependencies"); // icons ready
     //     optgroup = page->new_optgroup(L("Profile dependencies"), "param_profile_dependencies"); // icons ready
