@@ -3,6 +3,7 @@
 
 #include <string>
 #include <map>
+#include <vector>
 #include <cstdlib>
 #include <chrono>
 
@@ -50,6 +51,38 @@ bool menu_item_with_icon(const char *label, const char *shortcut, ImVec2 icon_si
 
 class ImGuiWrapper
 {
+public:
+    // Automation lists ImGui items, which have no window handles. While recording is on,
+    // every item a frame adds is recorded with its id, label, window and rectangle, along with
+    // the values named controls show, per canvas: the canvas calls set_frame_owner() before
+    // new_frame(), and end_frame() publishes the frame's items as that owner's latest, then forgets
+    // the owner, so a frame whose drawer named no owner is published nowhere. Off unless
+    // the MCP runtime is up; ImGui then skips the hooks with one branch per item.
+    struct RecordedItem
+    {
+        unsigned    id = 0;
+        std::string label;  // as passed to ImGui, "##" suffix included
+        std::string name;   // given by record_named_item(), for a control whose label names nothing
+        std::string window; // name of the ImGui window the item belongs to
+        std::string window_name; // given by name_window(), for a window whose ImGui name says nothing
+        std::string kind;   // slider, drag, input, multiline, combo, or a named control's kind; empty for buttons and checkboxes
+        std::string value;  // what a field or a named slider shows
+        float       x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+        int         flags   = 0;     // ImGuiItemStatusFlags
+        bool        clipped = false; // its centre, where a click lands, is outside the visible part of its window
+        bool        focused = false; // the text field typed keys went to when the frame ended
+        bool        disabled = false; // drawn under ImGuiItemFlags_Disabled, so it takes no clicks
+    };
+    // Text a frame draws with ImGui::Text() and the like; never an item.
+    struct RecordedText
+    {
+        std::string window;
+        std::string window_name; // as RecordedItem::window_name
+        std::string text;
+        float       x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+    };
+
+private:
     const ImWchar* m_glyph_ranges{ nullptr };
     const ImWchar* m_glyph_basic_ranges { nullptr };
     // Chinese, Japanese, Korean
@@ -71,6 +104,21 @@ class ImGuiWrapper
 #endif // ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
     std::map<wchar_t, int> m_custom_glyph_rects_ids;
     std::string m_clipboard_text;
+    // Item recording for automation, see set_item_recording(). UI thread only.
+    struct RecordedFrame
+    {
+        std::vector<RecordedItem> items;
+        std::vector<RecordedText> texts;
+        // Root window's ImGui name -> name_window()'s name, applied to the items and texts when the frame ends
+        std::map<std::string, std::string> window_names;
+    };
+    bool                                 m_item_recording{ false };
+    const void*                          m_frame_owner{ nullptr };
+    RecordedFrame                        m_frame;
+    std::map<const void*, RecordedFrame> m_recorded;
+    // The last string ImGui hashed into an id, the label of the item it is about to add.
+    unsigned                             m_last_string_id{ 0 };
+    std::string                          m_last_string;
 
 public:
     struct LastSliderStatus {
@@ -101,7 +149,35 @@ public:
     const ImWchar *get_glyph_ranges() const { return m_glyph_ranges; } // language specific
 
     void new_frame();
+    // Ends the frame and returns its draw data without drawing it.
+    ImDrawData* end_frame();
     void render();
+
+    void                      set_item_recording(bool on);
+    bool                      item_recording() const { return m_item_recording; }
+    void                      set_frame_owner(const void* owner) { m_frame_owner = owner; }
+    std::vector<RecordedItem> recorded_items(const void* owner) const;
+    std::vector<RecordedText> recorded_texts(const void* owner) const;
+    // Names the control just drawn for automation when its ImGui label names nothing: an empty or
+    // "##"-only label, or no item at all (Dummy, Image, a hand-made click test). A real item is named
+    // in its own record; anything else gets a record of its own at the last item's rectangle, or at
+    // [min, max]. Changes nothing ImGui does, and costs one branch while recording is off.
+    // `checked` (0 or 1) makes it a toggle that reports its state; -1 leaves it a plain control.
+    // `value` is what a control that is no ImGui field shows (a hand-drawn slider's position).
+    void record_named_item(const std::string& name, const char* kind = "button", int checked = -1);
+    void record_named_item(const std::string& name, const char* kind, const ImVec2& min, const ImVec2& max, int checked = -1,
+                           const std::string& value = {});
+    // Names the current root window and its child windows for automation, for a window ImGui names by an
+    // id hash or an internal id (a popup, a slider).
+    void name_window(const std::string& name);
+    // Names the item `id` drawn earlier this frame. Returns whether this frame recorded that item.
+    bool record_item_name(unsigned id, const std::string& name, const char* kind, int checked = -1);
+    // Called by the ImGui test-engine hooks; not for other use.
+    void record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped, bool disabled);
+    void record_item_info(unsigned id, const char* label, int flags);
+    void record_item_value(unsigned id, const char* kind, const char* value, int flags);
+    void record_text(const char* window, float x0, float y0, float x1, float y1, const char* text, const char* text_end);
+    void record_string_id(unsigned id, const char* str, const char* str_end);
 
     float scaled(float x) const { return x * m_font_size; }
     ImVec2 scaled(float x, float y) const { return ImVec2(x * m_font_size, y * m_font_size); }

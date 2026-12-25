@@ -8,7 +8,9 @@
 //
 // FullPrintConfig
 //    PrintObjectConfig
+//        PrintObjectOverflowConfig
 //    PrintRegionConfig
+//        PrintRegionOverflowConfig
 //    PrintConfig
 //        GCodeConfig
 //
@@ -21,6 +23,7 @@
 #include "Polygon.hpp"
 #include "BoundingBox.hpp"
 #include "PaintDepth.hpp"
+#include "AdaptiveFlowTable.hpp"
 #include <algorithm>
 #include <set>
 #include <string_view>
@@ -102,9 +105,15 @@ enum InfillPattern : int {
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
     ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipWave, ipWaveZigZag, ipOneWayRectilinear,
     ipSupportBase, ipConcentricInternal,
     ipCount,
+    // Orca: no patterns of their own, but the one that suits each bridge, and that of the other external bridges.
+    ipAuto, ipSame,
 };
+
+// Orca: Bridge patterns that spread from the supported edges, printed before the walls they hold.
+inline bool is_wave_pattern(InfillPattern pattern) { return pattern == ipWave || pattern == ipWaveZigZag; }
 
 // Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
 inline bool is_global_fill_pattern(InfillPattern pattern)
@@ -154,6 +163,9 @@ inline bool is_octree_infill_pattern(InfillPattern pattern) { return pattern == 
 inline bool is_adaptive_infill_pattern(InfillPattern pattern) { return pattern == ipGyroid || pattern == ipTpmsD || pattern == ipTpmsFK; }
 
 enum class UnderTopInfillScope { AllExposed, TopmostOnly };
+
+// EdgeSlicer, resin wells (ResinWells.hpp): which flat areas of a part are made to hold poured resin.
+enum class ResinWellMode { Off, Seal, LowerHighest, LowerBackdrop, LowerAll, Border };
 
 // Orca: whether the sparse infill lines run across each other or turn back where they cross.
 enum class InfillStrategy {
@@ -1065,6 +1077,19 @@ void resolve_printer_extruder_variants(DynamicPrintConfig &config);
 // Returns true when it set the value.
 bool upgrade_missing_power_loss_recovery(DynamicPrintConfig &config);
 
+// Resin wells: before resin_well_mode existed, a rim height above 0 lowered the top of the whole object. A project that
+// stores the height and no mode keeps that as "Lower the highest tops". `overwrite`: set the mode even when present (a
+// project config read on top of a filled-in config). Works on DynamicPrintConfig and ModelConfig. Returns true when it set it.
+template<class ConfigT> bool keep_legacy_resin_rim(ConfigT &config, bool overwrite = false)
+{
+    const ConfigOption *height = config.option("resin_rim_layers");
+    if (height == nullptr || (!overwrite && config.option("resin_well_mode") != nullptr))
+        return false;
+    config.set_key_value("resin_well_mode",
+                         new ConfigOptionEnum<ResinWellMode>(height->getInt() > 0 ? ResinWellMode::LowerHighest : ResinWellMode::Off));
+    return true;
+}
+
 // EdgeSlicer surface filaments: before top_surface_filament / bottom_surface_filament existed, the top and bottom
 // skins printed with the solid infill filament - in EdgeSlicer projects saved before them and in every slicer whose
 // projects we import (Bambu Studio, OrcaSlicer, Snapmaker Orca, PrusaSlicer). A project config that does not name
@@ -1194,9 +1219,13 @@ struct ResolvedFilamentFlow
     std::vector<double>        flow_ratio;
     std::vector<double>        max_volumetric_speed;
     std::vector<unsigned char> enable_pressure_advance;
+    // Edge: filament_max_print_speed (mm/s) per filament, 0 = no limit.
+    std::vector<double>        max_print_speed;
     // Orca #12688: per filament, the fit of the filaments that turned adaptive volumetric speed on; empty when
     // none did (the usual case, every stock preset has it off), so _extrude pays nothing.
     std::vector<VolumetricSpeedFit> adaptive_fit;
+    // Edge: and the user's table of the filaments that have one; it replaces the fit.
+    std::vector<AdaptiveFlowTable>  adaptive_table;
 
     static ResolvedFilamentFlow resolve(const ConfigBase &config);
 
@@ -1205,6 +1234,9 @@ struct ResolvedFilamentFlow
     static double uncached_flow_ratio(const ConfigBase &config, unsigned int filament_id);
     static double uncached_max_volumetric_speed(const ConfigBase &config, unsigned int filament_id);
     static bool   uncached_enable_pressure_advance(const ConfigBase &config, unsigned int filament_id);
+    static double uncached_max_print_speed(const ConfigBase &config, unsigned int filament_id);
+    // The filament's adaptive flow table; empty without one, or with adaptive volumetric speed off.
+    static AdaptiveFlowTable uncached_adaptive_table(const ConfigBase &config, unsigned int filament_id);
 
     size_t process_config_idx_for(const ConfigBase &config, unsigned int filament_id) const
     {
@@ -1228,11 +1260,24 @@ struct ResolvedFilamentFlow
         return filament_id < max_volumetric_speed.size() ? max_volumetric_speed[filament_id] :
                                                            uncached_max_volumetric_speed(config, filament_id);
     }
+    // Edge: the fastest (mm/s) the filament is printed, 0 = no limit.
+    double max_print_speed_for(const ConfigBase &config, unsigned int filament_id) const
+    {
+        return filament_id < max_print_speed.size() ? max_print_speed[filament_id] : uncached_max_print_speed(config, filament_id);
+    }
+    // Edge: the flow (mm3/s) the filament's table allows at a layer height, 0 = it has no table.
+    double table_max_flow(unsigned int filament_id, double layer_height) const
+    {
+        return filament_id < adaptive_table.size() ? adaptive_table[filament_id].max_flow_at(layer_height) : 0.;
+    }
     // `limit` (the filament's max volumetric speed) capped by the fit of layer height and line width when the
     // filament has adaptive volumetric speed on and a usable fit; `limit` unchanged otherwise. A fit that
     // comes out at or below zero for this height and width is a bad calibration: it is ignored, not applied.
     double adaptive_max_volumetric_speed(unsigned int filament_id, double limit, double layer_height, double line_width) const
     {
+        // Edge: the user's table instead of the fit, by the layer height alone.
+        if (const double table_flow = this->table_max_flow(filament_id, layer_height); table_flow > 0.)
+            return limit > 0. ? std::min(limit, table_flow) : table_flow;
         if (filament_id >= adaptive_fit.size() || !adaptive_fit[filament_id].valid)
             return limit;
         const double fitted = adaptive_fit[filament_id].max_volumetric_speed(layer_height, line_width);
@@ -1450,6 +1495,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NozzleVolumeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillStrategy)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(UnderTopInfillScope)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ResinWellMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
@@ -2022,8 +2068,6 @@ protected: \
 PRINT_CONFIG_CLASS_DEFINE(
     PrintObjectOverflowConfig,
 
-    ((ConfigOptionInt,                resin_rim_layers))
-    ((ConfigOptionInt,                resin_rim_wall_loops))
     ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
     ((ConfigOptionFloat,              brim_fin_radius))
     ((ConfigOptionFloat,              brim_fin_height))
@@ -2327,6 +2371,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloats,              top_surface_acceleration))
     ((ConfigOptionFloats,              initial_layer_acceleration))
     ((ConfigOptionFloatsOrPercents,     bridge_acceleration))
+    ((ConfigOptionFloatsOrPercents,     overhang_ramp_acceleration))
     ((ConfigOptionFloats,              travel_acceleration))
     // Snapmaker #937 / #980: first-layer travel override; 0 keeps the initial layer acceleration.
     ((ConfigOptionFloatOrPercent,      first_layer_travel_acceleration))
@@ -2358,9 +2403,32 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
 
 )
 
-// This object is mapped to Perl as Slic3r::Config::PrintRegion.
+// OrcaSlicer #18567 first_layer_infill_first and Orca #18462 external bridge fill, a class of
+// their own: PrintRegionConfig is at MSVC's limit of macro nesting (fatal error C1009 with one
+// option more). PrintRegionConfig derives from it, so the keys are still PrintRegionConfig keys and
+// a part can carry them. Also the overflow for later PrintRegionConfig options, including the
+// Orca #18468 wave-bridge keys that extend this list.
 PRINT_CONFIG_CLASS_DEFINE(
+    PrintRegionOverflowConfig,
+
+    ((ConfigOptionBool,                 first_layer_infill_first))
+    ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
+    ((ConfigOptionEnum<InfillPattern>,  cantilever_bridge_pattern))
+    ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
+    ((ConfigOptionBool,                 bridge_global_fill))
+    ((ConfigOptionBool,                 thick_wave_bridges))
+    ((ConfigOptionFloatsOrPercents,     wave_bridge_speed))
+    // Resin wells (ResinWells.hpp): region keys, so a part or modifier can carry them.
+    ((ConfigOptionEnum<ResinWellMode>,  resin_well_mode))
+    ((ConfigOptionInt,                  resin_rim_layers))
+    ((ConfigOptionInt,                  resin_rim_wall_loops))
+)
+
+// This object is mapped to Perl as Slic3r::Config::PrintRegion.
+PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     PrintRegionConfig,
+    (PrintRegionOverflowConfig),
+
 
     ((ConfigOptionInt,                  bottom_shell_layers))
     ((ConfigOptionFloat,                bottom_shell_thickness))
@@ -3024,6 +3092,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     // (see VolumetricSpeedFit). Here for the same macro nesting limit.
     ((ConfigOptionBoolsNullable,      filament_adaptive_volumetric_speed))
     ((ConfigOptionStrings,            volumetric_speed_coefficients))
+    // Edge: the user's own table instead of the fit (AdaptiveFlowTable), and the filament's speed limit in mm/s, 0 = none
+    // (ResolvedFilamentFlow::max_print_speed). Same reason.
+    ((ConfigOptionStrings,            filament_adaptive_flow_table))
+    ((ConfigOptionFloats,             filament_max_print_speed))
     // Edge (tower cool phase 3): printer, cap of the outgoing tool's computed cool-down dwell on the Type 2 tower (s).
     // Here for the same macro nesting limit.
     ((ConfigOptionFloat,              tower_precool_max_time))
@@ -3092,6 +3164,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Edge: consistent layer time PR 3, the wait for the rest of the target.
     ((ConfigOptionEnum<ConsistentLayerTimeWait>, consistent_layer_time_wait))
     ((ConfigOptionFloat,               consistent_layer_time_wait_retract))
+    // Edge: consistent layer time PR 8, the nozzle temperature dip during long waits (opt-in).
+    ((ConfigOptionInt,                 consistent_layer_time_dip))
+    ((ConfigOptionFloat,               consistent_layer_time_dip_min_wait))
     // Edge: consistent layer time PR 4, the single-filament time tower (Type 1 prime tower).
     ((ConfigOptionBool,                consistent_layer_time_tower))
     ((ConfigOptionInt,                 consistent_layer_time_tower_loops))

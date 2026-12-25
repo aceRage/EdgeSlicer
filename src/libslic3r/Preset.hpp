@@ -704,6 +704,10 @@ public:
     void            save_current_preset(const std::string &new_name, bool detach = false, bool save_to_project = false, Preset* _curr_preset = nullptr, const Preset* _current_printer = nullptr,
                                         ProjectPresetPrinters project_printers = ProjectPresetPrinters::Keep,
                                         const std::string &bind_printer = std::string(), const std::string &new_parent = std::string());
+    // Edge: changes values of a stored user preset and writes its file, without selecting it and without touching the
+    // unsaved edits of the preset that is open: if it is this one, the same change is made there too. False, and no change,
+    // for a system, default or external preset, or a name that is not there.
+    bool            update_user_preset(const std::string &name, const std::function<void(DynamicPrintConfig&)> &change);
     // Edge: the system presets `preset` could take as its parent on `printer`, best first: the nearest layer
     // height, then the same quality name as its parent ("0.12mm Fine"), then the printer's default process,
     // then by name. Process presets only (empty otherwise).

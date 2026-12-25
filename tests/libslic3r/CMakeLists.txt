@@ -20,6 +20,8 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_import_renames.cpp
 	test_bambu_parity_infill_retraction.cpp
 	test_bambu_parity_orca_package5.cpp
+	test_adaptive_flow_table.cpp
+	test_max_flow_test.cpp
 	test_bambu_parity_overhang_overrides.cpp
 	test_bambu_ui_keys.cpp
 	test_settings_view.cpp
@@ -100,6 +102,7 @@ add_executable(${_TEST_NAME}_tests
 	test_clipper_offset.cpp
 	test_clipper_utils.cpp
 	test_config.cpp
+	test_small_perimeter_threshold_tooltip.cpp
 	test_config_range.cpp
 	test_support_interface_settings.cpp
 	test_contour_z.cpp
@@ -136,6 +139,7 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_locale.cpp
 	test_ec_retraction.cpp
 	test_bed_exclude_area.cpp
+	test_bed_origin_axis_scale.cpp
 	test_cut_retraction_range.cpp
 	test_wipe_tower_no_sparse_gcode.cpp
 	test_gcodewriter_feedrate_guard.cpp
@@ -254,6 +258,7 @@ add_executable(${_TEST_NAME}_tests
 	test_minimum_spanning_tree.cpp
 	test_drc.cpp
 	test_gltf.cpp
+	test_resource_path_utils.cpp
 	test_obj_color_match.cpp
 	test_obj_decimal_comma.cpp
 	test_scale_to_volume.cpp
@@ -302,6 +307,7 @@ add_executable(${_TEST_NAME}_tests
     test_cost_pricing.cpp
     test_showcase_scene.cpp
     test_showcase_materials.cpp
+    test_realistic_env_maps.cpp
     test_showcase_callouts.cpp
     test_showcase_video.cpp
     test_showcase_path.cpp
@@ -325,6 +331,10 @@ add_executable(${_TEST_NAME}_tests
 
 if (TARGET OpenVDB::openvdb)
     target_sources(${_TEST_NAME}_tests PRIVATE test_hollowing.cpp test_voxel_remesh.cpp)
+endif()
+# Texture-to-Multicolor ([assimp]): only when the Assimp FBX import is built in.
+if (SLIC3R_TEXTURE_IMPORT)
+    target_sources(${_TEST_NAME}_tests PRIVATE test_assimp_texture_import.cpp)
 endif()
     
 target_link_libraries(${_TEST_NAME}_tests test_common libslic3r OpenSSL::Crypto)

@@ -1626,7 +1626,8 @@ private:
     // Edge: quick view options (eye button + flyout) next to the view cube.
     struct ViewOption
     {
-        wxString              label;
+        std::string           name;  // untranslated, the same in every UI language: MCP widget_list names it by this
+        wxString              label; // translated, shown
         wxString              tooltip;
         std::string           shortcut; // shown in the tooltip when not empty
         std::function<bool()> active;

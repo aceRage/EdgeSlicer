@@ -141,6 +141,11 @@ float CalibPressureAdvance::find_optimal_PA_speed(const DynamicPrintConfig &conf
         get_value_at(config, *outer_wall_speed_opt, ConfigFlowDomain::Process, filament_idx >= 0 ? filament_idx : 0) : 0.;
     auto         pa_speed     = std::min(std::max(general_suggested_min_speed, outer_wall_speed),
                                          filament_max_volumetric_speed / pattern_line.mm3_per_mm());
+    // Edge: nor faster than the filament is ever printed.
+    if (const double max_print_speed = ResolvedFilamentFlow::uncached_max_print_speed(config, filament_id); max_print_speed > 0.)
+        pa_speed = std::min(pa_speed, max_print_speed);
+    if (const AdaptiveFlowTable table = ResolvedFilamentFlow::uncached_adaptive_table(config, filament_id); !table.empty())
+        pa_speed = std::min(pa_speed, table.max_flow_at(layer_height) / pattern_line.mm3_per_mm());
 
     return std::floor(pa_speed);
 }

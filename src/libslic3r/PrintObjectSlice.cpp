@@ -991,6 +991,9 @@ void PrintObject::slice()
     // Detect and process holes that should be converted to polyholes
     this->_transform_hole_to_polyholes();
 
+    // Resin wells: the last change to the outlines.
+    this->make_resin_wells();
+
     // BBS: the actual first layer slices stored in layers are re-sorted by volume group and will be used to generate brim
     groupingVolumesForBrim(this, m_layers, firstLayerReplacedBy);
 
@@ -5266,6 +5269,9 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                         default_self_expolygons = intersection_ex(parent_layer_region.slices.surfaces, default_segmentation);
                     std::vector<bool> assigned_extruder(by_extruder.size(), false);
                     std::vector<int>  alias_to_self_extruders;
+                    // Painted with the parent's own wall filament, the area can have a region whose walls cannot be merged with
+                    // the parent's (the paint replaced its outer wall filament). It must leave the parent, or it prints twice.
+                    bool              self_region_apart = false;
                     for (int extruder_id = 1; extruder_id <= int(by_extruder.size()); ++extruder_id) {
                         const ByExtruder &segmented = by_extruder[extruder_id - 1];
                         if (!segmented.bbox.defined || !parent_layer_region_bbox.overlap(segmented.bbox))
@@ -5305,6 +5311,8 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                         }
 
                         assigned_extruder[size_t(extruder_id - 1)] = true;
+                        if (extruder_id == self_extruder_id && ! Layer::is_perimeter_compatible(*it_target_region->region, parent_print_region))
+                            self_region_apart = true;
 
                         // Steal from this region.
                         int        target_region_id = it_target_region->region->print_object_region_id();
@@ -5341,7 +5349,7 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                         const ByExtruder &segmented = by_extruder[extruder_idx];
                         if (!assigned_extruder[extruder_idx])
                             continue;
-                        if (int(extruder_idx + 1) != self_extruder_id && segmented.bbox.defined && parent_layer_region_bbox.overlap(segmented.bbox)) {
+                        if ((int(extruder_idx + 1) != self_extruder_id || self_region_apart) && segmented.bbox.defined && parent_layer_region_bbox.overlap(segmented.bbox)) {
                             mine = diff(mine, segmented.expolygons);
                             if (mine.empty())
                                 break;

@@ -1965,7 +1965,9 @@ void filament_values_to_tool_space(DynamicConfig &out, const ConfigBase &source,
     std::set<std::string> keys(Preset::filament_options().begin(), Preset::filament_options().end());
     for (const char *key : { "filament_colour", "extruder_colour", "filament_volume_type", "filament_multi_colors", "filament_colour_type",
                              "filament_rack_nozzle_diameter", "filament_flow_support", "temperature", "first_layer_temperature",
-                             "filament_multitool_ramming" })
+                             "filament_multitool_ramming",
+                             // Which preset each tool's values are from (filament_preset is its placeholder alias).
+                             "filament_settings_id", "filament_ids", "filament_preset" })
         keys.insert(key);
     keys.erase("filament_nozzle_assignment");
     keys.erase("filament_flow_step_size");

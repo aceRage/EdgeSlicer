@@ -271,6 +271,22 @@ TEST_CASE("Mixed sublayer: a mix across nozzle diameters is refused", "[MixedSub
     CHECK(print_off.validate().string.find("same nozzle diameter") == std::string::npos);
 }
 
+TEST_CASE("Mixed sublayer: no cost warning per mixed filament on a single nozzle", "[MixedSublayer][Slice]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    DynamicPrintConfig config = mixed_sublayer_config(true, false);
+    config.option<ConfigOptionBool>("single_extruder_multi_material")->value = true;
+    Print print;
+    Model model;
+    slice_painted_cube(print, model, config, false);
+    std::vector<StringObjectException> warnings;
+    print.validate(&warnings);
+    for (const StringObjectException &warning : warnings) {
+        INFO(warning.string);
+        CHECK(warning.opt_key != "enable_mixed_color_sublayer");
+    }
+}
+
 // ---- Phase 3 ----------------------------------------------------------------------------------------------
 
 namespace {

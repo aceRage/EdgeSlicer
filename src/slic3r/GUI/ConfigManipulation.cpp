@@ -835,6 +835,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         "seam_position", "staggered_inner_seams", "wall_sequence", "outer_wall_line_width",
         "inner_wall_speed", "outer_wall_speed", "small_perimeter_speed", "small_perimeter_threshold" })
         toggle_field(el, have_perimeters);
+    toggle_line("first_layer_infill_first", config->opt_bool("is_infill_first"));
 
     // Part joints only steer the Aligned family (Aligned, Aligned back, Aligned left/right).
     const SeamPosition seam_pos = config->opt_enum<SeamPosition>("seam_position");
@@ -952,7 +953,11 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                 config->option<ConfigOptionPercent>("top_surface_density")->value < 100 && config->opt_int("top_shell_layers") > 2);
     toggle_field("bottom_surface_pattern", has_bottom_shell);
     toggle_field("top_surface_density", has_top_shell_layers);
-    toggle_line("resin_rim_wall_loops", config->opt_int("resin_rim_layers") > 0);
+    {
+        const ResinWellMode wells = config->opt_enum<ResinWellMode>("resin_well_mode");
+        toggle_field("resin_rim_layers", wells == ResinWellMode::LowerHighest || wells == ResinWellMode::LowerBackdrop || wells == ResinWellMode::LowerAll);
+        toggle_field("resin_rim_wall_loops", wells != ResinWellMode::Off);
+    }
     toggle_field("bottom_surface_density", has_bottom_shell);
     toggle_field("top_layer_direction", has_top_shell);
     toggle_field("bottom_layer_direction", has_bottom_shell);
@@ -999,6 +1004,17 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("top_surface_global_fill", has_top_shell && can_fill_globally("top_surface_pattern", "top_surface_fill_order"));
     toggle_line("bottom_surface_global_fill", has_bottom_shell && can_fill_globally("bottom_surface_pattern", "bottom_surface_fill_order"));
 
+    const InfillPattern bridge_pattern = config->opt_enum<InfillPattern>("bridge_pattern");
+    InfillPattern cantilever_pattern = config->opt_enum<InfillPattern>("cantilever_bridge_pattern");
+    if (bridge_pattern == ipAuto || cantilever_pattern == ipSame)
+        cantilever_pattern = bridge_pattern;
+    toggle_line("cantilever_bridge_pattern", bridge_pattern != ipAuto);
+    toggle_line("bridge_fill_order", is_centered_fill(bridge_pattern) || is_centered_fill(cantilever_pattern));
+    toggle_line("bridge_global_fill", bridge_pattern == ipAuto || bridge_pattern == ipRectilinear || cantilever_pattern == ipRectilinear);
+    auto can_be_wave = [](InfillPattern p) { return p == ipAuto || is_wave_pattern(p); };
+    toggle_line("wave_bridge_speed", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern));
+    toggle_line("thick_wave_bridges", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern));
+
     for (auto el : { "infill_direction", "sparse_infill_line_width", "gap_fill_target","filter_out_gap_fill","infill_wall_overlap",
         "sparse_infill_speed", "bridge_speed", "internal_bridge_speed", "bridge_angle", "internal_bridge_angle", "relative_bridge_angle", "bridge_expansion_extra",
         "solid_infill_direction", "solid_infill_rotate_template", "internal_solid_infill_pattern", "solid_infill_filament",
@@ -1021,7 +1037,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     bool have_default_acceleration = process_flow_float("default_acceleration", 0) > 0;
 
     for (auto el : {"outer_wall_acceleration", "inner_wall_acceleration", "initial_layer_acceleration",
-        "first_layer_travel_acceleration", "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
+        "first_layer_travel_acceleration", "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "overhang_ramp_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
         toggle_field(el, have_default_acceleration);
 
     // Marlin 2 plans with the junction deviation once the printer's machine value is above zero: the
@@ -1536,6 +1552,26 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     if (config->has("consistent_layer_time_wait"))
         toggle_field("consistent_layer_time_wait_retract",
                      consistent_layer_time && config->opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") != cltwOff);
+    // Edge (consistent layer time PR 8, design 7): the nozzle temperature dip, with the wait and the time tower, on a
+    // printer that is not a Bambu Lab one (v1, design 8.4) and has both hotend rates (Printer > Multimaterial > Advanced).
+    toggle_line("consistent_layer_time_dip", consistent_layer_time);
+    toggle_line("consistent_layer_time_dip_min_wait", consistent_layer_time);
+    if (config->has("consistent_layer_time_dip") && config->has("consistent_layer_time_wait") && config->has("consistent_layer_time_tower")) {
+        bool rates = false;
+        if (preset_bundle != nullptr) {
+            const DynamicPrintConfig &printer = preset_bundle->printers.get_edited_preset().config;
+            auto rate_set = [&printer](const char *key) {
+                const auto *opt = printer.option<ConfigOptionFloatsNullable>(key);
+                return opt != nullptr && !opt->values.empty() && std::isfinite(opt->values.front()) && opt->values.front() > 0.;
+            };
+            rates = rate_set("hotend_cooling_rate") && rate_set("hotend_heating_rate");
+        }
+        const bool dip = consistent_layer_time && !is_BBL_Printer && rates &&
+                         config->opt_enum<ConsistentLayerTimeWait>("consistent_layer_time_wait") != cltwOff &&
+                         config->opt_bool("consistent_layer_time_tower");
+        toggle_field("consistent_layer_time_dip", dip);
+        toggle_field("consistent_layer_time_dip_min_wait", dip && config->opt_int("consistent_layer_time_dip") > 0);
+    }
     if (config->has("layer_time_speed_smoothing")) {
         // Greyed only while the mode acts by these settings: in spiral vase, printing by object or with the automatic
         // target (0) in Low RAM mode it does nothing and the smoothing works as set. (A multi-filament plate, where the

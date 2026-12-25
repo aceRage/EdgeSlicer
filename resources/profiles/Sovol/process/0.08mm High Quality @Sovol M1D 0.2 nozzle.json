@@ -14,7 +14,7 @@
     "overhang_3_4_speed": "10",
     "overhang_4_4_speed": "10",
     "prime_volume": "18",
-    "sparse_infill_pattern": "gyroid",
+    "sparse_infill_pattern": "crosshatch",
     "compatible_printers": [
         "Sovol M1D 0.2 nozzle"
     ]

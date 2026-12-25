@@ -198,7 +198,8 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK_FALSE(check("view_set", R"({"layer_range": [1]})").empty());
     CHECK_FALSE(check("view_set", R"({"layer_z": -1})").empty());
     CHECK_FALSE(check("view_set", R"({"view_type": "summary"})").empty());
-    CHECK_FALSE(check("view_set", R"({"user_mode": "develop"})").empty());
+    CHECK(check("view_set", R"({"user_mode": "develop"})").empty());
+    CHECK_FALSE(check("view_set", R"({"user_mode": "expert"})").empty());
 }
 
 TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")
@@ -504,6 +505,41 @@ TEST_CASE("clearing paint is never refused for paint depth, painting is", "[Mcp]
                                           "direction": [1e308, 1e308, 0]})").empty());
     CHECK(check("paint_facets", R"({"object": 0, "kind": "seam", "state": "enforcer", "select": "normal_direction", "max_angle": 10,
                                     "direction": [0, 0, -1]})").empty());
+}
+
+// MCP gaps-08: object_list reports the icons an object list row draws beside its name.
+TEST_CASE("object list row name icons are read from the bitmap key", "[Mcp][Objects]")
+{
+    using V = std::vector<std::string>;
+    CHECK(name_icons_from_key("", "", false, false).empty());
+    CHECK(name_icons_from_key("obj_warning-lm", "obj_warning", false, false) == V{"warning"});
+    CHECK(name_icons_from_key("cut_-dm", "", true, false) == V{"cut"});
+    CHECK(name_icons_from_key("spool-lm", "", false, false) == V{"filament_overrides"});
+    CHECK(name_icons_from_key("obj_warningcut_spool-dm", "obj_warning", true, false) == V{"warning", "cut", "filament_overrides"});
+    // A volume's key carries its type digits; an unknown badge is listed by its icon name.
+    CHECK(name_icons_from_key("obj_warning2-lm", "obj_warning", false, true) == V{"warning"});
+    CHECK(name_icons_from_key("cut_star-lm", "", true, false) == V{"cut", "star"});
+    CHECK(tool("object_list").read_only);
+    CHECK(tool("object_list").description.find("icon_tooltip") != std::string::npos);
+}
+
+// MCP gaps-08: the object list's right-click menu, listed and clicked without showing it.
+TEST_CASE("object_menu and object_menu_click take an object, a part and an entry path", "[Mcp][Objects]")
+{
+    // Both select the row as a right-click does, so neither is read-only.
+    CHECK_FALSE(tool("object_menu").read_only);
+    CHECK_FALSE(tool("object_menu_click").read_only);
+    CHECK(check("object_menu", R"({"object": 0})").empty());
+    CHECK(check("object_menu", R"({"object": 2, "part": 1})").empty());
+    CHECK_FALSE(check("object_menu", "{}").empty());
+    CHECK_FALSE(check("object_menu", R"({"object": -1})").empty());
+    CHECK_FALSE(check("object_menu", R"({"object": 0, "part": -2})").empty());
+    CHECK_FALSE(check("object_menu", R"({"object": 0, "path": "Delete"})").empty());
+    CHECK(check("object_menu_click", R"({"object": 0, "path": "Split>To objects"})").empty());
+    CHECK(check("object_menu_click", R"({"object": 0, "part": 1, "path": "Delete"})").empty());
+    CHECK_FALSE(check("object_menu_click", R"({"object": 0})").empty());
+    CHECK_FALSE(check("object_menu_click", R"({"path": "Delete"})").empty());
+    CHECK_FALSE(check("object_menu_click", R"({"object": 0, "path": 3})").empty());
 }
 
 // ---- set_layer_height_profile: profiles the app makes itself pass check_layer_height_profile (McpReach) ----

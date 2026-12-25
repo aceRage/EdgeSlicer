@@ -14,7 +14,12 @@
 #include "I18N.hpp"
 #include "GUI.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/MemoryMode.hpp"
+#include "libslic3r/RealisticEnvMaps.hpp"
+#include "libslic3r/Utils.hpp"
+#include <boost/filesystem/path.hpp>
+#include <cmath>
 #include <wx/language.h>
 #include <wx/notebook.h>
 #include "Notebook.hpp"
@@ -1581,6 +1586,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             }
         }
 
+        if (param == SETTING_OPENGL_REALISTIC_PHONG)
+            update_env_map_rows();
+
         // Opt-in crash reports: takes effect at once, through Sentry's consent switch.
         if (param == "send_crash_reports") {
             setSentryUserConsent(checkbox->GetValue());
@@ -1630,6 +1638,10 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             else
                 wxGetApp().plater()->get_notification_manager()->bbl_close_seqprintinfo_notification();
         }
+
+        // Infill vibration notice: shown or closed at once for the plate sliced last.
+        if (param == INFILL_VIBRATION_WARN_CONFIG_KEY && wxGetApp().plater())
+            wxGetApp().plater()->sync_infill_vibration_notification();
 
         // Ultra: the archive's folder and retention only mean anything while it is on.
         if (param == "ultra_gcode_archive") {
@@ -2412,7 +2424,10 @@ PreferencesDialog::~PreferencesDialog()
     m_hash_selector.clear();
 }
 
-void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) { this->Refresh(); }
+void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect)
+{
+    this->Refresh();
+}
 
 void PreferencesDialog::Split(const std::string &src, const std::string &separator, std::vector<wxString> &dest)
 {
@@ -2696,12 +2711,65 @@ wxWindow* PreferencesDialog::create_page_view()
         50, SETTING_OPENGL_REALISTIC_MODE));
     add_row(sec, create_item_checkbox(_L("Phong shading"), row(sec),
         _L("Uses Phong shading inside realistic view."), 50, SETTING_OPENGL_REALISTIC_PHONG), true);
+    {
+        const std::vector<boost::filesystem::path> files =
+            realistic_env_map_files(boost::filesystem::path(resources_dir()), boost::filesystem::path(data_dir()));
+        std::vector<wxString>     labels{ _L("Disabled") };
+        std::vector<std::string>  ids{ SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED };
+        for (const boost::filesystem::path &file : files) {
+            ids.push_back(file.filename().string());
+            labels.push_back(wxString::FromUTF8(file.stem().string()));
+        }
+        unsigned int current_index = 0;
+        const std::string stored   = app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
+        if (!stored.empty()) {
+            auto it = std::find(ids.begin(), ids.end(), stored);
+            if (it != ids.end())
+                current_index = static_cast<unsigned int>(it - ids.begin());
+            else if (ids.size() > 1)
+                current_index = 1; // a map no longer there draws the first one
+        }
+        auto [sizer, combobox] = create_item_combobox_base(_L("Environment map"), row(sec),
+            _L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
+               "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
+               "Requires Phong shading, and looks best with Smooth normals on.\n"
+               "To add your own images, copy them to the env_maps folder inside the configuration folder (Help > Show "
+               "Configuration Folder) and reopen Preferences. Use equirectangular PNG or JPG images, ideally about twice as wide "
+               "as they are high, with the sky at the top and left and right edges that meet."),
+            SETTING_OPENGL_REALISTIC_ENV_MAP, labels, current_index);
+        m_env_map_combobox = combobox;
+        combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, ids](wxCommandEvent &e) {
+            const int sel = e.GetSelection();
+            if (sel >= 0 && size_t(sel) < ids.size())
+                app_config->set(SETTING_OPENGL_REALISTIC_ENV_MAP, ids[size_t(sel)]);
+            if (Plater *plater = wxGetApp().plater())
+                if (GLCanvas3D *canvas = plater->get_current_canvas3D()) {
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+            e.Skip();
+        });
+        // The maps' names are longer than the usual combo box: wide enough for them, the user's own files up to a limit.
+        int text_width = 0;
+        for (const wxString &label : labels)
+            text_width = std::max(text_width, combobox->GetTextExtent(label).x);
+        combobox->SetMinSize(wxSize(std::clamp(text_width + FromDIP(40), FromDIP(160), FromDIP(260)), combobox->GetMinSize().y));
+        combobox->GetDropDown().SetUseContentWidth(true);
+        add_row(sec, sizer, true);
+        update_env_map_rows();
+    }
     add_row(sec, create_item_checkbox(_L("SSAO ambient occlusion"), row(sec),
         _L("Applies SSAO in realistic view."), 50, SETTING_OPENGL_PHONG_SSAO), true);
     add_row(sec, create_item_checkbox(_L("Shadows"), row(sec),
         _L("Renders cast shadows on the plate, other objects, and each object onto itself in realistic view."), 50, SETTING_OPENGL_PHONG_BASIC_PLATE_SHADOWS), true);
 
     return page;
+}
+
+void PreferencesDialog::update_env_map_rows()
+{
+    if (m_env_map_combobox)
+        m_env_map_combobox->Enable(app_config->get_bool(SETTING_OPENGL_REALISTIC_PHONG));
 }
 
 wxWindow* PreferencesDialog::create_page_projects()
@@ -2879,6 +2947,10 @@ wxWindow* PreferencesDialog::create_page_slicing()
         _L("If enabled, a dialog asks for the dimensions of a primitive shape before it is added."), 50, "enable_primitive_size_dialog"));
     add_row(sec, create_item_checkbox(_L("Show print-by-object caution notices"), row(sec),
         _L("Show the advisory notices suggesting auto-arrange, and the pre-slice caution, when Print sequence is set to \"By object\". Turn off here or via \"Do not show again\" on the notice itself."), 50, "show_print_by_object_caution"));
+    add_row(sec, create_item_checkbox(_L("Warn when infill can make the printer vibrate"), row(sec),
+        _L("After slicing, show a notice when Gyroid, Honeycomb or 3D Honeycomb sparse infill prints at 10000 mm/s² or more, "
+           "which can make the printer vibrate and get noisy. It is advice only and never stops a slice or a print."),
+        50, INFILL_VIBRATION_WARN_CONFIG_KEY));
     add_row(sec, create_item_checkbox(_L("Allow high/low temperature filament mixing"), row(sec), _L("If enabled, allows printing with both high-temperature and low-temperature filaments simultaneously."), 50, "allow_filament_temp_mixing",
         [this](bool new_val, bool old_val) -> bool {
             // Only confirm when turning ON; allow turning OFF without dialog.
