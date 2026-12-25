@@ -9482,7 +9482,7 @@ LayerResult GCode::process_layer(const Print& print,
             if (print_object == nullptr)
                 continue;
 
-            const size_t layer_id = size_t(layer_to_print.object_layer->id());
+            const size_t layer_id = local_z_layer_id(*layer_to_print.object_layer);
             const auto& intervals = print_object->local_z_intervals();
             const auto& plans     = print_object->local_z_sublayer_plan();
             if (intervals.empty() || plans.empty())
@@ -9636,7 +9636,7 @@ LayerResult GCode::process_layer(const Print& print,
             const PrintObject* print_object = layer_to_print.original_object != nullptr ? layer_to_print.original_object : layer_to_print.object();
             if (print_object == nullptr)
                 continue;
-            const size_t layer_id = size_t(layer_to_print.object_layer->id());
+            const size_t layer_id = local_z_layer_id(*layer_to_print.object_layer);
             const auto& intervals = print_object->local_z_intervals();
             auto it_interval = std::find_if(intervals.begin(), intervals.end(), [layer_id](const LocalZInterval& interval) {
                 return interval.layer_id == layer_id;
