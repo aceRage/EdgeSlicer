@@ -49,6 +49,7 @@ struct Options
     bool        tower         = false;
     bool        by_object     = false;
     bool        bambu         = true;
+    bool        pressure_advance = false; // on: 0.02 for filament 1, 0.03 for filament 2, 0.04 for filament 3
 };
 
 const char *const PART_NAMES[] = { "part_1", "part_2", "part_3" };
@@ -61,6 +62,13 @@ struct Part
     int    walls;
     int    infill;
     double height = 1.;
+    // Object filament overrides (obj_* keys).
+    DynamicPrintConfig overrides;
+    Part &with(std::initializer_list<DynamicPrintConfig::SetDeserializeItem> items)
+    {
+        overrides.set_deserialize_strict(items);
+        return *this;
+    }
 };
 
 // Parts in a row. The change G-code ends as Bambu's do: the head left 3 mm above the print, somewhere else, the T command
@@ -107,6 +115,13 @@ std::string slice_parts(const std::vector<Part> &parts, const Options &o)
         { "initial_layer_print_height", "0.2" },
         { "print_sequence",             o.by_object ? "by object" : "by layer" },
     });
+    if (o.pressure_advance) {
+        config.option<ConfigOptionBools>("enable_pressure_advance")->values = std::vector<unsigned char>(n, 1);
+        std::vector<double> pa;
+        for (size_t i = 0; i < n; ++i)
+            pa.push_back(0.02 + 0.01 * double(i));
+        config.option<ConfigOptionFloats>("pressure_advance")->values = pa;
+    }
     if (o.tower) {
         config.option<ConfigOptionFloats>("wipe_tower_x")->values    = { 150. };
         config.option<ConfigOptionFloats>("wipe_tower_y")->values    = { 150. };
@@ -124,6 +139,7 @@ std::string slice_parts(const std::vector<Part> &parts, const Options &o)
         if (parts[i].infill != parts[i].walls)
             for (const char *key : { "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" })
                 object->config.set(key, parts[i].infill);
+        object->config.apply(parts[i].overrides);
         object->ensure_on_bed();
     }
     print.is_BBL_printer() = o.bambu;
@@ -353,6 +369,114 @@ void check_skipping_by_object(const std::string &gcode, const std::vector<Part> 
     }
 }
 
+// Parts with their own retraction or z-hop (object filament overrides), with or without a tool change on the plate: each part
+// skipped from several of its blocks. What is left, the prime tower too, must have the tool, the place, the Z and the
+// retraction of the complete print, in which every part is primed exactly (not checked for a prime tower with a nozzle per
+// filament: there the change G-code of the real printers sets the retraction of the incoming nozzle, the one here does not).
+void check_skipping_overrides(const std::string &gcode, size_t parts, const Options &o)
+{
+    const std::vector<Line>      lines = read_lines(gcode);
+    const std::vector<Extrusion> full  = run(lines, "", o);
+    std::map<std::string, int>   blocks;
+    for (const Line &l : lines)
+        if (!l.block.empty())
+            blocks[l.block] = l.block_no;
+    REQUIRE(blocks.size() == parts);
+    REQUIRE(!full.empty());
+    if (o.shared_nozzle || !o.tower)
+        CHECK(std::none_of(full.begin(), full.end(), [](const Extrusion &x) { return !x.part.empty() && std::abs(x.still_retracted) > 0.01; }));
+
+    std::map<size_t, double> after_change;
+    const bool               change_sets_retraction = !o.shared_nozzle;
+    if (change_sets_retraction)
+        run(lines, "", o, 1, false, &after_change);
+    for (size_t i = 0; i < parts; ++i) {
+        const std::string            skipped  = PART_NAMES[i];
+        const int                    last     = blocks[skipped];
+        const std::vector<Extrusion> expected = without_part(full, skipped);
+        for (int from_block : std::set<int>{ 1, std::min(2, last), (last + 1) / 2, std::max(1, last - 1), last }) {
+            INFO("skipping '" << skipped << "' from its block " << from_block << " of " << last);
+            const std::vector<Extrusion> left = without_part(
+                run(lines, skipped, o, from_block, false, nullptr, change_sets_retraction ? &after_change : nullptr), skipped);
+            REQUIRE(left.size() == expected.size());
+            size_t wrong_tool = 0, wrong_place = 0, wrong_z = 0, wrong_retraction = 0;
+            for (size_t k = 0; k < left.size(); ++k) {
+                const Extrusion &a = left[k], &b = expected[k];
+                wrong_tool += a.tool != b.tool ? 1 : 0;
+                wrong_place += std::hypot(a.x0 - b.x0, a.y0 - b.y0) > 1e-3 || std::hypot(a.x1 - b.x1, a.y1 - b.y1) > 1e-3 ? 1 : 0;
+                wrong_z += std::abs(a.z - b.z) > 1e-3 ? 1 : 0;
+                wrong_retraction += std::abs(a.still_retracted - b.still_retracted) > 0.01 ? 1 : 0;
+            }
+            CHECK(wrong_tool == 0);
+            CHECK(wrong_place == 0);
+            CHECK(wrong_z == 0);
+            CHECK(wrong_retraction == 0);
+        }
+    }
+}
+
+// The pressure advance at every extrusion, each part skipped from several of its blocks, for a printer that runs or ignores a
+// change to the loaded filament: the part's own value (obj_pressure_advance), else that of the filament loaded. The prime
+// tower never prints with a part's.
+void check_pressure_advance(const std::string &gcode, const std::vector<Part> &parts)
+{
+    const std::vector<Line>    lines = read_lines(gcode);
+    std::map<std::string, int> blocks;
+    for (const Line &l : lines)
+        if (!l.block.empty())
+            blocks[l.block] = l.block_no;
+    REQUIRE(blocks.size() == parts.size());
+    std::map<std::string, double> own;
+    for (size_t i = 0; i < parts.size(); ++i)
+        if (const auto *opt = parts[i].overrides.option<ConfigOptionFloat>("obj_pressure_advance"); opt != nullptr)
+            own[PART_NAMES[i]] = opt->value;
+
+    for (size_t s = 0; s <= parts.size(); ++s) {
+        const std::string skipped = s == 0 ? std::string() : PART_NAMES[s - 1];
+        const int         last    = s == 0 ? 1 : blocks[skipped];
+        for (int from_block : std::set<int>{ 1, std::min(2, last), (last + 1) / 2, std::max(1, last - 1), last })
+            for (bool ignore_loaded : { false, true }) {
+                INFO("skipping '" << skipped << "' from its block " << from_block << " of " << last << (ignore_loaded ? ", loaded filament ignored" : ""));
+                double pa = -1.;
+                int    tool = 0;
+                bool   ignoring = false;
+                size_t extrusions = 0, wrong = 0;
+                for (const Line &l : lines) {
+                    if (!skipped.empty() && l.block == skipped && l.block_no >= from_block)
+                        continue;
+                    if (ignore_loaded && l.text.rfind("M620 S", 0) == 0)
+                        ignoring = std::atoi(l.text.c_str() + 6) == tool;
+                    if (ignoring) {
+                        ignoring = l.text.rfind("M621", 0) != 0;
+                        continue;
+                    }
+                    if (l.text[0] == 'T' && is_tool_change_line(l.text))
+                        tool = std::atoi(l.text.c_str() + 1);
+                    else if (l.text.rfind("M900 K", 0) == 0)
+                        pa = std::atof(l.text.c_str() + 6);
+                    else if (l.text.rfind("G1 ", 0) == 0 && l.text.find(" E") != std::string::npos && l.text.find(" E-") == std::string::npos &&
+                             (l.text.find('X') != std::string::npos || l.text.find('Y') != std::string::npos) && (l.part.empty() || l.part != skipped)) {
+                        ++extrusions;
+                        const auto it = own.find(l.part);
+                        if (l.part.empty())
+                            wrong += std::any_of(own.begin(), own.end(), [pa](const auto &x) { return std::abs(x.second - pa) < 1e-6; }) ? 1 : 0;
+                        else
+                            wrong += std::abs(pa - (it != own.end() ? it->second : 0.02 + 0.01 * tool)) > 1e-6 ? 1 : 0;
+                    }
+                }
+                CHECK(extrusions > 0);
+                CHECK(wrong == 0);
+            }
+    }
+}
+
+// The number of filament changes inside the parts' blocks.
+size_t changes_in_blocks(const std::string &gcode)
+{
+    const std::vector<Line> lines = read_lines(gcode);
+    return size_t(std::count_if(lines.begin(), lines.end(), [](const Line &l) { return l.text.rfind("M620 S", 0) == 0 && !l.block.empty(); }));
+}
+
 // The temperatures, on the real profiles of the printers with two nozzles. While one nozzle prints, the slicer lets the other
 // one cool down and heats it back in time for its next use (GCode/PreCoolingInjector). Those M104 lines are placed by time.
 PresetBundle &skip_bundle()
@@ -383,6 +507,8 @@ struct NozzlePlate
     bool             by_object  = false;
     bool             tower      = false;
     bool             second_abs = false; // filament 2 is ABS, with other fan speeds than the PLA
+    int              other_layers  = -1;    // nozzle_temperature of every filament, -1: the preset's
+    bool             object_towers = false; // by object: a prime tower for each part
 };
 
 struct NozzlePart
@@ -392,6 +518,7 @@ struct NozzlePart
     double height;
     double size  = 12.;
     int    top   = 0; // the filament of the top surface, 0: the infill's
+    DynamicPrintConfig overrides = {}; // object filament overrides (obj_* keys)
 };
 
 std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const NozzlePlate &plate)
@@ -425,6 +552,11 @@ std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const Nozzl
     });
     if (two_nozzles)
         cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", map } });
+    if (plate.other_layers >= 0)
+        for (int &temperature : cfg.option<ConfigOptionInts>("nozzle_temperature")->values)
+            temperature = plate.other_layers;
+    if (plate.object_towers)
+        cfg.set_deserialize_strict({ { "enable_prime_tower", "1" }, { "prime_tower_per_object", "1" } });
 
     Print print;
     Model model;
@@ -439,6 +571,7 @@ std::string slice_nozzle_parts(const std::vector<NozzlePart> &parts, const Nozzl
             object->config.set(key, part.infill);
         if (part.top > 0)
             object->config.set("top_surface_filament", part.top);
+        object->config.apply(part.overrides);
         object->ensure_on_bed();
     }
     print.is_BBL_printer() = true;
@@ -563,6 +696,80 @@ size_t check_nozzle_temperatures(const std::string &gcode, size_t parts, const N
             }
     }
     return in_block;
+}
+
+// Parts with their own nozzle temperature (obj_nozzle_temperature_delta), `plain`: the same plate without. Every part prints
+// `deltas` degrees from its filament's temperature. Before a nozzle's first use the G-code may name no print temperature for
+// it, with or without overrides (M620.10 P names it to the firmware): then that is accepted too, and so is the temperature
+// M620.10 names at a change between two filaments of one nozzle, where the G-code has no M104 either. Neither on a plate printed
+// by object with different changes on one filament (OBJ_NOZZLE_TEMPERATURE): there every change is followed by an M104. pre_heats: the slicer's timed pre-heats are to the temperature the nozzle
+// then prints at. Not by layer: there a part's own temperature starts and ends with its visit.
+void check_own_temperatures(const std::string &gcode, const std::string &plain, const std::vector<int> &deltas, const NozzlePlate &plate, bool pre_heats)
+{
+    const std::vector<Line>        lines = read_lines(gcode);
+    const std::vector<NozzleState> own   = run_nozzles(lines, "", plate), base = run_nozzles(read_lines(plain), "", plate);
+    REQUIRE(own.size() == base.size());
+    // What the last change named for the nozzle, by extrusion; -1 after an M104 / M109 for it.
+    std::vector<int> named;
+    {
+        int tool = -1, next = -1, at[2] = { -1, -1 };
+        for (const Line &l : lines) {
+            const std::string &t = l.text;
+            if (t.rfind("M620.10 A1", 0) == 0) {
+                if (const size_t p = t.find(" P"); p != std::string::npos)
+                    next = std::atoi(t.c_str() + p + 2);
+            } else if (t[0] == 'T' && is_tool_change_line(t)) {
+                if (const int n = std::atoi(t.c_str() + 1); n < int(plate.nozzle.size())) {
+                    tool                      = n;
+                    at[nozzle_of(tool, plate)] = next;
+                }
+            } else if (t.rfind("M104", 0) == 0 || t.rfind("M109", 0) == 0) {
+                const size_t p      = t.find(" T");
+                const int    nozzle = p != std::string::npos ? std::atoi(t.c_str() + p + 2) : nozzle_of(tool, plate);
+                if (nozzle == 0 || nozzle == 1)
+                    at[nozzle] = -1;
+            } else if (t[0] == 'G' && !l.part.empty() && t.find(" E") != std::string::npos && t.find(" E-") == std::string::npos &&
+                       (t.find('X') != std::string::npos || t.find('Y') != std::string::npos))
+                named.push_back(at[nozzle_of(tool, plate)]);
+        }
+    }
+    REQUIRE(named.size() == own.size());
+    const bool strict = gcode.find("; OBJ_NOZZLE_TEMPERATURE") != std::string::npos;
+    size_t      wrong = 0;
+    std::string first_wrong;
+    const int   filament_temperature = std::max_element(base.begin(), base.end(), [](const auto &a, const auto &b) { return a.printing < b.printing; })->printing;
+    for (size_t i = 0; i < own.size(); ++i) {
+        const size_t part = size_t(std::find(std::begin(PART_NAMES), std::end(PART_NAMES), own[i].part) - std::begin(PART_NAMES));
+        REQUIRE(part < deltas.size());
+        const bool unset = base[i].printing != filament_temperature && own[i].printing == base[i].printing;
+        if (own[i].tool != base[i].tool || (own[i].printing != filament_temperature + deltas[part] && (strict || (named[i] != filament_temperature + deltas[part] && !unset))))
+            if (++wrong == 1)
+                first_wrong = "extrusion " + std::to_string(i) + ", " + own[i].part + ", tool " + std::to_string(own[i].tool) + ": " +
+                              std::to_string(own[i].printing) + ", without overrides " + std::to_string(base[i].printing);
+    }
+    INFO(first_wrong);
+    CHECK(wrong == 0);
+    if (!pre_heats)
+        return;
+    size_t extrusion = 0, wrong_pre_heat = 0;
+    int    tool = -1, pending[2] = { -1, -1 };
+    for (const Line &l : lines) {
+        if (l.text[0] == 'T' && is_tool_change_line(l.text)) {
+            if (const int t = std::atoi(l.text.c_str() + 1); t < int(plate.nozzle.size()))
+                tool = t;
+        } else if (l.text.rfind("M104 T", 0) == 0 && l.text.find(" N0 W") != std::string::npos) {
+            if (const int nozzle = std::atoi(l.text.c_str() + 6); nozzle == 0 || nozzle == 1)
+                pending[nozzle] = std::atoi(l.text.c_str() + l.text.find('S') + 1);
+        } else if (!l.part.empty() && l.text.find(" E") != std::string::npos && l.text.find(" E-") == std::string::npos &&
+                   (l.text.find('X') != std::string::npos || l.text.find('Y') != std::string::npos) && l.text[0] == 'G') {
+            REQUIRE(extrusion < own.size());
+            int &heated = pending[nozzle_of(tool, plate)];
+            wrong_pre_heat += heated >= 0 && heated != own[extrusion].printing ? 1 : 0;
+            heated = -1;
+            ++extrusion;
+        }
+    }
+    CHECK(wrong_pre_heat == 0);
 }
 
 // The fans, by number, at every extrusion, the lines of `skipped`'s blocks dropped as in run(). 1 is the part fan: Bambu
@@ -754,6 +961,83 @@ TEST_CASE("Skipping a part of a Bambu plate printed by object leaves the next pa
     }
 }
 
+TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own retraction or z-hop as they were", "[ToolChangeSkip][ObjectFilamentOverrides]")
+{
+    // The travel to a part retracts and lifts by that part's own values, in the block of the part before it.
+    struct Overrides { const char *name; std::vector<std::vector<std::pair<std::string, std::string>>> parts; };
+    const std::vector<Overrides> overrides = {
+        { "a longer retraction on the second", { {}, { { "obj_retraction_length", "3" } }, {} } },
+        { "a shorter retraction on the first, none on the third", { { { "obj_retraction_length", "0.3" } }, {}, { { "obj_retraction_length", "0" } } } },
+        { "no z-hop on the last two", { {}, { { "obj_z_hop", "0" } }, { { "obj_z_hop", "0" } } } },
+        { "no retraction on short travels of the second", { {}, { { "obj_retraction_minimum_travel", "200" }, { "obj_z_hop", "0" } }, {} } },
+    };
+    const std::vector<std::pair<const char *, std::vector<Part>>> plates = {
+        { "one filament", { 1, 1, 1 } },
+        { "one filament each, 1-2-1", { 1, 2, 1 } },
+        { "one filament each, 1-2-2", { 1, 2, 2 } },
+        { "two filaments in two parts", { { 1, 2, 1. }, { 2, 1, 1. }, { 1, 1, 1. } } },
+    };
+    for (const Overrides &set : overrides)
+        for (const auto &[name, plain] : plates) {
+            std::vector<Part> parts = plain;
+            for (size_t i = 0; i < parts.size(); ++i)
+                for (const auto &[key, value] : set.parts[i])
+                    parts[i].with({ { key, value } });
+            for (int mode = 0; mode < 3; ++mode)
+                for (bool shared : { true, false }) {
+                    // One filament: no tower, one nozzle.
+                    if (&plain == &plates.front().second && (mode == 1 || !shared))
+                        continue;
+                    DYNAMIC_SECTION(set.name << ", " << name << (mode == 0 ? ", by layer" : mode == 1 ? ", by layer with a prime tower" : ", by object")
+                                             << (shared ? "" : ", a nozzle per filament"))
+                    {
+                        Options o;
+                        o.shared_nozzle = shared;
+                        o.layer_retract = true;
+                        o.tower         = mode == 1;
+                        o.by_object     = mode == 2;
+                        check_skipping_overrides(slice_parts(parts, o), parts.size(), o);
+                    }
+                }
+        }
+}
+
+TEST_CASE("Skipping a part of a Bambu plate leaves the others their pressure advance", "[ToolChangeSkip][ObjectFilamentOverrides]")
+{
+    const std::vector<std::pair<const char *, std::vector<Part>>> plates = {
+        { "one filament each, 1-2-1", { 1, 2, 1 } },
+        { "one filament each, 1-2-2", { 1, 2, 2 } },
+        { "two filaments in every part", { { 1, 2, 1. }, { 2, 1, 1. }, { 1, 2, 1. } } },
+        { "three filaments", { { 1, 2, 1. }, { 2, 3, 1. }, { 3, 3, 1. } } },
+    };
+    for (const auto &[name, plain] : plates)
+        for (int mode = 0; mode < 3; ++mode)
+            for (int set = 0; set < 3; ++set) {
+                std::vector<Part> parts = plain;
+                if (set != 1)
+                    parts[0].with({ { "obj_pressure_advance", "0.05" } });
+                if (set != 0)
+                    parts[1].with({ { "obj_pressure_advance", "0.06" }, { "obj_retraction_length", "2.5" } });
+                DYNAMIC_SECTION(name << (mode == 0 ? ", by layer" : mode == 1 ? ", by layer with a prime tower" : ", by object") << ", set on "
+                                     << (set == 0 ? "the first" : set == 1 ? "the second" : "both"))
+                {
+                    Options o;
+                    o.layer_retract    = true;
+                    o.pressure_advance = true;
+                    o.tower            = mode == 1;
+                    o.by_object        = mode == 2;
+                    const std::string gcode = slice_parts(parts, o);
+                    check_pressure_advance(gcode, parts);
+                    // With a prime tower the blocks are neutral only for parts with their own retraction or z-hop.
+                    if (!o.tower || set != 0)
+                        check_skipping_overrides(gcode, parts.size(), o);
+                    // By object the part's own changes stay in its blocks, as without the overrides.
+                    if (o.by_object)
+                        CHECK(changes_in_blocks(gcode) == changes_in_blocks(slice_parts(plain, o)));
+                }
+            }
+}
+
 TEST_CASE("Print by object keeps a part's own tool changes in its label blocks", "[ToolChangeSkip]")
 {
     // A skipped part must not make its many tool changes, only the last one.
@@ -820,6 +1104,83 @@ TEST_CASE("Skipping a part of a plate printed by object leaves the printing nozz
             }
 }
 
+TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own nozzle temperature and the others theirs", "[ToolChangeSkip][BambuPreCool][ObjectFilamentOverrides]")
+{
+    const std::vector<std::pair<const char *, std::vector<NozzlePart>>> plates = {
+        { "one filament each", { { 1, 1, 1.6, 20. }, { 2, 2, 1.6, 20. }, { 1, 1, 1.6, 20. } } },
+        { "two filaments in every part", { { 1, 2, 1.2 }, { 2, 1, 1. }, { 1, 2, 1. } } },
+        { "a third filament on top", { { 1, 2, 1.2, 12., 3 }, { 3, 3, 1. }, { 2, 2, 1. } } },
+        // By object: the first part's tool ordering starts with another filament than the start G-code loads.
+        { "two filaments, odd layers, then one each", { { 1, 2, 1. }, { 2, 2, 1. }, { 1, 1, 1. } } },
+        // Filament 3 prints the second part only: it has no change of its own, but shares its nozzle with filament 1.
+        { "a third filament in the second part only", { { 1, 1, 1. }, { 2, 3, 1. }, { 1, 2, 1. } } },
+    };
+    const std::vector<std::vector<int>> all_deltas = { { 10, 0, -10 }, { 0, 10, 0 }, { 10, 10, 0 } };
+    for (const char *printer : { "X1C", "H2D", "H2C" })
+        for (const auto &[name, plain] : plates)
+            for (int mode = 0; mode < 3; ++mode)
+                DYNAMIC_SECTION(printer << (mode == 0 ? ", by layer, " : mode == 1 ? ", by layer with a prime tower, " : ", by object, ") << name)
+                {
+                    const bool        one_nozzle = std::string(printer) == "X1C";
+                    const NozzlePlate plate{ printer, one_nozzle ? std::vector<int>{ 2, 2, 2 } : std::vector<int>{ 1, 2, 1 }, mode == 2, mode == 1 };
+                    const std::string without = slice_nozzle_parts(plain, plate);
+                    for (const std::vector<int> &deltas : all_deltas) {
+                        INFO("deltas " << deltas[0] << " " << deltas[1] << " " << deltas[2]);
+                        std::vector<NozzlePart> parts = plain;
+                        for (size_t i = 0; i < parts.size(); ++i)
+                            if (deltas[i] != 0)
+                                parts[i].overrides.set_deserialize_strict({ { "obj_nozzle_temperature_delta", deltas[i] }, { "obj_temperature_change_in_layers", "1" } });
+                        const std::string gcode = slice_nozzle_parts(parts, plate);
+                        check_own_temperatures(gcode, without, deltas, plate, plate.by_object);
+                        check_nozzle_temperatures(gcode, parts.size(), plate);
+                    }
+                }
+}
+
+TEST_CASE("A part's own nozzle temperature is on top of the first layer's when the other layers have 0", "[BambuPreCool][ObjectFilamentOverrides][slow]")
+{
+    // "Other layers" of 0 keeps the first layer's temperature. The print has to be the one with that temperature typed in, the
+    // pre-heats of the idle nozzle included. Every filament has a part's change here: by object the second part's, by layer the
+    // same one in every part (it then goes for the whole plate).
+    const auto commands = [](const std::string &gcode) {
+        std::vector<std::string> out;
+        std::istringstream       in(gcode);
+        bool                     started = false; // the shipped start G-code reads nozzle_temperature by itself
+        for (std::string line; std::getline(in, line);) {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            // The X1C's start G-code has no end marker.
+            started |= line.rfind("; MACHINE_START_GCODE_END", 0) == 0 || line.rfind("; CHANGE_LAYER", 0) == 0;
+            if (started && !line.empty() && line[0] != ';')
+                out.push_back(line);
+        }
+        return out;
+    };
+    for (const char *printer : { "X1C", "H2D", "H2C", "H3C" })
+        for (int mode = 0; mode < 4; ++mode)
+            DYNAMIC_SECTION(printer << (mode == 0 ? ", by layer" : mode == 1 ? ", by layer with a prime tower" : mode == 2 ? ", by object" : ", by object, a tower for each part"))
+            {
+                NozzlePlate plate{ printer, std::string(printer).rfind("H2", 0) == 0 ? std::vector<int>{ 1, 2 } : std::vector<int>{ 2, 2 }, mode >= 2, mode == 1 };
+                plate.object_towers = mode == 3;
+                std::vector<NozzlePart> parts{ { 1, 2, 1.2 }, { 2, 1, 1. }, { 1, 2, 1. } };
+                for (size_t i = 0; i < parts.size(); ++i)
+                    if (mode < 2 || i == 1)
+                        parts[i].overrides.set_deserialize_strict({ { "obj_nozzle_temperature_delta", 10 } });
+                plate.other_layers                   = 220; // as the preset's first layer
+                const std::vector<std::string> typed = commands(slice_nozzle_parts(parts, plate));
+                plate.other_layers                   = 0;
+                const std::vector<std::string> zero  = commands(slice_nozzle_parts(parts, plate));
+                REQUIRE(typed.size() > 1000);
+                CHECK(std::any_of(typed.begin(), typed.end(), [](const std::string &l) { return l.rfind("M10", 0) == 0 && l.find("S230") != std::string::npos; }));
+                size_t i = 0;
+                while (i < zero.size() && i < typed.size() && zero[i] == typed[i])
+                    ++i;
+                INFO("command " << i << ": \"" << (i < zero.size() ? zero[i] : "") << "\" instead of \"" << (i < typed.size() ? typed[i] : "") << "\"");
+                CHECK(i == typed.size());
+                CHECK(zero.size() == typed.size());
+            }
+}
+
 TEST_CASE("One object on a plate for two nozzles: no temperature is set twice", "[ToolChangeSkip][BambuPreCool]")
 {
     // Nothing is left to print when it is skipped: its G-code stays as it was.
@@ -847,6 +1208,47 @@ TEST_CASE("Skipping a part of a Bambu plate leaves the other parts their fans", 
                     NozzlePlate plate{ printer, { 1, std::string(printer) == "H2D" ? 2 : 1 }, mode == 2, mode == 1 };
                     plate.second_abs = true;
                     check_fans(slice_nozzle_parts(parts, plate), parts.size());
+                }
+}
+
+TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own fan speeds and the others theirs", "[ToolChangeSkip][Fan][ObjectFilamentOverrides]")
+{
+    // The speeds of a fan (part fan "1", auxiliary fan "2") while a part prints.
+    const auto speeds_of = [](const std::vector<FanState> &states, const std::string &part, const std::string &fan) {
+        std::set<int> out;
+        for (const FanState &x : states)
+            if (auto it = x.fans.find(fan); x.part == part && it != x.fans.end())
+                out.insert(it->second);
+        return out;
+    };
+    const std::vector<std::pair<const char *, std::vector<NozzlePart>>> plates = {
+        { "one filament each", { { 1, 1, 2.4 }, { 2, 2, 3. }, { 1, 1, 2. } } },
+        { "two filaments in some parts", { { 1, 2, 2.4 }, { 2, 2, 3. }, { 1, 1, 2. } } },
+    };
+    for (const char *printer : { "X1C", "P2S", "H2D", "H3C" })
+        for (const auto &[name, plain] : plates)
+            for (int mode = 0; mode < 3; ++mode)
+                DYNAMIC_SECTION(printer << (mode == 0 ? ", by layer, " : mode == 1 ? ", by layer with a prime tower, " : ", by object, ") << name)
+                {
+                    std::vector<NozzlePart> parts = plain;
+                    // 22 % and 37 % are no speed of the filaments: 56 and 94 of 255. The third part keeps the filament's.
+                    parts[0].overrides.set_deserialize_strict({ { "obj_additional_cooling_fan_speed", "22" }, { "obj_fan_min_speed", "37" }, { "obj_fan_max_speed", "37" } });
+                    parts[1].overrides.set_deserialize_strict({ { "obj_fan_max_speed", "51" }, { "obj_fan_min_speed", "51" } });
+                    NozzlePlate plate{ printer, { 1, std::string(printer) == "H2D" ? 2 : 1 }, mode == 2, mode == 1 };
+                    plate.second_abs        = true;
+                    const std::string gcode = slice_nozzle_parts(parts, plate);
+                    const auto        full  = run_fans(read_lines(gcode), "");
+                    CHECK(speeds_of(full, PART_NAMES[0], "1").count(int(255. * 0.37)) == 1);
+                    CHECK(speeds_of(full, PART_NAMES[1], "1").count(int(255. * 0.51)) == 1);
+                    for (const char *part : { PART_NAMES[1], PART_NAMES[2] }) {
+                        CHECK(speeds_of(full, part, "1").count(int(255. * 0.37)) == 0);
+                        CHECK(speeds_of(full, part, "2").count(int(255. * 0.22)) == 0);
+                    }
+                    CHECK(speeds_of(full, PART_NAMES[0], "1").count(int(255. * 0.51)) == 0);
+                    CHECK(speeds_of(full, PART_NAMES[2], "1").count(int(255. * 0.51)) == 0);
+                    if (const std::set<int> aux = speeds_of(full, PART_NAMES[0], "2"); std::any_of(aux.begin(), aux.end(), [](int s) { return s > 0; }))
+                        CHECK(aux.count(int(255. * 0.22)) == 1);
+                    check_fans(gcode, parts.size());
                 }
 }
 

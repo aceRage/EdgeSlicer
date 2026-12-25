@@ -5,6 +5,8 @@
 #include "../PrintConfig.hpp"
 #include "GCodeProcessor.hpp"
 #include "../ConsistentLayerTime.hpp"
+#include "ObjectFilamentOverrides.hpp"
+#include <array>
 #include <map>
 #include <set>
 #include <utility>
@@ -35,6 +37,9 @@ public:
     // Per-nozzle process P4: the filament each G-code tool prints when the G-code names assigned tools
     // (output_tool_filaments); a T<n> is read back as that filament.
     void        set_output_tool_filaments(std::vector<int> tool_filaments) { m_output_tool_filaments = std::move(tool_filaments); }
+    // Object filament overrides PR 2: leave the object flow-cap tag lines in the output for LayerTimeSpeedSmoothingFilter
+    // (it reads and drops them) instead of dropping them here.
+    void        set_keep_object_max_volumetric_speed_tags(bool keep) { m_keep_obj_max_vol_tags = keep; }
     // Mixed first slab (review S7): per filament (0-based), the layer ids above the first on which its bed slab is
     // extruded; its fans count those as layer 0. Set before the layers are processed; empty without a bed slab.
     void        set_first_layer_phase_layer_ids(std::map<unsigned int, std::set<size_t>> layer_ids) { m_first_layer_phase_layer_ids = std::move(layer_ids); }
@@ -46,6 +51,11 @@ public:
     std::string consistent_layer_time_summary() const;
     // The automatic target's plan, once the last layer is in; nullptr with a manual target or the mode off.
     const ConsistentLayerTimeAutoPlan *consistent_layer_time_auto_plan() const { return m_clt_auto_done ? &m_clt_plan : nullptr; }
+    // Object filament overrides PR 6 (D9): the object visits on which an auxiliary fan override was in force (each start
+    // of such a visit: an object fan tag that turns one on or changes its value), and their time in all (s), as the
+    // layers were written. Only on a printer with an auxiliary fan; read after the last layer.
+    size_t      object_aux_fan_visits() const { return m_obj_aux_visits; }
+    double      object_aux_fan_visit_time() const { return m_obj_aux_visit_time; }
     // Orca #17540: remembers the motion limits that G-code outside the layers sets, such as the start G-code,
     // to time the layers.
     void        remember_motion_settings(const std::string &gcode);
@@ -172,6 +182,25 @@ private:
     float                       m_parse_layer_height { 0.f };
     // Edge (consistent layer time PR 4): the parse is between the time tower's CLT_PACE tags.
     bool                        m_parse_pace { false };
+    // Object filament overrides PR 2: the flow cap (mm3/s) of the object the parse is in, from its tag; < 0 = the
+    // filament's. GCode writes the tag again on each layer that starts inside such an object, so it resets per parse.
+    float                       m_parse_obj_max_vol { -1.f };
+    bool                        m_keep_obj_max_vol_tags { false };
+    // Object filament overrides PR 3: the fan values of the last object fan tag (ObjectFilamentOverrides::FAN_TAG): part
+    // fan min, max, fan-speed layer time, aux fan, optional aux fan; -1 = the filament's own. Kept from layer to layer
+    // like the fan speeds themselves (GCode writes a tag only when they change); reset() puts the filament's back.
+    // PR 4: also the role fans, the first layers' fan and the slowdown values (ObjectFilamentOverrides::FanValue).
+    // The parse starts from these values too: they are the ones in force when the layer starts (the previous layer
+    // was written, so every tag of it was read).
+    std::array<float, ObjectFilamentOverrides::FAN_VALUES> m_obj_fan {};
+    // PR 4: the longest object fan-speed layer time or slowdown layer time in force during the parse; < 0 = none.
+    float                       m_parse_obj_threshold { -1.f };
+    // A tag set some fan value: M624 (Bambu skippable object) then writes the fans in force again.
+    bool                        m_obj_fan_seen { false };
+    // PR 6 (D9): an auxiliary fan override is in force (m_obj_fan), and the visits / time counted while one was.
+    bool                        m_obj_aux_on { false };
+    size_t                      m_obj_aux_visits { 0 };
+    double                      m_obj_aux_visit_time { 0. };
 
     // Edge (consistent layer time PR 7). The mode acts (a manual target above 0, or the automatic target).
     bool                        m_clt_acts { false };

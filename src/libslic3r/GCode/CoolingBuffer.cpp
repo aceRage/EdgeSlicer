@@ -5,6 +5,7 @@
 #include "../ConsistentLayerTime.hpp"
 #include "../ExtrusionEntity.hpp"
 #include "MinLayerTimePause.hpp"
+#include "ObjectFilamentOverrides.hpp"
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/algorithm/string/trim.hpp>
@@ -129,6 +130,10 @@ void CoolingBuffer::reset(const Vec3d &position)
     m_current_fan_speed = -1;
     m_fan_speed_unknown = false;
     m_last_layer_slowed_down = false;
+    // Object filament overrides PR 3: the filament's own fans (GCode forgets its last fan tag at the same reset).
+    m_obj_fan.fill(-1.f);
+    // PR 6: no auxiliary fan override in force; the counts go on.
+    m_obj_aux_on = false;
 }
 
 struct CoolingLine
@@ -167,6 +172,10 @@ struct CoolingLine
         TYPE_MIN_LAYER_PAUSE           = 1 << 22,
         // Bambu Studio 02.09.02.62: M624, the start of an object the printer may skip (pre_start_fan_time).
         TYPE_OBJECT_START              = 1 << 23,
+        // Object filament overrides PR 2: an object's flow-cap tag, dropped from the output.
+        TYPE_OBJ_MAX_VOL               = 1 << 24,
+        // Object filament overrides PR 3: an object's fan tag, dropped from the output.
+        TYPE_OBJ_FAN                   = 1 << 25,
     };
 
     CoolingLine(unsigned int type, size_t  line_start, size_t  line_end) :
@@ -211,6 +220,8 @@ struct CoolingLine
     // support body) the mode may retime, and the filament the block extrudes (mm of E), for its volumetric cap.
     bool    clt_eligible { false };
     float   extruded { 0.f };
+    // Object filament overrides PR 2: the flow cap (mm3/s) of the object this block belongs to; < 0 = the filament's.
+    float   obj_max_vol { -1.f };
     // Edge (consistent layer time PR 4): a time tower move between the CLT_PACE tags that sets its own feed rate and
     // extrudes: the mode slows these down (and nothing else of the tower) to spend the time a layer lacks.
     bool    clt_pace { false };
@@ -834,7 +845,49 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
     }
 
     unsigned int      current_extruder  = m_current_extruder;
-    PerExtruderAdjustments *adjustment  = &per_extruder_adjustments[map_extruder_to_per_extruder_adjustment[current_extruder]];
+    // Object filament overrides PR 4: the slowdown values of the object the parse is in (min layer time, min speed,
+    // don't slow outer walls, slow down at all; -1 = the filament's), from its fan tag. An object with its own values
+    // gets an adjustment of its own per filament (a slowdown group), so the slowdown sorts it by its own minimum
+    // layer time like another filament. All -1 = the filament's adjustment, as without overrides. Ignored while
+    // consistent layer time acts (design 7.6): that mode keeps the filament's adjustments.
+    using OFO = ObjectFilamentOverrides;
+    constexpr size_t n_slow = OFO::FAN_VALUES - OFO::FAN_SLOWDOWN_FIRST;
+    const bool       obj_slowdown = ! m_clt_acts;
+    std::array<float, n_slow> parse_slow;
+    parse_slow.fill(-1.f);
+    const auto take_obj_values = [this, obj_slowdown, &parse_slow](const std::array<float, OFO::FAN_VALUES> &values) {
+        m_parse_obj_threshold = std::max(m_parse_obj_threshold, values[OFO::FAN_LAYER_TIME]);
+        if (obj_slowdown) {
+            std::copy(values.begin() + OFO::FAN_SLOWDOWN_FIRST, values.end(), parse_slow.begin());
+            m_parse_obj_threshold = std::max(m_parse_obj_threshold, values[OFO::FAN_SLOW_DOWN_LAYER_TIME]);
+        }
+    };
+    m_parse_obj_threshold = -1.f;
+    take_obj_values(m_obj_fan);
+    struct ObjSlowdownGroup { unsigned int extruder; std::array<float, n_slow> values; size_t index; };
+    std::vector<ObjSlowdownGroup> obj_slowdown_groups;
+    // The adjustment of `extruder` for the slowdown values in force.
+    const auto adjustment_index = [&](unsigned int extruder) -> size_t {
+        const size_t base = map_extruder_to_per_extruder_adjustment[extruder];
+        if (std::all_of(parse_slow.begin(), parse_slow.end(), [](float v) { return v < 0.f; }))
+            return base;
+        for (const ObjSlowdownGroup &group : obj_slowdown_groups)
+            if (group.extruder == extruder && group.values == parse_slow)
+                return group.index;
+        PerExtruderAdjustments adj;
+        const PerExtruderAdjustments &filament = per_extruder_adjustments[base];
+        adj.extruder_id               = filament.extruder_id;
+        adj.slow_down_layer_time      = parse_slow[0] >= 0.f ? parse_slow[0] : filament.slow_down_layer_time;
+        adj.slow_down_min_speed       = parse_slow[1] >= 0.f ? parse_slow[1] : filament.slow_down_min_speed;
+        adj.dont_slow_down_outer_wall = parse_slow[2] >= 0.f ? parse_slow[2] > 0.5f : filament.dont_slow_down_outer_wall;
+        adj.cooling_slow_down_enabled = parse_slow[3] >= 0.f ? parse_slow[3] > 0.5f : filament.cooling_slow_down_enabled;
+        per_extruder_adjustments.emplace_back(std::move(adj));
+        obj_slowdown_groups.push_back({ extruder, parse_slow, per_extruder_adjustments.size() - 1 });
+        return per_extruder_adjustments.size() - 1;
+    };
+    // The index is kept with the pointer: a new group may move the vector.
+    size_t                  adjustment_idx = adjustment_index(current_extruder);
+    PerExtruderAdjustments *adjustment     = &per_extruder_adjustments[adjustment_idx];
     const char       *line_start = gcode.c_str();
     const char       *line_end   = line_start;
     // Index of an existing CoolingLine of the current adjustment, which holds the feedrate setting command
@@ -849,6 +902,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
     std::string layer_start_setup = this->timer_setup(current_extruder, current_pos);
     m_timed_from = std::string::npos;
     m_parse_pace = false;
+    m_parse_obj_max_vol = -1.f;
     // Bambu Studio 2.9.1 (GCodeEditor.cpp:143, 216, 298-301): walls of circles under the auto circle
     // compensation ("; Slow Down Start" .. "; Slow Down End") keep their speed, which the compensation
     // coefficients were measured at; the layer-time slowdown leaves them alone.
@@ -864,6 +918,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
         if (*line_end == '\n')
             ++ line_end;
         CoolingLine line(0, line_start - gcode.c_str(), line_end - gcode.c_str());
+        line.obj_max_vol = m_parse_obj_max_vol;
         // Edge (min_layer_time_pause): the park-and-return block is one opaque line. It takes no time here (the
         // dwell is decided from the layer time) and returns to where it started, so the position is unchanged.
         if (boost::starts_with(sline, MinLayerTimePause::START_TAG)) {
@@ -880,6 +935,30 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 adjustment->lines.emplace_back(std::move(line));
                 continue;
             }
+        }
+        // Object filament overrides PR 2: the flow cap of the object the following blocks belong to.
+        if (boost::starts_with(sline, ObjectFilamentOverrides::MAX_VOLUMETRIC_SPEED_TAG)) {
+            m_parse_obj_max_vol = float(atof_decimal_point(std::string_view(sline).substr(strlen(ObjectFilamentOverrides::MAX_VOLUMETRIC_SPEED_TAG))));
+            if (! m_keep_obj_max_vol_tags) {
+                line.type = CoolingLine::TYPE_OBJ_MAX_VOL;
+                adjustment->lines.emplace_back(std::move(line));
+            }
+            continue;
+        }
+        // Object filament overrides PR 3: the fans of the object the following lines belong to. Read when the layer is
+        // written (apply_layer_cooldown()), never here: a layer may be parsed more than once.
+        // PR 4: the parse does read the slowdown values (and the longest layer time), into its own state.
+        if (boost::starts_with(sline, ObjectFilamentOverrides::FAN_TAG)) {
+            line.type = CoolingLine::TYPE_OBJ_FAN;
+            adjustment->lines.emplace_back(std::move(line));
+            take_obj_values(OFO::parse_fan_tag(std::string_view(sline).substr(strlen(OFO::FAN_TAG))));
+            const size_t index = adjustment_index(current_extruder);
+            if (index != adjustment_idx)
+                // Another slowdown group: a speed block of the previous one ends here.
+                active_speed_modifier = size_t(-1);
+            adjustment_idx = index;
+            adjustment     = &per_extruder_adjustments[adjustment_idx];
+            continue;
         }
         this->remember_motion_setting(sline);
         // Edge (consistent layer time PR 4): the time tower's paced loops.
@@ -1056,7 +1135,9 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                         // Switch the tool.
                         line.type        = CoolingLine::TYPE_SET_TOOL;
                         current_extruder = new_extruder;
-                        adjustment       = &per_extruder_adjustments[map_extruder_to_per_extruder_adjustment[current_extruder]];
+                        // Object filament overrides PR 4: the new filament's slowdown group for the values in force.
+                        adjustment_idx   = adjustment_index(current_extruder);
+                        adjustment       = &per_extruder_adjustments[adjustment_idx];
                         changed_filament |= ! layer_had_extrusion;
                     }
                 } else {
@@ -1335,7 +1416,7 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
     std::vector<Eligible> eligible;
     for (PerExtruderAdjustments &adj : per_extruder_adjustments) {
         const unsigned int filament = adj.extruder_id;
-        const double       max_vol  = get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
+        const double       filament_max_vol = get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
         const double       diameter = m_config.filament_diameter.get_at(filament);
         const double       area     = 0.25 * PI * diameter * diameter;
         // Edge: the filament's own speed limit (mm/s, 0 = none) caps a speed-up too.
@@ -1348,6 +1429,8 @@ float CoolingBuffer::consistent_layer_time(const std::string &gcode, std::vector
             if (adj.slow_down_min_speed > 0.f && line.feedrate <= adj.slow_down_min_speed + 1e-3f)
                 continue;
             float cap = FLT_MAX;
+            // Object filament overrides PR 2: an object's own flow cap replaces the filament's (0 = no cap).
+            const double max_vol = line.obj_max_vol >= 0.f ? double(line.obj_max_vol) : filament_max_vol;
             if (max_vol > 0. && area > 0. && line.extruded > 0.f) {
                 const double mm3_per_mm = double(line.extruded) * area / double(line.length);
                 if (mm3_per_mm > 0.)
@@ -1577,6 +1660,8 @@ float CoolingBuffer::slow_down_layer(const std::string &gcode, std::vector<PerEx
     for (const unsigned int extruder_id : m_extruder_ids)
         longest_threshold = std::max({ longest_threshold, float(m_config.fan_cooling_layer_time.get_at(extruder_id)),
                                        float(m_config.slow_down_layer_time.get_at(extruder_id)) });
+    // Object filament overrides PR 4: and an object's own fan-speed or slowdown layer time (-1 without one).
+    longest_threshold = std::max(longest_threshold, m_parse_obj_threshold);
     // Edge (min_layer_time_pause): the pause's layer time is a threshold too.
     for (const PerExtruderAdjustments &adj : per_extruder_adjustments)
         for (const CoolingLine &line : adj.lines)
@@ -1696,33 +1781,44 @@ std::string CoolingBuffer::apply_layer_cooldown(
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
         &ironing_fan_control, &ironing_fan_speed, &pre_start_overhang_fan_time
-    ](bool immediately_apply) {
+    ](bool immediately_apply, bool defer_part_fan = false) {
 #define EXTRUDER_CONFIG(OPT) m_config.OPT.get_at(m_current_extruder)
         // Mixed first slab (review S7, deviates from Bambu Studio): a filament whose bed slab is extruded on this layer
         // still prints its first layer, so its fans count it as layer 0.
         const size_t layer_id = this->fan_layer_id(sliced_layer_id);
-        float fan_min_speed = get_value_at(m_config, m_config.fan_min_speed, ConfigFlowDomain::Filament, m_current_extruder);
+        // Object filament overrides PR 3: an object's fan value in force (m_obj_fan, from its tag) replaces the
+        // filament's. The rules around it (first layers, first-layer speed, ramp) stay the filament's.
+        const auto obj_fan = [this](size_t i, double filament_value) {
+            return m_obj_fan[i] >= 0.f ? double(m_obj_fan[i]) : filament_value;
+        };
+        float fan_min_speed = float(obj_fan(0, get_value_at(m_config, m_config.fan_min_speed, ConfigFlowDomain::Filament, m_current_extruder)));
         float fan_speed_new = EXTRUDER_CONFIG(reduce_fan_stop_start_freq) ? fan_min_speed : 0;
-        int close_fan_the_first_x_layers = EXTRUDER_CONFIG(close_fan_the_first_x_layers);
+        // PR 4: the object's "No cooling for the first" layers too (plate layers); the auxiliary fan follows it where it
+        // follows the part fan's.
+        using OFO = ObjectFilamentOverrides;
+        const auto obj_int = [&obj_fan](size_t i, int filament_value) {
+            return int(std::floor(obj_fan(i, double(filament_value)) + 0.5));
+        };
+        int close_fan_the_first_x_layers = obj_int(OFO::FAN_FIRST_LAYERS, EXTRUDER_CONFIG(close_fan_the_first_x_layers));
         // Bambu Studio 02.09.01.70 (GCodeEditor.cpp:469-479): each auxiliary fan has its own early layers, early speed
         // and ramp, independent of the part cooling fan. EDGE: close_additional_fan_first_x_layers = -1 follows the part
         // fan's "No cooling for the first" (aux_fan_initial_layers), which is what the auxiliary fan did before.
         std::vector<int> aux_fan_speed_new(m_aux_fan_slots.size(), 0);
         for (size_t i = 0; i < m_aux_fan_slots.size(); ++i) {
             if (m_aux_fan_slots[i].optional)
-                aux_fan_speed_new[i] = calc_aux_fan_speed(layer_id, EXTRUDER_CONFIG(optional_cooling_fan_speed),
+                aux_fan_speed_new[i] = calc_aux_fan_speed(layer_id, int(obj_fan(4, EXTRUDER_CONFIG(optional_cooling_fan_speed)) + 0.5),
                                                           int(EXTRUDER_CONFIG(first_x_layer_optional_fan_speed)),
                                                           EXTRUDER_CONFIG(close_optional_fan_first_x_layers),
                                                           EXTRUDER_CONFIG(optional_fan_full_speed_layer));
             else
                 aux_fan_speed_new[i] = calc_aux_fan_speed(layer_id,
-                                                          int(get_value_at(m_config, m_config.additional_cooling_fan_speed, ConfigFlowDomain::Filament, m_current_extruder)),
+                                                          int(obj_fan(3, get_value_at(m_config, m_config.additional_cooling_fan_speed, ConfigFlowDomain::Filament, m_current_extruder)) + 0.5),
                                                           int(EXTRUDER_CONFIG(first_x_layer_fan_speed)),
                                                           aux_fan_initial_layers(EXTRUDER_CONFIG(close_additional_fan_first_x_layers), close_fan_the_first_x_layers),
                                                           EXTRUDER_CONFIG(additional_fan_full_speed_layer));
         }
         // Is the fan speed ramp enabled?
-        int full_fan_speed_layer = EXTRUDER_CONFIG(full_fan_speed_layer);
+        int full_fan_speed_layer = obj_int(OFO::FAN_FULL_SPEED_LAYER, EXTRUDER_CONFIG(full_fan_speed_layer));
         // ORCA: explicit per-filament first-layer override (-1 = disabled, 0-100 = forced PWM percent on layer 0).
         // The override is only honoured when the "No cooling for the first" gate is 0; otherwise the gate would
         // force layers 1..N-1 to zero while the override sets layer 0 to a non-zero value, which is confusing
@@ -1730,7 +1826,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
         // legacy profiles loaded with both set are neutralised at the slicer level.
         int initial_layer_fan_speed = EXTRUDER_CONFIG(initial_layer_fan_speed);
         const bool has_initial_layer_override = initial_layer_fan_speed >= 0 && close_fan_the_first_x_layers <= 0;
-        supp_interface_fan_speed = EXTRUDER_CONFIG(support_material_interface_fan_speed);
+        supp_interface_fan_speed = obj_int(OFO::FAN_SUPPORT_INTERFACE, EXTRUDER_CONFIG(support_material_interface_fan_speed));
 
         // ORCA: previously a silent override forced `close_fan_the_first_x_layers` from 0 up to 1 whenever a ramp
         // was configured (`full_fan_speed_layer > 0`), so the first printed layer always had the fan disabled.
@@ -1754,9 +1850,12 @@ std::string CoolingBuffer::apply_layer_cooldown(
             ironing_fan_control         = false;
             // The auxiliary fans keep their own speeds (independent of the part-cooling override).
         } else if (int(layer_id) >= close_fan_the_first_x_layers) {
-            float   fan_max_speed             = get_value_at(m_config, m_config.fan_max_speed, ConfigFlowDomain::Filament, m_current_extruder);
-            float slow_down_layer_time = float(EXTRUDER_CONFIG(slow_down_layer_time));
-            float fan_cooling_layer_time      = float(EXTRUDER_CONFIG(fan_cooling_layer_time));
+            float   fan_max_speed             = float(obj_fan(1, get_value_at(m_config, m_config.fan_max_speed, ConfigFlowDomain::Filament, m_current_extruder)));
+            // PR 4: the object's minimum layer time is its max-fan threshold too (not while consistent layer time acts,
+            // which ignores the object's slowdown values).
+            float slow_down_layer_time = float(m_clt_acts ? EXTRUDER_CONFIG(slow_down_layer_time) :
+                                                            obj_fan(OFO::FAN_SLOW_DOWN_LAYER_TIME, EXTRUDER_CONFIG(slow_down_layer_time)));
+            float fan_cooling_layer_time      = float(obj_fan(2, EXTRUDER_CONFIG(fan_cooling_layer_time)));
             //BBS: always enable the fan speed interpolation according to layer time
             //if (EXTRUDER_CONFIG(cooling)) {
                 if (layer_time < slow_down_layer_time) {
@@ -1769,7 +1868,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
                     fan_speed_new = int(floor(t * fan_min_speed + (1. - t) * fan_max_speed) + 0.5);
                 }
             //}
-            overhang_fan_speed   = EXTRUDER_CONFIG(overhang_fan_speed);
+            // PR 4: the object's role fan speeds replace the filament's.
+            overhang_fan_speed   = obj_int(OFO::FAN_OVERHANG, EXTRUDER_CONFIG(overhang_fan_speed));
             if (int(layer_id) >= close_fan_the_first_x_layers && int(layer_id) + 1 < full_fan_speed_layer) {
                 if (has_initial_layer_override && close_fan_the_first_x_layers == 0 && full_fan_speed_layer > 1) {
                     // ORCA: Option-B anchored ramp. When the first-layer override is configured and there's
@@ -1791,13 +1891,13 @@ std::string CoolingBuffer::apply_layer_cooldown(
                     overhang_fan_speed = std::clamp(int(float(overhang_fan_speed) * factor + 0.5f), 0, 255);
                 }
             }
-            supp_interface_fan_speed = EXTRUDER_CONFIG(support_material_interface_fan_speed);
+            supp_interface_fan_speed = obj_int(OFO::FAN_SUPPORT_INTERFACE, EXTRUDER_CONFIG(support_material_interface_fan_speed));
             supp_interface_fan_control = supp_interface_fan_speed >= 0;
 
             overhang_fan_control = overhang_fan_speed > fan_speed_new;
             
             // ORCA: Add support for separate internal bridge fan speed control
-            internal_bridge_fan_speed   = EXTRUDER_CONFIG(internal_bridge_fan_speed);
+            internal_bridge_fan_speed   = obj_int(OFO::FAN_INTERNAL_BRIDGE, EXTRUDER_CONFIG(internal_bridge_fan_speed));
             internal_bridge_fan_control = internal_bridge_fan_speed >=0;
             
             if( internal_bridge_fan_speed < 0 ) { // ORCA: Backwards compatibility setting for Orca internal bridge fan speed setting - if set at -1 (which is the default) use the overhang fan speed settings.
@@ -1806,7 +1906,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
             }
 
             // ORCA: Add support for ironing fan speed control
-            ironing_fan_speed   = EXTRUDER_CONFIG(ironing_fan_speed);
+            ironing_fan_speed   = obj_int(OFO::FAN_IRONING, EXTRUDER_CONFIG(ironing_fan_speed));
             ironing_fan_control = ironing_fan_speed >= 0;
 #undef EXTRUDER_CONFIG
             
@@ -1825,7 +1925,11 @@ std::string CoolingBuffer::apply_layer_cooldown(
         // still running at the previous filament's overhang speed. Restore the base speed before
         // emitting G-code for the new tool in that case.
         // EDGE: also when tool change G-code may have set the fan (see m_fan_speed_unknown).
-        if (fan_speed_new != m_fan_speed ||
+        if (defer_part_fan) {
+            // Object filament overrides PR 3: at an object's fan tag the caller writes the part fan (need_set_fan), so a
+            // role fan region keeps its speed and an unchanged speed writes nothing.
+            m_fan_speed = int(fan_speed_new);
+        } else if (fan_speed_new != m_fan_speed ||
             (immediately_apply && (m_current_fan_speed != fan_speed_new || m_fan_speed_unknown))) {
             m_fan_speed = fan_speed_new;
             m_current_fan_speed = fan_speed_new;
@@ -1851,6 +1955,43 @@ std::string CoolingBuffer::apply_layer_cooldown(
 
     const char         *pos               = gcode.c_str();
     int                 current_feedrate  = 0;
+    // Object filament overrides PR 3: an object's fan tag (or the filament's again) sets m_obj_fan; true when it changed.
+    const auto read_obj_fan_tag = [this, &gcode](const CoolingLine &line) {
+        std::string_view text(gcode.c_str() + line.line_start, line.line_end - line.line_start);
+        text.remove_prefix(std::min(text.size(), strlen(ObjectFilamentOverrides::FAN_TAG)));
+        while (! text.empty() && (text.back() == '\n' || text.back() == '\r'))
+            text.remove_suffix(1);
+        const std::array<float, ObjectFilamentOverrides::FAN_VALUES> values = ObjectFilamentOverrides::parse_fan_tag(text);
+        if (values == m_obj_fan)
+            return false;
+        // PR 6 (D9): a visit with an auxiliary fan override starts where one comes into force or changes its value, on a
+        // printer that has that fan.
+        using OFO = ObjectFilamentOverrides;
+        const auto aux_set = [this](const std::array<float, OFO::FAN_VALUES> &v) {
+            return std::any_of(m_aux_fan_slots.begin(), m_aux_fan_slots.end(), [&v](const AuxFanSlot &slot) {
+                return v[slot.optional ? OFO::FAN_OPTIONAL_AUX : OFO::FAN_AUX] >= 0.f;
+            });
+        };
+        const bool aux_on = aux_set(values);
+        if (aux_on && (! m_obj_aux_on || values[OFO::FAN_AUX] != m_obj_fan[OFO::FAN_AUX] ||
+                       values[OFO::FAN_OPTIONAL_AUX] != m_obj_fan[OFO::FAN_OPTIONAL_AUX]))
+            ++ m_obj_aux_visits;
+        m_obj_aux_on = aux_on;
+        m_obj_fan = values;
+        // PR 4: fan values only; slowdown values alone write no fan lines after M624.
+        m_obj_fan_seen |= std::any_of(values.begin(), values.begin() + ObjectFilamentOverrides::FAN_SLOWDOWN_FIRST,
+                                      [](float v) { return v >= 0.f; });
+        return true;
+    };
+    // PR 3: a fan tag before the layer's first extrusion and tool change is in force from the layer's start, so the
+    // layer's first fan commands are the object's (no filament speed written just to be replaced).
+    for (const CoolingLine *line : lines) {
+        if ((line->type & (CoolingLine::TYPE_SET_TOOL | CoolingLine::TYPE_FORCE_RESUME_FAN | CoolingLine::TYPE_ADJUSTABLE |
+                           CoolingLine::TYPE_EXTERNAL_PERIMETER)) || line->extruded > 0.f)
+            break;
+        if (line->type & CoolingLine::TYPE_OBJ_FAN)
+            read_obj_fan_tag(*line);
+    }
     change_extruder_set_fan(true);
 
     // Orca: Reduce set fan commands by deferring the GCodeWriter::set_fan calls. Inspired by SuperSlicer
@@ -1881,6 +2022,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
 
     for (size_t line_idx = 0; line_idx < lines.size(); ++ line_idx) {
         const CoolingLine *line = lines[line_idx];
+        // Object filament overrides PR 6 (D9): the time spent with an auxiliary fan override in force.
+        if (m_obj_aux_on)
+            m_obj_aux_visit_time += double(line->time);
         if (pre_start_overhang_fan_time > 0.f && overhang_fan_control && overhang_fan_speed > m_fan_speed) {
             cumulative_time += line->time;
             search_index = std::max(search_index, line_idx);
@@ -1889,7 +2033,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
                    m_current_fan_speed < overhang_fan_speed && ! role_fan_active(); ++ search_index) {
                 const CoolingLine *ahead = lines[search_index];
                 // Not past a filament change: its G-code sets the fan itself (EDGE: nor past the tool change line).
-                if (ahead->type & (CoolingLine::TYPE_FORCE_RESUME_FAN | CoolingLine::TYPE_SET_TOOL))
+                // Object filament overrides PR 3: nor past an object's fan tag (another object's fans).
+                if (ahead->type & (CoolingLine::TYPE_FORCE_RESUME_FAN | CoolingLine::TYPE_SET_TOOL | CoolingLine::TYPE_OBJ_FAN))
                     break;
                 search_time += ahead->time;
                 if (ahead->type & CoolingLine::TYPE_OVERHANG_FAN_START) {
@@ -1995,11 +2140,27 @@ std::string CoolingBuffer::apply_layer_cooldown(
                     new_gcode += GCodeWriter::set_additional_fan(m_aux_fan_slots[i].gcode_index, m_aux_fan_speeds[i]);
         } else if (line->type & CoolingLine::TYPE_OBJECT_START) {
             new_gcode.append(line_start, line_end - line_start);
-            if (pre_started && m_current_fan_speed != -1)
+            // Object filament overrides PR 3: on a plate where an object sets its own fans, the fans in force are written
+            // again too: the object skipped before this one may have dropped its fan commands, the restore included.
+            if ((pre_started || m_obj_fan_seen) && m_current_fan_speed != -1)
                 new_gcode += GCodeWriter::set_fan(m_config.gcode_flavor, m_current_fan_speed, part_cooling_fan_min_pwm);
+            if (m_obj_fan_seen)
+                for (size_t i = 0; i < m_aux_fan_slots.size(); ++ i)
+                    if (m_aux_fan_speeds[i] != -1)
+                        new_gcode += GCodeWriter::set_additional_fan(m_aux_fan_slots[i].gcode_index, m_aux_fan_speeds[i]);
         }
         else if (line->type & CoolingLine::TYPE_EXTRUDE_END) {
             // Just remove this comment.
+        } else if (line->type & CoolingLine::TYPE_OBJ_MAX_VOL) {
+            // Object filament overrides PR 2: internal to the cooling pass.
+        } else if (line->type & CoolingLine::TYPE_OBJ_FAN) {
+            // Object filament overrides PR 3: the object's fans from here on (or the filament's again). The tag is dropped;
+            // the auxiliary fans are written at once where they change, the part fan below (need_set_fan) where its speed
+            // changes. GCode closed any role fan region before the tag.
+            if (read_obj_fan_tag(*line)) {
+                change_extruder_set_fan(true, true);
+                need_set_fan = true;
+            }
         } else if (line->type & CoolingLine::TYPE_MIN_LAYER_PAUSE) {
             // Edge (min_layer_time_pause): keep the block, with the dwell for the time the layer still lacks,
             // or drop it when the layer is long enough. Edge (consistent layer time PR 3): or as the mode decided.
