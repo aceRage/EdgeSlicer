@@ -1425,6 +1425,7 @@ struct Type2TowerPrint
     // The tower's wall on the first layer, without its brim, or the brim's outer loop, on the plate.
     Polygon first_layer_outline(bool brim) const
     {
+        REQUIRE_FALSE(print.get_fake_wipe_tower().conflict_wall.empty());
         Polygons loops;
         for (const Polyline &loop : print.get_fake_wipe_tower().conflict_wall.begin()->second)
             loops.emplace_back(loop.points);
