@@ -995,6 +995,10 @@ ToolResult perform(ToolContext& ctx, const Gesture& g)
         if (code != "view_changed" || run->landed.is_null())
             throw;
         ended = "the view was replaced before the gesture ended; the button was let go";
+    } catch (...) {
+        if (run->canvas != nullptr)
+            let_go_of(ctx, run, g);
+        throw;
     }
     try {
         return reply_to(ctx, run, g, ended);
