@@ -1269,3 +1269,59 @@ TEST_CASE("By object without a plate tower, flush into infill and objects change
     CHECK(slice("flush_into_objects") == off);
     CHECK(slice("flush_into_infill") == off);
 }
+
+// The same by layer, on a printer with a nozzle per filament: without the tower its tool changes purge nothing.
+TEST_CASE("By layer without a tower, flush into infill and objects changes no filament where no tool change purges", "[FlushInto]")
+{
+    // Extruding moves per tool and feature.
+    using Uses         = std::map<std::pair<int, std::string>, size_t>;
+    const auto uses_of = [](const std::string &gcode) {
+        Uses               out;
+        int                tool = 0;
+        std::string        type;
+        std::istringstream lines(gcode);
+        for (std::string line; std::getline(lines, line);) {
+            if (line.rfind(";TYPE:", 0) == 0)
+                type = line.substr(6);
+            else if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9')
+                tool = std::atoi(line.c_str() + 1);
+            else if (line.rfind("G1 ", 0) == 0 && line.find(" X") != std::string::npos && line.find(" E") != std::string::npos &&
+                     line.find(" E-") == std::string::npos && !type.empty() && type != "Custom")
+                ++out[{ tool, type }];
+        }
+        return out;
+    };
+    // One cube of two colours, or two cubes of one colour each.
+    const bool two_objects = GENERATE(false, true);
+    INFO((two_objects ? "two objects" : "one object"));
+    const auto slice = [&](const char *key) {
+        Print print;
+        Model model;
+        add_row(model, U1, two_objects ? std::vector<int>{ 1, 2 } : std::vector<int>{ 2 }, 60.);
+        if (two_objects)
+            model.objects.back()->config.set("wall_filament", 2);
+        DynamicPrintConfig cfg = machine_config(U1, false, false, false);
+        // One shell layer each, so the 1 mm cubes have sparse infill for a flush to take.
+        cfg.set_deserialize_strict({ { "flush_into_support", "0" }, { "sparse_infill_density", "20%" },
+                                     { "top_shell_layers", "1" }, { "bottom_shell_layers", "1" },
+                                     { "top_shell_thickness", "0" }, { "bottom_shell_thickness", "0" } });
+        if (key != nullptr)
+            cfg.set_deserialize_strict({ { key, "1" } });
+        process(print, model, cfg, U1);
+        REQUIRE_FALSE(print.has_wipe_tower());
+        return uses_of(Test::gcode(print));
+    };
+    const Uses off       = slice(nullptr);
+    size_t     moves[2]  = { 0, 0 }, sparse[2] = { 0, 0 };
+    for (const auto &[use, count] : off) {
+        REQUIRE(use.first < 2);
+        moves[use.first] += count;
+        if (use.second.find("Sparse infill") != std::string::npos)
+            sparse[use.first] += count;
+    }
+    CHECK(moves[0] > 0);
+    CHECK(moves[1] > 0);
+    CHECK(sparse[1] > 0);
+    CHECK(slice("flush_into_objects") == off);
+    CHECK(slice("flush_into_infill") == off);
+}
