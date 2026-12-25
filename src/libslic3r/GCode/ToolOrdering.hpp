@@ -512,7 +512,8 @@ private:
     const PrintConfig*         m_print_config_ptr = nullptr;
     const PrintObject*         m_print_object_ptr = nullptr;
     // Whether "flush into infill / objects / support" can act on this ordering, so an extrusion it may take needs no tool
-    // of its own. False for a copy printed in its own turn without the plate's tower: nothing is flushed into it.
+    // of its own. False without the plate's tower for a copy printed in its own turn, and by layer on a printer whose tool
+    // changes purge nothing: nothing is flushed into the print.
     bool                       m_flush_into_extrusions = true;
     // Ultra (dual-nozzle): non-const handle to the owning Print, set in the Print constructor so the
     // grouping compute can store its result. Null in the ByObject/PrintObject path (grouping is skipped
