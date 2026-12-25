@@ -607,8 +607,14 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
     // skipped there, and in the true-displacement view because the displaced surface rises *above*
     // the undisplaced overlay geometry and hides it exactly where the relief is strongest - in both
     // cases leaving an erase stroke with no visible effect until the next full preview rebuild.
-    if (show_paint_overlay && (use_shaded || use_true_preview))
+    if (show_paint_overlay && (use_shaded || use_true_preview)) {
+        // GLModel::render() re-sets "uniform_color" from the model's own colour just before drawing, so the
+        // tint is set on the model. Set for every draw: the color set can change without a new overlay.
+        ColorRGBA tint = ui_color_set() == UIColorSet::Default ? ColorRGBA(0.16f, 0.79f, 0.35f, 0.38f) : ui_colors().enforcer;
+        tint.a(0.38f);
+        m_paint_overlay_glmodel.set_color(tint);
         render_paint_overlay(m_paint_overlay_glmodel);
+    }
 
     // The UV editor's island selection, shown on the model. Polled here rather than pushed: the pane
     // changes its selection in its own mouse handling, and a compare of a few ints per frame is free.
@@ -1700,12 +1706,6 @@ void GLGizmoTextureDisplacement::rebuild_paint_overlay()
     init_data.reserve_indices(patch.indices.size() * 3);
     append_paint_patch(init_data, patch, displaced);
     m_paint_overlay_glmodel.init_from(std::move(init_data));
-    // GLModel::render() re-sets "uniform_color" from this field just before drawing, so the colour
-    // has to be set here rather than as a uniform at draw time.
-    ColorRGBA overlay = ui_color_set() == UIColorSet::Default ? ColorRGBA(0.16f, 0.79f, 0.35f, 0.38f) : ui_colors().enforcer;
-    if (ui_color_set() != UIColorSet::Default)
-        overlay.a(0.38f);
-    m_paint_overlay_glmodel.set_color(overlay);
 }
 
 void GLGizmoTextureDisplacement::render_paint_overlay(GLModel &overlay)
