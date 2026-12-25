@@ -92,6 +92,8 @@ set(lisbslic3r_sources
     Brim.cpp
     BrimEarsPoint.hpp
     Brim.hpp
+    BrimSkirtReach.cpp
+    BrimSkirtReach.hpp
     WallSampleIndex.cpp
     WallSampleIndex.hpp
     BrimFilament.cpp

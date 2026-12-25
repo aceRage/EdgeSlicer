@@ -95,6 +95,7 @@ add_executable(${_TEST_NAME}_tests
 	test_spiral_vase.cpp
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
+	test_brim_skirt_reach.cpp
 	test_brim_filament.cpp
 	test_painted_vase.cpp
 	test_support_material.cpp
