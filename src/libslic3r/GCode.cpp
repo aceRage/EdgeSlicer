@@ -12718,9 +12718,12 @@ std::string GCode::object_temperature_tags() const
 {
     std::string gcode;
     if (m_pre_cooling_markers)
-        for (unsigned int f : m_obj_temp_by_object)
-            gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" +
-                     std::to_string(get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, f)) + "\n";
+        for (unsigned int f : m_obj_temp_by_object) {
+            int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, f);
+            if (temperature == 0) // "Other layers" of 0 keeps the first layer's
+                temperature = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, f);
+            gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" + std::to_string(temperature) + "\n";
+        }
     return gcode;
 }
 
@@ -12728,9 +12731,7 @@ std::string GCode::object_temperature_after_change(unsigned int filament)
 {
     if (m_obj_temp_by_object.empty() || !is_bbl_multi_extruder())
         return {};
-    const ConfigOptionInts &temperatures = this->filament_in_first_layer_phase(filament) ? m_config.nozzle_temperature_initial_layer :
-                                                                                           m_config.nozzle_temperature;
-    return this->write_filament_nozzle_temperature(filament, get_value_at(m_config, temperatures, ConfigFlowDomain::Filament, filament), false);
+    return this->write_filament_nozzle_temperature(filament, this->filament_nozzle_temperature_now(filament), false);
 }
 
 void GCode::end_object_temperature_blocks()
