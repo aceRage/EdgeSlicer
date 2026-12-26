@@ -417,6 +417,8 @@ set(lisbslic3r_sources
     GCode/AvoidCrossingPerimeters.hpp
     GCode/ConflictChecker.cpp
     GCode/ConflictChecker.hpp
+    GCode/ExtruderReachCheck.cpp
+    GCode/ExtruderReachCheck.hpp
     GCode/HeadCollisionCheck.cpp
     GCode/HeadCollisionCheck.hpp
     GCode/CoolingBuffer.cpp
