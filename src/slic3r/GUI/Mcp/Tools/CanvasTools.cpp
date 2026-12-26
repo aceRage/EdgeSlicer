@@ -771,6 +771,7 @@ struct Run
     json                     trace  = json::array();
     json                     extra  = json::object(); // what a key or a typed value adds to the reply
     unsigned                 field  = 0;              // the panel's input a value was typed into
+    bool                     pressed = false;         // a key went down in the view
     std::atomic<bool>        released{false};
 };
 
@@ -1064,6 +1065,7 @@ void key_down(Run& run, const KeyPress& key)
     bool taken = false;
     if (!canvas_of(run).agent_send_key(key.code, true, run.pointer, &taken))
         fail("not_test_mode", "The canvas takes simulated input only in agent test mode");
+    run.pressed = true;
     if (!taken && key.ch != 0)
         canvas_of(run).agent_send_char(key.ch, key.unicode, run.pointer);
     draw(canvas_of(run));
@@ -1360,10 +1362,14 @@ ToolResult perform(ToolContext& ctx, const Gesture& g, const SendAll& send_all =
             throw; // refused before anything was looked at
         let_go_of(ctx, run, g);
         const std::string code = e.details.is_object() ? e.details.value("code", std::string()) : std::string();
-        // The press did what it was for, and that took the view away (a toolbar's tab, a closed project).
-        if (code != "view_changed" || run->landed.is_null())
+        // The press did what it was for, and that took the view away (a toolbar's tab, a closed project), or the key
+        // opened a dialog, which has the keyboard now.
+        if (code == "view_changed" && !run->landed.is_null())
+            ended = "the view was replaced before the gesture ended; the button was let go";
+        else if (code == "dialog_open" && run->pressed && run->field == 0 && !g.sent.empty() && g.sent != "text")
+            ended = "the key opened a dialog; app_state.dialogs names it and dialog_answer answers it";
+        else
             throw;
-        ended = "the view was replaced before the gesture ended; the button was let go";
     } catch (...) {
         if (run->canvas != nullptr)
             let_go_of(ctx, run, g);

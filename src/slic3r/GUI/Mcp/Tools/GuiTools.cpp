@@ -384,7 +384,7 @@ void register_gui_tools(CommandCatalog& catalog)
             }).get<bool>();
             if (in_canvas) {
                 const std::optional<std::string> text = wanted_text(value);
-                if (!text)
+                if (!text || value.is_boolean())
                     fail("invalid_arguments", "Give a string or a number for an input of the 3D view (canvas_click works a checkbox there)");
                 return ctx.call_child("canvas_field_set", {{"ref", ref}, {"text", *text}, {"commit", commit}});
             }
@@ -407,9 +407,10 @@ void register_gui_tools(CommandCatalog& catalog)
         "widget_key", L("Press a key on a control"),
         "Presses a key on one control by its `ref` from widget_list, as if it had the keyboard; the focus stays where it is and no real "
         "key is pressed. `key` by kind: a combo box of the app's own kind takes the arrows (the next row), enter or space (opens the "
-        "list), escape, backspace and a character (filters an open list); page tabs the arrows; a number field up and down; a text field "
+        "list), and in a list that filters escape, backspace and a character; page tabs the arrows; a number field up and down; a text field "
         "up, down, pageup, pagedown and escape; a list the arrows, home, end, pageup, pagedown and escape (`shift` extends the "
-        "selection), and the list of objects also delete and a digit (the filament). `repeat` holds the key down for that many "
+        "selection), and the list of objects also delete and a digit (the filament), which act on the rows selected in the list: "
+        "the selection of the 3D view does not follow the arrows here, object_select sets both. `repeat` holds the key down for that many "
         "presses. The reply has the value or the selected rows before and after, and `taken: false` when the control uses no such "
         "key. Refused: Ctrl and Alt combinations, function keys and other shortcuts of the window (`refused_shortcut`), every key on a button, "
         "checkbox, switch or tab (`unsupported`: widget_click clicks, and refuses what may not be clicked), typing and Enter in a field "
