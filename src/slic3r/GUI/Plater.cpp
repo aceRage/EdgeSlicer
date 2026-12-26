@@ -11390,7 +11390,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
 static void remember_ams_snapshot(const std::string &dev_id, MachineObject *obj, const std::map<int, DynamicPrintConfig> &trays)
 {
     AppConfig *cfg = wxGetApp().app_config;
-    if (cfg == nullptr || obj == nullptr || dev_id.empty() || trays.empty() || !obj->is_connected())
+    if (cfg == nullptr || obj == nullptr || obj->is_pretend() || dev_id.empty() || trays.empty() || !obj->is_connected())
         return;
     BambuConnectStatus::Snapshot snap;
     snap.saved_at      = std::time(nullptr);
@@ -11497,7 +11497,8 @@ void Sidebar::sync_ams_list()
         return;
     }
     ams_filament_ids = boost::algorithm::join(list2, ",");
-    wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, ams_filament_ids);
+    if (obj == nullptr || !obj->is_pretend())
+        wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, ams_filament_ids);
     if (unknowns > 0) {
         MessageDialog dlg(this,
             _L("There are some unknown filaments mapped to generic preset. Please update EdgeSlicer or restart EdgeSlicer to check if there is an update to system presets."),
@@ -21137,7 +21138,9 @@ void Plater::priv::on_tab_selection_changing(wxBookCtrlEvent& e)
     int old_sel = e.GetOldSelection();
     if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->use_bbl_device_tab() && new_sel == MainFrame::tpMonitor &&
         wxGetApp().app_config->get("use_new_connect") != "true") {
-        if (!wxGetApp().getAgent()) {
+        // A test copy never has the network plug-in; its pretend printer (PretendPrinter.hpp) needs none.
+        const DeviceManager* dev = wxGetApp().getDeviceManager();
+        if (!wxGetApp().getAgent() && !(dev && dev->pretend_printer())) {
             e.Veto();
             BOOST_LOG_TRIVIAL(info) << boost::format("skipped tab switch from %1% to %2%, lack of network plugins") % old_sel % new_sel;
             if (q) {
@@ -33061,6 +33064,25 @@ void Plater::request_slice(bool all_plates)
         p->on_action_slice_all(evt);
     else
         p->on_action_slice_plate(evt);
+}
+
+bool Plater::set_plate_filament_map_for_agent(int plate, const std::vector<int>& map)
+{
+    if (!Slic3r::AgentTestMode::enabled() || plate < 0 || plate >= p->partplate_list.get_plate_count())
+        return false;
+    PartPlate* target = p->partplate_list.get_plate(plate);
+    if (target == nullptr)
+        return false;
+    // As Sidebar::set_filament_side ends.
+    if (map.empty())
+        target->clear_manual_filament_map();
+    else
+        target->set_manual_filament_map(map);
+    target->update_slice_result_valid_state(false);
+    set_plater_dirty(true);
+    p->sidebar->update_filament_tool_buttons();
+    on_config_change(wxGetApp().preset_bundle->full_config());
+    return true;
 }
 
 bool Plater::is_slicing_any() const

@@ -60,7 +60,8 @@ MachineObject *selected_machine()
 {
     DeviceManager *dev = wxGetApp().getDeviceManager();
     MachineObject *obj = dev ? dev->get_selected_machine() : nullptr;
-    return (obj && obj->is_multi_extruders()) ? obj : nullptr;
+    // A pretend printer (PretendPrinter.hpp) is never what a plate is arranged for: its serial would go into the project.
+    return (obj && obj->is_multi_extruders() && !obj->is_pretend()) ? obj : nullptr;
 }
 
 bool machine_matches_preset(MachineObject *obj)
@@ -330,7 +331,7 @@ bool allow_slice_start(Plater *plater, PartPlate *plate, bool explicit_request)
     const DualNozzleSync::PrinterState state  = gate_printer_state();
     const Confirmation                 stored = Confirmation::deserialize(plate->dual_nozzle_confirm());
     const ConfirmReason reason      = needs_confirmation(stored, state, used, plate->get_manual_filament_map());
-    const bool          interactive = RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+    const bool          interactive = RemoteAccess::asks_for_arrangement();
     const int           idx         = plate->get_index();
     const bool          remote      = !interactive || s_remote_approved.erase(idx) > 0;
     const SliceTrigger  trigger     = remote ? SliceTrigger::Remote : (explicit_request ? SliceTrigger::User : SliceTrigger::Background);
@@ -403,7 +404,7 @@ bool confirm_before_slice(Plater *plater, bool slice_all)
     }
 
     DualNozzleSync::PrinterState state = gate_printer_state();
-    const bool interactive = RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+    const bool interactive = RemoteAccess::asks_for_arrangement();
 
     for (int idx : plates) {
         PartPlate *plate = list.get_plate(idx);

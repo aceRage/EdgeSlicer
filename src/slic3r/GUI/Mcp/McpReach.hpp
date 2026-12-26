@@ -82,6 +82,26 @@ constexpr int kWindowMaxPos  = 32767;
 std::string check_project_config_value(const std::string& key, const std::vector<double>& values, std::size_t filaments,
                                        std::size_t extruders);
 
+// project_set_settings with `plate`: the plate's own filament map and map mode (PartPlate, filament_map and
+// filament_map_mode of a 3MF's plate). The app gives a plate two modes: Manual, with a map of its own, and Auto For
+// Flush, without one.
+const std::vector<std::string>& plate_map_keys();
+bool                            is_plate_map_key(const std::string& key);
+
+struct PlateMapRequest
+{
+    bool             ok = false;
+    std::string      key; // the refused value's key
+    std::string      why; // of a refusal
+    std::vector<int> map; // the plate's own map after the change; empty: grouped automatically
+};
+// `mode` is filament_map_mode's name ("" when not given), `map` the wanted map (null when not given), `own` the map
+// the plate has now (empty for none). A map alone means Manual; Manual alone keeps the map the plate has. Refused: a
+// mode a plate does not take, Manual without any map, a map with an automatic mode, a map that is not one extruder
+// 1..extruders for each of the project's filaments, and a printer with one extruder.
+PlateMapRequest resolve_plate_map(const std::string& mode, const std::vector<double>* map, const std::vector<int>& own,
+                                  std::size_t filaments, std::size_t extruders);
+
 // ---- settings pages ---------------------------------------------------------------------------
 
 struct PageName

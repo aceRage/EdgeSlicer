@@ -52,6 +52,70 @@ TEST_CASE("the per-plate keys are the prime tower's position", "[McpReach]")
     CHECK_FALSE(is_plate_position_key("curr_bed_type"));
 }
 
+TEST_CASE("a plate's own filament map is checked before it is set", "[McpReach]")
+{
+    using V = std::vector<double>;
+    using I = std::vector<int>;
+    const V both{2, 1};
+    SECTION("a map alone is a manual one")
+    {
+        const PlateMapRequest r = resolve_plate_map("", &both, {}, 2, 2);
+        CHECK(r.ok);
+        CHECK(r.map == I{2, 1});
+    }
+    SECTION("a map with Manual")
+    {
+        const PlateMapRequest r = resolve_plate_map("Manual", &both, I{1, 1}, 2, 2);
+        CHECK(r.ok);
+        CHECK(r.map == I{2, 1});
+    }
+    SECTION("Manual alone keeps the plate's map, and needs one")
+    {
+        const PlateMapRequest kept = resolve_plate_map("Manual", nullptr, I{1, 2}, 2, 2);
+        CHECK(kept.ok);
+        CHECK(kept.map == I{1, 2});
+        const PlateMapRequest none = resolve_plate_map("Manual", nullptr, {}, 2, 2);
+        CHECK_FALSE(none.ok);
+        CHECK(none.key == "filament_map_mode");
+    }
+    SECTION("automatic takes the map away")
+    {
+        const PlateMapRequest r = resolve_plate_map("Auto For Flush", nullptr, I{1, 2}, 2, 2);
+        CHECK(r.ok);
+        CHECK(r.map.empty());
+        const PlateMapRequest with_map = resolve_plate_map("Auto For Flush", &both, {}, 2, 2);
+        CHECK_FALSE(with_map.ok);
+        CHECK(with_map.key == "filament_map");
+    }
+    SECTION("a mode a plate does not take")
+    {
+        for (const char* mode : {"Auto For Match", "Nozzle Manual", "Auto For Quality"}) {
+            INFO(mode);
+            const PlateMapRequest r = resolve_plate_map(mode, &both, {}, 2, 2);
+            CHECK_FALSE(r.ok);
+            CHECK(r.key == "filament_map_mode");
+        }
+    }
+    SECTION("the map holds one extruder for each filament")
+    {
+        const V short_one{1}, long_one{1, 2, 1}, zero{0, 1}, third{1, 3}, half{1.5, 1};
+        CHECK_FALSE(resolve_plate_map("", &short_one, {}, 2, 2).ok);
+        CHECK_FALSE(resolve_plate_map("", &long_one, {}, 2, 2).ok);
+        CHECK_FALSE(resolve_plate_map("", &zero, {}, 2, 2).ok);
+        CHECK_FALSE(resolve_plate_map("", &third, {}, 2, 2).ok);
+        CHECK_FALSE(resolve_plate_map("", &half, {}, 2, 2).ok);
+        CHECK(resolve_plate_map("", &half, {}, 2, 2).why.rfind("filament_map: ", 0) == 0);
+    }
+    SECTION("a printer with one extruder has none")
+    {
+        const V ones{1, 1};
+        CHECK_FALSE(resolve_plate_map("", &ones, {}, 2, 1).ok);
+        CHECK_FALSE(resolve_plate_map("Manual", nullptr, I{1, 1}, 2, 1).ok);
+        CHECK(resolve_plate_map("Auto For Flush", nullptr, {}, 2, 1).ok);
+    }
+    SECTION("nothing asked for") { CHECK_FALSE(resolve_plate_map("", nullptr, {}, 2, 2).ok); }
+}
+
 TEST_CASE("a settings page is found by its title or label, case and spacing aside", "[McpReach]")
 {
     const std::vector<PageName> pages{{"Quality", "Quality"}, {"Strength", "Festigkeit"}, {"Speed", "Speed"}, {"Support", "Support"},

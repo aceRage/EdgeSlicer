@@ -1,4 +1,5 @@
 #include "PrintJob.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/MTUtils.hpp"
 #include "libslic3r/Model.hpp"
@@ -152,6 +153,10 @@ void PrintJob::process(Ctl &ctl)
     }
 
     ctl.update_status(0, msg);
+    if (Slic3r::AgentTestMode::refuse("send to a printer")) {
+        ctl.update_status(0, Slic3r::AgentTestMode::refusal("send to a printer"));
+        return;
+    }
     // A status-only printer prints through Bambu Connect; EdgeSlicer only reads its status.
     if (config != nullptr && BambuConnectStatus::is_status_only(*config, m_dev_id)) {
         ctl.update_status(0, _u8L("This printer is added for status only and prints through Bambu Connect. "

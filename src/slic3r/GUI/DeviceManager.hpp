@@ -1187,6 +1187,13 @@ public:
     MachineObject(NetworkAgent* agent, std::string name, std::string id, std::string ip);
     ~MachineObject();
 
+    // EdgeSlicer, agent test mode only: a printer that does not exist (PretendPrinter.hpp). It has no network agent;
+    // every command it is told to send is refused and noted in publish_json, nothing about it is saved, and the lists
+    // the hub and the phone read leave it out. Once pretend, always pretend. make_pretend() is false, and does
+    // nothing, outside agent test mode.
+    bool make_pretend();
+    bool is_pretend() const { return m_pretend; }
+
     std::string parse_version();
     void parse_version_func();
     bool is_studio_cmd(int seq);
@@ -1358,6 +1365,9 @@ public:
     int publish_json(std::string json_str, int qos = 0, int flag = 0);
     int cloud_publish_json(std::string json_str, int qos = 0, int flag = 0);
     int local_publish_json(std::string json_str, int qos = 0, int flag = 0);
+    // publish_json for a pretend printer: notes the command, counts the refusal, sends nothing. Always -1.
+    int refuse_pretend_command(const std::string& json_str) const;
+    bool m_pretend{false};
     int parse_json(std::string payload, bool key_filed_only = false);
     int publish_gcode(std::string gcode_str);
 
@@ -1702,6 +1712,13 @@ public:
     // A known printer's connect_type / bind_state changed (LAN <-> cloud, bound <-> free) after
     // the SSDP rules: schedule a debounced, rate-limited re-fetch of the bind list.
     void note_printer_state_change(const std::string& dev_id, const std::string& connect_type, const std::string& bind_state);
+    // EdgeSlicer: the one pretend printer of a test copy (PretendPrinter.hpp), listed as a LAN printer with an access
+    // code. add_ gives nullptr outside agent test mode and takes the place of an earlier one; it selects nothing.
+    // remove_ takes it off the lists and keeps the object until exit, since open windows may still point at it.
+    MachineObject* add_pretend_printer(const std::string& dev_id, const std::string& name, const std::string& ip, const std::string& printer_type);
+    MachineObject* pretend_printer() const;
+    bool           remove_pretend_printer();
+    std::vector<MachineObject*> m_retired_pretend;
     MachineObject* insert_local_device(const BBLocalMachine& machine, std::string connection_type, std::string bind_state, std::string version, std::string access_code);
     /* disconnect all machine connections */
     void disconnect_all();

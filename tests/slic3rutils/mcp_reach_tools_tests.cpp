@@ -11,7 +11,9 @@
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/RemoteAccess.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -119,6 +121,54 @@ TEST_CASE("project_get_settings and project_set_settings take a plate and the to
         CHECK(is_project_config_key(key));
         CHECK(is_project_setting_key(key));
         CHECK(refused_write_class(key).empty());
+    }
+}
+
+TEST_CASE("a plate's own filament map keys are project settings the plate modes parse", "[Mcp][McpReach]")
+{
+    CHECK(check("project_set_settings", R"({"plate": 0, "values": {"filament_map": [2, 1]}})").empty());
+    CHECK(check("project_set_settings", R"({"plate": 0, "values": {"filament_map_mode": "Auto For Flush"}})").empty());
+    for (const std::string& key : plate_map_keys()) {
+        INFO(key);
+        CHECK(is_project_config_key(key));
+    }
+    // The names resolve_plate_map() knows are the config's own.
+    for (const char* mode : {"Manual", "Auto For Flush"}) {
+        INFO(mode);
+        Slic3r::DynamicPrintConfig config;
+        CHECK_NOTHROW(config.set_deserialize_strict("filament_map_mode", mode));
+        CHECK(config.opt_serialize("filament_map_mode") == mode);
+    }
+}
+
+TEST_CASE("plate_slice takes no_dialog", "[Mcp][McpReach]")
+{
+    CHECK(check("plate_slice", R"({"no_dialog": true})").empty());
+    CHECK(check("plate_slice", R"({"plates": "all", "no_dialog": false})").empty());
+    CHECK_FALSE(check("plate_slice", R"({"no_dialog": "yes"})").empty());
+}
+
+TEST_CASE("a slice goes without the filament arrangement question only in agent test mode and only for its scope", "[Mcp][AgentTestMode]")
+{
+    SECTION("in agent test mode")
+    {
+        Slic3r::AgentTestMode::ScopedForTests on;
+        CHECK(RemoteAccess::asks_for_arrangement());
+        {
+            RemoteAccess::NoArrangementDialogScope quiet;
+            CHECK_FALSE(RemoteAccess::asks_for_arrangement());
+            // No other dialog is answered for the agent.
+            CHECK(RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive);
+        }
+        CHECK(RemoteAccess::asks_for_arrangement());
+    }
+    SECTION("outside it the scope does nothing")
+    {
+        Slic3r::AgentTestMode::ScopedForTests off(false);
+        const bool                            asks = RemoteAccess::asks_for_arrangement();
+        RemoteAccess::NoArrangementDialogScope quiet;
+        CHECK(RemoteAccess::asks_for_arrangement() == asks);
+        CHECK(asks == (RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive));
     }
 }
 

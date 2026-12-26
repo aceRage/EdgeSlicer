@@ -6,6 +6,7 @@
 #include "StepCtrl.hpp"
 #include "Button.hpp"
 #include "../DeviceManager.hpp"
+#include "../AgentRegions.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/AmsMappingPopup.hpp"
 #include <wx/simplebook.h>
@@ -353,10 +354,13 @@ public:
     void msw_rescale();
 };
 
+// What a slot shows, as text for the automation: "PLA #FFFFFF", "empty".
+wxString ams_slot_text(AMSCanType state, const wxString &material, const wxColour &colour);
+
 /*************************************************
 Description:AMSLib
 **************************************************/
-class AMSLib : public wxWindow
+class AMSLib : public wxWindow, public HasAgentRegions
 {
 public:
     AMSLib(wxWindow *parent, std::string ams_idx, Caninfo info);
@@ -386,8 +390,11 @@ public:
     void         set_disable_mode(bool disable) { m_disable_mode = disable; }
     void         msw_rescale();
     void         on_pass_road(bool pass);
+    // The slot ("ams_slot", checked when selected) and its pencil ("ams_slot_edit"), for the automation.
+    std::vector<AgentRegion> agent_regions() const override;
 
 protected:
+    wxRect pencil_rect() const; // the strip a click opens the slot's settings in
     wxStaticBitmap *m_edit_bitmp       = {nullptr};
     wxStaticBitmap *m_edit_bitmp_light = {nullptr};
     ScalableBitmap  m_bitmap_editable;

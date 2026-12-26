@@ -1,6 +1,8 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/AsciiCtype.hpp"
 #include "DeviceManager.hpp"
+#include "PretendPrinter.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "AccountStatus.hpp"
 #include "FilamentCommands.hpp"
 #include "PrintErrorCommands.hpp"
@@ -520,6 +522,8 @@ std::string MachineObject::get_access_code() const
 void MachineObject::set_access_code(std::string code, bool only_refresh)
 {
     this->access_code = code;
+    if (m_pretend)
+        return; // never saved
     if (only_refresh) {
         AppConfig* config = GUI::wxGetApp().app_config;
         // Ultra: never key an access code on an empty dev_id. A machine object whose serial is
@@ -535,6 +539,8 @@ void MachineObject::set_access_code(std::string code, bool only_refresh)
 void MachineObject::erase_user_access_code()
 {
     this->user_access_code = "";
+    if (m_pretend)
+        return;
     AppConfig* config = GUI::wxGetApp().app_config;
     if (config && !dev_id.empty()) {
         GUI::wxGetApp().app_config->erase("user_access_code", dev_id);
@@ -545,6 +551,8 @@ void MachineObject::erase_user_access_code()
 void MachineObject::set_user_access_code(std::string code, bool only_refresh)
 {
     this->user_access_code = code;
+    if (m_pretend)
+        return; // never saved
     if (only_refresh && !code.empty()) {
         AppConfig* config = GUI::wxGetApp().app_config;
         // Ultra: same as set_access_code - an empty dev_id is not a printer. This is what put
@@ -558,6 +566,8 @@ void MachineObject::set_user_access_code(std::string code, bool only_refresh)
 
 std::string MachineObject::get_user_access_code() const
 {
+    if (m_pretend)
+        return user_access_code;
     AppConfig* config = GUI::wxGetApp().app_config;
     if (config) {
         return GUI::wxGetApp().app_config->get("user_access_code", dev_id);
@@ -3120,6 +3130,10 @@ void MachineObject::set_print_state(std::string status)
 
 int MachineObject::connect(bool is_anonymous, bool use_openssl, bool session_up)
 {
+    if (m_pretend) {
+        AgentTestMode::refuse("connecting to the pretend printer");
+        return -1;
+    }
     if (dev_ip.empty()) return -1;
     std::string username;
     std::string password;
@@ -3158,6 +3172,8 @@ int MachineObject::disconnect()
 
 bool MachineObject::is_connected()
 {
+    if (m_pretend)
+        return true;
     std::chrono::system_clock::time_point curr_time = std::chrono::system_clock::now();
     auto diff = std::chrono::duration_cast<std::chrono::milliseconds>(curr_time - last_update_time);
     if (diff.count() > DISCONNECT_TIMEOUT) {
@@ -3369,8 +3385,27 @@ std::string MachineObject::command_blocker(const std::string& ns, const std::str
     return std::string();
 }
 
+bool MachineObject::make_pretend()
+{
+    if (!AgentTestMode::enabled())
+        return false;
+    m_agent   = nullptr;
+    m_pretend = true;
+    return true;
+}
+
+int MachineObject::refuse_pretend_command(const std::string& json_str) const
+{
+    const std::string kind = GUI::PretendPrinter::command_log().note(json_str, is_secured_mode() && payload_needs_signature(json_str));
+    AgentTestMode::refuse(("a command to the pretend printer: " + kind).c_str());
+    return -1;
+}
+
 int MachineObject::publish_json(std::string json_str, int qos, int flag)
 {
+    // Before anything else: the two ways out below it refuse as well.
+    if (m_pretend)
+        return refuse_pretend_command(json_str);
     // A status-only printer (bound to a Bambu account, printing through Bambu Connect) is sent the
     // two status requests and nothing else (Utils/BambuConnectStatus.hpp).
     if (const AppConfig *cfg = Slic3r::GUI::wxGetApp().app_config;
@@ -3470,6 +3505,8 @@ std::string MachineObject::command_get_auto_nozzle_mapping(const std::string& re
 
 int MachineObject::cloud_publish_json(std::string json_str, int qos, int flag)
 {
+    if (m_pretend)
+        return refuse_pretend_command(json_str);
     int result = -1;
     if (m_agent)
         result = m_agent->send_message(dev_id, json_str, qos, flag);
@@ -3479,6 +3516,8 @@ int MachineObject::cloud_publish_json(std::string json_str, int qos, int flag)
 
 int MachineObject::local_publish_json(std::string json_str, int qos, int flag)
 {
+    if (m_pretend)
+        return refuse_pretend_command(json_str);
     int result = -1;
     if (m_agent) {
         result = m_agent->send_message_to_printer(dev_id, json_str, qos, flag);
@@ -3586,8 +3625,9 @@ void MachineObject::note_unsigned_refusal(const std::string& command, int err_co
 std::string MachineObject::setting_id_to_type(std::string setting_id, std::string tray_type)
 {
     std::string type;
-    // No app in the unit tests (parse_ams_report runs headless there): keep the reported type.
-    PresetBundle* preset_bundle = wxTheApp ? GUI::wxGetApp().preset_bundle : nullptr;
+    // No app, or a plain wxApp, in the unit tests (parse_ams_report runs headless there): keep the reported type.
+    const GUI::GUI_App* app           = dynamic_cast<const GUI::GUI_App*>(wxTheApp);
+    PresetBundle*       preset_bundle = app ? app->preset_bundle : nullptr;
     if (preset_bundle) {
         for (auto it = preset_bundle->filaments.begin(); it != preset_bundle->filaments.end(); it++) {
 
@@ -7378,6 +7418,8 @@ DeviceManager::DeviceManager(NetworkAgent* agent)
 
 void DeviceManager::update_local_machine(const MachineObject& m)
 {
+    if (m.is_pretend())
+        return; // never saved
     AppConfig* config = GUI::wxGetApp().app_config;
     if (config) {
         if (m.is_lan_mode_printer()) {
@@ -7428,6 +7470,52 @@ DeviceManager::~DeviceManager()
         }
     }
     userMachineList.clear();
+
+    for (MachineObject* obj : m_retired_pretend)
+        delete obj;
+    m_retired_pretend.clear();
+}
+
+MachineObject* DeviceManager::add_pretend_printer(const std::string& dev_id, const std::string& name, const std::string& ip, const std::string& printer_type)
+{
+    if (!AgentTestMode::enabled() || dev_id.empty())
+        return nullptr;
+    remove_pretend_printer();
+    if (localMachineList.count(dev_id) > 0 || userMachineList.count(dev_id) > 0)
+        return nullptr; // a real printer's place is never taken
+    auto obj = std::make_unique<MachineObject>(nullptr, name, dev_id, ip);
+    if (!obj->make_pretend())
+        return nullptr;
+    obj->printer_type        = printer_type;
+    obj->dev_connection_type = "lan";
+    obj->bind_state          = "free";
+    obj->bind_sec_link       = "secure";
+    obj->m_is_online         = true;
+    obj->last_alive          = Slic3r::Utils::get_current_time_utc();
+    obj->set_access_code("pretend", false); // the lists only offer a LAN printer that has one
+    return localMachineList.emplace(dev_id, obj.release()).first->second;
+}
+
+MachineObject* DeviceManager::pretend_printer() const
+{
+    for (const auto& entry : localMachineList)
+        if (entry.second != nullptr && entry.second->is_pretend())
+            return entry.second;
+    return nullptr;
+}
+
+bool DeviceManager::remove_pretend_printer()
+{
+    MachineObject* obj = pretend_printer();
+    if (obj == nullptr)
+        return false;
+    localMachineList.erase(obj->dev_id);
+    if (selected_machine == obj->dev_id)
+        selected_machine.clear();
+    if (local_selected_machine == obj->dev_id)
+        local_selected_machine.clear();
+    m_retired_pretend.push_back(obj);
+    return true;
 }
 
 

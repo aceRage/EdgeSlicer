@@ -55,6 +55,8 @@ void register_preset_tools(CommandCatalog& catalog);  // Presets: vendor_list, p
 void register_reach_tools(CommandCatalog& catalog);
 // Edge: windows that only open next to a live printer, opened on sample data: skip_objects_sample.
 void register_sample_tools(CommandCatalog& catalog);
+// Edge: the pretend Bambu printer of a test copy (PretendPrinterTools.cpp): pretend_printer_load, _report, _state, _remove.
+void register_pretend_printer_tools(CommandCatalog& catalog);
 // Edge: the app's own web pages (WebTools.cpp): web_list, web_read, web_click, web_set, web_scroll, web_wait.
 void register_web_tools(CommandCatalog& catalog);
 // Edge: the pointer in the 3D view (CanvasTools.cpp): canvas_state, canvas_click, canvas_drag.

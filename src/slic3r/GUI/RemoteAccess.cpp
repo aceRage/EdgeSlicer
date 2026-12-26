@@ -201,6 +201,17 @@ RemoteAccess::Mode RemoteAccess::dialog_mode()
     return Mode::Interactive;
 }
 
+static int s_no_arrangement_dialog_depth = 0; // GUI thread only
+RemoteAccess::NoArrangementDialogScope::NoArrangementDialogScope() { ++s_no_arrangement_dialog_depth; }
+RemoteAccess::NoArrangementDialogScope::~NoArrangementDialogScope() { --s_no_arrangement_dialog_depth; }
+
+bool RemoteAccess::asks_for_arrangement()
+{
+    if (s_no_arrangement_dialog_depth > 0 && Slic3r::AgentTestMode::enabled())
+        return false;
+    return dialog_mode() == Mode::Interactive;
+}
+
 static long long now_ms()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -2209,7 +2220,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
         for (const auto& kv : dm->userMachineList)
             if (!kv.first.empty()) j["configured"].push_back(kv.first);
         for (const auto& kv : dm->localMachineList)
-            if (!kv.first.empty() && kv.second && kv.second->has_access_right()) j["configured"].push_back(kv.first);
+            if (!kv.first.empty() && kv.second && kv.second->has_access_right() && !kv.second->is_pretend()) j["configured"].push_back(kv.first);
         if (AppConfig* cfg = wxGetApp().app_config)
             for (const auto& kv : cfg->get_local_machines())
                 if (!kv.first.empty()) j["configured"].push_back(kv.first);
@@ -2224,7 +2235,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
         bool           removed_changed = false;
         for (const auto& kv : all) {
             MachineObject* m = kv.second;
-            if (!m) continue;
+            if (!m || m->is_pretend()) continue; // a test copy's pretend printer stays in its window
             if (PrintersMonitor::tombstoned(removed, m->dev_id, "")) {
                 if (!m->has_access_right()) continue;
                 removed_changed |= PrintersMonitor::clear_tombstone(removed, m->dev_id, "");
