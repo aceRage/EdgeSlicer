@@ -35,6 +35,7 @@ struct TowerPlate
         add_cube(); // on the plate, now that the plate has its shape
         config.set_key_value("printable_area", new ConfigOptionPoints(bed));
         config.set_key_value("filament_colour", new ConfigOptionStrings({ "#FF0000", "#0000FF" }));
+        config.set_key_value("filament_diameter", new ConfigOptionFloats({ 1.75, 1.75 })); // how many filaments there are
         config.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
         config.set_key_value("prime_tower_width", new ConfigOptionFloat(35.));
         config.set_key_value("prime_volume", new ConfigOptionFloat(45.));
