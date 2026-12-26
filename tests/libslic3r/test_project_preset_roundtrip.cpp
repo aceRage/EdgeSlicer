@@ -504,55 +504,44 @@ TEST_CASE("A 3MF carries no printer address, key or serial number", "[Preset][Bu
 
 TEST_CASE("Opening a project leaves the printer's own address and serial number alone", "[Preset][Bundle][ProjectPreset][PrinterIdentity]")
 {
-    // The user's printer: the preset as it is stored, and the edited copy of it that sending reads.
-    auto own_printer = [] {
+    const std::string MY_X1C = "My X1C";
+    // A user printer made from the X1C whose identity values start with `prefix`.
+    auto with_printer = [&MY_X1C](const std::string &prefix) {
         auto bundle = bbl_bundle();
         select_machine(*bundle, X1C, X1C_PROC, X1C_PLA);
-        set_identity(bundle->printers.get_selected_preset().config, MADE_UP);
-        set_identity(bundle->printers.get_edited_preset().config, MADE_UP);
-        bundle->printers.update_dirty();
-        REQUIRE_FALSE(bundle->printers.get_edited_preset().is_dirty);
+        DynamicPrintConfig config = bundle->printers.get_selected_preset().config;
+        config.set_key_value("inherits", new ConfigOptionString(X1C));
+        config.set_key_value("printer_settings_id", new ConfigOptionString(MY_X1C));
+        set_identity(config, prefix);
+        bundle->printers.load_preset(std::string(), MY_X1C, config);
+        bundle->update_compatible(PresetSelectCompatibleType::Never);
+        REQUIRE(bundle->printers.get_selected_preset_name() == MY_X1C);
+        REQUIRE(bundle->printers.current_dirty_options() == std::vector<std::string>{});
         return bundle;
     };
-    auto check_own = [](PresetBundle &bundle) {
-        CHECK(bundle.printers.get_selected_preset_name() == X1C);
-        CHECK_FALSE(bundle.printers.get_edited_preset().is_dirty);
-        for (const std::string &key : printer_identity_keys()) {
-            INFO(key);
-            CHECK(bundle.printers.get_edited_preset().config.opt_string(key) == MADE_UP + key);
-        }
-    };
 
-    auto bundle = own_printer();
     const std::string path = project_path("own_printer.3mf");
     SECTION("the user's own project, saved now: without the serial number") {
-        store_project(*bundle, path);
-        CHECK(entries_with(path, MADE_UP).empty());
-        open_project(*bundle, path);
-        check_own(*bundle);
+        store_project(*with_printer("OWN-"), path);
+        CHECK(entries_with(path, "OWN-").empty());
     }
-    SECTION("an older project of someone else: with their serial number") {
-        auto other = bbl_bundle();
-        select_machine(*other, X1C, X1C_PROC, X1C_PLA);
-        DynamicPrintConfig config = other->full_config();
-        set_identity(config, MADE_UP);
-        config.set_key_value("printer_settings_id", new ConfigOptionString(X1C));
+    SECTION("an older project of someone else: with their address and serial number") {
+        DynamicPrintConfig config = with_printer(MADE_UP)->full_config();
         Preset their_printer(Preset::TYPE_PRINTER, "Their printer");
+        their_printer.config.set_key_value("printer_settings_id", new ConfigOptionString("Their printer"));
         set_identity(their_printer.config, MADE_UP);
         store_with_identity(path, config, their_printer, SaveStrategy::KeepPrinterIdentity, false);
         REQUIRE(zip_entry(path, "Metadata/project_settings.config").find(MADE_UP + "flashforge_serial_number") != std::string::npos);
+    }
 
-        for (const std::string &key : printer_identity_keys()) {
-            bundle->printers.get_selected_preset().config.set_key_value(key, new ConfigOptionString("OWN-" + key));
-            bundle->printers.get_edited_preset().config.set_key_value(key, new ConfigOptionString("OWN-" + key));
-        }
-        open_project(*bundle, path);
-        CHECK(bundle->printers.get_selected_preset_name() == X1C);
-        CHECK_FALSE(bundle->printers.get_edited_preset().is_dirty);
-        for (const std::string &key : printer_identity_keys()) {
-            INFO(key);
-            CHECK(bundle->printers.get_edited_preset().config.opt_string(key) == "OWN-" + key);
-        }
+    auto bundle = with_printer("OWN-");
+    open_project(*bundle, path);
+    CHECK(bundle->printers.get_selected_preset_name() == MY_X1C);
+    // Nothing to save or discard, and sending reads the user's own values.
+    CHECK(bundle->printers.current_dirty_options() == std::vector<std::string>{});
+    for (const std::string &key : printer_identity_keys()) {
+        INFO(key);
+        CHECK(bundle->printers.get_edited_preset().config.opt_string(key) == "OWN-" + key);
     }
 }
 
