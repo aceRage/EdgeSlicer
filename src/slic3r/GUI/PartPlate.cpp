@@ -33,10 +33,12 @@
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/MixedFilamentCliGates.hpp"
 #include "libslic3r/NozzleProcess.hpp"
+#include "libslic3r/PrintMode.hpp"
 
 #include "I18N.hpp"
 #include "GUI_App.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/ConsistentLayerTime.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "Widgets/Label.hpp"
@@ -48,6 +50,7 @@
 #include "Camera.hpp"
 #include "GUI_Colors.hpp"
 #include "GUI_ObjectList.hpp"
+#include "NotificationManager.hpp"
 #include "Tab.hpp"
 #include "format.hpp"
 #include "slic3r/GUI/GUI.hpp"
@@ -4402,6 +4405,75 @@ void PartPlateList::set_default_wipe_tower_pos_for_plate(int plate_idx)
     ConfigOptionFloat wt_y_opt(y);
     dynamic_cast<ConfigOptionFloats *>(proj_cfg.option("wipe_tower_x"))->set_at(&wt_x_opt, plate_idx, 0);
     dynamic_cast<ConfigOptionFloats *>(proj_cfg.option("wipe_tower_y"))->set_at(&wt_y_opt, plate_idx, 0);
+}
+
+bool PartPlateList::fit_wipe_tower_to_plate(int plate_id, const DynamicPrintConfig &full_config, DynamicPrintConfig &project_config,
+                                            WipeTowerRelocation *relocation)
+{
+    PartPlate *plate = get_plate(plate_id);
+    if (printer_technology != ptFFF || plate == nullptr)
+        return false;
+
+    // Does this plate print a tower? The tests of GLCanvas3D::reload_scene(), which draws it.
+    const auto *enabled = full_config.option<ConfigOptionBool>("enable_prime_tower");
+    // Single, Copy and Mirror print with one filament and no tower (Print::apply).
+    if (enabled == nullptr || !enabled->value || resolve_print_mode(full_config).forced())
+        return false;
+    const auto *colours = full_config.option<ConfigOptionStrings>("filament_colour");
+    if (colours == nullptr)
+        return false;
+    if (colours->values.size() <= 1) {
+        const auto *timelapse = full_config.option<ConfigOptionEnum<TimelapseType>>("timelapse_type");
+        const bool  smooth    = timelapse != nullptr && timelapse->value == TimelapseType::tlSmooth;
+        if (!smooth && !(consistent_layer_time_tower_requested(full_config) && consistent_layer_time_tower_possible(full_config, 1)))
+            return false;
+    }
+    PrintSequence sequence = plate->get_print_seq();
+    if (sequence == PrintSequence::ByDefault)
+        if (const auto *global_sequence = full_config.option<ConfigOptionEnum<PrintSequence>>("print_sequence"))
+            sequence = global_sequence->value;
+    // By object there is a tower with one object only.
+    if (sequence == PrintSequence::ByObject && plate->printable_instance_size() != 1)
+        return false;
+    if (plate->get_objects_on_this_plate().empty())
+        return false;
+
+    auto *tower_x = project_config.option<ConfigOptionFloats>("wipe_tower_x");
+    auto *tower_y = project_config.option<ConfigOptionFloats>("wipe_tower_y");
+    if (tower_x == nullptr || tower_y == nullptr || !full_config.has("wipe_tower_x") || !full_config.has("wipe_tower_y"))
+        return false;
+
+    WipeTowerRelocation local_relocation;
+    Vec3d               pos, size;
+    plate->estimate_wipe_tower_polygon(full_config, plate_id, pos, size, 0, false, relocation != nullptr ? relocation : &local_relocation);
+    // An empty estimate is a plate that prints no tower.
+    if (size.y() <= 0.)
+        return false;
+    ConfigOptionFloat x(float(pos.x())), y(float(pos.y()));
+    if (std::abs(float(tower_x->get_at(plate_id)) - float(x.value)) <= EPSILON && std::abs(float(tower_y->get_at(plate_id)) - float(y.value)) <= EPSILON)
+        return false;
+    tower_x->set_at(&x, plate_id, 0);
+    tower_y->set_at(&y, plate_id, 0);
+    return true;
+}
+
+bool PartPlateList::settle_wipe_tower(int plate_id, const DynamicPrintConfig &full_config)
+{
+    WipeTowerRelocation relocation;
+    if (!fit_wipe_tower_to_plate(plate_id, full_config, wxGetApp().preset_bundle->project_config, &relocation))
+        return false;
+    // Orca #16728: the stored position changes once, so this is shown once per move.
+    if (NotificationManager *notifications = wxGetApp().notification_manager(); notifications != nullptr && relocation.moved) {
+        if (relocation.overlaps_objects)
+            notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                // TRN %1% is the plate number.
+                format(_u8L("The prime tower on plate %1% no longer fits where it was placed. There is no free space left on the plate for it, so it was moved onto an object."), plate_id + 1));
+        else
+            notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                // TRN %1% is the plate number.
+                format(_u8L("The prime tower on plate %1% no longer fits where it was placed, so it was moved to free space on the plate."), plate_id + 1));
+    }
+    return true;
 }
 
 //this may be happened after machine changed
