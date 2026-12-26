@@ -32,6 +32,7 @@
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include "slic3r/GUI/Widgets/RadioGroup.hpp"
+#include "slic3r/GUI/Widgets/ScrolledWindow.hpp"
 #include "slic3r/GUI/Widgets/SideButton.hpp"
 #include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
@@ -660,7 +661,14 @@ bool ends_clipping(wxWindow* w) { return w->IsTopLevel() || dynamic_cast<wxPopup
 wxScrollHelperBase* scroller_of(wxWindow* w)
 {
     auto* scroller = dynamic_cast<wxScrollHelperBase*>(w);
-    return scroller != nullptr && scroller->GetTargetWindow() == w ? scroller : nullptr;
+    if (scroller != nullptr)
+        return scroller->GetTargetWindow() == w ? scroller : nullptr;
+    // Our own ScrolledWindow scrolls a panel two levels down.
+    wxWindow* above = w != nullptr ? w->GetParent() : nullptr;
+    for (int i = 0; i < 2 && above != nullptr; ++i, above = above->GetParent())
+        if (auto* ours = dynamic_cast<::ScrolledWindow*>(above))
+            return ours->GetTargetWindow() == w ? ours : nullptr;
+    return nullptr;
 }
 
 } // namespace

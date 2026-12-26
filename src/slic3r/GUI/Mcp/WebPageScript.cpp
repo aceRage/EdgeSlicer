@@ -240,7 +240,7 @@ const char* const kScriptTail = R"JS(
   function target(el) { return { role: roleOf(el, true), name: nameOf(el) }; }
 
   function click(el) {
-    if (el.tagName === 'INPUT' && el.type === 'file') return refuse('unsupported', 'A file field in a page opens the browser part's own file picker, which a test copy does not answer');
+    if (el.tagName === 'INPUT' && el.type === 'file') return refuse('unsupported', 'A file field in a page opens a file picker of the web view, which a test copy does not answer');
     if (disabled(el)) return refuse('disabled', 'That element is disabled');
     var no = reach(el);
     if (no) return no;
