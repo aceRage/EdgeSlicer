@@ -6485,6 +6485,7 @@ PageShp TabFilament::add_filament_overrides_page()
 
         line.near_label_widget = [this, optgroup_wk = ConfigOptionsGroupWkp(optgroup), opt_key](wxWindow* parent) {
             auto check_box = new ::CheckBox(parent); // ORCA modernize checkboxes
+            check_box->SetName("override " + opt_key); // what the automation lists it as
             check_box->Bind(wxEVT_TOGGLEBUTTON, [this, optgroup_wk, opt_key](wxCommandEvent& evt) {
                 const bool is_checked = evt.IsChecked();
                 const int option_index = is_filament_flow_variant_option(opt_key)

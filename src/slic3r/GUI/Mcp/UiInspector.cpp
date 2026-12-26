@@ -1993,6 +1993,9 @@ json UiInspector::click_region(const UiTarget& t, bool right)
         throw ToolFailure("That part is not shown any more; call widget_list again", {{"code", "stale_ref"}});
     if (!right && !region->left)
         throw ToolFailure(std::string("A ") + region->kind + " takes a right-click only here: " + region->left_instead, {{"code", "unsupported"}});
+    // A search result is a window of its own in a list that scrolls, as any other row's control.
+    if (region_shown(w, *region) != Shown::Visible && shown_of(w) == Shown::ScrolledOut)
+        bring_into_view(w);
     if (region_shown(w, *region) != Shown::Visible)
         throw ToolFailure("That part is scrolled out of its list or has no room in the window", {{"code", "not_shown"}});
     const wxWeakRef<wxWindow> weak(w);

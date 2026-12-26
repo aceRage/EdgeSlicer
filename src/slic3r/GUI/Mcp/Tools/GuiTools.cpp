@@ -240,7 +240,10 @@ void register_gui_tools(CommandCatalog& catalog)
         "sign-in, downloads and browser launches are refused. A popup menu it opens waits for menu_choose, a file picker for "
         "dialog_answer {path}. `button: \"right\"` sends a right-click instead: to a project_tile or nozzle_tile, a preset "
         "list or any other element that shows a menu of its own (menu_list reads it); an element without one ignores it. "
-        "The 3D view's menu is canvas_click's.",
+        "The 3D view's menu is canvas_click's. A combo_button \"Edit preset\" (the pencil in the sidebar's printer box) opens the Printer settings "
+        "window, \"Edit\" in a filament row's menu the Filament one: its pages are its TabCtrl selector, its rows take widget_set, and "
+        "window_set {state: \"closed\"} closes it. The button \"search\" there opens the search field: widget_set types in it, and its "
+        "search_result rows are clicked.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")},
                        {"button", enum_prop({"left", "right"}, "The mouse button; default left")}},
                       {"ref"}),

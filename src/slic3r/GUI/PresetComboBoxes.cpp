@@ -1900,6 +1900,20 @@ wxRect PlaterPresetComboBox::get_edit_btn_rect() const
     return wxRect(x, y, icon_size.x, icon_size.y);
 }
 
+std::vector<AgentRegion> PlaterPresetComboBox::agent_regions() const
+{
+    std::vector<AgentRegion> out;
+    if (m_show_edit_button && m_edit_btn_handler) {
+        AgentRegion pencil;
+        pencil.kind  = "combo_button";
+        pencil.label = "Edit preset";
+        pencil.rect  = get_edit_btn_rect();
+        pencil.at    = wxPoint(pencil.rect.x + pencil.rect.width / 2, pencil.rect.y + pencil.rect.height / 2);
+        out.push_back(pencil);
+    }
+    return out;
+}
+
 wxRect PlaterPresetComboBox::get_connection_btn_rect() const
 {
     if (!m_show_connection_button)
