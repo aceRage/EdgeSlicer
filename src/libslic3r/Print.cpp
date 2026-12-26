@@ -733,6 +733,24 @@ const PrintConfig &Print::config_with_interface_temperatures(PrintConfig &storag
     return storage;
 }
 
+const PrintConfig &Print::config_with_object_temperatures(PrintConfig &storage, const PrintObject *object) const
+{
+    const PrintConfig &plate = this->config_with_interface_temperatures(storage);
+    if (object == nullptr || this->object_temperature_deltas().by_object.empty())
+        return plate;
+    const ObjectFilamentOverrideValues values = resolve_object_filament_overrides(object->config());
+    std::map<unsigned int, int>        deltas;
+    for (unsigned int f : this->object_temperature_deltas().by_object)
+        if (const int delta = values.temperature_delta_for(f); delta != 0)
+            deltas.emplace(f, delta);
+    if (deltas.empty())
+        return plate;
+    if (&plate != &storage)
+        storage = plate;
+    apply_object_temperature_deltas(storage, deltas);
+    return storage;
+}
+
 std::set<unsigned int> Print::object_filaments_for_temperature(const PrintObject &object) const
 {
     const size_t           filaments = m_config.filament_diameter.size();
@@ -9598,6 +9616,13 @@ std::string Print::object_towers_signature() const
         out << t.instance << ':' << t.placed << ':' << t.pos.x() << ',' << t.pos.y() << ';';
     for (const ByObjectBlock &block : m_by_object_plan.blocks)
         out << block.instance << '>' << block.ordering << '/' << block.first_extruder << '/' << block.last_extruder << ';';
+    // The towers are made with the filaments' temperatures, and with those of the object they stand beside.
+    if (!this->object_temperature_deltas().by_object.empty())
+        for (const PrintObject *object : m_objects) {
+            const ObjectFilamentOverrideValues values = resolve_object_filament_overrides(object->config());
+            for (unsigned int f : this->object_temperature_deltas().by_object)
+                out << 'o' << f << ':' << values.temperature_delta_for(f) << ';';
+        }
     return out.str();
 }
 
@@ -10261,7 +10286,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // wipe_tower.set_zhop();
 
         // Set the extruder & material properties at the wipe tower object.
-        const PrintConfig &tower_temperature_config = this->config_with_interface_temperatures(tower_temperature_storage);
+        const PrintConfig &tower_temperature_config =
+            this->config_with_object_temperatures(tower_temperature_storage, inst != nullptr ? inst->print_object : nullptr);
         for (size_t i = 0; i < number_of_extruders; ++i)
             wipe_tower.set_extruder(i, tower_temperature_config);
 
@@ -10600,7 +10626,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // wipe_tower.set_zhop();
 
         // Set the extruder & material properties at the wipe tower object.
-        const PrintConfig &tower_temperature_config = this->config_with_interface_temperatures(tower_temperature_storage);
+        const PrintConfig &tower_temperature_config =
+            this->config_with_object_temperatures(tower_temperature_storage, inst != nullptr ? inst->print_object : nullptr);
         for (size_t i = 0; i < number_of_extruders; ++i)
             wipe_tower.set_extruder(i, tower_temperature_config);
 

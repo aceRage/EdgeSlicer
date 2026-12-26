@@ -1771,6 +1771,9 @@ public:
     // config() with the support interface temperatures and the plate-wide object temperature deltas (PR 5, case A)
     // written in; config() itself when there are none. `storage` holds the copy.
     const PrintConfig &config_with_interface_temperatures(PrintConfig &storage) const;
+    // The same with the temperatures `object` prints at in its own block (print by object, case B): for its prime tower.
+    // Null: the plate's.
+    const PrintConfig &config_with_object_temperatures(PrintConfig &storage, const PrintObject *object) const;
     std::vector<std::set<int>> get_physical_unprintable_filaments(const std::vector<unsigned int>& used_filaments) const;
     std::map<int, std::set<NozzleVolumeType>> get_filament_unprintable_flow(const std::vector<unsigned int>& used_filaments) const;
 
