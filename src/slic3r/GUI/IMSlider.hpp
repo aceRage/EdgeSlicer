@@ -155,6 +155,12 @@ public:
     // The text field of the "Custom G-code" window. It has no limit: `text` grows with what is typed or pasted, and a text of
     // any length from a project comes back whole.
     static bool custom_gcode_field(std::string& text, const ImVec2& size);
+    // `text` as the field can hold it: ImGui has 16-bit characters here and puts U+FFFD for any other (an emoji) and for bytes
+    // that are no UTF-8. The field must be given this form: it counts the length before it replaces them, and would return
+    // the text with a zero byte behind it, or without its end.
+    static std::string custom_gcode_in_field(const std::string& text);
+    // What OK stores: the layer's own text, byte for byte, unless the one in the field was edited.
+    static const std::string& custom_gcode_to_store(const std::string& in_field, const std::string& of_layer);
 
 protected:
     bool can_add_to_layer() const { return m_draw_mode != dmSequentialFffPrint; }

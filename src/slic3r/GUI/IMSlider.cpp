@@ -1392,6 +1392,20 @@ bool IMSlider::custom_gcode_field(std::string& text, const ImVec2& size)
     return ImGui::InputTextMultiline("##text", &text, size);
 }
 
+std::string IMSlider::custom_gcode_in_field(const std::string& text)
+{
+    std::vector<ImWchar> wide(text.size() + 1); // never more characters than bytes
+    const int            count = ImTextStrFromUtf8(wide.data(), int(wide.size()), text.c_str(), text.c_str() + text.size());
+    std::string          out(size_t(count) * 4 + 5, '\0'); // at most 4 bytes each; ImGui wants room for one more
+    out.resize(size_t(ImTextStrToUtf8(out.data(), int(out.size()), wide.data(), wide.data() + count)));
+    return out;
+}
+
+const std::string& IMSlider::custom_gcode_to_store(const std::string& in_field, const std::string& of_layer)
+{
+    return in_field == custom_gcode_in_field(of_layer) ? of_layer : in_field;
+}
+
 void IMSlider::render_input_custom_gcode(const std::string& custom_gcode)
 {
     if (m_show_custom_gcode_window)
@@ -1424,7 +1438,7 @@ void IMSlider::render_input_custom_gcode(const std::string& custom_gcode)
         if (set_focus && !ImGui::IsAnyItemActive() && !ImGui::IsMouseClicked(0)) {
             wxGetApp().plater()->get_current_canvas3D()->force_set_focus();
             ImGui::SetKeyboardFocusHere(0);
-            m_custom_gcode = custom_gcode;
+            m_custom_gcode = custom_gcode_in_field(custom_gcode);
         }
         const int text_height = 6;
 
@@ -1442,7 +1456,7 @@ void IMSlider::render_input_custom_gcode(const std::string& custom_gcode)
             imgui.push_button_disable_style();
         }
         if (imgui.bbl_button(_L("OK"))) {
-            add_custom_gcode(m_custom_gcode);
+            add_custom_gcode(custom_gcode_to_store(m_custom_gcode, custom_gcode));
             m_show_custom_gcode_window = false;
             ImGui::CloseCurrentPopup();
             set_focus = true;

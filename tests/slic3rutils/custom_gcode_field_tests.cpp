@@ -72,6 +72,38 @@ TEST_CASE("A long custom G-code comes out of the field as it went in", "[CustomG
     }
 }
 
+TEST_CASE("Text the field cannot show is kept when it is confirmed unedited", "[CustomGcodeField]")
+{
+    using Slic3r::GUI::IMSlider;
+    const std::string emoji   = "M117 ok \xF0\x9F\x8E\x89 done\nM117 \xC3\xA9 \xE6\xBC\xA2\n"; // four bytes become three
+    const std::string latin_1 = "M117 60\xB0 and 70\xB0\n; the end\n";                            // one byte becomes three
+    const std::string plain   = "M117 a\r\nM117 b\tc\n";
+    CHECK((IMSlider::custom_gcode_in_field(plain) == plain));
+    CHECK(IMSlider::custom_gcode_in_field("").empty());
+
+    for (const std::string& layer : {emoji, latin_1, plain}) {
+        DYNAMIC_SECTION(layer.size() << " bytes") {
+            BareImGui         imgui;
+            const std::string given = IMSlider::custom_gcode_in_field(layer);
+            CHECK((IMSlider::custom_gcode_in_field(given) == given));
+            std::string text = given;
+            imgui.frame(text, true);
+            for (int i = 0; i < 3; ++i)
+                imgui.frame(text, false);
+            CHECK(ImGui::IsAnyItemActive());
+            // No zero byte behind it, and its end is there.
+            CHECK((text == given));
+            CHECK(text.find('\0') == std::string::npos);
+            CHECK((IMSlider::custom_gcode_to_store(text, layer) == layer));
+
+            ImGui::GetIO().AddInputCharactersUTF8("G4 ");
+            imgui.frame(text, false);
+            imgui.frame(text, false);
+            CHECK((IMSlider::custom_gcode_to_store(text, layer) == "G4 " + given));
+        }
+    }
+}
+
 TEST_CASE("The custom G-code field grows with what is typed", "[CustomGcodeField]")
 {
     BareImGui         imgui;
