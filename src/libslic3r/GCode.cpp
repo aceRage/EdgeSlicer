@@ -574,23 +574,13 @@ static int other_layers_nozzle_temperature(const PrintConfig &config, unsigned i
                               get_value_at(config, config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament_id);
 }
 
-// The same for the lists change_filament_gcode may read instead of new_filament_temp ("M109 S{temperature[next_extruder]}").
-// Taken from the parser, as its lists may be in the G-code's tool order (filament_values_to_tool_space()).
-static void set_other_layers_temperature_placeholders(DynamicConfig &config, const PlaceholderParser &parser)
+// The same per filament: what every custom G-code reads as temperature[..] and nozzle_temperature[..].
+static std::vector<int> other_layers_nozzle_temperatures(const PrintConfig &config)
 {
-    const auto *first_layer = dynamic_cast<const ConfigOptionInts *>(parser.option("nozzle_temperature_initial_layer"));
-    if (first_layer == nullptr)
-        return;
-    for (const char *key : { "temperature", "nozzle_temperature" }) {
-        const auto *option = dynamic_cast<const ConfigOptionInts *>(parser.option(key));
-        if (option == nullptr || std::find(option->values.begin(), option->values.end(), 0) == option->values.end())
-            continue;
-        std::vector<int> temperatures = option->values;
-        for (size_t i = 0; i < std::min(temperatures.size(), first_layer->values.size()); ++i)
-            if (temperatures[i] == 0)
-                temperatures[i] = first_layer->values[i];
-        config.set_key_value(key, new ConfigOptionInts(std::move(temperatures)));
-    }
+    std::vector<int> temperatures(flow_variant_filament_count(config));
+    for (size_t i = 0; i < temperatures.size(); ++i)
+        temperatures[i] = other_layers_nozzle_temperature(config, static_cast<unsigned int>(i));
+    return temperatures;
 }
 
 // Return true if tch_prefix is found in custom_gcode
@@ -1787,7 +1777,6 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         // filament's pair is published after the change, below.
         if (previous_extruder_id >= 0)
             set_ec_retraction_placeholders(gcodegen.placeholder_parser(), gcodegen.m_config, size_t(previous_extruder_id));
-        set_other_layers_temperature_placeholders(config, gcodegen.placeholder_parser());
         toolchange_gcode_str = gcodegen.placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_extruder_id, &config);
         check_add_eol(toolchange_gcode_str);
 
@@ -4953,8 +4942,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // Flow-variant keys stay packed on the full config. Placeholders are indexed by
         // filament / tool id (U1 M109 S{first_layer_temperature|temperature[next_extruder]}).
         const auto &cfg = print.config();
-        this->placeholder_parser().set("temperature", new ConfigOptionInts(unpack_filament_values(m_config, m_config.nozzle_temperature)));
-        this->placeholder_parser().set("nozzle_temperature", new ConfigOptionInts(unpack_filament_values(m_config, m_config.nozzle_temperature)));
+        // The one place where the custom G-codes get the "Other layers" temperature, so none of them reads a 0 that means
+        // "keep the first layer's". The config block keeps the 0.
+        const std::vector<int> other_layers_temperatures = other_layers_nozzle_temperatures(m_config);
+        this->placeholder_parser().set("temperature", new ConfigOptionInts(other_layers_temperatures));
+        this->placeholder_parser().set("nozzle_temperature", new ConfigOptionInts(other_layers_temperatures));
         this->placeholder_parser().set("nozzle_temperature_initial_layer",
                                        new ConfigOptionInts(unpack_filament_values(m_config, m_config.nozzle_temperature_initial_layer)));
         {
@@ -5000,14 +4992,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         }
         this->placeholder_parser().set("bed_leveling_extruder", leveling_tool);
         this->placeholder_parser().set("bed_leveling_nozzle_temperature",
-                                       bed_leveling_nozzle_temperature(unpack_filament_values(m_config, m_config.nozzle_temperature),
-                                                                       leveling_tool, initial_tool));
+                                       bed_leveling_nozzle_temperature(other_layers_temperatures, leveling_tool, initial_tool));
         // EdgeSlicer print modes (print_mode_support printers; Multi elsewhere): the effective mode for the start and end
         // G-code. print_mode_name: MULTI, SINGLE, COPY or MIRROR. print_mode_extruder: the tool Single prints with, the
         // right-nozzle slot Copy / Mirror heat, 0 in Multi. print_mode_temperature(_initial_layer): that tool's nozzle
         // temperature, from its own slot's filament (the forced filament when the slot has none).
         {
-            const std::vector<int> temps       = unpack_filament_values(m_config, m_config.nozzle_temperature);
+            const std::vector<int> &temps      = other_layers_temperatures;
             const std::vector<int> first_temps = unpack_filament_values(m_config, m_config.nozzle_temperature_initial_layer);
             const int mode_tool     = m_print_mode.forced() ? m_print_mode.tool : 0;
             const int mode_filament = mode_tool < int(temps.size()) ? mode_tool : std::max(0, m_print_mode.filament);
@@ -12559,10 +12550,9 @@ std::string GCode::object_override_temperature_baseline()
 
 int GCode::filament_nozzle_temperature_now(unsigned int filament) const
 {
-    const int other = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, filament);
-    if (m_layer == nullptr || m_layer->id() == 0 || this->filament_in_first_layer_phase(filament) || other == 0)
+    if (m_layer == nullptr || m_layer->id() == 0 || this->filament_in_first_layer_phase(filament))
         return get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament);
-    return other;
+    return other_layers_nozzle_temperature(m_config, filament);
 }
 
 // Names the tool as the layer 1 -> 2 switch does: the print mode's nozzle, the Bambu dual-nozzle printers' physical
@@ -12645,12 +12635,9 @@ std::string GCode::object_temperature_tags() const
 {
     std::string gcode;
     if (m_pre_cooling_markers)
-        for (unsigned int f : m_obj_temp_by_object) {
-            int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, f);
-            if (temperature == 0) // "Other layers" of 0 keeps the first layer's
-                temperature = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, f);
-            gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" + std::to_string(temperature) + "\n";
-        }
+        for (unsigned int f : m_obj_temp_by_object)
+            gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" +
+                     std::to_string(other_layers_nozzle_temperature(m_config, f)) + "\n";
     return gcode;
 }
 
@@ -16652,7 +16639,6 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
         // filament's pair only after the template (GCode.cpp 8905 then 8953-8959).
         if (previous_extruder_id >= 0)
             set_ec_retraction_placeholders(this->placeholder_parser(), m_config, size_t(previous_extruder_id));
-        set_other_layers_temperature_placeholders(dyn_config, this->placeholder_parser());
         toolchange_gcode_parsed = placeholder_parser_process("change_filament_gcode", change_filament_gcode, extruder_id, &dyn_config);
         check_add_eol(toolchange_gcode_parsed);
         // FanMover skips spans bracketed by "; custom gcode" ... "; custom gcode end" (prefix match,
