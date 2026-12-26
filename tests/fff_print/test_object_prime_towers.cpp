@@ -1288,70 +1288,6 @@ TEST_CASE("Object towers: a tall copy's tower does not break the rod order (owne
     }
 }
 
-// Flush into infill / objects needs the plate's tower. In a copy's own turn nothing is flushed into it, yet the tool order
-// left out the filaments of all it might have taken: the second object printed in the first one's.
-TEST_CASE("By object without a plate tower, flush into infill and objects changes no filament", "[ObjectTowers][FlushInto]")
-{
-    // Extruding moves per block, tool and feature, the prime tower's left out.
-    using Uses             = std::map<std::tuple<size_t, int, std::string>, size_t>;
-    const auto uses_of     = [](const std::string &gcode) {
-        Uses               out;
-        size_t             block = 0;
-        int                tool  = 0;
-        std::string        type;
-        std::istringstream lines(gcode);
-        for (std::string line; std::getline(lines, line);) {
-            if (line.find("move to origin position for next object") != std::string::npos)
-                ++block;
-            if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0)
-                type = line.substr(line.find(':') + 1);
-            else if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9') {
-                if (const int t = std::atoi(line.c_str() + 1); t < 2) // Bambu templates use T255 and T1000
-                    tool = t;
-            } else if (line.rfind("G1 ", 0) == 0 && line.find(" X") != std::string::npos && line.find(" E") != std::string::npos &&
-                       line.find(" E-") == std::string::npos && type.find("rime tower") == std::string::npos && !type.empty() &&
-                       type.find("Custom") == std::string::npos)
-                ++out[{ block, tool, type }];
-        }
-        return out;
-    };
-    const Machine *machine    = GENERATE(&U1, &X1C);
-    const bool     per_object = GENERATE(false, true);
-    INFO(machine->printer << ", prime tower per object " << per_object);
-    const auto slice = [&](const char *key) {
-        Print print;
-        Model model;
-        // One object of two colours, and one all in filament 2.
-        add_row(model, *machine, { 2, 2 }, 110.);
-        model.objects.back()->config.set("wall_filament", 2);
-        DynamicPrintConfig cfg = machine_config(*machine, per_object, true, per_object);
-        // One shell layer each, so the 1 mm cubes have sparse infill for a flush to take.
-        cfg.set_deserialize_strict({ { "flush_into_support", "0" }, { "sparse_infill_density", "20%" },
-                                     { "top_shell_layers", "1" }, { "bottom_shell_layers", "1" },
-                                     { "top_shell_thickness", "0" }, { "bottom_shell_thickness", "0" } });
-        if (key != nullptr)
-            cfg.set_deserialize_strict({ { key, "1" } });
-        process(print, model, cfg, *machine);
-        REQUIRE_FALSE(print.has_wipe_tower());
-        CHECK(print.object_wipe_towers().size() == (per_object ? 1 : 0));
-        return uses_of(Test::gcode(print));
-    };
-    const Uses off = slice(nullptr);
-    size_t     first[2] = { 0, 0 }, second[2] = { 0, 0 }, sparse = 0;
-    for (const auto &[use, moves] : off) {
-        (std::get<0>(use) == 0 ? first : second)[std::get<1>(use)] += moves;
-        if (std::get<2>(use).find("Sparse infill") != std::string::npos)
-            sparse += moves;
-    }
-    REQUIRE(sparse > 0);
-    CHECK(first[0] > 0);
-    CHECK(first[1] > 0);
-    CHECK(second[0] == 0);
-    CHECK(second[1] > 0);
-    CHECK(slice("flush_into_objects") == off);
-    CHECK(slice("flush_into_infill") == off);
-}
-
 // ---- the object brims beside a tower that changed after slicing ----
 
 namespace {
@@ -1508,12 +1444,13 @@ void check_reslice(const Machine &machine, const std::string &wall, const TowerC
 
 TEST_CASE("A re-slice after the prime tower moved lays the object brims of a fresh slice", "[WipeTower][Brim][TowerBrim][Regression]")
 {
-    for (const TowerChange &change : tower_changes())
-        if (change.name == "moved closer" || change.name == "flush into the first object") {
+    for (const TowerChange &change : tower_changes()) {
+        if (change.name == "moved closer") {
             check_reslice(X1C, "rib", change);
             check_reslice(U1, "rectangle", change);
+        } else if (change.name == "flush into the first object")
             check_reslice(Voron, "rib", change);
-        }
+    }
 }
 
 TEST_CASE("A re-slice after any change of the prime tower lays the object brims of a fresh slice", "[WipeTower][Brim][TowerBrim][Regression][slow]")
@@ -1557,4 +1494,68 @@ TEST_CASE("A re-slice after a per-object prime tower changed lays the object bri
         CHECK((again.brim == fresh.brim));
         CHECK((again.all == fresh.all));
     }
+}
+
+// Flush into infill / objects needs the plate's tower. In a copy's own turn nothing is flushed into it, yet the tool order
+// left out the filaments of all it might have taken: the second object printed in the first one's.
+TEST_CASE("By object without a plate tower, flush into infill and objects changes no filament", "[ObjectTowers][FlushInto]")
+{
+    // Extruding moves per block, tool and feature, the prime tower's left out.
+    using Uses             = std::map<std::tuple<size_t, int, std::string>, size_t>;
+    const auto uses_of     = [](const std::string &gcode) {
+        Uses               out;
+        size_t             block = 0;
+        int                tool  = 0;
+        std::string        type;
+        std::istringstream lines(gcode);
+        for (std::string line; std::getline(lines, line);) {
+            if (line.find("move to origin position for next object") != std::string::npos)
+                ++block;
+            if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0)
+                type = line.substr(line.find(':') + 1);
+            else if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9') {
+                if (const int t = std::atoi(line.c_str() + 1); t < 2) // Bambu templates use T255 and T1000
+                    tool = t;
+            } else if (line.rfind("G1 ", 0) == 0 && line.find(" X") != std::string::npos && line.find(" E") != std::string::npos &&
+                       line.find(" E-") == std::string::npos && type.find("rime tower") == std::string::npos && !type.empty() &&
+                       type.find("Custom") == std::string::npos)
+                ++out[{ block, tool, type }];
+        }
+        return out;
+    };
+    const Machine *machine    = GENERATE(&U1, &X1C);
+    const bool     per_object = GENERATE(false, true);
+    INFO(machine->printer << ", prime tower per object " << per_object);
+    const auto slice = [&](const char *key) {
+        Print print;
+        Model model;
+        // One object of two colours, and one all in filament 2.
+        add_row(model, *machine, { 2, 2 }, 110.);
+        model.objects.back()->config.set("wall_filament", 2);
+        DynamicPrintConfig cfg = machine_config(*machine, per_object, true, per_object);
+        // One shell layer each, so the 1 mm cubes have sparse infill for a flush to take.
+        cfg.set_deserialize_strict({ { "flush_into_support", "0" }, { "sparse_infill_density", "20%" },
+                                     { "top_shell_layers", "1" }, { "bottom_shell_layers", "1" },
+                                     { "top_shell_thickness", "0" }, { "bottom_shell_thickness", "0" } });
+        if (key != nullptr)
+            cfg.set_deserialize_strict({ { key, "1" } });
+        process(print, model, cfg, *machine);
+        REQUIRE_FALSE(print.has_wipe_tower());
+        CHECK(print.object_wipe_towers().size() == (per_object ? 1 : 0));
+        return uses_of(Test::gcode(print));
+    };
+    const Uses off = slice(nullptr);
+    size_t     first[2] = { 0, 0 }, second[2] = { 0, 0 }, sparse = 0;
+    for (const auto &[use, moves] : off) {
+        (std::get<0>(use) == 0 ? first : second)[std::get<1>(use)] += moves;
+        if (std::get<2>(use).find("Sparse infill") != std::string::npos)
+            sparse += moves;
+    }
+    REQUIRE(sparse > 0);
+    CHECK(first[0] > 0);
+    CHECK(first[1] > 0);
+    CHECK(second[0] == 0);
+    CHECK(second[1] > 0);
+    CHECK(slice("flush_into_objects") == off);
+    CHECK(slice("flush_into_infill") == off);
 }
