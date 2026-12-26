@@ -32,13 +32,16 @@
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/ProjectStrip.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
@@ -49,8 +52,10 @@
 
 #include <wx/string.h>
 
+#include <chrono>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
@@ -157,6 +162,53 @@ json project_list_json(ProjectStrip& strip)
     return {{"projects", std::move(list)}, {"active", active}, {"count", count}};
 }
 
+// Brings the 3D view up: Plater::load_gcode() would otherwise put the file off to a later event, past the command.
+void wait_for_canvas(ToolContext& ctx)
+{
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (;;) {
+        const bool up = ctx.run_ui([]() -> json {
+            GLCanvas3D* canvas = ui_plater().get_current_canvas3D();
+            if (canvas != nullptr && canvas->is_initialized())
+                return true;
+            MainFrame* frame = wxGetApp().mainframe;
+            if (frame == nullptr)
+                return false;
+            frame->select_tab(MainFrame::tp3DEditor);
+            if (canvas = ui_plater().get_current_canvas3D(); canvas != nullptr && !GLCanvas3D::is_frame_in_progress())
+                canvas->render();
+            return canvas != nullptr && canvas->is_initialized();
+        }).get<bool>();
+        if (up)
+            return;
+        if (ctx.cancelled())
+            fail("cancelled", "The call was stopped (job_cancel, or the app is closing)");
+        if (std::chrono::steady_clock::now() >= until)
+            fail("not_ready", "The 3D view is not up yet: try again");
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+}
+
+// project_open's second half for a .gcode file: `copy` in the G-code viewer. UI thread.
+json open_gcode(const fs::path& copy, const fs::path& source)
+{
+    if (!AgentTestMode::enabled())
+        fail("not_test_mode", "A .gcode file is opened in agent test mode only");
+    const bool shown = ui_plater().load_gcode_unprompted(wxString::FromUTF8(path_to_utf8(copy).c_str()));
+    Plater&    now   = ui_plater();
+    if (!shown)
+        fail("load_failed", "The file holds no G-code the viewer can show. The project that was open is closed: project_new or project_open");
+    // The copies of what this one replaced.
+    inbox_copies().remove(path_from_utf8(Slic3r::data_dir()), copy);
+    json out                   = project_json(now);
+    out["source"]              = path_to_utf8(source);
+    out["gcode_viewer"]        = true;
+    out["file_settings"]       = now.gcode_settings_loaded();
+    out["selection"]           = preset_selection_json();
+    out["view"]                = view_state();
+    return out;
+}
+
 } // namespace
 
 void register_project_tools(CommandCatalog& catalog)
@@ -217,7 +269,7 @@ void register_project_tools(CommandCatalog& catalog)
         "read: the app copies it to <datadir>/mcp/in/ and opens the copy, so a later save never writes where your "
         "file is (`project` in the reply is the copy, `source` your file). Refused: a path on another machine "
         "(\\\\server\\share, a mapped network drive, a link that leads to one), an address (nothing is downloaded), a "
-        "sliced file (.gcode.3mf), a relative path. Refused with unsaved_changes while the project or the presets have "
+        "sliced project (.gcode.3mf), a relative path. Refused with unsaved_changes while the project or the presets have "
         "unsaved changes, unless `discard` is true. If the file makes the app ask something (settings it carries, a "
         "printer it was made for), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. "
         "The copy is removed when project_new or project_open replaces the project and when the app exits, unless "
@@ -226,8 +278,14 @@ void register_project_tools(CommandCatalog& catalog)
         "made with, as a person gets when Preferences' \"keep my printer when opening a project\" is off; \"preferences\" "
         "follows the data folder's Preferences (on by default, which switches back to the printer selected before). The "
         "reply's `selection` says what is selected afterwards, with `external`: the types whose preset came from the "
-        "file because the data folder has no such preset (its vendor is not installed, for example).",
-        object_schema({{"path", prop("string", "Full path of a local .3mf project file.")},
+        "file because the data folder has no such preset (its vendor is not installed, for example).\n"
+        "A .gcode file (such as export_gcode writes) opens in the G-code viewer, in agent test mode only, by the same path rules and as a copy "
+        "too: the reply has `gcode_viewer` true, `view` (the Preview's layers) and `file_settings`, whether the file's own settings are "
+        "selected as presets. The project on screen is closed for it, and also when the file turns out to hold no G-code (load_failed, once "
+        "the app's message is closed: dialog_answer {button: \"close\"}). view_set, "
+        "get_gcode_layers, get_gcode_text and plate_list read it; what works on a project is refused with gcode_viewer "
+        "until project_new or project_open. It cannot be sent. `presets` does not apply.",
+        object_schema({{"path", prop("string", "Full path of a local .3mf project file, or of a .gcode file.")},
                        {"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")},
                        {"presets", enum_prop({"project", "preferences"}, "Whose printer the project opens on; default project.")}},
                       {"path"}),
@@ -235,7 +293,8 @@ void register_project_tools(CommandCatalog& catalog)
             const std::string given   = arg_string(args, "path");
             const bool        discard = arg_bool(args, "discard", false);
             const bool        own     = arg_string(args, "presets", "project") == "project";
-            const fs::path    source  = local_file_to_read(given, FileUse::OpenProject);
+            const FileUse     use     = project_open_use(given, AgentTestMode::enabled());
+            const fs::path    source  = local_file_to_read(given, use);
             // Refused before anything is copied.
             ctx.run_ui([discard] {
                 Plater& plater = ui_plater();
@@ -248,10 +307,14 @@ void register_project_tools(CommandCatalog& catalog)
             if (copy.empty())
                 fail("copy_failed", "Could not copy the file into the data folder: " + why);
             inbox_copies().add(copy);
-            return ToolResult::ok(ctx.run_ui([discard, copy, source, own] {
+            if (use == FileUse::ViewGcode)
+                wait_for_canvas(ctx);
+            return ToolResult::ok(ctx.run_ui([discard, copy, source, own, use] {
                 Plater& plater = ui_plater();
                 refuse_while_busy(plater);
                 refuse_unsaved(plater, discard, "opening a project");
+                if (use == FileUse::ViewGcode)
+                    return open_gcode(copy, source);
                 // Edge, settings reach: a person who answers "the project's presets" has keep_printer_on_open off. The
                 // preference is put back as it was once the load is done (the load switches printers inside it).
                 AppConfig*        config   = wxGetApp().app_config;

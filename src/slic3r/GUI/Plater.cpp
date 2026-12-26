@@ -25605,7 +25605,15 @@ void Plater::load_gcode(const wxString& filename)
     }
 
     // BSS: create a new project when load_gcode, force close previous one
-    if (file_config) {
+    if (m_skip_close_confirm) {
+        // load_gcode_unprompted(): nothing to ask. What close_with_confirm() does once answered, as in load_project().
+        m_skip_close_confirm = false;
+        model().set_backup_path("");
+        up_to_date(true, false);
+        up_to_date(true, true);
+        if (new_project(true, true) != wxID_YES)
+            return;
+    } else if (file_config) {
         auto check = [](bool yes_or_no) {
             return yes_or_no || wxGetApp().check_and_save_current_preset_changes(_L("Load project"), _L("Some presets are modified."));
         };
@@ -25742,6 +25750,16 @@ void Plater::load_gcode(const wxString& filename)
     if (m_only_gcode) {
         p->view3D->get_canvas3d()->remove_raycasters_for_picking(SceneRaycaster::EType::Bed);
     }
+}
+
+bool Plater::load_gcode_unprompted(const wxString& filename)
+{
+    if (p->get_current_canvas3D() == nullptr || !p->get_current_canvas3D()->is_initialized())
+        return false; // load_gcode() would put it off, past this call
+    m_skip_close_confirm = true;
+    ScopeGuard sg([this]() { m_skip_close_confirm = false; });
+    load_gcode(filename);
+    return m_only_gcode && m_last_loaded_gcode == filename && !p->preview->get_canvas3d()->get_gcode_layers_zs().empty();
 }
 
 void Plater::reload_gcode_from_disk()

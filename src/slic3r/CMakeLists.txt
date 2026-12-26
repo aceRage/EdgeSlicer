@@ -650,6 +650,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/ObjectTools.cpp
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PresetTools.cpp
+    GUI/Mcp/Tools/PreviewTools.cpp
     GUI/Mcp/Tools/PretendPrinterTools.cpp
     GUI/Mcp/Tools/PrivateHubTools.cpp
     GUI/Mcp/Tools/ProjectTools.cpp
@@ -1569,6 +1570,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/Mcp/Tools/ObjectTools.cpp                 # short file-local names (objects_json, selected_objects)
     GUI/Mcp/Tools/PlateTools.cpp                  # short file-local names (plate_json, filament_density, pause)
     GUI/Mcp/Tools/PresetTools.cpp                 # short file-local names (preset_type, selection_json, unsaved_edits)
+    GUI/Mcp/Tools/PreviewTools.cpp                # short file-local names (commands_json, sliced_plate, ...)
     GUI/Mcp/Tools/ProjectTools.cpp                # includes windows.h for GetDriveTypeW; short file-local names
     GUI/Mcp/Tools/ReachTools.cpp                  # short file-local names (tab_name, page_json, plate_index)
     GUI/Mcp/Tools/SceneTools.cpp                  # short file-local names (objects_arg, make_shape_mesh, ...)

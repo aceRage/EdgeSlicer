@@ -510,6 +510,9 @@ public:
     void extract_config_from_project();
     void load_gcode();
     void load_gcode(const wxString& filename);
+    // Edge MCP (project_open with a .gcode in agent test mode): load_gcode() without asking about unsaved changes, which
+    // the caller has settled: they are dropped. False when the file is not on screen afterwards. The 3D view must be up.
+    bool load_gcode_unprompted(const wxString& filename);
     void reload_gcode_from_disk();
     void refresh_print();
 

@@ -23,8 +23,12 @@ set(SLIC3R_AUTOMATION_SOURCES
     CommandTypes.hpp
     Mcp/FollowedThreads.cpp
     Mcp/FollowedThreads.hpp
+    Mcp/GcodeText.cpp
+    Mcp/GcodeText.hpp
     Mcp/JobRegistry.cpp
     Mcp/JobRegistry.hpp
+    Mcp/LayerCommandRules.cpp
+    Mcp/LayerCommandRules.hpp
     Mcp/McpArguments.cpp
     Mcp/McpArguments.hpp
     Mcp/McpCore.cpp

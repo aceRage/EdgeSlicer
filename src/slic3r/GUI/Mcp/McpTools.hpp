@@ -20,6 +20,8 @@ namespace Slic3r { namespace GUI {
 class Plater;
 }} // namespace Slic3r::GUI
 
+namespace Slic3r { struct GCodeProcessorResult; }
+
 namespace Slic3r { namespace GUI { namespace Mcp {
 
 // The catalog of the commands this build registers, sealed. Built on first use; any thread afterwards.
@@ -44,6 +46,8 @@ std::vector<std::string> name_icons_from_key(std::string key, const std::string&
 void register_scene_tools(CommandCatalog& catalog);   // Scene (Y2): add_shape, add_volume, transform_objects, set_instance_count, delete_objects
 void register_height_range_tools(CommandCatalog& catalog); // Height ranges (Y4) + VLH profile (PR-14)
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice, get_gcode_layers, plate_arrange
+// Edge: what the Preview shows (PreviewTools.cpp): layer_command, get_gcode_text.
+void register_preview_tools(CommandCatalog& catalog);
 void register_export_tools(CommandCatalog& catalog);  // Export (Y6): export_gcode → mcp/out only
 void register_painting_tools(CommandCatalog& catalog); // Painting (Y1): paint_facets, clear_painting, get_painting
 // The paint-depth rule of paint_facets / clear_painting (PaintingTools.cpp): why the call is refused, or "" when it
@@ -82,12 +86,28 @@ nlohmann::json enum_prop(std::vector<std::string> values, const std::string& des
 NativeCommand inspect_tool(std::string name, std::string title, std::string description, nlohmann::json schema, CommandFn handler);
 // A command that changes the app or the project: listed, a job (so a call that a dialog holds up answers
 // blocked_by_dialog and goes on once dialog_answer ends the dialog), mutate guard (refused behind a modal dialog and
-// inside another call), not journaled. `group` is the heading tool_list puts it under.
+// inside another call), not journaled. `group` is the heading tool_list puts it under. A command that works on the
+// project is refused with gcode_viewer while a .gcode file is on screen (gcode_viewer_rule()), in agent test mode:
+// elsewhere project_open does not open one.
 NativeCommand change_tool(std::string name, std::string title, std::string group, std::string description, nlohmann::json schema,
                           CommandFn handler);
 // The Plater on screen, fetched anew in every UI closure: opening a project in the project strip can put another
 // Plater there. Fails with not_ready before the main window is up. UI thread.
 Plater& ui_plater();
+// Whether a command that changes something runs while a .gcode file opened on its own is on screen. There is no project
+// then: the app hides the 3D editor, greys its buttons and answers a dropped model with "Cannot add models when in
+// preview mode!", and the commands that call Plater directly must not go around that. Unlisted is refused, and a test
+// asks for every command to be listed.
+enum class GcodeViewerRule { Runs, Refused, Unlisted };
+GcodeViewerRule gcode_viewer_rule(const std::string& command);
+// Fails with gcode_viewer while a .gcode file opened on its own is on screen. UI thread.
+void refuse_in_gcode_viewer();
+// The G-code a plate has to show: its valid slice result, or the file open in the G-code viewer. nullptr when it has
+// none. UI thread.
+const GCodeProcessorResult* plate_gcode(Plater& plater, int plate);
+// The pauses, custom G-code and filament changes of a plate's layers, as plate_list and layer_command give them
+// (PreviewTools.cpp). UI thread.
+nlohmann::json layer_commands_json(Plater& plater, int plate);
 // The selected printer, process and filament presets and which have unsaved edits, as preset_select replies them
 // (`selection`), with `external`: the types whose selected preset came from a project file rather than the data
 // folder's presets. UI thread.

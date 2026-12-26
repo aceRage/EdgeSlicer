@@ -208,6 +208,33 @@ TEST_CASE("G-code is exported under a name, never a place", "[McpFileRules]")
     CHECK(file.empty());
 }
 
+// Edge (mcp gaps PR-16): a .gcode file goes to the G-code viewer in agent test mode only.
+TEST_CASE("project_open takes a .gcode file in agent test mode only, by the same path rules", "[McpFileRules]")
+{
+    const auto code = [](const std::string& path, bool test_mode) { return check_read_path(path, project_open_use(path, test_mode), true).code; };
+    CHECK(code("C:\\m\\plate_1.gcode", true) == "");
+    CHECK(code("C:\\m\\plate_1.GCODE", true) == "");
+    // Outside it nothing changes.
+    CHECK(code("C:\\m\\plate_1.gcode", false) == "unsupported_type");
+    CHECK(project_open_use("C:\\m\\plate_1.gcode", false) == FileUse::OpenProject);
+    for (bool test_mode : {false, true}) {
+        CHECK(code("C:\\m\\cube.3mf", test_mode) == "");
+        CHECK(code("C:\\m\\plate_1.gcode.3mf", test_mode) == "unsupported_type");
+        CHECK(code("C:\\m\\plate_1.gcode.exe", test_mode) == "unsupported_type");
+        CHECK(code("\\\\server\\share\\a.gcode", test_mode) == "network_path");
+        CHECK(code("//server/share/a.gcode", test_mode) == "network_path");
+        CHECK(code("https://example.com/a.gcode", test_mode) == "url");
+        CHECK(code("a.gcode", test_mode) == "relative_path");
+        CHECK(code("C:\\m\\nul.gcode", test_mode) == "invalid_path");
+        CHECK(code("C:\\m\\a.txt:b.gcode", test_mode) == "invalid_path");
+        CHECK(code("C:\\m\\.gcode", test_mode) == "unsupported_type");
+    }
+    // The viewer takes nothing else, whatever a link's name says (resolve_local_file judges the file it leads to).
+    for (const char* other : {"C:\\m\\cube.3mf", "C:\\m\\cube.gco", "C:\\m\\plate_1.gcode.3mf", "C:\\m\\cube.stl"})
+        CHECK(check_read_path(other, FileUse::ViewGcode, true).code == "unsupported_type");
+    CHECK(check_read_path("C:\\m\\plate_1.gcode", FileUse::ImportModel, true).code == "unsupported_type");
+}
+
 // Review fix (#1540): the cases the review found untested. Only .gcode and .gcode.3mf ever come out.
 TEST_CASE("an exported G-code name always ends in .gcode or .gcode.3mf", "[McpFileRules]")
 {
