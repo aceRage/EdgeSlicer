@@ -1367,6 +1367,8 @@ struct WipeTowerData
     coordf_t                                              final_purge_layer_height { 0 };
     // Edge (tests/design_tower_only_flush.md): this tower took the filament-change flush (flush_into_prime_tower).
     bool                                                  flush_into_tower { false };
+    // Some flush was cut by what its tool_ordering marked to take it in the print (flush into infill, objects, support).
+    bool                                                  flush_into_print { false };
     std::vector<float>                                    used_filament;
     int                                                   number_of_toolchanges;
 
@@ -1415,6 +1417,7 @@ struct WipeTowerData
         final_purge_last_z = 0;
         final_purge_layer_height = 0;
         flush_into_tower = false;
+        flush_into_print = false;
         used_filament.clear();
         number_of_toolchanges = -1;
         depth = 0.f;
