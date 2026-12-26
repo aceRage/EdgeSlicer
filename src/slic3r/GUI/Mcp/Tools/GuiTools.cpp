@@ -5,7 +5,7 @@
 // from upstream's Tools/GuiTools.cpp. Not ported: keyboard_press,
 // mouse_gesture, dialog_auto_answer, page_buttons.
 
-#include "slic3r/GUI/AgentTestMode.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/KeyRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
