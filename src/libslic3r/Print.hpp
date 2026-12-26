@@ -1985,8 +1985,10 @@ public:
     // inputs the GUI's and the CLI's placement estimate (PartPlate::estimate_wipe_tower_footprint()) takes. Mixed layer
     // heights (PR 2) size it for the tool changes its tower layers hold (mixed_layering_purge_factor()). With
     // `shared_pass` (S3) the tower layers of the shared tool pass groups when the slice is sure to make them
-    // (mixed_layering_shared_estimate()); false gives PR 3's box, which is never smaller.
-    WipeTowerFootprint          estimate_plate_wipe_tower_footprint(bool shared_pass = true) const;
+    // (mixed_layering_shared_estimate()); false gives PR 3's box, which is never smaller. The size also depends on how
+    // many nozzles the filaments are on; `filament_map`: the map to read that from instead of the config's, in which a
+    // slice leaves the one it computed.
+    WipeTowerFootprint          estimate_plate_wipe_tower_footprint(bool shared_pass = true, const std::vector<int> *filament_map = nullptr) const;
     // Each object's layer_height and height; for an object with a variable layer height profile or height range modifiers
     // also the layers it will print (planned_object_layering()); and on a plate whose layering differs its filaments.
     std::vector<MixedLayeringObject> mixed_layering_objects() const;
@@ -2291,9 +2293,9 @@ private:
     std::unordered_map<int, std::unordered_map<int, double>> m_filament_print_time;
     std::vector<std::set<int>>                             m_geometric_unprintable_filaments;
     // tool_ordering_reach() the tower step's tool ordering was planned with, and, on an automatic map, the filaments the
-    // objects' walls and infill keep off each nozzle.
+    // objects' walls and infill and the prime tower's place keep off each nozzle.
     std::vector<unsigned int>                              m_tool_ordering_reach;
-    std::vector<std::set<int>>                             m_object_unprintable_filaments;
+    std::vector<std::set<int>>                             m_planned_unprintable_filaments;
     // Ultra (Phase 10): AMS-aware grouping inputs kept out of the print config (see accessors).
     std::vector<std::string>                              m_ultra_ams_count;
     bool                                                  m_ultra_force_match_mode = false;

@@ -643,7 +643,7 @@ void Print::clear()
     m_object_towers_signature.clear();
     m_object_tower_statistics.clear();
     m_tool_ordering_reach.clear();
-    m_object_unprintable_filaments.clear();
+    m_planned_unprintable_filaments.clear();
     m_support_interface_temperatures = {};
     m_object_temperature_deltas      = {};
 }
@@ -2856,35 +2856,24 @@ void Print::validate_compacted_wipe_tower_clearance() const
     }
 }
 
-// Estimated outline of the prime tower's first layer, brim included, in bed coordinates (the plate origin
-// is added, like for the objects). Empty when the plate prints no tower. Before the tower is generated this
-// is the same estimate the plater draws, so a check built on it can run while the plate is still being laid
-// out. with_brim = false leaves the brim (and the interface run-in reserve folded into it) out.
-static Polygons estimated_prime_tower_outline(const Print &print, bool with_brim = true)
+// Outline of a prime tower of this size on its first layer, in bed coordinates (the plate origin is added, like for the
+// objects). Empty for a size of 0.
+static Polygons prime_tower_outline(const Print &print, double width, double depth, double height, double brim_width)
 {
-    const PrintConfig &config = print.config();
-    // Custom G-code tool changes (MultiAsSingle) build a real tower on a plate whose objects
-    // all use one filament, so they have to be counted or the hull below collapses to a point.
-    const int           filaments_count = int(print.extruders(true).size());
+    const PrintConfig  &config          = print.config();
     const int           plate_index     = print.get_plate_index();
     const Vec3d         plate_origin    = print.get_plate_origin();
     const float         x               = config.wipe_tower_x.get_at(plate_index) + plate_origin(0);
     const float         y               = config.wipe_tower_y.get_at(plate_index) + plate_origin(1);
     const float         a               = config.wipe_tower_rotation_angle.value;
 
-    // The estimate resolves the effective width (a rib wall squares the tower).
-    const WipeTowerData &wipe_tower_estimate = print.wipe_tower_data(filaments_count);
-    const float          width               = wipe_tower_estimate.width;
-    const float          depth               = wipe_tower_estimate.depth;
-    const float          brim_width          = wipe_tower_estimate.brim_width;
-
     Polygons outline;
     // No gate on "is there a tower": one that is not printed estimates to zero, so the hull
     // is degenerate and every check passes. Re-deriving it here missed towers printed with
     // no tool change to purge for (smooth timelapse / wrapping detection).
     if (width > EPSILON && depth > EPSILON) {
-        Polygon wipe_tower_convex_hull = estimate_wipe_tower_first_layer_outline(config, resolve_wipe_tower_type(config), width, depth, wipe_tower_estimate.height);
-        if (with_brim && brim_width > EPSILON) {
+        Polygon wipe_tower_convex_hull = estimate_wipe_tower_first_layer_outline(config, resolve_wipe_tower_type(config), width, depth, height);
+        if (brim_width > EPSILON) {
             Polygons brimmed = offset(wipe_tower_convex_hull, float(scale_(brim_width)));
             if (!brimmed.empty())
                 wipe_tower_convex_hull = brimmed.front();
@@ -2894,6 +2883,19 @@ static Polygons estimated_prime_tower_outline(const Print &print, bool with_brim
         outline.push_back(wipe_tower_convex_hull);
     }
     return outline;
+}
+
+// Estimated outline of the prime tower's first layer, brim included, in bed coordinates (the plate origin
+// is added, like for the objects). Empty when the plate prints no tower. Before the tower is generated this
+// is the same estimate the plater draws, so a check built on it can run while the plate is still being laid
+// out. with_brim = false leaves the brim (and the interface run-in reserve folded into it) out.
+static Polygons estimated_prime_tower_outline(const Print &print, bool with_brim = true)
+{
+    // Custom G-code tool changes (MultiAsSingle) build a real tower on a plate whose objects
+    // all use one filament, so they have to be counted or the hull collapses to a point.
+    // The estimate resolves the effective width (a rib wall squares the tower).
+    const WipeTowerData &estimate = print.wipe_tower_data(print.extruders(true).size());
+    return prime_tower_outline(print, estimate.width, estimate.depth, estimate.height, with_brim ? estimate.brim_width : 0.);
 }
 
 // Review #1062 (a): with Bambu Studio's tower interface features a contact-layer purge or fill starts up to
@@ -8033,7 +8035,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     // (something it prints lies in the strip only the other nozzle reaches, or above its own height limit),
     // so an automatic grouping never assigns a filament to a nozzle that would have to leave its reach.
     // Cheap no-op (empty sets) for single-nozzle machines and the U1, which declare no extruder areas.
-    std::vector<std::set<int>> object_unprintable_filaments;
+    std::vector<std::set<int>> unprintable_filaments;
     {
         std::vector<std::set<int>> geometric_unprintables(m_config.nozzle_diameter.size());
         for (PrintObject *obj : m_objects) {
@@ -8041,16 +8043,16 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             for (size_t idx = 0; idx < object_unprintables.size() && idx < geometric_unprintables.size(); ++idx)
                 geometric_unprintables[idx].insert(object_unprintables[idx].begin(), object_unprintables[idx].end());
         }
-        if (const FilamentMapMode mode = m_config.filament_map_mode.value; mode != FilamentMapMode::fmmManual && mode != FilamentMapMode::fmmNozzleManual)
-            object_unprintable_filaments = geometric_unprintables;
         // The prime tower is printed on by every filament, so a nozzle that cannot reach the tower cannot print
         // any of them. Telling the grouping keeps an automatic grouping off that nozzle (a project whose
         // tower sits in a strip only one nozzle reaches would otherwise be grouped onto the other one). When
         // no nozzle reaches the tower there is nothing to steer towards, and the warning/error says so.
-        if (this->has_wipe_tower()) {
-            const ExtruderAreas areas = this->get_extruder_areas();
-            const Polygons      tower = estimated_prime_tower_outline(*this);
-            if (areas.multi() && areas.has_exclusive_regions() && !tower.empty()) {
+        if (const ExtruderAreas areas = this->get_extruder_areas(); this->has_wipe_tower() && areas.multi() && areas.has_exclusive_regions()) {
+            // Always from the estimate, also when the tower is made already: a plate that is sliced again must be grouped
+            // as a fresh slice of it, which knows no more than that. The map as it was asked for, also when it is shorter than
+            // the filament list: filament_map_input() gives the computed one then.
+            const WipeTowerFootprint estimate = this->estimate_plate_wipe_tower_footprint(true, &m_filament_map_input);
+            if (const Polygons tower = prime_tower_outline(*this, estimate.width, estimate.depth, estimate.height, estimate.brim_width); !tower.empty()) {
                 const Vec3d         origin = this->get_plate_origin();
                 const ExtruderAreas world  = translate_extruder_areas(areas, Vec2d(origin(0), origin(1)));
                 std::vector<bool>   reaches(areas.count());
@@ -8063,18 +8065,21 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                                 geometric_unprintables[e].insert(int(f));
             }
         }
+        if (const FilamentMapMode mode = m_config.filament_map_mode.value; mode != FilamentMapMode::fmmManual && mode != FilamentMapMode::fmmNozzleManual)
+            unprintable_filaments = geometric_unprintables;
         add_support_geometric_unprintables(*this, geometric_unprintables);
         this->set_geometric_unprintable_filaments(geometric_unprintables);
     }
 
-    // A moved copy leaves the tower step done. When other nozzles reach its walls, its support or the parts it takes flushes
-    // into now, the grouping and the tool ordering were planned with the wrong reach: take the step back.
+    // A moved copy or a moved prime tower leaves the tower step done. When other nozzles reach the tower, or the copy's
+    // walls, its support or the parts it takes flushes into now, the grouping and the tool ordering were planned with the
+    // wrong reach: take the step back.
     if (std::vector<unsigned int> reach = tool_ordering_reach(*this);
-        reach != m_tool_ordering_reach || object_unprintable_filaments != m_object_unprintable_filaments) {
+        reach != m_tool_ordering_reach || unprintable_filaments != m_planned_unprintable_filaments) {
         std::scoped_lock<std::mutex> lock(this->state_mutex());
         this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
-        m_tool_ordering_reach          = std::move(reach);
-        m_object_unprintable_filaments = std::move(object_unprintable_filaments);
+        m_tool_ordering_reach           = std::move(reach);
+        m_planned_unprintable_filaments = std::move(unprintable_filaments);
     }
 
     // Print by object: group the filaments onto the nozzles and plan every copy's chained tool ordering before the
@@ -9841,8 +9846,14 @@ std::vector<MixedLayeringObject> Print::mixed_layering_objects() const
     return objects;
 }
 
-WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) const
+WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass, const std::vector<int> *filament_map) const
 {
+    std::optional<PrintConfig> mapped;
+    if (filament_map != nullptr && *filament_map != m_config.filament_map.values) {
+        mapped.emplace(m_config);
+        mapped->filament_map.values = *filament_map;
+    }
+    const PrintConfig &config = mapped ? *mapped : m_config;
     double max_height   = 0.;
     double layer_height = std::numeric_limits<double>::max();
     for (const PrintObject *object : m_objects) {
@@ -9854,15 +9865,15 @@ WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) 
     // Mixed layer heights with a prime tower (PR 2): the tower layers hold the tool changes of several object layers;
     // 1 on a plate whose objects share one layer height, which keeps the estimate as it was.
     const std::vector<MixedLayeringObject> objects_unshared = this->mixed_layering_objects();
-    const double                           purge_factor     = mixed_layering_purge_factor(m_config, objects_unshared);
+    const double                           purge_factor     = mixed_layering_purge_factor(config, objects_unshared);
     const std::vector<unsigned int>        filaments    = this->extruders(true);
-    WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height,
+    WipeTowerFootprint footprint = estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filaments, layer_height, max_height,
                                                                  true, purge_factor);
     // Shared tool pass S3: the tower layers of the groups, when the slice is sure to make them all. The objects are tested
     // against the box above (PR 3's), the box ToolOrdering::plan_shared_pass() tests them against too.
-    if (shared_pass && purge_factor > 1. && footprint.depth > EPSILON && m_config.mixed_layering_shared_pass.value) {
+    if (shared_pass && purge_factor > 1. && footprint.depth > EPSILON && config.mixed_layering_shared_pass.value) {
         const Vec3d   origin = this->get_plate_origin();
-        const Polygon tower  = placed_wipe_tower_footprint(m_config, footprint,
+        const Polygon tower  = placed_wipe_tower_footprint(config, footprint,
                                                            this->plate_wipe_tower_position() + Vec2d(origin.x(), origin.y()));
         // Each instance's footprint on the plate (the frame of get_plate_origin() + wipe_tower_x / y; the model's convex
         // hull), and whether the object prints supports, a raft or support add-ons. Only here: plates of one layer height
@@ -9875,10 +9886,10 @@ WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) 
                     objects[i].hulls.emplace_back(std::move(hull));
             objects[i].supports = m_objects[i]->uses_support_filament() || model_object->is_fdm_support_painted();
         }
-        if (mixed_layering_shared_estimate(m_config, objects, this->is_BBL_printer(),
+        if (mixed_layering_shared_estimate(config, objects, this->is_BBL_printer(),
                                            ! this->model().get_curr_plate_custom_gcodes().gcodes.empty(), tower))
-            footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height, true,
-                                                      mixed_layering_purge_factor(m_config, objects, true));
+            footprint = estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filaments, layer_height, max_height, true,
+                                                      mixed_layering_purge_factor(config, objects, true));
     }
     return footprint;
 }

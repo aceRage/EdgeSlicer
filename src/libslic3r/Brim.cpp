@@ -419,7 +419,7 @@ static ExPolygons make_brim_ears(const PrintObject* object)
 static ExPolygons outer_inner_brim_area(const Print& print,
     const float no_brim_offset, std::map<ObjectInstanceID, ExPolygons>& brimAreaMap,
     std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
-    std::vector<unsigned int>& printExtruders)
+    std::vector<unsigned int>& printExtruders, bool beside_tower)
 {
     unsigned int support_material_extruder = printExtruders.front() + 1;
     Flow flow = print.brim_flow();
@@ -632,11 +632,12 @@ static ExPolygons outer_inner_brim_area(const Print& print,
         no_brim_area.emplace_back(outline.points);
         no_brim_area.back().translate(Point(scale_(pos.x()), scale_(pos.y())));
     };
-    if (print.has_wipe_tower())
+    if (beside_tower && print.has_wipe_tower())
         end_at_tower(print.wipe_tower_data().bed_outline, print.get_fake_wipe_tower().pos.cast<double>());
     // A copy's own tower is placed clear of its brim_width: an automatic brim can be wider, and so can painted ears.
-    for (const std::unique_ptr<ObjectWipeTower> &tower : print.object_wipe_towers())
-        end_at_tower(tower->data->bed_outline, tower->pos);
+    if (beside_tower)
+        for (const std::unique_ptr<ObjectWipeTower> &tower : print.object_wipe_towers())
+            end_at_tower(tower->data->bed_outline, tower->pos);
 
     const float scaled_flow_width = print.brim_flow().scaled_spacing();
     no_brim_area = offset2_ex(no_brim_area, scaled_flow_width, -scaled_flow_width);
@@ -854,10 +855,10 @@ ExtrusionEntityCollection makeBrimInfillFromPlateCoordinates(const ExPolygons& s
 // The brim area of every copy, plate-local; returns their union.
 static ExPolygons brim_areas_by_instance(const Print& print, std::map<ObjectInstanceID, ExPolygons>& brimAreaMap,
     std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
-    std::vector<unsigned int>& printExtruders)
+    std::vector<unsigned int>& printExtruders, bool beside_tower)
 {
     ExPolygons islands_area_ex = outer_inner_brim_area(print,
-        float(print.brim_flow().scaled_spacing()), brimAreaMap, objPrintVec, printExtruders);
+        float(print.brim_flow().scaled_spacing()), brimAreaMap, objPrintVec, printExtruders, beside_tower);
 
     if (!print.config().combine_brims) {
         ExPolygons claimed_area;
@@ -874,7 +875,7 @@ std::map<ObjectInstanceID, ExPolygons> make_brim_areas(const Print& print,
     std::vector<unsigned int>& printExtruders)
 {
     std::map<ObjectInstanceID, ExPolygons> brimAreaMap;
-    brim_areas_by_instance(print, brimAreaMap, objPrintVec, printExtruders);
+    brim_areas_by_instance(print, brimAreaMap, objPrintVec, printExtruders, false);
     return brimAreaMap;
 }
 
@@ -887,7 +888,7 @@ void make_brim(const Print& print, PrintTryCancel try_cancel, Polygons& islands_
     std::map<ObjectInstanceID, ExPolygons>* objectBrimAreasByInstanceOut)
 {
     std::map<ObjectInstanceID, ExPolygons> brimAreaMap;
-    ExPolygons           islands_area_ex = brim_areas_by_instance(print, brimAreaMap, objPrintVec, printExtruders);
+    ExPolygons           islands_area_ex = brim_areas_by_instance(print, brimAreaMap, objPrintVec, printExtruders, true);
 
     // BBS: Find boundingbox of the first layer
     for (const ObjectID printObjID : print.print_object_ids()) {
