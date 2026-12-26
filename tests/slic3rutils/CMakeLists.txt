@@ -202,6 +202,7 @@ add_executable(${_TEST_NAME}_tests
     skip_objects_tests.cpp
     skip_objects_desk_tests.cpp
     skip_objects_fetch_tests.cpp
+    pretend_printer_tests.cpp
     skip_objects_sample_tests.cpp
     chamber_lights_tests.cpp
     filament_commands_tests.cpp

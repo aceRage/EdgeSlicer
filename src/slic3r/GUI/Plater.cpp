@@ -11390,7 +11390,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
 static void remember_ams_snapshot(const std::string &dev_id, MachineObject *obj, const std::map<int, DynamicPrintConfig> &trays)
 {
     AppConfig *cfg = wxGetApp().app_config;
-    if (cfg == nullptr || obj == nullptr || dev_id.empty() || trays.empty() || !obj->is_connected())
+    if (cfg == nullptr || obj == nullptr || obj->is_pretend() || dev_id.empty() || trays.empty() || !obj->is_connected())
         return;
     BambuConnectStatus::Snapshot snap;
     snap.saved_at      = std::time(nullptr);
@@ -11497,7 +11497,8 @@ void Sidebar::sync_ams_list()
         return;
     }
     ams_filament_ids = boost::algorithm::join(list2, ",");
-    wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, ams_filament_ids);
+    if (obj == nullptr || !obj->is_pretend())
+        wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, ams_filament_ids);
     if (unknowns > 0) {
         MessageDialog dlg(this,
             _L("There are some unknown filaments mapped to generic preset. Please update EdgeSlicer or restart EdgeSlicer to check if there is an update to system presets."),

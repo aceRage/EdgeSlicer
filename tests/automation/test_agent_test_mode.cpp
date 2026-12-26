@@ -212,7 +212,7 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
                                "plate_select", "plate_slice", "get_gcode_layers", "export_gcode", "job_cancel", "view_set", "vendor_list", "preset_add_system",
                                "preset_list", "preset_select", "settings_get", "settings_set",
                                "settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings",
-                               "skip_objects_sample", "web_list", "web_read", "web_click", "web_set", "web_scroll", "web_wait",
+                               "skip_objects_sample", "pretend_printer_load", "pretend_printer_report", "pretend_printer_state", "pretend_printer_remove", "web_list", "web_read", "web_click", "web_set", "web_scroll", "web_wait",
                                "canvas_state", "canvas_click", "canvas_drag", "menu_list", "menu_choose"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.

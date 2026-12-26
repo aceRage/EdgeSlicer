@@ -682,7 +682,7 @@ static void snapshot_bambu(Snapshot& s)
     for (const auto& kv : dm->get_local_machine_list()) all.insert(kv);
     for (const auto& kv : all) {
         MachineObject* m = kv.second;
-        if (!m) continue;
+        if (!m || m->is_pretend()) continue;
         PrinterState p;
         p.id   = m->dev_id;
         p.name = m->dev_name;

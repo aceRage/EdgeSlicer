@@ -8990,6 +8990,11 @@ bool GUI_App::show_modal_ip_address_enter_dialog(wxString title)
     if (!dev) return false;
     if (!dev->get_selected_machine()) return false;
     auto obj = dev->get_selected_machine();
+    // A pretend printer has no address to correct, and what is entered here is saved under its serial.
+    if (obj->is_pretend()) {
+        Slic3r::AgentTestMode::refuse("connecting to the pretend printer");
+        return false;
+    }
 
     InputIpAddressDialog dlg(nullptr);
     dlg.set_machine_obj(obj);

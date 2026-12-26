@@ -60,7 +60,8 @@ MachineObject *selected_machine()
 {
     DeviceManager *dev = wxGetApp().getDeviceManager();
     MachineObject *obj = dev ? dev->get_selected_machine() : nullptr;
-    return (obj && obj->is_multi_extruders()) ? obj : nullptr;
+    // A pretend printer (PretendPrinter.hpp) is never what a plate is arranged for: its serial would go into the project.
+    return (obj && obj->is_multi_extruders() && !obj->is_pretend()) ? obj : nullptr;
 }
 
 bool machine_matches_preset(MachineObject *obj)

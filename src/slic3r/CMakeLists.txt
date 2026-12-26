@@ -650,6 +650,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/ObjectTools.cpp
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PresetTools.cpp
+    GUI/Mcp/Tools/PretendPrinterTools.cpp
     GUI/Mcp/Tools/ProjectTools.cpp
     GUI/Mcp/Tools/ReachTools.cpp
     GUI/Mcp/Tools/SampleTools.cpp
@@ -1339,6 +1340,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SkipObjectsDialog.hpp
     GUI/SkipObjectsFetch.cpp
     GUI/SkipObjectsFetch.hpp
+    GUI/PretendPrinter.cpp
+    GUI/PretendPrinter.hpp
     GUI/SkipObjectsSample.cpp
     GUI/SkipObjectsSample.hpp
 )

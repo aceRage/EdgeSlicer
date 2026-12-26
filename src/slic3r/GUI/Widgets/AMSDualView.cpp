@@ -806,6 +806,48 @@ void AMSDualView::draw_extruders(wxDC &dc, const Palette &pal)
     (void) pal;
 }
 
+std::vector<AgentRegion> AMSDualView::agent_regions() const
+{
+    std::vector<AgentRegion> out;
+    for (const Hit &hit : m_hits) {
+        // Painted before the units last changed: listed again after the next paint.
+        if (hit.side >= int(m_sides.size()) || hit.unit >= int(m_sides[hit.side].units.size()))
+            continue;
+        const AmsDual::Side &side = m_sides[hit.side];
+        AgentRegion          part;
+        part.rect = hit.rect;
+        part.at   = wxPoint(hit.rect.x + hit.rect.width / 2, hit.rect.y + hit.rect.height / 2);
+        if (hit.kind == HitKind::Humidity) {
+            part.kind  = "ams_humidity";
+            part.label = side.extruder_id == AmsDual::MAIN_EXTRUDER ? "main extruder" : "left extruder";
+            out.push_back(part);
+            continue;
+        }
+        const AmsDual::UnitRef &unit = side.units[hit.unit];
+        if (hit.kind == HitKind::UnitIcon) {
+            part.kind    = "ams_unit";
+            part.label   = "AMS " + from_u8(unit.ams_id);
+            part.checked = AmsDual::page_of_unit(side, unit.ams_id) == m_page[hit.side] ? 1 : 0;
+            out.push_back(part);
+            continue;
+        }
+        const DualUnitView *view = unit_view(unit.ams_id);
+        if (!m_enabled || view == nullptr || hit.slot < 0 || hit.slot >= int(view->slots.size()))
+            continue;
+        const DualSlotView &slot = view->slots[hit.slot];
+        part.label = from_u8(AmsDual::slot_label(unit, hit.slot));
+        part.value = ams_slot_text(slot.state, slot.material, slot.colour);
+        if (hit.kind == HitKind::Tile) {
+            part.kind    = "ams_slot";
+            part.checked = unit.ams_id == m_sel_ams && slot.slot_id == m_sel_slot ? 1 : 0;
+            part.at.y    = hit.rect.y + hit.rect.height / 4; // above the pencil
+        } else
+            part.kind = hit.kind == HitKind::Pencil ? "ams_slot_edit" : "ams_slot_reread";
+        out.push_back(part);
+    }
+    return out;
+}
+
 void AMSDualView::on_left_down(wxMouseEvent &evt)
 {
     const wxPoint pos = evt.GetPosition();

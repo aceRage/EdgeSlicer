@@ -455,6 +455,11 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
         return;
     }
     m_waiting_enable = false;
+    if (Slic3r::AgentTestMode::refuse("browsing a printer's storage")) {
+        m_image_grid->SetStatus(m_bmp_failed, from_u8(Slic3r::AgentTestMode::refusal("browsing a printer's storage")));
+        fs->SetUrl("0");
+        return;
+    }
     if (!PrinterFileSystem::HasTunnelLibrary()) {
         // Ultra: the storage browser reaches the printer through the tunnel API of Bambu's
         // BambuSource library (LAN port 6000, or the cloud relay). The BambuSource EdgeSlicer

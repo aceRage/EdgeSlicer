@@ -1,4 +1,5 @@
 #include "PrinterTimelapse.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include <boost/algorithm/hex.hpp>
@@ -493,6 +494,7 @@ int TunnelSession::open(const std::string& url, int timeout_ms)
 {
     close();
     if (!m_lib.Bambu_Create || !m_lib.Bambu_Open) return -2;
+    if (Slic3r::AgentTestMode::refuse("printer storage connection")) return -2;
     Bambu_Tunnel t   = nullptr;
     int          ret = m_lib.Bambu_Create(&t, url.c_str());
     if (ret == 0 && t && m_lib.Bambu_SetLogger) m_lib.Bambu_SetLogger(t, tunnel_log, &logger_context(m_lib));

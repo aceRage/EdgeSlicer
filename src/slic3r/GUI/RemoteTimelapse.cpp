@@ -167,7 +167,7 @@ MachineObject* find_machine(DeviceManager* dm, const std::string& id)
     std::map<std::string, MachineObject*> all = dm->get_my_machine_list();
     for (const auto& kv : dm->get_local_machine_list()) all.insert(kv);
     for (const auto& kv : all)
-        if (kv.second && kv.second->dev_id == id) return kv.second;
+        if (kv.second && kv.second->dev_id == id && !kv.second->is_pretend()) return kv.second;
     return nullptr;
 }
 
