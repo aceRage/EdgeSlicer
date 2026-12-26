@@ -10566,13 +10566,14 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
 
         data.used_filament         = wipe_tower.get_used_filament();
         data.number_of_toolchanges = wipe_tower.get_number_of_toolchanges();
+        data.bed_outline           = wipe_tower.get_bed_outline();
         if (plate_tower) {
             const Vec3d origin                      = this->get_plate_origin();
             m_fake_wipe_tower.set_fake_extrusion_data(wipe_tower.position(), data.width, wipe_tower.get_height(),
                                                       wipe_tower.get_layer_height(), data.depth, data.brim_width,
                                                       {scale_(origin.x()), scale_(origin.y())});
-            // The rib wall's real outline for the conflict checker and the object brim, as Bambu Studio
-            // hands over its outer walls; a rectangle tower hands its wall to the conflict checker only.
+            // The rib wall's real outline for the conflict checker, as Bambu Studio hands over its outer walls, or the
+            // rectangle tower's wall.
             m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
             m_fake_wipe_tower.conflict_wall = wipe_tower.get_plain_wall();
         }
@@ -10736,6 +10737,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         data.local_z_reserve_boxes = wipe_tower.get_local_z_reserve_boxes();
         data.brim_width        = wipe_tower.get_brim_width();
         data.height            = wipe_tower.get_wipe_tower_height();
+        data.bed_outline       = wipe_tower.get_bed_outline();
         // Only a cone wall prints the stabilization cone, whatever cone angle the config holds.
         const float cone_angle = m_config.wipe_tower_wall_type.value == WipeTowerWallType::wtwCone ?
                                      float(m_config.wipe_tower_cone_angle) : 0.f;

@@ -1208,8 +1208,8 @@ struct FakeWipeTower
     float cone_angle;
     Vec2d plate_origin;
     std::map<float, Polylines> outer_wall;
-    // For the conflict check only, as outer_wall also trims the object brims: a Type 1 tower's wall without ribs, or every
-    // printed wall and brim loop of a Type 2 tower. Empty for a Type 1 tower with ribs, which has them in outer_wall.
+    // Walls outer_wall does not hold, for the conflict check: a Type 1 tower's wall without ribs, or every printed wall and
+    // brim loop of a Type 2 tower. Empty for a Type 1 tower with ribs, which has them in outer_wall.
     std::map<float, Polylines> conflict_wall;
 
     void set_fake_extrusion_data(Vec2f p, float w, float h, float lh, float d, float bd, Vec2d o)
@@ -1388,6 +1388,9 @@ struct WipeTowerData
         Polygon bottom;
     };
     std::optional<WipeTowerMeshData>                      wipe_tower_mesh_data;
+    // The outermost line the tower has on the bed (its last brim loop, or its wall without a brim), in the tower's frame.
+    // The object brims end at it.
+    Polyline                                              bed_outline;
     // The tower-only layers of a per-object prime tower (a tower layer that prints neither object nor support, between
     // the raft and the object), sorted by print_z. They belong to this tower alone: GCode::collect_layers_to_print(object,
     // warn, tower) merges them into that copy's layers only. The plate tower leaves this empty and inserts its
@@ -1426,6 +1429,7 @@ struct WipeTowerData
         local_z_reserve_boxes.clear();
         brim_width = 0.f;
         wipe_tower_mesh_data.reset();
+        bed_outline.clear();
     }
 
 private:

@@ -1742,6 +1742,7 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_enable_arc_fitting                 = o.m_enable_arc_fitting;
     m_outer_wall                         = o.m_outer_wall;
     m_printed_wall                       = o.m_printed_wall;
+    m_bed_outline                        = o.m_bed_outline;
     m_time_tower                         = o.m_time_tower;
     m_time_tower_loops                   = o.m_time_tower_loops;
     m_time_tower_conditioning            = o.m_time_tower_conditioning;
@@ -3490,6 +3491,12 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
         }
     }
 
+    // `poly` is the outermost line of the layer by now.
+    if (m_bed_outline.empty() && plan_layer_laid(size_t(m_layer_info - m_plan.begin()))) {
+        m_bed_outline = to_polyline(poly);
+        m_bed_outline.translate(Point::new_scale(m_rib_offset.x(), m_rib_offset.y()));
+    }
+
     // Edge (consistent layer time PR 5): the time tower's loops, after the wall (and any chamfer brim loop): the paced
     // ones, then the conditioning loop, last in the visit. The wipe then follows the conditioning loop.
     if (! time_loops.empty()) {
@@ -4304,6 +4311,7 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
     m_layer_info     = m_plan.begin();
     m_current_height = 0.f;
     m_printed_wall.clear();
+    m_bed_outline.clear();
 
     // We don't know which extruder to start with, so take the first actual toolchange on the tower.
     for (const auto& layer : m_plan) {
