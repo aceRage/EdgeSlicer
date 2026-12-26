@@ -8121,13 +8121,15 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
-        // Whether the skirt is laid per object follows the filament map just made (_make_skirt).
-        if (m_config.skirt_loops.value > 0 && m_config.skirt_type == stCombined && !NozzleReach(*this).empty()) {
-            std::scoped_lock<std::mutex> lock(this->state_mutex());
-            this->invalidate_steps_without_cancel({ psSkirtBrim });
-        }
+        // The skirt goes around the tower just made and the object brims leave room for it; whether the skirt is laid per
+        // object follows the filament map (_make_skirt).
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psSkirtBrim });
     }
     if (this->has_wipe_tower()) {
+        // The tower may have moved since it was made: its stand-in, which the object brims below and the conflict check
+        // read, moves along.
+        m_fake_wipe_tower.set_pos_and_rotation(this->plate_wipe_tower_position().cast<float>(), float(m_config.wipe_tower_rotation_angle.value));
         // Validated on every process() run rather than only when the wipe tower step is (re)generated.
         // Moving the tower changes only wipe_tower_x/y, which invalidates psSkirtBrim but not psWipeTower,
         // so a validate call living inside _make_wipe_tower would be skipped and keep using the stale
@@ -8476,11 +8478,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         auto            startTime   = Clock::now();
         std::optional<const FakeWipeTower *> wipe_tower_opt = {};
         // Orca: only a tower that is printed can collide with the objects.
-        if (this->has_wipe_tower() && m_wipe_tower_data.tool_ordering.has_wipe_tower()) {
-            m_fake_wipe_tower.set_pos_and_rotation({float(m_config.wipe_tower_x.get_at(m_plate_index)), float(m_config.wipe_tower_y.get_at(m_plate_index))},
-                                                   float(m_config.wipe_tower_rotation_angle.value));
+        if (this->has_wipe_tower() && m_wipe_tower_data.tool_ordering.has_wipe_tower())
             wipe_tower_opt = std::make_optional<const FakeWipeTower *>(&m_fake_wipe_tower);
-        }
         auto            conflictRes = ConflictChecker::find_inter_of_lines_in_diff_objs(m_objects, wipe_tower_opt);
         auto            endTime     = Clock::now();
         volatile double seconds     = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count() / (double) 1000;
