@@ -8089,11 +8089,14 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         std::scoped_lock<std::mutex> lock(this->state_mutex());
         this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
     }
-    // Per-object prime towers are planned from that plan. A change of the clearance settings re-orders the blocks but
-    // only invalidates the G-code: make them again now, unless the skirt step below re-runs and does (with its notices).
+    // Per-object prime towers are planned from that plan. A change of the clearance settings re-orders the blocks and may
+    // move the towers but only invalidates the G-code: the skirt step below makes them again, and then lays the skirt and
+    // the brims for them.
     if (this->object_tower_mode() && this->is_step_done(psWipeTower) && this->is_step_done(psSkirtBrim) &&
-        this->object_towers_signature() != m_object_towers_signature)
-        this->make_object_wipe_towers(false);
+        this->object_towers_signature() != m_object_towers_signature) {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psSkirtBrim, psConflictCheck });
+    }
 
     if (this->set_started(psWipeTower)) {
         m_wipe_tower_data.clear();
@@ -9601,7 +9604,7 @@ std::string Print::object_towers_signature() const
     return out.str();
 }
 
-void Print::make_object_wipe_towers(bool raise_notices)
+void Print::make_object_wipe_towers()
 {
     m_object_wipe_towers.clear();
     m_object_tower_statistics.clear();
@@ -9699,7 +9702,7 @@ void Print::make_object_wipe_towers(bool raise_notices)
             m_object_tower_statistics.number_of_toolchanges = changes;
         }
     }
-    if (raise_notices && !notices.empty()) {
+    if (!notices.empty()) {
         std::string text;
         for (const std::string &notice : notices)
             text += (text.empty() ? "" : "\n") + notice;

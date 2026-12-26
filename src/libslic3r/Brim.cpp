@@ -621,17 +621,22 @@ static ExPolygons outer_inner_brim_area(const Print& print,
         no_brim_area.push_back(bedExPoly.front());
     }
 
-    // The brims end at the middle of the prime tower's outermost line on the bed: its last brim loop, or its wall.
-    if (print.has_wipe_tower() && !print.wipe_tower_data().bed_outline.empty()) {
-        const double rotation = Geometry::deg2rad(print.config().wipe_tower_rotation_angle.value);
-        Polyline     outline  = print.wipe_tower_data().bed_outline;
+    // The brims end at the middle of a prime tower's outermost line on the bed: its last brim loop, or its wall.
+    const auto end_at_tower = [&print, &no_brim_area](Polyline outline, const Vec2d &pos) {
+        if (outline.empty())
+            return;
         outline.remove_duplicate_points();
         // As the G-code: turned about the tower's corner, then moved.
-        if (rotation != 0.)
+        if (const double rotation = Geometry::deg2rad(print.config().wipe_tower_rotation_angle.value); rotation != 0.)
             outline.rotate(rotation);
         no_brim_area.emplace_back(outline.points);
-        no_brim_area.back().translate(Point(scale_(print.get_fake_wipe_tower().pos[0]), scale_(print.get_fake_wipe_tower().pos[1])));
-    }
+        no_brim_area.back().translate(Point(scale_(pos.x()), scale_(pos.y())));
+    };
+    if (print.has_wipe_tower())
+        end_at_tower(print.wipe_tower_data().bed_outline, print.get_fake_wipe_tower().pos.cast<double>());
+    // A copy's own tower is placed clear of its brim_width: an automatic brim can be wider, and so can painted ears.
+    for (const std::unique_ptr<ObjectWipeTower> &tower : print.object_wipe_towers())
+        end_at_tower(tower->data->bed_outline, tower->pos);
 
     const float scaled_flow_width = print.brim_flow().scaled_spacing();
     no_brim_area = offset2_ex(no_brim_area, scaled_flow_width, -scaled_flow_width);
