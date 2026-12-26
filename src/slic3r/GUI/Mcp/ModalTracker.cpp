@@ -235,6 +235,32 @@ json ModalTracker::snapshot() const
 
 // ---- held pickers and menus -------------------------------------------------------------------
 
+namespace {
+
+// The loop of one hold. It ends once the hold is answered, whatever loop ran over it when the answer came.
+//
+// ScheduleExit() alone does not see to that on macOS: there the outermost loop waits in [NSApp run], and asking it to
+// exit while another loop runs over it only sets a flag that [NSApp run] never reads. So an answered hold asks again
+// when its own loop is back and about to wait. (Under the app's main loop a hold is never the outermost.)
+class HoldLoop : public wxGUIEventLoop
+{
+public:
+    explicit HoldLoop(const bool& answered) : m_answered(answered) {}
+
+    bool ProcessIdle() override
+    {
+        if (!m_answered)
+            return wxGUIEventLoop::ProcessIdle();
+        ScheduleExit();
+        return false;
+    }
+
+private:
+    const bool& m_answered; // Hold::answered, which outlives the loop
+};
+
+} // namespace
+
 bool ModalTracker::run_hold(Hold& hold, wxDialog* dialog)
 {
     if (m_no_more_holds)
@@ -253,7 +279,7 @@ bool ModalTracker::run_hold(Hold& hold, wxDialog* dialog)
     };
     publish();
     try {
-        wxGUIEventLoop loop;
+        HoldLoop loop(hold.answered);
         hold.loop = &loop;
         // One run: a loop something else ended counts as no answer, as when the system's own menu is taken away.
         loop.Run();
