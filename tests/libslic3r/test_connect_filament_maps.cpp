@@ -119,7 +119,7 @@ std::vector<std::string> split_spaces(const std::string &s)
 
 const std::vector<std::string> COLOURS = { "#FF0000", "#00FF00", "#0000FF", "#FFFF00" };
 const std::vector<std::string> TYPES   = { "PLA", "PETG", "PLA", "PLA" };
-const std::vector<std::string> IDS     = { "GFSA00", "GFSG02_00", "GFSA00", "GFSA01" };
+const std::vector<std::string> IDS     = { "GFA00", "GFG02", "GFA00", "GFA01" };
 
 // A project config as the application's full_config() has it, four filaments, filament_map left at
 // its one-entry default - exactly what a single-nozzle Bambu printer carries in this fork.
@@ -291,11 +291,11 @@ TEST_CASE("Connect export of an X1C plate using filaments 2 and 4 of 4", "[3mf][
         CHECK(f[0].id == 2);
         CHECK(f[0].color == "#00FF00");
         CHECK(f[0].type == "PETG");
-        CHECK(f[0].tray_info_idx == "GFSG02_00");
+        CHECK(f[0].tray_info_idx == "GFG02");
         CHECK(f[1].id == 4);
         CHECK(f[1].color == "#FFFF00");
         CHECK(f[1].type == "PLA");
-        CHECK(f[1].tray_info_idx == "GFSA01");
+        CHECK(f[1].tray_info_idx == "GFA01");
         CHECK(metadata(e.slice_info_plates[0], "filament_maps") == "1 1 1 1");
     }
 

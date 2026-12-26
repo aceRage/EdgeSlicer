@@ -387,6 +387,30 @@ TEST_CASE("What a strip cell shows", "[ToolTempLayout][Rack]")
     }
 }
 
+TEST_CASE("A printer that is gone leaves no temperatures on the strip", "[ToolTempLayout][Rack]")
+{
+    const RackEntries r = rack_entries(mockup_rack());
+    REQUIRE(rack_warm_count(r.slots) > 0);
+
+    std::vector<ToolTempEntry> blank;
+    for (const ToolTempEntry &e : r.slots) blank.push_back(without_readings(e));
+
+    CHECK(rack_warm_count(blank) == 0);
+    CHECK(tools_with_target_count(blank) == 0);
+    for (size_t i = 0; i < blank.size(); ++i) {
+        INFO("slot " << blank[i].slot);
+        const ToolCellView v = tool_cell_view(blank[i], false);
+        CHECK_FALSE(v.show_temp);
+        CHECK_FALSE(v.show_target);
+        CHECK_FALSE(v.show_heater_icon);
+        CHECK_FALSE(v.heating);
+        // the slot itself stays as it was
+        CHECK(blank[i].slot == r.slots[i].slot);
+        CHECK(blank[i].present == r.slots[i].present);
+        CHECK(blank[i].size_text == r.slots[i].size_text);
+    }
+}
+
 TEST_CASE("Tools header counts tools with a target", "[ToolTempLayout]")
 {
     std::vector<ToolTempEntry> tools(16);

@@ -84,6 +84,8 @@ std::string GLGizmoScale3D::get_tooltip() const
 
 bool GLGizmoScale3D::on_mouse(const wxMouseEvent &mouse_event)
 {
+    // The grabbers first: they turn this event's position into the scale and offset applied below.
+    const bool used = use_grabbers(mouse_event);
     if (mouse_event.Dragging()) {
         if (m_dragging) {
             // Apply new temporary scale factors
@@ -102,7 +104,7 @@ bool GLGizmoScale3D::on_mouse(const wxMouseEvent &mouse_event)
             selection.scale_and_translate(get_scale(), get_offset(), transformation_type);
         }
     }
-    return use_grabbers(mouse_event);
+    return used;
 }
 
 void GLGizmoScale3D::data_changed(bool is_serializing)

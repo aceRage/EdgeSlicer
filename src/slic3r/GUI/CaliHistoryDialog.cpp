@@ -22,7 +22,10 @@ static wxString get_preset_name_by_filament_id(std::string filament_id)
     auto preset_bundle = wxGetApp().preset_bundle;
     auto collection = &preset_bundle->filaments;
     wxString preset_name = "";
+    filament_id = preset_bundle->bambu_filament_id(filament_id);
     for (auto it = preset_bundle->filaments.begin(); it != preset_bundle->filaments.end(); it++) {
+        // Other vendors use some of Bambu's ids for filaments of their own.
+        if (it->is_system && (it->vendor == nullptr || it->vendor->id != "BBL")) continue;
         if (filament_id.compare(it->filament_id) == 0) {
             auto preset_parent = collection->get_preset_parent(*it);
             if (preset_parent) {

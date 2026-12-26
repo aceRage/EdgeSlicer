@@ -310,7 +310,9 @@ void GizmoObjectManipulation::change_position_value(int axis, double value)
     }
     }
     selection.translate(position - m_cache.position, trafo_type);
-    wxGetApp().plater()->take_snapshot("Set Position", UndoRedo::SnapshotType::GizmoAction);
+    // A Z typed in that Auto-Drop takes back gets no undo step.
+    if (!m_glcanvas.move_changes_nothing())
+        wxGetApp().plater()->take_snapshot("Set Position", UndoRedo::SnapshotType::GizmoAction);
     m_glcanvas.do_move("");
 
     m_cache.position = position;

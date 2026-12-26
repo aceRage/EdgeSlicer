@@ -3622,6 +3622,14 @@ void MachineObject::note_unsigned_refusal(const std::string& command, int err_co
     show_secured_mode_message(true);
 }
 
+// The filament id of a slot as the printer reports it, or the one it stands for (PresetBundle::bambu_filament_id).
+static std::string reported_filament_id(const std::string& tray_info_idx)
+{
+    // No app, or a plain wxApp, in the unit tests: keep the reported id.
+    const GUI::GUI_App* app = dynamic_cast<const GUI::GUI_App*>(wxTheApp);
+    return app != nullptr && app->preset_bundle != nullptr ? app->preset_bundle->bambu_filament_id(tray_info_idx) : tray_info_idx;
+}
+
 std::string MachineObject::setting_id_to_type(std::string setting_id, std::string tray_type)
 {
     std::string type;
@@ -3631,7 +3639,8 @@ std::string MachineObject::setting_id_to_type(std::string setting_id, std::strin
     if (preset_bundle) {
         for (auto it = preset_bundle->filaments.begin(); it != preset_bundle->filaments.end(); it++) {
 
-            if (it->filament_id.compare(setting_id) == 0 && it->is_system) {
+            // Bambu's own presets only: other vendors use some of its ids for filaments of another type.
+            if (it->filament_id.compare(setting_id) == 0 && it->is_system && it->vendor != nullptr && it->vendor->id == "BBL") {
                 std::string display_filament_type;
                 it->config.get_filament_type(display_filament_type);
                 type = display_filament_type;
@@ -3915,7 +3924,7 @@ void MachineObject::parse_ams_report(const json& jj, bool key_field_only)
                         else
                             curr_tray->tag_uid = "0";
                         if (tray_it->contains("tray_info_idx") && tray_it->contains("tray_type")) {
-                            curr_tray->setting_id       = (*tray_it)["tray_info_idx"].get<std::string>();
+                            curr_tray->setting_id       = reported_filament_id((*tray_it)["tray_info_idx"].get<std::string>());
                             //std::string type            = (*tray_it)["tray_type"].get<std::string>();
                             std::string type = setting_id_to_type(curr_tray->setting_id, (*tray_it)["tray_type"].get<std::string>());
                             if (curr_tray->setting_id == "GFS00") {
@@ -5488,7 +5497,7 @@ int MachineObject::parse_json(std::string payload, bool key_field_only)
                             vt_tray.nozzle_temp_max = std::to_string(jj["nozzle_temp_max"].get<int>());
                             vt_tray.nozzle_temp_min = std::to_string(jj["nozzle_temp_min"].get<int>());
                             vt_tray.color = jj["tray_color"].get<std::string>();
-                            vt_tray.setting_id = jj["tray_info_idx"].get<std::string>();
+                            vt_tray.setting_id = reported_filament_id(jj["tray_info_idx"].get<std::string>());
                             //vt_tray.type = jj["tray_type"].get<std::string>();
                             vt_tray.type = setting_id_to_type(vt_tray.setting_id, jj["tray_type"].get<std::string>());
                             // delay update
@@ -5514,7 +5523,7 @@ int MachineObject::parse_json(std::string payload, bool key_field_only)
                                         }
                                     }*/
 
-                                    tray_it->second->setting_id = jj["tray_info_idx"].get<std::string>();
+                                    tray_it->second->setting_id = reported_filament_id(jj["tray_info_idx"].get<std::string>());
                                     tray_it->second->type = setting_id_to_type(tray_it->second->setting_id, jj["tray_type"].get<std::string>());
                                     // delay update
                                     tray_it->second->set_hold_count();
@@ -6383,7 +6392,7 @@ AmsTray MachineObject::parse_vt_tray(json vtray)
         else
             vt_tray.tag_uid = "0";
         if (vtray.contains("tray_info_idx") && vtray.contains("tray_type")) {
-            vt_tray.setting_id = vtray["tray_info_idx"].get<std::string>();
+            vt_tray.setting_id = reported_filament_id(vtray["tray_info_idx"].get<std::string>());
             //std::string type = vtray["tray_type"].get<std::string>();
             std::string type = setting_id_to_type(vt_tray.setting_id, vtray["tray_type"].get<std::string>());
             if (vt_tray.setting_id == "GFS00") {

@@ -23,7 +23,7 @@ void make_brim(const Print& print, PrintTryCancel try_cancel,
     std::vector<unsigned int>& printExtruders,
     std::map<ObjectInstanceID, ExPolygons>* objectBrimAreasByInstanceOut = nullptr);
 
-// The areas make_brim() fills with those lines, per copy, before the plate offset.
+// The areas make_brim() fills with those lines, per copy, before the plate offset. The prime tower takes nothing off them.
 std::map<ObjectInstanceID, ExPolygons> make_brim_areas(const Print& print,
     std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
     std::vector<unsigned int>& printExtruders);

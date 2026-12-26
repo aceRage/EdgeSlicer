@@ -479,6 +479,9 @@ public:
     const std::map<float, Polylines> &get_outer_wall() const { return m_outer_wall; }
     // The same for a wall without ribs, without its brim. The conflict checker reads it; the object brim does not.
     const std::map<float, Polylines> &get_plain_wall() const { return m_plain_wall; }
+    // The outermost line on the bed, in the tower frame: the last brim loop, or the wall without a brim, of the lowest
+    // layer that is printed. What the object brims keep to.
+    const Polyline &get_bed_outline() const { return m_bed_outline; }
 
 	void set_last_layer_extruder_fill(bool extruder_fill) {
         if (!m_plan.empty()) {
@@ -783,6 +786,8 @@ private:
     Polygon         m_first_layer_wall;
     std::map<float, Polylines> m_outer_wall;
     std::map<float, Polylines> m_plain_wall;
+    Polyline                   m_bed_outline; // see get_bed_outline()
+    float                      m_bed_outline_z = 0.f;
 
     // Tower interface options. A run-in crosses the wall through a gap on the interface layer and the
     // layers below it (m_interface_gaps, per plan layer, tower-local); the brim loops get those gaps too.
@@ -913,6 +918,8 @@ private:
     // Records an extruded wall / brim loop (tower-local) for the fake tower the conflict checker and
     // the object brim use.
     void    record_outer_wall(const Polygon &wall);
+    // Keeps the outermost wall / brim loop of the lowest printed layer (get_bed_outline()).
+    void    record_bed_outline(const Polygon &loop);
     // Measures the first printed layer's wall and sets m_rib_offset / m_rib_footprint from it.
     void    set_rib_offset();
     // Bambu Studio 2.9.1 calc_tower_feedrate(): the tower speed of tool's extrusions at the tower flow. First layer: the
