@@ -5,6 +5,7 @@
 
 #include "I18N.hpp"
 #include "LocalesUtils.hpp"
+#include "MultiNozzleUtils.hpp"
 #include "PrintConfig.hpp"
 #include "Preset.hpp"
 #include "ToolSlots.hpp"
@@ -2279,6 +2280,76 @@ size_t nozzle_for_filament(const ConfigBase &config, unsigned int filament_id)
     // Rack pins (R1/R2): on an automatic map a pinned filament prints on the extruder its pin needs, so it takes that extruder's
     // process (its rack size's tool). The filament map everywhere else.
     return rack_pin_extruder(config, filament_id, mapped_nozzle_for_filament(config, filament_id));
+}
+
+// ---- Safety net: the grouping and the nozzle the walls were cut for ----------------------------------------------
+
+namespace {
+// Whether 0-based `filament` would have been cut with other values for `extruder`, a nozzle of the same size as its own.
+// Told from what the job keeps for each nozzle (nozzle_tool_values). A rack whose sizes have processes of their own keeps
+// nothing: there from a filament that was cut for that nozzle, and without one nothing is reported, because a manual map
+// would not bring the nozzle's values in either (realign_nozzle_filament_values falls back to the plate's).
+bool cut_with_other_values(const PrintConfig &config, const ConfigBase &full_config, unsigned int filament, size_t extruder)
+{
+    if (const auto *tools = dynamic_cast<const ConfigOptionStrings *>(full_config.option("nozzle_tool_values")); tools != nullptr && tools->values.size() == 2)
+        return nozzles_cut_differently(config.nozzle_diameter.values, full_config);
+    std::vector<std::string> keys { "nozzle_region_values", "nozzle_initial_layer_line_width", "nozzle_line_width" };
+    for (const auto &entry : nozzle_line_width_keys())
+        keys.push_back(entry.first);
+    for (unsigned int f = 0; f < config.filament_diameter.values.size(); ++f) {
+        if (nozzle_for_filament(config, f + 1) != extruder ||
+            !same_nozzle_diameter(nozzle_diameter_for_filament(config, f + 1), config.nozzle_diameter.get_at(extruder)))
+            continue;
+        return std::any_of(keys.begin(), keys.end(), [&](const std::string &key) {
+            const auto *opt = dynamic_cast<const ConfigOptionVectorBase *>(full_config.option(key));
+            if (opt == nullptr || opt->size() <= std::max(f, filament))
+                return false;
+            const std::vector<std::string> values = opt->vserialize();
+            return values[f] != values[filament];
+        });
+    }
+    return false;
+}
+} // namespace
+
+std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBase &full_config,
+                                      const MultiNozzleUtils::LayeredNozzleGroupResult &group)
+{
+    if (config.nozzle_diameter.values.size() != 2)
+        return {};
+    const int layers = std::max(1, int(group.get_layer_count()));
+    for (unsigned int f : group.get_used_filaments()) {
+        const size_t cut = nozzle_for_filament(config, f + 1);
+        std::set<size_t> seen { cut };
+        for (int layer = 0; layer < layers; ++layer) {
+            const auto nozzle = group.get_nozzle_for_filament(int(f), group.get_layer_count() == 0 ? -1 : layer);
+            if (!nozzle || nozzle->extruder_id < 0 || nozzle->extruder_id > 1 || !seen.insert(size_t(nozzle->extruder_id)).second)
+                continue;
+            const size_t      extruder = size_t(nozzle->extruder_id);
+            const std::string names[]  = { L("left"), L("right") };
+            const double      own_size = config.nozzle_diameter.get_at(extruder);
+            double            cut_size = config.nozzle_diameter.get_at(cut);
+            double            size     = own_size;
+            if (has_mixed_rack_diameters(config)) { // the rack nozzles', not the extruders' own
+                cut_size = nozzle_diameter_for_filament(config, f + 1);
+                if (const double d = string_to_double_decimal_point(nozzle->diameter); d > 0.)
+                    size = d;
+            }
+            std::string       reason;
+            if (!same_nozzle_diameter(cut_size, size))
+                reason = (boost::format(L("Filament %1% was sliced for the %2% nozzle (%3% mm), but the filament grouping "
+                                          "prints it with the %4% nozzle (%5% mm).")) %
+                          (f + 1) % names[cut] % format_diameter_to_str(cut_size) % names[extruder] % format_diameter_to_str(size)).str();
+            else if (same_nozzle_diameter(size, own_size) && cut_with_other_values(config, full_config, f, extruder))
+                reason = (boost::format(L("Filament %1% was sliced with the process of the %2% nozzle, but the filament grouping "
+                                          "prints it with the %3% nozzle, which has another process.")) %
+                          (f + 1) % names[cut] % names[extruder]).str();
+            if (!reason.empty())
+                return reason + " " + L("Set the filament map to manual: choose the nozzle in the filament's menu (Print on: Left or "
+                                        "Right), then slice again.");
+        }
+    }
+    return {};
 }
 
 } // namespace Slic3r

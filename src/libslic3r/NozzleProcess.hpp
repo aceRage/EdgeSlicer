@@ -20,6 +20,7 @@ namespace Slic3r {
 
 class ConfigBase;
 class DynamicPrintConfig;
+namespace MultiNozzleUtils { class LayeredNozzleGroupResult; }
 
 // The non-empty entries of nozzle_process_presets, or an empty list when it names none.
 std::vector<std::string> nozzle_process_preset_names(const ConfigBase &config);
@@ -412,6 +413,17 @@ std::map<std::string, std::string> nozzle_slot_process_names(const ConfigBase &c
 std::vector<std::string>           serialize_nozzle_slot_process_names(const std::map<std::string, std::string> &names);
 // A size tool's version of nozzle_process_missing_error().
 std::string nozzle_size_group_missing_error(const ConfigBase &config, size_t extruder, double diameter);
+
+// ---- Safety net: the grouping and the nozzle the walls were cut for ----
+//
+// The slice's grouping must print each filament with the nozzle its walls were cut for. An automatic map is decided before the
+// cut for that (Print::apply(), FilamentMapDecision.hpp), but the two can still differ: Nozzle Manual without rack pins, which
+// is regrouped after the cut; a filament pinned to a rack nozzle size both extruders have, which is cut for the left one
+// (rack_pin_extruder); a plate printed by object whose rack pins move another filament (rack_pin_filament_map, which does not
+// look at what the nozzles reach); an early decision that failed. Returns a message when the nozzle that prints has another size, or a
+// process that would have cut other lines; empty otherwise. `full_config` holds the per-filament values the slice was cut with.
+std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBase &full_config,
+                                      const MultiNozzleUtils::LayeredNozzleGroupResult &group);
 
 } // namespace Slic3r
 
