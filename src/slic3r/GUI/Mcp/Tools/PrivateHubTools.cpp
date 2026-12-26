@@ -84,7 +84,7 @@ void register_private_hub_tools(CommandCatalog& catalog)
         "takes them away. They are lanes of the Work List tab and targets for its jobs; a job needs a printer of the model it "
         "was sliced for. Each is {name, model (as in the printer preset, \"Snapmaker U1\"), kind: snapmaker (default), bambu "
         "or printhost, state: idle (default), preparing, printing, paused, finished, failed, cancelled or unknown, online, "
-        "age_s (seconds since it last reported; an old report makes it stale), job, error, host_type (printhost), nozzles "
+        "age_s (seconds since it last reported; an old report makes it stale), job, error, host_type (printhost: moonraker), nozzles "
         "[0.4]}. Replies as private_hub_state, with their ids (sm:TEST-1, TEST0002, ph:TEST-3, by place in the list). "
         "They have no address: nothing can be sent to them.",
         object_schema({{"printers", {{"type", "array"}, {"items", {{"type", "object"}}}, {"description", "Every made-up printer"}}}}, {"printers"}),
