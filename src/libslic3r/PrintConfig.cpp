@@ -6174,8 +6174,8 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionStrings {});
     def->cli = ConfigOptionDef::nocli;
 
-    // Filled by fill_nozzle_process_slots() on a Bambu grouping printer. Per extruder, then per rack size a filament is pinned
-    // to, what a filament on it takes from the per-nozzle processes, so realign_nozzle_filament_values() can move a filament to
+    // Filled by fill_nozzle_process_slots() on a Bambu grouping printer. Per extruder, then per other rack size, what a
+    // filament on it takes from the per-nozzle processes, so realign_nozzle_filament_values() can move a filament to
     // a nozzle no other one was on. Written again by every fill; a version that knows only the extruders' entries ignores a
     // longer list. Internal.
     def = this->add("nozzle_tool_values", coStrings);

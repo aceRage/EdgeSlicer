@@ -565,6 +565,34 @@ TEST_CASE("H2C with several nozzle sizes in the rack: a filament moved to the ri
     }
 }
 
+// Nozzle Manual groups again after the cut and can use a rack nozzle of the left nozzle's size, which has its own process.
+TEST_CASE("H2C Nozzle Manual: a rack nozzle of another size with another process than the walls' is refused", "[NozzleSizeGuard][RackDecision][GCode]")
+{
+    Model model;
+    add_box(model, 100., 1);
+    add_box(model, 160., 2);
+    add_box(model, 220., 3);
+    Print      print;
+    const auto run = [&](const Nozzles &nozzles, const std::string &rack) {
+        return slice(print, model, moving_config(H2C, nozzles, "Nozzle Manual", { 1, 1, 1 }, { rack, {} }));
+    };
+    const auto refused = Contains("was sliced with the process of the left nozzle, but the filament grouping prints it with the right nozzle");
+    CHECK_THAT(run({ { 0.6, 0.4 }, {}, { "T1\nwall_loops = 3" } }, "0.4,0.4,0.6").error, refused);
+    CHECK_THAT(run({ { 0.4, 0.6 }, {}, { "T1\nwall_loops = 3" } }, "0.6,0.6,0.4").error, refused);
+    // Only the rack size has a process of its own.
+    CHECK_THAT(run({ { 0.6, 0.4 }, {}, { "T2:0.6\nwall_loops = 5" } }, "0.4,0.4,0.6").error, refused);
+    // The same process for both: the walls suit the rack nozzle.
+    const std::vector<std::pair<Nozzles, std::string>> alike{ { { { 0.6, 0.4 }, {}, {} }, "0.4,0.4,0.6" },
+                                                              { { { 0.6, 0.4 }, {}, { "T2\nwall_loops = 4" } }, "0.4,0.4,0.6" },
+                                                              { { { 0.2, 0.4 }, {}, {} }, "0.4,0.4,0.6,0.2" } };
+    for (const auto &[nozzles, rack] : alike) {
+        const Outcome out = run(nozzles, rack);
+        CHECK(out.error == "");
+        CHECK(out.map == std::vector<int>{ 2, 2, 1 });
+        check_widths(out, std::vector<double>(3, nozzles.sizes.front() + 0.02));
+    }
+}
+
 // When the early decision fails (Print::apply() goes on with the map it was given), the plate is cut for that map and the
 // slice's own grouping decides another. No plate is known on which only the early one fails, so the check is asked directly.
 TEST_CASE("A grouping other than the map the plate was cut for is reported, on each layer", "[NozzleSizeGuard]")

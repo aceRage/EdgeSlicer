@@ -34,7 +34,8 @@ constexpr double TREE_SPREAD = 5.;
 // Colour paint reaches a little past the painted triangles in Z (the shells under a painted top), mm.
 constexpr double PAINT_Z_MARGIN = 0.4;
 // The window waits for the map: the work of the first search for it (ClusteringBudget::max_work, about a nanosecond a step).
-// The searches after it get less, so that all four a decision can need stay within about half a second.
+// The searches after it get less, so that all four a decision can need stay within about half a second. Two sizes on the rack
+// beside a rack pin add up to two shorter ones for each size, about a tenth of a second together.
 constexpr int64_t SEARCH_WORK = 150'000'000;
 
 // Something printed with the same filaments over a range of heights.

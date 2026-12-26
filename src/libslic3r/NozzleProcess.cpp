@@ -481,8 +481,8 @@ std::vector<std::pair<std::string, std::string>> filament_width_arrays()
 
 // nozzle_tool_values: what a filament on each extruder of a Bambu grouping printer takes from the per-nozzle processes. One
 // text per extruder: "@source = 1" when it has a process of its own, "@<array> = <width>" for each width array and
-// nozzle_layer_height, then its nozzle_region_values lines. After the extruders' the rack sizes a filament is pinned to:
-// these also name themselves, "@tool = T2:0.6", and their own slots of the process layout, "@slots = <first> <count>".
+// nozzle_layer_height, then its nozzle_region_values lines. After the extruders' the rack's other sizes: these also name
+// themselves, "@tool = T2:0.6", and with a filament pinned to them their own slots of the process layout, "@slots = <first> <count>".
 constexpr const char *TOOL_VALUES_SOURCE = "@source";
 constexpr const char *TOOL_VALUES_HEIGHT = "@nozzle_layer_height";
 constexpr const char *TOOL_VALUES_TOOL   = "@tool";
@@ -504,9 +504,9 @@ struct ToolValues
 };
 
 // Empty when the job has none, or not one per extruder and named ones after them.
-std::vector<ToolValues> read_tool_values(const DynamicPrintConfig &config)
+std::vector<ToolValues> read_tool_values(const ConfigBase &config)
 {
-    const auto *opt     = config.option<ConfigOptionStrings>("nozzle_tool_values");
+    const auto *opt     = dynamic_cast<const ConfigOptionStrings *>(config.option("nozzle_tool_values"));
     const auto *nozzles = dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_diameter"));
     if (opt == nullptr || nozzles == nullptr || opt->values.empty() || opt->values.size() < nozzles->size())
         return {};
@@ -553,7 +553,7 @@ std::vector<ToolValues> read_tool_values(const DynamicPrintConfig &config)
     return out;
 }
 
-// A rack size with a filament pinned to it, on a two-nozzle Bambu printer.
+// A rack size, on a two-nozzle Bambu printer. With slots when a filament is pinned to it.
 struct PinnedRackTool
 {
     std::string               id;
@@ -735,6 +735,17 @@ std::vector<std::vector<PinnedRackTool>> pinned_rack_tools(const DynamicPrintCon
 bool fill_nozzle_process_slots(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &sources,
                                const std::vector<const DynamicPrintConfig *> *filament_sources, const std::vector<NozzleToolSource> *rack_sources)
 {
+    // The slice's grouping can put a filament on a rack size without a pin (Nozzle Manual). The record holds what those sizes'
+    // processes ask too, for grouped_extruder_mismatch().
+    const auto add_unpinned_rack_sizes = [&config, rack_sources](std::vector<PinnedRackTool> &rack) {
+        if (rack_sources == nullptr)
+            return;
+        for (const NozzleToolEntry &entry : nozzle_slot_tools(config)) {
+            const std::string id = nozzle_tool_entry_id(entry);
+            if (entry.rack_slot == 0 && std::none_of(rack.begin(), rack.end(), [&id](const PinnedRackTool &t) { return t.id == id; }))
+                rack.push_back({ id, entry.extruder, entry.diameter, entry.diameter, 0, rack_source_of(*rack_sources, id, nullptr), {} });
+        }
+    };
     config.set_key_value("nozzle_tool_values", new ConfigOptionStrings());
     // P9: the per-filament internal key is rewritten on every fill (a stale one would point into an old layout).
     config.set_key_value("nozzle_filament_process_slot", new ConfigOptionInts());
@@ -782,6 +793,10 @@ bool fill_nozzle_process_slots(DynamicPrintConfig &config, const std::vector<con
             any_source |= src != nullptr;
     if (!any_source) {
         clear_filament_arrays();
+        std::vector<PinnedRackTool> rack;
+        add_unpinned_rack_sizes(rack);
+        if (std::any_of(rack.begin(), rack.end(), [](const PinnedRackTool &tool) { return tool.source != nullptr; }))
+            record_tool_values(config, sources, rack);
         return false;
     }
 
@@ -998,6 +1013,7 @@ bool fill_nozzle_process_slots(DynamicPrintConfig &config, const std::vector<con
                         tool.slots = group_slots[size_t(g)];
                     rack.push_back(tool);
                 }
+        add_unpinned_rack_sizes(rack);
         record_tool_values(config, sources, rack);
     }
     return true;
@@ -2481,6 +2497,18 @@ bool cut_with_other_values(const PrintConfig &config, const ConfigBase &full_con
     }
     return false;
 }
+
+// The same for a rack nozzle of another size than the extruder's own.
+bool cut_unlike_rack_size(const PrintConfig &config, const ConfigBase &full_config, unsigned int filament, size_t extruder, double size)
+{
+    const std::vector<ToolValues> values = read_tool_values(full_config);
+    const auto                    find   = [&values](const std::string &tool) {
+        return std::find_if(values.begin(), values.end(), [&tool](const ToolValues &v) { return v.tool == tool; });
+    };
+    const auto cut = find(nozzle_filament_tool_id(config, filament + 1)), rack = find(nozzle_size_group_id(extruder, size));
+    return cut != values.end() && rack != values.end() &&
+           (cut->regions != rack->regions || cut->widths != rack->widths || !(cut->height == rack->height));
+}
 } // namespace
 
 std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBase &full_config,
@@ -2511,7 +2539,8 @@ std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBas
                 reason = (boost::format(L("Filament %1% was sliced for the %2% nozzle (%3% mm), but the filament grouping "
                                           "prints it with the %4% nozzle (%5% mm).")) %
                           (f + 1) % names[cut] % format_diameter_to_str(cut_size) % names[extruder] % format_diameter_to_str(size)).str();
-            else if (same_nozzle_diameter(size, own_size) && cut_with_other_values(config, full_config, f, extruder))
+            else if (same_nozzle_diameter(size, own_size) ? cut_with_other_values(config, full_config, f, extruder) :
+                                                            cut_unlike_rack_size(config, full_config, f, extruder, size))
                 reason = (boost::format(L("Filament %1% was sliced with the process of the %2% nozzle, but the filament grouping "
                                           "prints it with the %3% nozzle, which has another process.")) %
                           (f + 1) % names[cut] % names[extruder]).str();
