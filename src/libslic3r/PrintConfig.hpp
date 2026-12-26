@@ -3188,6 +3188,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPoints,              print_mode_mirror_exclude_area))
     ((ConfigOptionEnum<PrintModeType>, print_mode))
     ((ConfigOptionInt,                 print_mode_tool))
+    // Per extruder, what a filament on it takes from the per-nozzle processes (internal, realign_nozzle_filament_values).
+    // Here for the same C1009 reason.
+    ((ConfigOptionStrings,             nozzle_tool_values))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro

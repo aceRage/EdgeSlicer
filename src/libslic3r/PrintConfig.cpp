@@ -6132,6 +6132,15 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionStrings {});
     def->cli = ConfigOptionDef::nocli;
 
+    // Filled by fill_nozzle_process_slots() on a Bambu grouping printer. Per extruder, what a filament on it takes from the
+    // per-nozzle processes, so realign_nozzle_filament_values() can move a filament to a nozzle no other one was on. Internal.
+    def = this->add("nozzle_tool_values", coStrings);
+    def->label = "Per-nozzle values per extruder";
+    def->tooltip = "The widths and settings a filament takes from each extruder's process (internal).";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionStrings {});
+    def->cli = ConfigOptionDef::nocli;
+
     // H3C fix (2026-11-06, NozzleProcess.hpp "Layer height per nozzle"): filled by fill_nozzle_process_slots(). Per filament, the
     // layer height of the process chosen for its nozzle (0 = none: the slab height follows the nozzle size). Read by the band
     // planner on mixed-diameter plates. Internal. Absolute mm in the nozzle_*_line_width per-filament array type, whose empty

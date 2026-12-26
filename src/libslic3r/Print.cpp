@@ -900,6 +900,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "nozzle_slot_process_missing",
         // Chip-scope fix: the tool record of the per-filament values (the values themselves invalidate what they change).
         "nozzle_filament_tool",
+        "nozzle_tool_values",
         // Per-nozzle process P4: the per-nozzle filament values reach the slicer as the filament values they set
         // (resolve_filament_nozzle_variants), which invalidate what they change; the physical nozzle declaration
         // is a G-code line.
