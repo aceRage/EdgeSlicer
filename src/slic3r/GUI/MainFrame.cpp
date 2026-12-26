@@ -3804,7 +3804,7 @@ void MainFrame::refresh_account_menu(wxMenu* menu)
     if (brand == 1) { // Bambu Lab
         if (app.is_user_login()) {
             std::string nm = app.get_bambu_user_name();
-            wxMenuItem* who = m_account_menu->Append(wxID_ANY, _L("Bambu Lab") + ": " + from_u8(nm.empty() ? "signed in" : nm));
+            wxMenuItem* who = m_account_menu->Append(wxID_ANY, _L("Bambu Lab") + ": " + (nm.empty() ? _L("signed in") : from_u8(nm)));
             who->Enable(false);
             append_menu_item(m_account_menu, wxID_ANY, _L("Log out of Bambu Account"), _L("Sign out of your Bambu Lab account"),
                 [](wxCommandEvent&) { wxGetApp().request_user_logout(); });
@@ -3821,7 +3821,7 @@ void MainFrame::refresh_account_menu(wxMenu* menu)
         auto* ui = app.sm_get_userinfo();
         if (ui && ui->is_user_login()) {
             std::string nm = ui->get_user_name();
-            wxMenuItem* who = m_account_menu->Append(wxID_ANY, _L("Snapmaker") + ": " + from_u8(nm.empty() ? "signed in" : nm));
+            wxMenuItem* who = m_account_menu->Append(wxID_ANY, _L("Snapmaker") + ": " + (nm.empty() ? _L("signed in") : from_u8(nm)));
             who->Enable(false);
             append_menu_item(m_account_menu, wxID_ANY, _L("Log out of Snapmaker Account"), _L("Sign out of your Snapmaker account"),
                 [](wxCommandEvent&) { wxGetApp().sm_request_user_logout(); });

@@ -1,6 +1,8 @@
 #include "NozzleStripModel.hpp"
 
 #include "Config.hpp"
+#include "format.hpp"
+#include "I18N.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -287,17 +289,17 @@ std::string format_rack_nozzles(const std::vector<RackNozzle> &rack, NozzleVolum
 std::string nozzle_strip_edit_set_rack(NozzleStripEdit &edit, const NozzleStripInput &in, size_t e, std::vector<RackNozzle> rack)
 {
     if (e >= edit.diameters.size())
-        return "no such extruder";
+        return _u8L("no such extruder");
     rack.erase(std::remove_if(rack.begin(), rack.end(), [](const RackNozzle &n) { return !(n.diameter > 0.); }), rack.end());
     if (rack.empty())
-        return "an extruder needs a nozzle";
+        return _u8L("an extruder needs a nozzle");
     if (!nozzle_strip_has_rack(in, e)) {
         edit.diameters[e]    = rack.front().diameter;
         edit.volume_types[e] = rack.front().volume_type;
         return std::string();
     }
     if (int(rack.size()) > in.capacity[e])
-        return "the rack holds " + std::to_string(in.capacity[e]) + " nozzles";
+        return Slic3r::format(_u8L("the rack holds %1% nozzles"), in.capacity[e]);
     if (!strip_rack_has_size(rack, edit.diameters[e]))
         edit.diameters[e] = rack.front().diameter;
     for (const RackNozzle &n : rack)
@@ -321,10 +323,10 @@ std::string nozzle_strip_edit_tile(NozzleStripEdit &edit, const NozzleStripInput
 {
     const size_t e = tile.extruder;
     if (e >= edit.diameters.size())
-        return "no such extruder";
+        return _u8L("no such extruder");
     if (tile.slot == 0 || !nozzle_strip_has_rack(in, e)) {
         if (!(diameter > 0.))
-            return "an extruder needs a nozzle";
+            return _u8L("an extruder needs a nozzle");
         RackNozzle n;
         n.diameter    = diameter;
         n.volume_type = type;
@@ -341,7 +343,7 @@ std::string nozzle_strip_edit_tile(NozzleStripEdit &edit, const NozzleStripInput
         if (k >= rack.size())
             return std::string(); // already empty
         if (rack.size() == 1)
-            return "an extruder needs a nozzle";
+            return _u8L("an extruder needs a nozzle");
         rack.erase(rack.begin() + k);
     } else {
         RackNozzle n;

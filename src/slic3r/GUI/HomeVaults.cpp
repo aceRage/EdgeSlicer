@@ -434,7 +434,7 @@ void HomeVaults::ask_sas(Vault& v)
     }
     const Vaults::SasCheck check = Vaults::check_sas(token, int64_t(std::time(nullptr)));
     if (!check.ok) {
-        show_error(m_parent, wxString::FromUTF8(check.error));
+        show_error(m_parent, _(check.error));
         return;
     }
     if (!check.warnings.empty()) {
@@ -707,7 +707,7 @@ void HomeVaults::sync(const std::string& id)
             write_cache(*v);
             send_state();
             if (!l.ok)
-                notice(v->spec.name + ": " + l.error, true);
+                notice(v->spec.name + ": " + _u8L(l.error), true);
             else if (l.partial)
                 notice(v->spec.name + ": " + _u8L("The listing stopped early (too many files or folders); what came is shown."));
         });
@@ -731,7 +731,7 @@ void HomeVaults::test(const std::string& id)
             if (t.ok)
                 notice(name + ": " + _u8L("Connected.") + " " + std::to_string(t.files) + " " + _u8L("model files in the first answer."));
             else
-                notice(name + ": " + t.error, true);
+                notice(name + ": " + _u8L(t.error), true);
         });
     }).detach();
 }
@@ -773,7 +773,7 @@ void HomeVaults::download(const std::string& key, bool open_after)
             if (alive.expired())
                 return;
             if (!r.ok) {
-                notice(name + ": " + r.error, true);
+                notice(name + ": " + _u8L(r.error), true);
                 return;
             }
             note_download_folder(folder);

@@ -331,9 +331,9 @@ void NewTempInput::Warning(bool warn, WarningType type)
 
         wxString warning_string;
         if (type == WarningType::WARNING_TOO_HIGH)
-            warning_string = _L("The maximum temperature cannot exceed" + wxString::Format("%d", max_temp));
+            warning_string = wxString::Format(_L("The maximum temperature cannot exceed%d"), max_temp);
         else if (type == WarningType::WARNING_TOO_LOW)
-            warning_string = _L("The minmum temperature should not be less than " + wxString::Format("%d", max_temp));
+            warning_string = wxString::Format(_L("The minmum temperature should not be less than %d"), max_temp);
 
         warning_text->SetLabel(warning_string);
         wdialog->Popup();

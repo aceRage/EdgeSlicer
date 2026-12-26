@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ClipperUtils.hpp"
+#include "I18N.hpp"
 #include "Polygon.hpp"
 
 namespace Slic3r {
@@ -1532,27 +1533,27 @@ std::string flexi_validate(const FlexiJointParams &p)
 {
     if (p.kind != FlexiJointKind::ChainLink && p.kind != FlexiJointKind::Hinge &&
         !flexi_kind_is_twist(p.kind) && p.outer_radius <= 0.5f)
-        return "Joint radius is too small.";
+        return L("Joint radius is too small.");
     if (p.clearance <= 0.f)
-        return "Clearance must be greater than zero, otherwise the joint prints as one solid.";
+        return L("Clearance must be greater than zero, otherwise the joint prints as one solid.");
     if (p.gap > 0.f && p.gap < p.clearance)
-        return "Gap cannot be smaller than the clearance.";
+        return L("Gap cannot be smaller than the clearance.");
     if (flexi_kind_is_twist(p.kind)) {
         if (p.thread_major_dia < 4.f)
-            return "Major diameter is too small: a twist lock under 4 mm across has no wall "
-                   "left once the clearance is taken out.";
+            return L("Major diameter is too small: a twist lock under 4 mm across has no wall "
+                     "left once the clearance is taken out.");
         if (p.rotation < 0.f || p.rotation > 360.f)
-            return "Rotation must be between 0 and 360 degrees.";
+            return L("Rotation must be between 0 and 360 degrees.");
         if (p.kind == FlexiJointKind::Thread) {
             if (p.thread_starts < 1 || p.thread_starts > 4)
-                return "A thread needs between 1 and 4 starts.";
+                return L("A thread needs between 1 and 4 starts.");
             if (p.thread_turns <= 0.f)
-                return "Turns must be greater than zero.";
+                return L("Turns must be greater than zero.");
             // THE PRINTABILITY FLOOR. Below about 2 mm of pitch the crest is thinner than two
             // perimeters on a 0.4 mm nozzle and prints weak or not at all.
             if (p.thread_pitch < 1.f)
-                return "Pitch is too fine to print: keep it at 1 mm or more (2 mm or more is "
-                       "the recommended floor on a 0.4 mm nozzle).";
+                return L("Pitch is too fine to print: keep it at 1 mm or more (2 mm or more is "
+                         "the recommended floor on a 0.4 mm nozzle).");
             // THE CREST-SPACING GUARD. One crest sits pitch / starts above the next, and the
             // groove cut for the thread is the profile grown by the clearance at each end. If
             // the two together do not fit in that spacing, the groove's coils merge into a
@@ -1564,30 +1565,30 @@ std::string flexi_validate(const FlexiJointParams &p)
             const double grow  = thread_groove_growth(p);
             const double flats = 0.25 * S;
             if (flats + grow >= 0.9 * S)
-                return "This pitch, start count and clearance leave no wall between one thread "
-                       "and the next: the groove's turns would run into each other and the lid "
-                       "would pull straight out. Raise the pitch, reduce the starts, or reduce "
-                       "the clearance.";
+                return L("This pitch, start count and clearance leave no wall between one thread "
+                         "and the next: the groove's turns would run into each other and the lid "
+                         "would pull straight out. Raise the pitch, reduce the starts, or reduce "
+                         "the clearance.");
             // The male core has to be left with real wall under the thread root.
             if (thread_minor_radius(p) < 1.2)
-                return "Major diameter is too small for this pitch: the thread eats the whole "
-                       "core. Raise the diameter, or lower the pitch.";
+                return L("Major diameter is too small for this pitch: the thread eats the whole "
+                         "core. Raise the diameter, or lower the pitch.");
             if (p.thread_lead_turns < 0.f || double(p.thread_lead_turns) > 0.5 * double(p.thread_turns))
-                return "The lead-in cannot be longer than half the thread: it is tapered at "
-                       "both ends.";
+                return L("The lead-in cannot be longer than half the thread: it is tapered at "
+                         "both ends.");
             return std::string();
         }
         // Bayonet.
         if (p.bayonet_lugs < 2 || p.bayonet_lugs > 4)
-            return "A bayonet needs between 2 and 4 lugs.";
+            return L("A bayonet needs between 2 and 4 lugs.");
         if (p.bayonet_lug_height <= 2.f * p.clearance)
-            return "Lug height is too small for this clearance: the lug would vanish into its "
-                   "own slot.";
+            return L("Lug height is too small for this clearance: the lug would vanish into its "
+                     "own slot.");
         if (p.bayonet_lug_thickness <= 2.f * p.clearance)
-            return "Lug thickness is too small for this clearance.";
+            return L("Lug thickness is too small for this clearance.");
         if (bayonet_plug_radius(p) <= 1.0)
-            return "The lugs are taller than the plug is wide: reduce the lug height, or raise "
-                   "the major diameter.";
+            return L("The lugs are taller than the plug is wide: reduce the lug height, or raise "
+                     "the major diameter.");
         // Entry channel, lug and track all live on the same 360/N slice of the bore wall, and
         // they have to leave wall between them or the female half is a slotted ring.
         {
@@ -1598,84 +1599,84 @@ std::string flexi_validate(const FlexiJointParams &p)
             const double span = 360. / double(bayonet_lug_count(p));
             const double want = std::max(30., std::min(120., double(p.bayonet_lock_angle)));
             if (double(p.bayonet_lug_arc) + want + 8. > span)
-                return "These lugs are too wide, or the lock angle is too large, for this lug "
-                       "count: each lug's slot and track have to fit in its own share of the "
-                       "bore with wall to spare.";
+                return L("These lugs are too wide, or the lock angle is too large, for this lug "
+                         "count: each lug's slot and track have to fit in its own share of the "
+                         "bore with wall to spare.");
         }
         if (p.bayonet_entry_depth < p.bayonet_lug_thickness)
-            return "The entry channel has to be at least as deep as the lug is thick, or the "
-                   "lug cannot drop in far enough to turn.";
+            return L("The entry channel has to be at least as deep as the lug is thick, or the "
+                     "lug cannot drop in far enough to turn.");
         if (p.bayonet_detent < 0.f)
-            return "The detent height cannot be negative.";
+            return L("The detent height cannot be negative.");
         if (double(p.bayonet_detent) >= double(p.bayonet_lug_height))
-            return "The detent is as tall as the lug: it would block the track instead of "
-                   "clicking.";
+            return L("The detent is as tall as the lug: it would block the track instead of "
+                     "clicking.");
         return std::string();
     }
     if (p.kind == FlexiJointKind::Hinge) {
         if (p.hinge_knuckles < 1 || p.hinge_knuckles > 9)
-            return "A hinge needs between 1 and 9 knuckles.";
+            return L("A hinge needs between 1 and 9 knuckles.");
         if (p.hinge_pin_dia <= 0.f)
-            return "Pin diameter must be greater than zero.";
+            return L("Pin diameter must be greater than zero.");
         // The barrel has to hold the bore AND leave a wall around it, or the knuckle prints
         // as a ring of nothing.
         if (double(p.hinge_barrel_dia) <= 2. * hinge_bore_radius(p) + 0.4)
-            return "Barrel diameter is too small for this pin and clearance: it has to clear "
-                   "the pin, twice the clearance and a wall on each side.";
+            return L("Barrel diameter is too small for this pin and clearance: it has to clear "
+                     "the pin, twice the clearance and a wall on each side.");
         if (p.hinge_length <= 0.f)
-            return "Hinge length must be greater than zero.";
+            return L("Hinge length must be greater than zero.");
         // Every knuckle loses `gap` of its slot to the end-face clearances; below that the
         // knuckles vanish and the hinge is just a loose pin.
         if (hinge_slot_length(p) <= double(flexi_effective_gap(p)) + 0.2)
-            return "Too many knuckles for this hinge length and gap: each knuckle needs more "
-                   "than the gap plus 0.2 mm of length.";
+            return L("Too many knuckles for this hinge length and gap: each knuckle needs more "
+                     "than the gap plus 0.2 mm of length.");
         if (p.rotation < 0.f || p.rotation > 180.f)
-            return "Rotation must be between 0 and 180 degrees.";
+            return L("Rotation must be between 0 and 180 degrees.");
         return std::string();
     }
     if (p.kind == FlexiJointKind::ChainLink) {
         if (p.wire <= 0.f)
-            return "Wire thickness must be greater than zero.";
+            return L("Wire thickness must be greater than zero.");
         const float need = flexi_min_link_size(p);
         if (p.link_length < need || p.link_width < need)
-            return "The loops are too small for this wire and clearance: each loop's opening "
-                   "has to pass the other loop's wire, which needs a length and a width of at "
-                   "least 4 x wire + 2 x clearance.";
+            return L("The loops are too small for this wire and clearance: each loop's opening "
+                     "has to pass the other loop's wire, which needs a length and a width of at "
+                     "least 4 x wire + 2 x clearance.");
         if (p.link_length < p.link_width)
-            return "Link length must be at least the link width.";
+            return L("Link length must be at least the link width.");
         if (p.tilt_angle < 0.f || p.tilt_angle > 30.f)
-            return "The upper ring's tilt must be between 0 and 30 degrees.";
+            return L("The upper ring's tilt must be between 0 and 30 degrees.");
         if (p.stem <= 0.f)
-            return "Stem depth must be greater than zero, or the ring is not attached.";
+            return L("Stem depth must be greater than zero, or the ring is not attached.");
         if (p.rotation < 0.f || p.rotation > 180.f)
-            return "Rotation must be between 0 and 180 degrees.";
+            return L("Rotation must be between 0 and 180 degrees.");
         // Both rings straddle the cut plane, each centred `off` into its own half. The three
         // constraints on `off` (clear its own face, embed `stem` deep, still thread the other
         // ring) have to leave a value that satisfies them all - see chain_frame().
         const ChainLinkFrame f = chain_frame(p);
         if (f.off_max < f.off_min || f.interlock <= 0.)
-            return "The rings cannot interlock with these proportions: each has to sit clear of "
-                   "its own cut face and still reach through the other ring's hole. Lengthen "
-                   "the link, or reduce the gap, the stem or the wire.";
+            return L("The rings cannot interlock with these proportions: each has to sit clear of "
+                     "its own cut face and still reach through the other ring's hole. Lengthen "
+                     "the link, or reduce the gap, the stem or the wire.");
         return std::string();
     }
     if (p.kind == FlexiJointKind::DoubleRing) {
         if (p.ring_width <= 2.f * p.clearance)
-            return "Ring width is too small for this clearance.";
+            return L("Ring width is too small for this clearance.");
         if (p.ring_height <= 2.f * p.clearance)
-            return "Ring height is too small for this clearance.";
+            return L("Ring height is too small for this clearance.");
         if (p.ring_width >= p.outer_radius)
-            return "Ring width must be smaller than the outer radius.";
+            return L("Ring width must be smaller than the outer radius.");
         if (p.neck_ratio <= 0.05f || p.neck_ratio >= 0.95f)
-            return "Neck ratio must be between 0.05 and 0.95.";
+            return L("Neck ratio must be between 0.05 and 0.95.");
         if (p.hub_radius > 0.f && p.hub_radius + p.clearance >= p.outer_radius - p.ring_width)
-            return "Hub radius leaves no room between the hub and the ring.";
+            return L("Hub radius leaves no room between the hub and the ring.");
     } else {
         if (p.open_angle < 10.f || p.open_angle > 75.f)
-            return "Socket opening angle must be between 10 and 75 degrees.";
+            return L("Socket opening angle must be between 10 and 75 degrees.");
     }
     if (!flexi_is_captive(p))
-        return "These parameters do not capture the joint: the mouth is as wide as the lip.";
+        return L("These parameters do not capture the joint: the mouth is as wide as the lip.");
     return std::string();
 }
 

@@ -1,4 +1,5 @@
 #include "CodeEmboss.hpp"
+#include "I18N.hpp"
 
 #include <algorithm>
 #include <array>
@@ -274,7 +275,7 @@ CodeEmbossResult create_code_emboss(const CodeEmbossParams &params, const ExPoly
     if (params.light_part && quiet < 1) {
         // Light part must surround the dark one to keep the same center of all parts
         quiet = 1;
-        result.warnings.push_back("Quiet zone was enlarged to 1 module, it is necessary for the light part.");
+        result.warnings.push_back(L("Quiet zone was enlarged to 1 module, it is necessary for the light part."));
     }
     // Linear codes do not need tall vertical quiet zone
     int     quiet_y  = is_2d ? quiet : std::min(quiet, 3);
@@ -310,10 +311,10 @@ CodeEmbossResult create_code_emboss(const CodeEmbossParams &params, const ExPoly
         double want_half = std::clamp(params.logo_size, 0., 1.) * n / 2.;
         double half      = std::min(want_half, max_half);
         if (half < 1.) {
-            result.warnings.push_back("QR code is too small to place the logo. Use longer text or higher error correction.");
+            result.warnings.push_back(L("QR code is too small to place the logo. Use longer text or higher error correction."));
         } else {
             if (half + 1e-6 < want_half)
-                result.warnings.push_back("Logo was made smaller to not cover the position patterns of QR code.");
+                result.warnings.push_back(L("Logo was made smaller to not cover the position patterns of QR code."));
             result.logo_size = 2. * half / n;
 
             coord_t half_size = coord_t(std::llround(half * ms));
@@ -375,8 +376,8 @@ CodeEmbossResult create_code_emboss(const CodeEmbossParams &params, const ExPoly
             double damaged  = data_modules > 0 ? double(damaged_data_modules) / data_modules : 0.;
             double capacity = Barcode::qr_recovery_capacity(result.code.qr_ecc);
             if (damaged > 0.6 * capacity)
-                result.warnings.push_back("Logo covers too many modules for the error correction level, the QR code may not be readable. "
-                                          "Make the logo smaller or use higher error correction.");
+                result.warnings.push_back(L("Logo covers too many modules for the error correction level, the QR code may not be readable. "
+                                            "Make the logo smaller or use higher error correction."));
         }
     }
 
@@ -445,13 +446,13 @@ CodeEmbossResult create_code_emboss(const CodeEmbossParams &params, const ExPoly
             }
         }
         if (quiet < 2)
-            result.warnings.push_back("Keep at least 2 modules of quiet zone between the QR code and the circular pattern, "
-                                      "otherwise scanners may not find the code.");
+            result.warnings.push_back(L("Keep at least 2 modules of quiet zone between the QR code and the circular pattern, "
+                                        "otherwise scanners may not find the code."));
     }
 
     ExPolygons dark_shape = union_ex(rectangles);
     if (dark_shape.empty()) {
-        result.error = "Code does not contain any dark module.";
+        result.error = L("Code does not contain any dark module.");
         return result;
     }
 

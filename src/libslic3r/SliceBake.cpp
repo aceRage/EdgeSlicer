@@ -4,6 +4,7 @@
 #include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "Flow.hpp"
+#include "I18N.hpp"
 #include "Layer.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
@@ -1401,7 +1402,7 @@ indexed_triangle_set slice_bake_to_mesh(const PrintObject       &object,
     std::vector<ExPolygons> slices = slice_bake_layer_regions(object, opts, &z, &bottom_z, &rep, progress);
 
     if (slices.empty()) {
-        rep.note = "the object has no outer wall to bake - slice the plate first";
+        rep.note = L("the object has no outer wall to bake - slice the plate first");
         return {};
     }
 

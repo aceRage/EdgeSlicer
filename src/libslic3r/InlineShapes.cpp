@@ -10,6 +10,7 @@
 
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
+#include "I18N.hpp"
 #include "NSVGUtils.hpp"
 #include "UntrustedInput.hpp"
 #include "Utils.hpp" // resources_dir()
@@ -479,18 +480,18 @@ std::optional<InlineUnitShape> load_inline_svg(const std::string &svg, InlineBox
 {
     try {
         if (svg.empty()) {
-            fail(error, "empty SVG");
+            fail(error, L("empty SVG"));
             return std::nullopt;
         }
         // shared caps for SVG from outside (UntrustedInput.hpp): size before the parser copies it,
         // shapes / paths / control points before any geometry is built
         if (!untrusted::svg_size_ok(svg.size())) {
-            fail(error, "SVG is too large");
+            fail(error, L("SVG is too large"));
             return std::nullopt;
         }
         NSVGimage_ptr image = nsvgParse(svg, "px"); // "px": image size and path coordinates stay in the same units (the default "mm" rescales only the paths)
         if (image == nullptr) {
-            fail(error, "SVG cannot be parsed");
+            fail(error, L("SVG cannot be parsed"));
             return std::nullopt;
         }
         if (std::string why; !svg_within_limits(*image, &why)) {
@@ -506,7 +507,7 @@ std::optional<InlineUnitShape> load_inline_svg(const std::string &svg, InlineBox
             s->strokeDashCount = 0;
         }
         if (shapes == 0) {
-            fail(error, "SVG has no shapes");
+            fail(error, L("SVG has no shapes"));
             return std::nullopt;
         }
 
@@ -525,16 +526,16 @@ std::optional<InlineUnitShape> load_inline_svg(const std::string &svg, InlineBox
             box_h_img = static_cast<double>(mx.y()) - mn.y();
         }
         if (!std::isfinite(box_w_img) || !std::isfinite(box_h_img) || box_w_img < 0. || box_h_img < 0.) {
-            fail(error, "SVG has no usable size");
+            fail(error, L("SVG has no usable size"));
             return std::nullopt;
         }
         const double scale_ref = mode == InlineBoxMode::DesignBox ? box_h_img : std::max(box_w_img, box_h_img);
         if (!(scale_ref > 1e-6) || (mode == InlineBoxMode::DesignBox && box_w_img <= 0.)) {
-            fail(error, "SVG has no usable size");
+            fail(error, L("SVG has no usable size"));
             return std::nullopt;
         }
         if (mode == InlineBoxMode::DesignBox && box_w_img / box_h_img > InlineShapeLimits::max_aspect) {
-            fail(error, "SVG is too wide for its height");
+            fail(error, L("SVG is too wide for its height"));
             return std::nullopt;
         }
 
@@ -545,28 +546,28 @@ std::optional<InlineUnitShape> load_inline_svg(const std::string &svg, InlineBox
         bool              too_complex     = false;
         ExPolygonsWithIds shapes_with_ids = create_shape_with_ids(*image, params, &too_complex, /*center_result*/ false);
         if (too_complex) {
-            fail(error, "SVG outline is too detailed");
+            fail(error, L("SVG outline is too detailed"));
             return std::nullopt;
         }
         ExPolygons        silhouette      = silhouette_of(shapes_with_ids);
         if (silhouette.empty()) {
-            fail(error, "SVG has no visible area");
+            fail(error, L("SVG has no visible area"));
             return std::nullopt;
         }
 
         if (inline_shape_point_count(silhouette) > InlineShapeLimits::reject_above_points) {
-            fail(error, "SVG outline is too detailed");
+            fail(error, L("SVG outline is too detailed"));
             return std::nullopt;
         }
         double tolerance = 1500.; // 0.15 % of the shape height
         for (int i = 0; inline_shape_point_count(silhouette) > InlineShapeLimits::simplify_above_points; ++i, tolerance *= 2.) {
             if (i >= 8) {
-                fail(error, "SVG outline is too detailed");
+                fail(error, L("SVG outline is too detailed"));
                 return std::nullopt;
             }
             silhouette = union_ex(expolygons_simplify(silhouette, tolerance));
             if (silhouette.empty()) {
-                fail(error, "SVG has no visible area");
+                fail(error, L("SVG has no visible area"));
                 return std::nullopt;
             }
         }
@@ -584,12 +585,12 @@ std::optional<InlineUnitShape> load_inline_svg(const std::string &svg, InlineBox
             out.box_w = bb.size().x();
             out.box_h = bb.size().y();
             if (out.box_w <= 0 || out.box_h <= 0) {
-                fail(error, "SVG has no usable size");
+                fail(error, L("SVG has no usable size"));
                 return std::nullopt;
             }
             if (static_cast<double>(out.box_w) / out.box_h > InlineShapeLimits::max_aspect ||
                 static_cast<double>(out.box_h) / out.box_w > InlineShapeLimits::max_aspect) {
-                fail(error, "SVG is too thin");
+                fail(error, L("SVG is too thin"));
                 return std::nullopt;
             }
         }
@@ -597,7 +598,7 @@ std::optional<InlineUnitShape> load_inline_svg(const std::string &svg, InlineBox
         out.shape     = std::move(silhouette);
         for (const ExPolygon &e : out.shape)
             if (!e.is_valid()) {
-                fail(error, "SVG outline is not valid");
+                fail(error, L("SVG outline is not valid"));
                 return std::nullopt;
             }
         return out;
@@ -606,7 +607,7 @@ std::optional<InlineUnitShape> load_inline_svg(const std::string &svg, InlineBox
             *error = std::string("SVG failed: ") + e.what();
     } catch (...) {
         if (error)
-            *error = "SVG failed";
+            *error = L("SVG failed");
     }
     return std::nullopt;
 }
@@ -959,13 +960,13 @@ std::optional<InlineShape> load_user_inline_svg(const std::string &path, std::st
         if (too_large)
             *too_large = big;
         if (error)
-            *error = big ? "the file is too large" : "the file cannot be read";
+            *error = big ? L("the file is too large") : L("the file cannot be read");
         return std::nullopt;
     }
     std::string why;
     if (!load_inline_svg(*data, InlineBoxMode::InkBox, &why).has_value()) {
         if (error)
-            *error = why.empty() ? std::string("the SVG cannot be used") : why;
+            *error = why.empty() ? std::string(L("the SVG cannot be used")) : why;
         return std::nullopt;
     }
     InlineShape shape;

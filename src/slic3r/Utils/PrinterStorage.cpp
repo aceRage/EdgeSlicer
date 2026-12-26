@@ -12,6 +12,11 @@
 #include <cmath>
 #include <cstdio>
 
+// Marks a text for translation without GUI/I18N.hpp (wx). The text stays English here; the PC app translates it where it shows it.
+#ifndef L
+#define L(s) s
+#endif
+
 namespace Slic3r {
 namespace PrinterStorage {
 
@@ -364,11 +369,11 @@ Target target_for_host(const std::string& host_type, const std::string& address,
     }
     t.kind = Target::Kind::Unsupported;
     if (ht == "elegoolink")
-        t.reason = "The Storage tab speaks Elegoo Link (SDCP) only to the Centauri Carbon; this printer's model is not one.";
+        t.reason = L("The Storage tab speaks Elegoo Link (SDCP) only to the Centauri Carbon; this printer's model is not one.");
     else if (ht == "flashforge")
-        t.reason = "Flashforge printers are not supported by the Storage tab.";
+        t.reason = L("Flashforge printers are not supported by the Storage tab.");
     else if (ht == "prusalink" || ht == "prusaconnect")
-        t.reason = "PrusaLink and Prusa Connect printers are not supported by the Storage tab.";
+        t.reason = L("PrusaLink and Prusa Connect printers are not supported by the Storage tab.");
     else
         t.reason = "The Storage tab works with Klipper printers that run Moonraker; this printer's connection (" + host_type +
                    ") has no file API it speaks.";
@@ -446,13 +451,13 @@ Result MoonrakerFiles::list(std::vector<FileEntry>& out)
     const HttpReply reply = m_transport->request("GET", "/server/files/list?root=gcodes", 16u << 20, 15);
     if (reply.status == 404)
         return Result::failure(Status::NotSupported,
-                               "This printer does not offer Moonraker's file API (an OctoPrint server, for instance, is not supported).");
+                               L("This printer does not offer Moonraker's file API (an OctoPrint server, for instance, is not supported)."));
     Result r = result_of(reply, "list its files");
     if (!r.ok())
         return r;
     json j;
     if (!parse_body(reply, j) || !(unwrap(j).is_array()))
-        return Result::failure(Status::NotSupported, "This printer's answer is not a Moonraker file list.");
+        return Result::failure(Status::NotSupported, L("This printer's answer is not a Moonraker file list."));
     out = parse_file_list(j);
     return r;
 }
@@ -503,10 +508,10 @@ Result MoonrakerFiles::printer_state(std::string& state, std::string& current_fi
         return r;
     json j;
     if (!parse_body(reply, j))
-        return Result::failure(Status::Failed, "The printer's state is not JSON.");
+        return Result::failure(Status::Failed, L("The printer's state is not JSON."));
     state = print_state_of(j, &current_file);
     if (state.empty())
-        return Result::failure(Status::Failed, "The printer did not report its print state (is Klipper running?).");
+        return Result::failure(Status::Failed, L("The printer did not report its print state (is Klipper running?)."));
     return r;
 }
 

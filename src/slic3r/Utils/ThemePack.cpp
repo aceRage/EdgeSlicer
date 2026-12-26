@@ -7,6 +7,11 @@
 #include <cstdio>
 #include <initializer_list>
 
+// Marks a text for translation without GUI/I18N.hpp (wx). The text stays English here; the PC app translates it where it shows it.
+#ifndef L
+#define L(s) s
+#endif
+
 namespace Slic3r {
 namespace ThemePack {
 
@@ -203,12 +208,12 @@ bool parse(const std::string& text, Spec& out, std::string& error)
         return false;
     }
     if (!j.is_object()) {
-        error = "theme.json is not a JSON object";
+        error = L("theme.json is not a JSON object");
         return false;
     }
     out.name = text_field(j, "name", 64);
     if (out.name.empty()) {
-        error = "theme.json has no \"name\"";
+        error = L("theme.json has no \"name\"");
         return false;
     }
     out.author      = text_field(j, "author", 128);

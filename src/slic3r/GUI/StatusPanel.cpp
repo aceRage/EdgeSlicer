@@ -39,7 +39,7 @@ namespace Slic3r { namespace GUI {
 #define TEMP_THRESHOLD_ALLOW_E_CTRL 170.0f
 
 /* const strings */
-static const wxString NA_STR         = _L("N/A");
+static const wxString NA_STR         = L("N/A");
 static const wxString TEMP_BLANK_STR = wxString("_");
 static const wxFont   SWITCH_FONT    = Label::Body_10;
 
@@ -386,14 +386,14 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     #endif
 
 
-    m_staticText_progress_left = new wxStaticText(penel_text, wxID_ANY, L("N/A"), wxDefaultPosition, wxDefaultSize, 0);
+    m_staticText_progress_left = new wxStaticText(penel_text, wxID_ANY, _L("N/A"), wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_progress_left->Wrap(-1);
     m_staticText_progress_left->SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC")));
     m_staticText_progress_left->SetForegroundColour(wxColour(146, 146, 146));
 
     // Orca: display the end time of the print. Labelled and placed as in Bambu Studio, under the
     // bar at the right of the stage line (see update_left_time).
-    m_staticText_progress_end = new wxStaticText(penel_finish_time, wxID_ANY, _L("Estimated finish time: ") + NA_STR, wxDefaultPosition, wxDefaultSize, 0);
+    m_staticText_progress_end = new wxStaticText(penel_finish_time, wxID_ANY, _L("Estimated finish time: ") + _(NA_STR), wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_progress_end->Wrap(-1);
     m_staticText_progress_end->SetFont(
         wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC")));
@@ -678,7 +678,7 @@ void PrintingTaskPanel::reset_printing_value()
 {
     this->set_thumbnail_img(m_thumbnail_placeholder.bmp());
     this->set_plate_index(-1);
-    update_end_time(_L("Estimated finish time: ") + NA_STR);
+    update_end_time(_L("Estimated finish time: ") + _(NA_STR));
 }
 
 void PrintingTaskPanel::enable_pause_resume_button(bool enable, std::string type)
@@ -739,8 +739,8 @@ void PrintingTaskPanel::update_left_time(wxString time)
 {
     m_staticText_progress_left->SetLabelText(time);
     // No remaining time (idle, preparing, reset): do not leave the last print's finish time up.
-    if (time == NA_STR)
-        update_end_time(_L("Estimated finish time: ") + NA_STR);
+    if (time == _(NA_STR))
+        update_end_time(_L("Estimated finish time: ") + _(NA_STR));
 }
 
 void PrintingTaskPanel::update_end_time(const wxString& text)
@@ -757,7 +757,7 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
 {
     // update gcode progress
     std::string left_time;
-    wxString    left_time_text = NA_STR;
+    wxString    left_time_text = _(NA_STR);
 
     try {
         left_time = get_bbl_monitor_time_dhm(mc_left_time);
@@ -771,7 +771,7 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
 
     //Update end time
     std::string end_time;
-    wxString    end_time_text = NA_STR;
+    wxString    end_time_text = _(NA_STR);
     try {
         end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
     } catch (...) {
@@ -784,7 +784,7 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
     else if (!end_time.empty())
         end_time_text = wxString::Format("%s", end_time);
     else
-        end_time_text = NA_STR;
+        end_time_text = _(NA_STR);
 
     update_end_time(_L("Estimated finish time: ") + end_time_text);
 }
@@ -3511,10 +3511,10 @@ void StatusPanel::update_subtask(MachineObject *obj)
                 prepare_text += wxString::Format("(%d%%)", obj->gcode_file_prepare_percent);
 
             m_project_task_panel->update_stage_value(prepare_text, 0);
-            m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
-            m_project_task_panel->update_left_time(NA_STR);
-            m_project_task_panel->update_end_time(_L("Estimated finish time: ") + NA_STR);
-            m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
+            m_project_task_panel->update_progress_percent(_(NA_STR), wxEmptyString);
+            m_project_task_panel->update_left_time(_(NA_STR));
+            m_project_task_panel->update_end_time(_L("Estimated finish time: ") + _(NA_STR));
+            m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), _(NA_STR)));
             m_project_task_panel->update_subtask_name(wxString::Format("%s", GUI::from_u8(obj->subtask_name)));
 
 
@@ -3541,8 +3541,8 @@ void StatusPanel::update_subtask(MachineObject *obj)
 
             } else {
                 m_project_task_panel->update_stage_value(device_page_stage_text(obj), 0);
-                m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
-                m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
+                m_project_task_panel->update_progress_percent(_(NA_STR), wxEmptyString);
+                m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), _(NA_STR)));
             }
 
             if (obj->is_printing_finished()) {
@@ -3694,16 +3694,16 @@ void StatusPanel::reset_printing_values()
     m_project_task_panel->enable_pause_resume_button(false, "pause_disable");
     m_project_task_panel->enable_abort_button(false);
     m_project_task_panel->reset_printing_value();
-    m_project_task_panel->update_subtask_name(NA_STR);
+    m_project_task_panel->update_subtask_name(_(NA_STR));
     m_project_task_panel->show_profile_info(false);
     m_project_task_panel->update_stage_value(wxEmptyString, 0);
-    m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
+    m_project_task_panel->update_progress_percent(_(NA_STR), wxEmptyString);
 
     m_project_task_panel->market_scoring_hide();
     m_project_task_panel->get_request_failed_panel()->Hide();
     update_basic_print_data(false);
-    m_project_task_panel->update_left_time(NA_STR);
-    m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
+    m_project_task_panel->update_left_time(_(NA_STR));
+    m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), _(NA_STR)));
     update_calib_bitmap();
     
     task_thumbnail_state = ThumbnailState::PLACE_HOLDER;
@@ -5364,7 +5364,7 @@ wxBoxSizer *ScoreDialog::get_photo_btn_sizer() {
 
     m_add_photo->Bind(wxEVT_LEFT_DOWN, [this](auto &e) {
         // add photo logic
-        wxFileDialog openFileDialog(this, "Select Images", "", "", "Image files (*.png;*.jpg;*jpeg)|*.png;*.jpg;*.jpeg", wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
+        wxFileDialog openFileDialog(this, _L("Select Images"), "", "", "Image files (*.png;*.jpg;*jpeg)|*.png;*.jpg;*.jpeg", wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
 
         if (openFileDialog.ShowModal() == wxID_CANCEL) return;
 

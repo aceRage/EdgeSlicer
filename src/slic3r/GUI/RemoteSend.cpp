@@ -126,9 +126,9 @@ static bool same_printer_model(MachineObject* obj, std::string* profile_model)
 static std::string print_name_for(Plater* plater, PartPlate* plate)
 {
     wxString filename = plater->get_export_gcode_filename("", true);
-    if (filename.empty()) filename = "Untitled";
+    if (filename.empty()) filename = _L("Untitled");
     std::string name = fs::path(filename.ToUTF8().data()).filename().string();
-    if (name.find("Untitled") != std::string::npos) {
+    if (name.find(_u8L("Untitled")) != std::string::npos) {
         const ModelObjectPtrs objects = plate->get_objects_on_this_plate();
         if (!objects.empty()) {
             name = objects[0]->name;

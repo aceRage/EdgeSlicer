@@ -1107,10 +1107,10 @@ void PrintHostSendDialog::refresh_device_status()
             BOOST_LOG_TRIVIAL(error) << "PrintHostSendDialog: Creality probe failed: " << e.what();
             st.probed = true;
             st.error  = e.what();
-            st.note   = "this printer did not answer";
+            st.note   = L("this printer did not answer");
         } catch (...) {
             st.probed = true;
-            st.note   = "this printer did not answer";
+            st.note   = L("this printer did not answer");
         }
         {
             std::lock_guard<std::mutex> lock(token->mtx);
@@ -1705,7 +1705,7 @@ void PrintHostSendDialog::init()
     //     });
     // }
 
-    add_button(wxID_CANCEL,false, L("Cancel"));
+    add_button(wxID_CANCEL,false, _L("Cancel"));
     update_print_button();
     finalize();
 

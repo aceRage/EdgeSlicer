@@ -1121,7 +1121,7 @@ ImageToObjectDialog::Shape ImageToObjectDialog::make_shape(const TraceImage &ima
     ImageTraceResult trace = trace_image(image, tp, {}, false);
     out.threshold          = trace.threshold;
     if (!trace.is_valid()) {
-        out.error = trace.error.empty() ? std::string("No shape was found in the image.") : trace.error;
+        out.error = trace.error.empty() ? std::string(L("No shape was found in the image.")) : trace.error;
         return out;
     }
     std::vector<ExPolygons> levels;
@@ -1459,7 +1459,7 @@ bool ImageToObjectDialog::finish_unchecked()
         for (const OutlinePart &part : object.parts)
             I2O_LOG("generated \"" << part.name << "\", " << part.mesh.indices.size() << " triangles");
     if (m_objects.empty()) {
-        m_warning->SetLabel(_(from_u8(error.empty() ? std::string("The object could not be created.") : error)));
+        m_warning->SetLabel(_(from_u8(error.empty() ? std::string(L("The object could not be created.")) : error)));
         m_warning->Wrap(FromDIP(I2O_PREVIEW_PX));
         Layout();
         if (GetSizer() != nullptr)

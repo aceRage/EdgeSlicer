@@ -4338,7 +4338,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             for (const FilamentNozzleVariant &variant : parse_filament_nozzle_variants(key_value))
                 for (const auto &kv : variant.values)
                     if (! is_filament_nozzle_variant_key(kv.first))
-                        variant_errors.push_back("\"" + kv.first + "\" is not a filament value");
+                        variant_errors.push_back(Slic3r::format(_u8L("\"%1%\" is not a filament value"), kv.first));
         if (! variant_errors.empty())
             warn(std::string(L("Some per-nozzle filament values were ignored: ")) + variant_errors.front(), "filament_nozzle_variants");
         bool shared_tool = false;

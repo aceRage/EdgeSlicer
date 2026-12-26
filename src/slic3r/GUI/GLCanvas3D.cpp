@@ -8809,6 +8809,16 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
 
 static const float cameraProjection[16] = {1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f};
 
+// A translated name can be longer than ImGuizmo's fixed label buffer. Cut it there, but not inside a UTF-8 character.
+template<size_t N> static void copy_face_label(char (&label)[N], const std::string& text)
+{
+    size_t len = std::min(text.size(), N - 1);
+    while (len > 0 && len < text.size() && (static_cast<unsigned char>(text[len]) & 0xC0) == 0x80)
+        --len;
+    memcpy(label, text.data(), len);
+    label[len] = '\0';
+}
+
 void GLCanvas3D::_render_3d_navigator()
 {
     if (!wxGetApp().show_3d_navigator()) {
@@ -8835,12 +8845,12 @@ void GLCanvas3D::_render_3d_navigator()
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_X], "Y"); // ORCA use uppercase to match text on tranform widgets
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_Y], "Z"); // ORCA use uppercase to match text on tranform widgets
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_Z], "X"); // ORCA use uppercase to match text on tranform widgets
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_FRONT], _utf8("Front").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_BACK], _utf8("Back").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_TOP], _utf8("Top").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_BOTTOM], _utf8("Bottom").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_LEFT], _utf8("Left").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_RIGHT], _utf8("Right").c_str());
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_FRONT], _utf8("Front"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_BACK], _utf8("Back"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_TOP], _utf8("Top"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_BOTTOM], _utf8("Bottom"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_LEFT], _utf8("Left"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_RIGHT], _utf8("Right"));
 
     float sc = get_scale();
 #ifdef WIN32
