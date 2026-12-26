@@ -4,6 +4,7 @@
 #include "libslic3r/FilamentMapDecision.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -390,6 +391,17 @@ TEST_CASE("A map shorter than the filaments slices as the whole map", "[Filament
             whole = s.gcode;
         }
         CHECK(first_difference(shorter, whole) == "");
+    }
+    SECTION("the prime tower estimate, which arrange reads from the settings as they are")
+    {
+        const Settings by_object{ { "print_sequence", BY_OBJECT } };
+        const auto     estimate = [&by_object](const std::vector<int> &map) {
+            const DynamicPrintConfig cfg = plate_config(SAME, 2, map, by_object);
+            return estimate_wipe_tower_footprint(cfg, WipeTowerType::Type1, { 0, 1 }, 0.2, 10.);
+        };
+        const WipeTowerFootprint whole = estimate({ 1, 2 });
+        CHECK_THAT(estimate({ 1 }).depth, WithinAbs(whole.depth, 1e-6));
+        CHECK(estimate({ 1, 1 }).depth < whole.depth); // no nozzle change to purge for
     }
     SECTION("a manual map, two nozzle sizes")
     {

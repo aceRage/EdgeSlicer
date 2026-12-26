@@ -2718,6 +2718,24 @@ std::vector<int> complete_manual_filament_map(std::vector<int> map, size_t filam
     return map;
 }
 
+std::vector<int> whole_filament_map(const ConfigBase &config)
+{
+    const auto *map = dynamic_cast<const ConfigOptionInts *>(config.option("filament_map"));
+    if (map == nullptr)
+        return {};
+    const auto *filaments = dynamic_cast<const ConfigOptionVectorBase *>(config.option("filament_diameter"));
+    const auto *nozzles   = dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_diameter"));
+    if (filaments == nullptr || nozzles == nullptr || nozzles->size() != 2 || map->values.size() >= filaments->size())
+        return map->values;
+    const auto *mode     = config.option("filament_map_mode");
+    const auto *sequence = config.option("print_sequence");
+    const bool  manual   = mode != nullptr && (mode->getInt() == int(fmmManual) || mode->getInt() == int(fmmNozzleManual));
+    if ((!manual && (sequence == nullptr || sequence->getInt() != int(PrintSequence::ByObject))) || !is_bambu_grouping_machine(config, 2))
+        return map->values;
+    const auto *master = config.option("master_extruder_id");
+    return complete_manual_filament_map(map->values, filaments->size(), {}, master != nullptr ? master->getInt() : 1, 2);
+}
+
 // Declared in ToolOrdering.hpp (exposed for unit testing).
 std::vector<unsigned int> parse_cyclic_order(const std::string& str, unsigned int number_of_extruders)
 {

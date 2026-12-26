@@ -2,6 +2,7 @@
 #include "FilamentGroupUtils.hpp"
 #include "FilamentMapDecision.hpp"
 #include "FilamentMapDecisionCache.hpp"
+#include "GCode/ToolOrdering.hpp"
 #include "MixedFilament.hpp"
 #include "Model.hpp"
 #include "Print.hpp"
@@ -1807,26 +1808,6 @@ static PrintConfig config_without_filament_map(DynamicPrintConfig full_config, c
     return config;
 }
 
-// A two-nozzle Bambu plate that prints with the map its settings carry (a manual map, or print by object) and has a map
-// shorter than its filaments, as after a filament was added: the grouping gives the missing ones the master extruder
-// (complete_manual_filament_map()). The rest of the slice reads the settings, so the map is made whole there.
-static void complete_filament_map(DynamicPrintConfig &full_config)
-{
-    const auto *diameters = full_config.option<ConfigOptionFloats>("filament_diameter");
-    const auto *nozzles   = full_config.option<ConfigOptionFloats>("nozzle_diameter");
-    const auto *mode      = full_config.option("filament_map_mode");
-    const auto *sequence  = full_config.option("print_sequence");
-    auto       *map       = full_config.option<ConfigOptionInts>("filament_map");
-    if (diameters == nullptr || nozzles == nullptr || nozzles->values.size() != 2 || map == nullptr || map->values.size() >= diameters->values.size() ||
-        !is_bambu_grouping_machine(full_config, 2))
-        return;
-    const bool manual = mode != nullptr && (mode->getInt() == int(fmmManual) || mode->getInt() == int(fmmNozzleManual));
-    if (!manual && (sequence == nullptr || sequence->getInt() != int(PrintSequence::ByObject)))
-        return;
-    const auto *master = full_config.option<ConfigOptionInt>("master_extruder_id");
-    map->values        = complete_manual_filament_map(map->values, diameters->values.size(), {}, master != nullptr ? master->value : 1, 2);
-}
-
 Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig full_config)
 {
     bool before_cut = false;
@@ -1902,7 +1883,9 @@ Print::ApplyStatus Print::apply_with_map(const Model &model, DynamicPrintConfig 
     apply_nozzle_diameter_override(new_full_config);
     // Per-nozzle process P4: a filament's values for the nozzle it prints on (filament_nozzle_variants) become its
     // own values, so every reader and the G-code's config block see what is printed.
-    complete_filament_map(new_full_config);
+    // The slice reads the map from the settings, so a short one is made whole there.
+    if (auto *map = new_full_config.option<ConfigOptionInts>("filament_map"); map != nullptr)
+        map->values = whole_filament_map(new_full_config);
     resolve_filament_nozzle_variants(new_full_config);
     // Chip-scope fix (2026-11-04): the per-filament per-nozzle values were filled for the filament map the settings had; the
     // plate's own map (applied after that fill) may put a filament on another nozzle. Its values follow it. No-op otherwise.

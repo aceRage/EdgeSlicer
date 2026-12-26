@@ -607,6 +607,11 @@ std::vector<unsigned int> parse_cyclic_order(const std::string& str, unsigned in
 // made for an H2C). Covers filament_count entries and every used filament. Exposed for unit testing.
 std::vector<int> complete_manual_filament_map(std::vector<int> map, size_t filament_count, const std::vector<unsigned int>& used_filaments,
                                               int master_extruder, size_t extruder_count);
+// The filament map in these settings, made whole where a plate prints with it: a two-nozzle Bambu plate with a manual map or
+// printed by object. After a filament is added the map can be shorter than the filaments; the grouping then gives the missing
+// ones the master extruder, so the cut, the temperatures and the prime tower estimate have to as well. Any other map is
+// returned as it is.
+std::vector<int> whole_filament_map(const ConfigBase &config);
 
 // An automatic map that leaves a brim or a free support out of reach of every filament that may print it is made again,
 // once, with filaments kept off the nozzles that do not reach them (`regroup` groups with those limits). Returns the
