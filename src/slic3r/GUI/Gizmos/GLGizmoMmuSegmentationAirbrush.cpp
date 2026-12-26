@@ -1449,15 +1449,19 @@ void GLGizmoMmuSegmentation::airbrush_render_fill_panel(float left, float slider
         m_imgui->text_wrapped(text, wrap);
         ImGui::PopStyleColor();
     };
+    bool row_hovered = false; // the pointer is over the last slider row: its label, slider or value box
     auto slider_row = [&](const wxString &label, const char *id, float *v, float lo, float hi, const std::string &fmt, float speed) {
         ImGui::AlignTextToFramePadding();
         m_imgui->text(label);
+        row_hovered = ImGui::IsItemHovered();
         ImGui::SameLine(left);
         ImGui::PushItemWidth(sliders_width);
         bool c = m_imgui->bbl_slider_float_style(id, v, lo, hi, fmt.c_str(), 1.0f, true);
+        row_hovered |= ImGui::IsItemHovered();
         ImGui::SameLine(drag_left_width + left);
         ImGui::PushItemWidth(1.5f * icon_w);
         c |= ImGui::BBLDragFloat((std::string(id) + "_input").c_str(), v, speed, 0.f, 0.f, fmt.c_str());
+        row_hovered |= ImGui::IsItemHovered();
         *v = std::clamp(*v, lo, hi);
         return c;
     };
@@ -1506,7 +1510,7 @@ void GLGizmoMmuSegmentation::airbrush_render_fill_panel(float left, float slider
                                 "gives each colour one hard-edged band."),
                              max_tooltip_width);
         changed |= slider_row(_L("Scale"), "##airbrush_pattern_scale", &r.scale_mm, 1.f, 100.f, "%.1f " + mm, 0.1f);
-        if (ImGui::IsItemHovered())
+        if (row_hovered)
             m_imgui->tooltip(_L("The size of the pattern's features, in mm on the printed part."), max_tooltip_width);
         changed |= slider_row(_L("Contrast"), "##airbrush_pattern_contrast", &r.contrast, 0.f, 4.f, "%.2f", 0.01f);
         if (ab.pattern_kind == Airbrush::FillKind::Noise || ab.pattern_kind == Airbrush::FillKind::Marble) {
@@ -1630,7 +1634,7 @@ void GLGizmoMmuSegmentation::airbrush_render_fill_panel(float left, float slider
         r.opacity = opacity / 100.f;
         changed   = true;
     }
-    if (ImGui::IsItemHovered())
+    if (row_hovered)
         m_imgui->tooltip(_L("100% replaces what is sprayed on the part; less lays the gradient or pattern over it as a glaze."), max_tooltip_width);
 
     // Re-apply the last gradient or pattern of each part (D11), e.g. after its mesh changed.
@@ -1685,15 +1689,19 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
         m_imgui->text_wrapped(text, wrap);
         ImGui::PopStyleColor();
     };
+    bool row_hovered = false; // the pointer is over the last slider row: its label, slider or value box
     auto slider_row = [&](const wxString &label, const char *id, float *v, float lo, float hi, const std::string &fmt, float speed) {
         ImGui::AlignTextToFramePadding();
         m_imgui->text(label);
+        row_hovered = ImGui::IsItemHovered();
         ImGui::SameLine(left);
         ImGui::PushItemWidth(sliders_width);
         bool c = m_imgui->bbl_slider_float_style(id, v, lo, hi, fmt.c_str(), 1.0f, true);
+        row_hovered |= ImGui::IsItemHovered();
         ImGui::SameLine(drag_left_width + left);
         ImGui::PushItemWidth(1.5f * icon_w);
         c |= ImGui::BBLDragFloat((std::string(id) + "_input").c_str(), v, speed, 0.f, 0.f, fmt.c_str());
+        row_hovered |= ImGui::IsItemHovered();
         *v = std::clamp(*v, lo, hi);
         return c;
     };
@@ -1718,14 +1726,14 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
         settings_changed |= slider_row(m_desc.at("airbrush_radius"), "##airbrush_radius", &b.radius_mm, Airbrush::AIRBRUSH_RADIUS_MIN,
                                        Airbrush::AIRBRUSH_RADIUS_MAX, "%.1f " + mm, 0.05f);
         settings_changed |= slider_row(m_desc.at("airbrush_hardness"), "##airbrush_hardness", &b.hardness, 0.f, 1.f, "%.2f", 0.01f);
-        if (ImGui::IsItemHovered())
+        if (row_hovered)
             m_imgui->tooltip(_L("How sharp the edge of the spray is: 0 fades out from the centre, 1 is an even disc."), max_tooltip_width);
         float flow_pct = b.flow * 100.f;
         if (slider_row(m_desc.at("airbrush_flow"), "##airbrush_flow", &flow_pct, Airbrush::AIRBRUSH_FLOW_MIN * 100.f, 100.f, "%.0f%%", 0.5f)) {
             b.flow           = flow_pct / 100.f;
             settings_changed = true;
         }
-        if (ImGui::IsItemHovered())
+        if (row_hovered)
             m_imgui->tooltip(_L("How much colour one pass lays down. Holding still or going over an area again builds it up."), max_tooltip_width);
     } else
         airbrush_render_fill_panel(left, sliders_width, drag_left_width, max_tooltip_width, window_width);
@@ -1734,7 +1742,7 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
     if (slider_row(m_desc.at("airbrush_grain"), "##airbrush_grain", &b.grain_mm, Airbrush::AIRBRUSH_MIN_GRAIN_MM, Airbrush::AIRBRUSH_GRAIN_MAX,
                    "%.2f " + mm, 0.01f))
         bake_changed = true;
-    const bool grain_hovered = ImGui::IsItemHovered();
+    const bool grain_hovered = row_hovered;
 
     // P3 (item B): the nozzle the grain is chosen for. Auto follows the selected printer; an explicit
     // diameter is for painting a model for another printer, and travels with the part in the 3MF.
