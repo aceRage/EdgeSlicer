@@ -2282,14 +2282,17 @@ size_t nozzle_for_filament(const ConfigBase &config, unsigned int filament_id)
     return rack_pin_extruder(config, filament_id, mapped_nozzle_for_filament(config, filament_id));
 }
 
-// ---- Stop-gap: the grouping and the nozzle the walls were cut for ------------------------------------------------
+// ---- Safety net: the grouping and the nozzle the walls were cut for ----------------------------------------------
 
 namespace {
 // Whether 0-based `filament` would have been cut with other values for `extruder`, a nozzle of the same size as its own.
-// Told from a filament that was cut for that nozzle. Without one the values are not known here, and a manual map would not
-// bring them in either (realign_nozzle_filament_values falls back to the plate's), so nothing is reported.
+// Told from what the job keeps for each nozzle (nozzle_tool_values). A rack whose sizes have processes of their own keeps
+// nothing: there from a filament that was cut for that nozzle, and without one nothing is reported, because a manual map
+// would not bring the nozzle's values in either (realign_nozzle_filament_values falls back to the plate's).
 bool cut_with_other_values(const PrintConfig &config, const ConfigBase &full_config, unsigned int filament, size_t extruder)
 {
+    if (const auto *tools = dynamic_cast<const ConfigOptionStrings *>(full_config.option("nozzle_tool_values")); tools != nullptr && tools->values.size() == 2)
+        return nozzles_cut_differently(config.nozzle_diameter.values, full_config);
     std::vector<std::string> keys { "nozzle_region_values", "nozzle_initial_layer_line_width", "nozzle_line_width" };
     for (const auto &entry : nozzle_line_width_keys())
         keys.push_back(entry.first);
@@ -2329,11 +2332,11 @@ std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBas
             const double      size     = config.nozzle_diameter.get_at(extruder);
             std::string       reason;
             if (!has_mixed_rack_diameters(config) && !same_nozzle_diameter(cut_size, size))
-                reason = (boost::format(L("Filament %1% was sliced for the %2% nozzle (%3% mm), but the automatic filament grouping "
+                reason = (boost::format(L("Filament %1% was sliced for the %2% nozzle (%3% mm), but the filament grouping "
                                           "prints it with the %4% nozzle (%5% mm).")) %
                           (f + 1) % names[cut] % format_diameter_to_str(cut_size) % names[extruder] % format_diameter_to_str(size)).str();
             else if (same_nozzle_diameter(cut_size, size) && cut_with_other_values(config, full_config, f, extruder))
-                reason = (boost::format(L("Filament %1% was sliced with the process of the %2% nozzle, but the automatic filament grouping "
+                reason = (boost::format(L("Filament %1% was sliced with the process of the %2% nozzle, but the filament grouping "
                                           "prints it with the %3% nozzle, which has another process.")) %
                           (f + 1) % names[cut] % names[extruder]).str();
             if (!reason.empty())
