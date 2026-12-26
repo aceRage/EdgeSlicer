@@ -802,6 +802,9 @@ void ToolOrdering::build(const Print &print, unsigned int first_extruder, bool p
     // Ultra (dual-nozzle): non-const handle so reorder_extruders_for_minimum_flush_volume can store the
     // grouping result. Safe: ToolOrdering runs inside the owning Print's process().
     m_print = const_cast<Print*>(&print);
+    // Flushes are marked for the plate's tower only (Print::_make_wipe_tower()). Without it, every extrusion keeps, and
+    // schedules, its own filament.
+    m_flush_into_extrusions = print.has_wipe_tower();
     // Mixed filament support.
     m_mixed_mgr   = &print.mixed_filament_manager();
     m_num_physical = print.config().filament_diameter.size();
