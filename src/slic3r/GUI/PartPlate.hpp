@@ -783,6 +783,17 @@ class PartPlateList : public ObjectBase
     friend class PartPlate;
 
 public:
+    // Puts the prime tower of a plate where it fits: when the plate prints one, and the position project_config stores for
+    // it does not hold the tower the plate needs now, a position that does is stored there. A tower that fits stays where
+    // it is, and one no position holds is left for Print::validate to refuse. full_config is the project's full config
+    // (it carries the same position). Returns true when the stored position changed. Reads and writes nothing else.
+    bool fit_wipe_tower_to_plate(int plate_id, const DynamicPrintConfig &full_config, DynamicPrintConfig &project_config,
+                                 WipeTowerRelocation *relocation = nullptr);
+    // The same for the open project, with the notice for a tower that had to be placed elsewhere. For the scene, and
+    // before every Print::apply() that is validated: a filament change added in the preview gives a plate a tower without
+    // a scene reload, and the check then met the position no tower had used yet.
+    bool settle_wipe_tower(int plate_id, const DynamicPrintConfig &full_config);
+
     class BedTextureInfo {
     public:
         class TexturePart {

@@ -13799,6 +13799,10 @@ struct Plater::priv
     };
     // returns bit mask of UpdateBackgroundProcessReturnState
     unsigned int update_background_process(bool force_validation = false, bool postpone_error_messages = false, bool switch_print = true);
+    // The project's full config, after the plate's prime tower was put where it fits (adds REFRESH_SCENE when it moved).
+    DynamicPrintConfig full_config_with_fitted_tower(PartPlate *plate, unsigned int &return_state);
+    // Print::apply() for a plate that was just selected: the caller validates it without update_background_process().
+    Print::ApplyStatus apply_selected_plate(PartPlate *plate);
     // Restart background processing thread based on a bitmask of UpdateBackgroundProcessReturnState.
     bool restart_background_process(unsigned int state);
     // returns bit mask of UpdateBackgroundProcessReturnState
@@ -18059,6 +18063,34 @@ bool Plater::priv::can_current_plate_be_sliced() const
 }
 
 
+// The project's full config for a Print::apply() that is validated afterwards, with the plate's prime tower put where it
+// fits first. A filament change added in the preview (or by a command) gives the plate a tower without a scene reload, and
+// the reload was the only place that corrected its position: the first slice failed with "Prime Tower is partially outside
+// the printable area", the reload after it moved the tower, and the second slice worked.
+DynamicPrintConfig Plater::priv::full_config_with_fitted_tower(PartPlate *plate, unsigned int &return_state)
+{
+    PresetBundle      *bundle = wxGetApp().preset_bundle;
+    DynamicPrintConfig config = bundle->full_config();
+    if (plate != nullptr && partplate_list.settle_wipe_tower(plate->get_index(), config)) {
+        return_state |= UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE;
+        config = bundle->full_config(); // with the new position
+    }
+    return config;
+}
+
+Print::ApplyStatus Plater::priv::apply_selected_plate(PartPlate *plate)
+{
+    unsigned int             state  = 0;
+    const DynamicPrintConfig config = full_config_with_fitted_tower(plate, state);
+    // Selecting a plate can come from the canvas' own mouse handling: draw the moved tower afterwards.
+    if (state & UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE)
+        q->CallAfter([this]() {
+            if (q->is_active_project() && !q->is_shutting_down())
+                view3D->reload_scene(false);
+        });
+    return background_process.apply(this->model, config);
+}
+
 // Update background processing thread from the current config and Model.
 // Returns a bitmask of UpdateBackgroundProcessReturnState.
 unsigned int Plater::priv::update_background_process(bool force_validation, bool postpone_error_messages, bool switch_print)
@@ -18094,7 +18126,8 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         this->partplate_list.update_slice_context_to_current_plate(background_process);
         this->preview->update_gcode_result(partplate_list.get_current_slice_result());
     }
-    Print::ApplyStatus invalidated = background_process.apply(this->model, wxGetApp().preset_bundle->full_config());
+    // Not always the plate shown: with switch_print off this is the plate being sliced.
+    Print::ApplyStatus invalidated = background_process.apply(this->model, full_config_with_fitted_tower(background_process.get_current_plate(), return_state));
     notify_filament_compatibility_after_apply();
 
     // Per-object prime towers (PR 5): re-plan the current plate's towers for the 3D view while nothing slices (the plan
@@ -32473,7 +32506,7 @@ int Plater::select_plate(int plate_index, bool need_slice)
         part_plate->get_print(&print, &gcode_result, NULL);
 
         //always apply the current plate's print
-        invalidated = p->background_process.apply(this->model(), wxGetApp().preset_bundle->full_config());
+        invalidated = p->apply_selected_plate(part_plate);
         p->notify_filament_compatibility_after_apply();
         bool model_fits, validate_err;
 
@@ -32834,7 +32867,7 @@ int Plater::select_plate_by_hover_id(int hover_id, bool right_click, bool isModi
 
             part_plate->get_print(&print, &gcode_result, NULL);
             //always apply the current plate's print
-            invalidated = p->background_process.apply(this->model(), wxGetApp().preset_bundle->full_config());
+            invalidated = p->apply_selected_plate(part_plate);
             p->notify_filament_compatibility_after_apply();
             bool model_fits, validate_err;
             validate_current_plate(model_fits, validate_err);
