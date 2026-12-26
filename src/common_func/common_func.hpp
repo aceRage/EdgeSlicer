@@ -60,6 +60,8 @@ namespace common
 	void read_mcp_from_command_line(int argc, char** argv);
 	// --mcp or --mcp-port was on the command line.
 	bool mcp_requested();
+	// --private-hub was on the command line. mcp_launch_refusal() has judged it (PrivateHubGuard.hpp).
+	bool private_hub_requested();
 	// The --mcp-port value, 0 when it was not given.
 	int mcp_port();
 
