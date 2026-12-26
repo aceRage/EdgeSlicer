@@ -4111,6 +4111,22 @@ int CLI::run(int argc, char **argv)
         }
     }
 
+    // A project saved with 2.x can hold a Bambu preset's setting_id ("GFSA00", "GFL52_10") where the filament's own id
+    // belongs (PresetCollection::resolve_filament_id). The app takes the id from the preset; here the project's is used.
+    // Bambu's bundle is loaded only for an id that looks like one.
+    if (auto *ids = is_bbl_3mf ? m_print_config.option<ConfigOptionStrings>("filament_ids") : nullptr) {
+        const auto old_id = [](const std::string &id) {
+            return boost::starts_with(id, "GF") &&
+                   ((id.size() > 3 && id[2] == 'S' && id[3] >= 'A' && id[3] <= 'Z') || id.find('_') != std::string::npos);
+        };
+        if (std::any_of(ids->values.begin(), ids->values.end(), old_id)) {
+            named_presets().build_index();
+            if (const PresetBundle *bundle = named_presets().vendor_bundle("BBL"))
+                for (std::string &id : ids->values)
+                    id = bundle->bambu_filament_id(id);
+        }
+    }
+
     // Apply command line options to a more specific DynamicPrintConfig which provides normalize()
     // (command line options override --load files)
     log_memory_step("cli: presets loaded");
