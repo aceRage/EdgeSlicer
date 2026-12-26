@@ -2085,6 +2085,7 @@ int CLI::run(int argc, char **argv)
         // MCP port: main() already refused a start that may not serve (common::mcp_launch_refusal()).
         params.mcp      = common::mcp_requested();
         params.mcp_port = common::mcp_port();
+        params.private_hub = common::private_hub_requested();
 
         std::vector<std::string>    gcode_files;
         std::vector<std::string>    non_gcode_files;

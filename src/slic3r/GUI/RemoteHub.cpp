@@ -30,6 +30,8 @@
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/ServerLifetime.hpp"
 #include "slic3r/Utils/HubHandover.hpp"
+#include "slic3r/Utils/PrivateHubRules.hpp"
+#include "common_func/PrivateHubGuard.hpp"
 #include "slic3r/Utils/WinFirewall.hpp"
 #include "slic3r/Utils/TailscaleCli.hpp" // where the CLI lives per platform, and the POSIX way to run it
 #include "slic3r/Utils/HubPlatform.hpp"   // go2rtc/ffmpeg lookup, macOS/Linux firewall, port holder, route, keep-alive, child processes
@@ -133,6 +135,9 @@ using tcp      = asio::ip::tcp;
 using json     = nlohmann::json;
 
 static const int         HUB_PORT           = 13640;
+// This process runs a hub of its own, an agent's test copy's (namespace PrivateHub at the end of this file). Set once
+// at start-up, only in agent test mode; false in every other process.
+static std::atomic<bool> s_private_hub { false };
 // The stream player is served by the hub itself (resources/web/orca/player.html plus verbatim
 // copies of go2rtc's two scripts); only its WebSocket goes on to go2rtc, with the hub's
 // credentials attached. go2rtc's own API is never reachable from a browser.
@@ -1328,6 +1333,7 @@ public:
     // otherwise its stdin is empty.
     bool start(const std::vector<std::string>& args, void* job, bool with_stdin = false)
     {
+        if (Slic3r::AgentTestMode::refuse("running a helper program")) return false;
 #ifdef _WIN32
         std::wstring cmd;
         for (const std::string& a : args) {
@@ -3095,6 +3101,7 @@ static bool port_free_any(int port)
 
 static int free_webrtc_port()
 {
+    if (Slic3r::AgentTestMode::refuse("listening on the network for WebRTC")) return 0;
     for (int p = WEBRTC_PORT_FIRST; p <= WEBRTC_PORT_LAST; ++p)
         if (port_free_any(p)) return p;
     return 0;
@@ -4910,10 +4917,21 @@ private:
     std::vector<json> archive_records(); // every record, newest first; cached (see m_archive_cache)
     json  info_json();
     json  instances_json();
+    void  forget_saved_access(json& notify, json& webpush, json& apppush); // PrivateHub, from start()
     void  write_hub_json();
     void  update_notify_link(); // tell RemoteNotify which link a notification should open
     bool  bind(bool lan);
     bool  bind_admin();
+    // ---- PrivateHub (the end of this file) ----
+    bool  bind_private();
+    std::vector<json> m_made_up;                  // its made-up printers; m_mutex held
+    std::atomic<bool> m_poll_now { false };       // poll the printers in the next round of loop()
+public:
+    struct Ends { int port { 0 }; int admin_port { 0 }; std::string secret, token; };
+    Ends  ends() { std::lock_guard<std::mutex> lock(m_mutex); return { m_port, m_admin_port, m_secret, m_token }; }
+    void  set_made_up(std::vector<json> printers);
+    bool  shows_made_up();                        // every one of them has its row
+private:
     void  accept_loop(std::shared_ptr<tcp::acceptor> acceptor, bool admin);
     void  serve(std::unique_ptr<tcp::socket> sock, bool admin);
     void  handle_hub(tcp::socket& client, Request& r);
@@ -5236,9 +5254,9 @@ json HubServer::info_json()
     j["port"]        = m_port;
     j["admin_port"]  = m_admin_port;
     j["phone"]       = m_phone;
-    j["token"]       = m_token;
+    j["token"]       = s_private_hub ? std::string() : m_token; // a test copy has no use for a phone link
     j["go2rtc_port"] = m_go2rtc_port;
-    j["relay_port"]  = BambuCamRelay::get().port();
+    j["relay_port"]  = s_private_hub ? 0 : BambuCamRelay::get().port();
     j["version"]     = std::string(SLIC3R_VERSION);
     j["exe"]         = own_exe_identity();
     j["remote"]      = remote_json_locked();
@@ -5261,7 +5279,7 @@ json HubServer::info_json()
     // Set only when bind() had to step past HUB_PORT, so a hub sitting on 13640 as usual sends no
     // port_note at all. `held_by` is "" when the probe could not tell what has it (gone by the
     // time we looked, or a non-Windows build).
-    if (m_port != HUB_PORT) {
+    if (m_port != HUB_PORT && !s_private_hub) {
         json note;
         note["default_port"] = HUB_PORT;
         note["port"]         = m_port;
@@ -5293,6 +5311,9 @@ json HubServer::info_json()
 
 void HubServer::write_hub_json()
 {
+    // hub.json is how other processes find a hub and what they need to command it, so a private hub leaves none; its
+    // token and settings live as long as its process.
+    if (s_private_hub) return;
     json j;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -5507,9 +5528,10 @@ void HubServer::accept_event(json& event)
     // this hub's ring either way; only the delivery is skipped, so one printer is one notification
     // however many EdgeSlicer data dirs are running.
     update_notify_link();
-    bool              deliver_it = true;
+    // Never from a test copy, and it never takes a printer's claim: that lock is one per PC, not per data folder.
+    bool              deliver_it = !Slic3r::AgentTestMode::enabled();
     const std::string printer_id = p.value("id", std::string());
-    if (HubPushOwner::claimable_kind(p.value("kind", std::string())) && !printer_id.empty() && RemoteNotify::has_destinations()) {
+    if (deliver_it && HubPushOwner::claimable_kind(p.value("kind", std::string())) && !printer_id.empty() && RemoteNotify::has_destinations()) {
         deliver_it = push_owner().claim(printer_id);
         if (!deliver_it)
             BOOST_LOG_TRIVIAL(info) << "RemoteHub: event " << id << " on " << printer_id
@@ -5638,6 +5660,10 @@ void HubServer::poll_printers()
         json rows;
         try { rows = json::parse(body); } catch (...) { round_complete = false; continue; }
         if (!rows.is_object() || !rows.contains("printers") || !rows["printers"].is_array()) { round_complete = false; continue; }
+        if (s_private_hub) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            PrivateHubRules::add_rows(rows, m_made_up, now_millis() / 1000);
+        }
         if (rows.contains("configured") && rows["configured"].is_array()) {
             for (const json& id : rows["configured"])
                 if (id.is_string() && !id.get<std::string>().empty()) round_configured.insert(id.get<std::string>());
@@ -6450,6 +6476,8 @@ void HubServer::load_events()
 // port the last attempt used (for the caller's log line on total failure).
 static std::shared_ptr<tcp::acceptor> try_bind_range(asio::io_context& ioc, const asio::ip::address_v4& addr, int* out_port)
 {
+    // The range belongs to the PC's hub: no test copy may listen there, whatever led here.
+    if (Slic3r::AgentTestMode::refuse("listening on the phone hub's ports")) return nullptr;
     auto acceptor = std::make_shared<tcp::acceptor>(ioc);
     boost::system::error_code ec;
     acceptor->open(tcp::v4(), ec);
@@ -6475,6 +6503,7 @@ static std::shared_ptr<tcp::acceptor> try_bind_range(asio::io_context& ioc, cons
 
 bool HubServer::bind(bool lan)
 {
+    if (s_private_hub) return bind_private();
     // Close the OLD acceptor before trying to bind the new one. This used to run the other way
     // round (bind first, close on success) and that was the actual bug behind "the phone link
     // came back on 13641 for no reason": on a fresh start the hub binds 127.0.0.1:13640
@@ -6590,8 +6619,21 @@ bool HubServer::bind(bool lan)
 // The control plane: 127.0.0.1 on whatever ephemeral port the OS hands out, written to hub.json
 // so the slicer instances, the tray and the hub page can find it. It is never rebound, so the
 // /relay/h264 URLs registered in go2rtc stay valid when phone access flips the main listener.
+static std::shared_ptr<tcp::acceptor> private_acceptor(asio::io_context& ioc); // PrivateHub, the end of this file
+
 bool HubServer::bind_admin()
 {
+    if (s_private_hub) {
+        auto acceptor = private_acceptor(m_life.io());
+        if (!acceptor) return false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_admin_acceptor = acceptor;
+            m_admin_port     = (int) acceptor->local_endpoint().port();
+        }
+        m_life.spawn([this, acceptor]() { accept_loop(acceptor, true); });
+        return true;
+    }
     auto acceptor = std::make_shared<tcp::acceptor>(m_life.io());
     boost::system::error_code ec;
     acceptor->open(tcp::v4(), ec);
@@ -8202,6 +8244,7 @@ std::vector<Instance> HubServer::instances(bool probe)
             inst.title   = j.value("title", "");
             inst.path    = j.value("path", "");
         } catch (...) {}
+        if (s_private_hub && inst.pid != current_pid()) continue; // its own window only
         if (inst.pid <= 0 || inst.port <= 0 || !pid_alive(inst.pid)) {
             boost::system::error_code ig;
             fs::remove(it->path(), ig);
@@ -8291,6 +8334,7 @@ HubServer::Snapshot HubServer::snapshot()
 // broke all three for no reason anybody asked for. new_link() is the only thing that replaces it.
 bool HubServer::set_phone(bool on, const std::string& token)
 {
+    if (s_private_hub) return false; // loopback only, for its whole life
     bool changed;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -8421,6 +8465,7 @@ json HubServer::remote_json_locked() const
 
 bool HubServer::set_remote(bool on, std::string& error)
 {
+    if (s_private_hub) { error = "A test copy's private hub has no remote access."; return false; } // Serve is one per PC
     int port;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -8645,7 +8690,7 @@ void HubServer::handle_hub(tcp::socket& client, Request& r)
         // lands on this route with a short timeout, and a stale cache used to make it wait for two
         // tailscale CLI runs (up to 15 s each) - long enough for the probe to give up and report
         // a running hub as gone (the Home tab's false "not running", 2026-09-23).
-        remote_state_nowait();
+        if (!s_private_hub) remote_state_nowait();
         respond_json(client, 200, info_json().dump());
     } else if (r.path == "/hub/remote" && r.method == "POST") {
         // ?on=1|0 turns Tailscale Serve for this hub on or off; ?add= / ?remove= edit the allow-list.
@@ -9673,6 +9718,11 @@ void HubServer::serve(std::unique_ptr<tcp::socket> owner, bool admin)
         // only the control plane. Anything a tunnel can front is on the other socket.
         const bool control_route = r.path.compare(0, 5, "/hub/") == 0 || r.path == "/relay/h264" || r.path == "/relay/mosaic";
         if (admin != control_route) { respond(client, 404, "text/plain", "not found"); return; }
+        // A test copy's private hub answers a named few routes (PrivateHubRules); everything else ends here.
+        if (s_private_hub && !PrivateHubRules::route_allowed(admin, r.method, admin ? r.path : PrivateHubRules::without_token(r.path))) {
+            respond_json(client, 403, json{ { "error", "A test copy's private hub does not answer this route." }, { "code", "not_in_private_hub" } }.dump());
+            return;
+        }
 
         // Through Tailscale Serve (a loopback peer carrying Tailscale-User-Login, which Serve sets
         // and strips from clients) only allow-listed tailnet logins get anything at all.
@@ -9995,13 +10045,14 @@ bool HubServer::start()
     }
     // The durable relay identity, minted once per data dir. Only the hubid is ever logged: the
     // public key is long and uninteresting in a log, and the private key must never appear in one.
-    if (!m_identity.valid()) {
+    if (s_private_hub) forget_saved_access(notify_saved, webpush_saved, apppush_saved);
+    else if (!m_identity.valid()) {
         m_identity = mint_hub_identity();
         if (m_identity.valid()) BOOST_LOG_TRIVIAL(info) << "RemoteHub: this data dir's hub id is " << m_identity.hubid;
         else BOOST_LOG_TRIVIAL(warning) << "RemoteHub: could not generate the hub identity (Ed25519 unavailable); remote registration will not be possible";
     }
     m_secret = random_hex(16);
-    m_state  = read_file(streams_json_path());
+    m_state  = s_private_hub ? std::string() : read_file(streams_json_path()); // no cameras
     m_state_rev = (long long) now_millis();
     load_events(); // what the printers did before this hub was restarted, and where the ids got to
     load_printers(); // ... and what they were doing, so the app's first refresh is not blank
@@ -10035,9 +10086,9 @@ bool HubServer::start()
     gc_uploads(); // whatever last time left behind, before anything new lands
     if (ms_since(t_gc) > 2000) BOOST_LOG_TRIVIAL(warning) << "RemoteHub: tidying uploads took " << ms_since(t_gc) << " ms";
     const auto t_go2rtc = std::chrono::steady_clock::now();
-    start_go2rtc();
+    if (!s_private_hub) start_go2rtc();
     if (ms_since(t_go2rtc) > 2000) BOOST_LOG_TRIVIAL(warning) << "RemoteHub: starting go2rtc took " << ms_since(t_go2rtc) << " ms";
-    BambuCamRelay::get().port();
+    if (!s_private_hub) BambuCamRelay::get().port();
     // The control plane first: register_streams() points go2rtc at /relay/h264 on the admin port.
     if (!bind_admin()) return false;
     // bind() itself reconciles Tailscale Serve's forwarding target against m_port whenever
@@ -10048,7 +10099,7 @@ bool HubServer::start()
     if (!bind(m_phone)) return false;
     write_hub_json();
     BOOST_LOG_TRIVIAL(info) << "RemoteHub: up after " << ms_since(t_start) << " ms";
-    register_streams();
+    if (!s_private_hub) register_streams();
     return true;
 }
 
@@ -10095,7 +10146,7 @@ void HubServer::loop(bool idle_exit)
         // The printers every open window can see, remembered here so /summary and /state can
         // answer once every window is closed. One round costs one loopback GET per instance and
         // runs on this thread, never on a request.
-        if (std::chrono::steady_clock::now() - printers_at >= std::chrono::milliseconds(PRINTERS_POLL_MS)) {
+        if (m_poll_now.exchange(false) || std::chrono::steady_clock::now() - printers_at >= std::chrono::milliseconds(PRINTERS_POLL_MS)) {
             printers_at = std::chrono::steady_clock::now();
             try { poll_printers(); } catch (...) {}
             try { sweep_derived(); } catch (...) {}
@@ -11151,8 +11202,10 @@ static Info parse_info(const std::string& body)
 // admin_port is where /hub/* answers (the loopback-only control plane); port is the listener the
 // phone and any tunnel use. Everything below talks to the control plane.
 struct HubFile { int port { 0 }; int admin_port { 0 }; long pid { 0 }; std::string secret; std::string exe; bool exists { false }; bool parsed { false }; bool pid_alive { false }; };
+static HubFile private_hub_file(); // PrivateHub, the end of this file
 static HubFile hub_file()
 {
+    if (s_private_hub) return private_hub_file(); // from memory: a file could name somebody else's hub
     HubFile h;
     // hub.json is rewritten in place when the rename over it fails (a reader has it open), so a
     // read can catch it empty or half written: that is a moment to wait out, not a missing hub.
@@ -11229,13 +11282,13 @@ std::pair<int, std::string> onvif_discover()
 
 Info set_phone(bool on, const std::string& token)
 {
-    if (s_no_hub) return query(); // the hub belongs to another copy: report it, change nothing
+    if (s_no_hub || s_private_hub) return query(); // the hub belongs to another copy: report it, change nothing
     return hub_call("POST", std::string("/hub/phone?on=") + (on ? "1" : "0") + (valid_token(token) ? "&token=" + token : ""), "", 5);
 }
 
-Info new_link() { return s_no_hub ? query() : hub_call("POST", "/hub/newlink", "", 5); }
+Info new_link() { return s_no_hub || s_private_hub ? query() : hub_call("POST", "/hub/newlink", "", 5); }
 
-void quit() { if (s_no_hub) return; hub_call("POST", "/hub/quit", "", 3); }
+void quit() { if (s_no_hub || s_private_hub) return; hub_call("POST", "/hub/quit", "", 3); }
 
 std::string saved_state()
 {
@@ -11486,6 +11539,7 @@ static void stop_pending()
 // (exclusively on Windows): nothing - not the old hub, not an orphan - still holds it.
 static bool port_free_for_hub(int port)
 {
+    if (Slic3r::AgentTestMode::refuse("listening on the phone hub's ports")) return false;
     try {
         asio::io_context ioc;
         tcp::acceptor    a(ioc);
@@ -11525,8 +11579,11 @@ void init_hub_mode(bool no_hub_flag, bool take_hub_flag)
         BOOST_LOG_TRIVIAL(info) << "RemoteHub: normal hub mode (" << HubHandover::hub_mode_rule_name(d.rule) << ")";
 }
 
+static Info private_ensure(); // PrivateHub, the end of this file
+
 Info ensure_running(const std::string& token_hint, bool phone_on)
 {
+    if (s_private_hub) return private_ensure(); // its own, inside this process; nothing below is reached
     // --no-hub / marker: a client of whatever hub runs. No spawn, no handover, no phone switch, no
     // state push, no kill; a dead Info (alive == false) when there is none.
     if (s_no_hub) {
@@ -11706,6 +11763,315 @@ Info ensure_running(const std::string& token_hint, bool phone_on)
     }
     if (!state.empty()) post_state(state);
     return i;
+}
+
+// ---- the private hub of an agent's test copy --------------------------------------------------------------------
+//
+// PrivateHubGuard.hpp says when there is one, PrivateHubRules.hpp what it answers. It is a HubServer in this process
+// rather than a second one: agent test mode covers it like the rest of the copy (no helper program, no other computer,
+// no send), nothing can outlive the copy, and there is no tray icon, balloon or pairing prompt (HubApp has those).
+// What it shares with the PC's hub is nothing: its ports are the system's choice and never one of EdgeSlicer's own
+// (private_acceptor), its lock and files are in <datadir>/hub, it writes no hub.json, and it is found through memory.
+
+// Asked at start-up and again wherever the hub starts or listens. "" when it may.
+static std::string private_refusal()
+{
+    PrivateHubGuard::Facts f;
+    f.option    = true;
+    f.test_mode = Slic3r::AgentTestMode::enabled();
+#ifdef _WIN32
+    f.windows = true;
+#endif
+    f.scratch = !data_dir().empty() && PrivateHubGuard::made_by_launcher(std::filesystem::u8path(data_dir()));
+    return PrivateHubGuard::refusal(f);
+}
+
+// A listener on 127.0.0.1 and a port the system picked, or none. A port EdgeSlicer uses for something else is passed
+// over; it stays bound, not listening, until another is found, so that the system does not hand it out again.
+static std::shared_ptr<tcp::acceptor> private_acceptor(asio::io_context& ioc)
+{
+    if (const std::string refused = private_refusal(); !refused.empty()) {
+        BOOST_LOG_TRIVIAL(error) << "RemoteHub: private hub: " << refused;
+        return nullptr;
+    }
+    std::vector<std::shared_ptr<tcp::acceptor>> passed_over;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        auto                      acceptor = std::make_shared<tcp::acceptor>(ioc);
+        boost::system::error_code ec;
+        acceptor->open(tcp::v4(), ec);
+#ifdef _WIN32
+        if (!ec) acceptor->set_option(asio::detail::socket_option::boolean<SOL_SOCKET, SO_EXCLUSIVEADDRUSE>(true), ec);
+#endif
+        if (!ec) acceptor->bind(tcp::endpoint(asio::ip::address_v4::loopback(), 0), ec);
+        const int port = ec ? 0 : (int) acceptor->local_endpoint(ec).port();
+        if (ec) break;
+        if (!PrivateHubGuard::port_allowed(port)) {
+            passed_over.push_back(std::move(acceptor));
+            continue;
+        }
+        acceptor->listen(32, ec);
+        if (ec) break;
+        return acceptor;
+    }
+    BOOST_LOG_TRIVIAL(error) << "RemoteHub: private hub: no port to listen on";
+    return nullptr;
+}
+
+bool HubServer::bind_private()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_acceptor) return true; // one listener for its whole life
+    }
+    auto acceptor = private_acceptor(m_life.io());
+    if (!acceptor) return false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_acceptor = acceptor;
+        m_lan      = false;
+        m_port     = (int) acceptor->local_endpoint().port();
+    }
+    m_life.spawn([this, acceptor]() { accept_loop(acceptor, false); });
+    return true;
+}
+
+// Whatever a settings file in the scratch folder says: no phone switch, no remote access, no known phone, nobody to
+// notify and no identity to register with.
+void HubServer::forget_saved_access(json& notify, json& webpush, json& apppush)
+{
+    m_phone = m_remote_on = false;
+    m_allowed_logins.clear();
+    m_old_tokens.clear();
+    m_token    = random_token();
+    m_identity = Testing::HubIdentity();
+    notify = webpush = apppush = json::object();
+    std::lock_guard<std::mutex> lock(m_pair_mutex);
+    m_lan_pairing = m_reconnect_known = false;
+    m_known_devices.forget_all();
+    m_known_loaded = true;
+}
+
+void HubServer::set_made_up(std::vector<json> printers)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const json& p : m_made_up) m_printers.erase(p.value("id", std::string()));
+    m_made_up  = std::move(printers);
+    m_poll_now = true;
+}
+
+bool HubServer::shows_made_up()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return std::all_of(m_made_up.begin(), m_made_up.end(), [this](const json& p) { return m_printers.count(p.value("id", std::string())) > 0; });
+}
+
+namespace {
+struct PrivateState
+{
+    std::mutex                 mutex; // the fields below; never held during a request or a wait
+    std::shared_ptr<HubServer> server;
+    std::thread                loop;
+    std::shared_ptr<std::atomic<bool>> loop_ended;
+    bool                       stopped { false };
+    std::string                why; // it could not start: not tried again
+    std::vector<json>          printers;
+};
+PrivateState& private_state()
+{
+    static PrivateState* state = new PrivateState(); // leaked: the hub's threads may outlast the statics
+    return *state;
+}
+std::shared_ptr<HubServer> private_server()
+{
+    std::lock_guard<std::mutex> lock(private_state().mutex);
+    return private_state().server;
+}
+} // namespace
+
+static HubFile private_hub_file()
+{
+    HubFile h;
+    if (const std::shared_ptr<HubServer> server = private_server()) {
+        const HubServer::Ends e = server->ends();
+        h.port       = e.port;
+        h.admin_port = e.admin_port;
+        h.secret     = e.secret;
+        h.pid        = current_pid();
+        h.exe        = own_exe_identity();
+        h.exists = h.parsed = h.pid_alive = true;
+    }
+    return h;
+}
+
+static Info private_ensure()
+{
+    {
+        std::lock_guard<std::mutex> ensure_lock(s_ensure_mutex); // one start, also against stop()
+        PrivateState&               st = private_state();
+        bool                        start = false;
+        {
+            std::lock_guard<std::mutex> lock(st.mutex);
+            if (st.stopped || !st.why.empty()) return Info();
+            start = !st.server;
+        }
+        if (start) {
+            std::string why = private_refusal();
+            if (why.empty()) {
+                ensure_dirs();
+                // One hub per data folder, as for any other: a second copy on the same folder gets none.
+                long holder = 0;
+                if (take_hub_lock(holder) != LockTry::Taken) why = "another process holds this data folder's hub lock";
+            }
+            auto server = std::make_shared<HubServer>(std::string(), false);
+            if (why.empty()) {
+                bool up = false;
+                try { up = server->start(); } catch (const std::exception& e) { why = e.what(); }
+                if (!up) {
+                    if (why.empty()) why = "the hub could not listen";
+                    // Its threads are drained, or it is left in place for them (as HubApp::stop_server does).
+                    if (!server->shutdown()) (void) new std::shared_ptr<HubServer>(server);
+                }
+            }
+            std::lock_guard<std::mutex> lock(st.mutex);
+            if (!why.empty()) {
+                st.why = why;
+                BOOST_LOG_TRIVIAL(error) << "RemoteHub: this copy's private hub did not start: " << why;
+                return Info();
+            }
+            st.server     = server;
+            st.loop_ended = std::make_shared<std::atomic<bool>>(false);
+            st.loop       = std::thread([server, ended = st.loop_ended]() {
+                try { server->loop(false); } catch (const std::exception& e) { BOOST_LOG_TRIVIAL(error) << "RemoteHub: private hub: " << e.what(); }
+                *ended = true;
+            });
+            const HubServer::Ends e = server->ends();
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: this copy's private hub listens on 127.0.0.1:" << e.port << " and 127.0.0.1:" << e.admin_port;
+        }
+    }
+    return query();
+}
+
+namespace PrivateHub {
+
+std::string enable()
+{
+    const std::string refused = private_refusal();
+    if (!refused.empty()) return refused;
+    s_no_hub      = false; // --no-hub is still passed, so that a copy without a private hub is a client only
+    s_private_hub = true;
+    return {};
+}
+
+bool on() { return s_private_hub; }
+
+void stop()
+{
+    if (!s_private_hub) return;
+    std::lock_guard<std::mutex>        ensure_lock(s_ensure_mutex);
+    PrivateState&                      st = private_state();
+    std::shared_ptr<HubServer>         server;
+    std::shared_ptr<std::atomic<bool>> ended;
+    std::thread                        loop;
+    {
+        std::lock_guard<std::mutex> lock(st.mutex);
+        st.stopped = true;
+        server.swap(st.server);
+        ended = st.loop_ended;
+        loop  = std::move(st.loop);
+    }
+    if (!server) return;
+    server->request_quit("close");
+    for (int i = 0; i < 150 && !*ended; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (*ended) {
+        loop.join();
+        if (server->shutdown()) {
+#ifdef _WIN32
+            if (s_hub_lock != INVALID_HANDLE_VALUE) ::CloseHandle(s_hub_lock); // the data folder's; nothing here runs a hub again
+            s_hub_lock = INVALID_HANDLE_VALUE;
+#endif
+            return;
+        }
+    } else {
+        loop.detach();
+        BOOST_LOG_TRIVIAL(error) << "RemoteHub: the private hub's loop did not end; it goes with the process";
+    }
+    (void) new std::shared_ptr<HubServer>(server); // threads still use it: left in place, the process is ending
+}
+
+json state()
+{
+    PrivateState& st = private_state();
+    json          j{ { "on", on() }, { "running", false } };
+    if (!on()) {
+        j["why"] = "This copy was started without --private-hub: edge_mcp.py start --private-hub, on a new data folder.";
+        return j;
+    }
+    const std::shared_ptr<HubServer> server = private_server();
+    std::lock_guard<std::mutex>      lock(st.mutex);
+    j["printers"] = st.printers;
+    if (server) {
+        const HubServer::Ends e = server->ends();
+        j["running"]    = true;
+        j["address"]    = "127.0.0.1";
+        j["port"]       = e.port;
+        j["admin_port"] = e.admin_port;
+        j["pid"]        = current_pid();
+    } else
+        j["why"] = !st.why.empty() ? st.why : st.stopped ? "It has ended with this copy." : "It is still starting.";
+    return j;
+}
+
+std::string set_printers(const json& printers)
+{
+    const std::shared_ptr<HubServer> server = private_server();
+    if (!on() || !server) return "This copy has no private hub running.";
+    PrivateHubRules::Printers checked = PrivateHubRules::check_printers(printers);
+    if (!checked.ok) return checked.why;
+    {
+        std::lock_guard<std::mutex> lock(private_state().mutex);
+        private_state().printers = checked.list;
+    }
+    server->set_made_up(checked.list);
+    // Its next round, within two seconds, asks this copy's window for its printers and adds these.
+    for (int i = 0; i < 150 && !server->shows_made_up(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return server->shows_made_up() ? std::string() : "The hub did not take them in 15 s: this copy's window did not answer it.";
+}
+
+std::pair<int, std::string> request(bool control, const std::string& method, const std::string& path, const std::string& body)
+{
+    const std::shared_ptr<HubServer> server = private_server();
+    if (!on() || !server) return { 0, "This copy has no private hub running." };
+    const HubServer::Ends e = server->ends();
+    // Judged by the hub as well; here it saves sending a path that is no path.
+    if (path.empty() || path[0] != '/' || std::any_of(path.begin(), path.end(), [](unsigned char c) { return c <= ' ' || c >= 127; }) ||
+        !PrivateHubRules::route_allowed(control, method, path.substr(0, path.find('?'))))
+        return { 403, json{ { "error", "A test copy's private hub does not answer this route." }, { "code", "not_in_private_hub" } }.dump() };
+    const std::string url = "http://127.0.0.1:" + std::to_string(control ? e.admin_port : e.port) + (control ? std::string() : "/r/" + e.token) + path;
+    int               status = 0;
+    std::string       answer;
+    Http              http = method == "GET" ? Http::get(url) : Http::post(url);
+    if (method != "GET") http.header("Content-Type", "application/json").set_post_body(body.empty() ? std::string("{}") : body);
+    if (control) http.header("X-Hub-Secret", e.secret); // never logged
+    http.timeout_connect(2).timeout_max(60)
+        .on_complete([&](std::string b, unsigned s) { status = (int) s; answer = std::move(b); })
+        .on_error([&](std::string b, std::string err, unsigned s) { status = (int) s; answer = b.empty() ? err : std::move(b); })
+        .perform_sync();
+    for (const std::string* secret : { &e.token, &e.secret })
+        for (size_t at = answer.find(*secret); at != std::string::npos; at = answer.find(*secret, at)) answer.replace(at, secret->size(), "***");
+    return { status, answer };
+}
+
+} // namespace PrivateHub
+
+void Testing::private_hub_off()
+{
+    PrivateState&               st = private_state();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    if (st.server) return; // PrivateHub::stop() first
+    st.stopped = false;
+    st.why.clear();
+    st.printers.clear();
+    s_private_hub = false;
 }
 
 } // namespace RemoteHub
