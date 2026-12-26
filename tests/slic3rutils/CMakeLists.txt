@@ -6,6 +6,7 @@ add_executable(${_TEST_NAME}_tests
     mcp_ui_refs_tests.cpp
     mcp_imgui_record_tests.cpp
     mcp_setting_rules_tests.cpp
+    message_dialog_style_tests.cpp
     mcp_reach_tools_tests.cpp
     mcp_canvas_tools_tests.cpp
     mcp_preview_tools_tests.cpp

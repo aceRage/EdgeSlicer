@@ -25582,7 +25582,7 @@ void Plater::load_gcode(const wxString& filename)
         MessageDialog(this,
             _L("The selected file") + ":\n" + filename + "\n" + _L("does not exist."),
             wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"),
-            wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
+            wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
         return;
     }
 
@@ -25740,7 +25740,7 @@ void Plater::load_gcode(const wxString& filename)
     if (p->preview->get_canvas3d()->get_gcode_layers_zs().empty()) {
         unload_file_settings();
         MessageDialog(this, _L("The selected file") + ":\n" + filename + "\n" + _L("does not contain valid G-code."),
-            wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"), wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
+            wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"), wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
         set_project_filename(DEFAULT_PROJECT_NAME);
     } else {
         set_project_filename(filename);
