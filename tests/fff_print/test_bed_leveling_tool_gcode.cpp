@@ -233,6 +233,32 @@ TEST_CASE("Bed leveling tool 4 with two filaments: tool 4 levels at the first to
     CHECK(lines[sw + 3] == "M104 T3 S0");
 }
 
+TEST_CASE("Bed leveling with the filaments on each other's tool: the temperature of the filament on that tool", "[BedLevelingTool][GCode]")
+{
+    // Filament 1 (200, the one that prints) on tool 2 and filament 2 (210) on tool 1. The start G-code cleans the nozzle
+    // at 90 degrees under the filament's temperature.
+    const int                setting = GENERATE(0, 1, 2, 4);
+    CAPTURE(setting);
+    const std::string        templ   = read_u1_start_gcode();
+    DynamicPrintConfig       config  = u1_config(templ, 2, setting);
+    config.option<ConfigOptionInts>("filament_nozzle_assignment", true)->values = { 2, 1 };
+    const std::vector<std::string> lines = start_lines(slice_cube(config));
+    REQUIRE_FALSE(lines.empty());
+    const size_t rough = index_starting(lines, ";===== 粗回零");
+    REQUIRE(rough != std::string::npos);
+    // Auto: the first tool the print uses, T1. Tool 4 has no filament: the first filament's temperature.
+    const int         tool = setting == 0 ? 1 : setting - 1;
+    const std::string t    = "T" + std::to_string(tool);
+    CHECK(lines[rough + 1] == t);
+    std::string temperatures;
+    for (const std::string &line : lines)
+        if (line.rfind("M109 ", 0) == 0 || line.rfind("M104 ", 0) == 0)
+            temperatures += line + "\n";
+    INFO("the start G-code's temperatures:\n" << temperatures);
+    CHECK(index_of(lines, "M109 " + t + " S" + (setting == 1 ? "120" : "110"), rough) != std::string::npos);
+    CHECK(index_of(lines, "M109 " + t + " S" + (setting == 1 ? "110" : "120"), rough) == std::string::npos);
+}
+
 TEST_CASE("Bed leveling tool past the printer's tools: Auto", "[BedLevelingTool][GCode]")
 {
     const std::string templ = read_u1_start_gcode();

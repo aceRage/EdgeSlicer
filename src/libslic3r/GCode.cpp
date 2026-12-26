@@ -4991,8 +4991,19 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                           PrintStateBase::SlicingNotificationType(rule->warning_id));
         }
         this->placeholder_parser().set("bed_leveling_extruder", leveling_tool);
+        // Both are tools: where the filaments are on other tools, the list has to be by tool as well. A tool without a
+        // filament takes the first printing one's, as a tool past the list does.
+        std::vector<int> leveling_temperatures = other_layers_temperatures;
+        if (const std::vector<int> &output_tools = m_writer.output_tools();
+            !output_tools.empty() && size_t(initial_extruder_id) < other_layers_temperatures.size()) {
+            const std::vector<int> tool_filaments = output_tool_filaments(output_tools);
+            leveling_temperatures.assign(std::max(tool_filaments.size(), size_t(initial_tool) + 1), other_layers_temperatures[initial_extruder_id]);
+            for (size_t tool = 0; tool < tool_filaments.size(); ++tool)
+                if (const int filament = tool_filaments[tool]; filament >= 0 && size_t(filament) < other_layers_temperatures.size())
+                    leveling_temperatures[tool] = other_layers_temperatures[size_t(filament)];
+        }
         this->placeholder_parser().set("bed_leveling_nozzle_temperature",
-                                       bed_leveling_nozzle_temperature(other_layers_temperatures, leveling_tool, initial_tool));
+                                       bed_leveling_nozzle_temperature(leveling_temperatures, leveling_tool, initial_tool));
         // EdgeSlicer print modes (print_mode_support printers; Multi elsewhere): the effective mode for the start and end
         // G-code. print_mode_name: MULTI, SINGLE, COPY or MIRROR. print_mode_extruder: the tool Single prints with, the
         // right-nozzle slot Copy / Mirror heat, 0 in Multi. print_mode_temperature(_initial_layer): that tool's nozzle

@@ -317,7 +317,8 @@ std::string              format_nozzle_change_block(int  old_filament_id,
 // above num_tools (out_of_range set), give initial_tool unchanged. Free function so libslic3r_tests can reach it
 // (tests/libslic3r/test_bed_leveling_tool.cpp).
 int resolve_bed_leveling_extruder(int setting, int num_tools, int initial_tool, bool *out_of_range = nullptr);
-// The nozzle temperature for that tool from the per-filament list the start G-code indexes: the tool's own entry,
+// The nozzle temperature for that tool from the list the start G-code indexes, which is by tool where the filaments are on
+// other tools (GCodeWriter::output_tools()): the tool's own entry,
 // else (no filament for that tool) initial_tool's, read as the placeholder parser reads nozzle_temperature[initial_tool]
 // (an index past the list reads entry 0). 0 for an empty list.
 int bed_leveling_nozzle_temperature(const std::vector<int> &nozzle_temperatures, int leveling_tool, int initial_tool);
