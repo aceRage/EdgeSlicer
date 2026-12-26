@@ -359,6 +359,9 @@ public:
     // The wall and the brim loops of every layer that is printed, where the G-code lays them in the tower's frame. The
     // conflict checker reads it; the object brim does not.
     const std::map<float, Polylines>& get_printed_wall() const { return m_printed_wall; }
+    // The outermost line on the bed, in the tower's frame: the last brim loop, or the wall without a brim, of the lowest
+    // layer that is printed. What the object brims keep to.
+    const Polyline& get_bed_outline() const { return m_bed_outline; }
 
 private:
     struct WipeTowerInfo;
@@ -476,6 +479,7 @@ private:
     bool   m_enable_arc_fitting           = false;
     std::map<float, Polylines> m_outer_wall; // for wipe tower out wall and brim
     std::map<float, Polylines> m_printed_wall; // see get_printed_wall()
+    Polyline                   m_bed_outline;  // see get_bed_outline()
 
 	// G-code generator parameters.
     float           m_cooling_tube_retraction   = 0.f;

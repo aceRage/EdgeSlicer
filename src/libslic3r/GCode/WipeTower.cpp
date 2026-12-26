@@ -1909,6 +1909,20 @@ void WipeTower::record_outer_wall(const Polygon &wall)
     Polyline pl = to_polyline(wall);
     pl.translate(scaled(m_rib_offset.x()), scaled(m_rib_offset.y() + m_y_shift));
     (m_use_rib_wall ? m_outer_wall : m_plain_wall)[m_z_pos].push_back(std::move(pl));
+    record_bed_outline(wall);
+}
+
+void WipeTower::record_bed_outline(const Polygon &loop)
+{
+    // A layer folded into a later one, or left out with no sparse layers, puts nothing on the bed.
+    if (m_layer_info == m_plan.end() || m_layer_info->combined_away || ! plan_layer_is_laid(size_t(m_layer_info - m_plan.begin())))
+        return;
+    // The loops of a layer come from the wall outwards.
+    if (! m_bed_outline.empty() && m_z_pos > m_bed_outline_z + WT_EPSILON)
+        return;
+    m_bed_outline   = to_polyline(loop);
+    m_bed_outline_z = m_z_pos;
+    m_bed_outline.translate(scaled(m_rib_offset.x()), scaled(m_rib_offset.y() + m_y_shift));
 }
 
 void WipeTower::record_scrape_wall(const Polygon &wall)
@@ -3871,8 +3885,10 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
                 writer.rectangle(box, feedrate);
             else
                 print_loop(generate_rectange_polygon(box.ld, box.ru), false);
+            const Polygon loop = generate_rectange_polygon(box.ld, box.ru);
+            record_bed_outline(loop);
             if (m_enable_side_scrape)
-                record_scrape_wall(generate_rectange_polygon(box.ld, box.ru));
+                record_scrape_wall(loop);
         }
         if (wall_first_layer) {
             // Save actual brim width to be later passed to the Print object, which will use it
@@ -6932,6 +6948,7 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
 	plan_tower_new();
     m_outer_wall.clear();
     m_plain_wall.clear();
+    m_bed_outline.clear();
     m_scrape_walls.clear();
     m_side_scrape_seq = 0;
     m_side_scrape_wall_seq[0] = m_side_scrape_wall_seq[1] = 0;

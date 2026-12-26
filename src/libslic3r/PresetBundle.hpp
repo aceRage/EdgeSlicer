@@ -383,6 +383,10 @@ public:
     // and a topped-up filament_presets list must not invent extra slots (Orca #15728 adapt).
     size_t          num_physical_filaments() const;
     unsigned int sync_ams_list(unsigned int & unknowns);
+    // The filament a Bambu printer means by an id it reports (an AMS slot's tray_info_idx, a flow dynamics record).
+    // EdgeSlicer 2.x sent a preset's setting_id (GFSA00) where the filament's own id (GFA00) belongs, so slots and
+    // records set with those versions still carry one. Any other id comes back as it is.
+    std::string bambu_filament_id(const std::string &id) const;
     //BBS: check whether this is the only edited filament
     bool is_the_only_edited_filament(unsigned int filament_index);
 

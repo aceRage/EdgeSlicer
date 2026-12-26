@@ -102,9 +102,10 @@ struct ReachDemand
     // The same object's brim within reach of the same nozzles: a map steered by the one suits the other.
     bool operator==(const ReachDemand &other) const { return object == other.object && reached_by == other.reached_by; }
 };
-// The brims at least one nozzle does not reach, as make_brim() will lay them (the prime tower is not made yet; a brim it
-// would cut in one nozzle's strip stands beside a tower that already ties every filament to that nozzle). Empty for a
-// plate without one, at the cost of a bounding box per copy. `first_layer`: the plate's first layer, being ordered.
+// The brims at least one nozzle does not reach, as make_brim() would lay them without the prime tower: when the filaments
+// are grouped it is not made yet, and a brim it cuts in one nozzle's strip stands beside a tower that already ties every
+// filament to that nozzle. Empty for a plate without one, at the cost of a bounding box per copy. `first_layer`: the
+// plate's first layer, being ordered.
 std::vector<ReachDemand> brim_reach_demands(const Print &print, const LayerTools &first_layer);
 
 } // namespace Slic3r
