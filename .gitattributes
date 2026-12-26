@@ -3,6 +3,8 @@
 
 tests/cli/*.sh text eol=lf
 tests/showcase/*.sh text eol=lf
+# G-code gate case lines, read by a shell script: a CR would become an argument
+tests/data/h2d_grouping/*.txt text eol=lf
 
 *.hdr binary
 # zlib-compressed G-code history (scripts/gen_gcode_history.py)

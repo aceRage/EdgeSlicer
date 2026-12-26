@@ -1742,9 +1742,9 @@ void TriangleSelector::get_facets(std::vector<indexed_triangle_set>& facets_per_
         if (tr.valid() && !tr.is_split())
             max_state = std::max(max_state, int(tr.get_state()));
 
-    for (int type = int(EnforcerBlockerType::NONE); type <= max_state; ++type) {
-        facets_per_type.emplace_back();
-        indexed_triangle_set& its = facets_per_type.back();
+    facets_per_type.resize(size_t(max_state) + 1);
+    tbb::parallel_for(int(EnforcerBlockerType::NONE), max_state + 1, [this, &facets_per_type](int type) {
+        indexed_triangle_set& its = facets_per_type[size_t(type)];
         std::vector<int> vertex_map(m_vertices.size(), -1);
 
         for (const Triangle& tr : m_triangles) {
@@ -1761,7 +1761,7 @@ void TriangleSelector::get_facets(std::vector<indexed_triangle_set>& facets_per_
                 its.indices.emplace_back(indices);
             }
         }
-    }
+    });
 }
 
 indexed_triangle_set TriangleSelector::get_facets_strict(EnforcerBlockerType state, std::vector<int> *out_source) const

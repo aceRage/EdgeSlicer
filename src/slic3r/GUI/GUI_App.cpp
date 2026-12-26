@@ -1,4 +1,5 @@
 #include "libslic3r/Technologies.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
@@ -3473,6 +3474,8 @@ int GUI_App::OnExit()
 
     // Ultra: drop this instance from the hub's list (the hub itself lives on).
     RemoteAccess::get().stop();
+    // ...except a test copy's own hub, which ends with it. Does nothing without one.
+    RemoteHub::PrivateHub::stop();
 
     stop_sync_user_preset();
     // Orca #17682: its threads read the app config and the plater, which ~GUI_App deletes before the updater.
@@ -6175,7 +6178,7 @@ void GUI_App::import_model(wxWindow *parent, wxArrayString& input_files) const
         file_wildcards(FT_MODEL), wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
 
     if (dialog.ShowModal() == wxID_OK)
-        dialog.GetPaths(input_files);
+        AgentPicker::picked_paths(dialog, input_files);
 }
 
 void GUI_App::import_zip(wxWindow* parent, wxString& input_file) const
@@ -8989,6 +8992,11 @@ bool GUI_App::show_modal_ip_address_enter_dialog(wxString title)
     if (!dev) return false;
     if (!dev->get_selected_machine()) return false;
     auto obj = dev->get_selected_machine();
+    // A pretend printer has no address to correct, and what is entered here is saved under its serial.
+    if (obj->is_pretend()) {
+        Slic3r::AgentTestMode::refuse("connecting to the pretend printer");
+        return false;
+    }
 
     InputIpAddressDialog dlg(nullptr);
     dlg.set_machine_obj(obj);

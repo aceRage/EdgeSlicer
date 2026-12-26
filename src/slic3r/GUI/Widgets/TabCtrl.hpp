@@ -9,11 +9,14 @@ wxDECLARE_EVENT( wxEVT_TAB_SEL_CHANGED, wxCommandEvent );
 class TabCtrl : public StaticBox
 {
     std::vector<Button*> btns;
+    std::vector<StateColor> colours; // text colour of each item
     wxImageList* images = nullptr;
-    wxBoxSizer * sizer = nullptr;
 
     int sel = -1;
     wxFont bold;
+
+protected:
+    wxBoxSizer * sizer = nullptr;
 
 public:
     TabCtrl(wxWindow *      parent,
@@ -56,6 +59,7 @@ public:
     void AssignImageList(wxImageList *imageList);
 
     void SetItemTextColour(unsigned int item, const StateColor& col);
+    StateColor GetItemTextColour(unsigned int item) const;
 
     /* fakes */
     int GetFirstVisibleItem() const;
@@ -69,12 +73,18 @@ private:
     WXLRESULT MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam) override;
 #endif
 
-    void relayout();
-
     void buttonClicked(wxCommandEvent & event);
     void keyDown(wxKeyEvent &event);
 
+protected:
+    virtual void relayout();
+
+    // Edge: the items, their text or colour, or the selection changed (TabDropDown mirrors them).
+    virtual void itemsChanged() {}
+
     void doRender(wxDC & dc) override;
+
+private:
 
     // some useful events
     bool sendTabCtrlEvent(bool changing = false);

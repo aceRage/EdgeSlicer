@@ -621,6 +621,9 @@ struct RackPlate
     bool                     both_in_each = false;         // by layer too: walls with filament 1, infill with filament 2
     bool                     one_hotend = false;
     bool                     old_template = false;         // one that names retract_length_toolchange at every change
+    std::string              object_retraction;            // the second cube's own retraction length, empty: the filament's
+    int                      object_temperature_delta = 0; // the second cube's own nozzle temperature change
+    bool                     object_towers = false;        // by object: a prime tower for each cube
 };
 
 struct RackChange
@@ -636,6 +639,7 @@ struct RackPrint
     std::vector<RackChange> changes;
     std::string             nozzle_map;
     std::string             gcode;
+    double                  deepest = 0.; // the most a hotend was retracted by
 };
 
 RackPrint slice_rack_plate(const RackPlate &plate)
@@ -653,7 +657,8 @@ RackPrint slice_rack_plate(const RackPlate &plate)
     cfg.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({ 0., 300., 300., 0. }));
     if (plate.one_hotend)
         cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionInts{ 1 });
-    cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(plate.tower));
+    cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(plate.tower || plate.object_towers));
+    cfg.set_key_value("prime_tower_per_object", new ConfigOptionBool(plate.object_towers));
     cfg.set_deserialize_strict("print_sequence", plate.by_object ? "by object" : "by layer");
     cfg.set_deserialize_strict({ { "exclude_object", "1" }, { "gcode_label_objects", "1" } });
     if (plate.second_toolchange > 0.) {
@@ -682,6 +687,14 @@ RackPrint slice_rack_plate(const RackPlate &plate)
         object->center_around_origin();
         object->instances.front()->set_offset(Vec3d(60. + 100. * i, 100., 0.));
         object->ensure_on_bed();
+        if (i == 1 && !plate.object_retraction.empty()) {
+            DynamicPrintConfig own;
+            own.set_deserialize_strict({ { "obj_retraction_length", plate.object_retraction }, { "obj_z_hop", "0" }, { "obj_wipe", "on" },
+                                         { "obj_retract_before_wipe", "50%" } });
+            object->config.apply(own);
+        }
+        if (i == 1 && plate.object_temperature_delta != 0)
+            object->config.set_key_value("obj_nozzle_temperature_delta", new ConfigOptionInt(plate.object_temperature_delta));
         // By object: both filaments in each.
         object->volumes.front()->config.set("extruder", plate.by_object || plate.both_in_each ? 1 : i + 1);
         if (plate.by_object || plate.both_in_each)
@@ -738,6 +751,7 @@ RackPrint slice_rack_plate(const RackPlate &plate)
                 after_span = false;
             else {
                 retracted[hotend[size_t(filament)]] -= value;
+                out.deepest = std::max(out.deepest, retracted[hotend[size_t(filament)]]);
                 if (after_span)
                     out.changes.back().unretract += value;
             }
@@ -793,7 +807,9 @@ TEST_CASE("Rack hotends: skipping an object leaves the others the retraction of 
     plate.tower        = false;
     plate.by_object    = GENERATE(false, true);
     plate.both_in_each = true;
-    CAPTURE(plate.printer, plate.by_object);
+    // Without and with the second cube's own retraction (object filament overrides), longer than the 2 mm of a change.
+    plate.object_retraction = GENERATE(as<std::string>{}, "", "4");
+    CAPTURE(plate.printer, plate.by_object, plate.object_retraction);
     const RackPrint print = slice_rack_plate(plate);
 
     // How far the hotend is retracted at every extrusion outside the `skipped` object's label blocks, which a printer
@@ -887,4 +903,101 @@ TEST_CASE("Rack hotends: a change G-code that reports a fixed retraction keeps g
             CHECK(r == Approx(2.));
         CHECK(print.changes[i].unretract == Approx(2.).margin(1e-3));
     }
+}
+
+TEST_CASE("Rack hotends: an object's own retraction does not reach the filament change", "[BblH3C][HotendAsExtruder][RackRetraction][ObjectFilamentOverrides][slow]")
+{
+    RackPlate plate;
+    plate.printer      = GENERATE("H3C", "P3C");
+    plate.second       = GENERATE("PVA", "PLA Basic");
+    plate.tower        = GENERATE(true, false);
+    plate.by_object    = GENERATE(false, true);
+    plate.both_in_each = true;
+    if (plate.tower && plate.by_object)
+        return;
+    // The second cube retracts by more than a change of filament 1 does, or by less than the filament.
+    plate.object_retraction = GENERATE(as<std::string>{}, "4", "0.2");
+    CAPTURE(plate.printer, plate.second, plate.tower, plate.by_object, plate.object_retraction);
+    const RackPrint print = slice_rack_plate(plate);
+
+    const bool   pva           = std::string(plate.second) == "PVA";
+    const double toolchange[2] = { 2., pva ? 12. : 2. };
+    const double extra[2]      = { 0., pva ? -2. : 0. };
+    bool         used[2]       = { false, false };
+    // By object the last wipe of a block retracts its share on top of what every block ends with; it is given back.
+    const double deepest       = pva ? 12. : plate.object_retraction == "4" ? 4. : 2.;
+    CHECK(print.deepest >= deepest - 1e-3);
+    CHECK(print.deepest <= deepest + (plate.by_object && !pva && !plate.object_retraction.empty() ? 0.8 : 0.) + 1e-3);
+    for (size_t i = 0; i < print.changes.size(); ++i) {
+        const RackChange &c = print.changes[i];
+        INFO("change " << i << " to filament " << c.filament + 1);
+        const double expected = used[c.filament] ? toolchange[c.filament] : 0.;
+        CHECK(c.parked == Approx(expected).margin(1e-3));
+        REQUIRE(c.reported.size() == 3);
+        for (double r : c.reported)
+            CHECK(r == Approx(expected).margin(1e-3));
+        CHECK(c.unretract == Approx(used[c.filament] ? expected + extra[c.filament] : 0.).margin(1e-3));
+        used[c.filament] = true;
+    }
+    CHECK((used[0] && used[1]));
+}
+
+TEST_CASE("Rack hotends: print by object heats every filament of a cube to that cube's temperature", "[BblH3C][HotendAsExtruder][ObjectFilamentOverrides]")
+{
+    // Both filaments in each cube, 220 C; the second cube +10. The H3C's and P3C's change G-code sets the filament's own
+    // temperature itself, and the pre-heat of the hotend that comes next is written far ahead of its change.
+    RackPlate plate;
+    plate.printer                  = GENERATE("H3C", "P3C");
+    plate.by_object                = true;
+    plate.tower                    = false;
+    plate.object_towers            = GENERATE(false, true);
+    plate.object_temperature_delta = 10;
+    CAPTURE(plate.printer, plate.object_towers);
+    const RackPrint print = slice_rack_plate(plate);
+
+    std::map<int, int>    target; // by filament (its hotend)
+    std::map<int, size_t> right, wrong;
+    std::string           first;
+    int                   filament = -1;
+    double                x        = 0.;
+    size_t                number   = 0;
+    bool                  started  = false;
+    std::istringstream    in(print.gcode);
+    for (std::string line; std::getline(in, line);) {
+        ++number;
+        line.erase(0, std::min(line.find_first_not_of(" \t"), line.size()));
+        started |= line == "; MACHINE_START_GCODE_END";
+        if (line == "; MACHINE_END_GCODE_START" || line == "; CONFIG_BLOCK_START")
+            started = false;
+        const std::string code = line.substr(0, line.find(';'));
+        if (code[0] == 'T' && code.size() > 1 && std::isdigit((unsigned char) code[1]) && std::atoi(code.c_str() + 1) < 2)
+            filament = std::atoi(code.c_str() + 1);
+        else if (line.rfind(";VM109 S", 0) == 0)
+            target[filament] = std::atoi(line.c_str() + 8); // a change's own wait, read by the printer: the pre-heat stops 10 C short of it
+        else if (code.rfind("M104", 0) == 0 || code.rfind("M109", 0) == 0) {
+            const size_t s = code.find(" S"), i = code.find(" I");
+            if (s != std::string::npos)
+                target[i != std::string::npos ? std::atoi(code.c_str() + i + 2) : filament] = std::atoi(code.c_str() + s + 2);
+        } else if (code.rfind("G1 ", 0) == 0) {
+            if (const size_t pos = code.find(" X"); pos != std::string::npos)
+                x = std::atof(code.c_str() + pos + 2);
+            const size_t e = code.find(" E");
+            if (!started || e == std::string::npos || code[e + 2] == '-' || code.find(" X") == std::string::npos)
+                continue;
+            // The towers stand beside their cubes and print at the same temperature as the cube.
+            const int cube = x > 55. && x < 80. ? 0 : x > 155. && x < 180. ? 1 : -1;
+            if (cube < 0)
+                continue;
+            if (target[filament] == 220 + 10 * cube)
+                ++right[cube];
+            else if (wrong[cube]++ == 0)
+                first += "cube " + std::to_string(cube) + ", filament " + std::to_string(filament) + " at " +
+                         std::to_string(target[filament]) + ", line " + std::to_string(number) + "; ";
+        }
+    }
+    INFO(first);
+    CHECK(right[0] > 100);
+    CHECK(right[1] > 100);
+    CHECK(wrong[0] == 0);
+    CHECK(wrong[1] == 0);
 }

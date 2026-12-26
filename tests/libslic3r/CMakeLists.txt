@@ -26,6 +26,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_ui_keys.cpp
 	test_settings_view.cpp
 	test_bambu_nil_override.cpp
+	test_object_filament_overrides.cpp
 	test_untrusted_input.cpp
 	test_post_process_packed_gcode.cpp
 	test_post_process_after_slicing.cpp
@@ -246,6 +247,7 @@ add_executable(${_TEST_NAME}_tests
 	test_process_preset_export.cpp
 	test_preset_import_order.cpp
 	test_generic_filament_dupes.cpp
+	test_filament_id_inheritance.cpp
 	test_agent_test_mode_hosts.cpp
 	test_filament_switch_variant.cpp
 	test_preset_manager_model.cpp

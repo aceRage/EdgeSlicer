@@ -48,7 +48,7 @@ ComboBox::ComboBox(wxWindow *parent,
     TextInput::Create(parent, "", value, (style & CB_NO_DROP_ICON) ? "" : "drop_down", pos, size,
                       style | wxTE_PROCESS_ENTER);
     drop.Create(this, style & DD_STYLE_MASK);
-    drop.SetItemExtras(&action_icons, &disabled);
+    drop.SetItemExtras(&action_icons, &disabled, &text_colours);
 
     if (style & wxCB_READONLY) {
         GetTextCtrl()->Hide();
@@ -169,6 +169,7 @@ int ComboBox::Append(const wxString &item,
     types.push_back(wxClientData_None);
     action_icons.push_back(wxNullBitmap);
     disabled.push_back(0);
+    text_colours.push_back(wxColour());
     drop.Invalidate();
     return texts.size() - 1;
 }
@@ -183,6 +184,7 @@ void ComboBox::DoClear()
     types.clear();
     action_icons.clear();
     disabled.clear();
+    text_colours.clear();
     drop.Invalidate(true);
 }
 
@@ -196,6 +198,7 @@ void ComboBox::DoDeleteOneItem(unsigned int pos)
     types.erase(types.begin() + pos);
     action_icons.erase(action_icons.begin() + pos);
     disabled.erase(disabled.begin() + pos);
+    text_colours.erase(text_colours.begin() + pos);
     drop.Invalidate(true);
 }
 
@@ -252,6 +255,13 @@ void ComboBox::SetItemDisabled(unsigned int n, bool disable)
     drop.Refresh();
 }
 
+void ComboBox::SetItemTextColour(unsigned int n, wxColour const &colour)
+{
+    if (n >= texts.size() || text_colours[n] == colour) return;
+    text_colours[n] = colour;
+    drop.Refresh();
+}
+
 void ComboBox::CloseDropdown()
 {
     if (drop.IsShown())
@@ -272,6 +282,7 @@ int ComboBox::DoInsertItems(const wxArrayStringsAdapter &items,
         types.insert(types.begin() + pos, type);
         action_icons.insert(action_icons.begin() + pos, wxNullBitmap);
         disabled.insert(disabled.begin() + pos, 0);
+        text_colours.insert(text_colours.begin() + pos, wxColour());
         ++pos;
     }
     drop.Invalidate(true);

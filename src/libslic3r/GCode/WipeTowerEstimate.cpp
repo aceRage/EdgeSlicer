@@ -1,5 +1,6 @@
 #include "WipeTowerEstimate.hpp"
 
+#include "ToolOrdering.hpp"
 #include "WipeTower.hpp"
 #include "WipeTower2.hpp"
 #include "WipeTowerInterface.hpp"
@@ -195,6 +196,8 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
                                  opt_enum("prime_volume_mode", int(PrimeVolumeMode::pvmDefault)) == int(PrimeVolumeMode::pvmSaving);
         std::set<int> nozzles;
         size_t        longest_ramming = 0;
+        const ConfigOptionInts filament_map(dual_nozzle ? whole_filament_map(config) : std::vector<int>());
+        const auto             nozzle_of = [&filament_map](unsigned int id) { return filament_map.values.empty() ? 1 : filament_map.get_at(id); };
         for (size_t i = 0; i < filaments_cnt; ++i) {
             const unsigned int         id = filament_ids[i];
             WipeTower::PurgeEstimate purge;
@@ -204,7 +207,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             purge.filament_diameter = float(float_at("filament_diameter", id, 1.75));
             purges.push_back(purge);
             if (dual_nozzle) {
-                nozzles.insert(int_at("filament_map", id, 1));
+                nozzles.insert(nozzle_of(id));
                 if (float_at("filament_change_length", id, 0.) > float_at("filament_change_length", filament_ids[longest_ramming], 0.))
                     longest_ramming = i;
             }
@@ -243,7 +246,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             if (hotend_rack) {
                 purges[i].filament_change_length = float(float_at("filament_change_length", id, 0.));
             } else if (dual_nozzle && rack_counts != nullptr) {
-                const int extruder = int_at("filament_map", id, 1) - 1;
+                const int extruder = nozzle_of(id) - 1;
                 if (extruder >= 0 && size_t(extruder) < rack_counts->values.size() && rack_counts->values[extruder] > 1)
                     purges[i].filament_change_length += float(float_at("filament_change_length_nc", id, 0.));
             }

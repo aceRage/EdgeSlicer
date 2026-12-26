@@ -1,4 +1,5 @@
 #include "SendJob.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/MTUtils.hpp"
 #include "libslic3r/Model.hpp"
@@ -121,6 +122,10 @@ void SendJob::process(Ctl &ctl)
         msg = _u8L("Sending print job through cloud service");
     }
 
+    if (Slic3r::AgentTestMode::refuse("send to a printer")) {
+        ctl.update_status(0, Slic3r::AgentTestMode::refusal("send to a printer"));
+        return;
+    }
     ctl.call_on_main_thread([this] { prepare(); }).wait();
     ctl.update_status(0, msg);
     // A status-only printer prints through Bambu Connect; EdgeSlicer only reads its status.

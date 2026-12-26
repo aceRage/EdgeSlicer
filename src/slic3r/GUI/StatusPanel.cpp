@@ -1,4 +1,5 @@
 #include "StatusPanel.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "FilamentCommands.hpp"
 
@@ -4245,12 +4246,12 @@ void StatusPanel::on_filament_edit(wxCommandEvent &event)
                         m_filament_setting_dlg->set_colors(cols);
                     }
 
+                    temp_max = tray_it->second->nozzle_temp_max;
+                    temp_min = tray_it->second->nozzle_temp_min;
                     m_filament_setting_dlg->m_is_third = !MachineObject::is_bbl_filament(tray_it->second->tag_uid);
                     if (!m_filament_setting_dlg->m_is_third) {
                         sn_number = tray_it->second->uuid;
                         filament  = tray_it->second->sub_brands;
-                        temp_max  = tray_it->second->nozzle_temp_max;
-                        temp_min  = tray_it->second->nozzle_temp_min;
                     }
                 }
             }
@@ -4315,12 +4316,12 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
 
             }
 
+            temp_max = obj->vt_tray.nozzle_temp_max;
+            temp_min = obj->vt_tray.nozzle_temp_min;
             m_filament_setting_dlg->m_is_third = !MachineObject::is_bbl_filament(obj->vt_tray.tag_uid);
             if (!m_filament_setting_dlg->m_is_third) {
                 sn_number = obj->vt_tray.uuid;
                 filament = obj->vt_tray.sub_brands;
-                temp_max = obj->vt_tray.nozzle_temp_max;
-                temp_min = obj->vt_tray.nozzle_temp_min;
             }
 
             m_filament_setting_dlg->Move(wxPoint(current_position_x,current_position_y));
@@ -5368,7 +5369,7 @@ wxBoxSizer *ScoreDialog::get_photo_btn_sizer() {
         if (openFileDialog.ShowModal() == wxID_CANCEL) return;
 
         wxArrayString filePaths;
-        openFileDialog.GetPaths(filePaths);
+        AgentPicker::picked_paths(openFileDialog, filePaths);
         //wxArrayString filePaths_reduction;
         std::vector<std::pair<wxString, std::string>> local_path;
         for (int i = 0; i < filePaths.GetCount(); i++) { //It's ugly, but useful

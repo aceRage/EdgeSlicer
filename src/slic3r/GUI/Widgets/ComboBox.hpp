@@ -16,6 +16,7 @@ class ComboBox : public wxWindowWithItems<TextInput, wxItemContainer>
     std::vector<wxClientDataType> types;
     std::vector<wxBitmap>         action_icons; // right-hand per-row icons (EVT_DROPDOWN_ITEM_ACTION)
     std::vector<char>             disabled;     // header rows: shown, never selected
+    std::vector<wxColour>         text_colours; // per-row text colours; an invalid one is the list's own
 
     DropDown               drop;
     bool     drop_down = false;
@@ -77,6 +78,10 @@ public:
     // A disabled row is drawn grey and cannot be picked with the mouse or the arrow keys.
     void     SetItemDisabled(unsigned int n, bool disable = true);
     bool     IsItemDisabled(unsigned int n) const { return n < disabled.size() && disabled[n]; }
+    // A row's own text colour (a light-mode colour, mapped for dark mode and themes as it is drawn); an
+    // invalid colour gives the row the list's own back.
+    void     SetItemTextColour(unsigned int n, wxColour const &colour);
+    wxColour GetItemTextColour(unsigned int n) const { return n < text_colours.size() ? text_colours[n] : wxColour(); }
     void     CloseDropdown();
     bool     is_drop_down(){return drop_down;}
     void     DeleteOneItem(unsigned int pos) { DoDeleteOneItem(pos); }

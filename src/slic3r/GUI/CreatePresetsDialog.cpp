@@ -1,4 +1,5 @@
 #include "CreatePresetsDialog.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include <boost/log/trivial.hpp>
 #include <vector>
@@ -2220,6 +2221,7 @@ wxWindow *CreatePrinterPresetDialog::create_page1_dialog_buttons(wxWindow *paren
 }
 static std::string last_directory = "";
 void CreatePrinterPresetDialog::load_texture() {
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Setting, "bed_custom_texture");
     wxFileDialog       dialog(this, _L("Choose a file to import bed texture from (PNG/SVG):"), last_directory, "", file_wildcards(FT_TEX), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 
     if (dialog.ShowModal() != wxID_OK)
@@ -2250,6 +2252,7 @@ void CreatePrinterPresetDialog::load_texture() {
 
 void CreatePrinterPresetDialog::load_model_stl()
 {
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Setting, "bed_custom_model");
     wxFileDialog dialog(this, _L("Choose an STL file to import bed model from:"), last_directory, "", file_wildcards(FT_STL), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 
     if (dialog.ShowModal() != wxID_OK)

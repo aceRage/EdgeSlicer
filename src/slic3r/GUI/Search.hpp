@@ -22,6 +22,7 @@
 #include "Widgets/ScrolledWindow.hpp"
 #include "Widgets/TextInput.hpp"
 #include "Widgets/PopupWindow.hpp"
+#include "AgentRegions.hpp"
 #include "GUI_ObjectList.hpp"
 
 namespace Slic3r {
@@ -160,7 +161,7 @@ public:
 //------------------------------------------
 class SearchDialog;
 class SearchObjectDialog;
-class SearchItem : public wxWindow
+class SearchItem : public wxWindow, public GUI::HasAgentRegions
 {
 public:
     wxString      m_text;
@@ -173,6 +174,8 @@ public:
     ~SearchItem(){};
 
     wxSize DrawTextString(wxDC &dc, const wxString &text, const wxPoint &pt, bool bold);
+    // For the automation: the row itself, with its text.
+    std::vector<GUI::AgentRegion> agent_regions() const override;
     void   OnPaint(wxPaintEvent &event);
     void   on_mouse_enter(wxMouseEvent &evt);
     void   on_mouse_leave(wxMouseEvent &evt);

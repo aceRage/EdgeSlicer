@@ -910,6 +910,11 @@ void NetworkTestRunner::test_telnet(TestJob job, wxString name, wxString server,
 		// 第二步: TCP连接测试 - 验证服务可用性
 		// ============================================
 		update_status(-1, "--- Step 2: Transport Layer Test (TCP Connection) ---");
+		if (Slic3r::AgentTestMode::refuse_host(server.ToStdString(), "network test connection")) {
+			update_status(job, wxString::FromUTF8(Slic3r::AgentTestMode::refusal("network test connection")));
+			m_in_testing[job].store(false);
+			return;
+		}
 
 		// 记录开始时间
 		auto start_time = std::chrono::high_resolution_clock::now();

@@ -757,6 +757,31 @@ TEST_CASE("Per-filament values record their tool and follow the plate's filament
     }
 }
 
+TEST_CASE("On a two-nozzle Bambu printer the per-filament values follow any map as if they were filled for it", "[NozzleRackSlots][ChipScope]")
+{
+    const auto machine = [](const std::vector<int> &map) {
+        DynamicPrintConfig cfg = left04_right08(map.size(), map);
+        cfg.set_key_value("extruder_variant_list", new ConfigOptionStrings({ "Direct Drive Standard,Direct Drive High Flow",
+                                                                            "Direct Drive Standard,Direct Drive High Flow" }));
+        return cfg;
+    };
+    // Every map of three filaments, those that leave a nozzle empty among them.
+    std::vector<std::vector<int>> maps;
+    for (int i = 0; i < 8; ++i)
+        maps.push_back({ 1 + (i & 1), 1 + ((i >> 1) & 1), 1 + ((i >> 2) & 1) });
+    const DynamicPrintConfig right = right08_process(machine(maps.front()));
+    for (const std::vector<int> &from : maps)
+        for (const std::vector<int> &to : maps) {
+            INFO("filled for " << from[0] << from[1] << from[2] << ", printed on " << to[0] << to[1] << to[2]);
+            DynamicPrintConfig moved = machine(from), exact = machine(to);
+            REQUIRE(fill_nozzle_process_slots(moved, { nullptr, &right }));
+            REQUIRE(fill_nozzle_process_slots(exact, { nullptr, &right }));
+            moved.option<ConfigOptionInts>("filament_map")->values = to;
+            realign_nozzle_filament_values(moved);
+            CHECK(moved.diff(exact) == t_config_option_keys());
+        }
+}
+
 TEST_CASE("A filament the plate moves to the 0.4 nozzle validates with the 0.4's widths", "[NozzleRackSlots][ChipScope][Validate]")
 {
     // Filled for the global map (filament 3 on the right 0.8), sliced with the plate's (filament 3 on the left 0.4). Three

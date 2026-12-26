@@ -9,6 +9,7 @@
 #include <wx/event.h>
 #include <wx/timer.h>
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,9 @@ void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *
 
 // Filaments printed on the plate, with the project's colours and filament types.
 std::vector<DualNozzleSync::ProjectFilament> plate_filaments(PartPlate *plate);
+// Per logical extruder, the filaments its nozzle should not get on this plate, because it does not reach what they print
+// (Slic3r::filaments_to_keep_off). Applies the plate to a print of its own. Empty when that fails.
+std::vector<std::set<int>> plate_filaments_to_keep_off(Plater *plater, PartPlate *plate);
 size_t           project_filament_count();
 std::vector<int> project_filament_map(); // project_config filament_map (1-based)
 

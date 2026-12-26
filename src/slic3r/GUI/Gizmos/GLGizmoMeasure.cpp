@@ -1,6 +1,7 @@
 #include "GLGizmoMeasure.hpp"
 #include "GizmoVolumeRefs.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/CanvasInput.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
@@ -705,7 +706,7 @@ void GLGizmoMeasure::on_render()
         else {
             std::optional<Measure::SurfaceFeature> curr_feature = std::nullopt;
             if (m_curr_measuring) {
-                if (wxGetMouseState().LeftIsDown()) {
+                if (canvas_left_button_down()) {
                     curr_feature = m_curr_feature;
                 } else if (mouse_on_object) {
                     // Ultra: view-scaled pick radius (~8 px) expressed in MESH units, so vertices and edges

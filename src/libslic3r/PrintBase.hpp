@@ -246,7 +246,16 @@ public:
         SlicingConsistentLayerTimeAuto,
         // Sparse infill in a pattern that makes the printer vibrate, printed at a high acceleration (InfillVibration.hpp).
         // Raised during export_gcode; appended, own id. The user can switch it off (slicing_warning_switched_off()).
-        SlicingInfillVibration
+        SlicingInfillVibration,
+        // Dual-nozzle printers (BrimSkirtReach.hpp): the skirt laid per object because no nozzle reaches round the whole
+        // plate (raised in psSkirtBrim); a brim and a skirt cut at the edge of the reach of the nozzle that lays them
+        // (raised during export_gcode). Appended, own ids.
+        SlicingSkirtPerObjectForReach,
+        SlicingBrimCutToReach,
+        SlicingSkirtCutToReach,
+        // Object filament overrides PR 6: the override values that were ignored or limited
+        // (object_filament_override_notice_text()). Raised at the end of export_gcode; appended, own id.
+        SlicingObjectFilamentOverrides
     };
 
     typedef size_t TimeStamp;

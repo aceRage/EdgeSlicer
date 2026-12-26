@@ -1,4 +1,5 @@
 #include "ElegooCamRelay.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include "slic3r/Utils/ElegooSdcpMonitor.hpp"
@@ -487,6 +488,9 @@ private:
     {
         if (m_stopping)
             return;
+        // Agent test mode: no camera of another computer. Asked here too: the printer's answer may name the host.
+        if (Slic3r::AgentTestMode::refuse_host(t.host, "printer camera connection"))
+            return finish(State::Failed);
         m_allow_fallback = allow_fallback;
         m_target         = t;
         m_request        = video_request(t);
@@ -605,6 +609,8 @@ private:
     {
         if (m_stopping)
             return;
+        if (Slic3r::AgentTestMode::refuse_host(m_host, "printer camera connection"))
+            return finish(State::Failed);
         // While the hub already holds this printer's SDCP connection (ElegooSdcpMonitor, an on-demand
         // connection the phone and the Printers tab use), Cmd 386 goes over it rather than taking
         // one more of the printer's few control sockets. Asked once; anything else - no connection,

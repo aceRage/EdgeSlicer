@@ -65,7 +65,7 @@ public:
         std::string name;   // given by record_named_item(), for a control whose label names nothing
         std::string window; // name of the ImGui window the item belongs to
         std::string window_name; // given by name_window(), for a window whose ImGui name says nothing
-        std::string kind;   // slider, drag, input, multiline, combo, or a named control's kind; empty for buttons and checkboxes
+        std::string kind;   // slider, drag, input (input_multiline, _readonly, _secret), combo, or a named control's kind; empty for buttons and checkboxes
         std::string value;  // what a field or a named slider shows
         float       x = 0.f, y = 0.f, w = 0.f, h = 0.f;
         int         flags   = 0;     // ImGuiItemStatusFlags

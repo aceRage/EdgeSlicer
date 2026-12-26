@@ -1,5 +1,6 @@
 #include "AMSItem.hpp"
 #include "Label.hpp"
+#include "../AmsDualLayout.hpp"
 #include "../BitmapCache.hpp"
 #include "../I18N.hpp"
 #include "../GUI_App.hpp"
@@ -704,26 +705,13 @@ void AMSLib::on_leave_window(wxMouseEvent &evt)
 void AMSLib::on_left_down(wxMouseEvent &evt)
 {
     if (m_info.material_state != AMSCanType::AMS_CAN_TYPE_EMPTY && m_info.material_state != AMSCanType::AMS_CAN_TYPE_NONE) {
-        auto size = GetSize();
         auto pos  = evt.GetPosition();
         if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_THIRDBRAND || m_info.material_state == AMSCanType::AMS_CAN_TYPE_BRAND ||
             m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL) {
 
-            auto left = FromDIP(10);
-            auto right = size.x - FromDIP(10);
-            auto top = 0;
-            auto bottom = 0;
-
-            if (m_ams_model == AMSModel::GENERIC_AMS || m_ams_model == AMSModel::N3F_AMS || m_ams_model == AMSModel::N3S_AMS || m_ams_model == AMSModel::EXT_AMS) {
-                top = (size.y - FromDIP(15) - m_bitmap_editable_light.GetBmpSize().y);
-                bottom = size.y - FromDIP(15);
-            }
-            else if (m_ams_model == AMSModel::AMS_LITE) {
-                top = (size.y - FromDIP(20) - m_bitmap_editable_light.GetBmpSize().y);
-                bottom = size.y - FromDIP(20);
-            }
-
-            if (pos.x >= left && pos.x <= right && pos.y >= top && top <= bottom) {
+            // From the pencil down to the slot's lower edge.
+            const wxRect pencil = pencil_rect();
+            if (pos.x >= pencil.x && pos.x <= pencil.x + pencil.width && pos.y >= pencil.y) {
                 if (m_selected) {
                     if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL) {
                         post_event(wxCommandEvent(EVT_VAMS_ON_FILAMENT_EDIT));
@@ -739,6 +727,56 @@ void AMSLib::on_left_down(wxMouseEvent &evt)
     }
 }
 
+
+wxRect AMSLib::pencil_rect() const
+{
+    const wxSize size  = GetSize();
+    const int    left  = FromDIP(10);
+    const int    width = size.x - 2 * left;
+    int          below = 0; // from the pencil's lower edge to the slot's
+    if (m_ams_model == AMSModel::GENERIC_AMS || m_ams_model == AMSModel::N3F_AMS || m_ams_model == AMSModel::N3S_AMS || m_ams_model == AMSModel::EXT_AMS)
+        below = FromDIP(15);
+    else if (m_ams_model == AMSModel::AMS_LITE)
+        below = FromDIP(20);
+    else
+        return wxRect(left, 0, width, size.y); // no strip of its own: all of the slot
+    const int height = m_bitmap_editable_light.GetBmpSize().y;
+    return wxRect(left, size.y - below - height, width, height);
+}
+
+std::vector<AgentRegion> AMSLib::agent_regions() const
+{
+    std::vector<AgentRegion> out;
+    if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_NONE)
+        return out;
+    AmsDual::UnitRef unit;
+    unit.ams_id = m_ams_id;
+    unit.type   = m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL ? int(AmsDual::UNIT_EXT_SPOOL) : int(m_ams_model);
+    AgentRegion slot;
+    slot.kind    = "ams_slot";
+    slot.label   = from_u8(AmsDual::slot_label(unit, atoi(m_slot_id.c_str())));
+    slot.value   = ams_slot_text(m_info.material_state, m_info.material_name, m_info.material_colour);
+    slot.rect    = wxRect(wxPoint(0, 0), GetSize());
+    slot.checked = m_selected ? 1 : 0;
+    slot.at      = wxPoint(slot.rect.width / 2, slot.rect.height / 4);
+    out.push_back(slot);
+    if (m_info.material_state != AMSCanType::AMS_CAN_TYPE_EMPTY) {
+        AgentRegion pencil = slot;
+        pencil.kind        = "ams_slot_edit";
+        pencil.rect        = pencil_rect();
+        pencil.checked     = -1;
+        pencil.at          = wxPoint(pencil.rect.x + pencil.rect.width / 2, pencil.rect.y + pencil.rect.height / 2);
+        out.push_back(pencil);
+    }
+    return out;
+}
+
+wxString ams_slot_text(AMSCanType state, const wxString &material, const wxColour &colour)
+{
+    if (state == AMSCanType::AMS_CAN_TYPE_EMPTY || state == AMSCanType::AMS_CAN_TYPE_NONE)
+        return "empty";
+    return (material.empty() ? wxString("?") : material) + " " + colour.GetAsString(wxC2S_HTML_SYNTAX);
+}
 
 void AMSLib::paintEvent(wxPaintEvent &evt)
 {

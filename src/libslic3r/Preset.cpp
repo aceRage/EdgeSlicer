@@ -1326,6 +1326,18 @@ static std::vector<std::string> s_Preset_print_options {
      "consistent_layer_time_dip", "consistent_layer_time_dip_min_wait",
      "consistent_layer_time_tower", "consistent_layer_time_tower_loops", "consistent_layer_time_tower_min_speed",
      "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
+     // Object filament overrides PR 1: the Process-tab (global) level. obj_override_filament is not on the Process
+     // tab (there the overrides apply to every filament); it is listed so the full config always has it.
+     "obj_override_filament", "obj_z_hop", "obj_z_hop_types", "obj_retract_lift_above", "obj_retract_lift_below", "obj_retraction_length",
+     "obj_retraction_speed", "obj_deretraction_speed", "obj_retraction_minimum_travel",
+     "obj_wipe", "obj_wipe_distance", "obj_retract_before_wipe",
+     "obj_filament_max_volumetric_speed", "obj_pressure_advance",
+     "obj_fan_min_speed", "obj_fan_max_speed", "obj_fan_cooling_layer_time", "obj_additional_cooling_fan_speed",
+     "obj_optional_cooling_fan_speed",
+     "obj_overhang_fan_speed", "obj_overhang_fan_threshold", "obj_internal_bridge_fan_speed", "obj_support_material_interface_fan_speed",
+     "obj_ironing_fan_speed", "obj_close_fan_the_first_x_layers", "obj_full_fan_speed_layer",
+     "obj_slow_down_layer_time", "obj_slow_down_min_speed", "obj_dont_slow_down_outer_wall", "obj_slow_down_for_layer_cooling",
+     "obj_nozzle_temperature_delta", "obj_temperature_change_in_layers",
      "initial_layer_infill_speed", "only_one_wall_top", 
      "timelapse_type",
      "wall_generator", "wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle",
@@ -1929,6 +1941,9 @@ void PresetCollection::load_presets(
                         }
                         // Find a default preset for the config. The PrintPresetCollection provides different default preset based on the "printer_technology" field.
                         preset.config = default_preset.config;
+                        // A detached copy of a system filament saved with the id 2.x gave its parent.
+                        if (m_type == Preset::TYPE_FILAMENT)
+                            preset.filament_id = this->resolve_saved_filament_id(preset.filament_id, nullptr, config);
                     }
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " load preset: " << preset.name << " and filament_id: " << preset.filament_id << " and base_id: " << preset.base_id;
                     preset.config.apply(std::move(config));
@@ -3077,15 +3092,12 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
     Preset &preset = this->load_preset(path, new_name, std::move(cfg), select == LoadAndSelect::Always);
     preset.is_external = true;
     preset.version = file_version;
+    const Preset *parent = preset.inherits().empty() ? nullptr : this->find_preset2(preset.inherits(), false);
     if (!filament_id.empty())
-        preset.filament_id = filament_id;
-    else {
-        if (!inherits.empty()) {
-            Preset *parent = this->find_preset2(inherits, false);
-            if (parent)
-                preset.filament_id = parent->filament_id;
-        }
-    }
+        // A project saved with 2.x can hold the parent's setting_id here.
+        preset.filament_id = this->resolve_saved_filament_id(filament_id, parent, preset.config);
+    else if (parent)
+        preset.filament_id = parent->filament_id;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " " << preset.name << " filament_id: " << preset.filament_id << " base_id: " << preset.base_id;
     if (from_project) {
         preset.is_project_embedded = true;
@@ -3280,6 +3292,43 @@ bool PresetCollection::clone_presets_for_filament(Preset const *const &     pres
          }
         },
         force_rewritten);
+}
+
+std::string PresetCollection::resolve_filament_id(const std::string &id, const std::function<bool(const Preset &)> &in_scope) const
+{
+    if (id.empty())
+        return id;
+    const std::string *found     = nullptr;
+    bool               ambiguous = false;
+    for (const Preset &preset : m_presets) {
+        if (!preset.is_system || (preset.filament_id != id && preset.setting_id != id) || !in_scope(preset))
+            continue;
+        if (preset.filament_id == id)
+            return id;
+        if (preset.filament_id.empty())
+            continue;
+        if (found != nullptr && *found != preset.filament_id)
+            ambiguous = true;
+        found = &preset.filament_id;
+    }
+    return found == nullptr || ambiguous ? id : *found;
+}
+
+std::string PresetCollection::resolve_saved_filament_id(const std::string &id, const Preset *parent, const DynamicPrintConfig &config) const
+{
+    if (id.empty())
+        return id;
+    if (parent != nullptr && !parent->filament_id.empty() && (parent->filament_id == id || parent->setting_id == id))
+        return parent->filament_id;
+    const auto *printers = config.option<ConfigOptionStrings>("compatible_printers");
+    return resolve_filament_id(id, [printers](const Preset &preset) {
+        if (printers == nullptr || printers->values.empty())
+            return true;
+        const auto *own = preset.config.option<ConfigOptionStrings>("compatible_printers");
+        return own != nullptr && std::any_of(own->values.begin(), own->values.end(), [printers](const std::string &name) {
+            return std::find(printers->values.begin(), printers->values.end(), name) != printers->values.end();
+        });
+    });
 }
 
 std::map<std::string, std::vector<Preset const *>> PresetCollection::get_filament_presets() const

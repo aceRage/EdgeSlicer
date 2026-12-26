@@ -28,6 +28,11 @@ const CommandCatalog& edge_commands();
 // ---- tool families (Tools/*.cpp) --------------------------------------------------------------
 void register_app_tools(CommandCatalog& catalog);  // The app: app_state, app_wait, app_log, app_quit
 void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer, widget_click, widget_set
+// The menus and pickers a test copy holds: menu_list, menu_choose.
+void register_held_tools(CommandCatalog& catalog);
+struct PickerInfo;
+// dialog_answer for the open file or folder picker (HeldTools.cpp): checks the path and hands it over.
+ToolResult answer_held_picker(ToolContext& ctx, const nlohmann::json& args, const PickerInfo& info);
 void register_view_tools(CommandCatalog& catalog); // The view: window_list, window_screenshot, view_set
 // Edge: the project, its objects and its plates.
 void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save, undo, redo
@@ -50,6 +55,19 @@ void register_preset_tools(CommandCatalog& catalog);  // Presets: vendor_list, p
 void register_reach_tools(CommandCatalog& catalog);
 // Edge: windows that only open next to a live printer, opened on sample data: skip_objects_sample.
 void register_sample_tools(CommandCatalog& catalog);
+// Edge: the pretend Bambu printer of a test copy (PretendPrinterTools.cpp): pretend_printer_load, _report, _state, _remove.
+void register_pretend_printer_tools(CommandCatalog& catalog);
+// Edge: the private phone hub of a test copy (PrivateHubTools.cpp): private_hub_state, _printers, _request.
+void register_private_hub_tools(CommandCatalog& catalog);
+// Edge: the app's own web pages (WebTools.cpp): web_list, web_read, web_click, web_set, web_scroll, web_wait.
+void register_web_tools(CommandCatalog& catalog);
+// Edge: the pointer and keys in the 3D view (CanvasTools.cpp): canvas_state, canvas_click, canvas_drag, canvas_key, and
+// canvas_field_set, unlisted, for widget_set.
+void register_canvas_tools(CommandCatalog& catalog);
+// What view_set {gizmo} and the canvas commands call a tool of the 3D view, by its GLGizmosManager::EType: "move",
+// "supports", "color"; "none" for Undefined and, the other way, Undefined for a name that is none.
+std::string canvas_tool_name(int type);
+int         canvas_tool_type(const std::string& name);
 
 // ---- schema helpers (Tools/ToolsCommon.cpp) ---------------------------------------------------
 

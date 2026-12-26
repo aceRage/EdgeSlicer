@@ -178,6 +178,12 @@ DualNozzleSliceDialog::DualNozzleSliceDialog(wxWindow *parent, PartPlate *plate,
         m_arr.filament_map[i] = prior[i] == 2 ? 2 : 1;
     m_arr.trays    = stored.trays;
     m_user_touched = had_arrangement;
+    // An arrangement made before is the user's. The proposal keeps each filament on a nozzle that reaches its parts, also
+    // while no printer has reported its spools.
+    if (!had_arrangement) {
+        m_keep_off         = DualNozzle::plate_filaments_to_keep_off(wxGetApp().plater(), plate);
+        m_arr.filament_map = propose_arrangement(DualNozzleSync::PrinterState(), m_used, m_filament_count, m_arr.filament_map, m_keep_off).filament_map;
+    }
 
     build_ui();
     fill_printer_choice();
@@ -359,7 +365,7 @@ void DualNozzleSliceDialog::fill_printer_choice()
     if (dev) {
         for (const auto &kv : dev->get_my_machine_list()) {
             MachineObject *obj = kv.second;
-            if (!obj)
+            if (!obj || obj->is_pretend())
                 continue;
             wxString name = from_u8(obj->dev_name.empty() ? obj->dev_id : obj->dev_name);
             if (!obj->is_online())
@@ -383,6 +389,8 @@ void DualNozzleSliceDialog::read_printer_state(bool refill_if_untouched)
 {
     DeviceManager *dev = wxGetApp().getDeviceManager();
     MachineObject *obj = dev ? dev->get_selected_machine() : nullptr;
+    if (obj && obj->is_pretend())
+        obj = nullptr; // its serial would go into the project with the confirmed arrangement
     DualNozzleSync::PrinterState   s;
     m_model_mismatch = obj && obj->is_multi_extruders() && !DualNozzle::machine_matches_preset(obj);
     if (obj && obj->is_multi_extruders() && !m_model_mismatch) {
@@ -454,7 +462,7 @@ void DualNozzleSliceDialog::sync_now()
 
 void DualNozzleSliceDialog::auto_fill()
 {
-    const Arrangement proposed = propose_arrangement(m_state, m_used, m_filament_count, m_arr.filament_map);
+    const Arrangement proposed = propose_arrangement(m_state, m_used, m_filament_count, m_arr.filament_map, m_keep_off);
     m_arr.filament_map         = proposed.filament_map;
     for (const auto &f : m_used) {
         auto it = proposed.trays.find(f.index);

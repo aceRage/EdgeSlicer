@@ -161,6 +161,62 @@ std::string check_project_config_value(const std::string& key, const std::vector
     return {};
 }
 
+const std::vector<std::string>& plate_map_keys()
+{
+    static const std::vector<std::string> keys{"filament_map", "filament_map_mode"};
+    return keys;
+}
+
+bool is_plate_map_key(const std::string& key)
+{
+    const auto& keys = plate_map_keys();
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
+
+PlateMapRequest resolve_plate_map(const std::string& mode, const std::vector<double>* map, const std::vector<int>& own,
+                                  std::size_t filaments, std::size_t extruders)
+{
+    const char* const k_map = "filament_map";
+    const char* const k_mode = "filament_map_mode";
+    auto refused = [](const char* key, const std::string& why) {
+        PlateMapRequest out;
+        out.key = key;
+        out.why = std::string(key) + ": " + why;
+        return out;
+    };
+    PlateMapRequest out;
+    if (mode.empty() && map == nullptr)
+        return refused(k_map, "nothing to change");
+    if (!mode.empty() && mode != "Manual" && mode != "Auto For Flush")
+        return refused(k_mode, "a plate takes Manual (with a filament_map of its own) or Auto For Flush");
+    if (mode == "Auto For Flush") {
+        if (map != nullptr)
+            return refused(k_map, "a plate grouped automatically holds no map; use filament_map_mode Manual, or leave the mode out");
+        out.ok = true;
+        return out;
+    }
+    if (extruders < 2)
+        return refused(map != nullptr ? k_map : k_mode, "the printer has one extruder, so a plate has no filament map of its own");
+    if (map == nullptr) {
+        if (own.empty())
+            return refused(k_mode, "Manual needs a filament_map: the plate has none of its own");
+        out.ok  = true;
+        out.map = own;
+        return out;
+    }
+    if (map->size() != filaments)
+        return refused(k_map, std::to_string(map->size()) + " entries; a plate's own map has one per filament of the project (" +
+                                  std::to_string(filaments) + ")");
+    if (const std::string why = check_project_config_value(k_map, *map, filaments, extruders); !why.empty()) {
+        out.key = k_map;
+        out.why = why;
+        return out;
+    }
+    out.ok = true;
+    out.map.assign(map->begin(), map->end());
+    return out;
+}
+
 int match_settings_page(const std::vector<PageName>& pages, const std::string& wanted)
 {
     const std::string want = page_key(wanted);

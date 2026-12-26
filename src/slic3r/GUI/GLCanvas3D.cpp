@@ -3,6 +3,8 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Airbrush/AirbrushBake.hpp"
 #include "GLCanvas3D.hpp"
+#include "CanvasInput.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "SelectionHighlightStyle.hpp"
 #include "RightUpSelect.hpp"
 #include "SequentialPrintClearance.hpp"
@@ -5364,6 +5366,8 @@ void GLCanvas3D::load_sla_preview()
     _set_warning_notification_if_needed(EWarning::ToolpathOutside);
 }*/
 
+static void ctrl_key_released();
+
 void GLCanvas3D::bind_event_handlers()
 {
     if (m_canvas != nullptr) {
@@ -5395,6 +5399,8 @@ void GLCanvas3D::bind_event_handlers()
         m_canvas->Bind(wxEVT_SET_FOCUS, &GLCanvas3D::on_set_focus, this);
         m_canvas->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& evt) {
                 ImGui::SetWindowFocus(nullptr);
+                // KEY_UP may never arrive after Alt+Tab; do not treat the next Ctrl press as a repeat.
+                ctrl_key_released();
                 render();
                 evt.Skip();
             });
@@ -5945,6 +5951,22 @@ public:
     }
 };
 
+// wxGTK does not report IsAutoRepeat(), and Linux may still use wx 3.0, so track
+// Ctrl KEY_DOWN ourselves. Windows repeats that event while Ctrl is held.
+static bool s_ctrl_key_held = false;
+
+static bool ctrl_key_down_is_repeat()
+{
+    const bool repeat = s_ctrl_key_held;
+    s_ctrl_key_held = true;
+    return repeat;
+}
+
+static void ctrl_key_released()
+{
+    s_ctrl_key_held = false;
+}
+
 void GLCanvas3D::on_key(wxKeyEvent& evt)
 {
     static GLCanvas3D const * thiz = nullptr;
@@ -6048,8 +6070,10 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
                     }
 #endif
                 }
-                else if (keyCode == WXK_CONTROL)
+                else if (keyCode == WXK_CONTROL) {
+                    ctrl_key_released();
                     m_dirty = true;
+                }
                 else if (m_gizmos.is_enabled() && !m_selection.is_empty() && m_canvas_type != CanvasAssembleView) {
                     translationProcessor.process(evt);
 
@@ -6128,7 +6152,7 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 //                        set_cursor(Cross);
                     }
                 }
-                else if (keyCode == WXK_CONTROL)
+                else if (keyCode == WXK_CONTROL && !ctrl_key_down_is_repeat())
                     m_dirty = true;
                 else if (m_gizmos.is_enabled() && !m_selection.is_empty() && m_canvas_type != CanvasAssembleView) {
                     auto _do_rotate = [this](double angle_z_rad) {
@@ -6465,6 +6489,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 {
     if (!m_initialized || !_set_current())
         return;
+
+    // Edge: a person's own click in the view of a test copy takes the pointer back from the canvas commands.
+    if (!m_agent_sending && evt.ButtonDown())
+        AgentPointer::let_go();
 
     // BBS: single snapshot
     Plater::SingleSnapshot single(wxGetApp().plater());
@@ -7266,6 +7294,8 @@ void GLCanvas3D::force_set_focus() {
 
 void GLCanvas3D::on_set_focus(wxFocusEvent& evt)
 {
+    if (!canvas_key_down(WXK_CONTROL))
+        ctrl_key_released();
     m_tooltip_enabled = false;
     if (m_canvas_type == ECanvasType::CanvasPreview) {
         // update thumbnails and update plate toolbar
@@ -7319,6 +7349,12 @@ Vec2d GLCanvas3D::get_local_mouse_position() const
     if (m_canvas == nullptr)
 		return Vec2d::Zero();
 
+    // Edge: agent test mode, the pointer the canvas commands move (AgentPointer.hpp).
+    if (AgentPointer::engaged()) {
+        const AgentPointer::State& s = AgentPointer::state();
+        return s.canvas == m_canvas && s.inside ? Vec2d(s.x, s.y) : Vec2d(-1.0, -1.0);
+    }
+
     wxPoint mouse_pos = m_canvas->ScreenToClient(wxGetMousePosition());
     const double factor =
 #if ENABLE_RETINA_GL
@@ -7333,6 +7369,33 @@ void GLCanvas3D::set_tooltip(const std::string& tooltip)
 {
     if (m_canvas != nullptr)
         m_tooltip.set_text(tooltip);
+}
+
+bool GLCanvas3D::move_changes_nothing() const
+{
+    if (m_model == nullptr || m_canvas_type == ECanvasType::CanvasAssembleView || m_selection.get_mode() != Selection::Instance)
+        return false;
+
+    const int object_count = static_cast<int>(m_model->objects.size());
+    // A prime tower is not an object: do_move() writes where it went into the settings.
+    for (unsigned int i : m_selection.get_volume_idxs()) {
+        const int object_idx = m_volumes.volumes[i]->object_idx();
+        if (object_idx < 0 || object_idx >= object_count)
+            return false;
+    }
+
+    AutoDropRule rule;
+    rule.sla = current_printer_technology() == ptSLA;
+    // Every instance, not only the selected ones: do_move() drops whichever of them floats.
+    std::set<std::pair<int, int>> done;
+    for (const GLVolume* v : m_volumes.volumes) {
+        const int object_idx = v->object_idx();
+        if (v->volume_idx() < 0 || object_idx < 0 || object_idx >= object_count || !done.emplace(object_idx, v->instance_idx()).second)
+            continue;
+        if (!auto_drop_undoes_move(*m_model->objects[object_idx], size_t(v->instance_idx()), v->get_instance_transformation().get_matrix(), rule))
+            return false;
+    }
+    return true;
 }
 
 void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_move, bool fix_flying_instances)
@@ -8066,6 +8129,164 @@ bool GLCanvas3D::has_toolpaths_to_export() const
 void GLCanvas3D::export_toolpaths_to_obj(const char* filename) const
 {
     m_gcode_viewer.export_toolpaths_to_obj(filename);
+}
+
+// Edge: agent test mode, what the canvas commands send (Mcp/Tools/CanvasTools.cpp). The event goes to the canvas window
+// as one from wx does, so on_mouse() and everything it calls take it as they take a hand's.
+bool GLCanvas3D::agent_send_mouse(wxEventType type, const AgentPointer::State& state)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || !AgentPointer::set(state))
+        return false;
+    const bool   double_click = type == wxEVT_LEFT_DCLICK || type == wxEVT_MIDDLE_DCLICK || type == wxEVT_RIGHT_DCLICK;
+    wxMouseEvent evt(type);
+    evt.SetEventObject(m_canvas);
+    evt.SetId(m_canvas->GetId());
+    evt.SetX(int(std::lround(state.x)));
+    evt.SetY(int(std::lround(state.y)));
+    evt.SetLeftDown(state.left);
+    evt.SetMiddleDown(state.middle);
+    evt.SetRightDown(state.right);
+    evt.SetShiftDown(state.shift);
+    evt.SetControlDown(state.ctrl);
+    evt.SetAltDown(state.alt);
+    evt.m_clickCount = double_click ? 2 : evt.IsButton() ? 1 : 0;
+
+    const bool outer = !m_agent_sending;
+    m_agent_sending  = true;
+    ScopeGuard sending_guard([this, outer]() { if (outer) m_agent_sending = false; });
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+bool GLCanvas3D::agent_send_wheel(int notch, const AgentPointer::State& state)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || notch == 0 || !AgentPointer::set(state))
+        return false;
+    wxMouseEvent evt(wxEVT_MOUSEWHEEL);
+    evt.SetEventObject(m_canvas);
+    evt.SetId(m_canvas->GetId());
+    evt.SetX(int(std::lround(state.x)));
+    evt.SetY(int(std::lround(state.y)));
+    evt.SetShiftDown(state.shift);
+    evt.SetControlDown(state.ctrl);
+    evt.SetAltDown(state.alt);
+    evt.m_wheelAxis      = wxMOUSE_WHEEL_VERTICAL;
+    evt.m_wheelDelta     = 120;
+    evt.m_wheelRotation  = notch > 0 ? 120 : -120;
+    evt.m_linesPerAction = 3;
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+static wxKeyEvent agent_key_event(wxEventType type, wxGLCanvas& canvas, int key, const AgentPointer::State& state)
+{
+    wxKeyEvent evt(type);
+    evt.SetEventObject(&canvas);
+    evt.SetId(canvas.GetId());
+    evt.m_keyCode = key;
+    evt.SetShiftDown(state.shift);
+    evt.SetControlDown(state.ctrl);
+    evt.SetAltDown(state.alt);
+    return evt;
+}
+
+bool GLCanvas3D::agent_send_key(int key, bool down, const AgentPointer::State& state, bool* taken)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || !AgentPointer::set(state))
+        return false;
+    wxKeyEvent evt  = agent_key_event(down ? wxEVT_KEY_DOWN : wxEVT_KEY_UP, *m_canvas, key, state);
+    const bool kept = m_canvas->HandleWindowEvent(evt);
+    if (taken != nullptr)
+        *taken = kept;
+    return true;
+}
+
+bool GLCanvas3D::agent_send_char(int key, int unicode, const AgentPointer::State& state)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || !AgentPointer::set(state))
+        return false;
+    wxKeyEvent evt = agent_key_event(wxEVT_CHAR, *m_canvas, key, state);
+    evt.m_uniChar  = wxChar(unicode);
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+bool GLCanvas3D::agent_leave_focus()
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr)
+        return false;
+    wxFocusEvent evt(wxEVT_KILL_FOCUS, m_canvas->GetId());
+    evt.SetEventObject(m_canvas);
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+GLCanvas3D::AgentProbe GLCanvas3D::agent_probe(const Vec2d& pos) const
+{
+    AgentProbe out;
+
+    const auto toolbar_item = [this, &pos, &out](const char* bar, const GLToolbar& toolbar) {
+        const int id = toolbar.item_at(pos, *this);
+        if (id == -1 || !out.toolbar.empty())
+            return;
+        out.toolbar = bar;
+        out.button  = toolbar.item_name(id);
+    };
+    toolbar_item("main", m_main_toolbar);
+    toolbar_item("assemble", m_assemble_view_toolbar);
+    toolbar_item("collapse", wxGetApp().plater()->get_collapse_toolbar());
+    if (const GLGizmosManager::EType icon = m_gizmos.gizmo_at(pos); icon != GLGizmosManager::Undefined) {
+        out.toolbar = "gizmos";
+        out.gizmo   = int(icon);
+    } else if (out.toolbar.empty() && _is_mouse_over_top_toolbar(pos))
+        out.toolbar = "main";
+    if (!out.toolbar.empty())
+        return out;
+
+    const Camera& camera        = wxGetApp().plater()->get_camera();
+    GLGizmoBase*  current_gizmo = m_gizmos.get_current();
+    // The part a painting tool works on: the tool finds the surface by its own ray over the selected instance's parts
+    // (GLGizmoPainterBase::update_raycast_cache()), and the scene's picking leaves them out.
+    if (m_gizmos.is_paint_gizmo()) {
+        const ClippingPlane          clip = m_gizmos.get_clipping_plane().inverted_normal();
+        double                       best = DBL_MAX;
+        const Selection::IndicesList selected = m_selection.get_volume_idxs();
+        const int                    object   = m_selection.get_object_idx();
+        const int                    instance = m_selection.get_instance_idx();
+        for (int i = 0; i < int(m_volumes.volumes.size()); ++i) {
+            const GLVolume& v = *m_volumes.volumes[i];
+            if (selected.empty() || v.object_idx() != object || v.instance_idx() != instance || v.is_modifier || v.volume_idx() < 0 || !v.mesh_raycaster)
+                continue;
+            const Transform3d world = v.world_matrix();
+            Vec3f             hit, normal;
+            size_t            facet = 0;
+            if (!v.mesh_raycaster->unproject_on_mesh(pos, world, camera, hit, normal, &clip, &facet, m_canvas_type != ECanvasType::CanvasAssembleView))
+                continue;
+            const Vec3d  position = world * hit.cast<double>();
+            const double depth    = (position - camera.get_position()).squaredNorm();
+            if (depth >= best)
+                continue;
+            best         = depth;
+            out.type     = SceneRaycaster::EType::Volume;
+            out.id       = i;
+            out.position = position;
+            out.normal   = (world.linear().inverse().transpose() * normal.cast<double>()).normalized();
+        }
+        if (out.id >= 0)
+            return out;
+    }
+
+    // As _picking_pass() asks.
+    const ClippingPlane clip = ((!current_gizmo || current_gizmo->apply_clipping_plane()) ? m_gizmos.get_clipping_plane() :
+                                                                                            ClippingPlane::ClipsNothing()).inverted_normal();
+    const SceneRaycaster::HitResult hit = m_scene_raycaster.hit(pos, camera, &clip);
+    if (hit.is_valid()) {
+        out.type     = hit.type;
+        out.id       = hit.raycaster_id;
+        out.position = hit.position.cast<double>();
+        out.normal   = hit.normal.cast<double>();
+    }
+    return out;
 }
 
 void GLCanvas3D::mouse_up_cleanup()
@@ -10232,7 +10453,7 @@ void GLCanvas3D::_apply_emboss_footprint_hover(bool gizmo_element_hovered)
     if (gizmo_element_hovered)
         return;
     // Same rule as the hover itself: CTRL with a tool open hovers no volume.
-    if (wxGetKeyState(WXK_CONTROL))
+    if (canvas_key_down(WXK_CONTROL))
         return;
 
     const Selection::IndicesList& selected = m_selection.get_volume_idxs();
@@ -10337,7 +10558,7 @@ void GLCanvas3D::_picking_pass()
                 const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
                 if (volume->is_active && !volume->disabled && (volume->composite_id.volume_id >= 0 || m_render_sla_auxiliaries)) {
                     // do not add the volume id if any gizmo is active and CTRL is pressed
-                    if (m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined || !wxGetKeyState(WXK_CONTROL))
+                    if (m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined || !canvas_key_down(WXK_CONTROL))
                         m_hover_volume_idxs.emplace_back(hit.raycaster_id);
                     m_gizmos.set_hover_id(-1);
                 }
@@ -13336,9 +13557,9 @@ void GLCanvas3D::_update_volumes_hover_state()
     if (m_hover_volume_idxs.empty())
         return;
 
-    bool ctrl_pressed = wxGetKeyState(WXK_CONTROL); // additive select/deselect
-    bool shift_pressed = wxGetKeyState(WXK_SHIFT);  // select by rectangle
-    bool alt_pressed = wxGetKeyState(WXK_ALT);      // deselect by rectangle
+    bool ctrl_pressed = canvas_key_down(WXK_CONTROL); // additive select/deselect
+    bool shift_pressed = canvas_key_down(WXK_SHIFT);  // select by rectangle
+    bool alt_pressed = canvas_key_down(WXK_ALT);      // deselect by rectangle
 
     // Alt+Shift clicking on a volume adds/removes that single volume to/from the selection
     if (alt_pressed && shift_pressed && !ctrl_pressed && !m_rectangle_selection.is_dragging()) {
@@ -13664,7 +13885,7 @@ bool GLCanvas3D::_is_any_volume_near_boundary_for_spiral_lift() const
 
 void GLCanvas3D::_update_selection_from_hover()
 {
-    bool ctrl_pressed = wxGetKeyState(WXK_CONTROL);
+    bool ctrl_pressed = canvas_key_down(WXK_CONTROL);
 
     if (m_hover_volume_idxs.empty()) {
         // As below for a rectangle that leaves nothing selected: close the gizmos and update the object list.

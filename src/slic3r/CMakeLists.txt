@@ -91,6 +91,14 @@ set(SLIC3R_GUI_SOURCES
     GUI/CameraPopup.hpp
     GUI/CameraUtils.cpp
     GUI/CameraUtils.hpp
+    GUI/AgentMenu.cpp
+    GUI/AgentMenu.hpp
+    GUI/AgentPicker.cpp
+    GUI/AgentPicker.hpp
+    GUI/AgentPointer.cpp
+    GUI/AgentPointer.hpp
+    GUI/AgentRegions.hpp
+    GUI/CanvasInput.hpp
     GUI/ApplyTransformDialog.cpp
     GUI/ApplyTransformDialog.hpp
     GUI/CloneDialog.cpp
@@ -632,13 +640,18 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/McpEndpoint.cpp
     GUI/Mcp/McpEndpoint.hpp
     GUI/Mcp/McpTools.hpp
+    GUI/Mcp/MenuWalk.cpp
+    GUI/Mcp/MenuWalk.hpp
     GUI/Mcp/ModalTracker.cpp
     GUI/Mcp/ModalTracker.hpp
     GUI/Mcp/Tools/AppTools.cpp
     GUI/Mcp/Tools/GuiTools.cpp
+    GUI/Mcp/Tools/HeldTools.cpp
     GUI/Mcp/Tools/ObjectTools.cpp
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PresetTools.cpp
+    GUI/Mcp/Tools/PretendPrinterTools.cpp
+    GUI/Mcp/Tools/PrivateHubTools.cpp
     GUI/Mcp/Tools/ProjectTools.cpp
     GUI/Mcp/Tools/ReachTools.cpp
     GUI/Mcp/Tools/SampleTools.cpp
@@ -648,6 +661,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/PaintingTools.cpp
     GUI/Mcp/McpReachKeys.cpp
     GUI/Mcp/Tools/ViewTools.cpp
+    GUI/Mcp/Tools/WebTools.cpp
+    GUI/Mcp/Tools/CanvasTools.cpp
+    GUI/Mcp/Tools/PaintStates.hpp
     GUI/Mcp/UiInspector.cpp
     GUI/Mcp/UiInspector.hpp
     GUI/Mcp/UiRefs.cpp
@@ -1022,6 +1038,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/SwitchButton.hpp
     GUI/Widgets/TabCtrl.cpp
     GUI/Widgets/TabCtrl.hpp
+    GUI/Widgets/TabDropDown.cpp
+    GUI/Widgets/TabDropDown.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
     GUI/Widgets/ToolTempList.cpp
@@ -1176,6 +1194,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/WorkListPage.cpp
     Utils/WorkListPage.hpp
     Utils/HubHandover.hpp
+    Utils/PrivateHubRules.hpp
     Utils/HubQuit.hpp
     Utils/WebLoadRetry.hpp
     Utils/DevicePageLoad.hpp
@@ -1323,6 +1342,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SkipObjectsDialog.hpp
     GUI/SkipObjectsFetch.cpp
     GUI/SkipObjectsFetch.hpp
+    GUI/PretendPrinter.cpp
+    GUI/PretendPrinter.hpp
     GUI/SkipObjectsSample.cpp
     GUI/SkipObjectsSample.hpp
 )
@@ -1544,6 +1565,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
     GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
     GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names
+    GUI/Mcp/Tools/HeldTools.cpp                   # short file-local names (refuse, given_paths, ...)
     GUI/Mcp/Tools/ObjectTools.cpp                 # short file-local names (objects_json, selected_objects)
     GUI/Mcp/Tools/PlateTools.cpp                  # short file-local names (plate_json, filament_density, pause)
     GUI/Mcp/Tools/PresetTools.cpp                 # short file-local names (preset_type, selection_json, unsaved_edits)
@@ -1552,6 +1574,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/Mcp/Tools/SceneTools.cpp                  # short file-local names (objects_arg, make_shape_mesh, ...)
     GUI/Mcp/Tools/HeightRangeTools.cpp            # short file-local names (ranges_json, find_range, ...)
     GUI/Mcp/Tools/ExportTools.cpp                 # short file-local names (mcp_out_dir, plate_for_export, ...)
+    GUI/Mcp/Tools/CanvasTools.cpp                 # short file-local names (Run, Resolved, handles_json, ...)
+    GUI/Mcp/Tools/WebTools.cpp                    # short file-local names (view_json, page_secret, Pending, ...)
     GUI/Mcp/Tools/PaintingTools.cpp               # short file-local names (paint_all, paint_height_band, ...)
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours
     GUI/AuxiliaryDataViewModel.cpp                # s_default_folders / count clash

@@ -1,4 +1,5 @@
 #include "FFDeviceTab.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/FlashForge/DeviceListPanel.hpp"
@@ -136,6 +137,7 @@ bool FFDeviceTab::refresh_availability()
 // has a copy, and this points the app at it without a reinstall.
 void FFDeviceTab::on_locate()
 {
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Program, "a library the app loads");
     wxFileDialog dlg(this, _L("Select FlashNetwork.dll"), wxEmptyString, "FlashNetwork.dll",
                      "FlashNetwork.dll|FlashNetwork.dll|All files|*.*",
                      wxFD_OPEN | wxFD_FILE_MUST_EXIST);

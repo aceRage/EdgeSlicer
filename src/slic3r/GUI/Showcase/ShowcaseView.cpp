@@ -1,4 +1,5 @@
 #include "ShowcaseView.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include "ShowcaseHdriDialog.hpp"
 #include "ShowcaseRenderer.hpp"
@@ -3892,7 +3893,7 @@ void ShowcaseView::callouts_context_menu(int item)
         menu.Append(ID_UNPIN, _L("Back to the automatic layout"));
     if (c.user_anchor)
         menu.Append(ID_REANCHOR, _L("Place the dot automatically"));
-    const int chosen = m_canvas_widget->GetPopupMenuSelectionFromUser(menu);
+    const int chosen = popup_menu_selection(m_canvas_widget, menu);
     switch (chosen) {
     case ID_EDIT: callouts_edit(item); break;
     case ID_HIDE:

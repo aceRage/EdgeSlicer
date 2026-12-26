@@ -1140,31 +1140,35 @@ public:
         return *this;
     }
 
-    // Set speed factor override percentage.
+    // Whether the firmware can back up and restore the speed override (M220 B / M220 R).
+    // This is only supported by Prusa at this point (https://github.com/prusa3d/PrusaSlicer/issues/3114)
+    // u1 特殊处理
+    bool has_speed_override_backup() const
+    {
+        return m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware || is_snapmaker_u1();
+    }
+
+    // Set speed factor override percentage. Not where it can't be restored: it would undo the speed set on the printer.
     WipeTowerWriter2& speed_override(int speed)
     {
-        m_gcode += "M220 S" + std::to_string(speed) + "\n";
+        if (has_speed_override_backup())
+            m_gcode += "M220 S" + std::to_string(speed) + "\n";
         return *this;
     }
 
     // Let the firmware back up the active speed override value.
     WipeTowerWriter2& speed_override_backup()
     {
-        // This is only supported by Prusa at this point (https://github.com/prusa3d/PrusaSlicer/issues/3114)
-        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware || is_snapmaker_u1()) {
-            // u1 特殊处理
+        if (has_speed_override_backup())
             m_gcode += "M220 B\n";
-        }
         return *this;
     }
 
     // Let the firmware restore the active speed override value.
     WipeTowerWriter2& speed_override_restore()
     {
-        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware || is_snapmaker_u1()) {
-            // u1 特殊处理
+        if (has_speed_override_backup())
             m_gcode += "M220 R\n";
-        }
         return *this;
     }
 
@@ -1737,6 +1741,8 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_wipe_tower_filament_forced         = o.m_wipe_tower_filament_forced;
     m_enable_arc_fitting                 = o.m_enable_arc_fitting;
     m_outer_wall                         = o.m_outer_wall;
+    m_printed_wall                       = o.m_printed_wall;
+    m_bed_outline                        = o.m_bed_outline;
     m_time_tower                         = o.m_time_tower;
     m_time_tower_loops                   = o.m_time_tower_loops;
     m_time_tower_conditioning            = o.m_time_tower_conditioning;
@@ -1827,6 +1833,9 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
     m_filpar[idx].temperature = get_value_at(config, config.nozzle_temperature, ConfigFlowDomain::Filament, filament_id);
     m_filpar[idx].first_layer_temperature =
         get_value_at(config, config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament_id);
+    // 0 means "keep the first layer's". Written as it is, it would turn the heater off.
+    if (m_filpar[idx].temperature == 0)
+        m_filpar[idx].temperature = m_filpar[idx].first_layer_temperature;
     m_filpar[idx].filament_minimal_purge_on_wipe_tower =
         get_value_at(config, config.filament_minimal_purge_on_wipe_tower, ConfigFlowDomain::Filament, filament_id);
     m_filpar[idx].flat_iron_area                       = config.filament_tower_ironing_area.get_at(idx);
@@ -3385,6 +3394,18 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
     if (wall_paced)
         writer.append(std::string(CLT_PACE_END_TAG) + "\n").force_feedrate_once();
 
+    // The plan's z, also with no sparse layers: the nozzle comes down to the lower tower from there, so that nothing may
+    // stand in the tower's way up to it.
+    const auto record_printed_wall = [this, &writer, laid = plan_layer_laid(size_t(m_layer_info - m_plan.begin()))](const Polygon &loop) {
+        if (! laid)
+            return;
+        Polyline printed = to_polyline(loop);
+        for (Point &p : printed.points)
+            p = Point::new_scale(writer.rotate(unscaled<float>(p)));
+        m_printed_wall[m_z_pos].push_back(std::move(printed));
+    };
+    record_printed_wall(poly);
+
     // brim with chamfer (gradual layer-by-layer reduction)
     int loops_num = (m_wipe_tower_brim_width + spacing / 2.f) / spacing;
 
@@ -3436,6 +3457,7 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
         const std::vector<TowerInterface::GapPoint> loop_gaps = interface_gaps_of_layer();
         for (int i = 0; i < loops_num; ++i) {
             poly   = offset(poly, scale_(spacing)).front();
+            record_printed_wall(poly);
             // Edge (OD16 review): a layer folded into a later one prints nothing, so the conflict checker
             // and the object brim must not see a wall at its z.
             if (! m_layer_info->combined_away) {
@@ -3467,6 +3489,12 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_impl(const std::vector<Band
         if (first_layer) {
             m_wipe_tower_brim_width_real = loops_num * spacing;
         }
+    }
+
+    // `poly` is the outermost line of the layer by now.
+    if (m_bed_outline.empty() && plan_layer_laid(size_t(m_layer_info - m_plan.begin()))) {
+        m_bed_outline = to_polyline(poly);
+        m_bed_outline.translate(Point::new_scale(m_rib_offset.x(), m_rib_offset.y()));
     }
 
     // Edge (consistent layer time PR 5): the time tower's loops, after the wall (and any chamfer brim loop): the paced
@@ -4282,6 +4310,8 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
 
     m_layer_info     = m_plan.begin();
     m_current_height = 0.f;
+    m_printed_wall.clear();
+    m_bed_outline.clear();
 
     // We don't know which extruder to start with, so take the first actual toolchange on the tower.
     for (const auto& layer : m_plan) {

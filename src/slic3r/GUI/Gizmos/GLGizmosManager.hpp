@@ -278,6 +278,8 @@ public:
     bool is_enabled() const { return m_enabled; }
     // ORCA
     bool is_mouse_over_toolbar_icon(const Vec2d& mouse_pos) const { return get_gizmo_from_mouse(mouse_pos) != Undefined; }
+    // Edge: the tool whose toolbar icon is at this canvas pixel, or Undefined.
+    EType gizmo_at(const Vec2d& mouse_pos) const { return get_gizmo_from_mouse(mouse_pos); }
     void set_enabled(bool enable) { m_enabled = enable; }
 
     void set_icon_dirty() { m_icons_texture_dirty = true; }
@@ -322,7 +324,9 @@ public:
             return nullptr;
     }
 
-    bool is_paint_gizmo();
+    bool is_paint_gizmo() const;
+    // Edge: an airbrush stroke or fill is not in the model yet (it is baked in the background).
+    bool paint_pending() const;
     // Whether an open `type` holds per-facet state of the selected object's meshes (its paint, or Paint
     // Split's selection), so an action that replaces those meshes must wait for it to close.
     static bool owns_mesh_annotations(EType type);
