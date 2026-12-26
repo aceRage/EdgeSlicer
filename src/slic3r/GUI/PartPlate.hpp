@@ -27,6 +27,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include "libslic3r/ExtruderAreas.hpp"
 #include "libslic3r/PlatePrintHistory.hpp"
+#include "Operations/PlateProblems.hpp"
 
 class GLUquadric;
 typedef class GLUquadric GLUquadricObject;
