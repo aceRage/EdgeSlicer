@@ -410,6 +410,17 @@ TEST_CASE("Mcp: a field is a secret by what it is called", "[Mcp][Edge]")
     CHECK_FALSE(secret_by_name("Printer name", ""));
 }
 
+TEST_CASE("Mcp: a text field of a 3D view panel is a secret by its kind or its name", "[Mcp][Edge]")
+{
+    CHECK(secret_input("input_secret", "", "##field"));
+    CHECK(secret_input("input", "", "Access code##dialog"));
+    CHECK(secret_input("input", "api_key", "##field"));
+    CHECK(secret_input("input_multiline", "", "##token"));
+    CHECK_FALSE(secret_input("input", "position_x", "##position_x"));
+    CHECK_FALSE(secret_input("input_multiline", "", "##Text"));
+    CHECK_FALSE(secret_input("", "", "Get token")); // a button is no field
+}
+
 TEST_CASE("Mcp: a field that holds a secret shows no value", "[Mcp][Edge]")
 {
     // Starting wx sets the process locale from the environment (on macOS LC_CTYPE becomes UTF-8, where

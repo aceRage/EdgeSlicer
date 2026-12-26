@@ -8158,17 +8158,65 @@ bool GLCanvas3D::agent_send_mouse(wxEventType type, const AgentPointer::State& s
     return true;
 }
 
-bool GLCanvas3D::agent_send_key(int key, bool down, const AgentPointer::State& state)
+bool GLCanvas3D::agent_send_wheel(int notch, const AgentPointer::State& state)
 {
-    if (!AgentTestMode::enabled() || m_canvas == nullptr || !AgentPointer::set(state))
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || notch == 0 || !AgentPointer::set(state))
         return false;
-    wxKeyEvent evt(down ? wxEVT_KEY_DOWN : wxEVT_KEY_UP);
+    wxMouseEvent evt(wxEVT_MOUSEWHEEL);
     evt.SetEventObject(m_canvas);
     evt.SetId(m_canvas->GetId());
+    evt.SetX(int(std::lround(state.x)));
+    evt.SetY(int(std::lround(state.y)));
+    evt.SetShiftDown(state.shift);
+    evt.SetControlDown(state.ctrl);
+    evt.SetAltDown(state.alt);
+    evt.m_wheelAxis      = wxMOUSE_WHEEL_VERTICAL;
+    evt.m_wheelDelta     = 120;
+    evt.m_wheelRotation  = notch > 0 ? 120 : -120;
+    evt.m_linesPerAction = 3;
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+static wxKeyEvent agent_key_event(wxEventType type, wxGLCanvas& canvas, int key, const AgentPointer::State& state)
+{
+    wxKeyEvent evt(type);
+    evt.SetEventObject(&canvas);
+    evt.SetId(canvas.GetId());
     evt.m_keyCode = key;
     evt.SetShiftDown(state.shift);
     evt.SetControlDown(state.ctrl);
     evt.SetAltDown(state.alt);
+    return evt;
+}
+
+bool GLCanvas3D::agent_send_key(int key, bool down, const AgentPointer::State& state, bool* taken)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || !AgentPointer::set(state))
+        return false;
+    wxKeyEvent evt  = agent_key_event(down ? wxEVT_KEY_DOWN : wxEVT_KEY_UP, *m_canvas, key, state);
+    const bool kept = m_canvas->HandleWindowEvent(evt);
+    if (taken != nullptr)
+        *taken = kept;
+    return true;
+}
+
+bool GLCanvas3D::agent_send_char(int key, int unicode, const AgentPointer::State& state)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || !AgentPointer::set(state))
+        return false;
+    wxKeyEvent evt = agent_key_event(wxEVT_CHAR, *m_canvas, key, state);
+    evt.m_uniChar  = wxChar(unicode);
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+bool GLCanvas3D::agent_leave_focus()
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr)
+        return false;
+    wxFocusEvent evt(wxEVT_KILL_FOCUS, m_canvas->GetId());
+    evt.SetEventObject(m_canvas);
     m_canvas->HandleWindowEvent(evt);
     return true;
 }

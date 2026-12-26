@@ -1,10 +1,13 @@
 // The commands of the GUI: what is on screen, read as an agent names it, a click on it and a value for it.
 // Edge, the MCP port (OrcaSlicer #17819): widget_list, dialog_answer, widget_click (clicks only, by ref) and
-// widget_set (Edge's cut of upstream's set-value command: by ref, queued, no ImGui fields or list rows),
+// widget_set (Edge's cut of upstream's set-value command: by ref, queued, no list rows; Edge types into an ImGui
+// input by canvas_field_set) and Edge's widget_key,
 // from upstream's Tools/GuiTools.cpp. Not ported: keyboard_press,
 // mouse_gesture, dialog_auto_answer, page_buttons.
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/Mcp/KeyRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/Mcp/PollUntil.hpp"
@@ -23,6 +26,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -30,6 +35,51 @@
 namespace Slic3r { namespace GUI { namespace Mcp {
 
 using nlohmann::json;
+
+namespace {
+
+// Edge: what widget_click {button:"wheel"} and widget_key share: `queue` puts the input on its way, as a click is, and
+// the reply waits for what came of it, unless a dialog it opened keeps the handler.
+ToolResult send_and_read(ToolContext& ctx, const std::function<json(UiInspector&, const std::shared_ptr<SentInput>&)>& queue)
+{
+    if (!AgentTestMode::enabled())
+        fail("not_test_mode", "The wheel and keys are sent only in agent test mode");
+    AutomationRuntime& runtime = ctx.runtime();
+    const auto         sent    = std::make_shared<SentInput>();
+    const json         asked   = ctx.run_ui([&]() -> json {
+        runtime.modals().require_not_held();
+        runtime.core().guard_input_target(runtime.modals().in_dialog());
+        json out       = queue(runtime.inspector(), sent);
+        out["dialogs"] = runtime.modals().opened();
+        return out;
+    });
+    json reply = asked;
+    reply.erase("dialogs");
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (;;) {
+        const json now = ctx.observe_ui([&]() -> json {
+            const bool dialog = runtime.modals().any_open() && runtime.modals().opened() != asked["dialogs"].get<std::uint64_t>();
+            // A dialog the input opened runs a loop of its own: this is asked in it, before the input is done.
+            return {{"done", sent->done}, {"result", sent->result}, {"dialog", dialog}};
+        });
+        if (now["dialog"].get<bool>()) {
+            reply.update(now["result"]);
+            reply["dialog_open"] = true; // app_state.dialogs, dialog_answer
+            return ToolResult::ok(reply);
+        }
+        if (now["done"].get<bool>()) {
+            reply.update(now["result"]);
+            return ToolResult::ok(reply);
+        }
+        if (std::chrono::steady_clock::now() > until || ctx.cancelled()) {
+            reply["queued"] = true; // not run yet
+            return ToolResult::ok(reply);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+}
+
+} // namespace
 
 void register_gui_tools(CommandCatalog& catalog)
 {
@@ -240,15 +290,29 @@ void register_gui_tools(CommandCatalog& catalog)
         "sign-in, downloads and browser launches are refused. A popup menu it opens waits for menu_choose, a file picker for "
         "dialog_answer {path}. `button: \"right\"` sends a right-click instead: to a project_tile or nozzle_tile, a preset "
         "list or any other element that shows a menu of its own (menu_list reads it); an element without one ignores it. "
-        "The 3D view's menu is canvas_click's. A combo_button \"Edit preset\" (the pencil in the sidebar's printer box) opens the Printer settings "
+        "The 3D view's menu is canvas_click's. `button: \"wheel\"` turns the mouse wheel over the element by `notches` (1 up, -1 down): "
+        "the control under it scrolls or passes it on to the panel around it, as with a real wheel; give any control of a page to "
+        "scroll that page. The reply has `scrolled` (what moved, `before` and `after`), the element's value before and after, and "
+        "`moved: false` when nothing did; the 3D view's wheel is canvas_click's, a web page's web_scroll. A combo_button \"Edit preset\" (the pencil in the sidebar's printer box) opens the Printer settings "
         "window, \"Edit\" in a filament row's menu the Filament one: its pages are its TabCtrl selector, its rows take widget_set, and "
         "window_set {state: \"closed\"} closes it. The button \"Search in preset\" there opens the search field: widget_set types in it, and its "
         "search_result rows are clicked.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")},
-                       {"button", enum_prop({"left", "right"}, "The mouse button; default left")}},
+                       {"button", enum_prop({"left", "right", "wheel"}, "The mouse button; default left")},
+                       {"notches", prop("integer", "Needed with button wheel: 1 to 50 up, -1 to -50 down")}},
                       {"ref"}),
         [](const json& args, ToolContext& ctx) {
             const std::string  ref     = arg_string(args, "ref");
+            if (arg_string(args, "button", "left") == "wheel") {
+                const int notches = arg_int(args, "notches", 0);
+                if (!valid_notches(notches))
+                    fail("invalid_argument", "Give notches with button wheel: 1 to 50 or -1 to -50");
+                return send_and_read(ctx, [ref, notches](UiInspector& inspector, const std::shared_ptr<SentInput>& sent) {
+                    return inspector.turn_wheel(ref, notches, sent);
+                });
+            }
+            if (args.is_object() && args.contains("notches"))
+                fail("invalid_argument", "notches goes with button wheel");
             const bool         right   = arg_string(args, "button", "left") == "right";
             AutomationRuntime& runtime = ctx.runtime();
             return ToolResult::ok(ctx.run_ui([&runtime, ref, right] {
@@ -295,7 +359,11 @@ void register_gui_tools(CommandCatalog& catalog)
         "read-only field (`read_only`), and with `unsupported` and the control's `class`: a field that holds a "
         "secret (a password, an access code, a key), a checkbox with three states, "
         "and every other kind of element (menu items, notebook tabs, list and table rows, toolbar buttons, colour "
-        "pickers, the 3D canvas, where canvas_click and canvas_drag work; web_set sets a field in a web page). A field bound to a setting settings_set refuses (where a printer is "
+        "pickers, the 3D canvas; web_set sets a field in a web page). An `input` of a panel in the 3D view (kind imgui, class input: "
+        "position_x, rotation_z, size_y ...) is typed into for real: it is clicked, its text selected and typed over, and `commit` "
+        "leaves it or presses Enter; the reply waits for that and has `value_before`, `value` as the field shows it then, and "
+        "`changes` with the undo steps, as canvas_click's. Text the field does not take is `invalid_arguments` and leaves it as it was; "
+        "a field scrolled out of its panel is `not_shown`. A field bound to a setting settings_set refuses (where a printer is "
         "reached, a program to run, a file to load: print_host, host_type, post_process, bed_custom_texture ...) is "
         "refused before anything is queued, with code refused_key, its `key` and `class`, whatever kind of field it "
         "is (text, combo, number, slider, checkbox).",
@@ -309,6 +377,17 @@ void register_gui_tools(CommandCatalog& catalog)
             const std::string  commit  = arg_string(args, "commit", "focus");
             const json         value   = args.is_object() && args.contains("value") ? args["value"] : json();
             AutomationRuntime& runtime = ctx.runtime();
+            // An item of a panel in the 3D view is worked by the mouse and keys of the canvas commands.
+            const bool in_canvas = ctx.run_ui([&runtime, &ref]() -> json {
+                runtime.modals().require_not_held();
+                return runtime.inspector().imgui_target(ref).has_value();
+            }).get<bool>();
+            if (in_canvas) {
+                const std::optional<std::string> text = wanted_text(value);
+                if (!text || value.is_boolean())
+                    fail("invalid_arguments", "Give a string or a number for an input of the 3D view (canvas_click works a checkbox there)");
+                return ctx.call_child("canvas_field_set", {{"ref", ref}, {"text", *text}, {"commit", commit}});
+            }
             return ToolResult::ok(ctx.run_ui([&runtime, ref, value, commit] {
                 // As for a click: inside an open dialog the inspector keeps the change to that dialog; without one
                 // it is a change like any other.
@@ -323,6 +402,44 @@ void register_gui_tools(CommandCatalog& catalog)
     set.guard      = GuardClass::Recover; // as widget_click: a dialog's own fields must take a value
     set.journal    = true;
     catalog.add(set);
+
+    NativeCommand key = inspect_tool(
+        "widget_key", L("Press a key on a control"),
+        "Presses a key on one control by its `ref` from widget_list, as if it had the keyboard; the focus stays where it is and no real "
+        "key is pressed. `key` by kind: a combo box of the app's own kind takes the arrows (the next row), enter or space (opens the "
+        "list), and in a list that filters escape, backspace and a character; page tabs the arrows; a number field up and down; a text field "
+        "up, down, pageup, pagedown and escape; a list the arrows, home, end, pageup, pagedown and escape (`shift` extends the "
+        "selection), and the list of objects also delete and a digit (the filament), which act on the rows selected in the list: "
+        "the selection of the 3D view does not follow the arrows here, object_select sets both. `repeat` holds the key down for that many "
+        "presses. The reply has the value or the selected rows before and after, and `taken: false` when the control uses no such "
+        "key. Refused: Ctrl and Alt combinations, function keys and other shortcuts of the window (`refused_shortcut`), every key on a button, "
+        "checkbox, switch or tab (`unsupported`: widget_click clicks, and refuses what may not be clicked), typing and Enter in a field "
+        "(widget_set does both), a field widget_set refuses (a secret, `refused_key`), an arrow onto a row of a preset list that starts the "
+        "setup wizard (`refused_row`), and what widget_click refuses of any element. canvas_key presses a key in the 3D view.",
+        object_schema({{"ref", prop("string", "The control's ref from widget_list")},
+                       {"key", prop("string", "down, up, left, right, home, end, pageup, pagedown, enter, space, escape, backspace, delete or a character")},
+                       {"shift", prop("boolean", "Hold Shift")},
+                       {"repeat", prop("integer", "Presses before the release, 1 to 50; default 1")}},
+                      {"ref", "key"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string ref    = arg_string(args, "ref");
+            const int         repeat = arg_int(args, "repeat", 1);
+            KeyPress          pressed;
+            std::string       err;
+            if (!parse_key(arg_string(args, "key"), arg_bool(args, "shift", false), false, false, pressed, err))
+                fail("invalid_argument", err);
+            if (repeat < 1 || repeat > kMaxKeyRepeat)
+                fail("invalid_argument", "repeat is 1 to 50");
+            return send_and_read(ctx, [ref, pressed, repeat](UiInspector& inspector, const std::shared_ptr<SentInput>& sent) {
+                return inspector.press_key(ref, pressed, repeat, sent);
+            });
+        });
+    key.group      = "The GUI";
+    key.read_only  = false;
+    key.idempotent = false;
+    key.guard      = GuardClass::Recover; // as widget_click
+    key.journal    = true;
+    catalog.add(key);
 
     answer.group      = "The GUI";
     answer.read_only  = false;

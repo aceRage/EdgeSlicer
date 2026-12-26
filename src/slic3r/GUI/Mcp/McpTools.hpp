@@ -61,7 +61,8 @@ void register_pretend_printer_tools(CommandCatalog& catalog);
 void register_private_hub_tools(CommandCatalog& catalog);
 // Edge: the app's own web pages (WebTools.cpp): web_list, web_read, web_click, web_set, web_scroll, web_wait.
 void register_web_tools(CommandCatalog& catalog);
-// Edge: the pointer in the 3D view (CanvasTools.cpp): canvas_state, canvas_click, canvas_drag.
+// Edge: the pointer and keys in the 3D view (CanvasTools.cpp): canvas_state, canvas_click, canvas_drag, canvas_key, and
+// canvas_field_set, unlisted, for widget_set.
 void register_canvas_tools(CommandCatalog& catalog);
 // What view_set {gizmo} and the canvas commands call a tool of the 3D view, by its GLGizmosManager::EType: "move",
 // "supports", "color"; "none" for Undefined and, the other way, Undefined for a name that is none.

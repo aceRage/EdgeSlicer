@@ -1293,7 +1293,13 @@ public:
     // Edge: agent test mode only, for the canvas commands (Mcp/Tools/CanvasTools.cpp); outside it nothing is sent and
     // the answer is false. A mouse or key event for this canvas with what `state` holds (AgentPointer.hpp).
     bool agent_send_mouse(wxEventType type, const AgentPointer::State& state);
-    bool agent_send_key(int key, bool down, const AgentPointer::State& state);
+    // `taken`: whether the view kept a pressed key to itself; the system sends the character of one it did not keep.
+    bool agent_send_key(int key, bool down, const AgentPointer::State& state, bool* taken = nullptr);
+    bool agent_send_char(int key, int unicode, const AgentPointer::State& state);
+    // One notch of the wheel, away from the hand (+1) or towards it (-1).
+    bool agent_send_wheel(int notch, const AgentPointer::State& state);
+    // The view loses the keyboard focus, as when another window is clicked: a text field of a panel is left.
+    bool agent_leave_focus();
     // What a press at this canvas pixel meets, without moving anything: an icon of a toolbar, else the handle, part or
     // plate the picking would hover (in a painting tool, the surface its brush would touch). ImGui windows are not asked.
     struct AgentProbe

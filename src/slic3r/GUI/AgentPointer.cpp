@@ -13,6 +13,7 @@ struct Shared
     State       state;
     bool        engaged = false;
     bool        input   = false;
+    Held        held;
     DeferredMenu menu;
 };
 
@@ -41,6 +42,17 @@ void let_go()
 {
     shared().state   = State();
     shared().engaged = false;
+    shared().held    = Held();
+}
+
+Held held() { return engaged() ? shared().held : Held(); }
+
+bool hold(const Held& keys)
+{
+    if (!AgentTestMode::enabled())
+        return false;
+    shared().held = keys;
+    return true;
 }
 
 void begin_input()
