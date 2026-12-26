@@ -6,6 +6,7 @@
 #include "MixedFilament.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "NozzleOverride.hpp"
+#include "NozzleProcess.hpp"
 #include "Preset.hpp"
 #include "PrintConfig.hpp"
 
@@ -725,8 +726,13 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
     return moved;
 }
 
-std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group)
+std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group,
+                                        const ConfigBase *full_config)
 {
+    // First: its message also says how to get the filament printed as it was cut.
+    if (full_config != nullptr)
+        if (const std::string mismatch = grouped_extruder_mismatch(config, *full_config, group); !mismatch.empty())
+            return mismatch;
     if (!has_mixed_rack_diameters(config))
         return {};
     const int layers = std::max(1, int(group.get_layer_count()));

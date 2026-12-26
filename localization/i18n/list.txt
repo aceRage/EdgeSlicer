@@ -166,6 +166,7 @@ src/slic3r/Utils/Process.cpp
 src/slic3r/GUI/Jobs/PrintJob.cpp
 src/libslic3r/GCode.cpp
 src/libslic3r/InfillVibration.cpp
+src/libslic3r/GCode/ExtruderReachCheck.cpp
 src/libslic3r/GCode/RequiredPlaceholders.cpp
 src/libslic3r/GCode/SeamPlacer.cpp
 src/libslic3r/GCode/PreciseSeam.cpp
