@@ -826,7 +826,7 @@ std::vector<AgentRegion> AMSDualView::agent_regions() const
         const AmsDual::UnitRef &unit = side.units[hit.unit];
         if (hit.kind == HitKind::UnitIcon) {
             part.kind    = "ams_unit";
-            part.label   = "AMS " + from_u8(unit.ams_id);
+            part.label   = from_u8(AmsDual::is_virtual_slot(unit.ams_id) ? AmsDual::slot_label(unit, 0) : "AMS " + unit.ams_id);
             part.checked = AmsDual::page_of_unit(side, unit.ams_id) == m_page[hit.side] ? 1 : 0;
             out.push_back(part);
             continue;

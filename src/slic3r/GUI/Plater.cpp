@@ -21138,7 +21138,9 @@ void Plater::priv::on_tab_selection_changing(wxBookCtrlEvent& e)
     int old_sel = e.GetOldSelection();
     if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->use_bbl_device_tab() && new_sel == MainFrame::tpMonitor &&
         wxGetApp().app_config->get("use_new_connect") != "true") {
-        if (!wxGetApp().getAgent()) {
+        // A test copy never has the network plug-in; its pretend printer (PretendPrinter.hpp) needs none.
+        const DeviceManager* dev = wxGetApp().getDeviceManager();
+        if (!wxGetApp().getAgent() && !(dev && dev->pretend_printer())) {
             e.Veto();
             BOOST_LOG_TRIVIAL(info) << boost::format("skipped tab switch from %1% to %2%, lack of network plugins") % old_sel % new_sel;
             if (q) {

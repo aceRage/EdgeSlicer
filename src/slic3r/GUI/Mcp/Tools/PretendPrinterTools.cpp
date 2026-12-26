@@ -74,9 +74,10 @@ void deliver(MachineObject& obj, const json& message)
         wxGetApp().sidebar().load_ams_list(obj.dev_id, &obj);
 }
 
-json tray_json(AmsTray& tray)
+// An external spool has no sensor: it counts as loaded once a filament was named for it.
+json tray_json(const AmsTray& tray, bool external)
 {
-    json out{{"slot_id", tray.id}, {"loaded", tray.is_exists}};
+    json out{{"slot_id", tray.id}, {"loaded", external ? !tray.type.empty() : tray.is_exists}};
     if (!tray.type.empty())
         out["type"] = tray.type;
     if (!tray.color.empty())
@@ -121,7 +122,7 @@ json state_json(DeviceManager& dev)
             json slots = json::array();
             for (auto& [slot, tray] : ams->trayList)
                 if (tray != nullptr)
-                    slots.push_back(tray_json(*tray));
+                    slots.push_back(tray_json(*tray, false));
             units.push_back({{"ams_id", id}, {"type", ams->type}, {"extruder", ams->nozzle}, {"slots", std::move(slots)}});
         }
         json temps = json::array();
@@ -129,9 +130,9 @@ json state_json(DeviceManager& dev)
             temps.push_back({{"extruder", e.id}, {"now", e.temp}, {"target", e.target_temp}});
         json spools = json::array();
         if (obj->ams_support_virtual_tray)
-            spools.push_back(tray_json(obj->vt_tray));
-        for (AmsTray& tray : obj->vir_slots)
-            spools.push_back(tray_json(tray));
+            spools.push_back(tray_json(obj->vt_tray, true));
+        for (const AmsTray& tray : obj->vir_slots)
+            spools.push_back(tray_json(tray, true));
         out["printer"] = {{"sample", sample != nullptr ? sample->key : ""},
                           {"origin", sample != nullptr ? sample->origin : ""},
                           {"name", obj->dev_name},
@@ -249,9 +250,10 @@ void register_pretend_printer_tools(CommandCatalog& catalog)
         "commands. It has no connection of any kind: what the app would send it is refused and listed in `commands` "
         "(would_have_sent, count, detail), camera and storage are refused, and nothing about it is saved. The Device tab "
         "comes to the front if a Bambu printer preset is selected (vendor_list, preset_add_system, preset_select); without "
-        "one `device_page` is false and only the sidebar has it. Then `widget_list {query:\"ams_slot\"}` lists the slots "
-        "and `widget_click` on an ams_slot_edit opens the slot's dialog: `app_wait {for:\"dialog\"}`, `widget_list "
-        "{target:\"dialog\"}`. The Prepare tab's plate arrangement leaves a pretend printer out.",
+        "one `device_page` is false and only the sidebar has it. Then `widget_list {query:\"ams_slot\"}` lists the slots, "
+        "`{query:\"ams_slot_edit\"}` their pencils (a click opens the slot's dialog: `app_wait {for:\"dialog\"}`, "
+        "`widget_list {target:\"dialog\"}`) and `{query:\"ams_unit\"}` the pages of a two-extruder or AMS 3H panel. The "
+        "Prepare tab's plate arrangement leaves a pretend printer out.",
         object_schema({{"sample", enum_prop({"x1c", "h2d", "h3c"}, "Which printer")}}, {"sample"}), load));
     catalog.add(change_tool(
         "pretend_printer_report", L("Send a report from the pretend printer"), "The GUI",
