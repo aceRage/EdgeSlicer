@@ -1,4 +1,5 @@
 #include "MixedGradientStopsEditor.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include "GUI_App.hpp"
 #include "I18N.hpp"
@@ -381,7 +382,7 @@ void MixedGradientStopsEditor::on_right_down(wxMouseEvent &evt)
         normalize_mixed_gradient_stops(m_stops, m_curves);
         notify_changed();
     }, id_spread);
-    PopupMenu(&menu, evt.GetPosition());
+    popup_menu(this, &menu, evt.GetPosition());
 }
 
 void MixedGradientStopsEditor::on_motion(wxMouseEvent &evt)

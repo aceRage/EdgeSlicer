@@ -1,6 +1,12 @@
 #include "libslic3r/AsciiCtype.hpp"
 #include "ModalTracker.hpp"
 
+#include "McpPaths.hpp"
+#include "McpSettingRules.hpp"
+#include "MenuWalk.hpp"
+#include "UiInvoker.hpp"
+#include "slic3r/GUI/CommandTypes.hpp"
+
 #include "libslic3r/AgentTestMode.hpp"
 
 #include <wx/anybutton.h>
@@ -8,10 +14,14 @@
 #include <wx/dialog.h>
 #include <wx/dirdlg.h>
 #include <wx/event.h>
+#include <wx/evtloop.h>
+#include <wx/filefn.h>
 #include <wx/filedlg.h>
 #include <wx/fontdlg.h>
+#include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/string.h>
+#include <wx/textentry.h>
 #include <wx/utils.h>
 #include <wx/window.h>
 
@@ -43,9 +53,46 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 
 using nlohmann::json;
 
-ModalTracker::ModalTracker() { Register(); }
+ModalTracker::ModalTracker()
+{
+    Register();
+    AgentMenu::set_host(this);
+}
 
-ModalTracker::~ModalTracker() { Unregister(); }
+ModalTracker::~ModalTracker()
+{
+    release_holds(true);
+    *m_alive = false;
+    if (AgentMenu::host() == this)
+        AgentMenu::set_host(nullptr);
+    Unregister();
+}
+
+wxDialog* ModalTracker::top() const
+{
+    for (auto it = m_stack.rbegin(); it != m_stack.rend(); ++it)
+        if (it->dialog != nullptr)
+            return it->dialog;
+    return nullptr;
+}
+
+bool ModalTracker::any_real_dialog() const
+{
+    return std::any_of(m_stack.begin(), m_stack.end(), [](const Entry& entry) { return entry.hold == nullptr; });
+}
+
+std::size_t ModalTracker::holds() const
+{
+    return std::size_t(std::count_if(m_stack.begin(), m_stack.end(), [](const Entry& entry) { return entry.hold != nullptr; }));
+}
+
+void ModalTracker::require_not_held() const
+{
+    if (!held())
+        return;
+    const json dialogs = snapshot();
+    throw ToolFailure(open_dialog_message(dialogs), {{"code", m_stack.back().dialog == nullptr ? "menu_open" : "picker_open"}, {"dialogs", dialogs}});
+}
 
 std::uint64_t ModalTracker::serial(const wxDialog* dialog) const
 {
@@ -61,36 +108,257 @@ std::vector<wxDialog*> ModalTracker::stack() const
 {
     std::vector<wxDialog*> out;
     for (const Entry& entry : m_stack)
-        out.push_back(entry.dialog);
+        if (entry.dialog != nullptr)
+            out.push_back(entry.dialog);
     return out;
 }
+
+FileRefusal purpose_refusal(const AgentPicker::Purpose& purpose)
+{
+    using Kind = AgentPicker::Purpose::Kind;
+    if (purpose.kind == Kind::Setting)
+        if (const std::string cls = refused_write_class(purpose.what); !cls.empty())
+            return {"refused_key", "The file picked here becomes the setting " + purpose.what + ", which no command sets: " + refused_class_reason(cls)};
+    if (purpose.kind == Kind::Program)
+        return {"refused_file", "No command picks a file here: it is " + purpose.what + ". Cancel it"};
+    return {};
+}
+
+namespace {
+
+std::string picker_text(const wxString& text) { return std::string(text.ToUTF8().data()); }
+
+const char* mode_name(PickerInfo::Mode mode)
+{
+    return mode == PickerInfo::Mode::Open ? "open" : mode == PickerInfo::Mode::Save ? "save" : "folder";
+}
+
+json picker_json(const PickerInfo& info)
+{
+    json out{{"mode", mode_name(info.mode)}, {"multiple", info.multiple}, {"directory", info.directory}};
+    if (!info.message.empty())
+        out["message"] = info.message;
+    if (info.mode != PickerInfo::Mode::Folder) {
+        out["file_name"] = info.file_name;
+        json types       = json::array();
+        for (const PickerFilter& filter : info.filters)
+            types.push_back({{"label", filter.label}, {"patterns", filter.patterns}});
+        out["filters"] = std::move(types);
+    }
+    if (const FileRefusal refusal = purpose_refusal(info.purpose))
+        out["refused"] = refusal.message;
+    return out;
+}
+
+// What a picker asks for, read from the dialog wx was told to show.
+PickerInfo picker_info(wxDialog& dialog)
+{
+    PickerInfo info;
+    info.title   = picker_text(dialog.GetTitle());
+    info.purpose = AgentPicker::purpose();
+    if (auto* folder = dynamic_cast<wxDirDialog*>(&dialog)) {
+        info.mode      = PickerInfo::Mode::Folder;
+        info.message   = picker_text(folder->GetMessage());
+        info.directory = folder->HasFlag(wxDD_MULTIPLE) ? std::string() : picker_text(folder->GetPath());
+        return info;
+    }
+    auto& file     = dynamic_cast<wxFileDialog&>(dialog);
+    info.mode      = file.HasFdFlag(wxFD_SAVE) ? PickerInfo::Mode::Save : PickerInfo::Mode::Open;
+    info.multiple  = file.HasFdFlag(wxFD_MULTIPLE);
+    info.message   = picker_text(file.GetMessage());
+    info.directory = picker_text(file.GetDirectory());
+    // GetFilename() answers nothing for a picker of several files, whose default name does not matter.
+    info.file_name = info.multiple ? std::string() : picker_text(file.GetFilename());
+    wxArrayString labels, patterns;
+    wxParseCommonDialogsFilter(file.GetWildcard(), labels, patterns);
+    for (std::size_t i = 0; i < patterns.size(); ++i)
+        info.filters.push_back({picker_text(i < labels.size() ? labels[i] : patterns[i]), split_patterns(picker_text(patterns[i]))});
+    return info;
+}
+
+// Hands the checked answer to the dialog, then reads it back: a dialog that gives its opener another path than the
+// checked one is cancelled.
+bool give_answer(wxDialog& dialog, const PickerInfo& info, const std::vector<std::string>& paths, int filter)
+{
+    const wxString first = wxString::FromUTF8(paths.front().c_str());
+    const auto     same  = [&paths](const wxString& got) {
+        return path_compare_key(path_from_utf8(picker_text(got))) == path_compare_key(path_from_utf8(paths.front()));
+    };
+    if (auto* folder = dynamic_cast<wxDirDialog*>(&dialog)) {
+        folder->SetPath(first);
+        return !folder->HasFlag(wxDD_MULTIPLE) && same(folder->GetPath());
+    }
+    auto& file = dynamic_cast<wxFileDialog&>(dialog);
+    file.SetPath(first);
+    if (filter >= 0 && filter < int(info.filters.size()))
+        file.SetFilterIndex(filter);
+    wxArrayString all;
+    for (const std::string& path : paths)
+        all.Add(wxString::FromUTF8(path.c_str()));
+    AgentPicker::set_picked_paths(file, all);
+    return info.multiple || (same(file.GetPath()) && same(file.GetDirectory() + wxFILE_SEP_PATH + file.GetFilename()));
+}
+
+} // namespace
 
 json ModalTracker::snapshot() const
 {
     json out = json::array();
     for (const Entry& entry : m_stack) {
+        if (entry.dialog == nullptr) {
+            json      menu{{"id", entry.serial}, {"title", ""}, {"class", "wxMenu"}, {"shown", true}, {"native", false},
+                           {"buttons", json::array()}, {"menu", true}};
+            wxWindow* from = entry.hold->window.get();
+            if (from != nullptr) {
+                menu["opened_by"] = {{"class", class_name(from)}};
+                if (const std::string label = picker_text(wxStripMenuCodes(from->GetLabel())); !label.empty() && dynamic_cast<wxTextEntry*>(from) == nullptr)
+                    menu["opened_by"]["label"] = label;
+            }
+            out.push_back(std::move(menu));
+            continue;
+        }
         const wxClassInfo* info = entry.dialog->GetClassInfo();
-        out.push_back({{"id", entry.serial},
-                       {"title", std::string(entry.dialog->GetTitle().ToUTF8().data())},
-                       {"class", info != nullptr ? std::string(wxString(info->GetClassName()).ToUTF8().data()) : std::string()},
-                       {"shown", entry.dialog->IsShown()},
-                       {"native", is_native_dialog(entry.dialog)},
-                       {"buttons", dialog_buttons(entry.dialog)}});
+        json               line{{"id", entry.serial},
+                                {"title", picker_text(entry.dialog->GetTitle())},
+                                {"class", info != nullptr ? picker_text(info->GetClassName()) : std::string()},
+                                {"shown", entry.hold != nullptr || entry.dialog->IsShown()},
+                                {"native", entry.hold == nullptr && is_native_dialog(entry.dialog)},
+                                {"buttons", dialog_buttons(entry.dialog)}};
+        if (entry.hold != nullptr) {
+            line["buttons"] = json::array({{{"id", int(wxID_CANCEL)}, {"label", "Cancel"}, {"enabled", true}}});
+            line["picker"]  = picker_json(entry.hold->picker);
+        }
+        out.push_back(std::move(line));
     }
     return out;
 }
 
-int ModalTracker::Enter(wxDialog* dialog)
+// ---- held pickers and menus -------------------------------------------------------------------
+
+bool ModalTracker::run_hold(Hold& hold, wxDialog* dialog)
 {
-    // A file or folder picker never opens in a test copy: it is cancelled, as a person's Cancel would, and the
-    // refusal is counted and logged like every other cut of agent test mode. The check is of the dialog's class,
-    // so it holds for every picker, whatever opened it.
-    if (is_picker(dialog)) {
-        ++m_pickers_refused;
-        Slic3r::AgentTestMode::refuse("opening a file or folder picker");
-        BOOST_LOG_TRIVIAL(warning) << "MCP: a picker was cancelled as it opened: " << dialog->GetTitle().ToUTF8().data();
+    if (m_no_more_holds)
+        return true; // unanswered: cancelled
+    const std::shared_ptr<bool> alive  = m_alive;
+    const std::uint64_t         serial = m_next++;
+    hold.picker.serial                 = serial;
+    m_stack.push_back({dialog, serial, &hold});
+    AgentMenu::set_holding(+1);
+    const auto leave = [this, alive, serial] {
+        AgentMenu::set_holding(-1);
+        if (!*alive)
+            return;
+        m_stack.erase(std::remove_if(m_stack.begin(), m_stack.end(), [serial](const Entry& e) { return e.serial == serial; }), m_stack.end());
+        publish();
+    };
+    publish();
+    try {
+        wxGUIEventLoop loop;
+        hold.loop = &loop;
+        // One run: a loop something else ended counts as no answer, as when the system's own menu is taken away.
+        loop.Run();
+        hold.loop = nullptr;
+    } catch (...) {
+        hold.loop = nullptr;
+        leave();
+        throw;
+    }
+    leave();
+    return *alive;
+}
+
+void ModalTracker::answer(Hold& hold)
+{
+    hold.answered = true;
+    // Not Exit(): a loop that runs inside this one may be the active one now.
+    if (hold.loop != nullptr)
+        hold.loop->ScheduleExit();
+}
+
+int ModalTracker::hold_picker(wxDialog& dialog)
+{
+    AgentPicker::forget_picked_paths();
+    Hold hold;
+    hold.picker = picker_info(dialog);
+    BOOST_LOG_TRIVIAL(info) << "MCP: a " << mode_name(hold.picker.mode) << " picker waits for an answer: " << hold.picker.title;
+    if (!run_hold(hold, &dialog) || !hold.answered || hold.paths.empty())
+        return wxID_CANCEL;
+    if (!give_answer(dialog, hold.picker, hold.paths, hold.filter)) {
+        AgentPicker::forget_picked_paths();
+        BOOST_LOG_TRIVIAL(warning) << "MCP: a picker did not take the checked path and was cancelled";
         return wxID_CANCEL;
     }
+    return wxID_OK;
+}
+
+wxMenuItem* ModalTracker::hold_menu(wxWindow& window, wxMenu& menu)
+{
+    if (!Slic3r::AgentTestMode::enabled())
+        return nullptr;
+    Hold hold;
+    hold.menu   = &menu;
+    hold.window = &window;
+    if (!run_hold(hold, nullptr) || !hold.answered || hold.entry.empty() || hold.window.get() == nullptr)
+        return nullptr;
+    // Looked up again: what ran in the loop may have changed the menu since the entry was picked.
+    return find_menu_item_by_path(menu, hold.entry);
+}
+
+std::optional<PickerInfo> ModalTracker::picker() const
+{
+    if (!held() || m_stack.back().dialog == nullptr || m_stack.back().hold->answered)
+        return std::nullopt;
+    return m_stack.back().hold->picker;
+}
+
+bool ModalTracker::answer_picker(std::uint64_t serial, std::vector<std::string> paths, int filter)
+{
+    if (!Slic3r::AgentTestMode::enabled() || !picker() || m_stack.back().serial != serial)
+        return false;
+    Hold& hold  = *m_stack.back().hold;
+    hold.paths  = std::move(paths);
+    hold.filter = filter;
+    answer(hold);
+    return true;
+}
+
+wxMenu* ModalTracker::menu() const
+{
+    return held() && m_stack.back().dialog == nullptr && !m_stack.back().hold->answered ? m_stack.back().hold->menu : nullptr;
+}
+
+wxWindow* ModalTracker::menu_window() const { return menu() != nullptr ? m_stack.back().hold->window.get() : nullptr; }
+
+bool ModalTracker::answer_menu(std::uint64_t serial, std::string path)
+{
+    if (!Slic3r::AgentTestMode::enabled() || menu() == nullptr || m_stack.back().serial != serial)
+        return false;
+    Hold& hold = *m_stack.back().hold;
+    hold.entry = std::move(path);
+    answer(hold);
+    return true;
+}
+
+std::size_t ModalTracker::release_holds(bool for_good)
+{
+    m_no_more_holds = m_no_more_holds || for_good;
+    std::size_t count = 0;
+    for (auto it = m_stack.rbegin(); it != m_stack.rend(); ++it)
+        if (it->hold != nullptr) {
+            it->hold->paths.clear();
+            it->hold->entry.clear();
+            answer(*it->hold);
+            ++count;
+        }
+    return count;
+}
+
+int ModalTracker::Enter(wxDialog* dialog)
+{
+    // A file or folder picker is never drawn in a test copy: a command answers it, or cancels it. The check is of the
+    // dialog's class, so it holds for every picker, whatever opened it.
+    if (is_picker(dialog) && Slic3r::AgentTestMode::enabled())
+        return hold_picker(*dialog);
     m_stack.push_back({dialog, m_next++});
     // Before the dialog's loop starts: a system message box holds the UI thread from here on some platforms.
     publish();

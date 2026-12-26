@@ -1,4 +1,5 @@
 #include "FavoriteFilamentsUI.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "FavoriteFilaments.hpp"
 
 #include "GUI_App.hpp"
@@ -240,7 +241,7 @@ FavoriteComboList::FavoriteComboList(wxWindow *combo, std::function<void()> on_r
         if (entry < 0) { e.Skip(); return; }
         wxMenu menu;
         append_toggle_item(menu, m_entries[entry].key);
-        m_window->PopupMenu(&menu);
+        popup_menu(m_window, &menu);
     });
     m_subscription = subscribe([this, alive]() {
         if (alive.expired())

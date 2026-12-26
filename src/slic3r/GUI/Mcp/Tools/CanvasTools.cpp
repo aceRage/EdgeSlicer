@@ -832,6 +832,7 @@ void let_go_of(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gesture&
                 send_keys(*run, g, false);
         }
         AgentPointer::end_input();
+        AgentPointer::take_deferred_menu(); // a gesture that failed opens none
         run->window.Release(); // on the UI thread, where the window keeps its list of such references
         run->released = true;
     });
@@ -1019,7 +1020,7 @@ ToolResult reply_to(ToolContext& ctx, const std::shared_ptr<Run>& run, const Ges
     int                quiet = 0;
     for (int waited = 0; waited < 20000 && !settled && !dialog && !ctx.cancelled(); waited += 30) {
         const json now = ctx.observe_ui([run, &runtime]() -> json {
-            if (runtime.modals().top() != nullptr)
+            if (runtime.modals().any_open())
                 return {{"dialog", true}};
             GLCanvas3D* canvas = run->window.get() != nullptr && shown_canvas() == run->canvas ? run->canvas : nullptr;
             if (canvas == nullptr)
@@ -1061,9 +1062,13 @@ ToolResult reply_to(ToolContext& ctx, const std::shared_ptr<Run>& run, const Ges
                 undo["top"] = after.undo_label;
             reply["undo"] = undo;
         }
-        if (const std::string menu = AgentPointer::take_suppressed_menu(); !menu.empty())
-            reply["menu_suppressed"] = menu;
         AgentPointer::end_input();
+        // The right-click menu the gesture asked for opens now that the gesture is over: it waits for menu_choose, and
+        // this command must not wait with it.
+        if (AgentPointer::DeferredMenu menu = AgentPointer::take_deferred_menu(); menu.open) {
+            reply["menu"] = menu.name;
+            wxGetApp().CallAfter(std::move(menu.open));
+        }
         run->window.Release();
         reply["settled"] = settled;
         if (dialog)
@@ -1142,7 +1147,7 @@ const char* const kReplyHelp =
     "triangle_count, area and box; selection; camera; tool), `undo` the steps added. ";
 const char* const kRefusalHelp =
     "Refused before anything is sent: `outside_view`, `hidden` (with covered_by), `under_panel`, `not_on_surface` (with the nearest point), "
-    "`no_such_handle`, `slicing`, `not_shown`. A right-click menu is not opened: `menu_suppressed` names it (object_menu lists an object's). No real "
+    "`no_such_handle`, `slicing`, `not_shown`. A right-click opens the view's menu: `menu` names it, menu_list reads it and menu_choose answers it. No real "
     "pointer moves and no real key is pressed.";
 
 } // namespace

@@ -15,6 +15,7 @@
 #include "wx/numformatter.h"
 #include "Widgets/Label.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "GUI_App.hpp"
@@ -508,6 +509,18 @@ SearchItem::SearchItem(wxWindow *parent, wxString text, int index, SearchDialog*
     Bind(wxEVT_PAINT, &SearchItem::OnPaint, this);
 }
 
+std::vector<GUI::AgentRegion> SearchItem::agent_regions() const
+{
+    GUI::AgentRegion row;
+    row.kind  = "search_result";
+    row.label = m_text;
+    row.label.Replace("<b>", "");
+    row.label.Replace("</b>", "");
+    row.rect = wxRect(GetClientSize());
+    row.at   = wxPoint(row.rect.width / 2, row.rect.height / 2);
+    return {row};
+}
+
 wxSize SearchItem::DrawTextString(wxDC &dc, const wxString &text, const wxPoint &pt, bool bold)
 {
     if (bold) {
@@ -686,6 +699,9 @@ SearchDialog::SearchDialog(OptionsSearcher *searcher, Preset::Type type, wxWindo
         CallAfter([this] { m_search_item_tag->SetFocus(); });
     });
 
+    if (AgentTestMode::enabled())
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { Die(); });
+
     // scroll window
     m_scrolledWindow = new ScrolledWindow(m_client_panel, wxID_ANY, wxDefaultPosition, wxSize(POPUP_WIDTH * em - (em + em /2), POPUP_HEIGHT * em), wxVSCROLL, 6, 6);
     m_scrolledWindow->SetMarginColor(m_bg_colour);
@@ -763,6 +779,10 @@ void SearchDialog::OnDismiss() { }
 
 void SearchDialog::Dismiss()
 {
+    // Edge: agent test mode: a copy on a hidden desktop never has the focus, which would close the list as it opens. A
+    // picked row or a close (window_set) ends it.
+    if (AgentTestMode::enabled() && search_line->IsShownOnScreen())
+        return;
     auto pos = wxGetMousePosition();
     auto focus_window = wxWindow::FindFocus();
     if (!focus_window)

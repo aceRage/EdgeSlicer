@@ -205,6 +205,8 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
 TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")
 {
     CHECK(check("window_set", R"({"state": "maximized"})").empty());
+    CHECK(check("window_set", R"({"target": "w3", "state": "closed"})").empty());
+    CHECK_FALSE(check("window_set", R"({"target": "w3", "state": "gone"})").empty());
     CHECK(check("window_set", R"({"state": "normal"})").empty());
     CHECK(check("window_set", R"({"state": "minimized"})").empty());
     CHECK(check("window_set", R"({"target": "main", "width": 1280, "height": 800})").empty());

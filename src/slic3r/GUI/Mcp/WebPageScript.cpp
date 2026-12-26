@@ -27,7 +27,7 @@ const char* const kScriptHead = R"JS((function (req) {
     Object.defineProperty(window, KEY, { value: S });
     new MutationObserver(function () { S.rev++; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     // A script box (confirm, alert, prompt) would hold the page until somebody answered it, and nobody can here. It is
-    // answered as a file picker is in a test copy: cancelled, and reported.
+    // answered in a test copy: cancelled, and reported.
     ['confirm', 'alert', 'prompt'].forEach(function (kind) {
       window[kind] = function (text) {
         S.boxes.push({ kind: kind, text: String(text === undefined ? '' : text).slice(0, 300) });
@@ -240,7 +240,7 @@ const char* const kScriptTail = R"JS(
   function target(el) { return { role: roleOf(el, true), name: nameOf(el) }; }
 
   function click(el) {
-    if (el.tagName === 'INPUT' && el.type === 'file') return refuse('unsupported', 'A file field opens a file picker, which a test copy cancels');
+    if (el.tagName === 'INPUT' && el.type === 'file') return refuse('unsupported', 'A file field in a page opens a file picker of the web view, which a test copy does not answer');
     if (disabled(el)) return refuse('disabled', 'That element is disabled');
     var no = reach(el);
     if (no) return no;

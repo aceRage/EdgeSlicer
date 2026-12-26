@@ -8,6 +8,7 @@
 // Every setter does nothing and answers false outside agent test mode, so for everybody else engaged() is false and
 // the wrappers read the system as before. UI thread only. No wx here, so tests can use it without a window.
 
+#include <functional>
 #include <string>
 
 namespace Slic3r { namespace GUI { namespace AgentPointer {
@@ -30,12 +31,18 @@ bool         set(const State& state);
 // The real pointer takes over again: a person pressed a button in the view of a test copy they have in front of them.
 void let_go();
 
-// While input is on its way no context menu is opened: a native menu runs a loop of its own that no command can
-// answer. The canvas's right-click menu asks menu_suppressed() with its name; the command reports it.
-void        begin_input();
-void        end_input();
-bool        input_active();
-bool        menu_suppressed(const std::string& menu); // true: do not open it
-std::string take_suppressed_menu();                   // the last one since begin_input(), then forgotten
+// While input is on its way no context menu is opened: the menu waits for an answer (AgentMenu.hpp), and the command that
+// clicked would wait with it. The canvas's right-click menu asks defer_menu() with its name and what opens it; the
+// command takes it once its gesture is over.
+struct DeferredMenu
+{
+    std::string           name; // "plate", "object" ...
+    std::function<void()> open;
+};
+void         begin_input();
+void         end_input();
+bool         input_active();
+bool         defer_menu(std::string name, std::function<void()> open); // true: do not open it now
+DeferredMenu take_deferred_menu(); // the last one since begin_input(), then forgotten
 
 }}} // namespace Slic3r::GUI::AgentPointer

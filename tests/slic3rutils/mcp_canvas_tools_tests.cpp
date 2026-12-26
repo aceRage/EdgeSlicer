@@ -112,6 +112,22 @@ TEST_CASE("canvas commands: one reads, two change, and their arguments are valid
     CHECK_FALSE(validate_arguments(tool("canvas_click").input_schema, json::parse(R"({"at": {"x": 1, "y": 2, "z": 3}})")).empty());
 }
 
+TEST_CASE("window_set closes a window in agent test mode only", "[Mcp][McpReach][AgentTestMode]")
+{
+    const json args{{"target", "w3"}, {"state", "closed"}};
+    {
+        AgentTestMode::ScopedForTests off(false);
+        NoUi                          ctx;
+        CHECK(code_of("window_set", args, ctx) == "not_test_mode");
+        CHECK(ctx.ui_calls == 0);
+    }
+    AgentTestMode::ScopedForTests on;
+    NoUi                          ctx;
+    CHECK(code_of("window_set", json{{"state", "closed"}}, ctx) == "invalid_argument"); // main is app_quit's
+    CHECK(code_of("window_set", json{{"target", "w3"}, {"state", "closed"}, {"x", 1}, {"y", 1}}, ctx) == "invalid_argument");
+    CHECK(ctx.ui_calls == 0);
+}
+
 TEST_CASE("canvas commands: refused outside agent test mode, before anything else", "[Mcp][McpCanvas][AgentTestMode]")
 {
     for (const char* name : {"canvas_state", "canvas_click", "canvas_drag"}) {
@@ -187,8 +203,8 @@ TEST_CASE("simulated pointer: nothing takes hold outside agent test mode", "[Mcp
     CHECK_FALSE(AgentPointer::engaged());
     AgentPointer::begin_input();
     CHECK_FALSE(AgentPointer::input_active());
-    CHECK_FALSE(AgentPointer::menu_suppressed("object")); // the right-click menu opens
-    CHECK(AgentPointer::take_suppressed_menu().empty());
+    CHECK_FALSE(AgentPointer::defer_menu("object", [] {})); // the right-click menu opens
+    CHECK_FALSE(AgentPointer::take_deferred_menu().open);
 }
 
 TEST_CASE("simulated pointer: it answers for keys and button only while it stands in", "[Mcp][McpCanvas][AgentTestMode]")
@@ -204,11 +220,17 @@ TEST_CASE("simulated pointer: it answers for keys and button only while it stand
         CHECK(canvas_left_button_down());
 
         AgentPointer::begin_input();
-        CHECK(AgentPointer::menu_suppressed("plate"));
-        CHECK(AgentPointer::take_suppressed_menu() == "plate");
-        CHECK(AgentPointer::take_suppressed_menu().empty());
+        int opened = 0;
+        CHECK(AgentPointer::defer_menu("plate", [&opened] { ++opened; }));
+        const AgentPointer::DeferredMenu menu = AgentPointer::take_deferred_menu();
+        CHECK(menu.name == "plate");
+        CHECK(opened == 0); // the command opens it once its gesture is over
+        REQUIRE(menu.open);
+        menu.open();
+        CHECK(opened == 1);
+        CHECK_FALSE(AgentPointer::take_deferred_menu().open);
         AgentPointer::end_input();
-        CHECK_FALSE(AgentPointer::menu_suppressed("plate"));
+        CHECK_FALSE(AgentPointer::defer_menu("plate", [] {}));
     }
     {
         AgentTestMode::ScopedForTests off(false); // a state left over from the mode is not used

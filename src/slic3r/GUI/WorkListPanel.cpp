@@ -1,4 +1,5 @@
 #include "WorkListPanel.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 
 #include "GUI.hpp"
 #include "GcodeArchive.hpp"
@@ -335,7 +336,7 @@ void WorkListPanel::add_files(const std::string& printer_id)
     const long long ms     = (long long) std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     wxArrayString   picked;
     if (answer == wxID_OK)
-        dlg.GetPaths(picked);
+        AgentPicker::picked_paths(dlg, picked);
     std::vector<std::string> paths;
     for (const wxString& p : picked) paths.push_back(into_u8(p));
     BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): picker " << (answer == wxID_OK ? "OK" : "cancelled") << " after " << ms

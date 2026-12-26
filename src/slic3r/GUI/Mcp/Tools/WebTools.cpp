@@ -190,6 +190,7 @@ PageReply run_in_page(ToolContext& ctx, const std::string& view, json request, b
                                   {{"code", "dialog_open"}, {"dialogs", runtime.modals().snapshot()}});
             if (!web.IsShownOnScreen())
                 fail("not_shown", "That page is not on screen: open its tab or window first");
+            runtime.modals().require_not_held();
             runtime.core().guard_input_target(modal != nullptr);
         }
         const std::string url     = address_of(web);
@@ -302,7 +303,7 @@ void register_web_tools(CommandCatalog& catalog)
         "password, an access code, a token or a key says (secret) and no value, and addresses, tokens and serial numbers "
         "in the text are [masked]. A frame is named, never read. `query` keeps the lines that contain it; `under` reads "
         "below one element. The reply's `revision` is for web_wait. `script_boxes`: what the page asked by confirm(), "
-        "alert() or prompt(); each was cancelled at once, as a file picker is in a test copy.",
+        "alert() or prompt(); each was cancelled at once.",
         object_schema({{"view", prop("string", kViewHelp)},
                        {"under", prop("string", "Read only below this element's ref")},
                        {"query", prop("string", "Keep only lines that contain this text")},

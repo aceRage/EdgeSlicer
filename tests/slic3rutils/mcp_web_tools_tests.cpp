@@ -27,6 +27,7 @@
 #include <functional>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -231,6 +232,26 @@ TEST_CASE("web page commands: a caller's words reach the page as data only", "[M
         CHECK(code.find(never) == std::string::npos);
     }
     CHECK(code.find("innerHTML") == std::string::npos);
+}
+
+// An apostrophe in one of the script's messages ends its string, and then no page can be read or clicked at all.
+// tests/phone/mcp_web_pages_gate.js runs the script; this catches the slip without a browser.
+TEST_CASE("web page commands: the script's strings are closed on their line", "[Mcp][McpWeb]")
+{
+    std::istringstream lines(page_script(json::object()));
+    for (std::string line; std::getline(lines, line);) {
+        int quotes = 0;
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            if (line[i] == '\\')
+                ++i; // an escaped character, in a string or a pattern
+            else if (line.compare(i, 2, "//") == 0 && (i == 0 || line[i - 1] == ' '))
+                break; // a comment
+            else if (line[i] == '\'')
+                ++quotes;
+        }
+        INFO(line);
+        CHECK(quotes % 2 == 0);
+    }
 }
 
 TEST_CASE("web page commands: secrets in a page's text are masked", "[Mcp][McpWeb]")

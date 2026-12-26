@@ -483,6 +483,9 @@ ToolResult McpCore::run(const NativeCommand& def, const nlohmann::json& args, co
             if (ui_held)
                 note += "Until it closes, tools that need the UI thread fail. ";
             note += "Once it is answered, `app_wait {for:\"job\", job:\"" + job + "\"}`.";
+        } else if (!dialogs.empty() && (dialogs.back().value("menu", false) || dialogs.back().contains("picker"))) {
+            note = std::string("The call goes on once this is answered; do not retry it. ") + open_dialog_message(dialogs) +
+                   ", then `app_wait {for:\"job\", job:\"" + job + "\"}`.";
         } else {
             note = "The call is waiting on a dialog and continues after it closes; do not retry it. "
                    "Answer the dialog (`widget_list`, `dialog_answer`), then `app_wait {for:\"job\", job:\"" + job + "\"}`.";

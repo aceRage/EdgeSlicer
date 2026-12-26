@@ -23,6 +23,7 @@ add_executable(${_TEST_NAME}_tests
     test_mcp_local_file.cpp
     test_mcp_image.cpp
     test_mcp_paths.cpp
+    test_mcp_picker_rules.cpp
     test_mcp_protocol.cpp
     test_mcp_reach.cpp
     test_mcp_replay.cpp

@@ -52,19 +52,19 @@ class ModalTracker;
 // with the slices that list them. ImGuiItem is listed so widget_list can name canvas controls; click and set refuse it.
 struct UiTarget
 {
-    enum class Kind { Window, MenuItem, Row, Tool, ImGuiItem };
+    enum class Kind { Window, MenuItem, Row, Tool, ImGuiItem, Region };
     Kind                kind = Kind::Window;
     wxWeakRef<wxWindow> window;       // Window: the window; MenuItem: the frame; Row: the list; Tool: the toolbar; ImGuiItem: the canvas
     int                 tool_id = -1; // Tool: the button's id in its toolbar
     int                 menu_id = -1; // MenuItem
     std::string         menu_path;    // "File>Export>Export G-code"
-    std::string         name;         // Window: the text of the notebook page `page`; ImGuiItem: the recorded name
+    std::string         name;         // Window: the text of the notebook page `page`; ImGuiItem: the recorded name; Region: "kind:label"
     int                 page = -1;    // Window: a page of the notebook `window`
     GLCanvas3D*         canvas = nullptr; // ImGuiItem
     unsigned            imgui_id = 0;     // ImGuiItem
     // Row: the labels from the top of the list down to the row, and which of the rows with those labels.
     std::vector<std::string> row_path;
-    int                      row_twin = 0;
+    int                      row_twin = 0; // Region: which of the parts with that kind and label
     // How to find it again in another session: {class, label?, name?, within?}, {option}, {menu}, {tab, within?}
     // or {row, within?}.
     nlohmann::json locator;
@@ -121,6 +121,11 @@ public:
     // a stale ref, an element that is hidden, disabled or hidden from automation, and any other kind.
     nlohmann::json click(const std::string& ref);
 
+    // A right-click on what `ref` stands for: a window, or a part of one that paints itself (AgentRegions.hpp). Its own
+    // handlers get the press, the release and, when they take neither, the request for a context menu, queued as a click
+    // is. A menu it opens is held (ModalTracker). Throws as click() does.
+    nlohmann::json right_click(const std::string& ref);
+
     // Gives the control `ref` stands for a value, inside the app, the way a person's edit does: the control gets
     // the value and its own change events are handed to its handlers, queued to run right after the call returns
     // (a change may open a dialog). Nothing is focused and no key is sent. Supported: a text field (wxTextCtrl, our
@@ -151,6 +156,7 @@ private:
     // What a ref stands for, for an action on it. Throws for a stale ref (stale_ref) and, while a modal dialog is
     // open, for anything outside that dialog (dialog_open).
     const UiTarget& input_target(const std::string& ref);
+    nlohmann::json  click_region(const UiTarget& target, bool right);
 
     ModalTracker&             m_modals;
     std::function<uint64_t()> m_ui_generation;

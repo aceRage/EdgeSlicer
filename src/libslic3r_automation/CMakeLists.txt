@@ -47,6 +47,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/PollUntil.hpp
     Mcp/McpPaths.cpp
     Mcp/McpPaths.hpp
+    Mcp/McpPickerRules.cpp
+    Mcp/McpPickerRules.hpp
     Mcp/McpProtocol.cpp
     Mcp/McpProtocol.hpp
     Mcp/McpReach.cpp

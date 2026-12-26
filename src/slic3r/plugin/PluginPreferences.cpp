@@ -1,5 +1,6 @@
 #include "PluginPreferences.hpp"
 
+#include <libslic3r/AgentTestMode.hpp>
 #include <libslic3r/AppConfig.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
 
@@ -30,6 +31,9 @@ bool enabled(const char* key)
         if (it != overrides().end())
             return it->second != 0;
     }
+    // Agent test mode: whatever a copy's preferences say or a command set there, plugin code stays in the sandbox.
+    if (AgentTestMode::enabled() && std::string(key) == k_in_process_steps)
+        return false;
     if (wxTheApp == nullptr)
         return false;
     const AppConfig* config = GUI::wxGetApp().app_config;

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <ctime>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
@@ -46,6 +47,10 @@ private:
     mutable std::mutex m_mutex;
     std::vector<Copy>  m_copies;
 };
+
+// Copies `source` into a new folder of its own, <data_dir>/mcp/in/<time>-<n>/, under its own name. Empty with `error` set when
+// that fails; nothing is left behind then. Any thread. The copy is not noted: InboxCopies::add() does that.
+boost::filesystem::path copy_into_inbox(const boost::filesystem::path& data_dir, const boost::filesystem::path& source, std::string& error);
 
 // The copies of this process.
 InboxCopies& inbox_copies();

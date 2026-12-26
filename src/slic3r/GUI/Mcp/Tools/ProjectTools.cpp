@@ -49,9 +49,7 @@
 
 #include <wx/string.h>
 
-#include <atomic>
 #include <cstdint>
-#include <ctime>
 #include <string>
 #include <vector>
 
@@ -79,29 +77,6 @@ fs::path local_file_to_read(const std::string& given, FileUse use)
 }
 
 fs::path mcp_dir(const char* name) { return path_from_utf8(Slic3r::data_dir()) / "mcp" / name; }
-
-// A new folder <datadir>/mcp/in/<time>-<n> for one opened file.
-fs::path new_inbox_folder()
-{
-    static std::atomic<unsigned> counter{0};
-    char         stamp[32] = {0};
-    const time_t now       = std::time(nullptr);
-    std::tm      local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &local);
-    boost::system::error_code ec;
-    for (int attempt = 0; attempt < 100; ++attempt) {
-        const fs::path dir = mcp_dir("in") / (std::string(stamp) + "-" + std::to_string(++counter));
-        fs::create_directories(dir.parent_path(), ec);
-        if (fs::create_directory(dir, ec) && !ec)
-            return dir;
-    }
-    fail("copy_failed", "Could not make a folder for the copy under the data folder");
-}
 
 // Whether `dir` is, once links are followed, the folder <datadir>/mcp/<name> and nothing else.
 bool is_own_mcp_dir(const fs::path& dir, const char* name)
@@ -268,15 +243,10 @@ void register_project_tools(CommandCatalog& catalog)
                 refuse_unsaved(plater, discard, "opening a project");
                 return json();
             });
-            const fs::path            copy = new_inbox_folder() / source.filename();
-            boost::system::error_code ec;
-            fs::copy_file(source, copy, ec);
-            if (ec) {
-                const std::string         why = ec.message();
-                boost::system::error_code ig;
-                fs::remove(copy.parent_path(), ig); // the folder just made for it, if it is empty
+            std::string    why;
+            const fs::path copy = copy_into_inbox(path_from_utf8(Slic3r::data_dir()), source, why);
+            if (copy.empty())
                 fail("copy_failed", "Could not copy the file into the data folder: " + why);
-            }
             inbox_copies().add(copy);
             return ToolResult::ok(ctx.run_ui([discard, copy, source, own] {
                 Plater& plater = ui_plater();
