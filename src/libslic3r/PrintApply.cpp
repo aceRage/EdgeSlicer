@@ -2828,7 +2828,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 update_apply_status(this->invalidate_steps({ psWipeTower, psGCodeExport }));
             else
                 update_apply_status(this->invalidate_step(psGCodeExport));
-            m_object_temperature_deltas = std::move(resolved);
+            m_object_temperature_deltas  = std::move(resolved);
+            m_printed_temperature_deltas = m_object_temperature_deltas;
+            m_borrowed_support_filaments.clear();
         }
     }
 

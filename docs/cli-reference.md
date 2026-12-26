@@ -293,6 +293,7 @@ These options are for the desktop app's background features and for testing. Non
 | `--hub-token` | `token` | string | empty | With `--hub`: the token for the phone link, used only when the data folder has none yet. |
 | `--hub-phone` | | bool | off | With `--hub`: start with phone access (the LAN listener) enabled. |
 | `--no-hub` | | bool | off | Use a hub that is already running as a client, but never start, restart or take over the hub. Also set by `EDGESLICER_NO_HUB=1` or a file named `edgeslicer_no_hub` next to the executable. |
+| `--private-hub` | | bool | off | For automated tests, with `--mcp`, Windows only: this copy runs a phone hub of its own inside its process, on 127.0.0.1 and ports the system picks. Needs a data folder made by `edge_mcp.py start --private-hub`. |
 | `--take-hub` | | bool | off | Normal hub behaviour even when the environment variable or marker file asks for none. Also set by `EDGESLICER_TAKE_HUB=1`. |
 | `--hidden` | | bool | off | Start the GUI without a window or taskbar button. |
 | `--hms-lookup` | `serial:code[:lang]` | string | empty | Print a printer's own text for an error code, from the local tables, and exit (development and test). Prints `HMS_*=` lines on standard output. |

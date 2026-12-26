@@ -16900,6 +16900,12 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->cli_params = "port";
     def->set_default_value(new ConfigOptionInt(0));
 
+    def = this->add("private_hub", coBool);
+    def->label = L("Private phone hub (agent test mode)");
+    def->tooltip = L("For automated tests only, with --mcp: this copy runs a phone hub of its own, reachable from this computer only, on ports the system picks and with its files in the scratch data folder. It never touches the hub that is already running. Needs a data folder made by edge_mcp.py start --private-hub.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("take_hub", coBool);
     def->label = L("Start or take over the hub");
     def->tooltip = L("Normal hub behaviour even when EDGESLICER_NO_HUB or an edgeslicer_no_hub marker file asks for none. Also set by EDGESLICER_TAKE_HUB=1.");

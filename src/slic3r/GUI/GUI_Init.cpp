@@ -75,6 +75,13 @@ int GUI_Run(GUI_InitParams &params)
             }
             Slic3r::AgentTestMode::enable();
             GUI::RemoteHub::disable_spawn();
+            // --private-hub: judged again here, now that test mode is on. The hub itself starts where the running
+            // one would be looked for (RemoteHub::ensure_running).
+            if (params.private_hub)
+                if (const std::string refused = GUI::RemoteHub::PrivateHub::enable(); !refused.empty()) {
+                    BOOST_LOG_TRIVIAL(fatal) << refused;
+                    return 2;
+                }
 #ifdef __APPLE__
             // macOS has no private desktop: never the active app, no Dock tile, every window see-through (Mcp/MacAgentApp.mm).
             GUI::Mcp::mac_agent_app_start();

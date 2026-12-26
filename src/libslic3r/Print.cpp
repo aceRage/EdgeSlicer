@@ -646,6 +646,8 @@ void Print::clear()
     m_planned_unprintable_filaments.clear();
     m_support_interface_temperatures = {};
     m_object_temperature_deltas      = {};
+    m_printed_temperature_deltas     = {};
+    m_borrowed_support_filaments.clear();
 }
 
 void apply_support_interface_temperatures(ConfigBase &config, const std::map<unsigned int, int> &temperatures)
@@ -724,12 +726,30 @@ SupportInterfaceTemperatures Print::resolve_support_interface_temperatures() con
 
 const PrintConfig &Print::config_with_interface_temperatures(PrintConfig &storage) const
 {
-    if (m_support_interface_temperatures.temperatures.empty() && m_object_temperature_deltas.plate.empty())
+    if (m_support_interface_temperatures.temperatures.empty() && m_printed_temperature_deltas.plate.empty())
         return m_config;
     storage = m_config;
     apply_support_interface_temperatures(storage, m_support_interface_temperatures.temperatures);
     // Object filament overrides PR 5, case A. A filament with an interface temperature never has one (resolve below).
-    apply_object_temperature_deltas(storage, m_object_temperature_deltas.plate);
+    apply_object_temperature_deltas(storage, m_printed_temperature_deltas.plate);
+    return storage;
+}
+
+const PrintConfig &Print::config_with_object_temperatures(PrintConfig &storage, const PrintObject *object) const
+{
+    const PrintConfig &plate = this->config_with_interface_temperatures(storage);
+    if (object == nullptr || this->object_temperature_deltas().by_object.empty())
+        return plate;
+    const ObjectFilamentOverrideValues values = resolve_object_filament_overrides(object->config());
+    std::map<unsigned int, int>        deltas;
+    for (unsigned int f : this->object_temperature_deltas().by_object)
+        if (const int delta = values.temperature_delta_for(f); delta != 0)
+            deltas.emplace(f, delta);
+    if (deltas.empty())
+        return plate;
+    if (&plate != &storage)
+        storage = plate;
+    apply_object_temperature_deltas(storage, deltas);
     return storage;
 }
 
@@ -745,7 +765,7 @@ std::set<unsigned int> Print::object_filaments_for_temperature(const PrintObject
         if (id > 0 && size_t(id) <= filaments)
             out.insert(unsigned(id - 1));
     };
-    // "Current filament" (0) prints with a model filament, already in the set.
+    // Free support (filament 0) prints with a filament of the layer, not always one of these: borrowed_support_filaments().
     if (object.has_support_material()) {
         add_1based(cfg.support_filament.value);
         add_1based(cfg.support_interface_filament.value);
@@ -755,8 +775,81 @@ std::set<unsigned int> Print::object_filaments_for_temperature(const PrintObject
     return out;
 }
 
+const std::set<unsigned int> &Print::borrowed_support_filaments(const PrintObject &object) const
+{
+    static const std::set<unsigned int> none;
+    for (size_t i = 0; i < m_borrowed_support_filaments.size() && i < m_objects.size(); ++i)
+        if (m_objects[i] == &object)
+            return m_borrowed_support_filaments[i];
+    return none;
+}
+
+// Free support is given to a filament of its layer (support_layer_filaments()), the one the layer starts with when its nozzle
+// reaches it: by layer that may be another object's on every printer, by object it is on the dual-nozzle ones when the
+// object's own filaments do not reach it.
+std::vector<std::set<unsigned int>> Print::collect_borrowed_support_filaments() const
+{
+    std::vector<std::set<unsigned int>> out(m_objects.size());
+    const size_t                        filaments = m_config.filament_diameter.size();
+    std::optional<SupportReach>         reach;
+    auto collect = [&](size_t idx, const ToolOrdering &ordering) {
+        const PrintObject       &object = *m_objects[idx];
+        const PrintObjectConfig &cfg    = object.config();
+        if (ordering.empty() || (cfg.support_filament.value != 0 && cfg.support_interface_filament.value != 0))
+            return;
+        if (!reach)
+            reach.emplace(*this);
+        const std::set<unsigned int> own = this->object_filaments_for_temperature(object);
+        for (const SupportLayer *layer : object.support_layers()) {
+            if (layer->support_fills.entities.empty())
+                continue;
+            const LayerTools &tools = ordering.tools_for_layer(layer->print_z);
+            if (tools.extruders.empty())
+                continue;
+            // As the export asks (GCode::process_layer()).
+            const LayerToolsGradientObject gradient_scope(tools, &object);
+            const SupportFilaments         chosen = support_layer_filaments(*this, object, *layer, tools, tools.extruders, *reach);
+            const ExtrusionRole            role   = layer->support_fills.role();
+            const bool has_base = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
+            for (const auto &[printed, f] : { std::make_pair(has_base, chosen.base_filament),
+                                              std::make_pair(support_role_needs_interface_extruder(role), chosen.interface_filament) })
+                if (printed && f < filaments && own.count(f) == 0)
+                    out[idx].insert(f);
+        }
+    };
+    if (m_config.print_sequence.value == PrintSequence::ByObject && !this->has_wipe_tower()) {
+        std::set<int> seen; // copies share an ordering
+        for (const ByObjectBlock &block : m_by_object_plan.blocks) {
+            if (block.ordering < 0 || !seen.insert(block.ordering).second)
+                continue;
+            const auto it = std::find(m_objects.begin(), m_objects.end(), block.instance->print_object);
+            if (it != m_objects.end())
+                collect(size_t(it - m_objects.begin()), m_by_object_plan.orderings[size_t(block.ordering)].tool_ordering);
+        }
+    } else {
+        const ToolOrdering &ordering = this->has_wipe_tower() ? m_wipe_tower_data.tool_ordering : m_tool_ordering;
+        for (size_t i = 0; i < m_objects.size(); ++i)
+            collect(i, ordering);
+    }
+    return out;
+}
+
+void Print::resolve_printed_temperature_deltas()
+{
+    m_borrowed_support_filaments.clear();
+    m_printed_temperature_deltas = m_object_temperature_deltas;
+    if (this->calib_mode() != CalibMode::Calib_None ||
+        std::none_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
+            return resolve_object_filament_overrides(object->config()).nozzle_temperature_delta.has_value();
+        }))
+        return;
+    m_borrowed_support_filaments = this->collect_borrowed_support_filaments();
+    if (std::any_of(m_borrowed_support_filaments.begin(), m_borrowed_support_filaments.end(), [](const auto &f) { return !f.empty(); }))
+        m_printed_temperature_deltas = this->resolve_object_temperature_deltas(m_borrowed_support_filaments);
+}
+
 // Object filament overrides PR 5 (design 7.2, D7 / D8): per filament, the deltas of every object that may print with it.
-ObjectTemperatureDeltas Print::resolve_object_temperature_deltas() const
+ObjectTemperatureDeltas Print::resolve_object_temperature_deltas(const std::vector<std::set<unsigned int>> &borrowed) const
 {
     ObjectTemperatureDeltas out;
     // Calibration plates never take overrides (ObjectFilamentOverrides::init()).
@@ -779,6 +872,11 @@ ObjectTemperatureDeltas Print::resolve_object_temperature_deltas() const
     for (size_t i = 0; i < m_objects.size(); ++i)
         for (unsigned int f : this->object_filaments_for_temperature(*m_objects[i]))
             users[f].emplace_back(i, values[i].temperature_delta_for(f));
+    // By object, support in another object's filament is one more block that filament prints in.
+    if (by_object)
+        for (size_t i = 0; i < borrowed.size() && i < m_objects.size(); ++i)
+            for (unsigned int f : borrowed[i])
+                users[f].emplace_back(i, values[i].temperature_delta_for(f));
     auto add_ignored = [&out](ObjectTemperatureDeltas::Ignored reason, unsigned int filament, int delta, const std::string &object) {
         ObjectTemperatureDeltas::IgnoredEntry e{ reason, int(filament), delta, object };
         if (std::find(out.ignored.begin(), out.ignored.end(), e) == out.ignored.end())
@@ -815,6 +913,24 @@ ObjectTemperatureDeltas Print::resolve_object_temperature_deltas() const
                             filament, delta, m_objects[i]->model_object()->name);
         }
     }
+    // By layer it changes nothing for the objects whose filament it is: the tower and their parts keep the temperature the
+    // filament has. The support takes its object's inside the layer when that object opts in.
+    if (!by_object)
+        for (size_t i = 0; i < borrowed.size() && i < m_objects.size(); ++i)
+            for (unsigned int f : borrowed[i]) {
+                const int  delta = values[i].temperature_delta_for(f);
+                const auto plate = out.plate.find(f);
+                if (delta == 0 || (plate != out.plate.end() && plate->second == delta))
+                    continue;
+                if (m_support_interface_temperatures.temperatures.count(f) != 0)
+                    add_ignored(ObjectTemperatureDeltas::Ignored::InterfaceTemperature, f, delta, m_objects[i]->model_object()->name);
+                else if (values[i].temperature_change_in_layers && !clt)
+                    out.in_layers.insert(f);
+                else
+                    add_ignored(values[i].temperature_change_in_layers ? ObjectTemperatureDeltas::Ignored::ConsistentLayerTime :
+                                                                         ObjectTemperatureDeltas::Ignored::SharedByLayer,
+                                f, delta, m_objects[i]->model_object()->name);
+            }
     return out;
 }
 
@@ -8087,6 +8203,9 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     // grouped on every export: moving a copy changes the print order but leaves psWipeTower done.
     this->group_print_by_object();
     this->plan_print_by_object();
+    if (m_config.print_sequence.value == PrintSequence::ByObject && !this->has_wipe_tower())
+        // The prime tower per object is made with the filaments' temperatures. By layer the tool ordering is still to come.
+        this->resolve_printed_temperature_deltas();
     // A moved copy leaves the tower step done, and with it the automatic filament map. When its brim is within reach of
     // other nozzles now, make both again: the map was steered by the brims as they were.
     if (m_brim_reach_demands && this->is_step_done(psWipeTower) && !m_tool_ordering.empty() &&
@@ -8140,6 +8259,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         std::scoped_lock<std::mutex> lock(this->state_mutex());
         this->invalidate_steps_without_cancel({ psSkirtBrim });
     }
+    // Again with the tool ordering just made.
+    this->resolve_printed_temperature_deltas();
     if (this->has_wipe_tower()) {
         // The tower may have moved since it was made: its stand-in, which the object brims below and the conflict check
         // read, moves along.
@@ -9606,6 +9727,15 @@ std::string Print::object_towers_signature() const
         out << t.instance << ':' << t.placed << ':' << t.pos.x() << ',' << t.pos.y() << ';';
     for (const ByObjectBlock &block : m_by_object_plan.blocks)
         out << block.instance << '>' << block.ordering << '/' << block.first_extruder << '/' << block.last_extruder << ';';
+    for (const auto &[filament, delta] : m_printed_temperature_deltas.plate)
+        out << 't' << filament << ':' << delta << ';';
+    // The towers are made with the filaments' temperatures, and with those of the object they stand beside.
+    if (!this->object_temperature_deltas().by_object.empty())
+        for (const PrintObject *object : m_objects) {
+            const ObjectFilamentOverrideValues values = resolve_object_filament_overrides(object->config());
+            for (unsigned int f : this->object_temperature_deltas().by_object)
+                out << 'o' << f << ':' << values.temperature_delta_for(f) << ';';
+        }
     return out.str();
 }
 
@@ -10275,7 +10405,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // wipe_tower.set_zhop();
 
         // Set the extruder & material properties at the wipe tower object.
-        const PrintConfig &tower_temperature_config = this->config_with_interface_temperatures(tower_temperature_storage);
+        const PrintConfig &tower_temperature_config =
+            this->config_with_object_temperatures(tower_temperature_storage, inst != nullptr ? inst->print_object : nullptr);
         for (size_t i = 0; i < number_of_extruders; ++i)
             wipe_tower.set_extruder(i, tower_temperature_config);
 
@@ -10615,7 +10746,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // wipe_tower.set_zhop();
 
         // Set the extruder & material properties at the wipe tower object.
-        const PrintConfig &tower_temperature_config = this->config_with_interface_temperatures(tower_temperature_storage);
+        const PrintConfig &tower_temperature_config =
+            this->config_with_object_temperatures(tower_temperature_storage, inst != nullptr ? inst->print_object : nullptr);
         for (size_t i = 0; i < number_of_extruders; ++i)
             wipe_tower.set_extruder(i, tower_temperature_config);
 
