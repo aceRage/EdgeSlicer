@@ -2,7 +2,7 @@
 // job_cancel and app_quit.
 // Edge, the MCP port: the first four from OrcaSlicer's Tools/AppTools.cpp (#17819); app_quit is ours. app_state
 // reports what EdgeSlicer has behind it; the fields upstream fills from parts not ported (the recorder, Python, the
-// camera and view state, notifications, print host uploads) are left out, and `agent_test_mode` is ours.
+// camera state, print host uploads) are left out, and `agent_test_mode` is ours.
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/JobRegistry.hpp"
@@ -25,6 +25,7 @@
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Notebook.hpp"
+#include "slic3r/GUI/NotificationManager.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/ProjectStrip.hpp"
@@ -172,6 +173,71 @@ json memory_state()
     return out;
 }
 
+const char* level_name(NotificationManager::NotificationLevel level)
+{
+    using Level = NotificationManager::NotificationLevel;
+    switch (level) {
+    case Level::ErrorNotificationLevel:          return "error";
+    case Level::SeriousWarningNotificationLevel: return "serious_warning";
+    case Level::WarningNotificationLevel:        return "warning";
+    case Level::ProgressBarNotificationLevel:    return "progress";
+    case Level::HintNotificationLevel:           return "hint";
+    default:                                     return "info";
+    }
+}
+
+constexpr size_t kMaxNotifications = 40;
+
+// The notifications over the 3D view, from the top down: `notifications`, and `notifications_left_out` past the cap.
+// Read as they are drawn; nothing is closed, refreshed or timed anew by it. UI thread.
+json notifications_json(Plater& plater)
+{
+    json                       out  = json::array();
+    size_t                     left = 0;
+    const NotificationManager* manager = plater.get_notification_manager();
+    if (manager == nullptr)
+        return {{"notifications", std::move(out)}};
+    const ObjectLookup lookup = object_lookup(plater);
+    PartPlateList&     plates = plater.get_partplate_list();
+    for (const NotificationManager::ShownNotification& shown : manager->shown_notifications()) {
+        if (out.size() >= kMaxNotifications) {
+            ++left;
+            continue;
+        }
+        bool       cut  = false;
+        const auto text = reply_text(shown.text, kMaxProblemText, &cut);
+        json       one{{"type", NotificationManager::type_name(shown.type)}, {"level", level_name(shown.level)}};
+        if (shown.withheld)
+            one["text_withheld"] = true;
+        else
+            one["text"] = text;
+        if (cut)
+            one["cut"] = true;
+        if (shown.gray)
+            one["gray"] = true;
+        if (shown.collapsed)
+            one["collapsed"] = true;
+        if (!shown.plate_key.empty())
+            for (int i = 0; i < plates.get_plate_count(); ++i)
+                if (plates.get_plate(i)->plate_key() == shown.plate_key)
+                    one["plate"] = i;
+        one.update(target_json(shown.target, lookup));
+        json buttons = json::array();
+        for (const NotificationManager::ShownButton& button : shown.buttons) {
+            json b{{"ref", "n" + std::to_string(shown.serial) + "." + button.id}, {"label", reply_text(button.label, 200)}};
+            if (!button.refused.empty())
+                b["refused"] = button.refused;
+            buttons.push_back(std::move(b));
+        }
+        one["buttons"] = std::move(buttons);
+        out.push_back(std::move(one));
+    }
+    json reply{{"notifications", std::move(out)}};
+    if (left > 0)
+        reply["notifications_left_out"] = left;
+    return reply;
+}
+
 // The app as an agent sees it. UI thread.
 json app_state(AutomationRuntime& runtime)
 {
@@ -225,6 +291,7 @@ json app_state(AutomationRuntime& runtime)
     state["slicing"]      = plater->is_background_process_slicing();
     state["view"]         = view_state();
     state["memory"]       = memory_state();
+    state.update(notifications_json(*plater));
     return state;
 }
 
@@ -308,7 +375,12 @@ void register_app_tools(CommandCatalog& catalog)
         "and unsaved changes, selected printer/process/filament presets (with `mixed_filaments` and `filament_total`, physical plus mixed), plates (count, current), object count, "
         "whether it is slicing, and `view`: the tab, the camera (type, zoom, forward direction) and on the Preview the "
         "shown layers [first, last, count] with z [bottom, top] in mm. What is going on: open modal dialogs, outermost first, each with its id, title, class "
-        "and whether it is shown; and running jobs. `memory`: the process's private bytes and heap live bytes (MB, Windows; "
+        "and whether it is shown; and running jobs. `notifications`: the messages over the 3D view (Prepare and Preview), from the top down: "
+        "type, level (error, serious_warning, warning, info, hint, progress), text (up to 1000 bytes, cut: true when longer; "
+        "text_withheld for an upload, a download or a printer's access code), gray (about a state that has changed since), collapsed "
+        "(the app draws two lines and \"More\"), plate (index, for a check's or slice's message), objects, setting and nozzle as in "
+        "plate_list's problems, and buttons: ref, label, and `refused` with the reason when an agent may not press it. widget_click "
+        "takes such a ref. At most 40 (notifications_left_out). `memory`: the process's private bytes and heap live bytes (MB, Windows; "
         "0 elsewhere) and per open project its meshes (count, triangles, MB), the plates holding G-code moves, and per "
         "canvas (prepare, preview, assemble, showcase) the GLVolumes, triangles, geometry still in CPU memory and on the "
         "GPU, raycasters (count, MB) and the G-code preview's vertices and CPU/GPU MB.",

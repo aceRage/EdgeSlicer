@@ -3789,6 +3789,23 @@ void PartPlate::print() const
 	return;
 }
 
+Ops::PlateProblems& PartPlate::problems()
+{
+    static Ops::PlateProblems nowhere; // a plate outside a list has none to keep
+    if (m_partplate_list == nullptr || m_history_key.empty())
+        return nowhere = {};
+    return m_partplate_list->m_plate_problems[m_history_key];
+}
+
+const Ops::PlateProblems& PartPlate::problems() const
+{
+    static const Ops::PlateProblems none;
+    if (m_partplate_list == nullptr || m_history_key.empty())
+        return none;
+    const auto it = m_partplate_list->m_plate_problems.find(m_history_key);
+    return it == m_partplate_list->m_plate_problems.end() ? none : it->second;
+}
+
 // ---- print history ----------------------------------------------------------------------------
 
 const PlateHistory::History& PartPlate::print_history() const
@@ -4542,6 +4559,7 @@ void PartPlateList::reinit()
 {
 	clear(true, true);
 	m_print_histories.clear();
+	m_plate_problems.clear();
 
 	init();
 
@@ -6653,6 +6671,7 @@ int PartPlateList::load_from_3mf_structure(PlateDataPtrs& plate_data_list)
 	clear(true, true);
 	// A different project: nothing of the previous one's print history carries over.
 	m_print_histories.clear();
+	m_plate_problems.clear();
 	for (unsigned int i = 0; i < (unsigned int)plate_data_list.size(); ++i)
 	{
 		int index = create_plate(false);

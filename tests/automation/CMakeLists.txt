@@ -30,6 +30,7 @@ add_executable(${_TEST_NAME}_tests
     test_mcp_protocol.cpp
     test_mcp_reach.cpp
     test_mcp_replay.cpp
+    test_plate_problems.cpp
     test_run_status.cpp
     test_mcp_token.cpp
     test_objectlist_exit_unbind.cpp

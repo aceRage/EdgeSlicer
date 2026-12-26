@@ -334,6 +334,12 @@ public:
     const std::string& dual_nozzle_confirm() const { return m_dual_nozzle_confirm; }
     void set_dual_nozzle_confirm(const std::string& json) { m_dual_nozzle_confirm = json; }
 
+    // What the app told the person about this plate (MCP commands). Kept beside the print history, for the same reason.
+    Ops::PlateProblems&       problems();
+    const Ops::PlateProblems& problems() const;
+    // Names this plate for as long as the project is open, through moves and undo.
+    const std::string& plate_key() const { return m_history_key; }
+
     // ---- print history (PlatePrintHistory.hpp) ----
     // When, where and on which machine this plate was sent. Persisted per plate in the project 3MF.
     // Kept outside undo/redo on purpose (see m_history_key).
@@ -762,6 +768,8 @@ class PartPlateList : public ObjectBase
     // Every plate's print history, by PartPlate::m_history_key. Not part of the undo snapshot and
     // not cleared by undo/redo's reset(false): only a new or reloaded project empties it.
     std::map<std::string, PlateHistory::History> m_print_histories;
+    // Every plate's problems, by the same key and emptied with them. Not saved.
+    std::map<std::string, Ops::PlateProblems> m_plate_problems;
 
     void init();
     //compute the origin for printable plate with index i
