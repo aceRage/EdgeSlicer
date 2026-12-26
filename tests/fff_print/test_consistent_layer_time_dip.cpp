@@ -443,3 +443,20 @@ TEST_CASE("The dip never goes below the filament's lowest temperature", "[Consis
     }
     CHECK(dipped >= 3);
 }
+
+// "Other layers" at 0 keeps the first layer's temperature: the nozzle prints at it, so the dip goes down from it and back to it.
+TEST_CASE("The dip works from the first layer's temperature when the other layers have none", "[ConsistentLayerTime][Dip][GCode][slow]")
+{
+    const char *tower = GENERATE("type1", "type2");
+    CAPTURE(tower);
+    DynamicPrintConfig config = dip_config(tower, 20);
+    const Sliced       typed  = slice(config);
+    config.set_deserialize_strict("nozzle_temperature", "0");
+    const Sliced zero = slice(config);
+    CHECK(count(typed.gcode, MinLayerTimePause::DIP_DOWN_COMMENT) >= 5);
+    CHECK(count(zero.gcode, MinLayerTimePause::DIP_DOWN_COMMENT) == count(typed.gcode, MinLayerTimePause::DIP_DOWN_COMMENT));
+    CHECK(count(zero.gcode, std::string("M104 S220 ; ") + "consistent layer time reheat") == count(typed.gcode, MinLayerTimePause::DIP_UP_COMMENT));
+    const std::string a = without_config(typed.gcode), b = without_config(zero.gcode);
+    INFO(first_difference(a, b));
+    CHECK(a == b);
+}

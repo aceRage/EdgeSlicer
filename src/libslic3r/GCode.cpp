@@ -12001,7 +12001,7 @@ std::optional<MinLayerTimePause::Dip> GCode::consistent_layer_time_dip(const Pri
     const double heating = PreCooling::extruder_variant_value(m_config, m_config.hotend_heating_rate.values, extruder_id, 0.);
     if (!std::isfinite(cooling) || !std::isfinite(heating) || cooling <= 0. || heating <= 0.)
         return std::nullopt;
-    const int print_temp = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, extruder_id);
+    const int print_temp = other_layers_nozzle_temperature(m_config, extruder_id);
     // Never below the filament's lowest recommended temperature (a nozzle that comes back slower than the rate says
     // must still extrude: Klipper and Marlin stop a print that extrudes below their minimum).
     const int floor_temp = m_config.nozzle_temperature_range_low.values.empty() ? 0 : m_config.nozzle_temperature_range_low.get_at(extruder_id);
