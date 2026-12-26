@@ -317,7 +317,7 @@ void sync_filament_volume_types_for_slice()
 bool confirm_grouping_before_slice(wxWindow* parent)
 {
     const bool required    = filament_group_dialog_required(grouping_mode(), distinct_nozzle_flow_type_count());
-    const bool interactive = RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+    const bool interactive = RemoteAccess::asks_for_arrangement();
     const auto decision    = filament_group_slice_decision(required, interactive);
     switch (decision) {
     case FilamentGroupSliceDecision::Sync: sync_filament_volume_types_for_slice(); return true;

@@ -8,7 +8,8 @@
 //    part, a height range) and a page tab of the strip. No settings change.
 //  - project_get_settings / project_set_settings reach wipe_tower_x / wipe_tower_y (per-plate prime tower
 //    position; a move is what a drag of the tower does) and the project-config flush / filament-map keys
-//    (mcp gaps PR-09: flush_volumes_matrix, flush_multiplier, filament_map*).
+//    (mcp gaps PR-09: flush_volumes_matrix, flush_multiplier, filament_map*). With `plate`, filament_map and
+//    filament_map_mode are that plate's own (mcp gaps 13; agent test mode only).
 //
 // The rules that need no window (page names, the plate keys) are in McpReach.hpp.
 
@@ -27,6 +28,8 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Tab.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
+
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -215,6 +218,15 @@ PresetBundle& project_bundle()
     return *bundle;
 }
 
+// The plate's own filament map and mode, as project_get_settings / project_set_settings report them.
+json plate_map_json(PartPlate& plate)
+{
+    const std::vector<int> own = plate.get_manual_filament_map();
+    if (own.empty())
+        return {{"filament_map_mode", "Auto For Flush"}, {"filament_map", nullptr}};
+    return {{"filament_map_mode", "Manual"}, {"filament_map", own}};
+}
+
 // Default keys for project_get_settings when the caller omits `keys`.
 std::vector<std::string> default_project_keys()
 {
@@ -370,6 +382,8 @@ void register_reach_tools(CommandCatalog& catalog)
         "- Project-wide flush / filament map: flush_volumes_matrix, flush_multiplier, filament_map, filament_map_2, "
         "filament_volume_map, filament_nozzle_map, filament_map_mode. Values are text in the form a project file has "
         "them (a matrix or map is a comma-separated list).\n"
+        "`plate_filament_map`: the filament_map and filament_map_mode of `plate` itself; Manual with a map wins over the "
+        "project's, Auto For Flush (map null) means it has none of its own.\n"
         "`keys` limits them; without it every key above is returned. A key that is not one of these goes to `unknown`.",
         object_schema({{"plate", plate_prop},
                        {"keys",
@@ -403,6 +417,8 @@ void register_reach_tools(CommandCatalog& catalog)
                     }
                 }
                 json out{{"plate", plate}, {"values", std::move(values)}};
+                if (std::any_of(keys.begin(), keys.end(), [](const std::string& key) { return is_plate_map_key(key); }))
+                    out["plate_filament_map"] = plate_map_json(*plater.get_partplate_list().get_plate(plate));
                 if (!per_plate.empty())
                     out["per_plate"] = std::move(per_plate);
                 if (!unknown.empty())
@@ -426,7 +442,12 @@ void register_reach_tools(CommandCatalog& catalog)
         "diagonal (a filament into itself) at most 0.5; flush_multiplier 0..3; filament_map an extruder 1..n per filament; the other maps a whole number "
         "0..64 per filament (a map may be shorter than the filament list, as the app's own often is). A plate with its own (manual) filament map keeps it: after filament_map the reply lists "
         "them in `plates_with_own_filament_map`.\n"
-        "All values are checked before any is applied: a refusal changes nothing and takes no undo step. Refused: "
+        "- With `plate`, filament_map and filament_map_mode are that plate's own, not the project's: a map (one extruder "
+        "per filament; the mode becomes Manual), or mode \"Auto For Flush\" to take it away again. Manual without a map keeps "
+        "the plate's, and is refused when it has none. `level` in the reply says plate or project. The next slice asks "
+        "about a changed arrangement (plate_slice no_dialog does not).\n"
+        "All values are checked before any is applied: a refusal, or values that are there already (`changed` false), "
+        "takes no undo step. Refused: "
         "unknown_key (another key; presets' settings change with settings_set), invalid_value, locked (a locked plate "
         "when moving the tower), slicing. A slice made earlier is no longer current.",
         object_schema({{"plate", plate_prop},
@@ -469,7 +490,12 @@ void register_reach_tools(CommandCatalog& catalog)
                                       {{"code", "unknown_key"}, {"key", it.key()}});
                 }
             }
-            return ToolResult::ok(ctx.run_ui([args, tower_wanted, config_wanted, tower_plate] {
+            // With `plate` the filament map and its mode are the plate's own.
+            const bool for_plate = args.contains("plate") && std::any_of(config_wanted.begin(), config_wanted.end(),
+                                                                         [](const auto& kv) { return is_plate_map_key(kv.first); });
+            if (for_plate && !AgentTestMode::enabled())
+                fail("not_test_mode", "A plate's own filament map is set in agent test mode only");
+            return ToolResult::ok(ctx.run_ui([args, tower_wanted, config_wanted, tower_plate, for_plate] {
                 Plater&        plater = ui_plater();
                 PartPlateList& plates = plater.get_partplate_list();
                 if (plater.is_background_process_slicing())
@@ -479,6 +505,7 @@ void register_reach_tools(CommandCatalog& catalog)
                 // no plate or view switch on a refusal), then applied together.
                 PresetBundle&      bundle = project_bundle();
                 DynamicPrintConfig staged;
+                std::vector<int>   own_before, own_wanted; // the plate's filament map, with for_plate
                 {
                     const std::size_t filaments = bundle.filament_presets.size();
                     const auto*       nozzles   = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
@@ -489,9 +516,21 @@ void register_reach_tools(CommandCatalog& catalog)
                         } catch (const std::exception& e) {
                             throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
                         }
+                        if (for_plate && is_plate_map_key(key))
+                            continue;
                         const std::string why = check_project_config_value(key, option_numbers(staged.option(key)), filaments, extruders);
                         if (!why.empty())
                             throw ToolFailure(why, {{"code", "invalid_value"}, {"key", key}});
+                    }
+                    if (for_plate) {
+                        own_before                    = plates.get_plate(plate)->get_manual_filament_map();
+                        const std::vector<double> map = option_numbers(staged.option("filament_map"));
+                        const PlateMapRequest     request =
+                            resolve_plate_map(staged.option("filament_map_mode") != nullptr ? staged.opt_serialize("filament_map_mode") : "",
+                                              staged.option("filament_map") != nullptr ? &map : nullptr, own_before, filaments, extruders);
+                        if (!request.ok)
+                            throw ToolFailure(request.why, {{"code", "invalid_value"}, {"key", request.key}});
+                        own_wanted = request.map;
                     }
                 }
                 if (!tower_wanted.empty()) {
@@ -504,20 +543,33 @@ void register_reach_tools(CommandCatalog& catalog)
                     if (plates.get_curr_plate_index() != plate && plater.select_plate(plate) != 0)
                         fail("not_ready", "Could not select plate " + std::to_string(plate));
                 }
-                plater.take_snapshot(config_wanted.empty() ? "Move Prime Tower" : "Change Project Settings");
                 DynamicPrintConfig& project = bundle.project_config;
-                for (const auto& [key, value] : tower_wanted) {
-                    const ConfigOptionFloat v(value);
-                    project.option<ConfigOptionFloats>(key, true)->set_at(&v, size_t(plate), 0);
-                }
+                // Values that are there already change nothing and take no undo step.
+                const bool map_changes = for_plate && own_wanted != own_before;
+                bool       changes     = map_changes;
+                for (const auto& [key, value] : tower_wanted)
+                    changes = changes || std::abs(tower_at(project, key, plate) - value) > 1e-6;
                 for (const auto& [key, text] : config_wanted)
-                    project.set_key_value(key, staged.option(key)->clone());
-                GLCanvas3D* canvas = plater.get_view3D_canvas3D();
-                if (!tower_wanted.empty() && canvas != nullptr)
-                    canvas->reload_scene(true); // keeps the tower on the plate and stores where it lands
-                plater.update();
-                if (canvas != nullptr)
-                    canvas->set_as_dirty();
+                    if (!(for_plate && is_plate_map_key(key)))
+                        changes = changes || project.option(key) == nullptr || project.opt_serialize(key) != staged.opt_serialize(key);
+                if (changes) {
+                    plater.take_snapshot(config_wanted.empty() ? "Move Prime Tower" : "Change Project Settings");
+                    for (const auto& [key, value] : tower_wanted) {
+                        const ConfigOptionFloat v(value);
+                        project.option<ConfigOptionFloats>(key, true)->set_at(&v, size_t(plate), 0);
+                    }
+                    for (const auto& [key, text] : config_wanted)
+                        if (!(for_plate && is_plate_map_key(key)))
+                            project.set_key_value(key, staged.option(key)->clone());
+                    if (map_changes && !plater.set_plate_filament_map_for_agent(plate, own_wanted))
+                        fail("not_ready", "The plate did not take the filament map");
+                    GLCanvas3D* canvas = plater.get_view3D_canvas3D();
+                    if (!tower_wanted.empty() && canvas != nullptr)
+                        canvas->reload_scene(true); // keeps the tower on the plate and stores where it lands
+                    plater.update();
+                    if (canvas != nullptr)
+                        canvas->set_as_dirty();
+                }
                 const DynamicPrintConfig& now = project_bundle().project_config;
                 json                      requested = json::object(), stored = json::object();
                 bool                      moved = false;
@@ -528,11 +580,18 @@ void register_reach_tools(CommandCatalog& catalog)
                 }
                 for (const auto& [key, text] : config_wanted) {
                     requested[key] = text;
-                    stored[key]    = now.option(key) != nullptr ? json(now.opt_serialize(key)) : json(nullptr);
+                    if (for_plate && is_plate_map_key(key))
+                        stored[key] = plate_map_json(*plates.get_plate(plate))[key];
+                    else
+                        stored[key] = now.option(key) != nullptr ? json(now.opt_serialize(key)) : json(nullptr);
                 }
-                json out{{"requested", std::move(requested)}, {"values", std::move(stored)}};
+                json out{{"requested", std::move(requested)}, {"values", std::move(stored)}, {"changed", changes}};
+                if (std::any_of(config_wanted.begin(), config_wanted.end(), [](const auto& kv) { return is_plate_map_key(kv.first); }))
+                    out["level"] = for_plate ? "plate" : "project";
+                if (for_plate)
+                    out["plate"] = plate;
                 // A plate with its own (manual) filament map keeps it: the project-wide filament_map does not reach it.
-                if (std::any_of(config_wanted.begin(), config_wanted.end(), [](const auto& kv) { return kv.first == "filament_map"; })) {
+                if (!for_plate && std::any_of(config_wanted.begin(), config_wanted.end(), [](const auto& kv) { return kv.first == "filament_map"; })) {
                     json own = json::array();
                     for (int i = 0; i < plates.get_plate_count(); ++i)
                         if (PartPlate* p = plates.get_plate(i); p != nullptr && !p->get_manual_filament_map().empty())

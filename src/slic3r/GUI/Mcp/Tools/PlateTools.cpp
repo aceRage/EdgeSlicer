@@ -24,7 +24,9 @@
 #include "slic3r/GUI/Operations/RunStatus.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/RemoteAccess.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/Model.hpp"
@@ -397,9 +399,12 @@ void register_plate_tools(CommandCatalog& catalog)
         "filament_g, filament_changes, flush_g / flush_total_g, filament_map / filament_map_source / filament_nozzle_map / nozzle_diameter "
         "and warnings (slice messages as text). Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
         "printed. If the app asks something before it slices (a filament arrangement to confirm, mixed "
-        "temperatures), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. Refused "
+        "temperatures), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. With "
+        "`no_dialog` the filament arrangement is not asked for, as when the phone starts the slice: a plate slices with "
+        "its own filament map, or grouped automatically (other questions still come up). Refused "
         "with code `slicing` while another slice runs, and `plate_empty` for one plate with nothing to print.",
         object_schema({{"plates", {{"type", {"string", "integer"}}, {"description", "\"current\" (default), \"all\", or a plate index."}}},
+                       {"no_dialog", prop("boolean", "Slice without asking for the filament arrangement, as a slice from the phone (default false).")},
                        {"timeout_s", {{"type", "integer"}, {"minimum", 10}, {"maximum", 7200}, {"description", "Stop waiting after this long (default 1800): the call fails, the slice goes on."}}}}),
         [](const json& args, ToolContext& ctx) {
             const json which = args.is_object() && args.contains("plates") ? args["plates"] : json("current");
@@ -415,6 +420,9 @@ void register_plate_tools(CommandCatalog& catalog)
             const bool all     = which.is_string() && which.get<std::string>() == "all";
             const int  index   = which.is_number_integer() ? which.get<int>() : -1;
             const auto timeout = std::chrono::seconds(std::clamp(arg_int(args, "timeout_s", 1800), 10, 7200));
+            const bool no_dialog = arg_bool(args, "no_dialog", false);
+            if (no_dialog && !AgentTestMode::enabled())
+                fail("not_test_mode", "no_dialog works in agent test mode only");
             auto       call    = std::make_shared<SliceCall>();
 
             // Held from before the wait below, so no call admitted meanwhile changes the project under the slice.
@@ -431,7 +439,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 pause(ctx, std::chrono::milliseconds(100));
             }
 
-            const bool cancelled_first = ctx.run_ui([call, all, index, cancels_before] {
+            const bool cancelled_first = ctx.run_ui([call, all, index, cancels_before, no_dialog] {
                 Plater&        plater = ui_plater();
                 PartPlateList& plates = plater.get_partplate_list();
                 if (plater.is_background_process_slicing())
@@ -458,7 +466,13 @@ void register_plate_tools(CommandCatalog& catalog)
                 call->state.started           = std::chrono::steady_clock::now();
                 call->state.run_seq_before    = plater.slice_run_seq();
                 call->state.revision_at_start = plater.project_revision();
-                plater.request_slice(all);
+                {
+                    // The slice asks its questions inside this call (Plater::guard_before_slice_*), so the scope covers them.
+                    std::optional<RemoteAccess::NoArrangementDialogScope> quiet;
+                    if (no_dialog)
+                        quiet.emplace();
+                    plater.request_slice(all);
+                }
                 Plater& now                  = ui_plater();
                 call->state.request_seq_mine = now.slice_request_seq();
                 call->state.seen_running     = now.is_slicing_any();

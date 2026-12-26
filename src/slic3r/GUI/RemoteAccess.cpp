@@ -201,6 +201,17 @@ RemoteAccess::Mode RemoteAccess::dialog_mode()
     return Mode::Interactive;
 }
 
+static int s_no_arrangement_dialog_depth = 0; // GUI thread only
+RemoteAccess::NoArrangementDialogScope::NoArrangementDialogScope() { ++s_no_arrangement_dialog_depth; }
+RemoteAccess::NoArrangementDialogScope::~NoArrangementDialogScope() { --s_no_arrangement_dialog_depth; }
+
+bool RemoteAccess::asks_for_arrangement()
+{
+    if (s_no_arrangement_dialog_depth > 0 && Slic3r::AgentTestMode::enabled())
+        return false;
+    return dialog_mode() == Mode::Interactive;
+}
+
 static long long now_ms()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();

@@ -33063,6 +33063,25 @@ void Plater::request_slice(bool all_plates)
         p->on_action_slice_plate(evt);
 }
 
+bool Plater::set_plate_filament_map_for_agent(int plate, const std::vector<int>& map)
+{
+    if (!Slic3r::AgentTestMode::enabled() || plate < 0 || plate >= p->partplate_list.get_plate_count())
+        return false;
+    PartPlate* target = p->partplate_list.get_plate(plate);
+    if (target == nullptr)
+        return false;
+    // As Sidebar::set_filament_side ends.
+    if (map.empty())
+        target->clear_manual_filament_map();
+    else
+        target->set_manual_filament_map(map);
+    target->update_slice_result_valid_state(false);
+    set_plater_dirty(true);
+    p->sidebar->update_filament_tool_buttons();
+    on_config_change(wxGetApp().preset_bundle->full_config());
+    return true;
+}
+
 bool Plater::is_slicing_any() const
 {
     return p->m_is_slicing || p->background_process.running() || is_background_process_update_scheduled() || p->auto_reslice_pending;

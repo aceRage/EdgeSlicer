@@ -1088,6 +1088,10 @@ public:
     // can tell how the slice it asked for ended (Operations/RunStatus.hpp). UI thread. Export runs are not recorded.
     // What the Slice plate / Slice all button does.
     void request_slice(bool all_plates);
+    // project_set_settings {plate}: gives the plate a filament map of its own (`map`, 1-based extruders), or with an
+    // empty one takes it away, so that the plate is grouped automatically again. As the filament's "Print on" menu does
+    // it; the caller takes the undo snapshot. Agent test mode only: false, and nothing changed, outside it.
+    bool set_plate_filament_map_for_agent(int plate, const std::vector<int>& map);
     // Slicing, about to (an update of the background process is scheduled), or an automatic reslice is pending.
     bool is_slicing_any() const;
     // Why `plate` cannot be sliced as configured (its validation error), or "" when nothing holds it back.
