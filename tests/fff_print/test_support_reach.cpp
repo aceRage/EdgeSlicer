@@ -275,6 +275,59 @@ void check_tower_matches(const Sliced &s)
     CHECK(printed == planned);
 }
 
+// Everything the G-code prints but the tower and the purge line, by filament.
+std::map<int, Lines> part_lines(const Sliced &s)
+{
+    std::map<int, Lines> out;
+    Vec3f                start = Vec3f::Zero();
+    for (const GCodeProcessorResult::MoveVertex &move : s.result->moves) {
+        if (move.actual_speed_point || move.type == EMoveType::Seam)
+            continue;
+        if (move.type == EMoveType::Extrude && !move.prepare_stage && move.extrusion_role != erCustom && move.extrusion_role != erWipeTower &&
+            move.extrusion_role != erNone) {
+            Lines &lines = out[int(move.extruder_id)];
+            for (float x : { start.x(), move.position.x() }) {
+                lines.min_x = std::min(lines.min_x, double(x));
+                lines.max_x = std::max(lines.max_x, double(x));
+            }
+            lines.length += (move.position - start).head<2>().norm();
+            ++lines.moves;
+        }
+        start = move.position;
+    }
+    return out;
+}
+
+// H2D: every nozzle stays where it reaches while it prints anything of the parts.
+void check_parts_reached(const Sliced &s)
+{
+    const std::vector<int> map = s.map();
+    for (const auto &[filament, lines] : part_lines(s)) {
+        CAPTURE(filament, map[size_t(filament)], lines.min_x, lines.max_x, lines.moves);
+        if (map[size_t(filament)] == 2)
+            CHECK(lines.min_x >= H2D.right_from - 0.1);
+        else
+            CHECK(lines.max_x <= 325.1);
+    }
+}
+
+double total_length(const std::map<int, Lines> &lines)
+{
+    double sum = 0.;
+    for (const auto &[filament, l] : lines)
+        sum += l.length;
+    return sum;
+}
+
+double tower_purge(const Sliced &s)
+{
+    double sum = 0.;
+    for (const auto &layer : s.print.wipe_tower_data().tool_changes)
+        for (const WipeTower::ToolChangeResult &change : layer)
+            sum += change.purge_volume;
+    return sum;
+}
+
 void set_mixed(DynamicPrintConfig &cfg, int a, int b)
 {
     MixedFilamentManager mgr;
@@ -495,13 +548,6 @@ TEST_CASE("Flush into support takes only support the new filament's nozzle reach
     const bool strip = GENERATE(true, false);
     DYNAMIC_SECTION((strip ? "support in the left strip" : "support both nozzles reach"))
     {
-        auto purged = [](const Sliced &s) {
-            double sum = 0.;
-            for (const auto &layer : s.print.wipe_tower_data().tool_changes)
-                for (const WipeTower::ToolChangeResult &change : layer)
-                    sum += change.purge_volume;
-            return sum;
-        };
         double purge[2];
         for (int into_support : { 0, 1 }) {
             Sliced s;
@@ -509,7 +555,7 @@ TEST_CASE("Flush into support takes only support the new filament's nozzle reach
             add_object(s.model, "block3", { { box(140, 150, 0, 16, 16, 5), 3 } });
             s.apply(machine_config(H2D, 3, "1,2,2", { { "flush_into_support", std::to_string(into_support) } }));
             s.export_gcode();
-            purge[into_support] = purged(s);
+            purge[into_support] = tower_purge(s);
             if (strip) {
                 CHECK(filaments_of(support_lines(s)) == std::set<int>{ 0 });
                 check_support_reached(s);
@@ -596,6 +642,276 @@ TEST_CASE("Moving an object into the strip plans its support again", "[SupportRe
     }
 }
 
+TEST_CASE("An automatic map is made again for free support its filaments' nozzle does not reach", "[SupportReach][ToolOrdering][GCode]")
+{
+    // The grouping puts a lone filament on the right nozzle. The part is in reach of both, what holds it up is not.
+    for (const Machine &machine : { H2D, H2D_PRO, H2C, X2D })
+        DYNAMIC_SECTION(machine.name << ", support")
+        {
+            Sliced s;
+            roof_on_leg(s.model, machine.right_from + 1., 1, 1);
+            s.apply(machine_config(machine, 1, "", SPREAD));
+            s.export_gcode();
+            CHECK(s.map() == std::vector<int>{ 1 });
+            CHECK(support_lines(s).at(0).min_x < machine.right_from - 0.5);
+            check_support_reached(s, machine);
+        }
+    const std::string type = GENERATE(std::string("normal(auto)"), std::string("tree(auto)"));
+    DYNAMIC_SECTION("H2D, raft, " << type)
+    {
+        Sliced s;
+        add_object(s.model, "on_raft", { { box(28, 150, 0, 20, 20, 5), 1 } });
+        add_object(s.model, "block", { { box(120, 150, 0, 20, 20, 5), 2 } });
+        s.apply(machine_config(H2D, 2, "", { { "support_type", type }, { "raft_layers", "2" }, { "raft_expansion", "6" } }));
+        s.export_gcode();
+        CHECK(support_lines(s).at(0).min_x < 24.5);
+        check_support_reached(s);
+        check_tower_matches(s);
+    }
+    SECTION("H2D, reached by both: the map stays")
+    {
+        Sliced s;
+        roof_on_leg(s.model, 60., 1, 1);
+        s.apply(machine_config(H2D, 1, "", SPREAD));
+        s.export_gcode();
+        CHECK(s.map() == std::vector<int>{ 2 });
+    }
+}
+
+TEST_CASE("Regrouping for support: walls before support, support before brims", "[SupportReach][BrimSkirtReach][ToolOrdering][GCode]")
+{
+    auto with_brim = [](ModelObject *object) {
+        object->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
+        object->config.set_key_value("brim_width", new ConfigOptionFloat(8.));
+    };
+    Sliced s;
+    roof_on_leg(s.model, BESIDE_STRIP, 1, 1); // its support asks for the left nozzle
+    SECTION("walls in the right strip")
+    {
+        add_object(s.model, "right_block", { { box(330, 150, 0, 16, 16, 5), 1 } });
+        s.apply(machine_config(H2D, 1, "", SPREAD));
+        // Not exported: no nozzle does both, so the support stays out of reach.
+        s.print.process();
+        CHECK(s.map() == std::vector<int>{ 2 });
+    }
+    SECTION("walls in the right strip, and filament 1 on the left nozzle would save flushes")
+    {
+        add_object(s.model, "right_block", { { box(330, 150, 0, 16, 16, 5), 1 } });
+        add_object(s.model, "second_right_block", { { box(330, 100, 0, 16, 16, 5), 2 } });
+        s.apply(machine_config(H2D, 2, "", SPREAD));
+        s.print.process();
+        CHECK(s.map() == std::vector<int>{ 2, 2 });
+    }
+    SECTION("the same filament's brim in the right strip")
+    {
+        with_brim(add_object(s.model, "right_block", { { box(306, 150, 0, 16, 16, 5), 1 } }));
+        s.apply(machine_config(H2D, 1, "", SPREAD));
+        s.export_gcode();
+        CHECK(s.map() == std::vector<int>{ 1 });
+        check_support_reached(s);
+        check_parts_reached(s);
+    }
+    SECTION("another filament's brim in the right strip")
+    {
+        // Too low for filament 2 to be on the layers of the support above.
+        with_brim(add_object(s.model, "right_block", { { box(306, 150, 0, 16, 16, 1), 2 } }));
+        s.apply(machine_config(H2D, 2, "", SPREAD));
+        s.export_gcode();
+        CHECK(s.map() == std::vector<int>{ 1, 2 });
+        CHECK(part_lines(s).at(1).max_x > 328.);
+        check_support_reached(s);
+        check_parts_reached(s);
+        check_tower_matches(s);
+    }
+}
+
+TEST_CASE("Free support its object's filaments cannot reach takes another filament of the print", "[SupportReach][ToolOrdering][GCode]")
+{
+    const bool raft = GENERATE(false, true);
+    const bool automatic = GENERATE(false, true);
+    DYNAMIC_SECTION((raft ? "raft, " : "support, ") << (automatic ? "automatic map" : "manual map"))
+    {
+        Sliced s;
+        if (raft)
+            add_object(s.model, "on_raft", { { box(28, 150, 0, 20, 20, 5), 1 } });
+        else
+            roof_on_leg(s.model, BESIDE_STRIP, 1, 1);
+        // So low that filament 2 is not on the layers above.
+        add_object(s.model, "block", { { box(120, 150, 0, 16, 16, 1), 2 } });
+        // Walls that keep filament 1 off the left nozzle, on an automatic map too.
+        if (automatic)
+            add_object(s.model, "right_block", { { box(328, 150, 0, 8, 16, 5), 1 } });
+        s.apply(machine_config(H2D, 2, automatic ? "" : "2,1",
+                               raft ? Settings{ { "raft_layers", "2" }, { "raft_expansion", "6" } } : SPREAD));
+        s.export_gcode();
+        REQUIRE(s.map() == std::vector<int>{ 2, 1 });
+        CHECK(support_lines(s).at(1).min_x < 24.5);
+        check_support_reached(s);
+        check_tower_matches(s);
+    }
+    SECTION("print by object: a filament of the other object")
+    {
+        Sliced s;
+        roof_on_leg(s.model, BESIDE_STRIP, 1, 1);
+        add_object(s.model, "block", { { box(200, 150, 0, 16, 16, 5), 2 } });
+        s.apply(machine_config(H2D, 2, "2,1", SPREAD + Settings{ { "print_sequence", "by object" } }));
+        s.export_gcode();
+        REQUIRE(s.map() == std::vector<int>{ 2, 1 });
+        check_support_reached(s);
+    }
+}
+
+TEST_CASE("Free support is not given another object's soluble filament", "[SupportReach][ToolOrdering][GCode]")
+{
+    // Filament 2 is soluble and on the left nozzle; filament 3 is not, on either.
+    const bool left = GENERATE(true, false);
+    DYNAMIC_SECTION("filament 3 on the " << (left ? "left" : "right") << " nozzle")
+    {
+        Sliced s;
+        roof_on_leg(s.model, BESIDE_STRIP, 1, 1);
+        add_object(s.model, "soluble", { { box(120, 150, 0, 16, 16, 1), 2 } });
+        add_object(s.model, "block", { { box(160, 150, 0, 16, 16, 1), 3 } });
+        s.apply(machine_config(H2D, 3, left ? "2,1,1" : "2,1,2", SPREAD + Settings{ { "filament_soluble", "0,1,0" } }));
+        // Exported only where the support is in reach.
+        if (left)
+            s.export_gcode();
+        else
+            s.print.process();
+        // Above the blocks.
+        std::set<unsigned int> on_layers;
+        for (const LayerTools &lt : s.print.get_tool_ordering())
+            if (lt.print_z > 1.5)
+                on_layers.insert(lt.extruders.begin(), lt.extruders.end());
+        CHECK(on_layers == (left ? std::set<unsigned int>{ 0, 2 } : std::set<unsigned int>{ 0 }));
+        if (left) {
+            check_support_reached(s);
+            check_tower_matches(s);
+        }
+    }
+}
+
+TEST_CASE("Flush into infill and objects takes only parts the new filament's nozzle reaches", "[SupportReach][WipeTower][GCode]")
+{
+    // Filaments 2 and 3 share the right nozzle, so every layer flushes. Only the first object takes flushes.
+    enum class Place { Strip, Middle, Both };
+    const std::string flush = GENERATE(std::string("flush_into_infill"), std::string("flush_into_objects"));
+    const Place       place = GENERATE(Place::Strip, Place::Middle, Place::Both);
+    DYNAMIC_SECTION(flush << (place == Place::Strip ? ", in the left strip" : place == Place::Middle ? ", in the middle" : ", a copy in each"))
+    {
+        double purge[2], length[2];
+        for (const bool on : { false, true }) {
+            Sliced       s;
+            ModelObject *taker = add_object(s.model, "taker", { { box(4, 150, 0, 20, 20, 5), 1 } });
+            taker->config.set_key_value(flush, new ConfigOptionBool(on));
+            if (place == Place::Middle)
+                taker->instances.front()->set_offset(Vec3d(60., 0., 0.));
+            if (place == Place::Both)
+                taker->add_instance(Vec3d(60., 0., 0.), Vec3d::Ones(), Vec3d::Zero(), Vec3d::Ones());
+            add_object(s.model, "block2", { { box(120, 150, 0, 16, 16, 5), 2 } });
+            add_object(s.model, "block3", { { box(160, 150, 0, 16, 16, 5), 3 } });
+            s.apply(machine_config(H2D, 3, "1,2,2", { { "enable_support", "0" } }));
+            s.export_gcode();
+            CHECK(s.map() == std::vector<int>{ 1, 2, 2 });
+            check_parts_reached(s);
+            check_tower_matches(s);
+            purge[on]  = tower_purge(s);
+            length[on] = total_length(part_lines(s));
+        }
+        CAPTURE(purge[0], purge[1]);
+        // Nothing of the parts is left out, and what no part takes is purged in the tower.
+        CHECK_THAT(length[1], Catch::Matchers::WithinRel(length[0], 0.002));
+        if (place == Place::Strip)
+            CHECK_THAT(purge[1], Catch::Matchers::WithinRel(purge[0], 0.001));
+        else
+            CHECK(purge[1] < purge[0] - 50.);
+    }
+}
+
+TEST_CASE("A part that takes a flush gets a nozzle that reaches it when its own filament prints nothing else", "[SupportReach][WipeTower][GCode]")
+{
+    // All of the first object may take a flush, so its filament is on no layer, and the only other one is on the right.
+    const std::string map = GENERATE(std::string(), std::string("1,2"));
+    DYNAMIC_SECTION((map.empty() ? "automatic map" : "manual map"))
+    {
+        Sliced s;
+        add_object(s.model, "taker", { { box(4, 150, 0, 20, 20, 5), 1 } })->config.set_key_value("flush_into_objects", new ConfigOptionBool(true));
+        add_object(s.model, "block", { { box(120, 150, 0, 16, 16, 5), 2 } });
+        s.apply(machine_config(H2D, 2, map, { { "enable_support", "0" } }));
+        s.export_gcode();
+        double min_x = 1e9;
+        for (const auto &[filament, lines] : part_lines(s))
+            min_x = std::min(min_x, lines.min_x);
+        CHECK(min_x < 6.);
+        check_parts_reached(s);
+    }
+}
+
+TEST_CASE("Print by object, one copy: infill whose filament is on no layer is printed by a nozzle that reaches it", "[SupportReach][WipeTower][GCode]")
+{
+    // Walls of filament 3 round infill of filament 1 in the left strip; filament 2 gets the other nozzle.
+    Sliced       s;
+    ModelObject *object = add_object(s.model, "both", { { box(4, 150, 0, 20, 20, 5), 3 }, { box(100, 150, 0, 16, 16, 5), 2 } });
+    object->volumes.front()->config.set("sparse_infill_filament", 1);
+    object->config.set_key_value("flush_into_infill", new ConfigOptionBool(true));
+    s.apply(machine_config(H2D, 3, "", { { "enable_support", "0" }, { "print_sequence", "by object" } }));
+    s.export_gcode();
+    CHECK(s.map()[2] == 1);
+    CHECK(s.map()[1] == 2);
+    check_parts_reached(s);
+}
+
+TEST_CASE("Moving an object makes the automatic map and the flushes again", "[SupportReach][ToolOrdering][Print]")
+{
+    Sliced       s;
+    ModelObject *first = add_object(s.model, "first", { { box(4, 150, 0, 20, 20, 5), 1 } });
+    first->instances.front()->set_offset(Vec3d(60., 0., 0.));
+    add_object(s.model, "block2", { { box(120, 150, 0, 16, 16, 5), 2 } });
+    auto slice = [&s](const DynamicPrintConfig &cfg) {
+        s.result = std::make_shared<GCodeProcessorResult>();
+        s.apply(cfg);
+        s.export_gcode();
+    };
+    auto tower_step = [&s]() { return s.print.step_state_with_timestamp(psWipeTower).timestamp; };
+    SECTION("walls into the left strip, automatic map")
+    {
+        const DynamicPrintConfig cfg = machine_config(H2D, 2, "", { { "enable_support", "0" } });
+        slice(cfg);
+        REQUIRE(s.map() == std::vector<int>{ 2, 1 });
+        // Nothing moved, or not out of any nozzle's reach: planned once.
+        const auto planned = tower_step();
+        s.print.process();
+        CHECK(tower_step() == planned);
+        first->instances.front()->set_offset(Vec3d(50., 0., 0.));
+        slice(cfg);
+        CHECK(tower_step() == planned);
+
+        first->instances.front()->set_offset(Vec3d(0., 0., 0.));
+        slice(cfg);
+        CHECK(s.map() == std::vector<int>{ 1, 2 });
+        check_parts_reached(s);
+        check_tower_matches(s);
+        first->instances.front()->set_offset(Vec3d(60., 0., 0.));
+        slice(cfg);
+        CHECK(s.map() == std::vector<int>{ 2, 1 });
+    }
+    SECTION("infill that takes a flush into the left strip, manual map")
+    {
+        first->config.set_key_value("flush_into_infill", new ConfigOptionBool(true));
+        add_object(s.model, "block3", { { box(160, 150, 0, 16, 16, 5), 3 } });
+        const DynamicPrintConfig cfg = machine_config(H2D, 3, "1,2,2", { { "enable_support", "0" } });
+        slice(cfg);
+        const double purge = tower_purge(s);
+        const auto   planned = tower_step();
+        s.print.process();
+        CHECK(tower_step() == planned);
+        first->instances.front()->set_offset(Vec3d(0., 0., 0.));
+        slice(cfg);
+        check_parts_reached(s);
+        check_tower_matches(s);
+        CHECK(tower_purge(s) > purge);
+    }
+}
+
 TEST_CASE("Support above a nozzle's height limit is not that nozzle's", "[SupportReach]")
 {
     Sliced s;
@@ -626,7 +942,7 @@ TEST_CASE("Printers whose nozzles all reach the same have no support reach", "[S
     s.print.is_BBL_printer() = false;
     s.print.apply(s.model, cfg);
     CHECK_FALSE(SupportReach(s.print).active());
-    CHECK(support_reach_by_layer(s.print).empty());
+    CHECK(tool_ordering_reach(s.print).empty());
 
     s.print.is_BBL_printer() = true;
     CHECK(SupportReach(s.print).active());
