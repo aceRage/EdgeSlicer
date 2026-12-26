@@ -1473,6 +1473,7 @@ void GLGizmoMmuSegmentation::airbrush_render_fill_panel(float left, float slider
                "Before the first stop and past the last one the colour is solid."),
             _L("Drag up or down the part to set the heights of the first and last stops. A click without a drag uses the part's whole "
                "height.") };
+        ImGuiWrapper::push_radio_style(); // the panel's check mark is white: no dot to see on the light theme
         for (size_t i = 0; i < kinds.size(); ++i) {
             if (i > 0)
                 ImGui::SameLine();
@@ -1481,6 +1482,7 @@ void GLGizmoMmuSegmentation::airbrush_render_fill_panel(float left, float slider
             if (ImGui::IsItemHovered())
                 m_imgui->tooltip(tips[i], max_tooltip_width);
         }
+        ImGuiWrapper::pop_radio_style();
     } else {
         const std::array<std::pair<Airbrush::FillKind, wxString>, 4> kinds = {
             std::make_pair(Airbrush::FillKind::Noise, _L("Noise")), std::make_pair(Airbrush::FillKind::Speckle, _L("Speckle")),
@@ -1545,6 +1547,7 @@ void GLGizmoMmuSegmentation::airbrush_render_fill_panel(float left, float slider
         m_imgui->text(_L("Apply to"));
         ImGui::SameLine(left);
         const bool brush_area = r.area == Airbrush::AirbrushFillRecipe::Area::Brush;
+        ImGuiWrapper::push_radio_style();
         if (m_imgui->radio_button(_L("Brush area"), brush_area) && !brush_area) {
             r.area  = Airbrush::AirbrushFillRecipe::Area::Brush;
             changed = true;
@@ -1560,6 +1563,7 @@ void GLGizmoMmuSegmentation::airbrush_render_fill_panel(float left, float slider
         }
         if (ImGui::IsItemHovered())
             m_imgui->tooltip(_L("Covers the whole part, front and back."), max_tooltip_width);
+        ImGuiWrapper::pop_radio_style();
         if (r.area == Airbrush::AirbrushFillRecipe::Area::Brush) {
             Airbrush::BrushSettings &b = ab.brush;
             bool brush_changed = slider_row(m_desc.at("airbrush_radius"), "##airbrush_fill_radius", &b.radius_mm, Airbrush::AIRBRUSH_RADIUS_MIN,
@@ -1698,6 +1702,7 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
     // P3: what a press does.
     {
         const std::array<wxString, 3> modes = { _L("Spray"), _L("Gradient"), _L("Pattern") };
+        ImGuiWrapper::push_radio_style();
         for (int i = 0; i < 3; ++i) {
             if (i > 0)
                 ImGui::SameLine();
@@ -1707,6 +1712,7 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
                 ab.fill_error.clear();
             }
         }
+        ImGuiWrapper::pop_radio_style();
     }
     if (ab.mode == AirbrushState::Mode::Spray) {
         settings_changed |= slider_row(m_desc.at("airbrush_radius"), "##airbrush_radius", &b.radius_mm, Airbrush::AIRBRUSH_RADIUS_MIN,
