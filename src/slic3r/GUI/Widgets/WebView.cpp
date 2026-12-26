@@ -938,6 +938,27 @@ bool WebView::RunScript(wxWebView *webView, wxString const &javascript)
     }
 }
 
+std::vector<wxWebView *> WebView::LiveViews() { return g_webviews; }
+
+bool WebView::RunScriptForResult(wxWebView *webView, const std::string &script, std::function<void(bool, const std::string &)> done)
+{
+    if (!Slic3r::AgentTestMode::enabled() || webView == nullptr || !done)
+        return false;
+#ifdef __WIN32__
+    ICoreWebView2 *webView2 = (ICoreWebView2 *) webView->GetNativeBackend();
+    if (webView2 == nullptr)
+        return false;
+    const auto handler = Microsoft::WRL::Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+        [done = std::move(done)](HRESULT result, LPCWSTR json) -> HRESULT {
+            done(SUCCEEDED(result), json != nullptr ? std::string(wxString(json).ToUTF8().data()) : std::string());
+            return S_OK;
+        });
+    return SUCCEEDED(webView2->ExecuteScript(wxString::FromUTF8(script).wc_str(), handler.Get()));
+#else
+    return false;
+#endif
+}
+
 bool WebView::DeleteSiteCookies(const std::vector<std::string> &names, const std::string &uri, wxWebView *page)
 {
 #ifdef __WIN32__

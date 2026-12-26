@@ -259,7 +259,8 @@ json app_quit(AutomationRuntime& runtime, bool discard)
     MainFrame* frame = wxGetApp().mainframe;
     if (frame == nullptr)
         throw ToolFailure("The main window is not up yet");
-    if (runtime.modals().any_open() || any_modal_dialog_showing())
+    // A held menu or file picker is no obstacle: it is dismissed below, once the rest lets the app go.
+    if (runtime.modals().any_real_dialog() || (runtime.modals().holds() == 0 && any_modal_dialog_showing()))
         throw ToolFailure("A modal dialog is open; close it before quitting", {{"code", "dialog_open"}, {"dialogs", runtime.modals().snapshot()}});
     Plater* plater = wxGetApp().plater();
     if (plater != nullptr && plater->get_view3D_canvas3D() != nullptr &&
@@ -273,8 +274,15 @@ json app_quit(AutomationRuntime& runtime, bool discard)
     if (dirty && !discard)
         throw ToolFailure("The window has unsaved changes or more than one open project; pass discard: true to drop them",
                           {{"code", "unsaved_changes"}});
+    runtime.modals().release_holds();
     auto* timer = new wxTimer();
-    timer->Bind(wxEVT_TIMER, [timer](wxTimerEvent&) {
+    timer->Bind(wxEVT_TIMER, [timer, &runtime, tries = 0](wxTimerEvent&) mutable {
+        // What opened the menu or picker has to return before its window goes; it may open another one first.
+        if (runtime.modals().holds() > 0 && ++tries < 40) {
+            runtime.modals().release_holds();
+            timer->StartOnce(250);
+            return;
+        }
         wxGetApp().CallAfter([timer] { delete timer; });
         // A close that may not be vetoed asks nothing (MainFrame's close handler): every prompt it could show is
         // ruled out above, or was waived by `discard`. A dialog that opened since stops it: closing the main

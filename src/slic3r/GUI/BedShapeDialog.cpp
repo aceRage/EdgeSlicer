@@ -1,4 +1,5 @@
 #include "BedShapeDialog.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "GUI_App.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "OptionsGroup.hpp"
@@ -594,6 +595,7 @@ void BedShapePanel::load_stl()
 
 void BedShapePanel::load_texture()
 {
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Setting, "bed_custom_texture");
     wxFileDialog dialog(this, _L("Choose a file to import bed texture from (PNG/SVG):"), from_u8(wxGetApp().app_config->get_last_dir()), "",
         file_wildcards(FT_TEX), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 
@@ -616,6 +618,7 @@ void BedShapePanel::load_texture()
 
 void BedShapePanel::load_model()
 {
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Setting, "bed_custom_model");
     wxFileDialog dialog(this, _L("Choose an STL file to import bed model from:"), from_u8(wxGetApp().app_config->get_last_dir()), "",
         file_wildcards(FT_STL), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 

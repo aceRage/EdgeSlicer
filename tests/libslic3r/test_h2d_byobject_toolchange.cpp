@@ -1028,7 +1028,8 @@ struct ExtruderChange
 
 // Two cubes, each with walls of filament 1 and infill of filament 2.
 std::vector<ExtruderChange> two_extruder_changes(const std::string &printer, const std::string &map, bool tower, bool by_object,
-                                                 double second_toolchange, bool old_template = false)
+                                                 double second_toolchange, bool old_template = false,
+                                                 const DynamicPrintConfig &second_object = {}, double *deepest = nullptr)
 {
     PresetBundle     &b        = bbl_bundle();
     const std::string at       = " @BBL " + (printer == "H2D Pro" ? std::string("H2DP") : printer);
@@ -1074,6 +1075,8 @@ std::vector<ExtruderChange> two_extruder_changes(const std::string &printer, con
         object->volumes.front()->config.set("extruder", 1);
         for (const char *key : { "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" })
             object->config.set(key, 2);
+        if (i == 1)
+            object->config.apply(second_object);
         object->add_instance();
         object->center_around_origin();
         object->instances.front()->set_offset(Vec3d(80. + 110. * i, 100., 0.));
@@ -1129,6 +1132,8 @@ std::vector<ExtruderChange> two_extruder_changes(const std::string &printer, con
                 after_change = false;
             else {
                 retracted[extruder[tool]] -= value;
+                if (deepest != nullptr)
+                    *deepest = std::max(*deepest, retracted[extruder[tool]]);
                 if (after_change)
                     out.back().unretract += value;
             }
@@ -1183,5 +1188,45 @@ TEST_CASE("Two extruders: a change G-code that reports a fixed retraction keeps 
         for (double r : c.reported)
             CHECK(r == Approx(2.));
         CHECK(c.unretract == Approx(2.).margin(1e-3));
+    }
+}
+
+TEST_CASE("Two extruders: an object's own retraction does not reach the filament change", "[H2DByObject][ExtruderRetraction][ObjectFilamentOverrides][slow]")
+{
+    // The second cube retracts by more than a filament change does (2 mm), or by less than the filament (0.4 mm or more). The
+    // change starts from the printer's 2 mm either way, names them to the firmware and gives them back.
+    const std::string printer   = GENERATE("H2D", "H2C", "X2D");
+    const std::string map       = GENERATE("1,2", "2,2");
+    const bool        tower     = GENERATE(true, false);
+    const bool        by_object = GENERATE(false, true);
+    if (tower && by_object)
+        return;
+    const std::string length = GENERATE("4", "0.2");
+    CAPTURE(printer, map, tower, by_object, length);
+    DynamicPrintConfig object;
+    object.set_deserialize_strict({ { "obj_retraction_length", length }, { "obj_z_hop", "0" }, { "obj_wipe", "on" }, { "obj_retract_before_wipe", "50%" } });
+    double                            deepest = 0.;
+    const std::vector<ExtruderChange> changes = two_extruder_changes(printer, map, tower, by_object, 0., false, object, &deepest);
+    CHECK(deepest == Approx(length == "4" ? 4. : 2.).margin(1e-3));
+    // Two filaments on one nozzle and a prime tower: the wipe before the change retracts its share (up to 0.4 mm here) on top of
+    // what the longer retraction left. The change has to name that and give it back.
+    const double surplus = tower && map == "2,2" && length == "4" && printer != "H2C" ? 0.5 : 0.;
+
+    std::map<int, double> left_with; // by extruder
+    int                   loaded = 1 - changes.front().filament;
+    for (size_t i = 0; i < changes.size(); ++i) {
+        const ExtruderChange &c = changes[i];
+        INFO("change " << i << " to filament " << c.filament + 1);
+        REQUIRE(c.filament != loaded);
+        left_with[map[2 * loaded]] = 2.;
+        const double least = left_with[map[2 * c.filament]];
+        CHECK(c.parked >= least - 1e-3);
+        CHECK(c.parked <= least + surplus + 1e-3);
+        const double expected = c.parked;
+        CHECK(c.reported.size() == 3);
+        for (double r : c.reported)
+            CHECK(r == Approx(expected).margin(1e-3));
+        CHECK(c.unretract == Approx(expected).margin(1e-3));
+        loaded = c.filament;
     }
 }

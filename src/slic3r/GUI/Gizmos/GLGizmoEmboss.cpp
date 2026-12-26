@@ -1,4 +1,5 @@
 #include "GLGizmoEmboss.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
@@ -4253,7 +4254,7 @@ bool GLGizmoEmboss::choose_true_type_file()
     wxFileDialog  dialog(nullptr, "Choose one or more files (TTF, TTC):",
                         fontDir, selectedFile, file_wildcards(FT_FONTS),
                         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-    if (dialog.ShowModal() == wxID_OK) dialog.GetPaths(input_files);
+    if (dialog.ShowModal() == wxID_OK) AgentPicker::picked_paths(dialog, input_files);
     if (input_files.IsEmpty()) return false;
     size_t index = m_style_manager.get_fonts().size();
     // use first valid font

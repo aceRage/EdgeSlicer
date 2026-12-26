@@ -77,7 +77,7 @@ bool to_rgb(NSBitmapImageRep* rep, RgbImage& image)
 
 bool window_capture_supported() { return true; }
 
-bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& err, std::string& code)
+bool capture_window(wxNonOwnedWindow& window, WindowCapture& out, std::string& err, std::string& code)
 {
     out        = WindowCapture();
     out.source = "cache_display";
@@ -89,7 +89,8 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
             code = "capture_failed";
             return false;
         }
-        if (!window.IsShown() || window.IsIconized() || [ns isMiniaturized]) {
+        const auto* tlw = dynamic_cast<wxTopLevelWindow*>(&window);
+        if (!window.IsShown() || (tlw != nullptr && tlw->IsIconized()) || [ns isMiniaturized]) {
             err  = "The window is minimized or hidden";
             code = "not_shown";
             return false;

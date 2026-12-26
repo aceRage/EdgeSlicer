@@ -3728,9 +3728,106 @@ TEST_CASE("Objects apart from each other have no path conflict", "[Print][Confli
 
 TEST_CASE("Copies of an object printed over each other are reported as a path conflict", "[Print][ConflictChecker]")
 {
-    // Half of each copy in the other (copies right on top of each other print the same lines, which do not cross).
+    // Half of each copy in the other, then right on top of each other: the same lines, which do not cross.
     CHECK(conflict_of_cubes({ { 0., 5. } }).has_value());
+    CHECK(conflict_of_cubes({ { 0., 0. } }).has_value());
     CHECK_FALSE(conflict_of_cubes({ { 0., 30. } }).has_value());
+}
+
+namespace {
+
+struct ConflictBox
+{
+    Vec3d size;
+    Vec3d pos;
+};
+
+// The conflict result of a print of the given objects, each made of the given boxes and turned by `angle` about the
+// first corner of the plate's first object.
+ConflictResultOpt conflict_of_boxes(const std::vector<std::vector<ConflictBox>> &objects, double angle = 0.,
+                                    std::initializer_list<ConfigBase::SetDeserializeItem> options = {})
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "line_width", 0.42 },
+                                    { "outer_wall_line_width", 0.42 }, { "inner_wall_line_width", 0.42 },
+                                    { "initial_layer_line_width", 0.42 } });
+    config.set_deserialize_strict(options);
+    Slic3r::Model model;
+    Slic3r::Print print;
+    for (const std::vector<ConflictBox> &boxes : objects) {
+        ModelObject *object = model.add_object();
+        object->name        = "part " + std::to_string(model.objects.size());
+        const Vec3d origin  = boxes.front().pos;
+        for (const ConflictBox &box : boxes) {
+            TriangleMesh mesh = make_cube(box.size.x(), box.size.y(), box.size.z());
+            const Vec3d  move = box.pos - origin;
+            mesh.translate(float(move.x()), float(move.y()), float(move.z()));
+            object->add_volume(mesh);
+        }
+        ModelInstance *instance = object->add_instance();
+        instance->set_rotation(Vec3d(0., 0., angle));
+        instance->set_offset(Vec3d(80., 80., 0.) + Eigen::AngleAxisd(angle, Vec3d::UnitZ()) * origin);
+        print.auto_assign_extruders(object);
+    }
+    print.set_status_silent();
+    print.apply(model, config);
+    print.process();
+    return print.get_conflict_result();
+}
+
+} // namespace
+
+TEST_CASE("Objects pushed into each other with their sides in line are a path conflict", "[Print][ConflictChecker]")
+{
+    const double angle = GENERATE(0., PI / 6.);
+    CAPTURE(angle);
+    // 0.5 mm, more than a line: the walls cross only at their ends, but run along each other there.
+    CHECK(conflict_of_boxes({ { { { 20., 20., 4. }, { 0., 0., 0. } } }, { { { 20., 20., 3. }, { 19.5, 0., 0. } } } }, angle).has_value());
+    CHECK(conflict_of_boxes({ { { { 20., 20., 4. }, { 0., 0., 0. } } }, { { { 20., 20., 3. }, { 0., 19.5, 0. } } } }, angle).has_value());
+    // The same with the sides 0.1 mm out of line, which was always reported.
+    CHECK(conflict_of_boxes({ { { { 20., 20., 4. }, { 0., 0., 0. } } }, { { { 20., 20., 3. }, { 19.5, 0.1, 0. } } } }, angle).has_value());
+}
+
+TEST_CASE("Objects that only touch have no path conflict", "[Print][ConflictChecker]")
+{
+    const double angle = GENERATE(0., PI / 6.);
+    CAPTURE(angle);
+    const ConflictBox first { { 20., 20., 4. }, { 0., 0., 0. } };
+    SECTION("side by side") {
+        const double y = GENERATE(0., 0.1, 7.);
+        CAPTURE(y);
+        CHECK_FALSE(conflict_of_boxes({ { first }, { { { 20., 20., 3. }, { 20., y, 0. } } } }, angle).has_value());
+    }
+    SECTION("corner to corner") {
+        CHECK_FALSE(conflict_of_boxes({ { first }, { { { 20., 20., 3. }, { 20., 20., 0. } } } }, angle).has_value());
+    }
+    SECTION("four in a square") {
+        CHECK_FALSE(conflict_of_boxes({ { first }, { { { 20., 20., 3. }, { 20., 0., 0. } } }, { { { 20., 20., 3. }, { 0., 20., 0. } } },
+                                        { { { 20., 20., 3. }, { 20., 20., 0. } } } }, angle).has_value());
+    }
+    SECTION("in each other by less than a line") {
+        CHECK_FALSE(conflict_of_boxes({ { first }, { { { 20., 20., 3. }, { 19.8, 0., 0. } } } }, angle).has_value());
+    }
+    SECTION("parts of one object in each other, another object beside it") {
+        CHECK_FALSE(conflict_of_boxes({ { first, { { 20., 20., 4. }, { 19.5, 0., 0. } } }, { { { 20., 20., 3. }, { 39.5, 0., 0. } } } },
+                                      angle).has_value());
+    }
+    SECTION("different layer heights are not needed: a lower part under the other's ledge") {
+        // The ledge starts where the lower part ends.
+        CHECK_FALSE(conflict_of_boxes({ { first, { { 10., 20., 2. }, { 20., 0., 2. } } }, { { { 10., 20., 1.6 }, { 20., 0., 0. } } } },
+                                      angle).has_value());
+    }
+}
+
+TEST_CASE("Supports of touching objects have no path conflict", "[Print][ConflictChecker]")
+{
+    const std::string type = GENERATE(as<std::string>{}, "normal(auto)", "tree(auto)");
+    CAPTURE(type);
+    // Two tables with their tops touching: the supports under the tops stand side by side.
+    auto table = [](double x, double leg_depth) {
+        return std::vector<ConflictBox>{ { { 24., 24., 2. }, { x, 0., 6. } }, { { 6., leg_depth, 6. }, { x + 9., 9., 0. } } };
+    };
+    CHECK_FALSE(conflict_of_boxes({ table(0., 6.), table(24., 7.) }, 0., { { "enable_support", "1" }, { "support_type", type } }).has_value());
 }
 
 // OrcaSlicer #17335 runs the object steps of Print::process() on the objects together. EdgeSlicer keeps them object by

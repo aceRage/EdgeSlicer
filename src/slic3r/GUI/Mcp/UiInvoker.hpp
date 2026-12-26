@@ -101,6 +101,11 @@ private:
     UiDispatcher&           m_dispatcher;
 };
 
+// What a refused call is told about whatever is innermost of `dialogs`, a snapshot like ModalTracker::snapshot(): a menu, a
+// picker or a dialog, and the commands that answer it.
+std::string open_dialog_message(const nlohmann::json& dialogs);
+// The details of that refusal: its code (menu_open, picker_open or dialog_open) and the dialogs.
+nlohmann::json open_dialog_details(const nlohmann::json& dialogs);
 // True when the topmost (last) of `dialogs`, a snapshot like ModalTracker::snapshot(), is native.
 // A native dialog can hold the UI thread: on macOS, file and folder pickers and message boxes pause
 // wx's pending events, and with them every closure posted to the UI thread, until they close.

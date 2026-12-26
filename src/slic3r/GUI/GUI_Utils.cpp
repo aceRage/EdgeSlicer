@@ -1,5 +1,6 @@
 #include "GUI.hpp"
 #include "GUI_Utils.hpp"
+#include "AgentMenu.hpp"
 #include "GUI_App.hpp"
 
 #include <algorithm>
@@ -513,7 +514,7 @@ bool any_modal_dialog_showing()
         if (dlg != nullptr && dlg->IsModal())
             return true;
     }
-    return false;
+    return AgentMenu::holding(); // agent test mode: a menu or file picker that waits for its answer
 }
 
 void fit_in_display(wxTopLevelWindow& window, wxSize desired_size)

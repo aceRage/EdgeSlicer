@@ -1,5 +1,7 @@
 #include "Plater.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
+#include "slic3r/GUI/AgentPointer.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/StartupProfile.hpp"
 #include "AccountStatus.hpp"
@@ -2668,6 +2670,8 @@ Sidebar::Sidebar(Plater *parent)
     // Orca #17655: physical filaments only (this list holds no mixed slots); 0 is "Default".
     Choice::register_dynamic_list("brim_filament_id", &dynamic_filament_list);
     Choice::register_dynamic_list("wipe_tower_filament", &dynamic_filament_list);
+    // Object filament overrides: physical filaments only (design 4.4); 0 is "Default" (every filament).
+    Choice::register_dynamic_list("obj_override_filament", &dynamic_filament_list);
 
     p->scrolled = new wxPanel(this);
     p->scrolled->SetBackgroundColour(*wxWHITE);
@@ -5423,14 +5427,14 @@ wxWindow *Sidebar::make_filament_tool_button(int filament_idx)
         if (bundle != nullptr && !bundle->filament_nozzle_assignment_supported() && filament_sides_supported()) {
             wxMenu menu;
             append_filament_side_menu(&menu, size_t(filament_idx));
-            tool_btn->PopupMenu(&menu);
+            popup_menu(tool_btn, &menu);
             return;
         }
         // A single extruder with a nozzle rack (H3C): Auto / size / slot.
         if (bundle != nullptr && filament_single_rack_supported()) {
             wxMenu menu;
             append_filament_rack_menu(&menu, size_t(filament_idx));
-            tool_btn->PopupMenu(&menu);
+            popup_menu(tool_btn, &menu);
             return;
         }
         if (bundle == nullptr || !bundle->filament_nozzle_assignment_supported())
@@ -5446,7 +5450,7 @@ wxWindow *Sidebar::make_filament_tool_button(int filament_idx)
                 wxGetApp().CallAfter([this, filament_idx, t]() { set_filament_nozzle(size_t(filament_idx), int(t + 1)); });
             }, id);
         }
-        tool_btn->PopupMenu(&menu);
+        popup_menu(tool_btn, &menu);
     };
     tool_btn->Bind(wxEVT_BUTTON, [popup](wxCommandEvent &) { wxGetApp().CallAfter(popup); });
     tool_btn->Bind(wxEVT_RIGHT_DOWN, [popup](wxMouseEvent &) { wxGetApp().CallAfter(popup); });
@@ -6245,7 +6249,7 @@ void Sidebar::on_nozzle_tile_clicked(int index)
     }
     NozzleTileRow *row = p->m_nozzle_strip->tiles();
     const wxRect   r   = row->tile_rect(index);
-    row->PopupMenu(&menu, row->ScreenToClient(wxPoint(r.GetLeft(), r.GetBottom())));
+    popup_menu(row, &menu, row->ScreenToClient(wxPoint(r.GetLeft(), r.GetBottom())));
 }
 
 void Sidebar::edit_nozzle_tile(int index, double diameter, int volume_type)
@@ -8360,7 +8364,7 @@ void MixedFilamentConfigPanel::build_ui()
                 backing_choice->SetSelection(selection);
                 apply_changes();
             });
-            PopupMenu(&menu);
+            popup_menu(this, &menu);
         });
     };
 
@@ -9255,7 +9259,7 @@ void Sidebar::update_color_mix_panel()
             wxPoint pt{0, menu_btn->GetSize().GetHeight()};
             pt = menu_btn->ClientToScreen(pt);
             pt = wxGetApp().mainframe->ScreenToClient(pt);
-            wxGetApp().mainframe->PopupMenu(&menu, pt);
+            popup_menu(wxGetApp().mainframe, &menu, pt);
         });
 
         auto* cell = new wxBoxSizer(wxHORIZONTAL);
@@ -11386,7 +11390,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
 static void remember_ams_snapshot(const std::string &dev_id, MachineObject *obj, const std::map<int, DynamicPrintConfig> &trays)
 {
     AppConfig *cfg = wxGetApp().app_config;
-    if (cfg == nullptr || obj == nullptr || dev_id.empty() || trays.empty() || !obj->is_connected())
+    if (cfg == nullptr || obj == nullptr || obj->is_pretend() || dev_id.empty() || trays.empty() || !obj->is_connected())
         return;
     BambuConnectStatus::Snapshot snap;
     snap.saved_at      = std::time(nullptr);
@@ -11469,7 +11473,9 @@ void Sidebar::sync_ams_list()
     for (int i = 0; i < list.size(); ++i, ++iter) {
         auto & ams = iter->second;
         auto filament_id = ams.opt_string("filament_id", 0u);
-        ams.set_key_value("filament_changed", new ConfigOptionBool{res == wxID_YES || list2[i] != filament_id});
+        // The ids of the last sync can be the ones 2.x read from a slot it had set itself.
+        ams.set_key_value("filament_changed", new ConfigOptionBool{res == wxID_YES ||
+            wxGetApp().preset_bundle->bambu_filament_id(list2[i]) != filament_id});
         list2[i] = filament_id;
     }
 
@@ -11493,7 +11499,8 @@ void Sidebar::sync_ams_list()
         return;
     }
     ams_filament_ids = boost::algorithm::join(list2, ",");
-    wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, ams_filament_ids);
+    if (obj == nullptr || !obj->is_pretend())
+        wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, ams_filament_ids);
     if (unknowns > 0) {
         MessageDialog dlg(this,
             _L("There are some unknown filaments mapped to generic preset. Please update EdgeSlicer or restart EdgeSlicer to check if there is an update to system presets."),
@@ -11559,6 +11566,10 @@ int Sidebar::load_ams_snapshot(const std::string &preferred_dev_id, wxString &as
         return 0;
 
     pb->filament_ams_list = snap.trays;
+    for (auto &entry : pb->filament_ams_list)
+        if (auto *ids = entry.second.option<ConfigOptionStrings>("filament_id"))
+            for (std::string &id : ids->values)
+                id = pb->bambu_filament_id(id);
     p->ams_list_device    = dev_id;
     for (auto c : p->combos_filament)
         c->update();
@@ -11889,16 +11900,11 @@ void Sidebar::show_cfs_sync_dialog()
             const std::string base = CrealityPrintModel::normalize_filament_type(c.filament_type);
             fd.m_type              = base;
             fd.m_vendor            = c.vendor;
-            const std::string id   = CrealityPrintModel::match_filament_preset(refs, c.vendor, c.brand_name, base);
+            // The matched preset itself, not its filament_id: several Creality filaments share one id.
+            const CrealityPrintModel::FilamentPresetRef *match = CrealityPrintModel::match_filament_preset_ref(refs, c.vendor, c.brand_name, base);
             fd.m_name              = c.brand_name.empty() ? (c.vendor.empty() ? base : c.vendor + " " + base) : c.brand_name;
-            if (!id.empty()) {
-                for (const auto &r : refs) {
-                    if (r.filament_id == id || r.name == id) {
-                        fd.m_name = extract_base_filament_name(r.name);
-                        break;
-                    }
-                }
-            }
+            if (match != nullptr)
+                fd.m_name = extract_base_filament_name(match->name);
             if (!c.color_hex.empty())
                 fd.m_color = FilamentColor::FromColors({c.color_hex}, FilamentColorMode::Segment);
         }
@@ -18725,6 +18731,71 @@ void Plater::ultra_auto_assemble()
     notify(NotificationManager::NotificationLevel::RegularNotificationLevel, msg);
 }
 
+// What the grouping matches filaments to: the spools loaded in the selected printer, per nozzle, and its AMS slots. Empty
+// when no multi-nozzle printer that fits the profile is selected, or it has no spools.
+struct GroupingSpools
+{
+    std::vector<std::vector<DynamicPrintConfig>> filaments;
+    std::vector<std::string>                     ams_count;
+};
+static GroupingSpools grouping_spools(DynamicPrintConfig full_config, size_t profile_nozzles)
+{
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+    if (!obj || !obj->is_multi_extruders())
+        return {};
+    int ec = 0;
+    if (!full_config.support_different_extruders(ec))
+        return {};
+    // The edited printer preset first: a Print only carries the map after its first apply, and a default [0] there would
+    // silently turn the conversion off.
+    std::vector<int> physical_extruder_map;
+    if (const auto* pem = full_config.option<ConfigOptionInts>("physical_extruder_map"))
+        physical_extruder_map = pem->values;
+    if (auto* pem = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionInts>("physical_extruder_map"))
+        physical_extruder_map = pem->values;
+    GroupingSpools spools;
+    spools.filaments = ultra_build_extruder_filament_info_from_ams(obj, physical_extruder_map, &spools.ams_count);
+    // "A live AMS" means an AMS with filaments in it: a machine whose AMS list is present but
+    // empty (fresh LAN connection, no spool data yet) produced one empty list per nozzle,
+    // which passed the size check and sent match mode an empty machine list - a hard
+    // "Empty ams filament in For-Match mode" slice error on the H2C (2026-09-06).
+    size_t loaded = 0;
+    for (const auto& v : spools.filaments)
+        loaded += v.size();
+    if (spools.filaments.empty())
+        return {};
+    if (spools.filaments.size() != profile_nozzles || loaded == 0) {
+        BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice SKIPPED: device nozzles=" << spools.filaments.size()
+                                   << " != profile nozzles=" << profile_nozzles << " (wrong device type for this profile)";
+        return {};
+    }
+    std::string acs;
+    for (const auto& s : spools.ams_count)
+        acs += "[" + s + "]";
+    BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice (config-bypass): match mode, " << spools.filaments.size()
+                               << " nozzles, " << loaded << " loaded filaments, ams_count=" << acs;
+    return spools;
+}
+
+void Plater::set_grouping_spools(Print &print, const DynamicPrintConfig &full_config)
+{
+    DynamicPrintConfig sized = full_config;
+    apply_nozzle_diameter_override(sized);
+    const auto  *diameters = sized.option<ConfigOptionFloats>("nozzle_diameter");
+    const size_t nozzles   = diameters != nullptr ? diameters->values.size() : 0;
+    if (!print.is_BBL_printer() || !automatic_map_before_cut(sized, nozzles))
+        return;
+    GroupingSpools spools = grouping_spools(std::move(sized), nozzles);
+    const bool     match  = !spools.filaments.empty();
+    if (print.get_ultra_ams_count() != spools.ams_count)
+        print.set_ultra_ams_count(match ? spools.ams_count : std::vector<std::string>());
+    if (print.get_ultra_force_match_mode() != match)
+        print.set_ultra_force_match_mode(match);
+    if (match)
+        print.set_extruder_filament_info(spools.filaments);
+}
+
 // Restart background processing thread based on a bitmask of UpdateBackgroundProcessReturnState.
 bool Plater::priv::restart_background_process(unsigned int state)
 {
@@ -18739,33 +18810,18 @@ bool Plater::priv::restart_background_process(unsigned int state)
     // matching multi-nozzle printer is selected, carry the live AMS filaments + slot budget + a force-match
     // flag on the Print; the grouping reads them. Any other case clears the flag so a re-slice reverts to
     // flush. The gcode filament_map write (Phase 6, proven safe) still happens.
+    // Not for a plate whose map apply() decided: it was decided with the spools of that moment (set_grouping_spools()).
     if (this->printer_technology == ptFFF && !this->background_process.empty()) {
-        if (Slic3r::Print* print = this->background_process.fff_print()) {
+        if (Slic3r::Print* print = this->background_process.fff_print(); print != nullptr && !print->filament_map_decided()) {
             print->set_ultra_force_match_mode(false);
             print->set_ultra_ams_count({});
-            DeviceManager* dev = wxGetApp().getDeviceManager();
-            MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
-            if (obj && obj->is_multi_extruders() && print->is_BBL_printer()) {
-                int ec = 0;
-                bool dual_nozzle_profile = const_cast<DynamicPrintConfig&>(print->full_print_config()).support_different_extruders(ec);
-                std::vector<std::string> ams_count;
-                // The edited printer preset, not print->config(): the Print only carries the map after
-                // its first apply, and a default [0] there would silently turn the conversion off.
-                std::vector<int> physical_extruder_map = print->config().physical_extruder_map.values;
-                if (auto* pem = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionInts>("physical_extruder_map"))
-                    physical_extruder_map = pem->values;
-                auto infos = ultra_build_extruder_filament_info_from_ams(obj, physical_extruder_map, &ams_count);
-                const size_t profile_nozzles = print->config().nozzle_diameter.values.size();
-                // "A live AMS" means an AMS with filaments in it: a machine whose AMS list is present but
-                // empty (fresh LAN connection, no spool data yet) produced one empty list per nozzle,
-                // which passed the size check and sent match mode an empty machine list - a hard
-                // "Empty ams filament in For-Match mode" slice error on the H2C (2026-09-06).
-                size_t loaded = 0; for (auto& v : infos) loaded += v.size();
-                if (dual_nozzle_profile && !infos.empty() && infos.size() == profile_nozzles && loaded > 0) {
+            if (print->is_BBL_printer()) {
+                const GroupingSpools spools = grouping_spools(print->full_print_config(), print->config().nozzle_diameter.values.size());
+                if (!spools.filaments.empty()) {
                     // Upstream Orca #17195: a changed inventory takes back the grouping steps, so a plate sliced
                     // before the spools changed is grouped again. Installed here, after apply(), where this fork
                     // reads the live AMS; an unchanged inventory or a first one leaves the slice alone.
-                    print->set_extruder_filament_info(infos);
+                    print->set_extruder_filament_info(spools.filaments);
                     if (print->install_pending_extruder_filament_info()) {
                         this->background_process.get_current_plate()->update_slice_result_valid_state(false);
                         if (preview != nullptr) {
@@ -18773,15 +18829,8 @@ bool Plater::priv::restart_background_process(unsigned int state)
                             preview->reload_print();
                         }
                     }
-                    print->set_ultra_ams_count(ams_count);
+                    print->set_ultra_ams_count(spools.ams_count);
                     print->set_ultra_force_match_mode(true);
-                    int total = 0; for (auto& v : infos) total += (int)v.size();
-                    std::string acs; for (auto& s : ams_count) acs += "[" + s + "]";
-                    BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice (config-bypass): match mode, " << infos.size()
-                                               << " nozzles, " << total << " loaded filaments, ams_count=" << acs;
-                } else if (dual_nozzle_profile && !infos.empty()) {
-                    BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice SKIPPED: device nozzles=" << infos.size()
-                                               << " != profile nozzles=" << profile_nozzles << " (wrong device type for this profile)";
                 }
             }
         }
@@ -21133,7 +21182,9 @@ void Plater::priv::on_tab_selection_changing(wxBookCtrlEvent& e)
     int old_sel = e.GetOldSelection();
     if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->use_bbl_device_tab() && new_sel == MainFrame::tpMonitor &&
         wxGetApp().app_config->get("use_new_connect") != "true") {
-        if (!wxGetApp().getAgent()) {
+        // A test copy never has the network plug-in; its pretend printer (PretendPrinter.hpp) needs none.
+        const DeviceManager* dev = wxGetApp().getDeviceManager();
+        if (!wxGetApp().getAgent() && !(dev && dev->pretend_printer())) {
             e.Veto();
             BOOST_LOG_TRIVIAL(info) << boost::format("skipped tab switch from %1% to %2%, lack of network plugins") % old_sel % new_sel;
             if (q) {
@@ -21529,6 +21580,22 @@ void Plater::priv::show_right_click_menu(Vec2d mouse_position, wxMenu *menu)
     // specified (even though the position is sane).
     position = wxDefaultPosition;
 #endif
+    // Edge: agent test mode: the menu waits for an answer, so it opens once the canvas command that clicked is done
+    // (AgentPointer.hpp). The menus are the plater's own and stay.
+    if (AgentPointer::input_active()) {
+        const char *name = menu == menus.plate_menu()                      ? "plate" :
+                           menu == menus.default_menu()                    ? "empty_space" :
+                           get_selection().is_single_full_object() ||
+                           get_selection().is_single_full_instance()       ? "object" :
+                           get_selection().is_single_volume_or_modifier()  ? "part" :
+                                                                             "multi_selection";
+        const wxWeakRef<Plater> plater(q);
+        if (AgentPointer::defer_menu(name, [plater, mouse_position, menu] {
+                if (plater.get() != nullptr)
+                    plater->p->show_right_click_menu(mouse_position, menu);
+            }))
+            return;
+    }
     GLCanvas3D &canvas = *q->canvas3D();
     canvas.apply_retina_scale(mouse_position);
     canvas.set_popup_menu_position(mouse_position);
@@ -33043,6 +33110,25 @@ void Plater::request_slice(bool all_plates)
         p->on_action_slice_plate(evt);
 }
 
+bool Plater::set_plate_filament_map_for_agent(int plate, const std::vector<int>& map)
+{
+    if (!Slic3r::AgentTestMode::enabled() || plate < 0 || plate >= p->partplate_list.get_plate_count())
+        return false;
+    PartPlate* target = p->partplate_list.get_plate(plate);
+    if (target == nullptr)
+        return false;
+    // As Sidebar::set_filament_side ends.
+    if (map.empty())
+        target->clear_manual_filament_map();
+    else
+        target->set_manual_filament_map(map);
+    target->update_slice_result_valid_state(false);
+    set_plater_dirty(true);
+    p->sidebar->update_filament_tool_buttons();
+    on_config_change(wxGetApp().preset_bundle->full_config());
+    return true;
+}
+
 bool Plater::is_slicing_any() const
 {
     return p->m_is_slicing || p->background_process.running() || is_background_process_update_scheduled() || p->auto_reslice_pending;
@@ -33881,7 +33967,7 @@ bool Plater::PopupMenu(wxMenu *menu, const wxPoint& pos)
     SuppressBackgroundProcessingUpdate sbpu;
     // When tracking a pop-up menu, postpone error messages from the slicing result.
     m_tracking_popup_menu = true;
-    bool out = wxGetApp().mainframe->PopupMenu(menu, pos);
+    bool out = popup_menu(wxGetApp().mainframe, menu, pos);
     m_tracking_popup_menu = false;
     if (! m_tracking_popup_menu_error_message.empty()) {
         // Don't know whether the CallAfter is necessary, but it should not hurt.

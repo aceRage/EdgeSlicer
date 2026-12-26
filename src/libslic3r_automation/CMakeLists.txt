@@ -47,6 +47,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/PollUntil.hpp
     Mcp/McpPaths.cpp
     Mcp/McpPaths.hpp
+    Mcp/McpPickerRules.cpp
+    Mcp/McpPickerRules.hpp
     Mcp/McpProtocol.cpp
     Mcp/McpProtocol.hpp
     Mcp/McpReach.cpp
@@ -62,6 +64,13 @@ set(SLIC3R_AUTOMATION_SOURCES
     Operations/RunStatus.cpp
     Operations/RunStatus.hpp
     Mcp/UiInvoker.hpp
+    Mcp/CanvasRules.cpp
+    Mcp/CanvasRules.hpp
+    Mcp/KeyRules.cpp
+    Mcp/KeyRules.hpp
+    Mcp/WebPageRules.cpp
+    Mcp/WebPageRules.hpp
+    Mcp/WebPageScript.cpp
     Mcp/WindowNames.hpp
 )
 

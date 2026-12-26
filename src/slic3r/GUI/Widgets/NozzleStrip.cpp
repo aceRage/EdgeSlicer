@@ -144,6 +144,21 @@ wxRect NozzleTileRow::tile_rect(int index) const
     return r;
 }
 
+std::vector<AgentRegion> NozzleTileRow::agent_regions() const
+{
+    std::vector<AgentRegion> out;
+    for (size_t i = 0; i < m_tiles.size() && i < m_rects.size(); ++i) {
+        AgentRegion tile;
+        tile.kind  = "nozzle_tile";
+        tile.label = m_tiles[i].label;
+        tile.value = m_tiles[i].flow.empty() ? m_tiles[i].size : m_tiles[i].size + " " + m_tiles[i].flow;
+        tile.rect  = m_rects[i];
+        tile.at    = wxPoint(tile.rect.x + tile.rect.width / 2, tile.rect.y + tile.rect.height / 2);
+        out.push_back(tile);
+    }
+    return out;
+}
+
 void NozzleTileRow::layout_tiles(int width)
 {
     m_rects.clear();

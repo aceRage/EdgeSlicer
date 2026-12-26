@@ -17,6 +17,8 @@
 #include <wx/string.h>
 #include <wx/window.h>
 
+#include "slic3r/GUI/AgentRegions.hpp"
+
 class wxStaticText;
 class wxDC;
 class ScalableButton;
@@ -57,7 +59,7 @@ struct NozzleTileView
 };
 
 // A row of tiles, wrapping onto more rows when the sidebar is narrow.
-class NozzleTileRow : public wxWindow
+class NozzleTileRow : public wxWindow, public HasAgentRegions
 {
 public:
     explicit NozzleTileRow(wxWindow *parent);
@@ -65,6 +67,8 @@ public:
     size_t tile_count() const { return m_tiles.size(); }
     // Screen rectangle of a tile (to anchor its menu).
     wxRect tile_rect(int index) const;
+    // For the automation: the tiles, each with its size and flow.
+    std::vector<AgentRegion> agent_regions() const override;
     // A tile was clicked (left or right button): its index.
     std::function<void(int)> on_click;
     // The row needs another height (the owner lays the sidebar out again).

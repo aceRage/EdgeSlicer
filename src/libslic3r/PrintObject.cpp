@@ -2572,7 +2572,9 @@ bool PrintObject::invalidate_state_by_config_options(
             // EdgeSlicer, curved tops P4: the same for the nozzle contact tolerance and the pattern (both in the
             // guard record; the head check reads the tolerance at export).
             || opt_key == "curved_tops_nozzle_tolerance"
-            || opt_key == "curved_tops_pattern") {
+            || opt_key == "curved_tops_pattern"
+            // Object filament overrides (design note 4.1): read by GCode (ObjectFilamentOverrides) only.
+            || opt_key.rfind("obj_", 0) == 0) {
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (opt_key == "brim_filament_id") {
             // Orca #17655: the brim filament affects only the brim, the tool ordering and the export, so the

@@ -196,7 +196,8 @@ inline std::string normalize_filament_type(const std::string &filament_type)
 }
 
 // Score visible compatible filament presets against CFS spool metadata (upstream
-// CrealityPrintAgent::match_filament_preset). Returns the winning filament_id, or empty.
+// CrealityPrintAgent::match_filament_preset). match_filament_preset_ref() returns the winning preset or nullptr,
+// match_filament_preset() its filament_id, or empty.
 struct FilamentPresetRef
 {
     std::string name;
@@ -226,10 +227,10 @@ inline std::vector<std::string> name_words(const std::string &name)
     return words;
 }
 
-inline std::string match_filament_preset(const std::vector<FilamentPresetRef> &presets,
-                                         const std::string &                   vendor,
-                                         const std::string &                   brand_name,
-                                         const std::string &                   base_type)
+inline const FilamentPresetRef *match_filament_preset_ref(const std::vector<FilamentPresetRef> &presets,
+                                                          const std::string &                   vendor,
+                                                          const std::string &                   brand_name,
+                                                          const std::string &                   base_type)
 {
     auto to_lower = [](std::string s) {
         for (char &c : s)
@@ -272,7 +273,7 @@ inline std::string match_filament_preset(const std::vector<FilamentPresetRef> &p
         matches.push_back({&p, score, !p.is_system});
     }
     if (matches.empty())
-        return {};
+        return nullptr;
     std::sort(matches.begin(), matches.end(), [](const Match &a, const Match &b) {
         if (a.score != b.score)
             return a.score > b.score;
@@ -280,7 +281,18 @@ inline std::string match_filament_preset(const std::vector<FilamentPresetRef> &p
             return !a.is_user;
         return a.preset->name < b.preset->name;
     });
-    return matches.front().preset->filament_id.empty() ? matches.front().preset->name : matches.front().preset->filament_id;
+    return matches.front().preset;
+}
+
+inline std::string match_filament_preset(const std::vector<FilamentPresetRef> &presets,
+                                         const std::string &                   vendor,
+                                         const std::string &                   brand_name,
+                                         const std::string &                   base_type)
+{
+    const FilamentPresetRef *match = match_filament_preset_ref(presets, vendor, brand_name, base_type);
+    if (match == nullptr)
+        return {};
+    return match->filament_id.empty() ? match->name : match->filament_id;
 }
 
 inline std::string colour_hex(std::string raw)

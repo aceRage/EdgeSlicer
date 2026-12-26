@@ -13,7 +13,11 @@
 #include "Plater.hpp"
 #include "RemoteAccess.hpp"
 #include "libslic3r/BambuExtruderMap.hpp"
+#include "libslic3r/BuildVolume.hpp"
+#include "libslic3r/FilamentMapDecision.hpp"
+#include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
 
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
@@ -60,7 +64,8 @@ MachineObject *selected_machine()
 {
     DeviceManager *dev = wxGetApp().getDeviceManager();
     MachineObject *obj = dev ? dev->get_selected_machine() : nullptr;
-    return (obj && obj->is_multi_extruders()) ? obj : nullptr;
+    // A pretend printer (PretendPrinter.hpp) is never what a plate is arranged for: its serial would go into the project.
+    return (obj && obj->is_multi_extruders() && !obj->is_pretend()) ? obj : nullptr;
 }
 
 bool machine_matches_preset(MachineObject *obj)
@@ -200,6 +205,31 @@ std::vector<int> project_filament_map()
     return {};
 }
 
+std::vector<std::set<int>> plate_filaments_to_keep_off(Plater *plater, PartPlate *plate)
+{
+    PresetBundle *pb = wxGetApp().preset_bundle;
+    if (plater == nullptr || plate == nullptr || pb == nullptr)
+        return {};
+    try {
+        DynamicPrintConfig config = pb->full_config();
+        config.apply(*plate->config());
+        const auto *height = config.option<ConfigOptionFloat>("printable_height");
+        // The plate's own Print may be slicing, or not have seen this plate yet; the model's flags are the shown plate's.
+        Model model = plater->model();
+        model.curr_plate_index = plate->get_index();
+        model.update_print_volume_state(BuildVolume(plate->get_shape(), height != nullptr ? height->value : 0.));
+        Print print;
+        print.is_BBL_printer() = true;
+        print.set_plate_index(plate->get_index());
+        print.set_plate_origin(plate->get_origin());
+        print.apply(model, config);
+        return filaments_to_keep_off(print);
+    } catch (const std::exception &e) {
+        BOOST_LOG_TRIVIAL(warning) << "[DualNozzle] nozzle reach not known for the arrangement: " << e.what();
+    }
+    return {};
+}
+
 std::vector<DualNozzleSync::ProjectFilament> plate_filaments(PartPlate *plate)
 {
     std::vector<DualNozzleSync::ProjectFilament> out;
@@ -330,7 +360,7 @@ bool allow_slice_start(Plater *plater, PartPlate *plate, bool explicit_request)
     const DualNozzleSync::PrinterState state  = gate_printer_state();
     const Confirmation                 stored = Confirmation::deserialize(plate->dual_nozzle_confirm());
     const ConfirmReason reason      = needs_confirmation(stored, state, used, plate->get_manual_filament_map());
-    const bool          interactive = RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+    const bool          interactive = RemoteAccess::asks_for_arrangement();
     const int           idx         = plate->get_index();
     const bool          remote      = !interactive || s_remote_approved.erase(idx) > 0;
     const SliceTrigger  trigger     = remote ? SliceTrigger::Remote : (explicit_request ? SliceTrigger::User : SliceTrigger::Background);
@@ -403,7 +433,7 @@ bool confirm_before_slice(Plater *plater, bool slice_all)
     }
 
     DualNozzleSync::PrinterState state = gate_printer_state();
-    const bool interactive = RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+    const bool interactive = RemoteAccess::asks_for_arrangement();
 
     for (int idx : plates) {
         PartPlate *plate = list.get_plate(idx);

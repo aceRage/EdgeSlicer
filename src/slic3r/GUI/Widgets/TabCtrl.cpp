@@ -68,6 +68,7 @@ void TabCtrl::SelectItem(int item)
         e.SetEventObject(b);
         b->GetEventHandler()->ProcessEvent(e);
     }
+    itemsChanged();
     sendTabCtrlEvent();
     relayout();
     Refresh();
@@ -100,18 +101,21 @@ int TabCtrl::AppendItem(const wxString &item,
     Button * btn = new Button();
     btn->Create(this, item, "", wxBORDER_NONE);
     btn->SetFont(GetFont());
-    btn->SetTextColor(StateColor(
+    const StateColor text_colour(
         std::make_pair(0x6B6B6C, (int) StateColor::NotChecked),
-        std::make_pair(*wxLIGHT_GREY, (int) StateColor::Normal)));
+        std::make_pair(*wxLIGHT_GREY, (int) StateColor::Normal));
+    btn->SetTextColor(text_colour);
     btn->SetBackgroundColor(StateColor());
     btn->SetCornerRadius(0);
     btn->SetPaddingSize({TAB_BUTTON_PADDING});
     btns.push_back(btn);
+    colours.push_back(text_colour);
     if (btns.size() > 1)
         sizer->GetItem(sizer->GetItemCount() - 1)->SetMinSize({0, 0});
     sizer->Add(btn, 0, wxALIGN_CENTER_VERTICAL | wxALL, TAB_BUTTON_SPACE * 2);
     sizer->AddStretchSpacer(1);
     relayout();
+    itemsChanged();
     return btns.size() - 1;
 }
 
@@ -129,6 +133,7 @@ bool TabCtrl::DeleteItem(int item)
     Button* btn = btns[item];
     btn->Destroy();
     btns.erase(btns.begin() + item);
+    colours.erase(colours.begin() + item);
     sizer->Remove(item * 2);
     if (btns.size() > 1)
         sizer->GetItem(sizer->GetItemCount() - 1)->SetMinSize({0, 0});
@@ -137,6 +142,7 @@ bool TabCtrl::DeleteItem(int item)
         sel--;  // `relayout()` uses `sel` so we need to update this before calling `relayout()`
     }
     relayout();
+    itemsChanged();
     if (selection_changed) {
         sendTabCtrlEvent();
     }
@@ -149,10 +155,13 @@ void TabCtrl::DeleteAllItems()
     sizer->Clear(true);
     sizer->AddSpacer(10);
     btns.clear();
-    if (sel >= 0) {
-        sel = -1;
+    colours.clear();
+    const bool had_selection = sel >= 0;
+    sel = -1;
+    relayout();
+    itemsChanged();
+    if (had_selection)
         sendTabCtrlEvent();
-    }
 }
 
 unsigned int TabCtrl::GetCount() const { return btns.size(); }
@@ -166,6 +175,7 @@ void TabCtrl::SetItemText(unsigned int item, wxString const &value)
 {
     if (item >= btns.size()) return;
     btns[item]->SetLabel(value);
+    itemsChanged();
 }
 
 bool TabCtrl::GetItemBold(unsigned int item) const
@@ -204,6 +214,13 @@ void TabCtrl::SetItemTextColour(unsigned int item, const StateColor &col)
 {
     if (item >= btns.size()) return;
     btns[item]->SetTextColor(col);
+    colours[item] = col;
+    itemsChanged();
+}
+
+StateColor TabCtrl::GetItemTextColour(unsigned int item) const
+{
+    return item < colours.size() ? colours[item] : StateColor();
 }
 
 int TabCtrl::GetFirstVisibleItem() const
@@ -248,7 +265,6 @@ void TabCtrl::relayout()
     if (item < btns.size())
         offset += btns[item]->GetMinSize().x + TAB_BUTTON_SPACE * 2;
     int  width = GetSize().x;
-    auto sizer = GetSizer();
     for (int i = 0; i < btns.size(); ++i) {
         auto size = btns[i]->GetMinSize().x + TAB_BUTTON_SPACE * 2;
         if (i < sel && offset > width) {

@@ -17,6 +17,7 @@
 #include "PresetMirror.hpp"
 #include "I18N.hpp"
 #include "GUI.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/MemoryMode.hpp"
@@ -3201,7 +3202,10 @@ wxWindow* PreferencesDialog::create_page_advanced()
         _L("Lets slicing-pipeline plugins run on the slicing steps before G-code export. Those steps run inside "
            "EdgeSlicer with full access to your files, not in the sandbox. Off: such plugins only post-process "
            "the G-code, in the sandbox."),
-        50, "python_plugins_in_process_steps"), true);
+        50, "python_plugins_in_process_steps",
+        // Edge: agent test mode: no command switches the sandbox off, not even in a preference the test copy itself
+        // ignores (plugin_prefs::enabled), for its data folder may be opened by a normal start later.
+        [](bool want, bool) { return want && !AgentTestMode::refuse("letting plugins run without the sandbox"); }), true);
     add_row(sec, create_item_checkbox(
         _L("Allow plugins that are not signed by a known publisher"), row(sec),
         _L("A plugin you approved on this computer but that no shipped publisher key signs. Only applies to signed "

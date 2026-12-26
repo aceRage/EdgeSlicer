@@ -218,14 +218,34 @@ TEST_CASE("Mixed nozzle: on a Bambu two-extruder printer filament_map decides fo
         CHECK(physical_extruder_for_filament(config, 1) == 1);
         CHECK(physical_extruder_for_filament(config, 2) == 0);
     }
-    SECTION("an automatic map is the grouping's, not known when the geometry is cut: the old rule stays")
+    SECTION("an automatic map for two nozzle sizes is known before the geometry is cut: it decides like a manual one")
     {
         dyn.set_deserialize_strict("filament_map_mode", "Auto For Flush");
         dyn.option<ConfigOptionInts>("filament_map")->values = { 2, 1 };
+        CHECK(automatic_map_before_cut(dyn, 2));
+        CHECK(filament_map_decides_extruder(dyn, 2));
+        const PrintConfig config = static_print_config(dyn);
+        CHECK(physical_extruder_for_filament(config, 1) == 1);
+        CHECK(physical_extruder_for_filament(config, 2) == 0);
+        CHECK(nozzle_for_filament(dyn, 1) == 1);
+    }
+    SECTION("an automatic map for one nozzle size is the grouping's, not known when the geometry is cut: the old rule stays")
+    {
+        dyn.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+        dyn.option<ConfigOptionFloats>("nozzle_diameter")->values = { 0.4, 0.4 };
+        dyn.option<ConfigOptionInts>("filament_map")->values      = { 2, 1 };
         const PrintConfig config = static_print_config(dyn);
         CHECK(physical_extruder_for_filament(config, 1) == 0);
         CHECK(physical_extruder_for_filament(config, 2) == 1);
         CHECK(nozzle_for_filament(dyn, 1) == 0);
+        CHECK_FALSE(filament_map_decides_extruder(dyn, 2));
+        CHECK_FALSE(automatic_map_before_cut(dyn, 2));
+    }
+    SECTION("two nozzle sizes on a printer that does not group filaments (toolchanger): the old rule stays")
+    {
+        dyn.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+        dyn.option<ConfigOptionStrings>("extruder_variant_list")->values = { "Direct Drive Standard", "Direct Drive Standard" };
+        CHECK_FALSE(automatic_map_before_cut(dyn, 2));
         CHECK_FALSE(filament_map_decides_extruder(dyn, 2));
     }
     SECTION("a map that names no extruder for a filament falls back to its own")

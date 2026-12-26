@@ -410,6 +410,17 @@ TEST_CASE("Mcp: a field is a secret by what it is called", "[Mcp][Edge]")
     CHECK_FALSE(secret_by_name("Printer name", ""));
 }
 
+TEST_CASE("Mcp: a text field of a 3D view panel is a secret by its kind or its name", "[Mcp][Edge]")
+{
+    CHECK(secret_input("input_secret", "", "##field"));
+    CHECK(secret_input("input", "", "Access code##dialog"));
+    CHECK(secret_input("input", "api_key", "##field"));
+    CHECK(secret_input("input_multiline", "", "##token"));
+    CHECK_FALSE(secret_input("input", "position_x", "##position_x"));
+    CHECK_FALSE(secret_input("input_multiline", "", "##Text"));
+    CHECK_FALSE(secret_input("", "", "Get token")); // a button is no field
+}
+
 TEST_CASE("Mcp: a field that holds a secret shows no value", "[Mcp][Edge]")
 {
     // Starting wx sets the process locale from the environment (on macOS LC_CTYPE becomes UTF-8, where
@@ -532,7 +543,7 @@ TEST_CASE("Mcp: a toolbar's buttons are listed with label and state; its spacers
     frame->Destroy();
 }
 
-TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; other dialogs are not", "[Mcp][Edge]")
+TEST_CASE("Mcp: a file or folder picker is one the tracker holds; other dialogs are not", "[Mcp][Edge]")
 {
     McpLocaleGuard locale_guard;
     PlainWxApp wx_app;
@@ -545,7 +556,7 @@ TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; othe
     CHECK_FALSE(is_picker(&plain));
     CHECK(is_native_dialog(&file));
     CHECK_FALSE(is_native_dialog(&plain));
-    // A picker has no buttons a command could press, and no press reaches it.
+    // A picker has no buttons to press: dialog_answer hands it a path or cancels it (mcp_held_tests.cpp).
     CHECK(dialog_buttons(&file).empty());
     CHECK(resolve_dialog_button(&file, "ok") == wxID_NONE);
     CHECK(press_dialog_button(&file, wxID_OK) == DialogPress::Missing);

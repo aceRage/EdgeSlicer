@@ -250,9 +250,13 @@ public:
     // ends_retraction (by object): the blocks start and end at least that far retracted. The blocks of one object follow each
     // other with no travel between, so they could end un-retracted, or retracted as far as their last filament asks for,
     // which is not the filament they started with.
-    void set_neutral_object_blocks(bool on, double ends_retraction = 0.)
+    // both_ways (object filament overrides): a block may also end further retracted than it started, because the travel to
+    // the next object retracts by that object's own length. What it has too much is given back before the end label and
+    // retracted again after it. Only for a plate whose objects set their own retraction or z-hop.
+    void set_neutral_object_blocks(bool on, double ends_retraction = 0., bool both_ways = false)
     {
         m_neutral_object_blocks        = on;
+        m_object_blocks_both_ways      = on && both_ways;
         m_object_block_ends_retraction = on ? ends_retraction : 0.;
         m_object_block_z_left    = false;
         m_object_block_give_back = 0.;
@@ -262,11 +266,19 @@ public:
     // than the block started: the same object's next block goes on in this one instead.
     void join_next_object_block() { m_object_block_joined = true; }
     bool neutral_object_blocks() const { return m_neutral_object_blocks; }
+    bool object_blocks_both_ways() const { return m_object_blocks_both_ways; }
+    // both_ways, after the last block's end label and before a tool change or the prime tower: an object's longer
+    // retraction, back to what the filament itself retracts at most. Empty otherwise.
+    std::string end_object_retraction();
     // How far the filament was retracted at the start of the block that is open (neutral blocks only).
     double object_block_start_retraction() const { return m_object_block_start_retracted - m_object_block_start_extra; }
     // True once after a neutral block that left the head at another Z than it found it, with no z-hop pending that would
     // write the Z anyway: the next travel must name its Z, a printer that dropped the block is still at the old one.
     bool take_object_block_z_left() { bool left = m_object_block_z_left; m_object_block_z_left = false; return left; }
+    // Object filament overrides: G-code that must sit outside every object label block, so that skipping an object
+    // (Bambu M624 / M625 drop the whole block) never takes it along. Called with false right after an end label is
+    // written and with true right before a start label is written. Unset on a plate without overrides.
+    void set_object_label_hook(std::function<std::string(bool)> hook) { m_object_label_hook = std::move(hook); }
 
     //BBS:
     void set_current_position_clear(bool clear) { m_is_current_pos_clear = clear; };
@@ -350,15 +362,19 @@ public:
     std::string m_gcode_label_objects_start;
     std::string m_gcode_label_objects_end;
     bool        m_neutral_object_blocks { false };
+    bool        m_object_blocks_both_ways { false };
     double      m_object_block_start_retracted { 0. };
     double      m_object_block_start_extra { 0. };
     double      m_object_block_start_z { 0. };
     std::string give_back_object_block_retraction();
+    // Un-retracts to `length` still retracted. Nothing when the filament is not retracted further than that.
+    std::string unretract_to(double length, const std::string &comment);
     double      m_object_block_give_back { 0. }; // retracted for the last block only, 0 once un-retracted or changed
     bool        m_object_block_z_left { false };
     bool        m_object_block_joined { false };
     double      m_object_block_ends_retraction { 0. };
     std::string retract_at_object_block_end();
+    std::function<std::string(bool)> m_object_label_hook;
 
     //SoftFever
     bool            m_is_bbl_printers = false;

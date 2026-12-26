@@ -115,17 +115,17 @@ GuardState AutomationRuntime::guards_on_ui() const
     g.closing   = m_stopping || wxTheApp == nullptr || wxGetApp().is_closing() || (!m_suspended && RemoteAccess::gui_closing());
     if (m_modals) {
         wxDialog* const top = m_modals->top();
-        g.modal             = top != nullptr;
-        g.top_dialog        = m_modals->serial(top);
+        g.modal             = m_modals->any_open(); // a held menu too
+        g.top_dialog        = m_modals->top_serial();
         // Edge: the refusal and the blocked_by_dialog reply name the open dialogs. This runs on the UI
         // thread, where the tracker may be read, so the description is taken here.
-        if (top != nullptr) {
+        if (g.modal) {
             g.dialogs = m_modals->snapshot();
             m_modals->publish(); // a dialog's buttons are not there yet when it is entered
         }
         // EndModal() hides a wx dialog at once. A dialog the system draws is never "shown" as wx sees it (it has no
         // wx window), so for one of those this says nothing: it is open for as long as it is on the stack.
-        g.top_closing = top != nullptr && !top->IsShown() && !is_native_dialog(top);
+        g.top_closing = m_modals->in_dialog() && !top->IsShown() && !is_native_dialog(top);
     }
     return g;
 }
@@ -164,6 +164,8 @@ void AutomationRuntime::stop()
         wxGetApp().imgui()->set_item_recording(false);
     if (m_ready_timer)
         m_ready_timer->Stop();
+    // What opened a held menu or picker goes on as if it was dismissed.
+    m_modals->release_holds(true);
     // Wake everything that waits, so running calls return.
     m_invoker->shutdown();
     m_jobs.wake_all();

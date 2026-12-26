@@ -96,9 +96,14 @@ add_executable(${_TEST_NAME}_tests
 	test_spiral_vase.cpp
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
+	test_brim_skirt_reach.cpp
 	test_brim_filament.cpp
+	test_object_filament_overrides.cpp
+	test_object_filament_overrides_skip.cpp
 	test_painted_vase.cpp
 	test_support_material.cpp
+	test_support_reach.cpp
+	test_filament_map_decision.cpp
 	test_support_overhang_highlight.cpp
 	test_tree_support_fixes.cpp
 	test_support_groups.cpp
@@ -169,6 +174,8 @@ add_executable(${_TEST_NAME}_tests
 	test_trianglemesh.cpp
 	test_wipe.cpp
 	test_wipe_tower.cpp
+	test_zero_nozzle_temperature.cpp
+	test_object_temperature_by_object.cpp
 	test_mixed_layer_height_tower.cpp
 	test_wipe_tower2_blocks.cpp
 	test_region_print_order.cpp

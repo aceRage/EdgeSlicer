@@ -1,4 +1,5 @@
 #include "GLGizmoSVG.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
@@ -3288,7 +3289,7 @@ std::string choose_svg_file()
     }
 
     wxArrayString input_files;
-    dialog.GetPaths(input_files);
+    AgentPicker::picked_paths(dialog, input_files);
     if (input_files.IsEmpty()) {
         BOOST_LOG_TRIVIAL(warning) << "SVG file dialog result is empty.";
         return {};

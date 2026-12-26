@@ -1,5 +1,6 @@
 #include "common_func.hpp"
 #include "McpLaunchGuard.hpp"
+#include "PrivateHubGuard.hpp"
 #include <boost/asio/ip/host_name.hpp>
 
 #ifdef _WIN32
@@ -53,6 +54,9 @@ static std::string get_linux_config_dir()
 static std::string g_datadir_override;
 // --mcp / --mcp-port as the command line gave them, read with --datadir.
 static Slic3r::McpLaunchGuard::Request g_mcp_request;
+// --private-hub (PrivateHubGuard.hpp) and --hub, read with them.
+static bool g_private_hub = false;
+static bool g_hub         = false;
 
 #ifdef _WIN32
 static std::string wide_to_utf8(const wchar_t* w)
@@ -182,6 +186,10 @@ namespace common
                 g_datadir_override = a.substr(10);
             } else if (a == "--mcp" || a.rfind("--mcp=", 0) == 0) {
                 g_mcp_request.mcp = true;
+            } else if (a == "--private-hub" || a.rfind("--private-hub=", 0) == 0) {
+                g_private_hub = true;
+            } else if (a == "--hub" || a.rfind("--hub=", 0) == 0) {
+                g_hub = true;
             } else if (a == "--mcp-port" || a.rfind("--mcp-port=", 0) == 0) {
                 // The port alone asks for the endpoint too, as upstream's does.
                 g_mcp_request.mcp      = true;
@@ -231,11 +239,13 @@ namespace common
 
     bool mcp_requested() { return g_mcp_request.mcp; }
 
+    bool private_hub_requested() { return g_private_hub; }
+
     int mcp_port() { return g_mcp_request.has_port && g_mcp_request.port_ok ? g_mcp_request.port : 0; }
 
     std::string mcp_launch_refusal()
     {
-        if (!g_mcp_request.mcp)
+        if (!g_mcp_request.mcp && !g_private_hub)
             return {};
         // The folders that hold real profiles: the per-user application data folder as a whole (EdgeSlicer's own
         // folder, the ones it was renamed from and other slicers' all sit in it) and the portable data_dir.
@@ -259,7 +269,18 @@ namespace common
 #endif
         if (!app_folder.empty())
             roots.emplace_back(app_folder / "data_dir");
-        return Slic3r::McpLaunchGuard::refusal(g_mcp_request, path_from_utf8(g_mcp_request.datadir), roots);
+        const std::filesystem::path datadir = path_from_utf8(g_mcp_request.datadir);
+        if (const std::string refused = Slic3r::McpLaunchGuard::refusal(g_mcp_request, datadir, roots); !refused.empty())
+            return refused;
+        Slic3r::PrivateHubGuard::Facts facts;
+        facts.option    = g_private_hub;
+        facts.test_mode = g_mcp_request.mcp;
+        facts.hub       = g_hub;
+#ifdef _WIN32
+        facts.windows = true;
+#endif
+        facts.scratch = g_private_hub && Slic3r::PrivateHubGuard::made_by_launcher(datadir);
+        return Slic3r::PrivateHubGuard::refusal(facts);
     }
 
     bool is_relaunch_after_arg(const char* arg) { return arg != nullptr && std::strcmp(arg, "--relaunch-after") == 0; }

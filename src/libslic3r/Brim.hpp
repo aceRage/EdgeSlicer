@@ -11,6 +11,7 @@
 namespace Slic3r {
 
 class Print;
+class PrintObject;
 class ExtrusionEntityCollection;
 class PrintTryCancel;
 
@@ -22,6 +23,15 @@ void make_brim(const Print& print, PrintTryCancel try_cancel,
     std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
     std::vector<unsigned int>& printExtruders,
     std::map<ObjectInstanceID, ExPolygons>* objectBrimAreasByInstanceOut = nullptr);
+
+// The areas make_brim() fills with those lines, per copy, before the plate offset. The prime tower takes nothing off them.
+std::map<ObjectInstanceID, ExPolygons> make_brim_areas(const Print& print,
+    std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
+    std::vector<unsigned int>& printExtruders);
+
+// How wide the outer brim of an object standing on `outline` (scaled) will be, mm, as far as that is known before slicing.
+// 0 without one, and for painted brim ears.
+double estimated_brim_width(const PrintObject &object, const Polygon &outline);
 
 ExtrusionEntityCollection makeBrimInfill(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area);
 ExtrusionEntityCollection makeBrimInfillFromPlateCoordinates(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area);
