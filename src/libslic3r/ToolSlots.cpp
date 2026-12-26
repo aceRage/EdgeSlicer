@@ -729,9 +729,12 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
 std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group,
                                         const ConfigBase *full_config)
 {
-    const auto check_extruders = [&]() { return full_config != nullptr ? grouped_extruder_mismatch(config, *full_config, group) : std::string(); };
+    // First: its message also says how to get the filament printed as it was cut.
+    if (full_config != nullptr)
+        if (const std::string mismatch = grouped_extruder_mismatch(config, *full_config, group); !mismatch.empty())
+            return mismatch;
     if (!has_mixed_rack_diameters(config))
-        return check_extruders();
+        return {};
     const int layers = std::max(1, int(group.get_layer_count()));
     for (int layer = 0; layer < layers; ++layer) {
         const int layer_id = group.get_layer_count() == 0 ? -1 : layer;
@@ -747,7 +750,7 @@ std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNo
                        (layer_id >= 0 ? " on layer " + std::to_string(layer_id + 1) : std::string()) + ".";
         }
     }
-    return check_extruders();
+    return {};
 }
 
 bool rack_group_mixes_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group)

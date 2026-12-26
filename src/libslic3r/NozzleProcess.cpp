@@ -2327,15 +2327,20 @@ std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBas
                 continue;
             const size_t      extruder = size_t(nozzle->extruder_id);
             const std::string names[]  = { L("left"), L("right") };
-            // A rack's sizes are check_rack_nozzle_diameters()'s own.
-            const double      cut_size = config.nozzle_diameter.get_at(cut);
-            const double      size     = config.nozzle_diameter.get_at(extruder);
+            const double      own_size = config.nozzle_diameter.get_at(extruder);
+            double            cut_size = config.nozzle_diameter.get_at(cut);
+            double            size     = own_size;
+            if (has_mixed_rack_diameters(config)) { // the rack nozzles', not the extruders' own
+                cut_size = nozzle_diameter_for_filament(config, f + 1);
+                if (const double d = string_to_double_decimal_point(nozzle->diameter); d > 0.)
+                    size = d;
+            }
             std::string       reason;
-            if (!has_mixed_rack_diameters(config) && !same_nozzle_diameter(cut_size, size))
+            if (!same_nozzle_diameter(cut_size, size))
                 reason = (boost::format(L("Filament %1% was sliced for the %2% nozzle (%3% mm), but the filament grouping "
                                           "prints it with the %4% nozzle (%5% mm).")) %
                           (f + 1) % names[cut] % format_diameter_to_str(cut_size) % names[extruder] % format_diameter_to_str(size)).str();
-            else if (same_nozzle_diameter(cut_size, size) && cut_with_other_values(config, full_config, f, extruder))
+            else if (same_nozzle_diameter(size, own_size) && cut_with_other_values(config, full_config, f, extruder))
                 reason = (boost::format(L("Filament %1% was sliced with the process of the %2% nozzle, but the filament grouping "
                                           "prints it with the %3% nozzle, which has another process.")) %
                           (f + 1) % names[cut] % names[extruder]).str();

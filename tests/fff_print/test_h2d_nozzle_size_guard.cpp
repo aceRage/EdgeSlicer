@@ -410,6 +410,40 @@ TEST_CASE("H2C: a filament pinned to a nozzle size both sides have is refused wh
     }
 }
 
+// A 0.6 mm rack pin keeps a filament for the right extruder's 0.4 mm nozzle off that extruder. By object the plate prints the
+// map this moves, which was not the one it was cut for.
+TEST_CASE("H2C by object: refused when a rack pin moves another filament after the cut", "[NozzleSizeGuard][GCode]")
+{
+    const bool other_size = GENERATE(true, false);
+    DYNAMIC_SECTION((other_size ? "another nozzle size" : "another process"))
+    {
+        const Nozzles nozzles = other_size ? Nozzles{ { 0.2, 0.4 }, {}, {} } : Nozzles{ {}, {}, { "T2\nwall_loops = 4" } };
+        Model         model;
+        add_box(model, 4., 2);
+        add_box(model, 312., 1); // only the right nozzle reaches it
+        add_box(model, 160., 3);
+        const Rack         pinned{ "0.4,0.4,0.6", { 0., 0., 0.6 } };
+        DynamicPrintConfig cfg = moving_config(H2C, nozzles, "Auto For Flush", { 1, 2, 1 }, pinned);
+        cfg.set_deserialize_strict("print_sequence", "by object");
+        Print print;
+        for (int pass = 0; pass < 2; ++pass) {
+            const Outcome out = slice(print, model, cfg);
+            CHECK(print.filament_map_decided());
+            CHECK_THAT(out.error, Contains(other_size ? "Filament 1 was sliced for the right nozzle (0.4 mm), but the filament grouping prints it "
+                                                        "with the left nozzle (0.2 mm). Set the filament map to manual" :
+                                                        "Filament 1 was sliced with the process of the right nozzle, but the filament grouping "
+                                                        "prints it with the left nozzle, which has another process. Set the filament map to manual"));
+        }
+        // What the message asks for.
+        cfg = moving_config(H2C, nozzles, "Manual", { 2, 1, 2 }, pinned);
+        cfg.set_deserialize_strict("print_sequence", "by object");
+        const Outcome manual = slice(print, model, cfg);
+        CHECK(manual.error == "");
+        CHECK(manual.map == std::vector<int>{ 2, 1, 2 });
+        check_widths(manual, { 0.42, other_size ? 0.22 : 0.42, 0.62 });
+    }
+}
+
 // When the early decision fails (Print::apply() goes on with the map it was given), the plate is cut for that map and the
 // slice's own grouping decides another. No plate is known on which only the early one fails, so the check is asked directly.
 TEST_CASE("A grouping other than the map the plate was cut for is reported, on each layer", "[NozzleSizeGuard]")

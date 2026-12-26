@@ -419,7 +419,8 @@ std::string nozzle_size_group_missing_error(const ConfigBase &config, size_t ext
 // The slice's grouping must print each filament with the nozzle its walls were cut for. An automatic map is decided before the
 // cut for that (Print::apply(), FilamentMapDecision.hpp), but the two can still differ: Nozzle Manual without rack pins, which
 // is regrouped after the cut; a filament pinned to a rack nozzle size both extruders have, which is cut for the left one
-// (rack_pin_extruder); an early decision that failed. Returns a message when the nozzle that prints has another size, or a
+// (rack_pin_extruder); a plate printed by object whose rack pins move another filament (rack_pin_filament_map, which does not
+// look at what the nozzles reach); an early decision that failed. Returns a message when the nozzle that prints has another size, or a
 // process that would have cut other lines; empty otherwise. `full_config` holds the per-filament values the slice was cut with.
 std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBase &full_config,
                                       const MultiNozzleUtils::LayeredNozzleGroupResult &group);
