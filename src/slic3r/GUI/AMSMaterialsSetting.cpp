@@ -582,7 +582,8 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
         const FilamentInfos *selected_info = selected_filament_info();
         const std::string    filament_id   = selected_info ? selected_info->filament_id : std::string();
         for (auto it = preset_bundle->filaments.begin(); it != preset_bundle->filaments.end(); it++) {
-            if (!filament_id.empty() && it->filament_id.compare(filament_id) == 0) {
+            // The row's own preset: every printer's preset of the filament has this filament_id.
+            if (!filament_id.empty() && it->filament_id.compare(filament_id) == 0 && it->setting_id == selected_info->setting_id) {
 
 
                 //check is it in the filament blacklist
@@ -1222,7 +1223,8 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
                             break;
                         }
                     }
-                    if (!it->is_system && !has_compatible_printer) continue;
+                    // Another printer's preset of the same filament can have another temperature range.
+                    if (!has_compatible_printer) continue;
                     // ) if nozzle_temperature_range is found
                     ConfigOption* opt_min = it->config.option("nozzle_temperature_range_low");
                     if (opt_min) {
@@ -1321,7 +1323,9 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
         m_input_k_val->GetTextCtrl()->SetValue(wxEmptyString);
         std::vector<PACalibResult> cali_history = this->obj->pa_calib_tab;
         for (auto cali_item : cali_history) {
-            if (cali_item.filament_id == ams_filament_id) {
+            // A record saved with 2.x can hold the old id; it is selected on the printer by the id it has there.
+            if (preset_bundle != nullptr ? preset_bundle->bambu_filament_id(cali_item.filament_id) == ams_filament_id :
+                                           cali_item.filament_id == ams_filament_id) {
                 if (obj->is_multi_extruders() && (cali_item.extruder_id != extruder_id || cali_item.nozzle_volume_type != nozzle_volume_type)) {
                     continue;
                 }
