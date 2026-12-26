@@ -272,6 +272,11 @@ bool secret_by_name(const std::string& label, const std::string& option)
     return false;
 }
 
+bool secret_input(const std::string& kind, const std::string& name, const std::string& label)
+{
+    return kind == "input_secret" || (kind.rfind("input", 0) == 0 && secret_by_name(name, label));
+}
+
 bool holds_secret(wxWindow* w)
 {
     if (w == nullptr)
@@ -1536,7 +1541,7 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
             node.cls     = imgui_kind(item);
             node.label   = label;
             node.name    = name == node.label ? std::string() : name;
-            node.value   = item.value;
+            node.value   = secret_input(item.kind, item.name, item.label) ? std::string() : item.value;
             node.window  = imgui_item_window(item);
             node.focused = item.focused;
             node.enabled = !item.disabled;

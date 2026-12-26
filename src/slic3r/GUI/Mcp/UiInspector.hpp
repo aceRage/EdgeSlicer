@@ -231,6 +231,8 @@ bool holds_secret(wxWindow* w);
 // Whether a text field called `label`, editing the setting `option`, holds a secret by what it is called: a
 // password, an access code, an API key, a token, a serial number.
 bool secret_by_name(const std::string& label, const std::string& option);
+// The same for a text field of a panel in the 3D view (ImGuiWrapper::RecordedItem): drawn as a password, or called one.
+bool secret_input(const std::string& kind, const std::string& name, const std::string& label);
 // 1/0 for a control with an on/off state, 2 for a checkbox that shows neither, -1 for one without.
 int checked_of(wxWindow* w);
 std::string label_of(wxWindow* w);

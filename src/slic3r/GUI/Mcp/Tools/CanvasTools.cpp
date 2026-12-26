@@ -1110,7 +1110,7 @@ void send_key_call(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gest
         }
         if (const ImGuiID typing = typing_in(); typing != 0)
             for (const ImGuiWrapper::RecordedItem& item : wxGetApp().imgui()->recorded_items(&canvas))
-                if (item.id == typing && item.kind == "input_secret")
+                if (item.id == typing && secret_input(item.kind, item.name, item.label))
                     fail("unsupported", "A field that holds a secret has the keys: nothing is typed into it");
         if (typing_in() != 0 && clipboard_key(call.key))
             fail("clipboard", "A text field of a panel has the keys: copy, cut and paste there use the clipboard of the person at this computer. "
@@ -1214,7 +1214,7 @@ void send_field_call(ToolContext& ctx, const std::shared_ptr<Run>& run, const Ge
             fail("not_shown", "The field " + field.name + " is scrolled out of its panel (canvas_click {button:\"wheel\"} over the panel scrolls it)");
         if (item->kind == "input_readonly")
             fail("read_only", "The field " + field.name + " is read-only");
-        if (item->kind == "input_secret" || secret_by_name(field.name, std::string()))
+        if (secret_input(item->kind, item->name, item->label))
             fail("unsupported", "That field holds a secret: nothing is typed into it");
         if (item->kind != "input" && !field.multiline)
             fail("unsupported", "widget_set types into an input of a panel; " + field.name + " is no input: canvas_click and canvas_drag work it as a mouse would");
@@ -1705,7 +1705,7 @@ void register_canvas_tools(CommandCatalog& catalog)
                     "the view take it in their usual order. `key`: a character, or enter, escape, tab, space, backspace, delete, left, right, up, down, "
                     "home, end, pageup, pagedown; `shift`, `ctrl` and `alt` are held with it. Arrows move the selection 10 mm (`shift` 1 mm), pageup and "
                     "pagedown turn it, delete, ctrl+a, c, x, v, z, y, d, k edit, ctrl+0 to 7 pick a view, a letter opens its tool, a digit sets the "
-                    "filament; in Preview the arrows move the layers and moves shown. `repeat` holds it down for that many presses and one release (one "
+                    "filament, tab goes to Preview (which slices the plate) and back; in Preview the arrows move the layers and moves shown. `repeat` holds it down for that many presses and one release (one "
                     "undo step). `key` shift, ctrl or alt with `action` down stays held for the canvas commands after it until `action` up "
                     "(canvas_state shows `held`). ") +
             kReplyHelp +
