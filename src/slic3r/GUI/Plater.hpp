@@ -1092,6 +1092,9 @@ public:
     // empty one takes it away, so that the plate is grouped automatically again. As the filament's "Print on" menu does
     // it; the caller takes the undo snapshot. Agent test mode only: false, and nothing changed, outside it.
     bool set_plate_filament_map_for_agent(int plate, const std::vector<int>& map);
+    // The spools of the selected two-nozzle printer, for a plate whose filament map is decided when it is applied
+    // (automatic_map_before_cut()). Every other plate gets them when its slice starts.
+    void set_grouping_spools(Print &print, const DynamicPrintConfig &full_config);
     // Slicing, about to (an update of the background process is scheduled), or an automatic reslice is pending.
     bool is_slicing_any() const;
     // Why `plate` cannot be sliced as configured (its validation error), or "" when nothing holds it back.

@@ -4050,7 +4050,9 @@ std::vector<size_t> PresetBundle::filament_nozzles() const
     // (filament_map_decides_extruder; the mode is the project's, the variants the printer's).
     const auto  *mode         = this->project_config.option("filament_map_mode");
     const bool   manual       = mode != nullptr && (mode->getInt() == int(fmmManual) || mode->getInt() == int(fmmNozzleManual));
-    const bool   grouping     = manual && is_bambu_grouping_machine(printer, nozzle_count);
+    // The same for an automatic map that is decided before the plate is cut (automatic_map_before_cut()).
+    const bool   grouping     = (manual || (mode != nullptr && nozzles_cut_differently(this->effective_nozzle_diameters(), this->project_config))) &&
+                                is_bambu_grouping_machine(printer, nozzle_count);
     std::vector<size_t> out(count, 0);
     for (size_t f = 0; f < count; ++f)
         out[f] = physical_extruder_for_filament(nozzle_count, count, fmap != nullptr ? fmap->values : none, unsigned(f + 1),

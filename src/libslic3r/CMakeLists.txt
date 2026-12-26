@@ -596,6 +596,9 @@ set(lisbslic3r_sources
     BambuNozzleMappingRequest.hpp
     MultiNozzleUtils.cpp
     MultiNozzleUtils.hpp
+    FilamentMapDecision.cpp
+    FilamentMapDecision.hpp
+    FilamentMapDecisionCache.hpp
     FilamentGroup.cpp
     FilamentGroup.hpp
     FilamentGroupUtils.cpp

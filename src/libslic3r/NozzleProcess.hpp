@@ -88,8 +88,10 @@ bool fill_nozzle_process_slots(DynamicPrintConfig &config, const std::vector<con
 // had then, and record per filament the tool they were for (nozzle_filament_tool). The GUI and the CLI apply the plate's own
 // map (a manual grouping, the dual-nozzle confirm) only afterwards, so a filament the plate puts on another nozzle kept the
 // widths of the old one (a 0.82 mm wall on the left 0.4 nozzle, refused by Print::validate; the project could never slice).
-// This moves each such filament's entries to its tool now: those of another filament worked out for that tool, else the
-// plate's widths for its nozzle (nozzle_width_for, scaled to its size), the plate's region values and its extruder's slots.
+// This gives such a job the values the fill works out for the map it has now, from nozzle_tool_values (each extruder's, kept
+// by the fill). A rack with slot processes has none; there each moved filament takes the entries of another filament worked
+// out for its tool, else the plate's widths for its nozzle (nozzle_width_for, scaled to its size), the plate's region values
+// and its extruder's slots.
 // Returns whether an entry changed. Called by Print::apply() with the final config. Without sources the fill also empties the
 // per-filament arrays (a project file carries those of the fill it was saved with).
 bool realign_nozzle_filament_values(DynamicPrintConfig &config);

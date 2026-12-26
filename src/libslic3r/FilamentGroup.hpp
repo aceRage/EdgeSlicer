@@ -73,6 +73,8 @@ namespace Slic3r
         struct ModelInfo {
             std::vector<FlushMatrix> flush_matrix;
             std::vector<std::vector<unsigned int>> layer_filaments;
+            // Layers of the plate per entry of layer_filaments: above 1 when these are a sample (ClusteringBudget::max_work).
+            double layer_weight = 1.;
             std::vector<FilamentGroupUtils::FilamentInfo> filament_info;
             std::vector<std::string> filament_ids;
             std::vector<std::set<int>> unprintable_filaments;
@@ -150,6 +152,11 @@ namespace Slic3r
     {
         int timeout_ms = 3000;
         int max_restarts = 30;
+        // A limit for the whole search, enumeration included, that does not depend on the speed of the machine: the work is
+        // counted in steps of about a nanosecond, from the number of maps, layers and filaments. A plate that fits is searched
+        // as without a limit. One that does not is judged by a sample of its layers, and by k-medoids instead of an
+        // enumeration when that would leave too few of them. 0: no limit.
+        int64_t max_work = 0;
     };
 
     class FilamentGroup
@@ -163,6 +170,8 @@ namespace Slic3r
 
         std::vector<int> calc_filament_group(int * cost = nullptr);
         std::vector<std::vector<int>> get_memoryed_groups()const { return m_memoryed_groups; }
+        // The work of the last search, counted only under ClusteringBudget::max_work.
+        int64_t get_search_work() const { return m_search_work; }
 
     public:
         std::vector<int> calc_filament_group_for_match(int* cost = nullptr);
@@ -170,6 +179,13 @@ namespace Slic3r
         std::vector<int> calc_filament_group_for_tpu(int* cost = nullptr);
     private:
         std::vector<int> calc_min_flush_group(int* cost = nullptr);
+        // How a search under ClusteringBudget::max_work goes: by enumeration or k-medoids, and the layers it looks at.
+        struct SearchPlan
+        {
+            bool                by_enum { true };
+            std::vector<size_t> layers;
+        };
+        SearchPlan plan_limited_search(int k, const std::vector<unsigned int>& used_filaments, bool by_enum) const;
 
         std::vector<int> calc_group_by_enum(int k, const std::vector<unsigned int>& used_filaments,
             const std::unordered_map<int, std::vector<int>>& unplaceable_limits, int* cost = nullptr);
@@ -191,6 +207,7 @@ namespace Slic3r
         MemoryedGroupHeap m_memoryed_heap;
         std::vector<std::vector<int>> m_memoryed_groups;
         ClusteringBudget m_clustering_budget;
+        int64_t m_search_work{ 0 };
     public:
         std::optional<std::function<bool(int, std::vector<int>&)>> get_custom_seq;
     };
@@ -198,7 +215,7 @@ namespace Slic3r
 
     std::vector<int> calc_filament_group_for_manual_multi_nozzle(const std::vector<int>& filament_map_manual,const FilamentGroupContext& ctx);
 
-    std::vector<int> calc_filament_group_for_match_multi_nozzle(const FilamentGroupContext& ctx);
+    std::vector<int> calc_filament_group_for_match_multi_nozzle(const FilamentGroupContext& ctx, const ClusteringBudget& budget = {});
 
     struct FilamentPlanRes
     {
@@ -240,6 +257,7 @@ namespace Slic3r
 
         void do_clustering(const FilamentGroupContext& context, const ClusteringBudget& budget);
         std::vector<int> get_cluster_labels()const { return m_cluster_labels; }
+        int64_t get_work() const { return m_work; }
 
     protected:
         bool have_enough_size(const std::vector<int>& cluster_size, const std::vector<std::pair<std::set<int>, int>>& cluster_group_size,int elem_count);
@@ -267,6 +285,7 @@ namespace Slic3r
         int m_default_group_id{ 0 };
         double memory_threshold{ 0 };
         double m_one_change_budget{ 0 };
+        int64_t m_work{ 0 };
     };
 }
 #endif // !FILAMENT_GROUP_HPP

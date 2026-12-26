@@ -509,6 +509,9 @@ private:
         std::map<int, std::set<NozzleVolumeType>>    filament_unprintable_volumes;
     };
     LayerData collect_layer_and_unprintable_data();
+
+public:
+    // The filament -> nozzle map of a plate that prints `layer_filaments`, in `mode`.
     static MultiNozzleUtils::LayeredNozzleGroupResult get_recommended_filament_maps(
         Print*                                            print,
         const std::vector<std::vector<unsigned int>>&     layer_filaments,
@@ -516,8 +519,12 @@ private:
         const std::vector<std::set<int>>&                 physical_unprintables,
         const std::vector<std::set<int>>&                 geometric_unprintables,
         const std::map<int, std::set<NozzleVolumeType>>&  unprintable_volumes,
-        const std::unordered_map<int, int>&               nozzle_status = {});
+        const std::unordered_map<int, int>&               nozzle_status = {},
+        // Above 0: the search for a map is limited by its work (ClusteringBudget::max_work) and not by the clock, so it is quick
+        // and finds the same map on every computer. Plates of many filaments and layers can get another map than without.
+        int64_t                                           max_work = 0);
 
+private:
     // BBS
     std::vector<unsigned int> generate_first_layer_tool_order(const Print& print);
     std::vector<unsigned int> generate_first_layer_tool_order(const PrintObject& object);
@@ -601,6 +608,24 @@ std::vector<unsigned int> parse_cyclic_order(const std::string& str, unsigned in
 // made for an H2C). Covers filament_count entries and every used filament. Exposed for unit testing.
 std::vector<int> complete_manual_filament_map(std::vector<int> map, size_t filament_count, const std::vector<unsigned int>& used_filaments,
                                               int master_extruder, size_t extruder_count);
+// The filament map in these settings, made whole where a plate prints with it: a two-nozzle Bambu plate with a manual map or
+// printed by object. After a filament is added the map can be shorter than the filaments; the grouping then gives the missing
+// ones the master extruder, so the cut, the temperatures and the prime tower estimate have to as well. Any other map is
+// returned as it is.
+std::vector<int> whole_filament_map(const ConfigBase &config);
+
+// An automatic map that leaves a brim or a free support out of reach of every filament that may print it is made again,
+// once, with filaments kept off the nozzles that do not reach them (`regroup` groups with those limits). Returns the
+// better map.
+MultiNozzleUtils::LayeredNozzleGroupResult regroup_to_reach(
+    const PrintConfig                                &config,
+    std::vector<ReachDemand>                          supports,
+    const std::vector<ReachDemand>                   &brims,
+    MultiNozzleUtils::LayeredNozzleGroupResult        grouping,
+    const std::vector<std::set<int>>                 &physical_unprintables,
+    const std::vector<std::set<int>>                 &geometric_unprintables,
+    const std::map<int, std::set<NozzleVolumeType>>  &unprintable_volumes,
+    const std::function<MultiNozzleUtils::LayeredNozzleGroupResult(const std::vector<std::set<int>> &)> &regroup);
 
 namespace GroupReorder {
 // Each extruder's filaments x filaments flush matrix the filament grouping scores maps with, times its flush

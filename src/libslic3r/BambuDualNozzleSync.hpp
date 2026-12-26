@@ -164,8 +164,12 @@ double color_distance(const std::string &a, const std::string &b);
 // extruder, which is the rule Bambu's grouping and send mapping use (an X2D with an AMS HT on one
 // extruder and a spool on the other extruder's holder).
 // prior_map: 1-based, may be empty or short (missing entries default to 1).
+// keep_off: per logical extruder, the filaments (0-based) its nozzle does not reach on this plate
+// (filaments_to_keep_off(), FilamentMapDecision.hpp). Such a filament goes to the other extruder, on that one's
+// closest tray, or on none when it has none. One kept off both extruders goes where it would without the list.
 Arrangement propose_arrangement(const PrinterState &state, const std::vector<ProjectFilament> &used,
-                                size_t filament_count, const std::vector<int> &prior_map);
+                                size_t filament_count, const std::vector<int> &prior_map,
+                                const std::vector<std::set<int>> &keep_off = {});
 
 // True when every used filament sits on one extruder although the printer has loaded trays
 // feeding both - worth a hint in the dialog (Bambu's own auto grouping did exactly this on the

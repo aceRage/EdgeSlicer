@@ -482,7 +482,7 @@ unsigned int last_reaching_filament(const Print &print, const PrintObject &objec
 void add_support_geometric_unprintables(const Print &print, std::vector<std::set<int>> &unprintable_by_extruder)
 {
     const FilamentMapMode mode = print.config().filament_map_mode.value;
-    if (mode == FilamentMapMode::fmmManual || mode == FilamentMapMode::fmmNozzleManual)
+    if (mode == FilamentMapMode::fmmManual || mode == FilamentMapMode::fmmNozzleManual || print.filament_map_decided())
         return;
     const SupportReach reach(print);
     if (! reach.active())
