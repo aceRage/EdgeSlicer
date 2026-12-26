@@ -283,6 +283,34 @@ TEST_CASE("Edge: no call site opens a popup menu or reads a picker's files past 
     CHECK(wrapped >= 5); // the scan read the files
 }
 
+// Edge: what the settings search and the sandbox preference do differently in a test copy hangs on the mode, so a normal
+// start keeps the search closing by itself and the checkbox taking the user's click.
+TEST_CASE("Edge: the settings search and the sandbox preference change in agent test mode only", "[AgentTestMode][Edge]")
+{
+    const auto text = [](const char* file) {
+        boost::nowide::ifstream in((boost::filesystem::path(EDGE_SOURCE_DIR) / "src" / "slic3r" / "GUI" / file).string().c_str());
+        std::string             all, line;
+        while (std::getline(in, line)) {
+            line = line.substr(0, line.find("//"));
+            for (char c : line)
+                if (c != ' ' && c != '\r')
+                    all += c;
+        }
+        return all;
+    };
+    const auto count = [](const std::string& all, const std::string& what) {
+        int n = 0;
+        for (std::size_t at = all.find(what); at != std::string::npos; at = all.find(what, at + 1))
+            ++n;
+        return n;
+    };
+    const std::string search = text("Search.cpp");
+    CHECK(count(search, "if(AgentTestMode::enabled()&&search_line->IsShownOnScreen())return;") == 1);
+    CHECK(count(search, "if(AgentTestMode::enabled())Bind(wxEVT_CLOSE_WINDOW,") == 1);
+    CHECK(count(search, "wxEVT_CLOSE_WINDOW") == 1);
+    CHECK(count(text("Preferences.cpp"), "[](boolwant,bool){returnwant&&!AgentTestMode::refuse(") == 1);
+}
+
 // A reply that tells the agent to call a command must name one this build registers. Upstream's texts name commands
 // the port has not brought; the scan is of the code (comments cut off) of the MCP sources that are wired in.
 TEST_CASE("Edge: no agent-facing text names a command this build does not register", "[Mcp][Edge]")

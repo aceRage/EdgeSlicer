@@ -102,7 +102,7 @@ fs::path own_output_folder()
 ToolResult answer_held_picker(ToolContext& ctx, const json& args, const PickerInfo& info)
 {
     if (!Slic3r::AgentTestMode::enabled())
-        fail("not_in_test_mode", "A picker is answered in agent test mode only");
+        fail("not_test_mode", "A picker is answered in agent test mode only");
     AutomationRuntime& runtime   = ctx.runtime();
     const int          wanted    = arg_int(args, "dialog", 0);
     const bool         overwrite = arg_bool(args, "overwrite", false);

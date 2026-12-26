@@ -104,7 +104,7 @@ nlohmann::json UiInvoker::run(GuardClass guard, const std::string& tool, const s
             } else if (guard == GuardClass::Mutate && g.modal) {
                 const nlohmann::json dialogs = shared->open_dialogs ? shared->open_dialogs() : g.dialogs;
                 error   = open_dialog_message(dialogs);
-                details = {{"dialogs", dialogs}};
+                details = open_dialog_details(dialogs);
             } else if (guard == GuardClass::Mutate && !shared->running_tools.empty())
                 error = "Busy: " + shared->running_tools.front() + " is still running; only inspection and dialog tools can run now";
         }
@@ -201,7 +201,7 @@ void UiInvoker::require_mutate() const
         const GuardState g = m_shared->guards_on_ui();
         if (g.modal) {
             const nlohmann::json dialogs = m_shared->open_dialogs ? m_shared->open_dialogs() : g.dialogs;
-            throw ToolFailure(open_dialog_message(dialogs), {{"dialogs", dialogs}});
+            throw ToolFailure(open_dialog_message(dialogs), open_dialog_details(dialogs));
         }
     }
     if (m_shared->running_tools.size() > 1)
@@ -238,6 +238,13 @@ std::string open_dialog_message(const nlohmann::json& dialogs)
             return "A file or folder picker is waiting; answer it first (dialog_answer {path}, or {button:\"cancel\"})";
     }
     return "A modal dialog is open; answer it first (widget_list, dialog_answer)";
+}
+
+nlohmann::json open_dialog_details(const nlohmann::json& dialogs)
+{
+    const bool        any  = dialogs.is_array() && !dialogs.empty() && dialogs.back().is_object();
+    const std::string code = any && dialogs.back().value("menu", false) ? "menu_open" : any && dialogs.back().contains("picker") ? "picker_open" : "dialog_open";
+    return {{"code", code}, {"dialogs", dialogs}};
 }
 
 bool topmost_dialog_is_native(const nlohmann::json& dialogs)

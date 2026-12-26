@@ -209,6 +209,8 @@ void register_view_tools(CommandCatalog& catalog)
                 fail("invalid_argument", "state is normal, maximized, minimized or closed");
             if (state == "closed" && (target == "main" || has_x || has_w))
                 fail("invalid_argument", target == "main" ? "app_quit closes the main window" : "closed takes no position and no size");
+            if (state == "closed" && !Slic3r::AgentTestMode::enabled())
+                fail("not_test_mode", "A window is closed in agent test mode only");
 #ifdef __WXOSX__
             // Owner D2 (2026-12-18): not on macOS, where minimizing the hidden test copy's window is unverified.
             if (state == "minimized")
@@ -234,7 +236,7 @@ void register_view_tools(CommandCatalog& catalog)
                     if (popup == nullptr)
                         return false;
                     if (!Slic3r::AgentTestMode::enabled())
-                        fail("not_in_test_mode", "A window is closed in agent test mode only");
+                        fail("not_test_mode", "A window is closed in agent test mode only");
                     const wxWeakRef<wxWindow> weak(popup);
                     wxGetApp().CallAfter([weak] {
                         if (auto* still = dynamic_cast<wxPopupTransientWindow*>(weak.get()); still != nullptr && still->IsShown() && !still->Close())
@@ -261,7 +263,7 @@ void register_view_tools(CommandCatalog& catalog)
                 if (state == "closed") {
                     // A press of a button in the app: the same limits as a click.
                     if (!Slic3r::AgentTestMode::enabled())
-                        fail("not_in_test_mode", "A window is closed in agent test mode only");
+                        fail("not_test_mode", "A window is closed in agent test mode only");
                     if (runtime.modals().any_open())
                         throw ToolFailure("Something is waiting for an answer; answer it first", {{"code", "dialog_open"}, {"dialogs", runtime.modals().snapshot()}});
                     if (!tlw->HasFlag(wxCLOSE_BOX) || tlw == static_cast<wxTopLevelWindow*>(wxGetApp().mainframe))

@@ -112,6 +112,22 @@ TEST_CASE("canvas commands: one reads, two change, and their arguments are valid
     CHECK_FALSE(validate_arguments(tool("canvas_click").input_schema, json::parse(R"({"at": {"x": 1, "y": 2, "z": 3}})")).empty());
 }
 
+TEST_CASE("window_set closes a window in agent test mode only", "[Mcp][McpReach][AgentTestMode]")
+{
+    const json args{{"target", "w3"}, {"state", "closed"}};
+    {
+        AgentTestMode::ScopedForTests off(false);
+        NoUi                          ctx;
+        CHECK(code_of("window_set", args, ctx) == "not_test_mode");
+        CHECK(ctx.ui_calls == 0);
+    }
+    AgentTestMode::ScopedForTests on;
+    NoUi                          ctx;
+    CHECK(code_of("window_set", json{{"state", "closed"}}, ctx) == "invalid_argument"); // main is app_quit's
+    CHECK(code_of("window_set", json{{"target", "w3"}, {"state", "closed"}, {"x", 1}, {"y", 1}}, ctx) == "invalid_argument");
+    CHECK(ctx.ui_calls == 0);
+}
+
 TEST_CASE("canvas commands: refused outside agent test mode, before anything else", "[Mcp][McpCanvas][AgentTestMode]")
 {
     for (const char* name : {"canvas_state", "canvas_click", "canvas_drag"}) {
