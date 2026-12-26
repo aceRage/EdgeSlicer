@@ -6208,6 +6208,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 set_object_tower_placeholders(nullptr);
             // PR 5: and the plate's nozzle temperatures.
             this->end_object_temperature_blocks();
+            if (!m_pre_cooling_markers)
+                file.write(this->object_temperature_tags());
         } else {
             // Sort layers by Z.
             // All extrusion moves with the same top layer height are extruded uninterrupted.
@@ -12617,6 +12619,7 @@ std::string GCode::begin_object_temperature_block(const PrintObject &object, uns
             opt->values[slot] = temp;
         }
     }
+    this->publish_nozzle_temperatures();
     // A wait only where this copy's delta differs from the last copy's (the first copy: from none), so two copies with the
     // same delta write nothing more than before.
     std::string gcode;
@@ -12646,10 +12649,15 @@ std::string GCode::begin_object_temperature_block(const PrintObject &object, uns
 std::string GCode::object_temperature_tags() const
 {
     std::string gcode;
-    if (m_pre_cooling_markers)
-        for (unsigned int f : m_obj_temp_by_object)
+    const bool  preheat = m_processor.get_result().backtrace_enabled;
+    if (m_pre_cooling_markers || preheat)
+        for (unsigned int f : m_obj_temp_by_object) {
             gcode += ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG + std::to_string(f) + " S" +
-                     std::to_string(other_layers_nozzle_temperature(m_config, f)) + "\n";
+                     std::to_string(other_layers_nozzle_temperature(m_config, f));
+            if (preheat)
+                gcode += " I" + std::to_string(get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, f));
+            gcode += "\n";
+        }
     return gcode;
 }
 
@@ -12666,6 +12674,23 @@ void GCode::end_object_temperature_blocks()
         return;
     m_config.nozzle_temperature.values               = m_obj_temp_base_other;
     m_config.nozzle_temperature_initial_layer.values = m_obj_temp_base_first;
+    this->publish_nozzle_temperatures();
+}
+
+void GCode::publish_nozzle_temperatures()
+{
+    const std::vector<int> other_layers = other_layers_nozzle_temperatures(m_config);
+    const std::vector<int> first_layer  = unpack_filament_values(m_config, m_config.nozzle_temperature_initial_layer);
+    DynamicConfig          values;
+    values.set_key_value("temperature", new ConfigOptionInts(other_layers));
+    values.set_key_value("nozzle_temperature", new ConfigOptionInts(other_layers));
+    values.set_key_value("nozzle_temperature_initial_layer", new ConfigOptionInts(first_layer));
+    values.set_key_value("first_layer_temperature", new ConfigOptionInts(first_layer));
+    // By the tools the G-code names, as _do_export() leaves them.
+    if (!m_writer.output_tools().empty())
+        filament_values_to_tool_space(values, DynamicConfig(), m_writer.output_tools());
+    for (const char *key : { "temperature", "nozzle_temperature", "nozzle_temperature_initial_layer", "first_layer_temperature" })
+        this->placeholder_parser().set(key, values.option(key)->clone());
 }
 
 GCode::ObjectOverrideVisit::ObjectOverrideVisit(GCode &gcodegen, const PrintObject &object)
