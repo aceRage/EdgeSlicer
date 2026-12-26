@@ -953,6 +953,11 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
 
     m_input_k_val->GetTextCtrl()->SetValue(k);
     m_input_n_val->GetTextCtrl()->SetValue(n);
+    // The dialog is reused: start from what this slot reports, or nothing, never the range of the slot opened
+    // before. A filament found for the slot puts its own range in below.
+    // A printer sends "0" for a slot with no range.
+    m_input_nozzle_min->GetTextCtrl()->SetValue(temp_min == "0" ? wxString() : temp_min);
+    m_input_nozzle_max->GetTextCtrl()->SetValue(temp_max == "0" ? wxString() : temp_max);
 
     wxString bambu_filament_name;
     // The entry to select once the list is sorted (its position is not known until then), and what
@@ -1259,13 +1264,6 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
             }
         }
     }
-    if (m_input_nozzle_min->GetTextCtrl()->GetValue().IsEmpty()) {
-         m_input_nozzle_min->GetTextCtrl()->SetValue("0");
-    }
-    if (m_input_nozzle_max->GetTextCtrl()->GetValue().IsEmpty()) {
-         m_input_nozzle_max->GetTextCtrl()->SetValue("0");
-    }
-
     m_filament_selection = evt.GetSelection();
     update_favorite_button();
     // A header row (never selectable) or no filament behaves as no selection.
