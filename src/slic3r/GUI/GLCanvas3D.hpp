@@ -1320,6 +1320,9 @@ public:
     // fix_flying_instances = false skips the pass that drops an instance floating above the bed
     // back onto it (the alignment tools use that to let one object rest on top of another).
     void do_move(const std::string& snapshot_type, bool force_volume_move = false, bool fix_flying_instances = true);
+    // Whether do_move() would leave the model as it is: whole objects moved only in Z (or not at all) that
+    // Auto-Drop puts straight back. Ask before it, to skip the undo step.
+    bool move_changes_nothing() const;
     void do_rotate(const std::string& snapshot_type);
     void do_scale(const std::string& snapshot_type);
     void do_center();

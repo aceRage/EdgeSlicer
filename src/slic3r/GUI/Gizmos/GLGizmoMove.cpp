@@ -129,7 +129,8 @@ void GLGizmoMove3D::on_start_dragging()
 
 void GLGizmoMove3D::on_stop_dragging()
 {
-    m_parent.do_move(L("Gizmo-Move"));
+    // A drag along Z that Auto-Drop takes back gets no undo step.
+    m_parent.do_move(m_parent.move_changes_nothing() ? "" : L("Gizmo-Move"));
     m_displacement = Vec3d::Zero();
 }
 

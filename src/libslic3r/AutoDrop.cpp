@@ -8,13 +8,13 @@ namespace Slic3r {
 
 const double AUTO_DROP_FLOATING_Z = SINKING_MIN_Z_THRESHOLD;
 
-double auto_drop_shift(const ModelObject &object, size_t instance_idx, const AutoDropRule &rule)
+namespace {
+
+// The rule of auto_drop_shift() for an instance whose lowest point is at `min_z`.
+double shift_from(const ModelObject &object, double min_z, const AutoDropRule &rule)
 {
-    if (instance_idx >= object.instances.size())
-        return 0.;
     if (!object.auto_drop && !rule.force)
         return 0.;
-    const double min_z = object.get_instance_min_z(instance_idx);
     // The canvas passes have always skipped an exact zero ("don't call translate if the z is zero").
     if (min_z == 0.)
         return 0.;
@@ -22,6 +22,31 @@ double auto_drop_shift(const ModelObject &object, size_t instance_idx, const Aut
     if (rule.sla || min_z > SINKING_Z_THRESHOLD || was_resting)
         return -min_z;
     return 0.;
+}
+
+} // namespace
+
+double auto_drop_shift(const ModelObject &object, size_t instance_idx, const AutoDropRule &rule)
+{
+    if (instance_idx >= object.instances.size())
+        return 0.;
+    // Without the flag the height is not needed.
+    if (!object.auto_drop && !rule.force)
+        return 0.;
+    return shift_from(object, object.get_instance_min_z(instance_idx), rule);
+}
+
+bool auto_drop_undoes_move(const ModelObject &object, size_t instance_idx, const Transform3d &moved, const AutoDropRule &rule)
+{
+    if (instance_idx >= object.instances.size())
+        return false;
+    const Transform3d current  = object.instances[instance_idx]->get_matrix();
+    Transform3d       expected = current;
+    expected.translation().z() = moved.translation().z();
+    if ((moved.matrix() - expected.matrix()).cwiseAbs().maxCoeff() > EPSILON)
+        return false;
+    const double dz = moved.translation().z() - current.translation().z();
+    return std::abs(dz + shift_from(object, object.get_instance_min_z(instance_idx) + dz, rule)) <= EPSILON;
 }
 
 bool auto_drop_floats(const ModelObject &object, size_t instance_idx)
