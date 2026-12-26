@@ -15271,23 +15271,48 @@ const std::set<std::string>& visual_only_option_keys()
     return s_keys;
 }
 
+const std::vector<std::string>& printer_identity_keys()
+{
+    static const std::vector<std::string> s_keys{
+        "print_host",
+        "print_host_webui",
+        "printhost_apikey",
+        "printhost_user",
+        "printhost_password",
+        "printhost_cafile",
+        "printhost_port",
+        "flashforge_serial_number",
+    };
+    return s_keys;
+}
+
+bool is_printer_identity_key(const std::string &key)
+{
+    const std::vector<std::string> &keys = printer_identity_keys();
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
+
+void erase_printer_identity(DynamicPrintConfig &config)
+{
+    for (const std::string &key : printer_identity_keys())
+        config.erase(key);
+}
+
 const std::set<std::string_view>& gcode_full_config_banned_keys()
 {
     // OrcaSlicer #13507: filament_colour_type crashes the Anycubic Kobra 3 config parser. This fork
     // has no such option yet; the ban keeps the block safe once a profile sync or port brings it in.
-    static const std::set<std::string_view> s_keys{
-        "compatible_printers",
-        "compatible_prints",
-        "filament_colour_type",
-        "print_host",
-        "print_host_webui",
-        "printhost_apikey",
-        "printhost_cafile",
-        "printhost_user",
-        "printhost_password",
-        "printhost_port",
-        "profile_vendor_versions",
-    };
+    static const std::set<std::string_view> s_keys = [] {
+        std::set<std::string_view> keys{
+            "compatible_printers",
+            "compatible_prints",
+            "filament_colour_type",
+            "profile_vendor_versions",
+        };
+        for (const std::string &key : printer_identity_keys()) // static strings: the views stay valid
+            keys.insert(key);
+        return keys;
+    }();
     return s_keys;
 }
 
