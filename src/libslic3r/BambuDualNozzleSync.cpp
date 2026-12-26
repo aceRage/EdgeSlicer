@@ -255,12 +255,20 @@ std::vector<Tray> trays_for_extruder(const PrinterState &state, int logical_extr
 }
 
 Arrangement propose_arrangement(const PrinterState &state, const std::vector<ProjectFilament> &used,
-                                size_t filament_count, const std::vector<int> &prior_map)
+                                size_t filament_count, const std::vector<int> &prior_map,
+                                const std::vector<std::set<int>> &keep_off)
 {
+    const auto kept_off = [&keep_off](int filament, int extruder) {
+        return keep_off.size() == 2 && (extruder == 0 || extruder == 1) && keep_off[size_t(extruder)].count(filament) != 0 &&
+               keep_off[size_t(1 - extruder)].count(filament) == 0;
+    };
     Arrangement arr;
     arr.filament_map.assign(filament_count, 1);
     for (size_t i = 0; i < filament_count && i < prior_map.size(); ++i)
         arr.filament_map[i] = (prior_map[i] == 2) ? 2 : 1;
+    for (const ProjectFilament &f : used)
+        if (f.index >= 0 && size_t(f.index) < filament_count && kept_off(f.index, arr.filament_map[size_t(f.index)] - 1))
+            arr.filament_map[size_t(f.index)] = 3 - arr.filament_map[size_t(f.index)];
     if (!state.has_report)
         return arr;
 
@@ -278,6 +286,8 @@ Arrangement propose_arrangement(const PrinterState &state, const std::vector<Pro
                 continue;
             // An extruder's external spool only stands in for an AMS it does not have.
             if (trays[t].external && state.has_loaded_ams_tray(trays[t].logical_extruder))
+                continue;
+            if (kept_off(used[f].index, trays[t].logical_extruder))
                 continue;
             double cost = color_distance(used[f].color, trays[t].tray.color);
             if (!used[f].type.empty() && !trays[t].tray.type.empty() && upper(used[f].type) != upper(trays[t].tray.type))

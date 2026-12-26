@@ -13,7 +13,11 @@
 #include "Plater.hpp"
 #include "RemoteAccess.hpp"
 #include "libslic3r/BambuExtruderMap.hpp"
+#include "libslic3r/BuildVolume.hpp"
+#include "libslic3r/FilamentMapDecision.hpp"
+#include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
 
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
@@ -198,6 +202,31 @@ std::vector<int> project_filament_map()
     if (PresetBundle *pb = wxGetApp().preset_bundle)
         if (const auto *fm = pb->project_config.option<ConfigOptionInts>("filament_map"))
             return fm->values;
+    return {};
+}
+
+std::vector<std::set<int>> plate_filaments_to_keep_off(Plater *plater, PartPlate *plate)
+{
+    PresetBundle *pb = wxGetApp().preset_bundle;
+    if (plater == nullptr || plate == nullptr || pb == nullptr)
+        return {};
+    try {
+        DynamicPrintConfig config = pb->full_config();
+        config.apply(*plate->config());
+        const auto *height = config.option<ConfigOptionFloat>("printable_height");
+        // The plate's own Print may be slicing, or not have seen this plate yet; the model's flags are the shown plate's.
+        Model model = plater->model();
+        model.curr_plate_index = plate->get_index();
+        model.update_print_volume_state(BuildVolume(plate->get_shape(), height != nullptr ? height->value : 0.));
+        Print print;
+        print.is_BBL_printer() = true;
+        print.set_plate_index(plate->get_index());
+        print.set_plate_origin(plate->get_origin());
+        print.apply(model, config);
+        return filaments_to_keep_off(print);
+    } catch (const std::exception &e) {
+        BOOST_LOG_TRIVIAL(warning) << "[DualNozzle] nozzle reach not known for the arrangement: " << e.what();
+    }
     return {};
 }
 
