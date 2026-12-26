@@ -28,6 +28,9 @@ class PrintObject;
 class LayerTools;
 namespace CustomGCode { struct Item; }
 class PrintRegion;
+struct PrintInstance;
+struct ReachDemand;
+class SupportReach;
 
 // Object of this class holds information about whether an extrusion is printed immediately
 // after a toolchange (as part of infill/perimeter wiping) or not. One extrusion can be a part
@@ -96,8 +99,9 @@ public:
     }
 
 private:
-    int first_nonsoluble_extruder_on_layer(const PrintConfig& print_config) const;
-    int last_nonsoluble_extruder_on_layer(const PrintConfig& print_config) const;
+    // `reaches`: only one of these; empty = any.
+    int first_nonsoluble_extruder_on_layer(const PrintConfig& print_config, const std::function<bool(unsigned int)> &reaches = {}) const;
+    int last_nonsoluble_extruder_on_layer(const PrintConfig& print_config, const std::function<bool(unsigned int)> &reaches = {}) const;
 
     // This function is called from mark_wiping_extrusions and sets extruder that it should be printed with (-1 .. as usual)
     void set_extruder_override(const ExtrusionEntity* entity, const PrintObject* object, size_t copy_id, int extruder, size_t num_of_copies);
@@ -347,6 +351,16 @@ struct MixedLayeringSharedPlan
 class ToolOrdering
 {
 public:
+    // What the nozzle reach rules look at: the objects ordered here and the filaments the print uses, which have a nozzle
+    // (0-based, sorted).
+    struct ReachScope
+    {
+        const Print                     *print = nullptr;
+        std::vector<const PrintObject *> objects;
+        std::vector<unsigned int>        printing;
+
+        bool uses(unsigned int filament) const { return std::binary_search(printing.begin(), printing.end(), filament); }
+    };
     ToolOrdering() = default;
 
     // Tests only (S2 review (e)): while one of these lives, a grouped build is discarded as if it saved no tool change,
@@ -454,10 +468,28 @@ private:
     void                mark_skirt_layers(const PrintConfig &config, coordf_t max_layer_height);
     void 				collect_extruder_statistics(bool prime_multi_material);
     void                reorder_extruders_for_minimum_flush_volume();
-    // Dual-nozzle reach: where no filament of a layer has a nozzle that reaches a free support of the layer, schedules
-    // the object's own filament whose nozzle does. Needs the filament map, so it runs after the grouping. The export
-    // picks the filament with the same function (support_layer_filaments).
-    void                schedule_reaching_support_filaments();
+    ReachScope          reach_scope() const;
+    // One copy of a part a flush may go into, near the edge of a nozzle's reach, whose own filament is not on the layer.
+    struct UnownedPart
+    {
+        LayerTools                      &lt;
+        const PrintObject               &object;
+        const PrintInstance             &copy;
+        coordf_t                         print_z;
+        const ExtrusionEntityCollection &part;
+        unsigned int                     own;
+    };
+    void                for_each_unowned_part(const ReachScope &scope, const SupportReach &reach, const std::function<void(const UnownedPart &)> &visit);
+    // What the free supports, and the parts above, ask of the filament map: per object, the layers a nozzle does not reach
+    // and the filaments that may print them, the layer's and the object's own.
+    std::vector<ReachDemand> support_reach_demands();
+    // Dual-nozzle reach: where no filament of a layer has a nozzle that reaches a free support, or a part a flush may go
+    // into, schedules one whose nozzle does: the object's own, else any the print uses. Needs the filament map, so it runs
+    // after the grouping. The export picks the support's filament with the same function (support_layer_filaments).
+    void                schedule_reaching_filaments();
+    // The parts of it. Also before the filaments of a manual map are grouped, where it may add one no layer has yet.
+    void                schedule_reaching_parts();
+    void                restore_first_layer_order();
     // Every layer's filament order, nozzle by nozzle, by Bambu Studio's reorder_filaments_for_multi_nozzle_extruder (the
     // routine the filament grouping scores its maps with): each nozzle's filaments ordered by its extruder's flush matrix
     // from what that nozzle holds. The first layer, layers that keep their order and the layers get_custom_seq names keep

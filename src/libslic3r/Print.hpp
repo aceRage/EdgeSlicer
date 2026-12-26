@@ -1718,7 +1718,7 @@ public:
     // Ported from BambuStudio Print::support_material_on_wipe_tower.
     bool support_material_on_wipe_tower() const;
     // The brims the automatic filament map was steered by (ToolOrdering); none where the brims do not steer it.
-    void set_brim_reach_demands(std::optional<std::vector<BrimReachDemand>> demands) { m_brim_reach_demands = std::move(demands); }
+    void set_brim_reach_demands(std::optional<std::vector<ReachDemand>> demands) { m_brim_reach_demands = std::move(demands); }
     void set_nozzle_group_result(const std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> result) { m_nozzle_group_result = result; }
     const std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> get_nozzle_group_result() const { return m_nozzle_group_result; }
     std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> get_layered_nozzle_group_result() const {
@@ -2286,8 +2286,10 @@ private:
     bool                                                    install_pending_extruder_filament_info_unguarded();
     std::unordered_map<int, std::unordered_map<int, double>> m_filament_print_time;
     std::vector<std::set<int>>                             m_geometric_unprintable_filaments;
-    // support_reach_by_layer() the tower step's tool ordering was planned with.
-    std::vector<unsigned int>                              m_support_reach;
+    // tool_ordering_reach() the tower step's tool ordering was planned with, and, on an automatic map, the filaments the
+    // objects' walls and infill keep off each nozzle.
+    std::vector<unsigned int>                              m_tool_ordering_reach;
+    std::vector<std::set<int>>                             m_object_unprintable_filaments;
     // Ultra (Phase 10): AMS-aware grouping inputs kept out of the print config (see accessors).
     std::vector<std::string>                              m_ultra_ams_count;
     bool                                                  m_ultra_force_match_mode = false;
@@ -2334,7 +2336,7 @@ private:
     bool                                    m_has_shared_per_object_skirt { false };
     // The combined skirt was laid per object, because no nozzle reaches round the whole plate.
     bool                                    m_skirt_split_for_reach { false };
-    std::optional<std::vector<BrimReachDemand>> m_brim_reach_demands;
+    std::optional<std::vector<ReachDemand>> m_brim_reach_demands;
     // Orca: Object-keyed brim paths kept for existing code.
     std::map<ObjectID, ExtrusionEntityCollection>         m_brimMap;
     // Orca: Actual brim paths keyed by object instance.

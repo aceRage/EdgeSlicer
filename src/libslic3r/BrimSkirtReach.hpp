@@ -83,26 +83,29 @@ struct SkirtLayerFilament
 SkirtLayerFilament skirt_layer_filament(const Print &print, const NozzleReach &reach, const ExtrusionEntityCollection &skirt, size_t first_loop,
                                         const std::vector<unsigned int> &order, int loaded, int layer_index);
 
-// What the brim of one copy asks of the filament map, on a plate that is being grouped.
-struct BrimReachDemand
+// What the brim of one copy, or the free support of one object, asks of the filament map on a plate that is being grouped.
+struct ReachDemand
 {
     ObjectID                  object;
-    // Per nozzle: reaches the whole brim.
+    // Free support (ToolOrdering::support_reach_demands()) instead of a brim, and the layers that ask the same.
+    bool                      support = false;
+    size_t                    layers  = 1;
+    // Per nozzle: reaches all of it.
     std::vector<bool>         reached_by;
-    // The object's own first layer filaments (the chosen brim filament instead), 0-based.
+    // Brim: the object's own first layer filaments (the chosen brim filament instead), 0-based.
     std::vector<unsigned int> own;
-    // Every filament that may turn out to lay the brim, 0-based. Never too few: a brim counts as out of reach only
-    // when none of these is on a nozzle that reaches it.
+    // Every filament that may turn out to print it, 0-based; for support in the order they are tried. Never too few: it
+    // counts as out of reach only when none of these is on a nozzle that reaches it.
     std::vector<unsigned int> may_lay;
 
     bool met(const std::vector<int> &filament_to_nozzle) const;
     // The same object's brim within reach of the same nozzles: a map steered by the one suits the other.
-    bool operator==(const BrimReachDemand &other) const { return object == other.object && reached_by == other.reached_by; }
+    bool operator==(const ReachDemand &other) const { return object == other.object && reached_by == other.reached_by; }
 };
 // The brims at least one nozzle does not reach, as make_brim() will lay them (the prime tower is not made yet; a brim it
 // would cut in one nozzle's strip stands beside a tower that already ties every filament to that nozzle). Empty for a
 // plate without one, at the cost of a bounding box per copy. `first_layer`: the plate's first layer, being ordered.
-std::vector<BrimReachDemand> brim_reach_demands(const Print &print, const LayerTools &first_layer);
+std::vector<ReachDemand> brim_reach_demands(const Print &print, const LayerTools &first_layer);
 
 } // namespace Slic3r
 
