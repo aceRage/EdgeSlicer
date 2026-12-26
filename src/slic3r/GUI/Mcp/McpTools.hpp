@@ -87,7 +87,8 @@ NativeCommand inspect_tool(std::string name, std::string title, std::string desc
 // A command that changes the app or the project: listed, a job (so a call that a dialog holds up answers
 // blocked_by_dialog and goes on once dialog_answer ends the dialog), mutate guard (refused behind a modal dialog and
 // inside another call), not journaled. `group` is the heading tool_list puts it under. A command that works on the
-// project is refused with gcode_viewer while a .gcode file is on screen (gcode_viewer_rule()).
+// project is refused with gcode_viewer while a .gcode file is on screen (gcode_viewer_rule()), in agent test mode:
+// elsewhere project_open does not open one.
 NativeCommand change_tool(std::string name, std::string title, std::string group, std::string description, nlohmann::json schema,
                           CommandFn handler);
 // The Plater on screen, fetched anew in every UI closure: opening a project in the project strip can put another

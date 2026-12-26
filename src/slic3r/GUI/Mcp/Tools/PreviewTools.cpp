@@ -157,7 +157,7 @@ void register_preview_tools(CommandCatalog& catalog)
         "printer's template_custom_gcode); filament_change with `filament` (1-based). A layer holds one (already_there).\n"
         "- change: another `gcode` for a custom_gcode, another `filament` for a filament_change.\n"
         "- remove: any of them. `type`, if given with change or remove, must be what is there (wrong_type).\n"
-        "`layer` is 1-based as in view_set. The slider's limits hold: nothing is added while the plate prints object by "
+        "`layer` is 1-based as in view_set (get_gcode_layers counts from 0). The slider's limits hold: nothing is added while the plate prints object by "
         "object (by_object); filament_change needs two filaments or more in the list (one_filament) and a plate that prints "
         "with one of them (several_filaments); template needs a template (no_template); the slider cannot add a colour "
         "change (unsupported), but one a project has can be removed. The Preview must be shown with the plate's G-code "
@@ -246,7 +246,7 @@ void register_preview_tools(CommandCatalog& catalog)
     NativeCommand text = inspect_tool(
         "get_gcode_text", L("Get G-code text"),
         "Reads the text of a sliced plate's G-code, or of the .gcode file open in the G-code viewer: the app's own file, "
-        "never a path you give. Pick lines with `layer` (1-based as the layer slider and view_set number them; 0 is what comes before "
+        "never a path you give. Pick lines with `layer` (1-based as the layer slider and view_set number them, one more than get_gcode_layers' index; 0 is what comes before "
         "the first layer), with `first_line` / `last_line` (1-based, of the whole file) and with `search` (plain text, case ignored); "
         "they can be combined, and without any the file is read from its start. The reply: `lines`, each with its number `n`, `layer` (null in "
         "the settings block and behind it) and `text`; `matching`, how many lines the call asks for; line_count and layer_count of the file; "

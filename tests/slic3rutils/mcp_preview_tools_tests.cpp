@@ -92,7 +92,7 @@ TEST_CASE("layer_command changes, get_gcode_text reads, and their arguments are 
 
 TEST_CASE("layer_command does nothing outside agent test mode", "[Mcp][McpPreview]")
 {
-    REQUIRE_FALSE(Slic3r::AgentTestMode::enabled());
+    const Slic3r::AgentTestMode::ScopedForTests off(false);
     for (const char* args : {R"({"action": "add", "layer": 2, "type": "pause"})", R"({"action": "change", "layer": 2, "gcode": "M1"})",
                              R"({"action": "remove", "layer": 2})"}) {
         NoUi ctx;
@@ -106,6 +106,22 @@ TEST_CASE("layer_command does nothing outside agent test mode", "[Mcp][McpPrevie
 #else
     CHECK(code_of("project_open", {{"path", "/nowhere/plate_1.gcode"}}, ctx) == "unsupported_type");
 #endif
+    CHECK(ctx.ui_calls == 0);
+}
+
+TEST_CASE("in agent test mode layer_command goes on to the app, and the viewer check comes first", "[Mcp][McpPreview]")
+{
+    const json pause = json::parse(R"({"action": "add", "layer": 2, "type": "pause"})");
+    {
+        const Slic3r::AgentTestMode::ScopedForTests on(true);
+        NoUi ctx;
+        CHECK(code_of("layer_command", pause, ctx) == "no_ui");
+        CHECK(ctx.ui_calls == 1);
+    }
+    // Outside it the check for an open .gcode file is not made: a command's own refusals come first, as before.
+    const Slic3r::AgentTestMode::ScopedForTests off(false);
+    NoUi ctx;
+    CHECK(code_of("plate_slice", {{"no_dialog", true}}, ctx) == "not_test_mode");
     CHECK(ctx.ui_calls == 0);
 }
 

@@ -9,6 +9,7 @@
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 
 #include <nlohmann/json.hpp>
@@ -129,10 +130,11 @@ NativeCommand change_tool(std::string name, std::string title, std::string group
 {
     if (gcode_viewer_rule(name) != GcodeViewerRule::Runs)
         handler = [inner = std::move(handler)](const json& args, ToolContext& ctx) {
-            ctx.run_ui([] {
-                refuse_in_gcode_viewer();
-                return json();
-            });
+            if (AgentTestMode::enabled())
+                ctx.run_ui([] {
+                    refuse_in_gcode_viewer();
+                    return json();
+                });
             return inner(args, ctx);
         };
     NativeCommand d;
