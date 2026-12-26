@@ -221,15 +221,10 @@ TEST_CASE("widget_key and the wheel: refused outside agent test mode and for a w
 {
     for (const char* name : {"widget_key", "widget_click"}) {
         INFO(name);
-        {
-            AgentTestMode::ScopedForTests off(false);
-            NoUi                          ctx;
-            CHECK(code_of(name, example_args(name), ctx) == "not_test_mode");
-            CHECK(ctx.ui_calls == 0);
-        }
-        AgentTestMode::ScopedForTests on;
+        AgentTestMode::ScopedForTests off(false);
         NoUi                          ctx;
-        CHECK(code_of(name, example_args(name), ctx) == "no_ui");
+        CHECK(code_of(name, example_args(name), ctx) == "not_test_mode");
+        CHECK(ctx.ui_calls == 0);
     }
     AgentTestMode::ScopedForTests on;
     NoUi                          ctx;

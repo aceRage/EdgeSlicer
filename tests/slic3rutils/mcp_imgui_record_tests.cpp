@@ -297,6 +297,7 @@ TEST_CASE("Mcp: the imgui recorder tells an input and what it shows but no passw
         ctx->TestEngine          = &imgui;
     }
     begin_headless_frame();
+    ImGui::SetNextWindowSize(ImVec2(400.f, 400.f)); // an item out of its window's visible part reports nothing
     imgui.begin(std::string("Panel"), ImGuiWindowFlags_NoTitleBar);
     double x = 12.5;
     ImGui::InputDouble("##position_x", &x, 0., 0., "%.2f");
