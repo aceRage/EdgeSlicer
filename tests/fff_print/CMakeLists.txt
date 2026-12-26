@@ -173,6 +173,7 @@ add_executable(${_TEST_NAME}_tests
 	test_wipe.cpp
 	test_wipe_tower.cpp
 	test_zero_nozzle_temperature.cpp
+	test_object_temperature_by_object.cpp
 	test_mixed_layer_height_tower.cpp
 	test_wipe_tower2_blocks.cpp
 	test_region_print_order.cpp
