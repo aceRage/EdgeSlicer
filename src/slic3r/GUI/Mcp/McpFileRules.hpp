@@ -27,6 +27,7 @@ struct FileRefusal
 enum class FileUse {
     OpenProject, // project_open: a project file
     ImportModel, // project_import: a model file, read for its geometry
+    ViewGcode,   // project_open in agent test mode: a .gcode file, shown in the G-code viewer
     PickedFile,  // dialog_answer: any type but a program; the picker's own filters say which (McpPickerRules.hpp)
 };
 
@@ -40,7 +41,7 @@ inline constexpr bool kWindowsPaths = false;
 // .fbx when the build has Assimp (SLIC3R_TEXTURE_IMPORT). An .obj, .gltf or .fbx names other files (mtl, image,
 // buffer, texture); their readers take only files inside the model's own folder, so no named file is looked for on
 // another machine. Left out on purpose: .zip and .zip.amf (archives), .gcode and .gcode.3mf (sliced files, which
-// open the G-code viewer), .svg.
+// open the G-code viewer; ViewGcode takes the first), .svg.
 const std::vector<std::string>& read_extensions(FileUse use);
 
 // Is this UTF-8 text a path the command may hand to the file system? Codes: empty_path, invalid_path (a control
@@ -49,6 +50,10 @@ const std::vector<std::string>& read_extensions(FileUse use);
 // unsupported_type (the extension; a sliced file such as x.gcode.3mf is one). `windows` picks the rules of the
 // platform, for tests.
 FileRefusal check_read_path(const std::string& path, FileUse use, bool windows = kWindowsPaths);
+
+// What project_open reads `path` as: a .gcode file for the G-code viewer in agent test mode, else a project, for which
+// a .gcode path is refused like any other type.
+FileUse project_open_use(const std::string& path, bool agent_test_mode);
 
 // A name for project_save: letters, digits, space, '-', '_' and '.', at most 80 bytes, with or without ".3mf"; no
 // separator, no leading dot, no trailing dot or space, no device name, and not a sliced file's name (x.gcode.3mf).

@@ -15,6 +15,8 @@ add_executable(${_TEST_NAME}_tests
     test_mcp_request_gate.cpp
     test_poll_until.cpp
     test_mcp_setting_rules.cpp
+    test_mcp_gcode_text.cpp
+    test_mcp_layer_command_rules.cpp
     test_mcp_canvas_rules.cpp
     test_mcp_key_rules.cpp
     test_mcp_core.cpp

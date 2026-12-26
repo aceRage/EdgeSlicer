@@ -133,6 +133,8 @@ json view_state()
     const bool preview   = on_screen == MainFrame::tpPreview;
     out["tab"]           = preview ? "preview" : on_screen == MainFrame::tp3DEditor ? "prepare" : "other";
     out["user_mode"]     = wxGetApp().get_mode_str();
+    if (plater->only_gcode_mode())
+        out["gcode_viewer"] = true;
     const Camera& camera  = plater->get_camera();
     const Vec3d   forward = camera.get_dir_forward();
     out["camera"]         = {{"type", camera.get_type_as_string()}, {"zoom", camera.get_zoom()}, {"forward", {forward.x(), forward.y(), forward.z()}}};
@@ -407,7 +409,8 @@ void register_view_tools(CommandCatalog& catalog)
         "Set up what the main window shows; only the fields given change. `tab` shows the Prepare tab (the 3D editor) or "
         "the Preview tab (the sliced plate's toolpaths), as a click on the tab does. Showing the Preview is refused with "
         "code not_sliced while the current plate has no slice result, because the tab would start a slice by itself: "
-        "call plate_slice first. Without `tab`, the tab on screen (Prepare or Preview) is the one set up, and a layer "
+        "call plate_slice first. While a .gcode file is open in the G-code viewer (`gcode_viewer` in the reply) the Prepare "
+        "tab is refused with that code. Without `tab`, the tab on screen (Prepare or Preview) is the one set up, and a layer "
         "or view_type field shows the Preview.\n"
         "- Camera, on the tab shown: `camera` turns it to a view preset as the View menu does (iso, top, bottom, front, "
         "rear, left, right); `fit` then frames the selection (Prepare only), the current plate, the bed or all objects; "
@@ -537,13 +540,16 @@ void register_view_tools(CommandCatalog& catalog)
                     else
                         fail("not_shown", "Neither Prepare nor Preview is shown: give tab");
                 }
+                // The app asks to close the file when a person clicks the Prepare tab then.
+                if (shown == "prepare" && on_screen != MainFrame::tp3DEditor)
+                    refuse_in_gcode_viewer();
                 if (shown == "preview") {
                     if (!gizmo.empty())
                         fail("invalid_argument", "gizmo applies to the Prepare tab only");
                     if (fit == "selection")
                         fail("invalid_argument", "fit selection applies to the Prepare tab");
                     PartPlate* plate = plater.get_partplate_list().get_curr_plate();
-                    if (on_screen != MainFrame::tpPreview && (plate == nullptr || !plate->is_slice_result_valid()))
+                    if (on_screen != MainFrame::tpPreview && !plater.only_gcode_mode() && (plate == nullptr || !plate->is_slice_result_valid()))
                         fail("not_sliced", "The current plate is not sliced, and the Preview tab would slice it: call plate_slice first");
                     if (on_screen != MainFrame::tpPreview)
                         frame->select_tab(MainFrame::tpPreview);

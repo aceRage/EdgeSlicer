@@ -2,6 +2,7 @@
 #define slic3r_GUI_IMSlider_hpp_
 
 #include "TickCode.hpp"
+#include "Mcp/LayerCommandRules.hpp"
 #include "libslic3r/GCode/LayerTimeSpread.hpp"
 #include <imgui/imgui.h>
 #include <wx/slider.h>
@@ -145,7 +146,15 @@ public:
     void on_change_color_mode(bool is_dark);
     void set_menu_enable(bool enable = true) { m_menu_enable = enable; }
 
+    // Edge MCP (layer_command): the right-click menu of a handle at `layer` (a slider position, 0-based), and what one
+    // of its items does there. The handles stay where they are.
+    Mcp::LayerMenu layer_menu(int layer) const;
+    // Does it as the menu does, with the same functions, after check_layer_command() on that menu. Like the menu it only
+    // changes the slider's own marks: the next draw posts EVT_CUSTOMEVT_TICKSCHANGED, which puts them on the plate.
+    Mcp::LayerCommandRefusal apply_layer_command(int layer, const Mcp::LayerCommand& command);
+
 protected:
+    bool can_add_to_layer() const { return m_draw_mode != dmSequentialFffPrint; }
     void add_custom_gcode(std::string custom_gcode);
     void add_code_as_tick(Type type, int selected_extruder = -1);
     void delete_tick(const TickCode& tick);

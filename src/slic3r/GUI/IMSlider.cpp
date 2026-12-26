@@ -1575,6 +1575,50 @@ void IMSlider::render_menu() {
     render_go_to_layer_dialog();
 }
 
+Mcp::LayerMenu IMSlider::layer_menu(int layer) const
+{
+    Mcp::LayerMenu menu;
+    menu.enabled             = m_menu_enable;
+    menu.by_object           = !can_add_to_layer();
+    menu.has_template        = !gcode(Template).empty();
+    menu.can_change_filament = m_can_change_color;
+    menu.filaments           = int(m_extruder_colors.size());
+    if (const auto it = m_ticks.ticks.find(TickCode{layer}); it != m_ticks.ticks.end())
+        menu.item = it->type;
+    return menu;
+}
+
+Mcp::LayerCommandRefusal IMSlider::apply_layer_command(int layer, const Mcp::LayerCommand& command)
+{
+    if (layer < m_min_value || layer > m_max_value || size_t(layer) >= m_values.size())
+        return {"out_of_range", "No such layer"};
+    if (Mcp::LayerCommandRefusal refusal = Mcp::check_layer_command(command, layer_menu(layer)))
+        return refusal;
+
+    // The functions below act on the layer of the selected handle.
+    const SelectedSlider selection = m_selection;
+    const int            higher    = m_higher_value;
+    m_selection                    = ssHigher;
+    m_higher_value                 = layer;
+    const auto it                  = m_ticks.ticks.find(TickCode{layer});
+    const Type type                = command.action == Mcp::LayerCommand::Action::Add ? command.type : it->type;
+    const bool           pending   = m_is_need_post_tick_changed_event;
+    m_is_need_post_tick_changed_event = false;
+    if (command.action == Mcp::LayerCommand::Action::Remove)
+        delete_tick(*it);
+    else if (type == Custom)
+        add_custom_gcode(command.gcode);
+    else
+        add_code_as_tick(type, type == ToolChange ? command.filament : -1);
+    m_selection    = selection;
+    m_higher_value = higher;
+    if (!m_is_need_post_tick_changed_event) {
+        m_is_need_post_tick_changed_event = pending;
+        return {"not_changed", "The slider did not take it"};
+    }
+    return {};
+}
+
 void IMSlider::render_add_menu()
 {
     int extruder_num = m_extruder_colors.size();
@@ -1584,7 +1628,7 @@ void IMSlider::render_add_menu()
         m_show_menu = false;
     }
     if (ImGui::BeginPopup("slider_add_menu_popup")) {
-        bool menu_item_enable = m_draw_mode != dmSequentialFffPrint;
+        bool menu_item_enable = can_add_to_layer();
         bool hovered = false;
         {
             if (menu_item_with_icon(_u8L("Add Pause").c_str(), "", ImVec2(0, 0), 0, false, menu_item_enable, &hovered)) {

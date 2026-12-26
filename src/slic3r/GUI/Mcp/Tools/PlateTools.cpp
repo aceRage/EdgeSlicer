@@ -257,13 +257,14 @@ json plate_json(PartPlateList& plates, int index, const std::vector<double>& den
                    {"printable", plate->has_printable_instances()},
                    {"sliced", plate->is_slice_result_valid()},
                    {"was_sent", plate->print_history().was_sent()},
-                   {"print_history", print_history_json(*plate)}};
+                   {"print_history", print_history_json(*plate)},
+                   {"layer_commands", layer_commands_json(plater, index)}};
     json objects = json::array();
     for (const ModelObject* object : plate->get_objects_on_this_plate())
         objects.push_back(object->name);
     out["objects"] = std::move(objects);
-    if (plate->is_slice_result_valid() && plate->get_slice_result() != nullptr) {
-        const PrintEstimatedStatistics& stats = plate->get_slice_result()->print_statistics;
+    if (const GCodeProcessorResult* gcode = plate_gcode(plater, index); gcode != nullptr) {
+        const PrintEstimatedStatistics& stats = gcode->print_statistics;
         if (!stats.modes.empty())
             out["time_s"] = stats.modes.front().time;
         double mm3 = 0, grams = 0;
@@ -303,7 +304,7 @@ json plate_json(PartPlateList& plates, int index, const std::vector<double>& den
                 out["nozzle_diameter"] = nozzles->values;
         }
         // The app's own working file of the slice, in its temporary folder: nothing is exported for this.
-        out["gcode_file"]   = plate->get_tmp_gcode_path();
+        out["gcode_file"]   = plater.only_gcode_mode() ? gcode->filename : plate->get_tmp_gcode_path();
         out["warnings"]     = plate_warning_strings(*plate, plater);
     } else {
         out["warnings"] = json::array();
@@ -354,7 +355,11 @@ void register_plate_tools(CommandCatalog& catalog)
         "filament_map_source says plate or project), filament_nozzle_map and nozzle_diameter (the current presets'), "
         "gcode_file (the app's own working copy of the G-code in its temporary folder, to read, gone when the plate is "
         "sliced again or the app ends) and warnings (human-readable slice / G-code processor messages as text). "
-        "`slicing` says whether a slice is running.",
+        "layer_commands: the pauses, custom G-code and filament changes set at its layers (see layer_command): z in mm, "
+        "type, `filament` (1-based) and color of a filament_change, `gcode` of custom_gcode (the first 1000 bytes, `cut` "
+        "when there is more), and `layer` (1-based) on the plate the Preview shows. `gcode_viewer` is true when a .gcode "
+        "file opened with project_open is on screen instead of a project: the current plate then has the file's numbers, "
+        "`sliced` stays false and gcode_file is the app's copy of it. `slicing` says whether a slice is running.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {
@@ -364,7 +369,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 json                      list    = json::array();
                 for (int i = 0; i < plates.get_plate_count(); ++i)
                     list.push_back(plate_json(plates, i, density, plater));
-                return json{{"plates", std::move(list)}, {"current", plates.get_curr_plate_index()}, {"slicing", plater.is_background_process_slicing()}};
+                return json{{"plates", std::move(list)}, {"current", plates.get_curr_plate_index()}, {"slicing", plater.is_background_process_slicing()}, {"gcode_viewer", plater.only_gcode_mode()}};
             }));
         });
     list.group = "Plates";
@@ -568,7 +573,8 @@ void register_plate_tools(CommandCatalog& catalog)
         "time (time_s), the number of tool changes and the material slots that print in it (0-based). With "
         "include_roles it also has the print time of each kind of extrusion (role_times_s), for example Perimeter "
         "or InternalInfill. The layers are returned in pages; layer_count tells how many layers the G-code has and "
-        "total_time_s is the sum of every layer's time. The plate must be sliced first (plate_slice); refused when "
+        "total_time_s is the sum of every layer's time. The plate must be sliced first (plate_slice) or show a .gcode file "
+        "opened with project_open; refused when "
         "the slice result has no move data (for example after a low-memory release).",
         object_schema({{"plate", {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index from plate_list; default the current plate."}}},
                        {"first_layer",
@@ -596,10 +602,10 @@ void register_plate_tools(CommandCatalog& catalog)
                 if (index < 0 || index >= plates.get_plate_count())
                     fail("no_such_plate", "No plate " + std::to_string(index) + ": the project has " +
                                               std::to_string(plates.get_plate_count()));
-                PartPlate* plate = plates.get_plate(index);
-                if (!plate->is_slice_result_valid() || plate->get_slice_result() == nullptr)
+                const GCodeProcessorResult* gcode = plate_gcode(plater, index);
+                if (gcode == nullptr)
                     fail("not_sliced", "Plate " + std::to_string(index) + " is not sliced: call plate_slice first");
-                const GCodeProcessorResult& result = *plate->get_slice_result();
+                const GCodeProcessorResult& result = *gcode;
                 if (result.moves.empty()) {
                     if (result.moves_released)
                         fail("moves_unavailable",
