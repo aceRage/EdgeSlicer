@@ -72,7 +72,7 @@ private:
     int  target_at(const wxPoint& pnt) const; // row index, SHOW_ALL or NO_TARGET; pnt in this window
 
     std::vector<Row>                              m_rows;
-    std::vector<CheckBox*>                        m_boxes;
+    std::vector<::CheckBox*>                        m_boxes;
     std::vector<wxWindow*>                        m_names;   // each row's label
     int                                           m_pressed{NO_TARGET};
     Button*                                       m_show_all{nullptr};
