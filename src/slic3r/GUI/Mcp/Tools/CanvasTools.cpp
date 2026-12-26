@@ -1,5 +1,6 @@
-// Edge: the pointer in the 3D view, for a hidden test copy: canvas_state reads what is there (the open tool, its
-// handles, what lies under a place), canvas_click and canvas_drag press, move and release a mouse button in it.
+// Edge: the pointer and the keys in the 3D view, for a hidden test copy: canvas_state reads what is there (the open
+// tool, its handles, what lies under a place), canvas_click and canvas_drag press, move and release a mouse button in it
+// and turn the wheel, canvas_key presses a key, and canvas_field_set types into a field of a panel (widget_set does it).
 //
 // How the input travels: GLCanvas3D::agent_send_mouse() makes a wxMouseEvent and gives it to the canvas window, whose
 // handler (GLCanvas3D::on_mouse()) cannot tell it from one wx made: the ImGui windows, the toolbars, the open tool and
@@ -11,12 +12,16 @@
 // - agent test mode only, asked here and again where the event is made;
 // - change_tool: refused behind a modal dialog and while a slice or job holds the project, before every single event.
 //   What a press opens blocks the call as any command's dialog does (blocked_by_dialog);
-// - a call that ends early, whatever ends it, lets go of the button and the keys (let_go_of());
+// - a call that ends early, whatever ends it, lets go of the button and the keys (let_go_of()); only canvas_key
+//   {action: "down"} leaves a modifier down, for the calls after it (AgentPointer::hold());
+// - keys go to the view alone, never to the window's shortcuts: KeyRules.hpp says which are pressed. A text field of a
+//   panel that has the keys takes no copy, cut or paste: the clipboard is the person's at this computer;
 // - what a click starts is stopped where everything in test mode is: at the functions that open a connection, start a
 //   send or start a program (libslic3r/AgentTestMode.hpp).
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/CanvasRules.hpp"
+#include "slic3r/GUI/Mcp/KeyRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/Mcp/Tools/PaintStates.hpp"
@@ -32,7 +37,9 @@
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoRotate.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/IMSlider.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
@@ -45,6 +52,7 @@
 #include <imgui/imgui_internal.h>
 #include <nlohmann/json.hpp>
 
+#include <wx/defs.h>
 #include <wx/glcanvas.h>
 #include <wx/weakref.h>
 
@@ -576,6 +584,7 @@ struct Snapshot
     json                selection;
     json                camera;
     std::string         tool;
+    json                sliders; // Preview's: the layers and the moves shown
     std::size_t         undo_steps = 0;
     std::string         undo_label;
 };
@@ -636,6 +645,14 @@ Snapshot take_snapshot(GLCanvas3D& canvas, Plater& plater)
     out.selection = selection_of(canvas);
     out.camera    = camera_json(plater.get_camera());
     out.tool      = canvas_tool_name(gizmos.get_current_type());
+    if (canvas.get_canvas_type() == GLCanvas3D::CanvasPreview) {
+        const auto ends = [](IMSlider* slider) -> json {
+            if (slider == nullptr)
+                return nullptr;
+            return json::array({slider->GetLowerValue(), slider->GetHigherValue()});
+        };
+        out.sliders = {{"layers", ends(canvas.get_gcode_viewer().get_layers_slider())}, {"moves", ends(canvas.get_gcode_viewer().get_moves_slider())}};
+    }
     const UndoRedo::Stack& stack = plater.undo_redo_stack_main();
     for (const UndoRedo::Snapshot& s : stack.snapshots())
         if (s.timestamp < stack.active_snapshot_time())
@@ -711,6 +728,20 @@ json changes_json(const Snapshot& before, const Snapshot& after, Plater& plater)
         out["camera"] = {{"before", before.camera}, {"after", after.camera}};
     if (before.tool != after.tool)
         out["tool"] = {{"before", before.tool}, {"after", after.tool}};
+    if (before.sliders != after.sliders)
+        out["sliders"] = {{"before", before.sliders}, {"after", after.sliders}};
+    return out;
+}
+
+json held_json(const AgentPointer::Held& held)
+{
+    json out = json::array();
+    if (held.shift)
+        out.push_back("shift");
+    if (held.ctrl)
+        out.push_back("ctrl");
+    if (held.alt)
+        out.push_back("alt");
     return out;
 }
 
@@ -724,6 +755,8 @@ struct Gesture
     std::string               button;
     bool                      twice = false, shift = false, ctrl = false, alt = false, trace = false;
     int                       steps = 12, step_ms = 0, hold_ms = 0;
+    int                       notches = 0; // button "wheel"
+    std::string               sent;        // what the reply says was sent, when it is no click, drag or move
 };
 
 struct Run
@@ -736,6 +769,8 @@ struct Run
     std::vector<ScreenPoint> moves;
     json                     landed = json(nullptr);
     json                     trace  = json::array();
+    json                     extra  = json::object(); // what a key or a typed value adds to the reply
+    unsigned                 field  = 0;              // the panel's input a value was typed into
     std::atomic<bool>        released{false};
 };
 
@@ -789,18 +824,19 @@ void send(Run& run, const Gesture& g, wxEventType type, const char* name)
     }
 }
 
-// The held keys, pressed or let go one after the other, as a hand's.
+// The held keys, pressed or let go one after the other, as a hand's. One canvas_key holds down stays down.
 void send_keys(Run& run, const Gesture& g, bool down)
 {
-    const auto one = [&](bool wanted, bool& held, int key) {
-        if (!wanted || held == down)
+    const AgentPointer::Held kept = AgentPointer::held();
+    const auto               one  = [&](bool wanted, bool keep, bool& held, int key) {
+        if (!wanted || held == down || (keep && !down))
             return;
         held = down;
         run.canvas->agent_send_key(key, down, run.pointer);
     };
-    one(g.ctrl, run.pointer.ctrl, WXK_CONTROL);
-    one(g.shift, run.pointer.shift, WXK_SHIFT);
-    one(g.alt, run.pointer.alt, WXK_ALT);
+    one(g.ctrl, kept.ctrl, run.pointer.ctrl, WXK_CONTROL);
+    one(g.shift, kept.shift, run.pointer.shift, WXK_SHIFT);
+    one(g.alt, kept.alt, run.pointer.alt, WXK_ALT);
 }
 
 void move_to(Run& run, const Gesture& g, const ScreenPoint& to)
@@ -857,18 +893,41 @@ void refuse_while_working(Plater& plater)
         fail("slicing", "A slice or job is running: wait for it (app_wait) first");
 }
 
+// The view the call works in, drawn as it is now.
+GLCanvas3D& take_canvas(Run& run)
+{
+    refuse_while_working(ui_plater());
+    if (AgentPointer::input_active()) // two calls at once would press and move the one pointer in turns
+        fail("busy", "Another click, drag or key is still being sent; wait for it (app_wait {for:\"job\"})");
+    GLCanvas3D& canvas = canvas_on_screen();
+    draw(canvas);
+    run.canvas = &canvas;
+    run.window = canvas.get_wxglcanvas();
+    return canvas;
+}
+
+// Everything is placed and nothing refused: the state before, and the pointer where the last command left it.
+void begin_input(Run& run)
+{
+    GLCanvas3D& canvas = *run.canvas;
+    run.before = take_snapshot(canvas, ui_plater());
+    if (AgentPointer::engaged() && AgentPointer::state().canvas == canvas.get_wxglcanvas())
+        run.pointer = AgentPointer::state();
+    const AgentPointer::Held held = AgentPointer::held();
+    run.pointer.canvas = canvas.get_wxglcanvas();
+    run.pointer.left = run.pointer.middle = run.pointer.right = false;
+    run.pointer.shift = held.shift;
+    run.pointer.ctrl  = held.ctrl;
+    run.pointer.alt   = held.alt;
+    AgentPointer::begin_input();
+}
+
 void send_gesture(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gesture& g)
 {
     // Everything is placed before anything is sent: a refused place leaves the project as it was.
     ctx.run_ui([run, &g]() -> json {
-        Plater& plater = ui_plater();
-        refuse_while_working(plater);
-        if (AgentPointer::input_active()) // two calls at once would press and move the one pointer in turns
-            fail("busy", "Another click or drag is still being sent; wait for it (app_wait {for:\"job\"})");
-        GLCanvas3D& canvas = canvas_on_screen();
-        draw(canvas);
-        run->canvas = &canvas;
-        run->window = canvas.get_wxglcanvas();
+        GLCanvas3D& canvas = take_canvas(*run);
+        Plater&     plater = ui_plater();
         std::vector<ScreenPoint> stops;
         for (std::size_t i = 0; i < g.places.size(); ++i) {
             try {
@@ -888,13 +947,7 @@ void send_gesture(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gestu
         if (const long long ms = (long long)(run->moves.size()) * g.step_ms + g.hold_ms; ms > kMaxGestureMs)
             fail("invalid_argument", "That drag would take " + std::to_string(ms / 1000) + " s; at most " + std::to_string(kMaxGestureMs / 1000) +
                                          " s (moves times step_ms, plus hold_ms)");
-        run->before = take_snapshot(canvas, plater);
-        if (AgentPointer::engaged() && AgentPointer::state().canvas == canvas.get_wxglcanvas())
-            run->pointer = AgentPointer::state();
-        run->pointer.canvas = canvas.get_wxglcanvas();
-        run->pointer.left = run->pointer.middle = run->pointer.right = false;
-        run->pointer.shift = run->pointer.ctrl = run->pointer.alt = false;
-        AgentPointer::begin_input();
+        begin_input(*run);
         if (g.places.empty()) { // the pointer leaves the view
             if (run->pointer.inside) {
                 run->pointer.inside = false;
@@ -934,6 +987,24 @@ void send_gesture(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gestu
                                               "A panel takes the pointer at that place");
     if (g.button == "none")
         return;
+    if (g.button == "wheel") {
+        for (int i = 0; i < std::abs(g.notches); ++i)
+            ctx.run_ui([run, &g, i]() -> json {
+                GLCanvas3D& canvas = canvas_of(*run);
+                if (i == 0)
+                    run->landed = under_pixel(canvas, ui_plater(), run->pointer.x, run->pointer.y);
+                if (!canvas.agent_send_wheel(g.notches > 0 ? 1 : -1, run->pointer))
+                    fail("not_test_mode", "The canvas takes simulated input only in agent test mode");
+                draw(canvas_of(*run));
+                return {};
+            });
+        ctx.run_ui([run, &g]() -> json {
+            send_keys(*run, g, false);
+            draw(canvas_of(*run));
+            return {};
+        });
+        return;
+    }
 
     const auto press = [&](int what, const char* name, bool down) {
         ctx.run_ui([run, &g, what, name, down]() -> json {
@@ -979,14 +1050,311 @@ void send_gesture(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gestu
     });
 }
 
+// ---- keys -------------------------------------------------------------------------------------
+
+static_assert(int(WXK_SHIFT) == 306 && int(WXK_ALT) == 307 && int(WXK_CONTROL) == 308 && int(WXK_END) == 312 && int(WXK_HOME) == 313 &&
+                  int(WXK_LEFT) == 314 && int(WXK_UP) == 315 && int(WXK_RIGHT) == 316 && int(WXK_DOWN) == 317 && int(WXK_PAGEUP) == 366 &&
+                  int(WXK_PAGEDOWN) == 367 && int(WXK_DELETE) == 127 && int(WXK_BACK) == 8 && int(WXK_TAB) == 9 && int(WXK_RETURN) == 13 &&
+                  int(WXK_ESCAPE) == 27 && int(WXK_SPACE) == 32 && int(WXK_CONTROL_A) == 1,
+              "the key codes KeyRules.cpp names are wx's");
+
+// A press as the system sends it: the key, and its character when the view did not keep the key to itself.
+void key_down(Run& run, const KeyPress& key)
+{
+    bool taken = false;
+    if (!canvas_of(run).agent_send_key(key.code, true, run.pointer, &taken))
+        fail("not_test_mode", "The canvas takes simulated input only in agent test mode");
+    if (!taken && key.ch != 0)
+        canvas_of(run).agent_send_char(key.ch, key.unicode, run.pointer);
+    draw(canvas_of(run));
+}
+
+void key_up(Run& run, const KeyPress& key)
+{
+    canvas_of(run).agent_send_key(key.code, false, run.pointer);
+    draw(canvas_of(run));
+}
+
+// The panel's text field that has the keys: its id, or 0.
+ImGuiID typing_in()
+{
+    const ImGuiContext* const context = ImGui::GetCurrentContext();
+    return context != nullptr && context->ActiveId != 0 && context->ActiveId == context->InputTextState.ID ? context->ActiveId : 0;
+}
+
+struct KeyCall
+{
+    KeyPress    key;
+    std::string action = "press"; // press, down, up
+    int         repeat = 1;
+};
+
+void send_key_call(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gesture& g, KeyCall& call)
+{
+    ctx.run_ui([run, &g, &call]() -> json {
+        GLCanvas3D& canvas = take_canvas(*run);
+        if (const std::string why = canvas_key_refusal(call.key, canvas.get_gizmos_manager().is_running()); !why.empty())
+            fail("refused_shortcut", why);
+        AgentPointer::Held held = AgentPointer::held();
+        if (!call.key.modifier && held.any()) { // what is held counts as if it were given
+            const char* const let_go = "; a modifier is held (canvas_key {action:\"up\"} lets it go)";
+            KeyPress          with;
+            std::string       err;
+            if (!parse_key(call.key.name, call.key.shift || held.shift, call.key.ctrl || held.ctrl, call.key.alt || held.alt, with, err))
+                fail("invalid_argument", err + let_go);
+            if (const std::string why = canvas_key_refusal(with, canvas.get_gizmos_manager().is_running()); !why.empty())
+                fail("refused_shortcut", why + let_go);
+            call.key = with;
+        }
+        if (const ImGuiID typing = typing_in(); typing != 0)
+            for (const ImGuiWrapper::RecordedItem& item : wxGetApp().imgui()->recorded_items(&canvas))
+                if (item.id == typing && item.kind == "input_secret")
+                    fail("unsupported", "A field that holds a secret has the keys: nothing is typed into it");
+        if (typing_in() != 0 && clipboard_key(call.key))
+            fail("clipboard", "A text field of a panel has the keys: copy, cut and paste there use the clipboard of the person at this computer. "
+                              "widget_set types a value");
+        begin_input(*run);
+        if (call.key.modifier && call.action != "press") {
+            const bool down = call.action == "down";
+            bool&      kept = call.key.code == WXK_SHIFT ? held.shift : call.key.code == WXK_CONTROL ? held.ctrl : held.alt;
+            bool&      now  = call.key.code == WXK_SHIFT ? run->pointer.shift : call.key.code == WXK_CONTROL ? run->pointer.ctrl : run->pointer.alt;
+            if (kept == down)
+                run->extra["note"] = down ? "It was held already" : "It was not held";
+            kept = now = down;
+            AgentPointer::hold(held);
+            canvas.agent_send_key(call.key.code, down, run->pointer);
+            draw(canvas_of(*run));
+            return {};
+        }
+        send_keys(*run, g, true);
+        draw(canvas_of(*run));
+        return {};
+    });
+    if (call.key.modifier && call.action != "press")
+        return;
+    if (!call.key.modifier) {
+        // A key held down repeats its press and comes up once: one undo step for the arrows.
+        for (int i = 0; i < call.repeat; ++i)
+            ctx.run_ui([run, &call]() -> json {
+                key_down(*run, call.key);
+                return {};
+            });
+        ctx.run_ui([run, &call]() -> json {
+            key_up(*run, call.key);
+            return {};
+        });
+        // The view waits half a second for the second digit of filament 10 to 16.
+        if (call.key.name == "1" && !call.key.ctrl)
+            wait_ms(ctx, 700);
+    }
+    ctx.run_ui([run, &g]() -> json {
+        send_keys(*run, g, false);
+        draw(canvas_of(*run));
+        return {};
+    });
+}
+
+// ---- a value typed into a field of a panel ----------------------------------------------------
+
+struct FieldCall
+{
+    std::string ref, text, commit;
+};
+
+struct Field
+{
+    unsigned    id = 0;
+    std::string name;
+    bool        multiline = false;
+};
+
+std::optional<ImGuiWrapper::RecordedItem> recorded_field(GLCanvas3D& canvas, unsigned id)
+{
+    for (const ImGuiWrapper::RecordedItem& item : wxGetApp().imgui()->recorded_items(&canvas))
+        if (item.id == id)
+            return item;
+    return std::nullopt;
+}
+
+// The text in the field while it is edited.
+std::string edited_text()
+{
+    const ImGuiInputTextState& state = ImGui::GetCurrentContext()->InputTextState;
+    std::string                out(std::size_t(state.CurLenA) + 1, '\0');
+    if (state.CurLenW > 0)
+        ImTextStrToUtf8(out.data(), int(out.size()), state.TextW.Data, state.TextW.Data + state.CurLenW);
+    return out.c_str();
+}
+
+// A character sent while no field has the keys would be a shortcut of the view, so this is asked before each.
+void require_typing(const Field& field, const char* when)
+{
+    if (typing_in() != field.id || !wxGetApp().imgui()->want_text_input())
+        throw ToolFailure("The field " + field.name + " lost the keys " + when + "; nothing more was typed", {{"code", "not_active"}, {"when", when}});
+}
+
+void send_field_call(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gesture& g, const FieldCall& call, Field& field)
+{
+    ctx.run_ui([&ctx, run, &call, &field]() -> json {
+        GLCanvas3D& canvas = take_canvas(*run);
+        const auto  target = ctx.runtime().inspector().imgui_target(call.ref);
+        if (!target || target->first != &canvas)
+            fail("stale_ref", "That field is not in the 3D view on screen; call widget_list again");
+        const auto item = recorded_field(canvas, target->second);
+        if (!item)
+            fail("stale_ref", "That field is not drawn any more; call widget_list again");
+        field.id        = item->id;
+        field.name      = item->name.empty() ? imgui_label_name(item->label) : item->name;
+        field.multiline = item->kind == "input_multiline";
+        if (item->disabled)
+            fail("disabled", "The field " + field.name + " is disabled");
+        if (item->clipped) // a field out of its panel's visible part reports no more than its place
+            fail("not_shown", "The field " + field.name + " is scrolled out of its panel (canvas_click {button:\"wheel\"} over the panel scrolls it)");
+        if (item->kind == "input_readonly")
+            fail("read_only", "The field " + field.name + " is read-only");
+        if (item->kind == "input_secret" || secret_by_name(field.name, std::string()))
+            fail("unsupported", "That field holds a secret: nothing is typed into it");
+        if (item->kind != "input" && !field.multiline)
+            fail("unsupported", "widget_set types into an input of a panel; " + field.name + " is no input: canvas_click and canvas_drag work it as a mouse would");
+        if (!field.multiline && call.text.find('\n') != std::string::npos)
+            fail("invalid_arguments", "The field takes one line");
+        if (field.multiline && call.commit == "enter")
+            fail("invalid_arguments", "Enter starts a new line in this field; commit it with focus");
+        const ScreenPoint at{std::round(item->x + item->w / 2.f), std::round(item->y + item->h / 2.f)};
+        const Size        size = canvas.get_canvas_size();
+        if (!on_canvas(at, size.get_width(), size.get_height()))
+            fail("not_shown", "The field " + field.name + " is past the edge of the 3D view");
+        run->places.push_back({});
+        run->places.back().at   = at;
+        run->places.back().info = pixel_json(at);
+        run->extra["field"]        = field.name;
+        run->extra["value_before"] = item->value;
+        begin_input(*run);
+        if (run->pointer.shift || run->pointer.ctrl || run->pointer.alt)
+            fail("invalid_argument", "A modifier is held; canvas_key {action:\"up\"} lets it go before a value is typed");
+        return {};
+    });
+    ctx.run_ui([run, &g]() -> json {
+        move_to(*run, g, run->places.front().at);
+        draw(canvas_of(*run));
+        return {};
+    });
+    for (const bool down : {true, false})
+        ctx.run_ui([run, &g, down]() -> json {
+            run->pointer.left = down;
+            send(*run, g, down ? wxEVT_LEFT_DOWN : wxEVT_LEFT_UP, down ? "down" : "up");
+            draw(canvas_of(*run));
+            draw(canvas_of(*run));
+            return {};
+        });
+
+    // Ctrl+A, then the text over the selection, or Delete for an empty one.
+    KeyPress    all, erase;
+    std::string err;
+    parse_key("a", false, true, false, all, err);
+    parse_key("delete", false, false, false, erase, err);
+    Gesture with_ctrl = g;
+    with_ctrl.ctrl    = true;
+    ctx.run_ui([run, &with_ctrl, &all, &field]() -> json {
+        require_typing(field, "after the click");
+        send_keys(*run, with_ctrl, true);
+        key_down(*run, all);
+        return {};
+    });
+    ctx.run_ui([run, &with_ctrl, &all, &field]() -> json {
+        key_up(*run, all);
+        send_keys(*run, with_ctrl, false);
+        draw(canvas_of(*run));
+        require_typing(field, "after Ctrl+A");
+        const ImGuiInputTextState& state = ImGui::GetCurrentContext()->InputTextState;
+        if (state.CurLenW > 0 && std::abs(state.Stb.select_end - state.Stb.select_start) != state.CurLenW)
+            fail("not_selected", "Ctrl+A did not select the field's text; nothing was typed");
+        return {};
+    });
+    const wxString text = from_u8(call.text);
+    if (text.empty()) {
+        ctx.run_ui([run, &erase, &field]() -> json {
+            require_typing(field, "before Delete");
+            key_down(*run, erase);
+            return {};
+        });
+        ctx.run_ui([run, &erase]() -> json {
+            key_up(*run, erase);
+            return {};
+        });
+    }
+    for (std::size_t from = 0; from < text.length(); from += 32)
+        ctx.run_ui([run, &text, &field, from]() -> json {
+            for (std::size_t i = from; i < std::min(from + 32, std::size_t(text.length())); ++i) {
+                require_typing(field, "while typing");
+                const int c = int(wxChar(text[i]));
+                canvas_of(*run).agent_send_char(c, c, run->pointer);
+            }
+            draw(canvas_of(*run));
+            return {};
+        });
+    ctx.run_ui([run, &call, &field]() -> json {
+        draw(canvas_of(*run));
+        require_typing(field, "after typing");
+        // A number field drops what is no part of a number, and takes either decimal sign.
+        const auto same = [](std::string a, std::string b) {
+            std::replace(a.begin(), a.end(), ',', '.');
+            std::replace(b.begin(), b.end(), ',', '.');
+            return a == b;
+        };
+        if (const std::string now = edited_text(); !same(now, call.text)) {
+            KeyPress    escape;
+            std::string why;
+            parse_key("escape", false, false, false, escape, why);
+            key_down(*run, escape); // the field takes it, and has its old text again
+            key_up(*run, escape);
+            throw ToolFailure("The field " + field.name + " does not take that text; it was left as it was",
+                              {{"code", "invalid_arguments"}, {"it_took", now}});
+        }
+        return {};
+    });
+    if (call.commit == "none")
+        return;
+    if (call.commit == "enter") {
+        KeyPress enter;
+        parse_key("enter", false, false, false, enter, err);
+        ctx.run_ui([run, &enter, &field]() -> json {
+            require_typing(field, "before Enter");
+            key_down(*run, enter);
+            return {};
+        });
+        ctx.run_ui([run, &enter]() -> json {
+            key_up(*run, enter);
+            return {};
+        });
+    } else
+        ctx.run_ui([run]() -> json {
+            canvas_of(*run).agent_leave_focus();
+            return {};
+        });
+    // The panel stores the value in the frame after the one its field was left in.
+    ctx.run_ui([run, &field]() -> json {
+        draw(canvas_of(*run));
+        draw(canvas_of(*run));
+        if (typing_in() == field.id)
+            fail("not_committed", "The field " + field.name + " still has the keys; its value is not stored");
+        return {};
+    });
+}
+
 ToolResult reply_to(ToolContext& ctx, const std::shared_ptr<Run>& run, const Gesture& g, const json& ended);
 
-ToolResult perform(ToolContext& ctx, const Gesture& g)
+using SendAll = std::function<void(const std::shared_ptr<Run>&)>;
+
+ToolResult perform(ToolContext& ctx, const Gesture& g, const SendAll& send_all = {})
 {
     const auto run = std::make_shared<Run>();
     json       ended;
     try {
-        send_gesture(ctx, run, g);
+        if (send_all)
+            send_all(run);
+        else
+            send_gesture(ctx, run, g);
     } catch (const ToolFailure& e) {
         if (run->canvas == nullptr)
             throw; // refused before anything was looked at
@@ -1038,7 +1406,7 @@ ToolResult reply_to(ToolContext& ctx, const std::shared_ptr<Run>& run, const Ges
     }
 
     json out = ctx.observe_ui([run, &g, settled, dialog]() -> json {
-        json        reply{{"sent", g.button == "none" ? "move" : g.places.size() > 1 ? "drag" : g.twice ? "double click" : "click"}};
+        json        reply{{"sent", !g.sent.empty() ? g.sent.c_str() : g.button == "none" ? "move" : g.places.size() > 1 ? "drag" : g.twice ? "double click" : "click"}};
         json        places = json::array();
         GLCanvas3D* canvas = run->window.get() != nullptr && shown_canvas() == run->canvas ? run->canvas : nullptr;
         for (const Resolved& r : run->places)
@@ -1051,9 +1419,16 @@ ToolResult reply_to(ToolContext& ctx, const std::shared_ptr<Run>& run, const Ges
         }
         if (!run->landed.is_null())
             reply["landed_on"] = run->landed;
+        reply.update(run->extra);
+        if (const AgentPointer::Held held = AgentPointer::held(); held.any())
+            reply["held"] = held_json(held);
         if (canvas != nullptr) {
             Plater&        plater = ui_plater();
             const Snapshot after  = take_snapshot(*canvas, plater);
+            if (run->field != 0)
+                for (const ImGuiWrapper::RecordedItem& item : wxGetApp().imgui()->recorded_items(canvas))
+                    if (item.id == run->field)
+                        reply["value"] = item.value;
             reply["changes"]      = changes_json(run->before, after, plater);
             reply["tool"]         = after.tool;
             reply["selection"]    = after.selection;
@@ -1133,7 +1508,7 @@ Gesture read_common(const json& args)
     g.alt     = arg_bool(args, "alt", false);
     g.trace   = arg_bool(args, "trace", false);
     g.hold_ms = arg_int(args, "hold_ms", 0);
-    if (g.button != "left" && g.button != "right" && g.button != "middle" && g.button != "none")
+    if (g.button != "left" && g.button != "right" && g.button != "middle" && g.button != "none" && g.button != "wheel")
         fail("invalid_argument", "button is left, right or middle");
     if (g.hold_ms < 0 || g.hold_ms > 10000)
         fail("invalid_argument", "hold_ms is 0 to 10000");
@@ -1213,6 +1588,8 @@ void register_canvas_tools(CommandCatalog& catalog)
                 out["panels"] = std::move(panels);
                 if (AgentPointer::engaged() && AgentPointer::state().canvas == canvas.get_wxglcanvas() && AgentPointer::state().inside)
                     out["pointer"] = {{"x", int(AgentPointer::state().x)}, {"y", int(AgentPointer::state().y)}};
+                if (const AgentPointer::Held held = AgentPointer::held(); held.any())
+                    out["held"] = held_json(held);
                 if (toolbars) {
                     // The bars lie along the top edge, the sidebar's button in a corner: look where a click would.
                     json                                      buttons = json::array();
@@ -1247,10 +1624,13 @@ void register_canvas_tools(CommandCatalog& catalog)
         "canvas_click", L("Click in the 3D view"), group,
         std::string("Clicks in the 3D view as a hand would, for a test copy: the panels, the toolbars, the open tool and the scene take it in their usual "
                     "order. A plain click selects, `ctrl` adds to the selection, a click on empty space clears it; in a painting tool a click dabs. "
-                    "`button` none only moves the pointer there (hover) and, without `at`, out of the view. ") +
+                    "`button` none only moves the pointer there (hover) and, without `at`, out of the view. `button` wheel turns the wheel there by "
+                    "`notches` (1 away from the hand: zooms in; -1 towards it; `ctrl`, `shift` and `alt` as a tool uses them): the camera zooms, a tool "
+                    "changes its brush, Preview's layer and move sliders move (`sliders` in `changes`), a panel scrolls. ") +
             kReplyHelp + kRefusalHelp,
         object_schema({{"at", place_schema(kPlaceHelp)},
-                       {"button", enum_prop({"left", "right", "middle", "none"}, "Default left")},
+                       {"button", enum_prop({"left", "right", "middle", "none", "wheel"}, "Default left")},
+                       {"notches", prop("integer", "Needed with button wheel: 1 to 50 away from the hand, -1 to -50 towards it")},
                        {"double", prop("boolean", "Double click")},
                        {"shift", prop("boolean", "Hold Shift")},
                        {"ctrl", prop("boolean", "Hold Ctrl")},
@@ -1261,6 +1641,15 @@ void register_canvas_tools(CommandCatalog& catalog)
             require_canvas_input();
             Gesture g = read_common(args);
             g.twice   = arg_bool(args, "double", false);
+            g.notches = arg_int(args, "notches", 0);
+            if (g.button == "wheel") {
+                if (!valid_notches(g.notches))
+                    fail("invalid_argument", "Give notches with button wheel: 1 to 50 or -1 to -50");
+                if (g.twice || g.hold_ms != 0)
+                    fail("invalid_argument", "The wheel takes no double and no hold_ms");
+                g.sent = "wheel";
+            } else if (g.notches != 0)
+                fail("invalid_argument", "notches goes with button wheel");
             if (args.is_object() && args.contains("at"))
                 g.places.push_back(read_place(args["at"], "at"));
             else if (g.button != "none")
@@ -1288,7 +1677,7 @@ void register_canvas_tools(CommandCatalog& catalog)
         [](const json& args, ToolContext& ctx) {
             require_canvas_input();
             Gesture g = read_common(args);
-            if (g.button == "none")
+            if (g.button == "none" || g.button == "wheel")
                 fail("invalid_argument", "button is left, right or middle");
             g.steps   = arg_int(args, "steps", 12);
             g.step_ms = arg_int(args, "step_ms", 0);
@@ -1303,6 +1692,77 @@ void register_canvas_tools(CommandCatalog& catalog)
                 g.places.push_back(read_place(path[i], "path[" + std::to_string(i) + "]"));
             return perform(ctx, g);
         }));
+
+    catalog.add(change_tool(
+        "canvas_key", L("Press a key in the 3D view"), group,
+        std::string("Presses a key in the 3D view of a test copy as if it had the keyboard: a panel's text field that is being edited, the open tool and "
+                    "the view take it in their usual order. `key`: a character, or enter, escape, tab, space, backspace, delete, left, right, up, down, "
+                    "home, end, pageup, pagedown; `shift`, `ctrl` and `alt` are held with it. Arrows move the selection 10 mm (`shift` 1 mm), pageup and "
+                    "pagedown turn it, delete, ctrl+a, c, x, v, z, y, d, k edit, ctrl+0 to 7 pick a view, a letter opens its tool, a digit sets the "
+                    "filament; in Preview the arrows move the layers and moves shown. `repeat` holds it down for that many presses and one release (one "
+                    "undo step). `key` shift, ctrl or alt with `action` down stays held for the canvas commands after it until `action` up "
+                    "(canvas_state shows `held`). ") +
+            kReplyHelp +
+            "Refused with `refused_shortcut`: the shortcuts of the window and the system (ctrl+g, ctrl+shift+g, ctrl+r, ctrl+s, function keys, alt+letter "
+            "...), which this view never sees; with `clipboard`: ctrl+c, x, v while a panel's text field is edited. No real key is pressed.",
+        object_schema({{"key", prop("string", "The key, for example delete, left, z")},
+                       {"shift", prop("boolean", "Hold Shift")},
+                       {"ctrl", prop("boolean", "Hold Ctrl")},
+                       {"alt", prop("boolean", "Hold Alt")},
+                       {"repeat", prop("integer", "Presses before the release, 1 to 50; default 1")},
+                       {"action", enum_prop({"press", "down", "up"}, "down and up hold and let go of key shift, ctrl or alt; default press")}},
+                      {"key"}),
+        [](const json& args, ToolContext& ctx) {
+            require_canvas_input();
+            KeyCall     call;
+            std::string err;
+            if (!parse_key(arg_string(args, "key"), arg_bool(args, "shift", false), arg_bool(args, "ctrl", false), arg_bool(args, "alt", false), call.key, err))
+                fail("invalid_argument", err);
+            call.action = arg_string(args, "action", "press");
+            call.repeat = arg_int(args, "repeat", 1);
+            if (call.action != "press" && !call.key.modifier)
+                fail("invalid_argument", "action down and up are for key shift, ctrl or alt; repeat holds another key down");
+            if (call.repeat < 1 || call.repeat > kMaxKeyRepeat || (call.key.modifier && call.repeat != 1))
+                fail("invalid_argument", "repeat is 1 to 50, and 1 for a modifier");
+            // Whatever the view shows: those never are its keys.
+            if (const std::string why = canvas_key_refusal(call.key, true); !why.empty())
+                fail("refused_shortcut", why);
+            Gesture g;
+            g.sent  = "key " + std::string(call.action == "press" ? "" : call.action + " ") + call.key.name;
+            g.shift = call.key.shift || (call.key.modifier && call.key.code == WXK_SHIFT);
+            g.ctrl  = call.key.ctrl || (call.key.modifier && call.key.code == WXK_CONTROL);
+            g.alt   = call.key.alt || (call.key.modifier && call.key.code == WXK_ALT);
+            return perform(ctx, g, [&](const std::shared_ptr<Run>& run) { send_key_call(ctx, run, g, call); });
+        }));
+
+    // What widget_set {ref} of a panel's input does, as a job of its own: the clicks and keys of a call that changes the
+    // project, refused behind a dialog. Not listed: widget_set is the way in.
+    NativeCommand field_set = change_tool(
+        "canvas_field_set", L("Type into a field of the 3D view"), group,
+        "Types a value into an input of a panel in the 3D view, by its `ref` from widget_list. Use widget_set, which calls this.",
+        object_schema({{"ref", prop("string", "The input's ref from widget_list")},
+                       {"text", prop("string", "The text")},
+                       {"commit", enum_prop({"focus", "enter", "none"}, "Default focus")}},
+                      {"ref", "text"}),
+        [](const json& args, ToolContext& ctx) {
+            require_canvas_input();
+            FieldCall call{arg_string(args, "ref"), arg_string(args, "text"), arg_string(args, "commit", "focus")};
+            if (call.commit != "focus" && call.commit != "enter" && call.commit != "none")
+                fail("invalid_arguments", "commit is focus (default), enter or none");
+            if (call.text.size() > 1000)
+                fail("invalid_arguments", "At most 1000 bytes of text are typed");
+            Gesture g;
+            g.sent = "text";
+            Field      field;
+            ToolResult result = perform(ctx, g, [&](const std::shared_ptr<Run>& run) {
+                send_field_call(ctx, run, g, call, field);
+                run->extra["commit"] = call.commit;
+                run->field           = field.id;
+            });
+            return result;
+        });
+    field_set.listed = false;
+    catalog.add(field_set);
 }
 
 }}} // namespace Slic3r::GUI::Mcp

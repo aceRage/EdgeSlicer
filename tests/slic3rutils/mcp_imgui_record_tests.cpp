@@ -284,3 +284,45 @@ TEST_CASE("Mcp: a frame drawn without an owner is not published under the canvas
 
     imgui.set_item_recording(false);
 }
+
+TEST_CASE("Mcp: the imgui recorder tells an input and what it shows but no password", "[Mcp][Edge][McpKeys]")
+{
+    ensure_wx_app();
+    ImGuiWrapper imgui;
+    int          owner = 0;
+    imgui.set_item_recording(true);
+    imgui.set_frame_owner(&owner);
+    if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+        ctx->TestEngineHookItems = true;
+        ctx->TestEngine          = &imgui;
+    }
+    begin_headless_frame();
+    imgui.begin(std::string("Panel"), ImGuiWindowFlags_NoTitleBar);
+    double x = 12.5;
+    ImGui::InputDouble("##position_x", &x, 0., 0., "%.2f");
+    char fixed[16] = "fixed", secret[16] = "hush", note[32] = "two lines", empty[8] = "";
+    ImGui::InputText("##fixed", fixed, sizeof(fixed), ImGuiInputTextFlags_ReadOnly);
+    ImGui::InputText("##key", secret, sizeof(secret), ImGuiInputTextFlags_Password);
+    ImGui::InputTextMultiline("##note", note, sizeof(note), ImVec2(80.f, 40.f));
+    ImGui::InputTextWithHint("##hinted", "type here", empty, sizeof(empty));
+    ImGui::Button("Apply");
+    imgui.end();
+    imgui.end_frame();
+
+    const auto items = imgui.recorded_items(&owner);
+    const auto item  = [&items](const std::string& label) {
+        INFO(label);
+        const auto it = std::find_if(items.begin(), items.end(), [&label](const ImGuiWrapper::RecordedItem& i) { return i.label == label; });
+        REQUIRE(it != items.end());
+        return *it;
+    };
+    CHECK(item("##position_x").kind == "input");
+    CHECK(item("##position_x").value == "12.50");
+    CHECK(item("##fixed").kind == "input_readonly");
+    CHECK(item("##key").kind == "input_secret");
+    CHECK(item("##key").value.empty());
+    CHECK(item("##note").kind == "input_multiline");
+    CHECK(item("##hinted").kind == "input");
+    CHECK(item("##hinted").value.empty()); // the hint is no value
+    CHECK(item("Apply").kind.empty());
+}

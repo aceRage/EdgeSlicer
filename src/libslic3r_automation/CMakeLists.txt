@@ -66,6 +66,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/UiInvoker.hpp
     Mcp/CanvasRules.cpp
     Mcp/CanvasRules.hpp
+    Mcp/KeyRules.cpp
+    Mcp/KeyRules.hpp
     Mcp/WebPageRules.cpp
     Mcp/WebPageRules.hpp
     Mcp/WebPageScript.cpp

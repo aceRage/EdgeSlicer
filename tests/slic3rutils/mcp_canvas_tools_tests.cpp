@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 
-// Edge: canvas_state, canvas_click and canvas_drag (Mcp/Tools/CanvasTools.cpp) and the simulated pointer behind them
+// Edge: canvas_state, canvas_click, canvas_drag, canvas_key and the typing behind widget_set (Mcp/Tools/CanvasTools.cpp),
+// widget_key and the wheel of widget_click (Mcp/Tools/GuiTools.cpp), and the simulated pointer behind the canvas ones
 // (AgentPointer.hpp, CanvasInput.hpp): what is refused before the UI is touched, and that outside agent test mode the
 // pointer never stands in for the real one. The input itself runs in the hidden test copy.
 
@@ -39,6 +40,14 @@ json example_args(const std::string& name)
 {
     if (name == "canvas_click")
         return json::parse(R"({"at": {"object": 0, "direction": "top"}, "ctrl": true})");
+    if (name == "canvas_key")
+        return json::parse(R"({"key": "left", "shift": true, "repeat": 3})");
+    if (name == "canvas_field_set")
+        return json::parse(R"({"ref": "g1", "text": "12.5", "commit": "enter"})");
+    if (name == "widget_key")
+        return json::parse(R"({"ref": "w1", "key": "down", "repeat": 2})");
+    if (name == "widget_click")
+        return json::parse(R"({"ref": "w1", "button": "wheel", "notches": -3})");
     if (name == "canvas_drag")
         return json::parse(R"({"path": [{"handle": "x"}, {"handle": "x", "offset": [20, 0, 0]}], "shift": true, "steps": 5})");
     return json::parse(R"({"at": {"x": 10, "y": 20}, "toolbars": true})");
@@ -92,11 +101,11 @@ struct PointerGuard
 
 } // namespace
 
-TEST_CASE("canvas commands: one reads, two change, and their arguments are valid", "[Mcp][McpCanvas]")
+TEST_CASE("canvas commands: one reads, the others change, and their arguments are valid", "[Mcp][McpCanvas]")
 {
     CHECK(tool("canvas_state").read_only);
     CHECK(tool("canvas_state").guard == GuardClass::Inspect);
-    for (const char* name : {"canvas_click", "canvas_drag"}) {
+    for (const char* name : {"canvas_click", "canvas_drag", "canvas_key", "canvas_field_set"}) {
         INFO(name);
         CHECK_FALSE(tool(name).read_only);
         // Refused behind a dialog and while a slice or job holds the project, before every closure of the call.
@@ -104,7 +113,11 @@ TEST_CASE("canvas commands: one reads, two change, and their arguments are valid
         CHECK_FALSE(tool(name).allowed_during_operation);
         CHECK_FALSE(tool(name).inline_call);
     }
-    for (const char* name : {"canvas_state", "canvas_click", "canvas_drag"}) {
+    CHECK(tool("canvas_key").listed);
+    CHECK_FALSE(tool("canvas_field_set").listed); // widget_set is the way in
+    CHECK(tool("widget_key").guard == tool("widget_click").guard);
+    CHECK_FALSE(tool("widget_key").read_only);
+    for (const char* name : {"canvas_state", "canvas_click", "canvas_drag", "canvas_key", "canvas_field_set", "widget_key", "widget_click"}) {
         INFO(name);
         CHECK(validate_arguments(tool(name).input_schema, example_args(name)).empty());
     }
@@ -130,7 +143,7 @@ TEST_CASE("window_set closes a window in agent test mode only", "[Mcp][McpReach]
 
 TEST_CASE("canvas commands: refused outside agent test mode, before anything else", "[Mcp][McpCanvas][AgentTestMode]")
 {
-    for (const char* name : {"canvas_state", "canvas_click", "canvas_drag"}) {
+    for (const char* name : {"canvas_state", "canvas_click", "canvas_drag", "canvas_key", "canvas_field_set"}) {
         INFO(name);
         {
             AgentTestMode::ScopedForTests off(false);
@@ -164,6 +177,16 @@ TEST_CASE("canvas commands: a wrong argument is refused before the UI is touched
     refused("canvas_click", R"({"at": {"object": 0}})");
     refused("canvas_click", R"({"at": {"x": 1, "y": 1}, "hold_ms": 10001})");
     refused("canvas_click", R"({"at": {"x": 1, "y": 1}, "button": "wheel"})");
+    refused("canvas_click", R"({"at": {"x": 1, "y": 1}, "button": "wheel", "notches": 51})");
+    refused("canvas_click", R"({"at": {"x": 1, "y": 1}, "button": "wheel", "notches": 1, "double": true})");
+    refused("canvas_click", R"({"at": {"x": 1, "y": 1}, "notches": 1})");
+    refused("canvas_drag", R"({"path": [{"x": 1, "y": 1}, {"x": 2, "y": 1}], "button": "wheel"})");
+    refused("canvas_key", R"({"key": "paste"})");
+    refused("canvas_key", R"({"key": "a", "action": "down"})");
+    refused("canvas_key", R"({"key": "shift", "action": "down", "ctrl": true})");
+    refused("canvas_key", R"({"key": "shift", "action": "down", "repeat": 2})");
+    refused("canvas_key", R"({"key": "left", "repeat": 0})");
+    refused("canvas_key", R"({"key": "left", "repeat": 51})");
     refused("canvas_drag", R"({"path": [{"x": 1, "y": 1}]})");
     refused("canvas_drag", R"({"path": [{"x": 1, "y": 1}, {"x": 1}]})");
     refused("canvas_drag", R"({"path": [{"x": 1, "y": 1}, {"x": 2, "y": 1}], "steps": 0})");
@@ -171,7 +194,79 @@ TEST_CASE("canvas commands: a wrong argument is refused before the UI is touched
     refused("canvas_drag", R"({"path": [{"x": 1, "y": 1}, {"x": 2, "y": 1}], "button": "none"})");
     refused("canvas_state", R"({"at": {"direction": "top"}})");
 }
+
+TEST_CASE("canvas_key: a shortcut of the window is refused before the UI is touched", "[Mcp][McpCanvas][McpKeys]")
+{
+    AgentTestMode::ScopedForTests on;
+    const auto                    code = [](const json& args) {
+        NoUi              ctx;
+        const std::string out = code_of("canvas_key", args, ctx);
+        CHECK(ctx.ui_calls == (out == "no_ui" ? 1 : 0));
+        return out;
+    };
+    // Send and print, export, slice, save, quit, close, preferences, the 3D mouse settings, reload.
+    for (const char* key : {"g", "r", "s", "q", "w", "p", "m", "n", "o", "i", "j"}) {
+        INFO(key);
+        CHECK(code({{"key", key}, {"ctrl", true}}) == "refused_shortcut");
+        CHECK(code({{"key", key}, {"ctrl", true}, {"shift", true}}) == "refused_shortcut");
+    }
+    CHECK(code({{"key", "f5"}}) == "refused_shortcut");
+    CHECK(code({{"key", "f"}, {"alt", true}}) == "refused_shortcut");
+    CHECK(code({{"key", "z"}, {"ctrl", true}}) == "no_ui"); // the view's own
+    CHECK(code({{"key", "delete"}}) == "no_ui");
+}
 #endif
+
+TEST_CASE("widget_key and the wheel: refused outside agent test mode and for a wrong argument", "[Mcp][McpKeys][AgentTestMode]")
+{
+    for (const char* name : {"widget_key", "widget_click"}) {
+        INFO(name);
+        {
+            AgentTestMode::ScopedForTests off(false);
+            NoUi                          ctx;
+            CHECK(code_of(name, example_args(name), ctx) == "not_test_mode");
+            CHECK(ctx.ui_calls == 0);
+        }
+        AgentTestMode::ScopedForTests on;
+        NoUi                          ctx;
+        CHECK(code_of(name, example_args(name), ctx) == "no_ui");
+    }
+    AgentTestMode::ScopedForTests on;
+    NoUi                          ctx;
+    CHECK(code_of("widget_click", {{"ref", "w1"}, {"button", "wheel"}}, ctx) == "invalid_argument");
+    CHECK(code_of("widget_click", {{"ref", "w1"}, {"button", "wheel"}, {"notches", 0}}, ctx) == "invalid_argument");
+    CHECK(code_of("widget_click", {{"ref", "w1"}, {"notches", 1}}, ctx) == "invalid_argument");
+    CHECK(code_of("widget_key", {{"ref", "w1"}, {"key", "click"}}, ctx) == "invalid_argument");
+    CHECK(code_of("widget_key", {{"ref", "w1"}, {"key", "down"}, {"repeat", 51}}, ctx) == "invalid_argument");
+    CHECK(ctx.ui_calls == 0);
+}
+
+TEST_CASE("held modifiers: kept for the next command, forgotten with the pointer", "[Mcp][McpCanvas][McpKeys][AgentTestMode]")
+{
+    const PointerGuard guard;
+    {
+        AgentTestMode::ScopedForTests off(false);
+        CHECK_FALSE(AgentPointer::hold({true, false, false}));
+        CHECK_FALSE(AgentPointer::held().any());
+    }
+    {
+        AgentTestMode::ScopedForTests on;
+        REQUIRE(AgentPointer::set(somewhere()));
+        REQUIRE(AgentPointer::hold({false, true, false}));
+        CHECK(AgentPointer::held().ctrl);
+        CHECK_FALSE(AgentPointer::held().shift);
+        AgentPointer::begin_input();
+        AgentPointer::end_input(); // a command that ends keeps it
+        CHECK(AgentPointer::held().ctrl);
+    }
+    {
+        AgentTestMode::ScopedForTests off(false);
+        CHECK_FALSE(AgentPointer::held().any());
+    }
+    AgentTestMode::ScopedForTests on;
+    AgentPointer::let_go();
+    CHECK_FALSE(AgentPointer::held().any());
+}
 
 TEST_CASE("canvas tools of the 3D view: each has one name", "[Mcp][McpCanvas]")
 {

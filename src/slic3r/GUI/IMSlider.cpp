@@ -1,4 +1,5 @@
 #include "IMSlider.hpp"
+#include "CanvasInput.hpp"
 #include "libslic3r/GCode.hpp"
 #include "GUI_App.hpp"
 #include "NotificationManager.hpp"
@@ -1713,14 +1714,14 @@ void IMSlider::on_mouse_wheel(wxMouseEvent& evt) {
     wheel = wheel > 0 ? 1.0f : -1.0f;
 
 #ifdef __WXOSX__
-    if (wxGetKeyState(WXK_SHIFT)) {
+    if (canvas_key_down(WXK_SHIFT)) {
         wheel *= -5;
     }
     else if (wxGetKeyState(WXK_RAW_CONTROL)) {
         wheel *= 5;
     } 
 #else
-    if (wxGetKeyState(WXK_COMMAND) || wxGetKeyState(WXK_SHIFT))
+    if (canvas_key_down(WXK_COMMAND) || canvas_key_down(WXK_SHIFT))
         wheel *= 5;
 #endif
     if (is_horizontal()) {

@@ -31,6 +31,17 @@ bool         set(const State& state);
 // The real pointer takes over again: a person pressed a button in the view of a test copy they have in front of them.
 void let_go();
 
+// The modifier keys canvas_key pressed and has not let go of: a later click, drag, wheel or key of a canvas command
+// starts and ends with them down. None outside agent test mode; let_go() forgets them.
+struct Held
+{
+    bool shift = false, ctrl = false, alt = false;
+
+    bool any() const { return shift || ctrl || alt; }
+};
+Held held();
+bool hold(const Held& keys);
+
 // While input is on its way no context menu is opened: the menu waits for an answer (AgentMenu.hpp), and the command that
 // clicked would wait with it. The canvas's right-click menu asks defer_menu() with its name and what opens it; the
 // command takes it once its gesture is over.
