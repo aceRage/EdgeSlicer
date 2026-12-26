@@ -1762,12 +1762,16 @@ public:
     const SupportInterfaceTemperatures &support_interface_temperatures() const { return m_support_interface_temperatures; }
     SupportInterfaceTemperatures        resolve_support_interface_temperatures() const;
     // Object filament overrides PR 5: the objects' nozzle temperature deltas, resolved at the end of apply() after the
-    // support interface temperatures (see ObjectTemperatureDeltas).
-    const ObjectTemperatureDeltas &object_temperature_deltas() const { return m_object_temperature_deltas; }
-    ObjectTemperatureDeltas        resolve_object_temperature_deltas() const;
-    // The filaments `object` may print with (0-based): its model filaments, its support and interface filaments, its
-    // brim filament.
+    // support interface temperatures (see ObjectTemperatureDeltas), and in process() once more with the filaments that
+    // print the objects' free support.
+    const ObjectTemperatureDeltas &object_temperature_deltas() const { return m_printed_temperature_deltas; }
+    // `borrowed`: per object, the filaments of other objects its support prints with (borrowed_support_filaments()).
+    ObjectTemperatureDeltas        resolve_object_temperature_deltas(const std::vector<std::set<unsigned int>> &borrowed = {}) const;
+    // The filaments `object` prints with by its settings (0-based): its model filaments, its support and interface filaments,
+    // its brim filament.
     std::set<unsigned int>         object_filaments_for_temperature(const PrintObject &object) const;
+    // The filaments not among those that print `object`'s free support, by the tool ordering made last.
+    const std::set<unsigned int>  &borrowed_support_filaments(const PrintObject &object) const;
     // config() with the support interface temperatures and the plate-wide object temperature deltas (PR 5, case A)
     // written in; config() itself when there are none. `storage` holds the copy.
     const PrintConfig &config_with_interface_temperatures(PrintConfig &storage) const;
@@ -2278,8 +2282,14 @@ private:
     WipeTowerData                                           m_object_tower_statistics { m_object_tower_statistics_ordering };
     // EdgeSlicer: support_interface_nozzle_temperature resolved per filament (apply()).
     SupportInterfaceTemperatures                            m_support_interface_temperatures;
-    // Object filament overrides PR 5: the nozzle temperature deltas (apply()).
+    // Object filament overrides PR 5: the nozzle temperature deltas by the settings alone (apply()).
     ObjectTemperatureDeltas                                 m_object_temperature_deltas;
+    // The same with the filaments the free support really prints with, which only the tool ordering tells (process()), and
+    // those filaments, in the order of m_objects.
+    void                                                    resolve_printed_temperature_deltas();
+    std::vector<std::set<unsigned int>>                     collect_borrowed_support_filaments() const;
+    ObjectTemperatureDeltas                                 m_printed_temperature_deltas;
+    std::vector<std::set<unsigned int>>                     m_borrowed_support_filaments;
     // Ultra (dual-nozzle): grouping inputs (see getters). Empty until an input-population pass fills them.
     std::vector<std::vector<DynamicPrintConfig>>            m_extruder_filament_info;
     // Payload handed to set_extruder_filament_info(), installed by apply() or install_pending_extruder_filament_info().

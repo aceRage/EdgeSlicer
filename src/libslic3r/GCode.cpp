@@ -12459,7 +12459,11 @@ std::optional<int> GCode::object_override_wanted_temperature(unsigned int filame
         m_obj_temp_in_layers.count(filament) == 0)
         return std::nullopt;
     const int base = this->filament_nozzle_temperature_now(filament);
-    const int temp = object_nozzle_temperature(base, values->temperature_delta_for(filament),
+    // The change is on top of the filament's own temperature: where the plate has another one (the change of the objects
+    // printed in it, when this one only borrows it for its support), from that.
+    const bool plate_change = m_curr_print != nullptr && m_curr_print->object_temperature_deltas().plate.count(filament) != 0;
+    const int  own          = plate_change ? this->filament_nozzle_temperature_now(filament, m_curr_print->config()) : base;
+    const int  temp = object_nozzle_temperature(own, values->temperature_delta_for(filament),
                                                m_config.nozzle_temperature_range_low.values.empty() ? 0 :
                                                    m_config.nozzle_temperature_range_low.get_at(filament),
                                                m_config.nozzle_temperature_range_high.values.empty() ? 0 :
@@ -12562,11 +12566,13 @@ std::string GCode::object_override_temperature_baseline()
     return temperature > 0 ? this->write_filament_nozzle_temperature(filament, temperature, false) : std::string();
 }
 
-int GCode::filament_nozzle_temperature_now(unsigned int filament) const
+int GCode::filament_nozzle_temperature_now(unsigned int filament) const { return this->filament_nozzle_temperature_now(filament, m_config); }
+
+int GCode::filament_nozzle_temperature_now(unsigned int filament, const PrintConfig &config) const
 {
     if (m_layer == nullptr || m_layer->id() == 0 || this->filament_in_first_layer_phase(filament))
-        return get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament);
-    return other_layers_nozzle_temperature(m_config, filament);
+        return get_value_at(config, config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament);
+    return other_layers_nozzle_temperature(config, filament);
 }
 
 // Names the tool as the layer 1 -> 2 switch does: the print mode's nozzle, the Bambu dual-nozzle printers' physical

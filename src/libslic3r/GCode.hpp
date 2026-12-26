@@ -855,6 +855,7 @@ private:
     // The temperature `filament` prints at now, without an object's delta: the first layer's while the filament is in
     // its first layer phase (as OozePrevention::_get_temp()), the other layers' after.
     int                                 filament_nozzle_temperature_now(unsigned int filament) const;
+    int                                 filament_nozzle_temperature_now(unsigned int filament, const PrintConfig &config) const;
     // M104 / M109 of `temperature` for `filament`, naming its tool as the layer 1 -> 2 switch does.
     std::string                         write_filament_nozzle_temperature(unsigned int filament, int temperature, bool wait);
     // Tool changes: the filament's own values again (set_extruder()); on a Bambu printer written by set_extruder_impl()
