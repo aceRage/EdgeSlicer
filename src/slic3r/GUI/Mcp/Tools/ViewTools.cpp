@@ -33,6 +33,7 @@
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/I18N.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -41,6 +42,7 @@
 #include <wx/dialog.h>
 #include <wx/popupwin.h>
 #include <wx/toplevel.h>
+#include <wx/weakref.h>
 #ifdef _WIN32
 #include <wx/msw/wrapwin.h>
 #endif
@@ -175,7 +177,9 @@ void register_view_tools(CommandCatalog& catalog)
         "window_set", L("Move or resize a window"), "The view",
         "Moves or resizes a top-level window the app draws, or sets its `state`. `target`: main (default) or a "
         "window's `ref` from window_list (not a popup, not a system-drawn dialog). `state`: normal (restore from "
-        "maximized/minimized), maximized, or minimized. `x` and `y` are the screen position in pixels; `width` and "
+        "maximized/minimized), maximized, minimized, or closed: a window other than main that is no modal dialog (the Material "
+        "or Printer settings window, say) is asked to close as its close box asks it, and a popup as a click outside it does, right after the reply; its own handler may "
+        "ask something first, so follow with app_state. closed takes no geometry; main is app_quit's and a modal dialog dialog_answer's. `x` and `y` are the screen position in pixels; `width` and "
         "`height` the size — give both of a pair. Geometry applies after a restore when the window was maximized or "
         "minimized; with `state` maximized or minimized it is not applied (`after` shows what the window has). `width` / `height` are 320..16384 and `x` / `y` -32768..32767 (invalid_argument outside); a size "
         "larger than the display is fitted to it by the system (`after` says what it got). The window is not "
@@ -185,7 +189,7 @@ void register_view_tools(CommandCatalog& catalog)
         "system dialog, a window hidden from automation, no geometry and no state, and on macOS `minimized` "
         "(`unsupported`: a minimized window of the hidden test copy could show in the Dock).",
         object_schema({{"target", prop("string", "main (default) or a window's ref from window_list")},
-                       {"state", enum_prop({"normal", "maximized", "minimized"}, "Window state; omit to leave it")},
+                       {"state", enum_prop({"normal", "maximized", "minimized", "closed"}, "Window state; omit to leave it")},
                        {"x", {{"type", "integer"}, {"minimum", kWindowMinPos}, {"maximum", kWindowMaxPos}, {"description", "Screen x of the top-left corner"}}},
                        {"y", {{"type", "integer"}, {"minimum", kWindowMinPos}, {"maximum", kWindowMaxPos}, {"description", "Screen y of the top-left corner"}}},
                        {"width", {{"type", "integer"}, {"minimum", kWindowMinSize}, {"maximum", kWindowMaxSize}, {"description", "Outer width in pixels"}}},
@@ -201,8 +205,10 @@ void register_view_tools(CommandCatalog& catalog)
                 fail("invalid_argument", "Give x and y together, and width and height together");
             if (state.empty() && !has_x && !has_w)
                 fail("invalid_argument", "Give state and/or a position (x,y) and/or a size (width,height)");
-            if (!state.empty() && state != "normal" && state != "maximized" && state != "minimized")
-                fail("invalid_argument", "state is normal, maximized or minimized");
+            if (!state.empty() && state != "normal" && state != "maximized" && state != "minimized" && state != "closed")
+                fail("invalid_argument", "state is normal, maximized, minimized or closed");
+            if (state == "closed" && (target == "main" || has_x || has_w))
+                fail("invalid_argument", target == "main" ? "app_quit closes the main window" : "closed takes no position and no size");
 #ifdef __WXOSX__
             // Owner D2 (2026-12-18): not on macOS, where minimizing the hidden test copy's window is unverified.
             if (state == "minimized")
@@ -222,6 +228,21 @@ void register_view_tools(CommandCatalog& catalog)
                 in_range("height", kWindowMinSize, kWindowMaxSize);
             }
             AutomationRuntime& runtime = ctx.runtime();
+            // A popup (the settings search's list) has no close box and closes as when a click lands outside it.
+            if (state == "closed" && ctx.run_ui([&runtime, target]() -> json {
+                    auto* popup = dynamic_cast<wxPopupTransientWindow*>(runtime.inspector().window_or_popup(target));
+                    if (popup == nullptr)
+                        return false;
+                    if (!Slic3r::AgentTestMode::enabled())
+                        fail("not_in_test_mode", "A window is closed in agent test mode only");
+                    const wxWeakRef<wxWindow> weak(popup);
+                    wxGetApp().CallAfter([weak] {
+                        if (auto* still = dynamic_cast<wxPopupTransientWindow*>(weak.get()); still != nullptr && still->IsShown() && !still->Close())
+                            still->Dismiss();
+                    });
+                    return true;
+                }).get<bool>())
+                return ToolResult::ok(json{{"target", target}, {"queued", true}, {"closing", "popup"}});
             return ToolResult::ok(ctx.run_ui([&runtime, target, state, has_x, has_y, has_w, has_h, args] {
                 wxTopLevelWindow* tlw = nullptr;
                 if (target == "main") {
@@ -237,6 +258,21 @@ void register_view_tools(CommandCatalog& catalog)
                 }
                 if (hidden_from_automation(tlw))
                     fail("hidden", "That window is hidden from automation");
+                if (state == "closed") {
+                    // A press of a button in the app: the same limits as a click.
+                    if (!Slic3r::AgentTestMode::enabled())
+                        fail("not_in_test_mode", "A window is closed in agent test mode only");
+                    if (runtime.modals().any_open())
+                        throw ToolFailure("Something is waiting for an answer; answer it first", {{"code", "dialog_open"}, {"dialogs", runtime.modals().snapshot()}});
+                    if (!tlw->HasFlag(wxCLOSE_BOX) || tlw == static_cast<wxTopLevelWindow*>(wxGetApp().mainframe))
+                        fail("unsupported", "That window has no close box");
+                    const wxWeakRef<wxWindow> weak(tlw);
+                    wxGetApp().CallAfter([weak, &runtime] {
+                        if (wxWindow* still = weak.get(); still != nullptr && still->IsShown() && !runtime.modals().any_open())
+                            still->Close();
+                    });
+                    return json{{"target", target}, {"queued", true}, {"closing", std::string(tlw->GetTitle().ToUTF8().data())}};
+                }
 
                 json before{{"x", tlw->GetScreenPosition().x},
                             {"y", tlw->GetScreenPosition().y},

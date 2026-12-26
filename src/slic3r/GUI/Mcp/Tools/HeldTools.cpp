@@ -177,7 +177,7 @@ ToolResult answer_held_picker(ToolContext& ctx, const json& args, const PickerIn
                     fail("copy_failed", "Could not copy the file into the data folder: " + error);
                 copies.push_back(path_to_utf8(use));
             }
-            paths.push_back(path_to_utf8(use));
+            paths.push_back(path_to_utf8(use.make_preferred()));
         }
         if (!copies.empty())
             out["copied_to"] = std::move(copies);
@@ -187,7 +187,7 @@ ToolResult answer_held_picker(ToolContext& ctx, const json& args, const PickerIn
         const PickedFile file = info.mode == PickerInfo::Mode::Save ? picked_save_file(given.front(), info.filters, filter, folder) :
                                                                       picked_folder(given.front(), folder);
         refuse(file.refusal);
-        paths.push_back(path_to_utf8(file.path));
+        paths.push_back(path_to_utf8(fs::path(file.path).make_preferred()));
         fits = file.filter;
         ctx.run_ui([&]() -> json {
             const std::optional<PickerInfo> now = runtime.modals().picker();
