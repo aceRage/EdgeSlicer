@@ -3188,6 +3188,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPoints,              print_mode_mirror_exclude_area))
     ((ConfigOptionEnum<PrintModeType>, print_mode))
     ((ConfigOptionInt,                 print_mode_tool))
+    // Per extruder, what a filament on it takes from the per-nozzle processes (internal, realign_nozzle_filament_values).
+    // Here for the same C1009 reason.
+    ((ConfigOptionStrings,             nozzle_tool_values))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro
@@ -3828,9 +3831,18 @@ PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer
 size_t physical_extruder_for_filament(size_t nozzle_count, size_t filament_count, const std::vector<int> &filament_map, unsigned int filament_id,
                                       const std::vector<int> &assignment = {}, bool map_decides = false);
 // Whether filament_map gives every filament's extruder however few filaments there are: a Bambu grouping machine
-// (is_bambu_grouping_machine: H2D / H2C / X2D) with a manual map (filament_map_mode Manual or Nozzle Manual). An
-// automatic map is the grouping's result, written while slicing after the geometry was cut, so it does not decide here.
+// (is_bambu_grouping_machine: H2D / H2C / X2D) with a manual map (filament_map_mode Manual or Nozzle Manual), or with an
+// automatic one that is known before the cut (automatic_map_before_cut()). Any other automatic map is the grouping's
+// result, written while slicing after the geometry was cut, so it does not decide here.
 bool filament_map_decides_extruder(const ConfigBase &config, size_t nozzle_count);
+// Whether an automatic map has to be known before the plate is cut: a Bambu grouping machine whose two nozzles would cut
+// a filament's parts differently (nozzles_cut_differently()). Print::apply() decides it then (FilamentMapDecision.hpp).
+// Reads settings only, never the map.
+bool automatic_map_before_cut(const ConfigBase &config, size_t nozzle_count);
+// The two nozzles differ in size, or in the widths, layer height or region settings their processes give a part
+// (nozzle_tool_values). In project settings, where the processes are not filled in yet: in the process chosen for them
+// (nozzle_process_presets, nozzle_process_edits). A High Flow next to a standard nozzle does not count.
+bool nozzles_cut_differently(const std::vector<double> &nozzle_diameters, const ConfigBase &settings);
 // The 0-based tool filament_nozzle_assignment puts 1-based `filament_id` on, or -1 when it names none.
 int assigned_nozzle_for_filament(const std::vector<int> &assignment, size_t nozzle_count, unsigned int filament_id);
 // Per-nozzle process P4: the nozzle diameter 1-based `filament_id` prints with: nozzle_diameter of its physical

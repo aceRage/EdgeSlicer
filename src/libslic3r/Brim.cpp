@@ -307,6 +307,23 @@ double configBrimWidthByVolumeGroups(double adhesion, double maxSpeed, const std
     return brim_width;
 }
 
+double estimated_brim_width(const PrintObject &object, const Polygon &outline)
+{
+    switch (object.config().brim_type.value) {
+    case btOuterOnly:
+    case btOuterAndInner:
+    case btEar:
+        return object.config().brim_width.value;
+    case btAutoBrim: {
+        const std::vector<ModelVolume*> volumes(object.model_object()->volumes.begin(), object.model_object()->volumes.end());
+        double                          height = 0.;
+        return configBrimWidthByVolumeGroups(1., Model::findMaxSpeed(object.model_object()), volumes, { ExPolygon(outline) }, height);
+    }
+    default:
+        return 0.;
+    }
+}
+
 // Generate ears
 // Ported from SuperSlicer: https://github.com/supermerill/SuperSlicer/blob/45d0532845b63cd5cefe7de7dc4ef0e0ed7e030a/src/libslic3r/Brim.cpp#L1116
 static ExPolygons make_brim_ears_auto(const ExPolygons& obj_expoly, coord_t size_ear, coord_t ear_detection_length,

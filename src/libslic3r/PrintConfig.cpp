@@ -884,9 +884,7 @@ size_t physical_extruder_for_filament(const PrintConfig &config, unsigned int fi
     const size_t nozzle_count   = config.nozzle_diameter.values.size();
     const size_t filament_count = config.filament_diameter.values.size();
     // filament_map_decides_extruder, looked up only where it changes the answer.
-    const bool map_decides = filament_count <= nozzle_count && nozzle_count >= 2 &&
-                             (config.filament_map_mode.value == fmmManual || config.filament_map_mode.value == fmmNozzleManual) &&
-                             is_bambu_grouping_machine(config, nozzle_count);
+    const bool map_decides = filament_count <= nozzle_count && nozzle_count >= 2 && filament_map_decides_extruder(config, nozzle_count);
     return physical_extruder_for_filament(nozzle_count, filament_count, config.filament_map.values, filament_id,
                                           config.filament_nozzle_assignment.values, map_decides);
 }
@@ -896,12 +894,56 @@ bool filament_map_decides_extruder(const ConfigBase &config, size_t nozzle_count
     if (nozzle_count < 2)
         return false;
     // A manual map is the user's and the slice's grouping keeps it (ToolOrdering reads Print::filament_map_input()), so the
-    // extruder the geometry is cut for and the one the grouping prints on agree. An automatic map is only known once the
-    // grouping ran, after the geometry was cut: such a plate keeps the rule it always had.
+    // extruder the geometry is cut for and the one the grouping prints on agree. So does an automatic map decided before the
+    // cut. Any other automatic map is only known once the grouping ran, after the geometry was cut: such a plate keeps the
+    // rule it always had.
     const ConfigOption *mode = config.option("filament_map_mode");
-    if (mode == nullptr || (mode->getInt() != int(fmmManual) && mode->getInt() != int(fmmNozzleManual)))
+    if (mode == nullptr)
         return false;
+    if (mode->getInt() != int(fmmManual) && mode->getInt() != int(fmmNozzleManual))
+        return automatic_map_before_cut(config, nozzle_count);
     return is_bambu_grouping_machine(config, nozzle_count);
+}
+
+bool automatic_map_before_cut(const ConfigBase &config, size_t nozzle_count)
+{
+    if (nozzle_count != 2)
+        return false;
+    const ConfigOption *mode = config.option("filament_map_mode");
+    if (mode == nullptr || mode->getInt() == int(fmmManual) || mode->getInt() == int(fmmNozzleManual))
+        return false;
+    const auto *diameters = dynamic_cast<const ConfigOptionFloats *>(config.option("nozzle_diameter"));
+    return diameters != nullptr && nozzles_cut_differently(diameters->values, config) && is_bambu_grouping_machine(config, nozzle_count);
+}
+
+bool nozzles_cut_differently(const std::vector<double> &nozzle_diameters, const ConfigBase &settings)
+{
+    if (nozzle_diameters.size() != 2)
+        return false;
+    if (std::abs(nozzle_diameters[0] - nozzle_diameters[1]) > EPSILON)
+        return true;
+    static const std::string none;
+    const auto entry = [&settings](const char *key, size_t nozzle) -> const std::string & {
+        const auto *opt = dynamic_cast<const ConfigOptionStrings *>(settings.option(key));
+        return opt != nullptr && nozzle < opt->values.size() ? opt->values[nozzle] : none;
+    };
+    // The processes are filled in: what a part takes from each nozzle's, after the "@source" line. Speeds are not in it, they
+    // follow the grouping.
+    if (const std::string &left = entry("nozzle_tool_values", 0), &right = entry("nozzle_tool_values", 1); !left.empty() && !right.empty())
+        return left.compare(std::min(left.find('\n'), left.size()), std::string::npos, right, std::min(right.find('\n'), right.size()),
+                            std::string::npos) != 0;
+    // Filled in, and no nozzle has a process of its own (one chosen by name can be the plate's): both cut alike.
+    if (const auto *tools = dynamic_cast<const ConfigOptionStrings *>(settings.option("nozzle_filament_tool")); tools != nullptr && tools->values.empty())
+        return false;
+    // Project settings, or a rack with a process per slot: the preset chosen for each nozzle, "" or none for the plate's.
+    if (entry("nozzle_process_presets", 0) != entry("nozzle_process_presets", 1))
+        return true;
+    // "T1" or "T2" on the first line, then that nozzle's changes.
+    if (const auto *edits = dynamic_cast<const ConfigOptionStrings *>(settings.option("nozzle_process_edits")))
+        for (const std::string &text : edits->values)
+            if (const std::string tool = text.substr(0, text.find('\n')); (tool == "T1" || tool == "T2") && text.size() > tool.size() + 1)
+                return true;
+    return false;
 }
 
 int assigned_nozzle_for_filament(const std::vector<int> &assignment, size_t nozzle_count, unsigned int filament_id)
@@ -6128,6 +6170,15 @@ void PrintConfigDef::init_fff_params()
     def = this->add("nozzle_filament_tool", coStrings);
     def->label = "Tool per filament";
     def->tooltip = "The tool each filament's per-nozzle values were worked out for (internal).";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionStrings {});
+    def->cli = ConfigOptionDef::nocli;
+
+    // Filled by fill_nozzle_process_slots() on a Bambu grouping printer. Per extruder, what a filament on it takes from the
+    // per-nozzle processes, so realign_nozzle_filament_values() can move a filament to a nozzle no other one was on. Internal.
+    def = this->add("nozzle_tool_values", coStrings);
+    def->label = "Per-nozzle values per extruder";
+    def->tooltip = "The widths and settings a filament takes from each extruder's process (internal).";
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionStrings {});
     def->cli = ConfigOptionDef::nocli;

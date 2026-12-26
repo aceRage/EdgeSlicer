@@ -258,6 +258,40 @@ TEST_CASE("Pre-fill matches trays by colour and flags an all-on-one-side result"
     CHECK(arr4.trays.empty());
 }
 
+TEST_CASE("The pre-fill keeps a filament off the extruder that does not reach its parts", "[DualNozzleSync]")
+{
+    const PrinterState     s    = h2c_state();
+    const auto             used = plate4_used();
+    const std::vector<int> right(10, 2);
+    using KeepOff = std::vector<std::set<int>>; // left, right
+
+    // F8 cannot be on the right, where its closest spool is: the left extruder's spool takes it.
+    const Arrangement arr = propose_arrangement(s, used, 10, right, KeepOff{ {}, { 7 } });
+    CHECK(arr.filament_map == std::vector<int>{ 2, 2, 2, 2, 2, 2, 2, 1, 2, 2 });
+    CHECK(arr.trays.at(7) == TrayRef{ 128, 0 });
+    CHECK(arr.trays.at(3) == TrayRef{ 0, 3 });
+    CHECK(arr.trays.at(9) == TrayRef{ 1, 1 });
+
+    // No spool on the side it has to be on: that side without a slot.
+    PrinterState right_only = s;
+    right_only.ams.erase(right_only.ams.begin());
+    const Arrangement none = propose_arrangement(right_only, used, 10, right, KeepOff{ {}, { 7 } });
+    CHECK(none.filament_map[7] == 1);
+    CHECK(none.trays.count(7) == 0);
+
+    // No printer: the prior map with that filament moved.
+    const Arrangement offline = propose_arrangement(PrinterState(), used, 10, right, KeepOff{ {}, { 7 } });
+    CHECK(offline.filament_map == std::vector<int>{ 2, 2, 2, 2, 2, 2, 2, 1, 2, 2 });
+
+    // Kept off both sides, or nothing to keep off: as without the list.
+    const Arrangement plain = propose_arrangement(s, used, 10, right);
+    for (const KeepOff &keep_off : { KeepOff{ { 7 }, { 7 } }, KeepOff{ {}, {} }, KeepOff{ { 7 }, {} } }) {
+        const Arrangement same = propose_arrangement(s, used, 10, right, keep_off);
+        CHECK(same.filament_map == plain.filament_map);
+        CHECK(same.trays == plain.trays);
+    }
+}
+
 TEST_CASE("Confirmation is remembered until something relevant changes", "[DualNozzleSync]")
 {
     const PrinterState s    = h2c_state();

@@ -12225,7 +12225,7 @@ static bool per_nozzle_p4_key_unused(const DynamicPrintConfig &cfg, const std::s
     // Chip-scope fix: the tool each filament's per-nozzle values were filled for is internal too.
     // H3C fix: so is the chosen processes' layer height per filament (the slabs are in the moves).
     if (key == "nozzle_filament_process_slot" || key == "nozzle_slot_process_missing" || key == "nozzle_filament_tool" ||
-        key == "nozzle_layer_height")
+        key == "nozzle_layer_height" || key == "nozzle_tool_values")
         return true;
     return false;
 }

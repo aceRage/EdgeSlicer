@@ -178,6 +178,12 @@ DualNozzleSliceDialog::DualNozzleSliceDialog(wxWindow *parent, PartPlate *plate,
         m_arr.filament_map[i] = prior[i] == 2 ? 2 : 1;
     m_arr.trays    = stored.trays;
     m_user_touched = had_arrangement;
+    // An arrangement made before is the user's. The proposal keeps each filament on a nozzle that reaches its parts, also
+    // while no printer has reported its spools.
+    if (!had_arrangement) {
+        m_keep_off         = DualNozzle::plate_filaments_to_keep_off(wxGetApp().plater(), plate);
+        m_arr.filament_map = propose_arrangement(DualNozzleSync::PrinterState(), m_used, m_filament_count, m_arr.filament_map, m_keep_off).filament_map;
+    }
 
     build_ui();
     fill_printer_choice();
@@ -456,7 +462,7 @@ void DualNozzleSliceDialog::sync_now()
 
 void DualNozzleSliceDialog::auto_fill()
 {
-    const Arrangement proposed = propose_arrangement(m_state, m_used, m_filament_count, m_arr.filament_map);
+    const Arrangement proposed = propose_arrangement(m_state, m_used, m_filament_count, m_arr.filament_map, m_keep_off);
     m_arr.filament_map         = proposed.filament_map;
     for (const auto &f : m_used) {
         auto it = proposed.trays.find(f.index);
