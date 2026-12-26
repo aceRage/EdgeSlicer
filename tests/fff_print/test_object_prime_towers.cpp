@@ -3,6 +3,7 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/ExtruderAreas.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/Model.hpp"
@@ -1431,8 +1432,8 @@ void check_reslice(const Machine &machine, const std::string &wall, const TowerC
     Print              fresh_print;
     const BrimAndGcode fresh(plate.gcode(fresh_print));
     REQUIRE_FALSE(fresh.brim.empty());
-    // The plate is laid out so that a move shows. (No brim leaves room for a Type 1 tower without ribs.)
-    if (moved && !(machine.bbl && wall == "rectangle"))
+    // The plate is laid out so that a move shows.
+    if (moved)
         CHECK((first.brim != fresh.brim));
     CHECK((again.brim == fresh.brim));
     // The whole print, too: the skirt goes around the tower.
@@ -1459,6 +1460,146 @@ TEST_CASE("A re-slice after any change of the prime tower lays the object brims 
     const std::string wall    = GENERATE(as<std::string>{}, "rectangle", "rib");
     for (const TowerChange &change : tower_changes())
         check_reslice(machine, wall, change);
+}
+
+namespace {
+
+// The lines the G-code prints for a role ("Prime tower", "Brim") on the lowest layer that has any near `where`, on the bed.
+Polylines bed_lines(const std::string &gcode, const std::string &role, const BoundingBoxf &where)
+{
+    const std::string          tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    std::map<int, Polylines>   lines;
+    bool                       in_role = false;
+    GCodeReader                reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string comment(line.comment());
+        if (comment.rfind(tag, 0) == 0)
+            in_role = comment.substr(tag.size()) == role;
+        else if (in_role && line.extruding(self) && line.dist_XY(self) > EPSILON) {
+            const Vec2d from(self.x(), self.y()), to(line.new_X(self), line.new_Y(self));
+            if (where.contains(from) && where.contains(to))
+                lines[int(std::lround(100. * self.z()))].push_back(Polyline(Points{ Point::new_scale(from), Point::new_scale(to) }));
+        }
+    });
+    return lines.empty() ? Polylines() : lines.begin()->second;
+}
+
+// How far the middle of the closest brim line is from the middle of the prime tower's outermost line, both as printed;
+// negative inside the tower. For G-code without arcs, which would be measured to their chords.
+double brim_to_tower(const std::string &gcode, const BoundingBoxf &where = BoundingBoxf(Vec2d(80., 90.), Vec2d(230., 230.)))
+{
+    const Polylines    tower = bed_lines(gcode, "Prime tower", where), brim = bed_lines(gcode, "Brim", where);
+    REQUIRE_FALSE(tower.empty());
+    REQUIRE_FALSE(brim.empty());
+    // The tower without the gaps in its wall and between its lines. More would round the corners at its ribs.
+    constexpr double CLOSE = 0.5;
+    const Polygons   grown = offset(tower, float(scale_(CLOSE)), jtRound);
+    Polygons         around;
+    for (const ExPolygon &area : union_ex(grown))
+        around.push_back(area.contour);
+    const auto free_at = [&](double gap) { // no brim line closer than this
+        return intersection_pl(brim, offset(around, float(scale_(gap - CLOSE)), jtRound)).empty();
+    };
+    double free = -8., touching = 8.;
+    REQUIRE(free_at(free));
+    while (touching - free > 0.01)
+        (free_at(0.5 * (free + touching)) ? free : touching) = 0.5 * (free + touching);
+    return free;
+}
+
+// The brim of "part" is wider than its distance to the tower. It ends at the tower's outermost line, so its own outer line
+// lies half a line outside that.
+void check_brim_ends_at_tower(TowerNeighbour &plate, double brim_width = 8.)
+{
+    plate.model.objects[2]->config.set_key_value("brim_width", new ConfigOptionFloat(brim_width));
+    plate.config.set_deserialize_strict("enable_arc_fitting", "0");
+    Print        print;
+    const double gap = brim_to_tower(plate.gcode(print));
+    CAPTURE(gap);
+    REQUIRE(print.has_wipe_tower());
+    CHECK(gap > 0.1);
+    CHECK(gap < 0.6);
+}
+
+} // namespace
+
+TEST_CASE("An object's brim ends at the outermost line of the prime tower", "[WipeTower][Brim][TowerBrim][Regression]")
+{
+    const Machine    &machine = *GENERATE(&X1C, &H2D, &U1, &Voron);
+    const std::string wall    = GENERATE(as<std::string>{}, "rectangle", "rib", "cone");
+    const std::string brim    = GENERATE(as<std::string>{}, "0", "3");
+    if (machine.bbl && wall == "cone")
+        return; // a Type 1 tower has none
+    CAPTURE(machine.printer, wall, brim);
+    TowerNeighbour plate(machine, wall);
+    plate.config.set_deserialize_strict("prime_tower_brim_width", brim);
+    check_brim_ends_at_tower(plate);
+}
+
+TEST_CASE("Every kind of brim ends at a prime tower without a brim", "[WipeTower][Brim][TowerBrim][Regression]")
+{
+    const Machine &machine = *GENERATE(&X1C, &U1);
+    TowerNeighbour plate(machine, "rectangle");
+    plate.config.set_deserialize_strict("prime_tower_brim_width", "0");
+    ModelObject *part = plate.model.objects[2];
+    SECTION("ears") { part->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btEar)); }
+    SECTION("outer and inner") { part->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterAndInner)); }
+    SECTION("painted ears") {
+        part->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btPainted));
+        part->brim_points.emplace_back(10.f, 5.f, -0.01f, 8.f); // on the side next to the tower
+    }
+    CAPTURE(machine.printer);
+    check_brim_ends_at_tower(plate);
+}
+
+TEST_CASE("An object's brim ends at a turned prime tower without a brim", "[WipeTower][Brim][TowerBrim][Regression]")
+{
+    const std::string wall = GENERATE(as<std::string>{}, "rectangle", "rib", "cone");
+    CAPTURE(wall);
+    TowerNeighbour plate(U1, wall);
+    plate.config.set_deserialize_strict({ { "prime_tower_brim_width", "0" }, { "wipe_tower_rotation_angle", "10" }, { "wipe_tower_x", "124" } });
+    check_brim_ends_at_tower(plate, 12.);
+}
+
+// Such a tower stands clear of its copy's brim width, which a painted ear, as an automatic brim, can go beyond.
+TEST_CASE("A brim wider than set ends at the copy's own prime tower", "[WipeTower][Brim][TowerBrim][ObjectTowers][Regression]")
+{
+    const Machine &machine = *GENERATE(&X1C, &U1, &Voron);
+    const std::string brim = GENERATE(as<std::string>{}, "0", "3");
+    CAPTURE(machine.printer, brim);
+    DynamicPrintConfig config = machine_config(machine, true);
+    config.set_deserialize_strict({ { "brim_type", "no_brim" }, { "skirt_loops", 0 }, { "prime_tower_brim_width", brim }, { "enable_arc_fitting", 0 } });
+    Model model;
+    add_row(model, machine, { 2, 2 }, 100.);
+    ModelObject *object = model.objects.front();
+    object->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btPainted));
+    object->config.set_key_value("brim_width", new ConfigOptionFloat(5.));
+    object->config.set_key_value("brim_object_gap", new ConfigOptionFloat(0.));
+    for (const Vec2f &side : { Vec2f(10.f, 0.f), Vec2f(-10.f, 0.f), Vec2f(0.f, 10.f), Vec2f(0.f, -10.f) })
+        object->brim_points.emplace_back(side.x(), side.y(), -0.51f, 14.f);
+    Print print;
+    print.is_BBL_printer() = machine.bbl;
+    print.apply(model, config);
+    const double gap = brim_to_tower(Test::gcode(print), BoundingBoxf(Vec2d(5., 5.), Vec2d(295., 295.)));
+    CAPTURE(gap);
+    REQUIRE(print.object_wipe_towers().size() == 2);
+    CHECK(gap > 0.1);
+    CHECK(gap < 0.5);
+}
+
+// The tower's lowest printed layer is not its lowest planned one, whose wall has no brim round it.
+TEST_CASE("An object's brim ends at a prime tower that skips its first layers", "[WipeTower][Brim][TowerBrim][Regression]")
+{
+    const Machine    &machine = *GENERATE(&X1C, &U1);
+    const std::string wall    = GENERATE(as<std::string>{}, "rectangle", "rib");
+    CAPTURE(machine.printer, wall);
+    TowerNeighbour plate(machine, wall);
+    plate.config.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", "1" }, { "timelapse_type", "0" }, { "bottom_shell_layers", "3" }, { "top_shell_layers", "2" },
+                                          { "wipe_tower_x", "126" } }); // the nozzle comes down to it beside the part
+    // The second filament comes only with the sparse infill, above the bottom layers.
+    plate.model.objects[1]->volumes.front()->config.set("extruder", 1);
+    plate.model.objects[0]->config.set("sparse_infill_filament", 2);
+    check_brim_ends_at_tower(plate, 14.);
 }
 
 TEST_CASE("A re-slice after a per-object prime tower changed lays the object brims of a fresh slice", "[WipeTower][Brim][TowerBrim][ObjectTowers][Regression]")

@@ -1484,6 +1484,8 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
         // lost its base_id and was saved whole instead of as its difference.
         inherit_preset     = collection->find_preset2(inherits_value, false); // pointer maybe wrong after insert, redo find
         if (inherit_preset) preset.base_id = inherit_preset->setting_id;
+        if (collection->type() == Preset::TYPE_FILAMENT)
+            preset.filament_id = collection->resolve_saved_filament_id(preset.filament_id, inherit_preset, preset.config);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " " << __LINE__ << preset.name << " have filament_id: " << preset.filament_id << " and base_id: " << preset.base_id;
         Preset::normalize(preset.config);
         // Report configuration fields, which are misplaced into a wrong group.
@@ -3204,6 +3206,11 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
         ? size_t(old_filament_count)
         : old_slot_count;
     update_multi_material_filament_presets(size_t(-1), remap_old);
+}
+
+std::string PresetBundle::bambu_filament_id(const std::string &id) const
+{
+    return filaments.resolve_filament_id(id, [](const Preset &f) { return f.vendor != nullptr && f.vendor->id == "BBL"; });
 }
 
 unsigned int PresetBundle::sync_ams_list(unsigned int &unknowns)
@@ -6427,18 +6434,6 @@ std::pair<PresetsConfigSubstitutions, size_t> PresetBundle::load_vendor_configs_
             auto filament_it = key_values.find(BBL_JSON_KEY_FILAMENT_ID);
             if (filament_it != key_values.end())
                 filament_id = filament_it->second;
-            if (filament_id.empty() &&
-                presets_collection->type() == Preset::TYPE_FILAMENT &&
-                flags.has(LoadConfigBundleAttribute::LoadSystem) &&
-                !setting_id.empty())
-            {
-                // Some system bundles only provide setting_id for filaments. Treat it as a stable fallback
-                // instead of aborting the entire vendor import and losing all dependent presets.
-                filament_id = setting_id;
-                // BOOST_LOG_TRIVIAL(warning) << __FUNCTION__
-                //                            << ": missing filament_id for " << preset_name
-                //                            << ", falling back to setting_id " << setting_id;
-            }
             //check whether it inherits other preset or not
             auto it1 = key_values.find(BBL_JSON_KEY_INHERITS);
             if (it1 != key_values.end()) {
@@ -6479,6 +6474,18 @@ std::pair<PresetsConfigSubstitutions, size_t> PresetBundle::load_vendor_configs_
                     default_config = &presets_collection->default_preset_for(config_src).config;
                 else
                     default_config = &presets_collection->default_preset().config;
+            }
+            if (filament_id.empty() &&
+                presets_collection->type() == Preset::TYPE_FILAMENT &&
+                flags.has(LoadConfigBundleAttribute::LoadSystem) &&
+                !setting_id.empty())
+            {
+                // Some system bundles only provide setting_id for filaments. Treat it as a stable fallback
+                // instead of aborting the entire vendor import and losing all dependent presets.
+                // Only after the inheritance above: setting_id names one preset for one printer, filament_id the
+                // material, which is what a Bambu AMS reports and expects ("Bambu PLA Basic @BBL X1C" is GFSA00,
+                // its material GFA00 comes from "Bambu PLA Basic @base").
+                filament_id = setting_id;
             }
             const auto prof_t1 = prof_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             config = *default_config;

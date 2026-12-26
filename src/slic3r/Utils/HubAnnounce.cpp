@@ -1,5 +1,6 @@
 #include "HubAnnounce.hpp"
 #include "HubPairing.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include <boost/log/trivial.hpp>
 
@@ -159,6 +160,7 @@ std::wstring host_label()
 
 bool start(const Service& s)
 {
+    if (Slic3r::AgentTestMode::refuse("announcing a hub on the network")) return false;
     stop();
     Api& a = api();
     if (!a.loaded) { log_unavailable_once("DnsServiceRegister needs Windows 10 version 1809 or later"); return false; }

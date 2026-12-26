@@ -754,6 +754,7 @@ struct NamedPresets
                 cfg.load_from_json(entry.path().string(), ForwardCompatibilitySubstitutionRule::EnableSilent, key_values, reason);
                 if (!reason.empty()) return false;
                 std::string inherits = key_values.count(BBL_JSON_KEY_INHERITS) ? key_values[BBL_JSON_KEY_INHERITS] : "";
+                const Preset* parent = nullptr;
                 if (inherits.empty()) {
                     // ConfigBase::load_from_json()'s 4-argument form passes load_inherits_to_config=true,
                     // so "inherits" lands in the CONFIG and never in key_values (Config.cpp:962). Without
@@ -764,7 +765,7 @@ struct NamedPresets
                         inherits = opt->serialize();
                 }
                 if (!inherits.empty()) {
-                    const Preset* parent = find_system(inherits, t);
+                    parent = find_system(inherits, t);
                     if (!parent) { BOOST_LOG_TRIVIAL(error) << "presets by name: parent '" << inherits << "' of user preset '" << name << "' not found"; return false; }
                     out = parent->config;
                     out.apply(cfg, true);
@@ -774,6 +775,15 @@ struct NamedPresets
                     out = cfg;
                 }
                 if (key_values.count(BBL_JSON_KEY_FILAMENT_ID)) filament_id = key_values[BBL_JSON_KEY_FILAMENT_ID];
+                if (t == Preset::TYPE_FILAMENT) {
+                    // The id 2.x saved may be the parent's setting_id (PresetCollection::resolve_filament_id).
+                    const auto*   printers = cfg.option<ConfigOptionStrings>("compatible_printers");
+                    PresetBundle* bundle   = parent != nullptr ? bundle_with(parent->name, t) :
+                                             printers != nullptr && !printers->values.empty() ?
+                                                                 bundle_with(printers->values.front(), Preset::TYPE_PRINTER) : nullptr;
+                    if (bundle != nullptr)
+                        filament_id = bundle->filaments.resolve_saved_filament_id(filament_id, parent, cfg);
+                }
                 return true;
             }
         }
@@ -2085,6 +2095,7 @@ int CLI::run(int argc, char **argv)
         // MCP port: main() already refused a start that may not serve (common::mcp_launch_refusal()).
         params.mcp      = common::mcp_requested();
         params.mcp_port = common::mcp_port();
+        params.private_hub = common::private_hub_requested();
 
         std::vector<std::string>    gcode_files;
         std::vector<std::string>    non_gcode_files;
@@ -4098,6 +4109,22 @@ int CLI::run(int argc, char **argv)
                 else
                     item_iter++;
             }
+        }
+    }
+
+    // A project saved with 2.x can hold a Bambu preset's setting_id ("GFSA00", "GFL52_10") where the filament's own id
+    // belongs (PresetCollection::resolve_filament_id). The app takes the id from the preset; here the project's is used.
+    // Bambu's bundle is loaded only for an id that looks like one.
+    if (auto *ids = is_bbl_3mf ? m_print_config.option<ConfigOptionStrings>("filament_ids") : nullptr) {
+        const auto old_id = [](const std::string &id) {
+            return boost::starts_with(id, "GF") &&
+                   ((id.size() > 3 && id[2] == 'S' && id[3] >= 'A' && id[3] <= 'Z') || id.find('_') != std::string::npos);
+        };
+        if (std::any_of(ids->values.begin(), ids->values.end(), old_id)) {
+            named_presets().build_index();
+            if (const PresetBundle *bundle = named_presets().vendor_bundle("BBL"))
+                for (std::string &id : ids->values)
+                    id = bundle->bambu_filament_id(id);
         }
     }
 
