@@ -103,6 +103,22 @@ TEST_CASE("Pretend printer: there is none outside agent test mode", "[PretendPri
     CHECK(refusal_code("pretend_printer_remove", json::object()) == "not_test_mode");
 }
 
+// The other half of this file's PR: the two arguments that go round what a person is asked.
+TEST_CASE("A plate's own filament map and a slice without its question are refused outside agent test mode", "[PretendPrinter][Mcp]")
+{
+    const json map{{"plate", 0}, {"values", {{"filament_map", "2,1"}, {"filament_map_mode", "Manual"}}}};
+    {
+        const AgentTestMode::ScopedForTests off(false);
+        CHECK(refusal_code("project_set_settings", map) == "not_test_mode");
+        CHECK(refusal_code("plate_slice", {{"no_dialog", true}}) == "not_test_mode");
+    }
+    // In it both go on to the app, which this test does not have.
+    const AgentTestMode::ScopedForTests on;
+    NoAppContext                        ctx;
+    CHECK_THROWS_AS(tool("project_set_settings").run(map, ctx), std::logic_error);
+    CHECK_THROWS_AS(tool("plate_slice").run({{"no_dialog", true}}, ctx), std::logic_error);
+}
+
 TEST_CASE("Pretend printer: listed as a LAN printer, one at a time, and gone when removed", "[PretendPrinter]")
 {
     const AgentTestMode::ScopedForTests on;
