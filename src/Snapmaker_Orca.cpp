@@ -6337,9 +6337,12 @@ int CLI::run(int argc, char **argv)
             // or better save fff_print_config vs. sla_print_config
             //m_print_config.save(m_config.opt_string("save"));
             const std::string &settings_file = m_config.opt_string(opt_key);
+            // A settings file is made to be passed on, as a project is: no printer address, key or serial number.
+            DynamicPrintConfig exported_settings = m_print_config;
+            erase_printer_identity(exported_settings);
             if (settings_file == "-")
-                m_print_config.save_to_json(boost::nowide::cout, "project_settings", "project", Snapmaker_VERSION, /*replace_invalid_utf8=*/true);
-            else if (!m_print_config.save_to_json(settings_file, std::string("project_settings"), std::string("project"), std::string(Snapmaker_VERSION))) {
+                exported_settings.save_to_json(boost::nowide::cout, "project_settings", "project", Snapmaker_VERSION, /*replace_invalid_utf8=*/true);
+            else if (!exported_settings.save_to_json(settings_file, std::string("project_settings"), std::string("project"), std::string(Snapmaker_VERSION))) {
                 BOOST_LOG_TRIVIAL(error) << "Failed to export settings to " << settings_file;
                 record_exit_reson(outfile_dir, CLI_EXPORT_CACHE_WRITE_FAILED, 0, "Failed to export settings.", sliced_info);
                 flush_and_exit(CLI_EXPORT_CACHE_WRITE_FAILED);

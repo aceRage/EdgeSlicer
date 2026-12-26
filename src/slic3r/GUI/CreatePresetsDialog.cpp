@@ -3630,14 +3630,7 @@ bool ExportConfigsDialog::earse_preset_fields_for_safe(Preset *preset)
     boost::filesystem::path file_path(data_dir() + "/" + PRESET_USER_DIR + "/" + "Temp" + "/" + (preset->name + ".json"));
     preset->file = file_path.make_preferred().string();
 
-    DynamicPrintConfig &config = preset->config;
-    config.erase("print_host");
-    config.erase("print_host_webui");
-    config.erase("printhost_apikey");
-    config.erase("printhost_cafile");
-    config.erase("printhost_user");
-    config.erase("printhost_password");
-    config.erase("printhost_port");
+    erase_printer_identity(preset->config);
 
     preset->save(nullptr);
     return true; 
