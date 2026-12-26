@@ -2,16 +2,26 @@
 
 #include <nlohmann/json.hpp>
 
-#include <wx/modalhook.h>
+#include "McpPickerRules.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 
+#include <wx/modalhook.h>
+#include <wx/weakref.h>
+#include <wx/window.h>
+
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
 class wxDialog;
-class wxWindow;
+class wxEventLoopBase;
+class wxMenu;
+class wxMenuItem;
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
@@ -19,16 +29,36 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 //
 // Edge: the stack, under the names of OrcaSlicer's ModalTracker (#17819), plus what dialog_answer needs of upstream's
 // file: a dialog's buttons and a press of one. Not ported: auto-answer rules, presses of a system-drawn message
-// box, a picker answered with a path. app_state lists the dialogs and the guards refuse a Mutate call behind one.
+// box. app_state lists the dialogs and the guards refuse a Mutate call behind one.
 //
-// The one dialog it answers is a file or folder picker, which never opens in a test copy: Enter() returns
-// wxID_CANCEL for it, as if the person had cancelled, and it is not put on the stack. The rule is default-deny: no
-// command hands a path to a dialog, so no dialog command can write to a place the caller did not name. Every other
-// dialog gets wxID_NONE and opens. wx calls the hook registered last first and stops at the first hook that
-// answers, and a dialog a hook answers gets no Exit() on any hook (wx/modalhook.h). So a hook called after this one
-// must not answer either, or the stack would keep a dialog that never opened. In agent test mode, the only mode
-// this tracker runs in, RemoteAccess's dialog policy answers nothing (tests/design_orca_mcp_port.md, section 11.3).
-class ModalTracker : public wxModalDialogHook
+// Two things the system draws are never drawn in a test copy: a file or folder picker, and a popup menu
+// (AgentMenu.hpp). Each runs a loop of its own that no command could answer. The tracker holds them instead: it puts
+// them on the same stack as the dialogs, so whatever is innermost is what must be answered first, and runs an event
+// loop of ours on the opener's stack until a command answers (dialog_answer {path}, menu_choose) or the app stops
+// (release_holds()). The opener then goes on as after a person's pick or cancel. A picker takes only what the path
+// rules let through (McpPickerRules.hpp); the tracker is handed the checked path.
+//
+// Every other dialog gets wxID_NONE and opens. wx calls the hook registered last first and stops at the first hook
+// that answers, and a dialog a hook answers gets no Exit() on any hook (wx/modalhook.h): a held picker takes itself off
+// the stack. So a hook called after this one must not answer either, or the stack would keep a dialog that never
+// opened. In agent test mode, the only mode this tracker runs in, RemoteAccess's dialog policy answers nothing
+// (tests/design_orca_mcp_port.md, section 11.3).
+
+// What a held picker asks for, as plain data any thread may keep.
+struct PickerInfo
+{
+    enum class Mode { Open, Save, Folder };
+    std::uint64_t             serial = 0;
+    Mode                      mode   = Mode::Open;
+    bool                      multiple = false;
+    std::string               title, message, directory, file_name;
+    std::vector<PickerFilter> filters;
+    AgentPicker::Purpose      purpose;
+};
+// Why no command may answer this picker with a path (refused_key, refused_file), or nothing. It can always be cancelled.
+FileRefusal purpose_refusal(const AgentPicker::Purpose& purpose);
+
+class ModalTracker : public wxModalDialogHook, public AgentMenu::Host
 {
 public:
     ModalTracker();
@@ -36,14 +66,45 @@ public:
     ModalTracker(const ModalTracker&)            = delete;
     ModalTracker& operator=(const ModalTracker&) = delete;
 
-    // The topmost dialog, or nullptr.
-    wxDialog* top() const { return m_stack.empty() ? nullptr : m_stack.back().dialog; }
-    // The open modal dialogs, outermost first.
+    // The topmost dialog, or nullptr. A menu may be open over it: see held().
+    wxDialog* top() const;
+    // The open modal dialogs, held pickers with them, outermost first.
     std::vector<wxDialog*> stack() const;
     // A number that names `dialog` for as long as it is open, never reused; 0 when it is not open.
     std::uint64_t serial(const wxDialog* dialog) const;
+    // Whether anything waits for an answer: a dialog, a picker or a menu.
     bool          any_open() const { return !m_stack.empty(); }
-    // [{id, title, class, shown, native, buttons}], outermost first.
+    // The serial of whatever is innermost, 0 for nothing.
+    std::uint64_t top_serial() const { return m_stack.empty() ? 0 : m_stack.back().serial; }
+    // Whether the innermost of them is a dialog with elements of its own to click or set.
+    bool          in_dialog() const { return !m_stack.empty() && m_stack.back().hold == nullptr; }
+    // Whether the innermost of them is a held menu or picker, which takes no click and no value.
+    bool          held() const { return !m_stack.empty() && m_stack.back().hold != nullptr; }
+    // Throws ToolFailure (menu_open or picker_open, with the way to answer it) while held().
+    void          require_not_held() const;
+    // Whether a dialog that is no held picker is open anywhere on the stack.
+    bool          any_real_dialog() const;
+
+    // The held picker, when it is innermost and not answered yet.
+    std::optional<PickerInfo> picker() const;
+    // Answers it: `paths` as the picker gives them to its opener (checked by the caller), `filter` the row of its type
+    // list. No paths: cancelled. False when `serial` is not the innermost open picker any more.
+    bool                      answer_picker(std::uint64_t serial, std::vector<std::string> paths, int filter);
+    // The held menu, when it is innermost and not answered yet, and the window it opened from (nullptr once gone).
+    wxMenu*                   menu() const;
+    wxWindow*                 menu_window() const;
+    // Answers it: the entry's path (pick_menu_entry()), or "" to dismiss it.
+    bool                      answer_menu(std::uint64_t serial, std::string path);
+    // Dismisses every held menu and cancels every held picker. Their loops end once control is back in them, innermost
+    // first. `for_good`: nothing is held any more, as the app is going. Returns how many there were.
+    std::size_t               release_holds(bool for_good = false);
+    std::size_t               holds() const;
+
+    // AgentMenu::Host
+    wxMenuItem* hold_menu(wxWindow& window, wxMenu& menu) override;
+
+    // [{id, title, class, shown, native, buttons}], outermost first. A held picker also has `picker` (mode, file types,
+    // the name and folder it starts with), a held menu `menu: true` and `opened_by`.
     nlohmann::json snapshot() const;
     // The last snapshot() taken as a dialog opened or closed, or as the guards read the stack. Any thread: it is what
     // there is to report while a dialog the system draws holds the UI thread and no call can run there.
@@ -52,22 +113,38 @@ public:
     void publish();
     // How many dialogs opened since the tracker was made.
     std::uint64_t opened() const { return m_next - 1; }
-    // How many file and folder pickers were cancelled as they opened.
-    std::uint64_t pickers_refused() const { return m_pickers_refused; }
 
 protected:
     int  Enter(wxDialog* dialog) override;
     void Exit(wxDialog* dialog) override;
 
 private:
+    // A picker or menu that is held; lives on the stack of run_hold()'s caller.
+    struct Hold
+    {
+        PickerInfo               picker;
+        wxMenu*                  menu = nullptr;
+        wxWeakRef<wxWindow>      window; // the menu's
+        wxEventLoopBase*         loop     = nullptr;
+        bool                     answered = false;
+        std::vector<std::string> paths; // a picker's answer; empty: cancelled
+        int                      filter = -1;
+        std::string              entry; // a menu's answer; empty: dismissed
+    };
     struct Entry
     {
-        wxDialog*     dialog;
+        wxDialog*     dialog; // nullptr for a menu
         std::uint64_t serial;
+        Hold*         hold = nullptr;
     };
+    int  hold_picker(wxDialog& dialog);
+    // Runs the loop until the hold is answered. False when the tracker went meanwhile: touch nothing of it then.
+    bool run_hold(Hold& hold, wxDialog* dialog);
+    static void answer(Hold& hold);
     std::vector<Entry> m_stack;
     std::uint64_t      m_next = 1;
-    std::uint64_t      m_pickers_refused = 0;
+    bool               m_no_more_holds = false;
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
     mutable std::mutex m_published_mutex;
     nlohmann::json     m_published = nlohmann::json::array();
 };
@@ -75,7 +152,7 @@ private:
 // True for dialogs the system draws (wxMessageDialog, file, folder, colour and font pickers): they have no wx
 // windows inside to read or press.
 bool is_native_dialog(wxDialog* dialog);
-// True for file and folder pickers, which a test copy never opens (ModalTracker).
+// True for file and folder pickers, which a test copy holds instead of drawing (ModalTracker).
 bool is_picker(wxDialog* dialog);
 // The standard id a button name stands for (yes, no, ok, cancel, close, apply, save) or a numeric id, or wxID_NONE.
 int standard_dialog_button(const std::string& button);

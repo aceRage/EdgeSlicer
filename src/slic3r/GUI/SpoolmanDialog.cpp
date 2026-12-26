@@ -1,4 +1,5 @@
 #include "SpoolmanDialog.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include "I18N.hpp"
 #include "GUI_App.hpp"
@@ -132,7 +133,7 @@ void SpoolmanDialog::on_use_in_slot(int row)
             refresh_spools();
         }, item->GetId());
     }
-    PopupMenu(&menu);
+    popup_menu(this, &menu);
 }
 
 // UI-thread only: (spool_id, grams) pairs for the current plate's sliced usage.

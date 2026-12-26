@@ -532,7 +532,7 @@ TEST_CASE("Mcp: a toolbar's buttons are listed with label and state; its spacers
     frame->Destroy();
 }
 
-TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; other dialogs are not", "[Mcp][Edge]")
+TEST_CASE("Mcp: a file or folder picker is one the tracker holds; other dialogs are not", "[Mcp][Edge]")
 {
     McpLocaleGuard locale_guard;
     PlainWxApp wx_app;
@@ -545,7 +545,7 @@ TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; othe
     CHECK_FALSE(is_picker(&plain));
     CHECK(is_native_dialog(&file));
     CHECK_FALSE(is_native_dialog(&plain));
-    // A picker has no buttons a command could press, and no press reaches it.
+    // A picker has no buttons to press: dialog_answer hands it a path or cancels it (mcp_held_tests.cpp).
     CHECK(dialog_buttons(&file).empty());
     CHECK(resolve_dialog_button(&file, "ok") == wxID_NONE);
     CHECK(press_dialog_button(&file, wxID_OK) == DialogPress::Missing);

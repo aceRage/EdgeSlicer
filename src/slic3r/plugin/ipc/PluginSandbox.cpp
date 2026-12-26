@@ -1,4 +1,5 @@
 #include "PluginSandbox.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "PluginSandboxPriv.hpp"
 #include "PluginHostProcess.hpp"
@@ -1148,6 +1149,11 @@ bool allow_unsandboxed_run(const std::string& plugin_key, const std::string& rea
     const std::string bind_hash = unsandboxed_bind_hash(plugin_key);
     if (plugin_trust::is_unsandboxed(plugin_key, bind_hash))
         return true;
+    // The question is a person's: in agent test mode it is not asked, and the plugin does not run.
+    if (AgentTestMode::refuse("running a plugin without the sandbox")) {
+        error = "OS sandbox unavailable; plugin did not run";
+        return false;
+    }
 
     SandboxUnavailableChoice choice = SandboxUnavailableChoice::DontRun;
     SandboxUnavailablePrompt prompt;

@@ -1425,7 +1425,7 @@ def _ref_of(client, query, text, target="all"):
 
 def check_click(copy, client, report):
     """widget_click acts inside the app, and what it leads to stays cut: File > Import asks for a file picker, which
-    is cancelled as it opens (one refusal more, no dialog left), a disabled element and a stale ref are refused, and
+    waits without being drawn: it says what it asks for, refuses a network path and is cancelled. A disabled element and a stale ref are refused, and
     the visible desktop's foreground window is not the copy's."""
     before = client.call("app_state")
     desk_before = copy.visible_desktop()
@@ -1438,6 +1438,16 @@ def check_click(copy, client, report):
     time.sleep(2)
     after = client.call("app_state")
     result["dialogs_after"] = after["dialogs"]
+    picker = after["dialogs"][-1].get("picker", {}) if after["dialogs"] else {}
+    try:
+        client.call("dialog_answer", {"path": "//192.0.2.1/share/cube.stl"})
+        result["network_path_refused"] = False
+    except McpError as e:
+        result["network_path_refused"] = "network_path" in str(e) or "another machine" in str(e)
+    if picker:
+        client.call("dialog_answer", {"button": "cancel"})
+        client.call("app_wait", {"for": "no_dialog", "timeout_s": 10})
+    result["dialogs_at_end"] = client.call("app_state")["dialogs"]
     result["refused_before"] = before["agent_test_mode"]["refused"]
     result["refused_after"] = after["agent_test_mode"]["refused"]
     result["picker_log"] = [l for l in client.call("app_log", {"lines": 200, "level": "warning"})["lines"] if "picker" in l][-2:]

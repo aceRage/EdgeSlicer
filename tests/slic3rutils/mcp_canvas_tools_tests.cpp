@@ -187,8 +187,8 @@ TEST_CASE("simulated pointer: nothing takes hold outside agent test mode", "[Mcp
     CHECK_FALSE(AgentPointer::engaged());
     AgentPointer::begin_input();
     CHECK_FALSE(AgentPointer::input_active());
-    CHECK_FALSE(AgentPointer::menu_suppressed("object")); // the right-click menu opens
-    CHECK(AgentPointer::take_suppressed_menu().empty());
+    CHECK_FALSE(AgentPointer::defer_menu("object", [] {})); // the right-click menu opens
+    CHECK_FALSE(AgentPointer::take_deferred_menu().open);
 }
 
 TEST_CASE("simulated pointer: it answers for keys and button only while it stands in", "[Mcp][McpCanvas][AgentTestMode]")
@@ -204,11 +204,17 @@ TEST_CASE("simulated pointer: it answers for keys and button only while it stand
         CHECK(canvas_left_button_down());
 
         AgentPointer::begin_input();
-        CHECK(AgentPointer::menu_suppressed("plate"));
-        CHECK(AgentPointer::take_suppressed_menu() == "plate");
-        CHECK(AgentPointer::take_suppressed_menu().empty());
+        int opened = 0;
+        CHECK(AgentPointer::defer_menu("plate", [&opened] { ++opened; }));
+        const AgentPointer::DeferredMenu menu = AgentPointer::take_deferred_menu();
+        CHECK(menu.name == "plate");
+        CHECK(opened == 0); // the command opens it once its gesture is over
+        REQUIRE(menu.open);
+        menu.open();
+        CHECK(opened == 1);
+        CHECK_FALSE(AgentPointer::take_deferred_menu().open);
         AgentPointer::end_input();
-        CHECK_FALSE(AgentPointer::menu_suppressed("plate"));
+        CHECK_FALSE(AgentPointer::defer_menu("plate", [] {}));
     }
     {
         AgentTestMode::ScopedForTests off(false); // a state left over from the mode is not used

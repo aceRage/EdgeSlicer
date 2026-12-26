@@ -1,4 +1,5 @@
 #include "ProjectStrip.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1179,6 +1180,36 @@ ProjectStrip::Hit ProjectStrip::hit_test(const wxPoint &pt) const
     return { HitKind::Item, id };
 }
 
+std::vector<AgentRegion> ProjectStrip::agent_regions() const
+{
+    std::vector<AgentRegion> out;
+    const int                width = GetClientSize().x - grip_width();
+    AgentRegion              header;
+    header.kind         = "project_strip";
+    header.label        = "Projects";
+    header.rect         = wxRect(0, 0, width, header_height());
+    header.at           = wxPoint(FromDIP(8), FromDIP(12));
+    header.left         = false;
+    header.left_instead = "its menu shows and collapses the strip";
+    out.push_back(header);
+    int i = 0;
+    for (const ProjectSlot &slot : m_sessions.slots()) {
+        AgentRegion tile;
+        tile.kind         = "project_tile";
+        tile.label        = from_u8(slot.name);
+        tile.checked      = slot.id == m_sessions.active_id() ? 1 : 0;
+        tile.rect         = wxRect(0, header_height() + i++ * item_height() - m_scroll, width, item_height());
+        // Left of the close cross; a tile scrolled under the header is not there to click.
+        tile.at           = wxPoint(width / 4, tile.rect.y + item_height() / 2);
+        if (hit_test(tile.at).id != slot.id)
+            tile.at = wxPoint(-1, -1);
+        tile.left         = false;
+        tile.left_instead = "project_select switches to the project";
+        out.push_back(tile);
+    }
+    return out;
+}
+
 void ProjectStrip::on_paint(wxPaintEvent &)
 {
     wxAutoBufferedPaintDC dc(this);
@@ -1556,7 +1587,7 @@ void ProjectStrip::show_item_menu(int id)
 #endif
     menu.Enable(id_reveal, !slot->origin_path.empty());
     menu.Append(id_window, _L("Open in new window"));
-    const int chosen = GetPopupMenuSelectionFromUser(menu);
+    const int chosen = popup_menu_selection(this, menu);
     if (chosen == id_save)
         save_slot(id, false);
     else if (chosen == id_save_as)
@@ -1588,7 +1619,7 @@ void ProjectStrip::show_strip_menu()
     menu.Append(id_reset, _L("Default width"));
     menu.Enable(id_reset, !m_collapsed && m_width_dip != StripLayout::default_width);
     menu.Append(id_collapse, m_collapsed ? _L("Show the project strip") : _L("Collapse the project strip"));
-    const int chosen = GetPopupMenuSelectionFromUser(menu);
+    const int chosen = popup_menu_selection(this, menu);
     if (chosen == id_thumbs)
         set_text_mode(false);
     else if (chosen == id_names)

@@ -1,4 +1,5 @@
 #include "Tab.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "Auxiliary.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Model.hpp"
@@ -967,7 +968,7 @@ void AuxiliaryPanel::on_import_file(wxCommandEvent &event)
     wxFileDialog dialog(this, _L("Choose files"), wxEmptyString, wxEmptyString, wildcard, wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
     if (dialog.ShowModal() == wxID_OK) {
         wxArrayString file_paths;
-        dialog.GetPaths(file_paths);
+        AgentPicker::picked_paths(dialog, file_paths);
 
         for (wxString file_path : file_paths) {
             // Copy imported file to project temp directory

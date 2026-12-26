@@ -213,7 +213,7 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
                                "preset_list", "preset_select", "settings_get", "settings_set",
                                "settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings",
                                "skip_objects_sample", "web_list", "web_read", "web_click", "web_set", "web_scroll", "web_wait",
-                               "canvas_state", "canvas_click", "canvas_drag"})
+                               "canvas_state", "canvas_click", "canvas_drag", "menu_list", "menu_choose"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.
     for (const char* absent : {"dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_save_screenshot", "recording_",
@@ -245,6 +245,42 @@ TEST_CASE("D15: no call site opens a browser or another program past the wrapper
     }
     INFO("use Slic3r::GUI::launch_default_browser / launch_default_application (slic3r/GUI/AgentLaunch.hpp)");
     CHECK(raw == std::vector<std::string>{});
+}
+
+// Edge: a menu or a multi-file picker reached past the helpers would run a loop of the system's own in a test copy, or
+// give its opener an empty list there (AgentMenu.hpp, AgentPicker.hpp).
+TEST_CASE("Edge: no call site opens a popup menu or reads a picker's files past the helpers", "[AgentTestMode][Edge]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path root = fs::path(EDGE_SOURCE_DIR) / "src" / "slic3r";
+    REQUIRE(fs::is_directory(root / "GUI"));
+    // Plater::PopupMenu() wraps popup_menu(): its declarations and the calls of it are fine.
+    static const std::vector<std::string> wrapper{"bool Plater::PopupMenu(", "bool PopupMenu(wxMenu", "plater()->PopupMenu(", "plater->PopupMenu(", "q->PopupMenu("};
+    std::vector<std::string> raw;
+    int                      wrapped = 0;
+    for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
+        const fs::path&   file = it->path();
+        const std::string ext  = file.extension().string();
+        if (!fs::is_regular_file(file) || (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".mm"))
+            continue;
+        if (file.stem() == "AgentMenu" || file.stem() == "AgentPicker")
+            continue;
+        boost::nowide::ifstream in(file.string().c_str());
+        std::string             line;
+        for (int number = 1; std::getline(in, line); ++number) {
+            const std::string code  = line.substr(0, line.find("//"));
+            const std::size_t at    = code.find("PopupMenu(");
+            const bool        opens = at != std::string::npos && (at == 0 || !Slic3r::is_ascii_alnum(static_cast<unsigned char>(code[at - 1])));
+            const bool        known = opens && std::any_of(wrapper.begin(), wrapper.end(), [&code](const std::string& w) { return code.find(w) != std::string::npos; });
+            wrapped += known ? 1 : 0;
+            if ((opens && !known) || code.find("GetPopupMenuSelectionFromUser(") != std::string::npos || code.find(".GetPaths(") != std::string::npos ||
+                code.find("->GetPaths(") != std::string::npos)
+                raw.push_back(file.string() + ":" + std::to_string(number));
+        }
+    }
+    INFO("use popup_menu / popup_menu_selection (AgentMenu.hpp) and AgentPicker::picked_paths (AgentPicker.hpp)");
+    CHECK(raw == std::vector<std::string>{});
+    CHECK(wrapped >= 5); // the scan read the files
 }
 
 // A reply that tells the agent to call a command must name one this build registers. Upstream's texts name commands

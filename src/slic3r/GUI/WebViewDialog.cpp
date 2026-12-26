@@ -1,4 +1,5 @@
 #include "WebViewDialog.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "I18N.hpp"
@@ -761,8 +762,11 @@ void WebViewPanel::OnToolsClicked(wxCommandEvent& WXUNUSED(evt))
     m_context_menu->Check(m_browser->IsContextMenuEnabled());
     m_dev_tools->Check(m_browser->IsAccessToDevToolsEnabled());
 
+    // Its entries run scripts in the page and change what the page may do: a person's tools, not a command's.
+    if (AgentTestMode::refuse("the web page's developer menu"))
+        return;
     wxPoint position = ScreenToClient(wxGetMousePosition());
-    PopupMenu(m_tools_menu, position.x, position.y);
+    popup_menu(this, m_tools_menu, position);
 }
 
 void WebViewPanel::RunScript(const wxString& javascript)

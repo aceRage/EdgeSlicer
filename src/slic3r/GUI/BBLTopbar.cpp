@@ -1,4 +1,5 @@
 #include "BBLTopbar.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "wx/artprov.h"
 #include "wx/aui/framemanager.h"
 #include "wx/display.h"
@@ -732,7 +733,7 @@ void BBLTopbar::ProcessToolClick(wxMouseEvent& event)
 void BBLTopbar::PopupToolMenu(int tool_id, wxMenu& menu, const wxPoint& pos)
 {
     SetToolSticky(tool_id, true);
-    GetParent()->PopupMenu(&menu, pos);
+    GUI::popup_menu(GetParent(), &menu, pos);
     // make sure the button is "un-stuck"
     SetToolSticky(tool_id, false);
 

@@ -1,4 +1,5 @@
 #include "PresetUpdater.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -2300,6 +2301,7 @@ void PresetUpdater::load_flutter_web(const std::string& resource_path, bool serv
 
 void PresetUpdater::import_flutter_web()
 {
+    const GUI::AgentPicker::Scope agent_scope(GUI::AgentPicker::Purpose::Kind::Program, "the app's own pages");
     wxFileDialog dialog(nullptr, _L("Please choose a web resource package file:"), "", "", "resource packages (*.zip)|*.zip",
                         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 
@@ -2313,6 +2315,7 @@ void PresetUpdater::import_flutter_web()
 
 void PresetUpdater::import_system_profile()
 {
+    const GUI::AgentPicker::Scope agent_scope(GUI::AgentPicker::Purpose::Kind::Program, "the app's own profiles");
     wxFileDialog dialog(nullptr, _L("Please choose a system profile package file:"), "", "", "Profile packages (*.zip)|*.zip",
                         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 

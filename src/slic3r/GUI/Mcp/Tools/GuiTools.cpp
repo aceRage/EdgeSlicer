@@ -46,8 +46,9 @@ void register_gui_tools(CommandCatalog& catalog)
         "A setting field carries its config option key. A list's rows follow it (at most 200 per list). A field that "
         "holds a secret shows no value. A 3D canvas lists the ImGui buttons, menus and sliders of its last frame by name, "
         "with a menu item's eye as `[checked]` or `[unchecked]`; canvas_click clicks one by its place, in the "
-        "canvas's own pixels. canvas_state lists a tool's handles, web_read reads what is in a web page, and a dialog the system draws (a file or message box) cannot "
-        "be read. `max_nodes` (default 400, max "
+        "canvas's own pixels. canvas_state lists a tool's handles, web_read reads what is in a web page, and a message box the system draws cannot "
+        "be read. An open popup menu is no window: menu_list reads it."
+        "  `max_nodes` (default 400, max "
         "2000) bounds the reply; `omitted` says how much was left out. `widget_click` and `widget_set` take a ref. A "
         "combo box or choice shows its picked row as its value, `selected=N` (0-based index, for duplicate labels), and "
         "names its rows after `options:`, in order; a long list is cut after 12 rows and says how many more there are "
@@ -87,16 +88,41 @@ void register_gui_tools(CommandCatalog& catalog)
         "purpose), a button the dialog does not show, and a colour or font box the system draws, which has no "
         "buttons to press. A message box the system draws is answered too, by yes, no, ok or cancel as its buttons "
         "are (Windows and macOS); one that was just asked for is waited for up to 1 s, until its window is there. `dialog` (an id from app_state.dialogs) makes the call fail unless that dialog is still the "
-        "innermost one. Rule for files: a file or folder picker never opens in a test copy. It is cancelled as it "
-        "opens and counted as a refusal, and no command hands a path to a dialog; a button that saves writes where "
-        "the app already points, which is the scratch data folder or a file the caller opened.",
-        object_schema({{"button", prop("string", "yes, no, ok, cancel, close, apply, save, a button label or a numeric id")},
-                       {"dialog", prop("integer", "The dialog's id from app_state.dialogs; default the innermost dialog")}},
-                      {"button"}),
+        "innermost one. A file or folder picker (app_state.dialogs shows it with `picker`: mode open, save or folder, `filters`, the name it "
+        "starts with) is never drawn in a test copy: it waits for `path`, or for button cancel. Open: the full path of a local "
+        "file of a type in `filters` (`paths` for several, when `multiple`); a .3mf is copied into the data folder first, so the "
+        "caller's file is never written. Save: a name, which goes to <datadir>/mcp/out/; an existing file needs `overwrite: true`. "
+        "Folder: \".\" for <datadir>/mcp/out, or a name in it. Refused, and the picker stays open: a network path, a link that leads "
+        "to one, a program, a file of the data folder of the slicer in daily use, any other place to save, and a picker whose "
+        "file sets something settings_set refuses (refused_key; `picker.refused` says so). A menu is answered by menu_choose.",
+        object_schema({{"button", prop("string", "yes, no, ok, cancel, close, apply, save, a button label or a numeric id; not needed with path")},
+                       {"dialog", prop("integer", "The dialog's id from app_state.dialogs; default the innermost dialog")},
+                       {"path", prop("string", "Picker: the file to open (full path), the name to save under, or the folder")},
+                       {"paths", json{{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Picker of several files: full paths"}}},
+                       {"filter", prop("integer", "Picker: the row of `filters` to use, from 0; default the first that fits")},
+                       {"overwrite", prop("boolean", "Save picker: replace an existing file; default false")}}),
         [](const json& args, ToolContext& ctx) {
             const std::string  name   = arg_string(args, "button");
             const int          wanted = arg_int(args, "dialog", 0);
             AutomationRuntime& runtime = ctx.runtime();
+            const bool         with_path = args.is_object() && (args.contains("path") || args.contains("paths"));
+            // A held picker or menu waits in a loop of ours, so the UI thread answers. Any other dialog may hold it on
+            // macOS, so nothing is asked there unless the published stack says something is held.
+            std::optional<PickerInfo> picker;
+            const json                open = runtime.modals().published();
+            if (open.is_array() && !open.empty() && (open.back().contains("picker") || open.back().value("menu", false)))
+                ctx.run_ui([&runtime, &picker]() -> json {
+                    picker = runtime.modals().picker();
+                    if (!picker)
+                        runtime.modals().require_not_held();
+                    return json();
+                });
+            if (picker)
+                return answer_held_picker(ctx, args, *picker);
+            if (with_path)
+                fail("no_picker", "No file or folder picker is waiting");
+            if (name.empty())
+                fail("invalid_argument", "button is required");
 #ifdef __APPLE__
             // macOS: an open system message box runs none of wx's events, so no UI call reaches it. Its button is
             // pressed from this thread instead, in this process (ModalTracker.hpp, press_open_message_box).
@@ -211,16 +237,23 @@ void register_gui_tools(CommandCatalog& catalog)
         "browser launch goes through the app's one launcher, which refuses in this mode (link controls are not "
         "clicked at all). "
         "What a click leads to is still under the test copy's cuts: sends to printers, printer control, cloud "
-        "sign-in, downloads and browser launches are refused, and a file or folder picker is cancelled as it opens.",
-        object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")}}, {"ref"}),
+        "sign-in, downloads and browser launches are refused. A popup menu it opens waits for menu_choose, a file picker for "
+        "dialog_answer {path}. `button: \"right\"` sends a right-click instead: to a project_tile or nozzle_tile, a preset "
+        "list or any other element that shows a menu of its own (menu_list reads it); an element without one ignores it. "
+        "The 3D view's menu is canvas_click's.",
+        object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")},
+                       {"button", enum_prop({"left", "right"}, "The mouse button; default left")}},
+                      {"ref"}),
         [](const json& args, ToolContext& ctx) {
             const std::string  ref     = arg_string(args, "ref");
+            const bool         right   = arg_string(args, "button", "left") == "right";
             AutomationRuntime& runtime = ctx.runtime();
-            return ToolResult::ok(ctx.run_ui([&runtime, ref] {
+            return ToolResult::ok(ctx.run_ui([&runtime, ref, right] {
                 // With a dialog open the inspector keeps the click inside it; without one the target is in the
                 // main window, and a click there is a change like any other.
-                runtime.core().guard_input_target(runtime.modals().top() != nullptr);
-                return runtime.inspector().click(ref);
+                runtime.modals().require_not_held();
+                runtime.core().guard_input_target(runtime.modals().in_dialog());
+                return right ? runtime.inspector().right_click(ref) : runtime.inspector().click(ref);
             }));
         });
     click.group      = "The GUI";
@@ -276,7 +309,8 @@ void register_gui_tools(CommandCatalog& catalog)
             return ToolResult::ok(ctx.run_ui([&runtime, ref, value, commit] {
                 // As for a click: inside an open dialog the inspector keeps the change to that dialog; without one
                 // it is a change like any other.
-                runtime.core().guard_input_target(runtime.modals().top() != nullptr);
+                runtime.modals().require_not_held();
+                runtime.core().guard_input_target(runtime.modals().in_dialog());
                 return runtime.inspector().set_value(ref, value, commit);
             }));
         });

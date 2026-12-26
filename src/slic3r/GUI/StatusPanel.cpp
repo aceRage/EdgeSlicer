@@ -1,4 +1,5 @@
 #include "StatusPanel.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "FilamentCommands.hpp"
 
@@ -5368,7 +5369,7 @@ wxBoxSizer *ScoreDialog::get_photo_btn_sizer() {
         if (openFileDialog.ShowModal() == wxID_CANCEL) return;
 
         wxArrayString filePaths;
-        openFileDialog.GetPaths(filePaths);
+        AgentPicker::picked_paths(openFileDialog, filePaths);
         //wxArrayString filePaths_reduction;
         std::vector<std::pair<wxString, std::string>> local_path;
         for (int i = 0; i < filePaths.GetCount(); i++) { //It's ugly, but useful

@@ -1,4 +1,5 @@
 #include "PresetComboBoxes.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include <cstddef>
 #include <algorithm>
@@ -350,7 +351,7 @@ void PresetComboBox::enable_favorites(bool live)
             }
             wxMenu menu;
             FavoriteFilamentsUI::append_toggle_item(menu, key, m_favorites_kind);
-            PopupMenu(&menu);
+            popup_menu(this, &menu);
         });
     }
     if (live && !m_favorites_subscription) {

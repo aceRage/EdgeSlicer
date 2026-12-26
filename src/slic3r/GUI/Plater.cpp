@@ -1,4 +1,5 @@
 #include "Plater.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "slic3r/GUI/AgentPointer.hpp"
 #include "libslic3r/AgentTestMode.hpp"
@@ -5426,14 +5427,14 @@ wxWindow *Sidebar::make_filament_tool_button(int filament_idx)
         if (bundle != nullptr && !bundle->filament_nozzle_assignment_supported() && filament_sides_supported()) {
             wxMenu menu;
             append_filament_side_menu(&menu, size_t(filament_idx));
-            tool_btn->PopupMenu(&menu);
+            popup_menu(tool_btn, &menu);
             return;
         }
         // A single extruder with a nozzle rack (H3C): Auto / size / slot.
         if (bundle != nullptr && filament_single_rack_supported()) {
             wxMenu menu;
             append_filament_rack_menu(&menu, size_t(filament_idx));
-            tool_btn->PopupMenu(&menu);
+            popup_menu(tool_btn, &menu);
             return;
         }
         if (bundle == nullptr || !bundle->filament_nozzle_assignment_supported())
@@ -5449,7 +5450,7 @@ wxWindow *Sidebar::make_filament_tool_button(int filament_idx)
                 wxGetApp().CallAfter([this, filament_idx, t]() { set_filament_nozzle(size_t(filament_idx), int(t + 1)); });
             }, id);
         }
-        tool_btn->PopupMenu(&menu);
+        popup_menu(tool_btn, &menu);
     };
     tool_btn->Bind(wxEVT_BUTTON, [popup](wxCommandEvent &) { wxGetApp().CallAfter(popup); });
     tool_btn->Bind(wxEVT_RIGHT_DOWN, [popup](wxMouseEvent &) { wxGetApp().CallAfter(popup); });
@@ -6248,7 +6249,7 @@ void Sidebar::on_nozzle_tile_clicked(int index)
     }
     NozzleTileRow *row = p->m_nozzle_strip->tiles();
     const wxRect   r   = row->tile_rect(index);
-    row->PopupMenu(&menu, row->ScreenToClient(wxPoint(r.GetLeft(), r.GetBottom())));
+    popup_menu(row, &menu, row->ScreenToClient(wxPoint(r.GetLeft(), r.GetBottom())));
 }
 
 void Sidebar::edit_nozzle_tile(int index, double diameter, int volume_type)
@@ -8363,7 +8364,7 @@ void MixedFilamentConfigPanel::build_ui()
                 backing_choice->SetSelection(selection);
                 apply_changes();
             });
-            PopupMenu(&menu);
+            popup_menu(this, &menu);
         });
     };
 
@@ -9258,7 +9259,7 @@ void Sidebar::update_color_mix_panel()
             wxPoint pt{0, menu_btn->GetSize().GetHeight()};
             pt = menu_btn->ClientToScreen(pt);
             pt = wxGetApp().mainframe->ScreenToClient(pt);
-            wxGetApp().mainframe->PopupMenu(&menu, pt);
+            popup_menu(wxGetApp().mainframe, &menu, pt);
         });
 
         auto* cell = new wxBoxSizer(wxHORIZONTAL);
@@ -21532,15 +21533,21 @@ void Plater::priv::show_right_click_menu(Vec2d mouse_position, wxMenu *menu)
     // specified (even though the position is sane).
     position = wxDefaultPosition;
 #endif
-    // Edge: agent test mode: the menu's own loop would hold the canvas command that clicked (AgentPointer.hpp).
+    // Edge: agent test mode: the menu waits for an answer, so it opens once the canvas command that clicked is done
+    // (AgentPointer.hpp). The menus are the plater's own and stay.
     if (AgentPointer::input_active()) {
-        AgentPointer::menu_suppressed(menu == menus.plate_menu()                      ? "plate" :
-                                      menu == menus.default_menu()                    ? "empty_space" :
-                                      get_selection().is_single_full_object() ||
-                                      get_selection().is_single_full_instance()       ? "object" :
-                                      get_selection().is_single_volume_or_modifier()  ? "part" :
-                                                                                        "multi_selection");
-        return;
+        const char *name = menu == menus.plate_menu()                      ? "plate" :
+                           menu == menus.default_menu()                    ? "empty_space" :
+                           get_selection().is_single_full_object() ||
+                           get_selection().is_single_full_instance()       ? "object" :
+                           get_selection().is_single_volume_or_modifier()  ? "part" :
+                                                                             "multi_selection";
+        const wxWeakRef<Plater> plater(q);
+        if (AgentPointer::defer_menu(name, [plater, mouse_position, menu] {
+                if (plater.get() != nullptr)
+                    plater->p->show_right_click_menu(mouse_position, menu);
+            }))
+            return;
     }
     GLCanvas3D &canvas = *q->canvas3D();
     canvas.apply_retina_scale(mouse_position);
@@ -33894,7 +33901,7 @@ bool Plater::PopupMenu(wxMenu *menu, const wxPoint& pos)
     SuppressBackgroundProcessingUpdate sbpu;
     // When tracking a pop-up menu, postpone error messages from the slicing result.
     m_tracking_popup_menu = true;
-    bool out = wxGetApp().mainframe->PopupMenu(menu, pos);
+    bool out = popup_menu(wxGetApp().mainframe, menu, pos);
     m_tracking_popup_menu = false;
     if (! m_tracking_popup_menu_error_message.empty()) {
         // Don't know whether the CallAfter is necessary, but it should not hurt.

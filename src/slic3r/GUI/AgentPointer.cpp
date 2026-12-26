@@ -2,6 +2,8 @@
 
 #include "libslic3r/AgentTestMode.hpp"
 
+#include <utility>
+
 namespace Slic3r { namespace GUI { namespace AgentPointer {
 
 namespace {
@@ -11,7 +13,7 @@ struct Shared
     State       state;
     bool        engaged = false;
     bool        input   = false;
-    std::string menu;
+    DeferredMenu menu;
 };
 
 Shared& shared()
@@ -46,25 +48,25 @@ void begin_input()
     if (!AgentTestMode::enabled())
         return;
     shared().input = true;
-    shared().menu.clear();
+    shared().menu  = {};
 }
 
 void end_input() { shared().input = false; }
 
 bool input_active() { return shared().input && AgentTestMode::enabled(); }
 
-bool menu_suppressed(const std::string& menu)
+bool defer_menu(std::string name, std::function<void()> open)
 {
     if (!input_active())
         return false;
-    shared().menu = menu;
+    shared().menu = {std::move(name), std::move(open)};
     return true;
 }
 
-std::string take_suppressed_menu()
+DeferredMenu take_deferred_menu()
 {
-    std::string out;
-    out.swap(shared().menu);
+    DeferredMenu out = std::move(shared().menu);
+    shared().menu    = {};
     return out;
 }
 

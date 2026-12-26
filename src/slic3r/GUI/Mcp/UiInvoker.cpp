@@ -102,8 +102,9 @@ nlohmann::json UiInvoker::run(GuardClass guard, const std::string& tool, const s
                 error   = "The UI was recreated (language change) before the call ran; it was not run, so it is safe to retry";
                 not_run = true;
             } else if (guard == GuardClass::Mutate && g.modal) {
-                error   = "A modal dialog is open; answer it first (widget_list, dialog_answer)";
-                details = {{"dialogs", shared->open_dialogs ? shared->open_dialogs() : g.dialogs}};
+                const nlohmann::json dialogs = shared->open_dialogs ? shared->open_dialogs() : g.dialogs;
+                error   = open_dialog_message(dialogs);
+                details = {{"dialogs", dialogs}};
             } else if (guard == GuardClass::Mutate && !shared->running_tools.empty())
                 error = "Busy: " + shared->running_tools.front() + " is still running; only inspection and dialog tools can run now";
         }
@@ -198,9 +199,10 @@ void UiInvoker::require_mutate() const
     // are running in.
     if (m_shared->guards_on_ui) {
         const GuardState g = m_shared->guards_on_ui();
-        if (g.modal)
-            throw ToolFailure("A modal dialog is open; answer it first (widget_list, dialog_answer)",
-                              {{"dialogs", m_shared->open_dialogs ? m_shared->open_dialogs() : g.dialogs}});
+        if (g.modal) {
+            const nlohmann::json dialogs = m_shared->open_dialogs ? m_shared->open_dialogs() : g.dialogs;
+            throw ToolFailure(open_dialog_message(dialogs), {{"dialogs", dialogs}});
+        }
     }
     if (m_shared->running_tools.size() > 1)
         throw ToolFailure("Busy: " + m_shared->running_tools.front() +
@@ -226,6 +228,17 @@ void UiInvoker::shutdown()
 bool UiInvoker::is_shutdown() const { return m_shared->stopped; }
 
 nlohmann::json UiInvoker::open_dialogs() const { return m_shared->open_dialogs ? m_shared->open_dialogs() : nlohmann::json::array(); }
+
+std::string open_dialog_message(const nlohmann::json& dialogs)
+{
+    if (dialogs.is_array() && !dialogs.empty() && dialogs.back().is_object()) {
+        if (dialogs.back().value("menu", false))
+            return "A menu is open; pick an entry or dismiss it first (menu_list, menu_choose)";
+        if (dialogs.back().contains("picker"))
+            return "A file or folder picker is waiting; answer it first (dialog_answer {path}, or {button:\"cancel\"})";
+    }
+    return "A modal dialog is open; answer it first (widget_list, dialog_answer)";
+}
 
 bool topmost_dialog_is_native(const nlohmann::json& dialogs)
 {

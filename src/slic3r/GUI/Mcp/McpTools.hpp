@@ -28,6 +28,11 @@ const CommandCatalog& edge_commands();
 // ---- tool families (Tools/*.cpp) --------------------------------------------------------------
 void register_app_tools(CommandCatalog& catalog);  // The app: app_state, app_wait, app_log, app_quit
 void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer, widget_click, widget_set
+// The menus and pickers a test copy holds: menu_list, menu_choose.
+void register_held_tools(CommandCatalog& catalog);
+struct PickerInfo;
+// dialog_answer for the open file or folder picker (HeldTools.cpp): checks the path and hands it over.
+ToolResult answer_held_picker(ToolContext& ctx, const nlohmann::json& args, const PickerInfo& info);
 void register_view_tools(CommandCatalog& catalog); // The view: window_list, window_screenshot, view_set
 // Edge: the project, its objects and its plates.
 void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save, undo, redo

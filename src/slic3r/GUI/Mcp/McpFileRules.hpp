@@ -27,6 +27,7 @@ struct FileRefusal
 enum class FileUse {
     OpenProject, // project_open: a project file
     ImportModel, // project_import: a model file, read for its geometry
+    PickedFile,  // dialog_answer: any type but a program; the picker's own filters say which (McpPickerRules.hpp)
 };
 
 #ifdef _WIN32
@@ -61,6 +62,10 @@ FileRefusal check_export_gcode_name(const std::string& name, std::string& file_n
 // True when `name` (one path component, without its directory) is a Windows device name such as NUL, CON or COM1,
 // with or without an extension.
 bool is_device_name(const std::string& name);
+
+// True for a file name of a type the system runs or that starts something when opened (.exe, .bat, .ps1, .lnk, .url,
+// .sh, .app ...).
+bool is_program_name(const std::string& name);
 
 // A vendor id for preset_add_system, which uses it as a file and folder name under the app's resources and the data
 // folder's system folder. Taken only when it is, byte for byte, one of `known` (the ids vendor_list enumerates: the

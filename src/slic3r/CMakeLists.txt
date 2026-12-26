@@ -91,8 +91,13 @@ set(SLIC3R_GUI_SOURCES
     GUI/CameraPopup.hpp
     GUI/CameraUtils.cpp
     GUI/CameraUtils.hpp
+    GUI/AgentMenu.cpp
+    GUI/AgentMenu.hpp
+    GUI/AgentPicker.cpp
+    GUI/AgentPicker.hpp
     GUI/AgentPointer.cpp
     GUI/AgentPointer.hpp
+    GUI/AgentRegions.hpp
     GUI/CanvasInput.hpp
     GUI/ApplyTransformDialog.cpp
     GUI/ApplyTransformDialog.hpp
@@ -635,10 +640,13 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/McpEndpoint.cpp
     GUI/Mcp/McpEndpoint.hpp
     GUI/Mcp/McpTools.hpp
+    GUI/Mcp/MenuWalk.cpp
+    GUI/Mcp/MenuWalk.hpp
     GUI/Mcp/ModalTracker.cpp
     GUI/Mcp/ModalTracker.hpp
     GUI/Mcp/Tools/AppTools.cpp
     GUI/Mcp/Tools/GuiTools.cpp
+    GUI/Mcp/Tools/HeldTools.cpp
     GUI/Mcp/Tools/ObjectTools.cpp
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PresetTools.cpp
@@ -1552,6 +1560,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
     GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
     GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names
+    GUI/Mcp/Tools/HeldTools.cpp                   # short file-local names (refuse, given_paths, ...)
     GUI/Mcp/Tools/ObjectTools.cpp                 # short file-local names (objects_json, selected_objects)
     GUI/Mcp/Tools/PlateTools.cpp                  # short file-local names (plate_json, filament_density, pause)
     GUI/Mcp/Tools/PresetTools.cpp                 # short file-local names (preset_type, selection_json, unsaved_edits)

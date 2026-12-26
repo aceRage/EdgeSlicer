@@ -1,4 +1,5 @@
 #include "libslic3r/Technologies.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
@@ -6175,7 +6176,7 @@ void GUI_App::import_model(wxWindow *parent, wxArrayString& input_files) const
         file_wildcards(FT_MODEL), wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
 
     if (dialog.ShowModal() == wxID_OK)
-        dialog.GetPaths(input_files);
+        AgentPicker::picked_paths(dialog, input_files);
 }
 
 void GUI_App::import_zip(wxWindow* parent, wxString& input_file) const

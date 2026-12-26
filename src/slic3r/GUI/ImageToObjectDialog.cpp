@@ -1,4 +1,5 @@
 #include "ImageToObjectDialog.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include "GLCanvas3D.hpp"
 #include "GUI.hpp"
@@ -1018,7 +1019,7 @@ void ImageToObjectDialog::show_match_menu()
         // after the menu is closed, the filament changes rebuild the sidebar
         CallAfter([this, mode]() { match_filaments(mode); });
     });
-    PopupMenu(&menu, m_match_filaments->GetPosition() + wxPoint(0, m_match_filaments->GetSize().GetHeight()));
+    popup_menu(this, &menu, m_match_filaments->GetPosition() + wxPoint(0, m_match_filaments->GetSize().GetHeight()));
 }
 
 void ImageToObjectDialog::match_filaments(TraceFilamentMatch mode)
