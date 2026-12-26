@@ -564,6 +564,45 @@ class StartGuard(unittest.TestCase):
             self.assertFalse(portable.exists())
 
 
+@unittest.skipUnless(sys.platform == "win32", "--private-hub is Windows only")
+class PrivateHub(unittest.TestCase):
+    def test_a_new_or_empty_folder_gets_a_marker_naming_it(self):
+        with FakeProfileRoot() as fake:
+            for name in ("new", "empty"):
+                datadir = fake.scratch / name
+                if name == "empty":
+                    datadir.mkdir()
+                made = edge_mcp.private_hub_folder(str(datadir), str(fake.exe))
+                lines = (datadir / edge_mcp.PRIVATE_HUB_MARKER).read_text(encoding="utf-8").splitlines()
+                self.assertEqual(lines, [edge_mcp.PRIVATE_HUB_FIRST_LINE, str(made)])
+                (datadir / "EdgeSlicer.conf").write_text("{}", encoding="utf-8")
+                self.assertEqual(edge_mcp.private_hub_folder(str(datadir), str(fake.exe)), made)  # a second start
+
+    def test_the_marker_is_the_one_the_app_reads(self):
+        source = (Path(__file__).resolve().parents[2] / "src" / "common_func" / "PrivateHubGuard.hpp").read_text(encoding="utf-8")
+        self.assertIn('"%s"' % edge_mcp.PRIVATE_HUB_MARKER, source)
+        self.assertIn('"%s"' % edge_mcp.PRIVATE_HUB_FIRST_LINE, source)
+
+    def test_any_other_folder_is_refused_and_left_alone(self):
+        with FakeProfileRoot() as fake:
+            used = fake.scratch / "used"
+            used.mkdir()
+            (used / "EdgeSlicer.conf").write_text("{}", encoding="utf-8")
+            first, copied = fake.scratch / "first", fake.scratch / "copied"
+            edge_mcp.private_hub_folder(str(first), str(fake.exe))
+            copied.mkdir()
+            marker = (first / edge_mcp.PRIVATE_HUB_MARKER).read_bytes()
+            (copied / edge_mcp.PRIVATE_HUB_MARKER).write_bytes(marker)
+            for datadir in (used, copied, fake.profile, fake.appdata / "BambuStudio", fake.exe.parent / "data_dir"):
+                before = sorted(p.name for p in datadir.iterdir()) if datadir.exists() else None
+                out = datadir / "out"  # --out inside the folder must not make it either
+                code, _ = command(["start", "--exe", str(fake.exe), "--datadir", str(datadir), "--out", str(out),
+                                   "--private-hub", "--seed-printer"])
+                self.assertEqual(code, edge_mcp.EXIT_USAGE, msg=str(datadir))
+                self.assertEqual(sorted(p.name for p in datadir.iterdir()) if datadir.exists() else None, before, msg=str(datadir))
+            self.assertEqual((copied / edge_mcp.PRIVATE_HUB_MARKER).read_bytes(), marker)
+
+
 class SessionCalls(unittest.TestCase):
     def test_a_call_prints_the_reply_and_exits_with_0(self):
         with FakeCopy() as fake:

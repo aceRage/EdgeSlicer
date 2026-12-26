@@ -1941,6 +1941,9 @@ void PresetCollection::load_presets(
                         }
                         // Find a default preset for the config. The PrintPresetCollection provides different default preset based on the "printer_technology" field.
                         preset.config = default_preset.config;
+                        // A detached copy of a system filament saved with the id 2.x gave its parent.
+                        if (m_type == Preset::TYPE_FILAMENT)
+                            preset.filament_id = this->resolve_saved_filament_id(preset.filament_id, nullptr, config);
                     }
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " load preset: " << preset.name << " and filament_id: " << preset.filament_id << " and base_id: " << preset.base_id;
                     preset.config.apply(std::move(config));
@@ -3089,15 +3092,12 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
     Preset &preset = this->load_preset(path, new_name, std::move(cfg), select == LoadAndSelect::Always);
     preset.is_external = true;
     preset.version = file_version;
+    const Preset *parent = preset.inherits().empty() ? nullptr : this->find_preset2(preset.inherits(), false);
     if (!filament_id.empty())
-        preset.filament_id = filament_id;
-    else {
-        if (!inherits.empty()) {
-            Preset *parent = this->find_preset2(inherits, false);
-            if (parent)
-                preset.filament_id = parent->filament_id;
-        }
-    }
+        // A project saved with 2.x can hold the parent's setting_id here.
+        preset.filament_id = this->resolve_saved_filament_id(filament_id, parent, preset.config);
+    else if (parent)
+        preset.filament_id = parent->filament_id;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " " << preset.name << " filament_id: " << preset.filament_id << " base_id: " << preset.base_id;
     if (from_project) {
         preset.is_project_embedded = true;
@@ -3292,6 +3292,43 @@ bool PresetCollection::clone_presets_for_filament(Preset const *const &     pres
          }
         },
         force_rewritten);
+}
+
+std::string PresetCollection::resolve_filament_id(const std::string &id, const std::function<bool(const Preset &)> &in_scope) const
+{
+    if (id.empty())
+        return id;
+    const std::string *found     = nullptr;
+    bool               ambiguous = false;
+    for (const Preset &preset : m_presets) {
+        if (!preset.is_system || (preset.filament_id != id && preset.setting_id != id) || !in_scope(preset))
+            continue;
+        if (preset.filament_id == id)
+            return id;
+        if (preset.filament_id.empty())
+            continue;
+        if (found != nullptr && *found != preset.filament_id)
+            ambiguous = true;
+        found = &preset.filament_id;
+    }
+    return found == nullptr || ambiguous ? id : *found;
+}
+
+std::string PresetCollection::resolve_saved_filament_id(const std::string &id, const Preset *parent, const DynamicPrintConfig &config) const
+{
+    if (id.empty())
+        return id;
+    if (parent != nullptr && !parent->filament_id.empty() && (parent->filament_id == id || parent->setting_id == id))
+        return parent->filament_id;
+    const auto *printers = config.option<ConfigOptionStrings>("compatible_printers");
+    return resolve_filament_id(id, [printers](const Preset &preset) {
+        if (printers == nullptr || printers->values.empty())
+            return true;
+        const auto *own = preset.config.option<ConfigOptionStrings>("compatible_printers");
+        return own != nullptr && std::any_of(own->values.begin(), own->values.end(), [printers](const std::string &name) {
+            return std::find(printers->values.begin(), printers->values.end(), name) != printers->values.end();
+        });
+    });
 }
 
 std::map<std::string, std::vector<Preset const *>> PresetCollection::get_filament_presets() const

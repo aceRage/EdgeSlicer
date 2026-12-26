@@ -7371,6 +7371,33 @@ void GLCanvas3D::set_tooltip(const std::string& tooltip)
         m_tooltip.set_text(tooltip);
 }
 
+bool GLCanvas3D::move_changes_nothing() const
+{
+    if (m_model == nullptr || m_canvas_type == ECanvasType::CanvasAssembleView || m_selection.get_mode() != Selection::Instance)
+        return false;
+
+    const int object_count = static_cast<int>(m_model->objects.size());
+    // A prime tower is not an object: do_move() writes where it went into the settings.
+    for (unsigned int i : m_selection.get_volume_idxs()) {
+        const int object_idx = m_volumes.volumes[i]->object_idx();
+        if (object_idx < 0 || object_idx >= object_count)
+            return false;
+    }
+
+    AutoDropRule rule;
+    rule.sla = current_printer_technology() == ptSLA;
+    // Every instance, not only the selected ones: do_move() drops whichever of them floats.
+    std::set<std::pair<int, int>> done;
+    for (const GLVolume* v : m_volumes.volumes) {
+        const int object_idx = v->object_idx();
+        if (v->volume_idx() < 0 || object_idx < 0 || object_idx >= object_count || !done.emplace(object_idx, v->instance_idx()).second)
+            continue;
+        if (!auto_drop_undoes_move(*m_model->objects[object_idx], size_t(v->instance_idx()), v->get_instance_transformation().get_matrix(), rule))
+            return false;
+    }
+    return true;
+}
+
 void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_move, bool fix_flying_instances)
 {
     if (m_model == nullptr)

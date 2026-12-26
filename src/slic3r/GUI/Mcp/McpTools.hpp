@@ -57,6 +57,8 @@ void register_reach_tools(CommandCatalog& catalog);
 void register_sample_tools(CommandCatalog& catalog);
 // Edge: the pretend Bambu printer of a test copy (PretendPrinterTools.cpp): pretend_printer_load, _report, _state, _remove.
 void register_pretend_printer_tools(CommandCatalog& catalog);
+// Edge: the private phone hub of a test copy (PrivateHubTools.cpp): private_hub_state, _printers, _request.
+void register_private_hub_tools(CommandCatalog& catalog);
 // Edge: the app's own web pages (WebTools.cpp): web_list, web_read, web_click, web_set, web_scroll, web_wait.
 void register_web_tools(CommandCatalog& catalog);
 // Edge: the pointer in the 3D view (CanvasTools.cpp): canvas_state, canvas_click, canvas_drag.

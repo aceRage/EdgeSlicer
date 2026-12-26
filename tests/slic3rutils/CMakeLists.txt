@@ -75,6 +75,7 @@ add_executable(${_TEST_NAME}_tests
     hub_home_tests.cpp
     hub_mosaic_tests.cpp
     hub_handover_tests.cpp
+    private_hub_tests.cpp
     hub_quit_tests.cpp
     hub_pairing_tests.cpp
     web_load_retry_tests.cpp

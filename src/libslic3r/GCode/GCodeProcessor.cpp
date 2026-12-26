@@ -8,6 +8,7 @@
 #include "libslic3r/format.hpp"
 #include "GCodeProcessor.hpp"
 #include "ObjectBlockFans.hpp"
+#include "ObjectFilamentOverrides.hpp"
 #include "PreCoolingInjector.hpp"
 #include "LayerTimeSpread.hpp"
 #include "libslic3r/CostEstimate.hpp"
@@ -29,7 +30,10 @@
 #include <cctype>
 #include <cerrno>
 #include <charconv>
+#include <cstdio>
 #include <cstring>
+#include <limits>
+#include <map>
 #include <string>
 #include <system_error>
 
@@ -5118,10 +5122,14 @@ void GCodeProcessor::run_post_process()
             }
         }
 
+        float current_time() const { return m_times[Normal]; }
+
         // Insert the gcode lines required by the command cmd by backtracing into the cache
+        // not_before: no line goes in before this time.
         void insert_lines(const Backtrace& backtrace, const std::string& cmd,
             std::function<std::string(unsigned int, const std::vector<float>&)> line_inserter,
-            std::function<std::string(const std::string&)> line_replacer) {
+            std::function<std::string(const std::string&)> line_replacer,
+            float not_before = std::numeric_limits<float>::lowest()) {
             // Orca: find start pos by seaching G28/G29/PRINT_START/START_PRINT commands
             auto is_start_pos = [](const std::string& curr_cmd) {
                 return ascii_iequals(curr_cmd, "G28")
@@ -5135,7 +5143,7 @@ void GCodeProcessor::run_post_process()
             float last_time_insertion = 0.0f; // used to avoid inserting two lines at the same time
             for (int i = 0; i < backtrace.steps; ++i) {
                 const float backtrace_time_i = (i + 1) * time_step;
-                const float time_threshold_i = m_times[Normal] - backtrace_time_i;
+                const float time_threshold_i = std::max(m_times[Normal] - backtrace_time_i, not_before);
                 auto rev_it = m_lines.rbegin() + rev_it_dist;
                 auto start_rev_it = rev_it;
 
@@ -5506,8 +5514,24 @@ void GCodeProcessor::run_post_process()
     // change (start G-code), 1 = the first layer; both take the first-layer temperature.
     unsigned int current_layer_id = 0;
 
+    // EDGE: print by object with nozzle temperatures of the objects' own (ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG): what
+    // each filament prints at from here on, { other layers, first layer }. Empty on every other plate.
+    using ObjectTemperatures = std::map<size_t, std::pair<int, int>>;
+    ObjectTemperatures object_temperatures;
+    // The same for the layer printed now: an object's tags and first filament change come before its first layer.
+    ObjectTemperatures printed_temperatures;
+    // When each tool was put down, and what it had printed at.
+    struct PutDown
+    {
+        float               time;
+        std::pair<int, int> temperatures;
+    };
+    std::map<int, PutDown> put_down;
+    int                    current_tool = -1;
+
     // add lines M104 to exported gcode
-    auto process_line_T = [this, &export_lines, &current_layer_id](const std::string& gcode_line, const size_t g1_lines_counter, const ExportLines::Backtrace& backtrace) {
+    auto process_line_T = [this, &export_lines, &current_layer_id, &object_temperatures, &printed_temperatures, &put_down,
+                           &current_tool](const std::string& gcode_line, const size_t g1_lines_counter, const ExportLines::Backtrace& backtrace) {
         const std::string cmd = GCodeReader::GCodeLine::extract_cmd(gcode_line);
 
         int tool_number = -1;
@@ -5532,18 +5556,36 @@ void GCodeProcessor::run_post_process()
                     if (m_print != nullptr)
                         m_print->active_step_add_warning(PrintStateBase::WarningLevel::CRITICAL, warning);
                 }
+                // A tool that last printed at another temperature is not heated before it was put down.
+                float not_before = std::numeric_limits<float>::lowest();
+                const auto wanted = object_temperatures.find(filament_of_output_tool(unsigned(tool_number)));
+                if (wanted != object_temperatures.end()) {
+                    if (tool_number == current_tool)
+                        not_before = export_lines.current_time();
+                    else if (const auto last = put_down.find(tool_number); last != put_down.end() && last->second.temperatures != wanted->second)
+                        not_before = last->second.time;
+                }
+                if (current_tool != tool_number) {
+                    if (current_tool >= 0)
+                        if (const auto printed = printed_temperatures.find(filament_of_output_tool(unsigned(current_tool)));
+                            printed != printed_temperatures.end())
+                            put_down[current_tool] = { export_lines.current_time(), printed->second };
+                    current_tool = tool_number;
+                }
                 export_lines.insert_lines(
                     backtrace, cmd,
                     // line inserter
-                    [tool_number, this, &current_layer_id](unsigned int id, const std::vector<float>& time_diffs) {
+                    [tool_number, this, &current_layer_id, &object_temperatures](unsigned int id, const std::vector<float>& time_diffs) {
                         const size_t filament_number = filament_of_output_tool(unsigned(tool_number));
                         // Mixed first slab (review S3): a filament whose bed slab is extruded on this layer still
                         // prints its first layer.
                         auto phase = m_first_layer_phase_layers.find(unsigned(filament_number));
                         const bool first_layer_phase = current_layer_id <= 1 ||
                             (phase != m_first_layer_phase_layers.end() && phase->second.count(current_layer_id) != 0);
-                        const int temperature = int(! first_layer_phase ? m_extruder_temps_config[filament_number] :
-                                                                         m_extruder_temps_first_layer_config[filament_number]);
+                        int temperature = int(! first_layer_phase ? m_extruder_temps_config[filament_number] :
+                                                                   m_extruder_temps_first_layer_config[filament_number]);
+                        if (const auto own = object_temperatures.find(filament_number); own != object_temperatures.end())
+                            temperature = first_layer_phase ? own->second.second : own->second.first;
                         // Orca: M104.1 for XL printers, I can't find the documentation for this so I copied the C++ comments from
                         // Prusa-Firmware-Buddy here
                         /**
@@ -5585,7 +5627,8 @@ void GCodeProcessor::run_post_process()
                             }
                         }
                         return line;
-                    }
+                    },
+                    not_before
                 );
             }
         }
@@ -5682,8 +5725,18 @@ void GCodeProcessor::run_post_process()
                         while (!tag_line.empty() && (tag_line.back() == '\n' || tag_line.back() == '\r'))
                             tag_line.remove_suffix(1);
                         tag_line.remove_prefix(1);
-                        if (tag_line == reserved_tag(ETags::Layer_Change))
+                        if (tag_line == reserved_tag(ETags::Layer_Change)) {
                             ++current_layer_id;
+                            printed_temperatures = object_temperatures;
+                        }
+                        // "<tag><filament> S<other layers> I<first layer>"
+                        static const std::string temperature_tag(ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG);
+                        if (m_result.backtrace_enabled && gcode_line.compare(0, temperature_tag.size(), temperature_tag) == 0) {
+                            int filament = -1, other_layers = 0, first_layer = 0;
+                            if (std::sscanf(gcode_line.c_str() + temperature_tag.size(), "%d S%d I%d", &filament, &other_layers, &first_layer) == 3 &&
+                                filament >= 0 && other_layers > 0 && first_layer > 0)
+                                object_temperatures[size_t(filament)] = { other_layers, first_layer };
+                        }
                     }
                     // replace placeholder lines
                     bool processed = process_placeholders(gcode_line);

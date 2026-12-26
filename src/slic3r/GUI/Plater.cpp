@@ -11473,7 +11473,9 @@ void Sidebar::sync_ams_list()
     for (int i = 0; i < list.size(); ++i, ++iter) {
         auto & ams = iter->second;
         auto filament_id = ams.opt_string("filament_id", 0u);
-        ams.set_key_value("filament_changed", new ConfigOptionBool{res == wxID_YES || list2[i] != filament_id});
+        // The ids of the last sync can be the ones 2.x read from a slot it had set itself.
+        ams.set_key_value("filament_changed", new ConfigOptionBool{res == wxID_YES ||
+            wxGetApp().preset_bundle->bambu_filament_id(list2[i]) != filament_id});
         list2[i] = filament_id;
     }
 
@@ -11564,6 +11566,10 @@ int Sidebar::load_ams_snapshot(const std::string &preferred_dev_id, wxString &as
         return 0;
 
     pb->filament_ams_list = snap.trays;
+    for (auto &entry : pb->filament_ams_list)
+        if (auto *ids = entry.second.option<ConfigOptionStrings>("filament_id"))
+            for (std::string &id : ids->values)
+                id = pb->bambu_filament_id(id);
     p->ams_list_device    = dev_id;
     for (auto c : p->combos_filament)
         c->update();
@@ -11894,16 +11900,11 @@ void Sidebar::show_cfs_sync_dialog()
             const std::string base = CrealityPrintModel::normalize_filament_type(c.filament_type);
             fd.m_type              = base;
             fd.m_vendor            = c.vendor;
-            const std::string id   = CrealityPrintModel::match_filament_preset(refs, c.vendor, c.brand_name, base);
+            // The matched preset itself, not its filament_id: several Creality filaments share one id.
+            const CrealityPrintModel::FilamentPresetRef *match = CrealityPrintModel::match_filament_preset_ref(refs, c.vendor, c.brand_name, base);
             fd.m_name              = c.brand_name.empty() ? (c.vendor.empty() ? base : c.vendor + " " + base) : c.brand_name;
-            if (!id.empty()) {
-                for (const auto &r : refs) {
-                    if (r.filament_id == id || r.name == id) {
-                        fd.m_name = extract_base_filament_name(r.name);
-                        break;
-                    }
-                }
-            }
+            if (match != nullptr)
+                fd.m_name = extract_base_filament_name(match->name);
             if (!c.color_hex.empty())
                 fd.m_color = FilamentColor::FromColors({c.color_hex}, FilamentColorMode::Segment);
         }

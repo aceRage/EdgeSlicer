@@ -19,12 +19,16 @@
 
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/fstream.hpp>
+#include <boost/nowide/fstream.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -155,6 +159,7 @@ struct Sliced
     Print                                 print;
     Model                                 model;
     std::shared_ptr<GCodeProcessorResult> result = std::make_shared<GCodeProcessorResult>();
+    std::string                           gcode;
 
     void apply(const DynamicPrintConfig &cfg)
     {
@@ -168,6 +173,10 @@ struct Sliced
         print.process();
         const boost::filesystem::path path = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("supreach_%%%%-%%%%.gcode");
         print.export_gcode(path.string(), result.get(), nullptr);
+        {
+            boost::nowide::ifstream in(path.string(), std::ios::binary);
+            gcode.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
         boost::system::error_code ec;
         boost::filesystem::remove(path, ec);
     }
@@ -1094,4 +1103,211 @@ TEST_CASE("Printers whose nozzles all reach the same have no support reach", "[S
     cfg.set_deserialize_strict({ { "extruder_printable_area", "0x0,350x0,350x320,0x320#0x0,350x0,350x320,0x320" }, { "extruder_printable_height", "325,325" } });
     s.print.apply(s.model, cfg);
     CHECK_FALSE(SupportReach(s.print).active());
+}
+
+namespace {
+
+// The nozzle temperatures `filament` (0-based) lays each object's lines at above the first layers, objects told apart by
+// X (the first one is left of `split`). Read from the G-code: a Bambu printer's M104 / M109 names a physical nozzle, and its
+// filament change heats the next filament's to the P of M620.10 A1.
+struct Temperatures
+{
+    std::set<int> support, first_walls, second_walls, tower;
+};
+
+Temperatures printed_temperatures(const Sliced &s, int filament, double split)
+{
+    Temperatures             out;
+    const std::vector<int>   map      = s.map();
+    const std::vector<int>  &physical = s.print.config().physical_extruder_map.values;
+    std::map<int, int>       nozzle_temperature;
+    int                      current = -1, next_temperature = -1;
+    double                   x = 0., z = 0.;
+    std::string              feature;
+    auto nozzle_of = [&](int f) { return physical.at(size_t(map.at(size_t(f)) - 1)); };
+    auto word      = [](const std::string &line, char letter, double &value) {
+        const size_t at = line.find(std::string(" ") + letter);
+        if (at == std::string::npos)
+            return false;
+        value = std::atof(line.c_str() + at + 2);
+        return true;
+    };
+    std::istringstream in(s.gcode);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        double v = 0.;
+        if (line.rfind("; FEATURE: ", 0) == 0)
+            feature = line.substr(11);
+        else if (line.rfind("; Z_HEIGHT: ", 0) == 0)
+            z = std::atof(line.c_str() + 12);
+        line = line.substr(0, line.find(';'));
+        if (line.rfind("M620.10 A1", 0) == 0) {
+            if (word(line, 'P', v))
+                next_temperature = int(v);
+        } else if (line.size() > 1 && line[0] == 'T' && std::isdigit((unsigned char) line[1])) {
+            if (const int f = std::atoi(line.c_str() + 1); f < int(map.size())) {
+                current = f;
+                if (next_temperature > 0)
+                    nozzle_temperature[nozzle_of(f)] = next_temperature;
+                next_temperature = -1;
+            }
+        } else if (line.rfind("M104 ", 0) == 0 || line.rfind("M109 ", 0) == 0) {
+            double nozzle = current >= 0 ? nozzle_of(current) : -1;
+            word(line, 'T', nozzle);
+            if (word(line, 'S', v))
+                nozzle_temperature[int(nozzle)] = int(v);
+        } else if (line.rfind("G1 ", 0) == 0 || line.rfind("G2 ", 0) == 0 || line.rfind("G3 ", 0) == 0) {
+            const bool moves = word(line, 'X', x);
+            if (!moves || !word(line, 'E', v) || v <= 0. || current != filament || z < 0.5)
+                continue;
+            const int t = nozzle_temperature.count(nozzle_of(current)) != 0 ? nozzle_temperature[nozzle_of(current)] : -1;
+            if (feature.rfind("Support", 0) == 0)
+                out.support.insert(t);
+            else if (feature == "Prime tower")
+                out.tower.insert(t);
+            else if (feature == "Outer wall")
+                (x < split ? out.first_walls : out.second_walls).insert(t);
+        }
+    }
+    return out;
+}
+
+void set_change(ModelObject *object, int degrees, bool in_layers = false, int filament = 0)
+{
+    object->config.set("obj_nozzle_temperature_delta", degrees);
+    object->config.set("obj_temperature_change_in_layers", in_layers);
+    object->config.set("obj_override_filament", filament);
+}
+
+} // namespace
+
+TEST_CASE("Print by object: an object's nozzle temperature reaches its support in another object's filament",
+          "[SupportReach][ObjectFilamentOverrides][ObjectTemperatureSupport][GCode][slow]")
+{
+    const std::set<int> own{ 220 }, table{ 230 }, block{ 215 };
+    const bool          tower = GENERATE(false, true);
+    CAPTURE(tower);
+    Sliced       s;
+    ModelObject *guest = roof_on_leg(s.model, BESIDE_STRIP, 1, 1);
+    ModelObject *host  = add_object(s.model, "block", { { box(200, 150, 0, 16, 16, 5), 2 } });
+    DynamicPrintConfig cfg = machine_config(H2D, 2, "2,1", SPREAD + Settings{ { "print_sequence", "by object" }, { "nozzle_temperature_range_high", "240" },
+                                            { "enable_prime_tower", tower ? "1" : "0" }, { "prime_tower_per_object", tower ? "1" : "0" } });
+    for (const char *key : { "nozzle_temperature", "nozzle_temperature_initial_layer" })
+        for (int &t : cfg.option<ConfigOptionInts>(key)->values)
+            t = 220;
+    set_change(guest, 10);
+    s.apply(cfg);
+    s.export_gcode();
+    REQUIRE(support_lines(s).at(1).length > 10.); // some of the table's support is in the block's filament
+    Temperatures second = printed_temperatures(s, 1, 150.);
+    CHECK(second.support == table);
+    CHECK(second.second_walls == own);
+    CHECK(printed_temperatures(s, 0, 150.).first_walls == table);
+    CHECK(s.print.object_temperature_deltas().ignored.empty());
+
+    // The block gets a change of its own: each object keeps its own.
+    set_change(host, -5);
+    s.apply(cfg);
+    s.export_gcode();
+    second = printed_temperatures(s, 1, 150.);
+    CHECK(second.support == table);
+    CHECK(second.second_walls == block);
+
+    // Only for the block's filament.
+    set_change(guest, 10, false, 2);
+    s.apply(cfg);
+    s.export_gcode();
+    CHECK(printed_temperatures(s, 1, 150.).support == table);
+    CHECK(printed_temperatures(s, 1, 150.).second_walls == block);
+    CHECK(printed_temperatures(s, 0, 150.).first_walls == own);
+
+    // Nothing left of it.
+    set_change(guest, 0);
+    set_change(host, 0);
+    s.apply(cfg);
+    s.export_gcode();
+    CHECK(printed_temperatures(s, 1, 150.).support == own);
+    CHECK(printed_temperatures(s, 1, 150.).second_walls == own);
+}
+
+TEST_CASE("By layer: an object's nozzle temperature and its support in another object's filament",
+          "[SupportReach][ObjectFilamentOverrides][ObjectTemperatureSupport][GCode][slow]")
+{
+    using Ignored = ObjectTemperatureDeltas::Ignored;
+    const std::set<int> own{ 220 };
+    const bool          tower = GENERATE(false, true);
+    CAPTURE(tower);
+    Sliced s;
+    // Both nozzles reach the post's support: it goes to the filament the layer starts with, the block's on every other layer.
+    post_and_block(s.model, 64.);
+    ModelObject       *post = s.model.objects[0], *other = s.model.objects[1];
+    DynamicPrintConfig cfg = machine_config(H2D, 2, "1,2", { { "nozzle_temperature_range_high", "240" }, { "enable_prime_tower", tower ? "1" : "0" } });
+    for (const char *key : { "nozzle_temperature", "nozzle_temperature_initial_layer" })
+        for (int &t : cfg.option<ConfigOptionInts>(key)->values)
+            t = 220;
+    auto run = [&]() {
+        s.apply(cfg);
+        s.export_gcode();
+        REQUIRE(support_lines(s).count(1) == 1);
+        const Temperatures t = printed_temperatures(s, 1, 90.);
+        CHECK(t.tower == (tower ? own : std::set<int>()));
+        return t;
+    };
+    // Without the opt-in the support stays at the filament's temperature, and the notice says so.
+    set_change(post, 10);
+    Temperatures t = run();
+    CHECK(t.support == own);
+    CHECK(t.second_walls == own);
+    {
+        const std::vector<ObjectTemperatureDeltas::IgnoredEntry> &ignored = s.print.object_temperature_deltas().ignored;
+        REQUIRE(ignored.size() == 1);
+        CHECK(ignored.front() == ObjectTemperatureDeltas::IgnoredEntry{ Ignored::SharedByLayer, 1, 10, "post" });
+    }
+    CHECK(s.print.object_temperature_deltas().plate == std::map<unsigned int, int>{ { 0u, 10 } });
+
+    // With it: the object's temperature on its support only.
+    set_change(post, 10, true);
+    t = run();
+    CHECK(t.support == std::set<int>{ 230 });
+    CHECK(t.second_walls == own);
+    CHECK(s.print.object_temperature_deltas().ignored.empty());
+
+    // The same change on both objects: the whole plate, as before.
+    set_change(other, 10);
+    s.apply(cfg);
+    s.export_gcode();
+    t = printed_temperatures(s, 1, 90.);
+    CHECK(t.support == std::set<int>{ 230 });
+    CHECK(t.second_walls == std::set<int>{ 230 });
+    CHECK(s.print.object_temperature_deltas().plate == std::map<unsigned int, int>{ { 0u, 10 }, { 1u, 10 } });
+
+    // The block's own change on its own filament still works: the post's support takes nothing away and adds nothing to it.
+    set_change(other, -5);
+    s.apply(cfg);
+    s.export_gcode();
+    t = printed_temperatures(s, 1, 90.);
+    CHECK(t.support == std::set<int>{ 230 });
+    CHECK(t.second_walls == std::set<int>{ 215 });
+    CHECK(t.tower == (tower ? std::set<int>{ 215 } : std::set<int>()));
+    CHECK(s.print.object_temperature_deltas().plate == std::map<unsigned int, int>{ { 0u, 10 }, { 1u, -5 } });
+    CHECK(s.print.object_temperature_deltas().ignored.empty());
+    // Without the opt-in the post's support has the block's temperature.
+    set_change(post, 10);
+    s.apply(cfg);
+    s.export_gcode();
+    t = printed_temperatures(s, 1, 90.);
+    CHECK(t.support == std::set<int>{ 215 });
+    CHECK(t.second_walls == std::set<int>{ 215 });
+    CHECK(s.print.object_temperature_deltas().ignored.size() == 1);
+
+    // Support with a filament of its own object: nothing to say.
+    set_change(other, 0);
+    set_change(post, 10);
+    post->config.set("support_filament", 1);
+    post->config.set("support_interface_filament", 1);
+    s.apply(cfg);
+    s.export_gcode();
+    CHECK(s.print.object_temperature_deltas().ignored.empty());
+    CHECK(printed_temperatures(s, 0, 90.).support == std::set<int>{ 230 });
 }

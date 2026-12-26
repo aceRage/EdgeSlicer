@@ -665,6 +665,15 @@ public:
 
     std::map<std::string, std::vector<Preset const *>> get_filament_presets() const;
 
+    // EdgeSlicer 2.x gave a system filament its setting_id ("GFSA00", one preset for one printer) as filament_id, where
+    // the id inherited from its base ("GFA00", the material) belongs. Files and printers still hold such ids.
+    // Returns the filament_id `id` stands for among the system filaments `in_scope` accepts: `id` itself when one of
+    // them has it as its filament_id, when none knows it, or when it could stand for more than one filament.
+    // The scope matters: an old id of one vendor can be a real id of another.
+    std::string resolve_filament_id(const std::string &id, const std::function<bool(const Preset &)> &in_scope) const;
+    // The same for the id stored with a preset: its system parent decides, else the filaments for the same printers.
+    std::string resolve_saved_filament_id(const std::string &id, const Preset *parent, const DynamicPrintConfig &config) const;
+
     // Returns a loaded preset, returns true if an existing preset was selected AND modified from config.
     // In that case the successive filament loaded for a multi material printer should not be modified, but
     // an external preset should be created instead.

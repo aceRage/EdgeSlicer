@@ -651,6 +651,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PresetTools.cpp
     GUI/Mcp/Tools/PretendPrinterTools.cpp
+    GUI/Mcp/Tools/PrivateHubTools.cpp
     GUI/Mcp/Tools/ProjectTools.cpp
     GUI/Mcp/Tools/ReachTools.cpp
     GUI/Mcp/Tools/SampleTools.cpp
@@ -1193,6 +1194,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/WorkListPage.cpp
     Utils/WorkListPage.hpp
     Utils/HubHandover.hpp
+    Utils/PrivateHubRules.hpp
     Utils/HubQuit.hpp
     Utils/WebLoadRetry.hpp
     Utils/DevicePageLoad.hpp

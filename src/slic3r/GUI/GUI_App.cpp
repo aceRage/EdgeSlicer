@@ -3474,6 +3474,8 @@ int GUI_App::OnExit()
 
     // Ultra: drop this instance from the hub's list (the hub itself lives on).
     RemoteAccess::get().stop();
+    // ...except a test copy's own hub, which ends with it. Does nothing without one.
+    RemoteHub::PrivateHub::stop();
 
     stop_sync_user_preset();
     // Orca #17682: its threads read the app config and the plater, which ~GUI_App deletes before the updater.

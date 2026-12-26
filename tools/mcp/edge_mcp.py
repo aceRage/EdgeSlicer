@@ -497,6 +497,33 @@ def image_name(pid):
         kernel32.CloseHandle(handle)
 
 
+# ---- the private phone hub ----------------------------------------------------------------------
+
+# What the app looks for before it runs a phone hub of its own (src/common_func/PrivateHubGuard.hpp): the first line,
+# then the folder's own path, so that a copy of the folder does not count.
+PRIVATE_HUB_MARKER = "edge_mcp_private_hub.txt"
+PRIVATE_HUB_FIRST_LINE = "made by edge_mcp.py start --private-hub"
+
+
+def private_hub_folder(datadir, exe):
+    """Makes `datadir` a data folder a private hub may live in: a new or empty one gets the marker, one this made
+    before is used again. Raises ValueError for any other, and writes nothing then."""
+    if not IS_WINDOWS:
+        raise ValueError("--private-hub works on Windows only")
+    datadir = check_datadir(datadir, exe).resolve()
+    marker = datadir / PRIVATE_HUB_MARKER
+    if marker.is_file():
+        lines = marker.read_text(encoding="utf-8", errors="replace").splitlines()
+        if len(lines) >= 2 and lines[0] == PRIVATE_HUB_FIRST_LINE and Path(lines[1]).is_absolute() and _key(lines[1]) == _key(datadir):
+            return datadir
+        raise ValueError("--private-hub: %s is a copy of another data folder; name a new one" % datadir)
+    if datadir.exists() and (not datadir.is_dir() or any(datadir.iterdir())):
+        raise ValueError("--private-hub: %s was not made by edge_mcp.py start --private-hub; name a new folder" % datadir)
+    datadir.mkdir(parents=True, exist_ok=True)
+    marker.write_text("%s\n%s\n" % (PRIVATE_HUB_FIRST_LINE, datadir), encoding="utf-8", newline="\n")
+    return datadir
+
+
 def loopback(address):
     return address.startswith("127.") or address in ("::1", "0.0.0.0", "::")
 
@@ -516,6 +543,7 @@ class TestCopy:
         self.ended_by = ""
         self._tasks, self._wake, self._worker = [], threading.Condition(), None
         self._remote, self._images, self._sampling = {}, {}, False
+        self.private_hub = False
 
     # -- start --------------------------------------------------------------------------------
 
@@ -541,9 +569,13 @@ class TestCopy:
         command = ['"%s"' % self.exe, "--mcp", "--datadir", '"%s"' % self.datadir, "--no-hub"]
         if self.port:
             command += ["--mcp-port", str(self.port)]
+        if self.private_hub:
+            command.append("--private-hub")
         command += ['"%s"' % a if " " in a else a for a in self.args]
         env = dict(os.environ)
-        env["EDGESLICER_NO_HUB"] = "1"
+        env["EDGESLICER_NO_HUB"] = "1"  # also with a private hub: it is the app's --private-hub that allows that one
+        if self.private_hub:
+            env["EDGE_WORKLIST_NO_DISPATCH"] = "1"  # the hub's own switch: it hands no job to a window to send
         # Its own WebView2 folder in the scratch data folder. Without it this copy uses the copy's folder
         # (WebView2Copies/<install dir>), which the owner's own run of the same install also uses. WebView2 lets
         # a second process into a folder only with the same browser options, and ours differ (the switches
@@ -2947,6 +2979,12 @@ def command_stop(args):
 def command_start(args):
     """Starts a copy as `run` does and holds it: returns when the copy has ended. The copy's job object belongs to
     this process, so the copy ends with it whatever way this process ends."""
+    if args.private_hub:  # before anything is written, --out included: that may be inside the data folder
+        try:
+            private_hub_folder(args.datadir, args.exe)
+        except ValueError as err:
+            print("FAILED: %s" % err, flush=True)
+            return EXIT_USAGE
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     log_path = out / "run.log"
@@ -2971,6 +3009,7 @@ def command_start(args):
     except RuntimeError as err:
         log("FAILED: %s" % err)
         return EXIT_USAGE
+    copy.private_hub = args.private_hub
     note = session_file(copy.datadir)
     client, code, failed = None, None, False
     try:
@@ -3037,6 +3076,10 @@ def main(argv=None):
     b.add_argument("--seed-printer", action="store_true",
                    help="before the start, select the Snapmaker J1 system printer in the scratch data folder (a printer "
                         "with limits, no host)")
+    b.add_argument("--private-hub", action="store_true",
+                   help="give the copy a phone hub of its own, inside its process and on 127.0.0.1 only, so the Work "
+                        "List can be changed (private_hub_state, private_hub_printers, private_hub_request). --datadir "
+                        "must not exist yet, be empty, or have been made this way. Windows only")
     b.add_argument("--start-timeout", type=int, default=180)
     b.add_argument("--window", type=parse_window, default=WINDOW_DEFAULT, metavar="WxH",
                    help="the main window's size, set in the scratch data folder's EdgeSlicer.conf before the start "

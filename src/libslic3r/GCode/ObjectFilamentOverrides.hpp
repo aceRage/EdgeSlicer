@@ -244,6 +244,7 @@ public:
     static constexpr const char *TEMPERATURE_WAIT_TAG = "; OBJ_TEMPERATURE_WAIT ";
     // PR 5: "<tag><filament> S<temperature>", at the start of each copy of a case B plate for two nozzles: what the filament
     // prints at from here on. It stays in the G-code; the pre-heat of an idle nozzle (PreCoolingInjector) is made to it.
+    // On a tool changer with ooze prevention " I<first layer temperature>" follows, for GCodeProcessor's preheat lines.
     static constexpr const char *NOZZLE_TEMPERATURE_TAG = "; OBJ_NOZZLE_TEMPERATURE F";
     enum FanValue : size_t {
         FAN_MIN = 0, FAN_MAX, FAN_LAYER_TIME, FAN_AUX, FAN_OPTIONAL_AUX,

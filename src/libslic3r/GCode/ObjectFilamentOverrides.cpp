@@ -482,10 +482,15 @@ ObjectFilamentOverrideNotices collect_object_filament_override_notices(const Pri
             (v.slow_down_layer_time || v.slow_down_min_speed || v.dont_slow_down_outer_wall || v.slow_down_for_layer_cooling))
             add(Entry{ Kind::SlowdownConsistentLayerTime, name });
         // Design 7.2: a used delta is kept inside the filament's recommended range.
-        if (v.nozzle_temperature_delta)
-            for (unsigned int f : used) {
+        if (v.nozzle_temperature_delta) {
+            std::vector<unsigned int> heated = used;
+            for (unsigned int f : print.borrowed_support_filaments(*object))
+                if (v.applies_to(f))
+                    heated.push_back(f);
+            for (unsigned int f : heated) {
                 const int  delta   = *v.nozzle_temperature_delta;
-                const bool applied = deltas.plate.count(f) != 0 || deltas.by_object.count(f) != 0 ||
+                const auto plate   = deltas.plate.find(f);
+                const bool applied = (plate != deltas.plate.end() && plate->second == delta) || deltas.by_object.count(f) != 0 ||
                                      (deltas.in_layers.count(f) != 0 && v.temperature_change_in_layers);
                 if (!applied || f >= filaments)
                     continue;
@@ -512,6 +517,7 @@ ObjectFilamentOverrideNotices collect_object_filament_override_notices(const Pri
                     add(std::move(e));
                 }
             }
+        }
     }
     // PR 5: the deltas that were not used, with the reason.
     for (const ObjectTemperatureDeltas::IgnoredEntry &ignored : deltas.ignored) {
