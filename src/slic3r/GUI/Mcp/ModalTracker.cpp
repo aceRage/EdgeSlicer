@@ -126,7 +126,7 @@ FileRefusal purpose_refusal(const AgentPicker::Purpose& purpose)
 
 namespace {
 
-std::string utf8(const wxString& text) { return std::string(text.ToUTF8().data()); }
+std::string picker_text(const wxString& text) { return std::string(text.ToUTF8().data()); }
 
 const char* mode_name(PickerInfo::Mode mode)
 {
@@ -154,25 +154,25 @@ json picker_json(const PickerInfo& info)
 PickerInfo picker_info(wxDialog& dialog)
 {
     PickerInfo info;
-    info.title   = utf8(dialog.GetTitle());
+    info.title   = picker_text(dialog.GetTitle());
     info.purpose = AgentPicker::purpose();
     if (auto* folder = dynamic_cast<wxDirDialog*>(&dialog)) {
         info.mode      = PickerInfo::Mode::Folder;
-        info.message   = utf8(folder->GetMessage());
-        info.directory = folder->HasFlag(wxDD_MULTIPLE) ? std::string() : utf8(folder->GetPath());
+        info.message   = picker_text(folder->GetMessage());
+        info.directory = folder->HasFlag(wxDD_MULTIPLE) ? std::string() : picker_text(folder->GetPath());
         return info;
     }
     auto& file     = dynamic_cast<wxFileDialog&>(dialog);
     info.mode      = file.HasFdFlag(wxFD_SAVE) ? PickerInfo::Mode::Save : PickerInfo::Mode::Open;
     info.multiple  = file.HasFdFlag(wxFD_MULTIPLE);
-    info.message   = utf8(file.GetMessage());
-    info.directory = utf8(file.GetDirectory());
+    info.message   = picker_text(file.GetMessage());
+    info.directory = picker_text(file.GetDirectory());
     // GetFilename() answers nothing for a picker of several files, whose default name does not matter.
-    info.file_name = info.multiple ? std::string() : utf8(file.GetFilename());
+    info.file_name = info.multiple ? std::string() : picker_text(file.GetFilename());
     wxArrayString labels, patterns;
     wxParseCommonDialogsFilter(file.GetWildcard(), labels, patterns);
     for (std::size_t i = 0; i < patterns.size(); ++i)
-        info.filters.push_back({utf8(i < labels.size() ? labels[i] : patterns[i]), split_patterns(utf8(patterns[i]))});
+        info.filters.push_back({picker_text(i < labels.size() ? labels[i] : patterns[i]), split_patterns(picker_text(patterns[i]))});
     return info;
 }
 
@@ -182,7 +182,7 @@ bool give_answer(wxDialog& dialog, const PickerInfo& info, const std::vector<std
 {
     const wxString first = wxString::FromUTF8(paths.front().c_str());
     const auto     same  = [&paths](const wxString& got) {
-        return path_compare_key(path_from_utf8(utf8(got))) == path_compare_key(path_from_utf8(paths.front()));
+        return path_compare_key(path_from_utf8(picker_text(got))) == path_compare_key(path_from_utf8(paths.front()));
     };
     if (auto* folder = dynamic_cast<wxDirDialog*>(&dialog)) {
         folder->SetPath(first);
@@ -211,7 +211,7 @@ json ModalTracker::snapshot() const
             wxWindow* from = entry.hold->window.get();
             if (from != nullptr) {
                 menu["opened_by"] = {{"class", class_name(from)}};
-                if (const std::string label = utf8(wxStripMenuCodes(from->GetLabel())); !label.empty() && dynamic_cast<wxTextEntry*>(from) == nullptr)
+                if (const std::string label = picker_text(wxStripMenuCodes(from->GetLabel())); !label.empty() && dynamic_cast<wxTextEntry*>(from) == nullptr)
                     menu["opened_by"]["label"] = label;
             }
             out.push_back(std::move(menu));
@@ -219,8 +219,8 @@ json ModalTracker::snapshot() const
         }
         const wxClassInfo* info = entry.dialog->GetClassInfo();
         json               line{{"id", entry.serial},
-                                {"title", utf8(entry.dialog->GetTitle())},
-                                {"class", info != nullptr ? utf8(info->GetClassName()) : std::string()},
+                                {"title", picker_text(entry.dialog->GetTitle())},
+                                {"class", info != nullptr ? picker_text(info->GetClassName()) : std::string()},
                                 {"shown", entry.hold != nullptr || entry.dialog->IsShown()},
                                 {"native", entry.hold == nullptr && is_native_dialog(entry.dialog)},
                                 {"buttons", dialog_buttons(entry.dialog)}};
