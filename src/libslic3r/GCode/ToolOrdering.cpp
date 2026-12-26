@@ -2462,6 +2462,13 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         return result ? *result : LayeredNozzleGroupResult();
     }
 
+    // Before slicing (timed false) the window waits for the map: 0.1 to 0.25 s for the busiest plates, usually once or twice a decision.
+    ClusteringBudget budget;
+    if (!timed) {
+        budget.timeout_ms = 0;
+        budget.max_work   = 150'000'000;
+    }
+
     int master_extruder_id = print_config.master_extruder_id.value - 1;
     std::vector<int> ret(filament_nums, master_extruder_id);
 
@@ -2519,7 +2526,7 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         } else if (has_multiple_nozzle && mode == FilamentMapMode::fmmAutoForMatch &&
                    std::any_of(context.machine_info.machine_filament_info.begin(), context.machine_info.machine_filament_info.end(),
                                [](const auto& per_nozzle) { return !per_nozzle.empty(); })) {
-            ret = calc_filament_group_for_match_multi_nozzle(context);
+            ret = calc_filament_group_for_match_multi_nozzle(context, budget);
         } else {
             // Match mode with no machine filaments to match against (project or preset asks for
             // "Auto For Match", no AMS data on this PC) used to throw out of the slice; group for
@@ -2527,11 +2534,7 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
             if (has_multiple_nozzle && mode == FilamentMapMode::fmmAutoForMatch)
                 BOOST_LOG_TRIVIAL(warning) << "filament map: Auto For Match asked for but no AMS filament data is available; grouping for flush instead";
             FilamentGroup fg(context);
-            if (!timed) {
-                ClusteringBudget budget;
-                budget.timeout_ms = 0;
-                fg.set_clustering_budget(budget);
-            }
+            fg.set_clustering_budget(budget);
             if (!has_multiple_nozzle)
                 fg.get_custom_seq = create_custom_seq_function(print_config, false);
             ret = fg.calc_filament_group();
