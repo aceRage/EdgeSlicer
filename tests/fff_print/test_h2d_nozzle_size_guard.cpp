@@ -26,8 +26,9 @@ using Catch::Matchers::Contains;
 using Catch::Matchers::WithinAbs;
 
 // H2D or H2C with another nozzle size (or process) left than right. An automatic filament map is decided before the walls are
-// cut (test_filament_map_decision.cpp), so those plates slice. Where the grouping still prints a filament with a nozzle its
-// walls were not cut for, the plate is refused (grouped_extruder_mismatch, NozzleProcess.hpp).
+// cut (test_filament_map_decision.cpp), rack pins and reach included, so those plates slice. Where the grouping still prints a
+// filament with a nozzle its walls were not cut for (grouped_extruder_mismatch, NozzleProcess.hpp), or no map suits the pins
+// (Print::rack_pin_conflict_error), the plate is refused.
 // tests/recipes_h2d_grouping_faults.md, 6.
 
 namespace {
@@ -128,6 +129,15 @@ DynamicPrintConfig moving_config(const Printer &printer, const Nozzles &nozzles,
     return cfg;
 }
 
+// Filament 3 pinned to a rack nozzle, print by layer or by object.
+DynamicPrintConfig pinned_config(const Nozzles &nozzles, const Rack &rack, bool by_object, const std::vector<int> &saved_map = { 1, 2, 1 },
+                                 const std::string &mode = "Auto For Flush")
+{
+    DynamicPrintConfig cfg = moving_config(H2C, nozzles, mode, saved_map, rack);
+    cfg.set_deserialize_strict("print_sequence", by_object ? "by object" : "by layer");
+    return cfg;
+}
+
 void add_box(Model &model, double x, int filament)
 {
     TriangleMesh mesh = make_cube(16., 16., 2.);
@@ -166,9 +176,11 @@ Outcome slice(Print &print, const Model &model, const DynamicPrintConfig &cfg)
     print.is_BBL_printer() = true;
     print.apply(model, cfg);
     print.set_status_silent();
-    REQUIRE(print.validate().string.empty());
     const boost::filesystem::path path = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("size_%%%%-%%%%.gcode");
     Outcome                       out;
+    out.error = print.validate().string;
+    if (!out.error.empty())
+        return out;
     GCodeProcessorResult          result;
     try {
         print.process();
@@ -386,61 +398,170 @@ TEST_CASE("Nozzle Manual without rack pins: refused when the grouping moves a fi
     }
 }
 
-// Both nozzles of this H2C take a filament pinned to a 0.4 mm nozzle. The cut takes the left one (rack_pin_extruder), whatever
-// the map decided before the cut says, and the grouping follows the map.
-TEST_CASE("H2C: a filament pinned to a nozzle size both sides have is refused when the automatic map prints it on the right", "[NozzleSizeGuard][GCode]")
+// 312: only the right nozzle reaches the box. 4: only the left one. 160: both.
+const Rack PINNED_06{ "0.4,0.4,0.6", { 0., 0., 0.6 } };
+
+// A 0.6 mm rack pin leaves no room for another filament's 0.4 mm nozzle on the right, and the left nozzle does not reach that
+// one's part. By layer such a plate slices with a warning about the two sizes.
+TEST_CASE("H2C: by object a plate no map suits is refused with the part to move and the pin", "[NozzleSizeGuard][RackDecision][GCode]")
 {
-    // With a 0.6 mm nozzle in the rack the right nozzle's values are known only from a filament that was on it.
-    const std::string rack = GENERATE(std::string("0.4,0.4,0.4"), std::string("0.4,0.4,0.6"));
-    DYNAMIC_SECTION("rack " << rack)
+    const bool other_size = GENERATE(true, false);
+    const bool by_object  = GENERATE(true, false);
+    DYNAMIC_SECTION((other_size ? "another nozzle size" : "another process") << (by_object ? ", by object" : ", by layer"))
+    {
+        const Nozzles nozzles = other_size ? Nozzles{ { 0.2, 0.4 }, {}, {} } : Nozzles{ {}, {}, { "T2\nwall_loops = 4" } };
+        const auto    plate   = [](double first_x) {
+            Model model;
+            add_box(model, 4., 2);
+            add_box(model, first_x, 1);
+            add_box(model, 160., 3);
+            return model;
+        };
+        const Model held = plate(312.);
+        Print       print;
+        if (by_object)
+            for (int pass = 0; pass < 2; ++pass) {
+                const Outcome out = slice(print, held, pinned_config(nozzles, PINNED_06, true));
+                CHECK(print.filament_map_decided());
+                CHECK_THAT(out.error, Contains("Filament 1 has to print with the right nozzle (0.4 mm), because the left nozzle does not reach box2. "
+                                               "Filament 3 is pinned to a 0.6 mm rack nozzle"));
+                CHECK_THAT(out.error, Contains("Move it to where the left nozzle reaches, or remove the rack nozzle size of filament 3."));
+            }
+        else {
+            const Outcome out = slice(print, held, pinned_config(nozzles, PINNED_06, false));
+            CHECK(out.error == "");
+            CHECK(out.map == std::vector<int>{ 2, 1, 2 });
+            check_widths(out, { 0.42, other_size ? 0.22 : 0.42, 0.62 });
+        }
+        // Both ways out, in the same session.
+        const Outcome unpinned = slice(print, held, pinned_config(nozzles, { "0.4,0.4,0.6", {} }, by_object));
+        CHECK(unpinned.error == "");
+        REQUIRE(unpinned.map.size() == 3);
+        CHECK(unpinned.map[0] == 2);
+        CHECK(unpinned.map[1] == 1);
+        const double  left_width = other_size ? 0.22 : 0.42;
+        check_widths(unpinned, { 0.42, left_width, unpinned.map[2] == 2 ? 0.42 : left_width });
+        const Outcome moved = slice(print, plate(230.), pinned_config(nozzles, PINNED_06, by_object));
+        CHECK(moved.error == "");
+        CHECK(moved.map == std::vector<int>{ 1, 1, 2 });
+        check_widths(moved, { left_width, left_width, 0.62 });
+        if (!other_size)
+            CHECK(region_ints(print, "wall_loops") == std::map<int, int>{ { 1, 2 }, { 2, 2 }, { 3, 2 } });
+        // By hand the plate slices, but the job changes between two rack nozzle sizes.
+        const Outcome manual = slice(print, held, pinned_config(nozzles, PINNED_06, by_object, { 2, 1, 2 }, "Manual"));
+        CHECK(manual.error == "");
+        CHECK(manual.map == std::vector<int>{ 2, 1, 2 });
+        check_widths(manual, { 0.42, left_width, 0.62 });
+    }
+}
+
+TEST_CASE("H2C with nozzles that cut alike: a part only the right nozzle reaches beside a 0.6 rack pin", "[NozzleSizeGuard][RackDecision][GCode]")
+{
+    Model model;
+    add_box(model, 4., 2);
+    add_box(model, 312., 1);
+    add_box(model, 160., 3);
+    Print print;
+    // By object the pin used to move filament 1 to the left nozzle, 3 mm outside its reach.
+    CHECK_THAT(slice(print, model, pinned_config(SAME, PINNED_06, true, { 2, 1, 2 })).error, Contains("because the left nozzle does not reach box2"));
+    CHECK_FALSE(print.filament_map_decided());
+    // By layer such a plate slices with a warning about the two sizes.
+    CHECK(slice(print, model, pinned_config(SAME, PINNED_06, false, { 2, 1, 2 })).error == "");
+}
+
+TEST_CASE("H2C: a brim does not keep a filament on the rack beside a pin to another size", "[NozzleSizeGuard][RackDecision][GCode]")
+{
+    Model model;
+    add_box(model, 4., 2);
+    add_box(model, 304., 1); // the left nozzle reaches the box to X 325, but not its brim
+    add_box(model, 160., 3);
+    DynamicPrintConfig cfg = pinned_config({ { 0.2, 0.4 }, {}, {} }, PINNED_06, false);
+    cfg.set_deserialize_strict({ { "brim_type", "outer_only" }, { "brim_width", 8. } });
+    Print         print;
+    const Outcome out = slice(print, model, cfg);
+    CHECK(out.error == "");
+    CHECK(out.map == std::vector<int>{ 1, 1, 2 });
+}
+
+TEST_CASE("H2C: a filament pinned to a nozzle size both sides have is cut for the nozzle that prints it", "[NozzleSizeGuard][RackDecision][GCode]")
+{
+    const std::string      rack  = GENERATE(std::string("0.4,0.4,0.4"), std::string("0.4,0.4,0.6"));
+    const std::vector<int> saved = GENERATE(std::vector<int>{ 1, 2, 1 }, std::vector<int>{ 1, 1, 1 });
+    DYNAMIC_SECTION("rack " << rack << ", saved map " << saved[0] << saved[1] << saved[2])
     {
         const Nozzles four_walls{ {}, {}, { "T2\nwall_loops = 4" } };
         Model         model;
         add_box(model, 4., 2);
         add_box(model, 312., 1);
         add_box(model, 160., 3);
-        const Rack    pinned{ rack, { 0., 0., 0.4 } };
-        Print         print;
-        const Outcome out = slice(print, model, moving_config(H2C, four_walls, "Auto For Flush", { 1, 2, 1 }, pinned));
-        CHECK(print.filament_map_decided());
-        CHECK_THAT(out.error, Contains("Filament 3 was sliced with the process of the left nozzle, but the filament grouping prints it with "
-                                       "the right nozzle, which has another process. Set the filament map to manual"));
+        const Rack pinned{ rack, { 0., 0., 0.4 } };
+        Print      print;
+        for (const bool by_object : { false, true }) {
+            CAPTURE(by_object);
+            const Outcome out = slice(print, model, pinned_config(four_walls, pinned, by_object, saved));
+            CHECK(print.filament_map_decided());
+            CHECK(out.error == "");
+            CHECK(out.map == std::vector<int>{ 2, 1, 2 });
+            CHECK(region_ints(print, "wall_loops") == std::map<int, int>{ { 1, 4 }, { 2, 2 }, { 3, 4 } });
+        }
         CHECK(slice(print, model, moving_config(H2C, four_walls, "Manual", { 2, 1, 2 }, pinned)).error == "");
         CHECK(region_ints(print, "wall_loops") == std::map<int, int>{ { 1, 4 }, { 2, 2 }, { 3, 4 } });
     }
 }
 
-// A 0.6 mm rack pin keeps a filament for the right extruder's 0.4 mm nozzle off that extruder. By object the plate prints the
-// map this moves, which was not the one it was cut for.
-TEST_CASE("H2C by object: refused when a rack pin moves another filament after the cut", "[NozzleSizeGuard][GCode]")
+// Filaments 1 and 3 change cheaply, so the grouping would put them both on the right.
+TEST_CASE("H2C: a filament pinned to the left nozzle's size stays off a rack that prints another size", "[NozzleSizeGuard][RackDecision][GCode]")
 {
-    const bool other_size = GENERATE(true, false);
-    DYNAMIC_SECTION((other_size ? "another nozzle size" : "another process"))
+    const bool by_object = GENERATE(false, true);
+    DYNAMIC_SECTION((by_object ? "by object" : "by layer"))
     {
-        const Nozzles nozzles = other_size ? Nozzles{ { 0.2, 0.4 }, {}, {} } : Nozzles{ {}, {}, { "T2\nwall_loops = 4" } };
-        Model         model;
+        Model model;
         add_box(model, 4., 2);
-        add_box(model, 312., 1); // only the right nozzle reaches it
+        add_box(model, 312., 1);
         add_box(model, 160., 3);
-        const Rack         pinned{ "0.4,0.4,0.6", { 0., 0., 0.6 } };
-        DynamicPrintConfig cfg = moving_config(H2C, nozzles, "Auto For Flush", { 1, 2, 1 }, pinned);
-        cfg.set_deserialize_strict("print_sequence", "by object");
-        Print print;
-        for (int pass = 0; pass < 2; ++pass) {
+        Print         print;
+        const Outcome out = slice(print, model, pinned_config({ { 0.6, 0.4 }, {}, {} }, PINNED_06, by_object));
+        CHECK(out.error == "");
+        CHECK(out.map == std::vector<int>{ 2, 1, 1 });
+        check_widths(out, { 0.42, 0.62, 0.62 });
+    }
+}
+
+// The saved map had no filament on the right, so nothing showed what its process asks.
+TEST_CASE("H2C with several nozzle sizes in the rack: a filament moved to the right nozzle takes that nozzle's process", "[NozzleSizeGuard][RackDecision][GCode]")
+{
+    const std::vector<int> saved     = GENERATE(std::vector<int>{ 1, 1, 1 }, std::vector<int>{ 1, 2, 1 }, std::vector<int>{ 2, 2, 2 });
+    const bool             by_object = GENERATE(false, true);
+    DYNAMIC_SECTION("saved map " << saved[0] << saved[1] << saved[2] << (by_object ? ", by object" : ", by layer"))
+    {
+        Model model;
+        add_box(model, 4., 2);
+        add_box(model, 312., 1);
+        add_box(model, 160., 3);
+        const Rack unpinned{ "0.4,0.4,0.6", {} };
+        Print      print;
+        const auto check = [&](const Nozzles &nozzles, int left_loops, bool manual) {
+            CAPTURE(manual);
+            DynamicPrintConfig cfg = pinned_config(nozzles, unpinned, by_object, saved);
+            if (manual) // the plate's own map comes after the fill
+                cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "2,1,2" } });
             const Outcome out = slice(print, model, cfg);
-            CHECK(print.filament_map_decided());
-            CHECK_THAT(out.error, Contains(other_size ? "Filament 1 was sliced for the right nozzle (0.4 mm), but the filament grouping prints it "
-                                                        "with the left nozzle (0.2 mm). Set the filament map to manual" :
-                                                        "Filament 1 was sliced with the process of the right nozzle, but the filament grouping "
-                                                        "prints it with the left nozzle, which has another process. Set the filament map to manual"));
+            CHECK(out.error == "");
+            REQUIRE(out.map.size() == 3);
+            CHECK(out.map[0] == 2);
+            CHECK(out.map[1] == 1);
+            std::map<int, int> loops;
+            for (int f = 1; f <= 3; ++f)
+                loops[f] = out.map[size_t(f) - 1] == 2 ? 3 : left_loops;
+            CHECK(region_ints(print, "wall_loops") == loops);
+            return out;
+        };
+        for (const bool manual : { false, true }) {
+            check({ {}, {}, { "T2\nwall_loops = 3" } }, 2, manual);
+            // The 0.2 mm nozzle's own standard process has 4.
+            const Outcome out = check({ { 0.2, 0.4 }, {}, { "T2\nwall_loops = 3" } }, 4, manual);
+            check_widths(out, { 0.42, 0.22, out.map[2] == 2 ? 0.42 : 0.22 });
         }
-        // What the message asks for.
-        cfg = moving_config(H2C, nozzles, "Manual", { 2, 1, 2 }, pinned);
-        cfg.set_deserialize_strict("print_sequence", "by object");
-        const Outcome manual = slice(print, model, cfg);
-        CHECK(manual.error == "");
-        CHECK(manual.map == std::vector<int>{ 2, 1, 2 });
-        check_widths(manual, { 0.42, other_size ? 0.22 : 0.42, 0.62 });
     }
 }
 

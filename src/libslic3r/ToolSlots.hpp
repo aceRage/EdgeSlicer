@@ -21,6 +21,7 @@
 
 #include "PrintConfig.hpp"
 
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -175,7 +176,8 @@ bool has_used_rack_pins(const ConfigBase &config, const std::vector<unsigned int
 std::vector<bool> rack_pin_extruders(const ConfigBase &config, unsigned int filament_id);
 // The extruder 1-based `filament_id` prints its rack pin on when the filament map puts it on `map_extruder`: that one,
 // except under rack_pins_follow_grouping() when the filament is pinned: then the lowest extruder that can take the pin
-// (R2: the saved map plays no part), or `map_extruder` when none can.
+// (R2: the saved map plays no part), or `map_extruder` when none can. With an automatic map decided before the cut
+// (automatic_map_before_cut) `map_extruder` stays when it can take the pin: that is where the filament prints.
 size_t rack_pin_extruder(const ConfigBase &config, unsigned int filament_id, size_t map_extruder);
 // Rules P and P2, before the automatic grouping: bars each used (0-based) pinned filament from the extruders that cannot take
 // its pin (adds it to `unprintable[extruder]`); then, on an extruder its FORCED pins (one extruder can take them) put on
@@ -185,9 +187,29 @@ size_t rack_pin_extruder(const ConfigBase &config, unsigned int filament_id, siz
 std::string bar_rack_pin_extruders(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
                                    std::vector<std::set<int>> &unprintable);
 // R1: `map` (1-based extruder per filament, a plate grouped on its own map: print by object) with every used (0-based)
-// filament that the pin rules bar from its extruder moved to the lowest extruder they leave it. `map` unchanged unless
+// filament that the pin rules bar from its extruder moved to the lowest extruder they leave it. P2 moves none to an extruder
+// that does not reach what it prints (`out_of_reach`, 0-based filaments per extruder). `map` unchanged unless
 // rack_pins_follow_grouping() and a used filament is pinned.
-std::vector<int> rack_pin_filament_map(const ConfigBase &config, const std::vector<unsigned int> &used_filaments, std::vector<int> map);
+std::vector<int> rack_pin_filament_map(const ConfigBase &config, const std::vector<unsigned int> &used_filaments, std::vector<int> map,
+                                       const std::vector<std::set<int>> &out_of_reach = {});
+// The nozzle size every used (0-based) filament prints with that `map` (1-based) puts on `extruder`: its pin's, else the
+// extruder's own. Empty for an extruder without a rack.
+std::map<unsigned int, double> rack_sizes_on_extruder(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
+                                                      const std::vector<int> &map, size_t extruder);
+// Rule P2 broken by `map`: `filament` prints on `extruder` with `size`, although `pinned` can only print there with
+// `pinned_size` (0-based filaments). Something, as a rule the nozzles' reach, keeps the filament off the other extruder.
+struct RackPinConflict
+{
+    unsigned int filament;
+    size_t       extruder;
+    double       size;
+    unsigned int pinned;
+    double       pinned_size;
+};
+std::vector<RackPinConflict> rack_pin_conflicts(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
+                                                const std::vector<int> &map);
+// Whether 0-based `filament`, printing on `extruder`, has a rack pin that no other extruder can take.
+bool tied_to_rack_nozzle(const ConfigBase &config, unsigned int filament, size_t extruder);
 // Configuration errors of the rack keys (an extruder's nozzle_diameter missing from its rack, a pin no rack nozzle
 // has, a slot pin past the end of the rack), or empty.
 std::string validate_rack_nozzle_diameters(const PrintConfig &config, const std::vector<unsigned int> &used_filaments);

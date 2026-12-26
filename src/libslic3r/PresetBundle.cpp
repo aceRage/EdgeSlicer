@@ -4511,22 +4511,10 @@ void PresetBundle::fill_nozzle_processes(DynamicPrintConfig &out) const
     }
     if (!slot_missing.empty())
         out.set_key_value("nozzle_slot_process_missing", new ConfigOptionStrings(slot_missing));
-    const auto  *filament_opt = dynamic_cast<const ConfigOptionVectorBase *>(out.option("filament_diameter"));
-    const size_t filaments    = filament_opt != nullptr ? filament_opt->size() : 0;
-    std::vector<const DynamicPrintConfig *> filament_sources(filaments, nullptr);
-    for (size_t f = 0; f < filaments; ++f) {
-        const size_t      e  = nozzle_for_filament(out, unsigned(f + 1));
-        const std::string id = nozzle_filament_group_id(out, unsigned(f + 1)); // its rack size's tool, "" = the extruder's
-        filament_sources[f] = e < sources.size() ? sources[e] : nullptr;
-        if (id.empty())
-            continue;
-        for (size_t i = 0; i < slot_tools.size(); ++i)
-            if (nozzle_tool_entry_id(slot_tools[i]) == id) {
-                filament_sources[f] = slot_sources[i];
-                break;
-            }
-    }
-    fill_nozzle_process_slots(out, sources, &filament_sources);
+    std::vector<NozzleToolSource> rack_sources;
+    for (size_t i = 0; i < slot_tools.size(); ++i)
+        rack_sources.push_back({ nozzle_tool_entry_id(slot_tools[i]), slot_sources[i] });
+    fill_nozzle_process_slots(out, sources, nullptr, &rack_sources);
 }
 
 // ---- Per-nozzle process P8 ---------------------------------------------------------------------------------------
