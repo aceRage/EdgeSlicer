@@ -84,10 +84,11 @@ TEST_CASE("layer_command refuses what the slider greys or leaves out", "[McpLaye
     CHECK(code(Action::Add, CustomGCode::ToolChange, open_menu(), -1) == "invalid_argument");
 }
 
-TEST_CASE("layer_command takes the custom G-code the slider's box can hold", "[McpLayerCommand]")
+TEST_CASE("layer_command takes custom G-code up to its limit", "[McpLayerCommand]")
 {
     const auto with = [](const std::string& gcode) { return code(Action::Add, CustomGCode::Custom, open_menu(), 0, gcode); };
     CHECK(with("") == "invalid_argument");
+    CHECK(with(std::string(3000, 'G')) == ""); // more than the slider's box once held
     CHECK(with(std::string(kLayerGcodeMax, 'G')) == "");
     CHECK(with(std::string(kLayerGcodeMax + 1, 'G')) == "invalid_argument");
     CHECK(with(std::string("M1\0M2", 5)) == "invalid_argument");

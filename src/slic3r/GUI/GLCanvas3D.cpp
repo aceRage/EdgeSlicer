@@ -4497,6 +4497,9 @@ void GLCanvas3D::remove_curr_plate_all()
 
 void GLCanvas3D::update_plate_thumbnails()
 {
+    // Edge: the pictures are new, so the buttons are out of date even when the toolbar has drawn them already. During a
+    // frame they stay for the next idle event: the toolbar itself calls Plater::update(), which ends here, from its buttons.
+    m_sel_plate_toolbar.needs_rebuild = true;
     _update_imgui_select_plate_toolbar();
 }
 
@@ -10165,7 +10168,21 @@ void GLCanvas3D::_update_select_plate_toolbar_stats_item(bool force_selected) {
 bool GLCanvas3D::_update_imgui_select_plate_toolbar()
 {
     bool result = true;
-    if (!m_sel_plate_toolbar.is_enabled() || m_sel_plate_toolbar.is_render_finish) return false;
+    if (!m_sel_plate_toolbar.is_enabled()) return false;
+    // Edge: never while a frame is drawn (a dialog opened from a toolbar button runs the idle events there): the frame
+    // still holds the items and their textures.
+    if (is_frame_in_progress()) return false;
+
+    PartPlateList& plate_list = wxGetApp().plater()->get_partplate_list();
+    std::vector<PlateButtons::Button> plates;
+    for (int i = 0; i < plate_list.get_plate_count(); i++) {
+        const PartPlate* plate = plate_list.get_plate(i);
+        plates.push_back({plate != nullptr ? plate->id().id : 0, plate != nullptr && plate->thumbnail_data.is_valid()});
+    }
+    // Edge: is_render_finish alone kept the list of the first frame until the Preview was left, so a plate that was added
+    // or removed with the Preview open got no button, and the drawing met a list that was not the plates'.
+    if (m_sel_plate_toolbar.is_render_finish && !m_sel_plate_toolbar.needs_rebuild && !PlateButtons::is_stale(m_sel_plate_toolbar.m_item_plates, plates))
+        return false;
     // del_all_item() -> glDeleteTextures and generate_texture() -> glGenTextures; reached from
     // on_idle() and update_plate_thumbnails(), i.e. outside any render pass.
     if (!ensure_gl_ready()) return false;
@@ -10173,8 +10190,10 @@ bool GLCanvas3D::_update_imgui_select_plate_toolbar()
     _update_select_plate_toolbar_stats_item();
 
     m_sel_plate_toolbar.del_all_item();
+    m_sel_plate_toolbar.needs_rebuild = false;
+    if (m_sel_plate_toolbar.is_render_finish)
+        m_dirty = true;
 
-    PartPlateList& plate_list = wxGetApp().plater()->get_partplate_list();
     for (int i = 0; i < plate_list.get_plate_count(); i++) {
         IMToolbarItem* item = new IMToolbarItem();
         PartPlate* plate = plate_list.get_plate(i);
@@ -10187,6 +10206,7 @@ bool GLCanvas3D::_update_imgui_select_plate_toolbar()
         }
         m_sel_plate_toolbar.m_items.push_back(item);
     }
+    m_sel_plate_toolbar.m_item_plates = std::move(plates);
 
     m_sel_plate_toolbar.is_display_scrollbar = false;
     return result;
@@ -12439,32 +12459,22 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     PartPlateList& plate_list = wxGetApp().plater()->get_partplate_list();
     size_t         sliced_plates_cnt = 0; // ORCA make it accesable for other conditions
 
+    // Edge: the states are the plates' own, not the buttons': the plates can have changed since the buttons were made
+    // (_update_imgui_select_plate_toolbar() makes them anew at the next idle event).
+    std::vector<PlateButtons::PlateState> plate_states;
     for (int i = 0; i < plate_list.get_plate_count(); i++) {
-        if (i < m_sel_plate_toolbar.m_items.size()) {
-            if (i == plate_list.get_curr_plate_index() && !all_plates_stats_item->selected)
-                m_sel_plate_toolbar.m_items[i]->selected = true;
-            else
-                m_sel_plate_toolbar.m_items[i]->selected = false;
-
-            m_sel_plate_toolbar.m_items[i]->percent = plate_list.get_plate(i)->get_slicing_percent();
-
-            if (plate_list.get_plate(i)->is_slice_result_valid()) {
-                if (plate_list.get_plate(i)->is_slice_result_ready_for_print())
-                    m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICED;
-                else
-                    m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICE_FAILED;
-            }
-            else {
-                if (!wxGetApp().plater()->is_plate_sliceable(i))
-                    m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICE_FAILED;
-                else {
-                    if (plate_list.get_plate(i)->get_slicing_percent() < 0.0f)
-                        m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::UNSLICED;
-                    else
-                        m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICING;
-                }
-            }
-        }
+        PartPlate* plate = plate_list.get_plate(i);
+        const bool valid = plate->is_slice_result_valid();
+        // is_plate_sliceable() is not free: asked only for a plate without a result.
+        plate_states.push_back(PlateButtons::plate_state(valid, plate->is_slice_result_ready_for_print(),
+                                                         valid || wxGetApp().plater()->is_plate_sliceable(i), plate->get_slicing_percent()));
+    }
+    const int button_count = int(std::min(m_sel_plate_toolbar.m_items.size(), plate_states.size()));
+    for (int i = 0; i < button_count; i++) {
+        IMToolbarItem* item = m_sel_plate_toolbar.m_items[i];
+        item->selected      = i == plate_list.get_curr_plate_index() && !all_plates_stats_item->selected;
+        item->percent       = plate_states[i].percent;
+        item->slice_state   = plate_states[i].state;
     }
     if (m_sel_plate_toolbar.show_stats_item) {
         all_plates_stats_item->percent = 0.0f;
@@ -12485,8 +12495,8 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         else if (all_plates_stats_item->percent < 100.0f)
             all_plates_stats_item->slice_state = IMToolbarItem::SliceState::SLICING;
 
-        for (auto toolbar_item : m_sel_plate_toolbar.m_items) {
-            if(toolbar_item->slice_state == IMToolbarItem::SliceState::SLICE_FAILED) {
+        for (const PlateButtons::PlateState& plate_state : plate_states) {
+            if (plate_state.state == IMToolbarItem::SliceState::SLICE_FAILED) {
                 all_plates_stats_item->slice_state = IMToolbarItem::SliceState::SLICE_FAILED;
                 all_plates_stats_item->selected = false;
                 break;
@@ -12546,7 +12556,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f) * f_scale);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,   ImVec2(4.0f, 4.0f) * f_scale);
 
-    int item_count           = m_sel_plate_toolbar.m_items.size() + (m_sel_plate_toolbar.show_stats_item ? 1 : 0);
+    int item_count           = button_count + (m_sel_plate_toolbar.show_stats_item ? 1 : 0);
     float window_height_calc = (item_count * (button_height + (margin_size + button_margin) * 2.0f) + (item_count - 1) * ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y * 2.0f);
     bool  show_scroll        = m_sel_plate_toolbar.is_display_scrollbar && (window_height_calc > window_height_max);
     float scrollbar_size     = 10.0f * f_scale ;
@@ -12654,15 +12664,13 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         if (all_plates_stats_item->slice_state == IMToolbarItem::SliceState::UNSLICED || all_plates_stats_item->slice_state == IMToolbarItem::SliceState::SLICING) {
             float bar_current_perc_pos  = 0;
             float bar_total_perc_pos    = all_plates_stats_item->percent * (bar_size.x / 100.0f);
-            int   current_slicing_plate = 0;
             if (m_process->running()) {
-                for (int i = 0; i < total_plates_cnt; i++) {
-                    if (m_sel_plate_toolbar.m_items[i]->slice_state == IMToolbarItem::SliceState::SLICING) {
-                        current_slicing_plate = i;
-                        bar_current_perc_pos  = m_sel_plate_toolbar.m_items[i]->percent * (bar_size.x / total_plates_cnt / 100.0f);
-                    }
-                }
-                text_top = _u8L("Slicing") + ": " + std::to_string(current_slicing_plate + 1);
+                // Edge: looked up among all plates. This went over the first total_plates_cnt buttons, the number of plates
+                // with objects: past the end of a list that lacked a new plate, and short of a plate behind an empty one.
+                const PlateButtons::SlicingPlate slicing = PlateButtons::slicing_plate(plate_states, plate_list.get_curr_plate_index());
+                if (total_plates_cnt > 0)
+                    bar_current_perc_pos = slicing.percent * (bar_size.x / total_plates_cnt / 100.0f);
+                text_top = _u8L("Slicing") + ": " + std::to_string(slicing.plate + 1);
             } else {
                 text_top = _u8L("Slice all");
             }
@@ -12694,7 +12702,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         ImGui::SetWindowFontScale(1.2f);
     }
 
-    for (int i = 0; i < m_sel_plate_toolbar.m_items.size(); i++) {
+    for (int i = 0; i < button_count; i++) {
         IMToolbarItem* item = m_sel_plate_toolbar.m_items[i];
 
         // draw image

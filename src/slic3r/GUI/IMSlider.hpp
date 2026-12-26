@@ -152,6 +152,15 @@ public:
     // Does it as the menu does, with the same functions, after check_layer_command() on that menu. Like the menu it only
     // changes the slider's own marks: the next draw posts EVT_CUSTOMEVT_TICKSCHANGED, which puts them on the plate.
     Mcp::LayerCommandRefusal apply_layer_command(int layer, const Mcp::LayerCommand& command);
+    // The text field of the "Custom G-code" window. It has no limit: `text` grows with what is typed or pasted, and a text of
+    // any length from a project comes back whole.
+    static bool custom_gcode_field(std::string& text, const ImVec2& size);
+    // `text` as the field can hold it: ImGui has 16-bit characters here and puts U+FFFD for any other (an emoji) and for bytes
+    // that are no UTF-8. The field must be given this form: it counts the length before it replaces them, and would return
+    // the text with a zero byte behind it, or without its end.
+    static std::string custom_gcode_in_field(const std::string& text);
+    // What OK stores: the layer's own text, byte for byte, unless the one in the field was edited.
+    static const std::string& custom_gcode_to_store(const std::string& in_field, const std::string& of_layer);
 
 protected:
     bool can_add_to_layer() const { return m_draw_mode != dmSequentialFffPrint; }
@@ -163,7 +172,7 @@ protected:
     void correct_higher_value();
     bool horizontal_slider(const char* str_id, int* v, int v_min, int v_max, const ImVec2& size, float scale = 1.0);
     void render_go_to_layer_dialog(); //menu
-    void render_input_custom_gcode(std::string custom_gcode = ""); //menu
+    void render_input_custom_gcode(const std::string& custom_gcode); //menu
     void render_menu();
     void render_add_menu(); //menu
     void render_edit_menu(const TickCode& tick); //menu
@@ -261,7 +270,7 @@ private:
 
     std::vector<double> m_alternate_values;
 
-    char m_custom_gcode[1024] = { 0 }; //menu
+    std::string m_custom_gcode; //menu
     char m_layer_number[64] = { 0 }; //menu
 };
 
