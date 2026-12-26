@@ -82,7 +82,7 @@ json item_json(const CustomGCode::Item& item, const IMSlider* slider)
         out["filament"] = item.extruder;
         out["color"]    = item.color;
     }
-    if (item.type == CustomGCode::Custom || !item.extra.empty()) {
+    if (!item.extra.empty()) { // empty for a .gcode file: its reader keeps the kind and the layer only
         // Written by whoever made the project: any bytes.
         const std::string text = json::parse(json(item.extra).dump(-1, ' ', false, json::error_handler_t::replace)).get<std::string>();
         std::size_t       keep = std::min(text.size(), kListedGcode);

@@ -281,8 +281,8 @@ void register_project_tools(CommandCatalog& catalog)
         "file because the data folder has no such preset (its vendor is not installed, for example).\n"
         "A .gcode file (such as export_gcode writes) opens in the G-code viewer, in agent test mode only, by the same path rules and as a copy "
         "too: the reply has `gcode_viewer` true, `view` (the Preview's layers) and `file_settings`, whether the file's own settings are "
-        "selected as presets. The project on screen is closed for it, and also when the file turns out to hold no G-code (load_failed, after "
-        "the app's message is answered). view_set, "
+        "selected as presets. The project on screen is closed for it, and also when the file turns out to hold no G-code (load_failed, once "
+        "the app's message is closed: dialog_answer {button: \"close\"}). view_set, "
         "get_gcode_layers, get_gcode_text and plate_list read it; what works on a project is refused with gcode_viewer "
         "until project_new or project_open. It cannot be sent. `presets` does not apply.",
         object_schema({{"path", prop("string", "Full path of a local .3mf project file, or of a .gcode file.")},
