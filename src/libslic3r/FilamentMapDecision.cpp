@@ -32,6 +32,9 @@ constexpr size_t SHELL_LAYERS = 5;
 constexpr double TREE_SPREAD = 5.;
 // Colour paint reaches a little past the painted triangles in Z (the shells under a painted top), mm.
 constexpr double PAINT_Z_MARGIN = 0.4;
+// The window waits for the map: the work of the first search for it (ClusteringBudget::max_work, about a nanosecond a step).
+// The searches after it get less, so that all four a decision can need stay within about half a second.
+constexpr int64_t SEARCH_WORK = 150'000'000;
 
 // Something printed with the same filaments over a range of heights.
 struct Use
@@ -316,7 +319,7 @@ bool FilamentMapDecisionCache::Grouping::same_question(const Grouping &other) co
             count += nozzle.size();
         return count;
     };
-    return mode == other.mode && layers == other.layers && limits == other.limits && ams_count == other.ams_count &&
+    return mode == other.mode && max_work == other.max_work && layers == other.layers && limits == other.limits && ams_count == other.ams_count &&
            same_demands(supports, other.supports) && same_demands(brims, other.brims) && loaded(spools) == loaded(other.spools) &&
            !FilamentGroupUtils::machine_filaments_changed(spools, other.spools) && config.equals(other.config);
 }
@@ -589,18 +592,20 @@ std::vector<int> decide_filament_map(Print &print, const PrintConfig &config, Fi
 
     const std::vector<std::set<int>>              physical = print.get_physical_unprintable_filaments(used);
     const std::map<int, std::set<NozzleVolumeType>> volumes = print.get_filament_unprintable_flow(used);
-    const auto map_for = [&](const std::vector<std::set<int>> &limits) {
-        asked.limits = limits;
+    const auto map_for = [&](const std::vector<std::set<int>> &limits, int64_t max_work) {
+        asked.limits   = limits;
+        asked.max_work = max_work;
         for (const FilamentMapDecisionCache::Grouping &kept : cache.groupings)
             if (kept.same_question(asked))
                 return kept.map;
-        const auto group = [&](const std::vector<std::set<int>> &barred) {
-            return ToolOrdering::get_recommended_filament_maps(&print, use.layers, mode, physical, barred, volumes, {}, false);
+        const auto group = [&](const std::vector<std::set<int>> &barred, int64_t work) {
+            return ToolOrdering::get_recommended_filament_maps(&print, use.layers, mode, physical, barred, volumes, {}, work);
         };
-        MultiNozzleUtils::LayeredNozzleGroupResult grouping = group(limits);
+        MultiNozzleUtils::LayeredNozzleGroupResult grouping = group(limits, max_work);
         // Matched to the spools in the printer: a filament moved here could land where its spool is not.
         if (mode != FilamentMapMode::fmmAutoForMatch || !loaded)
-            grouping = regroup_to_reach(config, use.supports, use.brims, std::move(grouping), physical, limits, volumes, group);
+            grouping = regroup_to_reach(config, use.supports, use.brims, std::move(grouping), physical, limits, volumes,
+                                        [&](const std::vector<std::set<int>> &barred) { return group(barred, max_work / 2); });
         asked.map = grouping.get_extruder_map(false);
         asked.map.resize(filament_count, config.master_extruder_id.value);
         for (int &nozzle : asked.map)
@@ -620,10 +625,10 @@ std::vector<int> decide_filament_map(Print &print, const PrintConfig &config, Fi
     };
 
     std::vector<std::set<int>> limits = with_tower(use.out_of_reach, map_on_both_nozzles(used, filament_count));
-    std::vector<int>           map    = map_for(limits);
+    std::vector<int>           map    = map_for(limits, SEARCH_WORK);
     // The tower for that map can be another size.
     if (const std::vector<std::set<int>> again = with_tower(limits, map); again != limits)
-        map = map_for(again);
+        map = map_for(again, SEARCH_WORK / 2);
 
     std::string text;
     for (const int nozzle : map)

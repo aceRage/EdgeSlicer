@@ -520,9 +520,9 @@ public:
         const std::vector<std::set<int>>&                 geometric_unprintables,
         const std::map<int, std::set<NozzleVolumeType>>&  unprintable_volumes,
         const std::unordered_map<int, int>&               nozzle_status = {},
-        // False: the search for a map is limited by its work (ClusteringBudget::max_work) and not by the clock, so it is quick
-        // and finds the same map on every computer. Plates of many filaments and layers can get another map than timed.
-        bool                                              timed = true);
+        // Above 0: the search for a map is limited by its work (ClusteringBudget::max_work) and not by the clock, so it is quick
+        // and finds the same map on every computer. Plates of many filaments and layers can get another map than without.
+        int64_t                                           max_work = 0);
 
 private:
     // BBS

@@ -60,6 +60,8 @@ struct FilamentMapDecisionCache
         std::vector<std::vector<DynamicPrintConfig>> spools;
         std::vector<std::string>                     ams_count;
         FilamentMapMode                              mode { fmmAutoForFlush };
+        // The limit of the search (ClusteringBudget::max_work): with another one the map can be another.
+        int64_t                                      max_work { 0 };
         std::vector<int>                             map;
 
         bool same_question(const Grouping &other) const;

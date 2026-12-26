@@ -2427,7 +2427,7 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     const std::vector<std::set<int>>&                 geometric_unprintables,
     const std::map<int, std::set<NozzleVolumeType>>&  unprintable_volumes,
     const std::unordered_map<int, int>&               nozzle_status,
-    bool                                              timed)
+    int64_t                                           max_work)
 {
     using namespace FilamentGroupUtils;
     using namespace MultiNozzleUtils;
@@ -2462,11 +2462,10 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         return result ? *result : LayeredNozzleGroupResult();
     }
 
-    // Before slicing (timed false) the window waits for the map: 0.1 to 0.25 s for the busiest plates, usually once or twice a decision.
     ClusteringBudget budget;
-    if (!timed) {
+    if (max_work > 0) {
         budget.timeout_ms = 0;
-        budget.max_work   = 150'000'000;
+        budget.max_work   = max_work;
     }
 
     int master_extruder_id = print_config.master_extruder_id.value - 1;

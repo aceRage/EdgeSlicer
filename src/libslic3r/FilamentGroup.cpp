@@ -219,6 +219,7 @@ namespace Slic3r
     public:
         explicit EvaluationWork(const std::vector<std::vector<unsigned int>>& layers)
         {
+            m_layers = int64_t(layers.size());
             for (const auto& layer : layers) {
                 m_filaments += int64_t(layer.size());
                 // The order of a set of filaments is solved once for each filament it can start from: a few times at most.
@@ -229,7 +230,7 @@ namespace Slic3r
 
         int64_t of_map(const std::vector<int>& filament_nozzle_map, int k) const
         {
-            int64_t work = this->bookkeeping();
+            int64_t work = this->bookkeeping(k);
             std::vector<int> count(k);
             for (const auto& [filaments, solved] : m_sets) {
                 std::fill(count.begin(), count.end(), 0);
@@ -256,20 +257,20 @@ namespace Slic3r
                     work += double(solved) * k * chance * double(order_work(m));
                 }
             }
-            return this->bookkeeping() + int64_t(work);
+            return this->bookkeeping(k) + int64_t(work);
         }
 
         // A map worth looking at in a search for little purging: most filaments share a nozzle.
-        int64_t of_lopsided_map() const
+        int64_t of_lopsided_map(int k) const
         {
-            int64_t work = this->bookkeeping();
+            int64_t work = this->bookkeeping(k);
             for (const auto& [filaments, solved] : m_sets)
                 work += solved * order_work(int(filaments.size() * 2 + 2) / 3);
             return work;
         }
 
     private:
-        int64_t bookkeeping() const { return 5000 + 250 * m_filaments; }
+        int64_t bookkeeping(int k) const { return 5000 + 250 * m_filaments + 60 * std::max(0, k - 2) * m_layers; }
 
         // get_extruders_order(): 2^m * m^2 up to 20 filaments, greedy above.
         static int64_t order_work(int m)
@@ -279,6 +280,7 @@ namespace Slic3r
             return m <= 20 ? (int64_t(m) * m << m) * 8 / 5 : int64_t(m) * m * m;
         }
 
+        int64_t                                  m_layers{ 0 };
         int64_t                                  m_filaments{ 0 };
         std::map<std::vector<unsigned int>, int> m_sets;
     };
@@ -1179,7 +1181,7 @@ namespace Slic3r
         plan.by_enum = false;
         // Room for a few restarts of a few rounds of swaps each. The search itself stops when the work is done.
         const double maps = 9. * k * std::max(1, n - k);
-        fit([&](const EvaluationWork& work) { return maps * double(work.of_lopsided_map()); });
+        fit([&](const EvaluationWork& work) { return maps * double(work.of_lopsided_map(k)); });
         return plan;
     }
 
