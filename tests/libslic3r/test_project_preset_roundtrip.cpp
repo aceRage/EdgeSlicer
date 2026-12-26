@@ -513,6 +513,8 @@ TEST_CASE("Opening a project leaves the printer's own address and serial number 
         config.set_key_value("inherits", new ConfigOptionString(X1C));
         config.set_key_value("printer_settings_id", new ConfigOptionString(MY_X1C));
         set_identity(config, prefix);
+        // As reading the preset from its file does: "50x50" becomes "50x50/PNG".
+        PrintConfigDef::handle_legacy_composite(config);
         bundle->printers.load_preset(std::string(), MY_X1C, config);
         bundle->update_compatible(PresetSelectCompatibleType::Never);
         REQUIRE(bundle->printers.get_selected_preset_name() == MY_X1C);
