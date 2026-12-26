@@ -20,6 +20,7 @@
 #include <numeric>
 
 #include <boost/log/trivial.hpp>
+#include <tbb/parallel_for.h>
 
 namespace Slic3r {
 
@@ -58,10 +59,18 @@ Polygon projected_hull(const indexed_triangle_set &its, const Transform3d &trafo
     return Geometry::convex_hull(std::move(points));
 }
 
-Polygon projected_hull(const ModelVolume &volume, const Transform3d &object_trafo)
+const Polygon &projected_hull(const ModelVolume &volume, const Transform3d &object_trafo, FilamentMapDecisionCache &cache)
 {
-    const indexed_triangle_set &hull = volume.get_convex_hull().its;
-    return projected_hull(hull.vertices.empty() ? volume.mesh().its : hull, object_trafo * volume.get_matrix());
+    const Transform3d                        trafo = object_trafo * volume.get_matrix();
+    FilamentMapDecisionCache::VolumeOutline &kept  = cache.outlines[volume.id()];
+    if (kept.mesh != volume.mesh_ptr() || kept.convex_hull != volume.get_convex_hull_shared_ptr() || kept.trafo.matrix() != trafo.matrix()) {
+        const indexed_triangle_set &hull = volume.get_convex_hull().its;
+        kept.outline     = projected_hull(hull.vertices.empty() ? volume.mesh().its : hull, trafo);
+        kept.mesh        = volume.mesh_ptr();
+        kept.convex_hull = volume.get_convex_hull_shared_ptr();
+        kept.trafo       = trafo;
+    }
+    return kept.outline;
 }
 
 // The areas of each paint state of a volume, state 0 (not painted) first.
@@ -78,24 +87,24 @@ const std::vector<PaintedArea> &painted_areas(const ModelVolume &volume, const T
     kept.mesh            = volume.mesh_ptr();
     kept.trafo           = trafo;
     kept.areas.assign(std::max<size_t>(facets.size(), 1), {});
-    for (size_t state = 0; state < facets.size(); ++state) {
+    tbb::parallel_for(size_t(0), facets.size(), [&](size_t state) {
         const indexed_triangle_set &its = facets[state];
         if (its.indices.empty())
-            continue;
-        // get_facets() may keep vertices no triangle of this state uses.
-        std::vector<double> z(its.vertices.size());
+            return;
+        // get_facets() gives each state only the vertices its triangles use.
+        std::vector<double> z;
+        z.reserve(its.vertices.size());
         Points              points;
-        points.reserve(its.indices.size() * 3);
+        points.reserve(its.vertices.size());
+        for (const stl_vertex &v : its.vertices) {
+            const Vec3d p = trafo * v.cast<double>();
+            points.emplace_back(scaled<coord_t>(p.x()), scaled<coord_t>(p.y()));
+            z.push_back(p.z());
+        }
         std::vector<std::pair<double, double>> ranges;
         ranges.reserve(its.indices.size());
         for (const stl_triangle_vertex_indices &face : its.indices) {
-            double lo = std::numeric_limits<double>::max(), hi = std::numeric_limits<double>::lowest();
-            for (int i = 0; i < 3; ++i) {
-                const Vec3d p = trafo * its.vertices[size_t(face[i])].cast<double>();
-                points.emplace_back(scaled<coord_t>(p.x()), scaled<coord_t>(p.y()));
-                lo = std::min(lo, p.z());
-                hi = std::max(hi, p.z());
-            }
+            const auto [lo, hi] = std::minmax({ z[size_t(face[0])], z[size_t(face[1])], z[size_t(face[2])] });
             ranges.emplace_back(lo - PAINT_Z_MARGIN, hi + PAINT_Z_MARGIN);
         }
         std::sort(ranges.begin(), ranges.end());
@@ -106,7 +115,7 @@ const std::vector<PaintedArea> &painted_areas(const ModelVolume &volume, const T
             else
                 area.z.back().second = std::max(area.z.back().second, range.second);
         area.hull = Geometry::convex_hull(std::move(points));
-    }
+    });
     return kept.areas;
 }
 
@@ -122,7 +131,7 @@ public:
         const bool        unlimited = object.config().paint_depth_mode.value == pdmUnlimited;
         for (const ModelVolume *volume : object.model_object()->volumes)
             if (volume->is_model_part())
-                if (Polygon hull = projected_hull(*volume, trafo); !hull.empty())
+                if (const Polygon &hull = projected_hull(*volume, trafo, cache); !hull.empty())
                     append(m_outline, hull.points);
         m_hull = Geometry::convex_hull(m_outline);
         if (m_hull.empty())
@@ -136,7 +145,7 @@ public:
                 const double z_hi = std::min(double(part.bbox->max().z()), double(range.layer_height_range.second));
                 if (z_hi <= z_lo)
                     continue;
-                Polygons footprint{ projected_hull(*part.model_volume, trafo) };
+                Polygons footprint{ projected_hull(*part.model_volume, trafo, cache) };
                 if (part.parent >= 0)
                     footprint = intersection(footprint, Polygons{ m_hull });
                 if (footprint.empty() || footprint.front().empty())
@@ -330,11 +339,16 @@ PlannedFilamentUse plan_filament_use(const Print &print, FilamentMapDecisionCach
     for (const PrintObject *object : print.objects())
         objects.emplace_back(print, *object, *cache);
     // The areas of volumes that are gone.
-    for (auto it = cache->painted.begin(); it != cache->painted.end();)
-        it = std::any_of(print.objects().begin(), print.objects().end(), [&it](const PrintObject *object) {
-                 const auto &volumes = object->model_object()->volumes;
-                 return std::any_of(volumes.begin(), volumes.end(), [&it](const ModelVolume *v) { return v->id() == it->first; });
-             }) ? std::next(it) : cache->painted.erase(it);
+    std::set<ObjectID> present;
+    for (const PrintObject *object : print.objects())
+        for (const ModelVolume *volume : object->model_object()->volumes)
+            present.insert(volume->id());
+    const auto drop_gone = [&present](auto &kept) {
+        for (auto it = kept.begin(); it != kept.end();)
+            it = present.count(it->first) != 0 ? std::next(it) : kept.erase(it);
+    };
+    drop_gone(cache->painted);
+    drop_gone(cache->outlines);
 
     std::vector<unsigned int> used;
     for (const ObjectUses &object : objects)

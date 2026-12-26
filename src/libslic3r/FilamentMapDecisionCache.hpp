@@ -39,6 +39,16 @@ struct FilamentMapDecisionCache
     };
     std::map<ObjectID, PaintedVolume> painted;
 
+    // The outline of a volume from above; a round dense mesh has a hull as dense.
+    struct VolumeOutline
+    {
+        std::shared_ptr<const TriangleMesh> mesh;
+        std::shared_ptr<const TriangleMesh> convex_hull;
+        Transform3d                         trafo { Transform3d::Identity() };
+        Polygon                             outline;
+    };
+    std::map<ObjectID, VolumeOutline> outlines;
+
     // One grouping: everything it was made from, and the map.
     struct Grouping
     {
