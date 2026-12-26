@@ -16,6 +16,7 @@
 
 #include <wx/dialog.h>
 #include <wx/dirdlg.h>
+#include <wx/evtloop.h>
 #include <wx/filedlg.h>
 #include <wx/frame.h>
 #include <wx/menu.h>
@@ -183,6 +184,65 @@ TEST_CASE("Mcp: a menu held over another is answered first, and stopping lets bo
     wxFileDialog file(window.frame, "Open");
     CHECK(file.ShowModal() == wxID_CANCEL);
     CHECK(window.panel->drawn == 0);
+}
+
+// As in the app, whose main loop runs under every hold.
+TEST_CASE("Mcp: menus held under a main loop are let go and the main loop goes on", "[Mcp][Edge][held]")
+{
+    PlainWxApp                    wx_app;
+    AgentTestMode::ScopedForTests on;
+    ModalTracker                  modals;
+    Window                        window;
+    wxMenu                        outer, inner;
+    outer.Append(5111, "Outer");
+    inner.Append(5112, "Inner");
+
+    std::vector<std::string> order;
+    wxGUIEventLoop           main_loop;
+    once_held([&] {
+        once_held([&] {
+            once_held([&] {
+                CHECK(modals.holds() == 2);
+                CHECK(modals.release_holds() == 2);
+            });
+            popup_menu(window.panel, &inner);
+            order.push_back("inner");
+        });
+        popup_menu(window.panel, &outer);
+        order.push_back("outer");
+        once_held([&] {
+            order.push_back("main");
+            main_loop.ScheduleExit();
+        });
+    });
+    main_loop.Run();
+    CHECK(order == std::vector<std::string>{"inner", "outer", "main"});
+    CHECK_FALSE(modals.any_open());
+}
+
+TEST_CASE("Mcp: a held menu answered while a loop of another kind runs over it goes once that loop ends", "[Mcp][Edge][held]")
+{
+    PlainWxApp                    wx_app;
+    AgentTestMode::ScopedForTests on;
+    ModalTracker                  modals;
+    Window                        window;
+    wxMenu                        menu;
+    menu.Append(5121, "Entry");
+    int hits = 0;
+    menu.Bind(wxEVT_MENU, [&hits](wxCommandEvent&) { ++hits; });
+
+    once_held([&] {
+        wxGUIEventLoop other;
+        once_held([&] {
+            CHECK(modals.answer_menu(modals.top_serial(), "Entry"));
+            other.ScheduleExit();
+        });
+        other.Run();
+        CHECK(hits == 0); // the menu's opener has not had control back yet
+    });
+    popup_menu(window.panel, &menu);
+    CHECK(hits == 1);
+    CHECK_FALSE(modals.any_open());
 }
 
 TEST_CASE("Mcp: a file picker waits for a path and gives its opener that path", "[Mcp][Edge][held]")
