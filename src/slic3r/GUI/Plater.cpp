@@ -13404,6 +13404,9 @@ struct Plater::priv
     // asked for ended (Operations/RunStatus.hpp). Bookkeeping only: nothing here changes what slices or when.
     static constexpr size_t       kKeepSliceRuns = 1024;
     uint64_t                      project_revision {0};  // bumped by every change a slice result depends on
+    // The same without what changes nothing in the project (a selection, a setting set to the value it has), so that
+    // a plate that is not current stays known as checked while someone only clicks around.
+    uint64_t                      content_revision {0};
     uint64_t                      slice_request_seq {0}; // Slice plate / Slice all requests
     uint64_t                      slice_run_seq {0};     // background runs, and requests refused before one
     uint64_t                      slice_cancel_seq {0};  // cancel_slicing() calls
@@ -14455,6 +14458,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
             }
             set_plater_dirty(true);
             ++project_revision;
+            ++content_revision;
 
             preview->on_tick_changed(tick_event_type);
 
@@ -17473,6 +17477,7 @@ void Plater::priv::delete_all_objects_from_model()
 void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
 {
     ++project_revision;
+    ++content_revision;
     // As in Orca: the snapshot and load_current_presets() below can flip the aggregate dirty state
     // back and forth before it settles; coalesce those into one ProjectDirtyChanged.
     EDGE_LIFECYCLE_ONLY(ProjectDirtyStateManager::NotificationSuppressor dirty_notify_suppressor(dirty_state);)
@@ -18237,7 +18242,7 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         if (background_process.empty()) {
             process_validation_warning({});
             if (checked_plate != nullptr)
-                checked_plate->problems().clear(project_revision);
+                checked_plate->problems().clear(content_revision);
             q->sync_filament_temp_mixing_notification();
             q->sync_flow_ratio_zero_notification();
             q->sync_cold_plate_notification();
@@ -22638,6 +22643,8 @@ void Plater::priv::sync_model_wipe_tower_from_config()
 void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRedo::SnapshotType snapshot_type)
 {
     ++project_revision;
+    if (snapshot_modifies_project(snapshot_type) && (snapshot_name.empty() || snapshot_name.back() != '!'))
+        ++content_revision;
     if (m_prevent_snapshots > 0)
         return;
     assert(m_prevent_snapshots >= 0);
@@ -22793,6 +22800,7 @@ bool Plater::priv::up_to_date(bool saved, bool backup)
 void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator it_snapshot)
 {
     ++project_revision;
+    ++content_revision;
     // Make sure that no updating function calls take_snapshot until we are done.
     SuppressSnapshots snapshot_supressor(q);
 
@@ -31447,6 +31455,8 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
     bool bed_shape_changed = false;
     bool print_sequence_changed = false;
     t_config_option_keys diff_keys = p->config->diff(config);
+    if (!diff_keys.empty())
+        ++p->content_revision;
     for (auto opt_key : diff_keys) {
         if (opt_key == "filament_colour") {
             update_scheduled = true; // update should be scheduled (for update 3DScene) #2738
@@ -32474,7 +32484,7 @@ int Plater::select_plate(int plate_index, bool need_slice)
     PartPlate* const plate_left = p->partplate_list.get_curr_plate();
     // Whatever changed so far was checked for the plate that was current, unless a check is still to come.
     if (plate_left != nullptr && !is_background_process_update_scheduled())
-        plate_left->problems().confirm(p->project_revision);
+        plate_left->problems().confirm(p->content_revision);
     ret = p->partplate_list.select_plate(plate_index);
     if (!ret) {
         if (is_view3D_shown())
@@ -33187,6 +33197,7 @@ bool Plater::is_slicing_any() const
 }
 
 uint64_t Plater::project_revision() const { return p->project_revision; }
+uint64_t Plater::content_revision() const { return p->content_revision; }
 uint64_t Plater::slice_request_seq() const { return p->slice_request_seq; }
 
 bool Plater::slice_request_interrupted(uint64_t request_seq) const
@@ -33226,7 +33237,7 @@ void Plater::priv::note_validation(const StringObjectException& error, const std
         q->post_process_string_object_exception(processed);
         noted.push_back({false, processed.string, problem_target(warning)});
     }
-    plate->problems().set_validation({true, error.string, problem_target(error)}, std::move(noted), project_revision);
+    plate->problems().set_validation({true, error.string, problem_target(error)}, std::move(noted), content_revision);
 }
 
 void Plater::priv::note_plate_check(const char* name, bool error, const std::string& text)

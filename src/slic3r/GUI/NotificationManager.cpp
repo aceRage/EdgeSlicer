@@ -3090,6 +3090,8 @@ std::vector<NotificationManager::ShownButton> NotificationManager::URLDownloadNo
 std::vector<NotificationManager::ShownButton> NotificationManager::ExportFinishedNotification::shown_buttons() const
 {
 	std::vector<ShownButton> out = PopNotification::shown_buttons();
+	if (!m_eject_pending && !m_export_dir_path.empty()) // render_text() draws this link itself, not from m_hypertext
+		out.insert(out.begin(), ShownButton{"link", _u8L("Open Folder."), link_refusal(m_data.type, m_data.sub_msg_id)});
 	if (m_to_removable && !m_eject_pending)
 		out.push_back({"eject", _u8L("Eject"), "It ejects a drive"});
 	return out;

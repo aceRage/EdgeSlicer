@@ -59,7 +59,7 @@ public:
 
     // Whether the app has checked the plate since it exists.
     bool checked() const { return m_checked; }
-    // The project revision the plate was last known unchanged at.
+    // The content revision (Plater::content_revision) the plate was last known unchanged at.
     std::uint64_t revision() const { return m_revision; }
 
     const std::optional<PlateProblem>& validation_error() const { return m_validation_error; }

@@ -1122,6 +1122,7 @@ public:
         Ops::ProblemTarget target; // what `error` points at, as its notification's "Jump to" does
     };
     uint64_t                project_revision() const;
+    uint64_t                content_revision() const; // for PlateProblems::revision()
     uint64_t                slice_request_seq() const;
     // Whether a later request came while request `request_seq` was still slicing.
     bool                    slice_request_interrupted(uint64_t request_seq) const;
