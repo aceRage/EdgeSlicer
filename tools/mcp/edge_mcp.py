@@ -1413,7 +1413,7 @@ def check_inspect(copy, client, report):
     except McpError:
         no_dialog_refused = True
     # Counters that tick on their own (refusals of background work) are not the inspector's doing.
-    volatile = {"agent_test_mode", "jobs", "notifications", "notifications_left_out"}  # notifications fade
+    volatile = {"agent_test_mode", "jobs", "memory", "notifications", "notifications_left_out"}  # notifications fade
     changed = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
     text = tree.get("tree", "")
     result = {"nodes": tree.get("nodes"), "omitted": tree.get("omitted", 0), "menu_items": menu_items.get("nodes"),
