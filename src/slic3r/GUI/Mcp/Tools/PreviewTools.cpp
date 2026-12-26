@@ -206,8 +206,10 @@ void register_preview_tools(CommandCatalog& catalog)
 
             // The next draw posts the slider's event, and Plater's handler of it puts the marks on the plate.
             const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-            for (bool landed = false; !landed;) {
-                landed = ctx.observe_ui([revision = before["revision"].get<std::uint64_t>()]() -> json {
+            const std::uint64_t revision = before["revision"].get<std::uint64_t>();
+            bool                landed   = false;
+            while (!landed) {
+                const json seen = ctx.observe_ui([revision]() -> json {
                     Plater&     plater = ui_plater();
                     GLCanvas3D* canvas = plater.get_preview_canvas3D();
                     if (canvas != nullptr && canvas->get_gcode_viewer().get_layers_slider()->is_need_post_tick_event() && !GLCanvas3D::is_frame_in_progress()) {
@@ -216,7 +218,8 @@ void register_preview_tools(CommandCatalog& catalog)
                         return false;
                     }
                     return plater.project_revision() != revision;
-                }).get<bool>();
+                });
+                landed = seen.get<bool>();
                 if (!landed) {
                     if (ctx.cancelled())
                         fail("cancelled", "The call was stopped (job_cancel, or the app is closing)");
