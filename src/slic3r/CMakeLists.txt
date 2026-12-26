@@ -399,6 +399,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/IMSlider.hpp
     GUI/IMToolbar.cpp
     GUI/IMToolbar.hpp
+    GUI/PlateButtons.hpp
     GUI/InstanceCheck.cpp
     GUI/InstanceCheck.hpp
     GUI/Jobs/ArrangeJob.cpp

@@ -152,6 +152,9 @@ public:
     // Does it as the menu does, with the same functions, after check_layer_command() on that menu. Like the menu it only
     // changes the slider's own marks: the next draw posts EVT_CUSTOMEVT_TICKSCHANGED, which puts them on the plate.
     Mcp::LayerCommandRefusal apply_layer_command(int layer, const Mcp::LayerCommand& command);
+    // The text field of the "Custom G-code" window. It has no limit: `text` grows with what is typed or pasted, and a text of
+    // any length from a project comes back whole.
+    static bool custom_gcode_field(std::string& text, const ImVec2& size);
 
 protected:
     bool can_add_to_layer() const { return m_draw_mode != dmSequentialFffPrint; }
@@ -163,7 +166,7 @@ protected:
     void correct_higher_value();
     bool horizontal_slider(const char* str_id, int* v, int v_min, int v_max, const ImVec2& size, float scale = 1.0);
     void render_go_to_layer_dialog(); //menu
-    void render_input_custom_gcode(std::string custom_gcode = ""); //menu
+    void render_input_custom_gcode(const std::string& custom_gcode); //menu
     void render_menu();
     void render_add_menu(); //menu
     void render_edit_menu(const TickCode& tick); //menu
@@ -261,7 +264,7 @@ private:
 
     std::vector<double> m_alternate_values;
 
-    char m_custom_gcode[1024] = { 0 }; //menu
+    std::string m_custom_gcode; //menu
     char m_layer_number[64] = { 0 }; //menu
 };
 

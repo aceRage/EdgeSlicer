@@ -153,7 +153,7 @@ void register_preview_tools(CommandCatalog& catalog)
         "layer_command", L("Layer command"), "Plates",
         "Add, change or remove what happens at the start of a layer of the current plate, as the right-click menu of the "
         "Preview's layer slider does. In agent test mode only (not_test_mode). `action`:\n"
-        "- add, with `type`: pause; custom_gcode with `gcode` (1 to 1023 bytes, as the app's box takes); template (the "
+        "- add, with `type`: pause; custom_gcode with `gcode` (1 to " + std::to_string(kLayerGcodeMax) + " bytes; the app's own box has no limit); template (the "
         "printer's template_custom_gcode); filament_change with `filament` (1-based). A layer holds one (already_there).\n"
         "- change: another `gcode` for a custom_gcode, another `filament` for a filament_change.\n"
         "- remove: any of them. `type`, if given with change or remove, must be what is there (wrong_type).\n"
