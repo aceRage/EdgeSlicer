@@ -41,6 +41,7 @@ const CommandCatalog& edge_commands()
         register_reach_tools(*built);
         register_sample_tools(*built);
         register_web_tools(*built);
+        register_canvas_tools(*built);
         built->seal();
         return built;
     }();

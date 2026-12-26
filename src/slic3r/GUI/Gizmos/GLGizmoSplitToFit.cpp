@@ -2,6 +2,7 @@
 
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/CanvasInput.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/MsgDialog.hpp"
@@ -830,7 +831,7 @@ void GLGizmoSplitToFit::on_dragging(const UpdateData &data)
     }
     double pos = m_drag_start_pos + (t - m_drag_start_t);
     // Snap to 0.1 mm (Shift: 1 mm), inside the model.
-    const double snap = wxGetKeyState(WXK_SHIFT) ? 1. : 0.1;
+    const double snap = canvas_key_down(WXK_SHIFT) ? 1. : 0.1;
     pos               = snap * std::round(pos / snap);
     const double lo   = m_plan.model_bbox.min[a] + 0.1;
     const double hi   = m_plan.model_bbox.max[a] - 0.1;

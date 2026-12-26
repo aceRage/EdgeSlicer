@@ -2,6 +2,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "GUI_ObjectList.hpp"
+#include "CanvasInput.hpp"
 #include "SvgSplitDialog.hpp" // Load... of an .svg part
 #include "GUI_Factories.hpp"
 #include "SupportGroupsDialog.hpp"
@@ -5865,7 +5866,7 @@ bool ObjectList::check_last_selection(wxString& msg_str)
     if (!m_last_selected_item)
         return true;
 
-    const bool is_shift_pressed = wxGetKeyState(WXK_SHIFT);
+    const bool is_shift_pressed = canvas_key_down(WXK_SHIFT);
 
     /* We can't mix Volumes, Layers and Objects/Instances.
      * So, show information about it

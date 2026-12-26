@@ -93,6 +93,9 @@ public:
     Vec3d get_world_axis() const;
     // The selection's centre (the rotation pivot), not where a ring that follows the view is drawn.
     const Vec3d &get_center() const { return m_pivot; }
+    // Edge: where the ring is drawn, which is what a drag's angle and its snap regions are measured from.
+    const Vec3d &get_ring_center() const { return m_center; }
+    double       get_ring_radius() const { return m_radius; }
 
     // Edge: the ring's radius for a selection with this bounding sphere radius around `center`: the sphere plus
     // Offset, kept within a range on screen (GizmoViewSize.hpp). The Text / SVG handles use it for their arrows.
@@ -146,6 +149,7 @@ public:
     GLGizmoRotate3D(GLCanvas3D& parent, const std::string& icon_filename, unsigned int sprite_id, GizmoObjectManipulation* obj_manipulation);
 
     Vec3d get_rotation() const { return Vec3d(m_gizmos[X].get_angle(), m_gizmos[Y].get_angle(), m_gizmos[Z].get_angle()); }
+    const GLGizmoRotate& ring(int axis) const { return m_gizmos[size_t(axis)]; }
     void set_rotation(const Vec3d& rotation) { m_gizmos[X].set_angle(rotation.x()); m_gizmos[Y].set_angle(rotation.y()); m_gizmos[Z].set_angle(rotation.z()); }
 
     std::string get_tooltip() const override {

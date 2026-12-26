@@ -86,6 +86,8 @@ public:
     // their bake are either committed (one undo step for all of them, so the undo then removes
     // exactly that spray) or cancelled. Either way nothing is pending when the model is reloaded.
     void airbrush_flush_pending(bool commit);
+    // Edge: whether something is still waiting for its bake.
+    bool airbrush_pending() const;
     // Edge (fix/airbrush-keep-touchups): leaving the Airbrush for another painting tool bakes the
     // spray still waiting first (one undo step), so the other tool always works on baked paint.
     void airbrush_on_tool_switch(wchar_t old_tool, wchar_t new_tool);

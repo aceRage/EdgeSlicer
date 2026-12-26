@@ -869,14 +869,19 @@ bool GLGizmoMmuSegmentation::airbrush_cancel_pending()
 
 bool GLGizmoMmuSegmentation::on_airbrush_escape() { return airbrush_cancel_pending(); }
 
-void GLGizmoMmuSegmentation::airbrush_flush_pending(bool commit)
+bool GLGizmoMmuSegmentation::airbrush_pending() const
 {
     if (!m_airbrush)
+        return false;
+    AirbrushState &ab = *m_airbrush;
+    return ab.stroke_mesh >= 0 || ab.fill_mesh >= 0 || ab.baking() || ab.params_dirty || ab.any_needs_bake();
+}
+
+void GLGizmoMmuSegmentation::airbrush_flush_pending(bool commit)
+{
+    if (!airbrush_pending())
         return;
-    AirbrushState &ab  = *m_airbrush;
-    const bool     any = ab.stroke_mesh >= 0 || ab.fill_mesh >= 0 || ab.baking() || ab.params_dirty || ab.any_needs_bake();
-    if (!any)
-        return;
+    AirbrushState &ab = *m_airbrush;
     if (!commit) {
         airbrush_cancel_pending();
         return;

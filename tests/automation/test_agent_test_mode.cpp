@@ -212,7 +212,8 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
                                "plate_select", "plate_slice", "get_gcode_layers", "export_gcode", "job_cancel", "view_set", "vendor_list", "preset_add_system",
                                "preset_list", "preset_select", "settings_get", "settings_set",
                                "settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings",
-                               "skip_objects_sample", "web_list", "web_read", "web_click", "web_set", "web_scroll", "web_wait"})
+                               "skip_objects_sample", "web_list", "web_read", "web_click", "web_set", "web_scroll", "web_wait",
+                               "canvas_state", "canvas_click", "canvas_drag"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.
     for (const char* absent : {"dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_save_screenshot", "recording_",
@@ -449,6 +450,8 @@ TEST_CASE("Agent test mode: what only the running app reaches asks before it act
              Site{"GUI/NetworkTestDialog.cpp", "::test_telnet(", "refuse_host(server.ToStdString(), \"network test connection\")", "async_connect("},
              Site{"GUI/GUI_App.cpp", "int GUI_App::download_plugin(", "refuse(\"downloading a plug-in\")", "Http::get("},
              Site{"GUI/Widgets/WebView.cpp", "bool WebView::RunScriptForResult(", "AgentTestMode::enabled()", "->ExecuteScript("},
+             Site{"GUI/GLCanvas3D.cpp", "bool GLCanvas3D::agent_send_mouse(", "AgentTestMode::enabled()", "HandleWindowEvent("},
+             Site{"GUI/GLCanvas3D.cpp", "bool GLCanvas3D::agent_send_key(", "AgentTestMode::enabled()", "HandleWindowEvent("},
          }) {
         INFO(site.file << " " << site.function);
         boost::nowide::ifstream in((boost::filesystem::path(EDGE_SOURCE_DIR) / "src" / "slic3r" / site.file).string().c_str());
