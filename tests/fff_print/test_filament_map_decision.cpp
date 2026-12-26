@@ -447,6 +447,7 @@ TEST_CASE("The map decided before slicing is the one the grouping makes from the
     const DynamicPrintConfig cfg = plate_config(MIXED, 4, { 1 }, { { "flush_volumes_matrix", "0,100,500,200,300,0,250,600,150,400,0,350,450,120,220,0" } });
     Sliced                   s;
     s.slice(model, cfg);
+    REQUIRE(s.print.filament_map_decided());
     std::vector<std::vector<unsigned int>> layers;
     for (const LayerTools &layer : s.print.get_tool_ordering())
         layers.push_back(layer.extruders);
