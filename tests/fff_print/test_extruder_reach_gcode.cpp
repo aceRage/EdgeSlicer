@@ -19,9 +19,10 @@
 
 using namespace Slic3r;
 
-// Plates whose support, brim or skirt ends up where the nozzle that prints it cannot reach (H2D: the left nozzle
-// reaches X 0..325, the right one X 25..350). The objects themselves are fine, so no check before slicing stops them;
-// the finished G-code does. tests/recipes_h2d_grouping_faults.md, 2a to 2c.
+// Plates with support, a brim or a skirt in the strips only one nozzle reaches (H2D: the left nozzle reaches X 0..325,
+// the right one X 25..350). The objects themselves are fine, so no check before slicing stops them. Brims, skirts and
+// free support are laid within reach; support with a filament of its own on a manual map can still be out of reach, and
+// then the finished G-code stops the export. tests/recipes_h2d_grouping_faults.md, 2a to 2c.
 
 namespace {
 
@@ -88,8 +89,8 @@ void add_object(Model &model, const std::string &name, const TriangleMesh &mesh,
     object->add_instance();
 }
 
-// 2a: a post with a roof over the left strip (filament 1) and a block (filament 2). Filament 2's nozzle starts the
-// support layers it shares, so it lays support in the strip.
+// 2a: a post with a roof over the left strip (filament 1) and a block (filament 2). Support that has to be
+// printed with filament 2 on the right nozzle is out of its reach.
 void support_plate(Model &model)
 {
     TriangleMesh post = box(4, 150, 0, 6, 16, 5);
@@ -99,6 +100,9 @@ void support_plate(Model &model)
 }
 using Settings = std::vector<std::pair<std::string, std::string>>;
 const Settings SUPPORT{ { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_threshold_angle", "30" } };
+// Free support takes the filament whose nozzle reaches it. A filament chosen for it stays, and so does a manual map.
+const Settings SUPPORT_FILAMENT_2{ { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_threshold_angle", "30" },
+                                   { "support_filament", "2" }, { "support_interface_filament", "2" } };
 
 // 2b: a brim that reaches into the left strip.
 void brim_plate(Model &model)
@@ -160,44 +164,35 @@ using Catch::Matchers::Contains;
 
 TEST_CASE("H2D: support laid where its nozzle cannot reach stops the export", "[ExtruderReachCheck][GCode]")
 {
-    const std::string map = GENERATE(std::string(), std::string("1,2")); // automatic (it picks 1,2 as well) and manual
-    DYNAMIC_SECTION((map.empty() ? "automatic map" : "manual map"))
-    {
-        Print print;
-        Model model;
-        support_plate(model);
-        const Outcome out = export_plate(print, model, h2d_config(), SUPPORT, map);
-        CHECK_THAT(out.error, Contains("Filament 2 is assigned to the right nozzle, but part of the support of post is outside what that nozzle "
-                                       "can reach (X:25-350, Y:0-320, Z:0-325)"));
-        CHECK_THAT(out.error, !Contains("\n")); // one reason, one line
-        CHECK(out.object_id == print.objects().front()->id().id);
-        CHECK_FALSE(out.file_left);
-        CHECK(out.result->moves.empty());
-    }
+    Print print;
+    Model model;
+    support_plate(model);
+    const Outcome out = export_plate(print, model, h2d_config(), SUPPORT_FILAMENT_2, "1,2");
+    CHECK_THAT(out.error, Contains("Filament 2 is assigned to the right nozzle, but part of the support of post is outside what that nozzle "
+                                   "can reach (X:25-350, Y:0-320, Z:0-325)"));
+    CHECK_THAT(out.error, !Contains("\n")); // one reason, one line
+    CHECK(out.object_id == print.objects().front()->id().id);
+    CHECK_FALSE(out.file_left);
+    CHECK(out.result->moves.empty());
 }
 
-TEST_CASE("H2D: brim laid where its nozzle cannot reach stops the export on any plate", "[ExtruderReachCheck][GCode]")
+TEST_CASE("H2D: a brim is laid within reach, so the plate exports", "[ExtruderReachCheck][GCode]")
 {
     const std::string map = GENERATE(std::string(), std::string("2,1"));
     DYNAMIC_SECTION((map.empty() ? "automatic map" : "manual map"))
     {
-        std::string first_plate;
         for (const Vec3d &origin : { Vec3d(0., 0., 0.), Vec3d(420., -384., 0.) }) {
             Print print;
             Model model;
             brim_plate(model);
             const Outcome out = export_plate(print, model, h2d_config(), BRIM, map, origin);
-            CHECK_THAT(out.error, Contains("Filament 1 is assigned to the right nozzle, but part of the brim of near_strip is outside"));
-            CHECK_FALSE(out.file_left);
-            if (first_plate.empty())
-                first_plate = out.error;
-            else
-                CHECK(out.error == first_plate); // the numbers are the plate's own
+            CHECK(out.error == "");
+            CHECK(out.file_left);
         }
     }
 }
 
-TEST_CASE("H2D: a skirt its nozzle cannot reach stops the export", "[ExtruderReachCheck][GCode]")
+TEST_CASE("H2D: a skirt is laid within reach, so the plate exports", "[ExtruderReachCheck][GCode]")
 {
     const std::string map = GENERATE(std::string(), std::string("1,2"));
     DYNAMIC_SECTION((map.empty() ? "automatic map" : "manual map"))
@@ -206,9 +201,8 @@ TEST_CASE("H2D: a skirt its nozzle cannot reach stops the export", "[ExtruderRea
         Model model;
         skirt_plate(model);
         const Outcome out = export_plate(print, model, h2d_config(), SKIRT, map);
-        CHECK_THAT(out.error, Contains("Filament 1 is assigned to the left nozzle, but part of the skirt is outside"));
-        CHECK_THAT(out.error, Contains("set the skirt type to Per object"));
-        CHECK_FALSE(out.file_left);
+        CHECK(out.error == "");
+        CHECK(out.file_left);
     }
 }
 
@@ -227,6 +221,9 @@ TEST_CASE("H2D: the same plates export when every nozzle reaches what it prints"
             CHECK(extruder_reach_check_applies(print));
         };
         passes(support_plate, SUPPORT, "1,1");
+        passes(support_plate, SUPPORT, "1,2");
+        passes(support_plate, SUPPORT, "");
+        passes(support_plate, SUPPORT_FILAMENT_2, "");
         passes(brim_plate, BRIM, "1,2");
         passes(skirt_plate, { { "skirt_loops", "2" }, { "skirt_distance", "2" }, { "skirt_type", "perobject" } }, "1,2");
     }
