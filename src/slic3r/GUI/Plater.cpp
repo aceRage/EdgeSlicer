@@ -13404,8 +13404,8 @@ struct Plater::priv
     // asked for ended (Operations/RunStatus.hpp). Bookkeeping only: nothing here changes what slices or when.
     static constexpr size_t       kKeepSliceRuns = 1024;
     uint64_t                      project_revision {0};  // bumped by every change a slice result depends on
-    // The same without what changes nothing in the project (a selection, a setting set to the value it has), so that
-    // a plate that is not current stays known as checked while someone only clicks around.
+    // The same without the snapshots that change nothing in the project (a selection), so that a plate that is not
+    // current stays known as checked while someone only clicks around.
     uint64_t                      content_revision {0};
     uint64_t                      slice_request_seq {0}; // Slice plate / Slice all requests
     uint64_t                      slice_run_seq {0};     // background runs, and requests refused before one
@@ -31451,12 +31451,11 @@ void Plater::notify_filament_usage_changed()
 void Plater::on_config_change(const DynamicPrintConfig &config)
 {
     ++p->project_revision;
+    ++p->content_revision; // always: p->config, which the diff below looks at, has only some of the keys
     bool update_scheduled = false;
     bool bed_shape_changed = false;
     bool print_sequence_changed = false;
     t_config_option_keys diff_keys = p->config->diff(config);
-    if (!diff_keys.empty())
-        ++p->content_revision;
     for (auto opt_key : diff_keys) {
         if (opt_key == "filament_colour") {
             update_scheduled = true; // update should be scheduled (for update 3DScene) #2738
