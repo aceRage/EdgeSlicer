@@ -785,6 +785,11 @@ Print::ApplyStatus BackgroundSlicingProcess::apply(const Model &model, const Dyn
 			CostOverrides::apply(new_config, *CostOverrides::global(), &GUI::wxGetApp().preset_bundle->filaments,
 			                    &GUI::wxGetApp().preset_bundle->printers);
 	}
+	if (m_print->technology() == ptFFF) {
+		const auto plater = this->owner();
+		if (plater && !plater->only_gcode_mode())
+			plater->set_grouping_spools(*m_fff_print, new_config);
+	}
 	Print::ApplyStatus invalidated = m_print->apply(model, new_config);
 
 	// "Include filament prices in exported G-code" (Preferences, default off). Not a config key:

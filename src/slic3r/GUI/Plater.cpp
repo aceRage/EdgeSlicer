@@ -18730,6 +18730,71 @@ void Plater::ultra_auto_assemble()
     notify(NotificationManager::NotificationLevel::RegularNotificationLevel, msg);
 }
 
+// What the grouping matches filaments to: the spools loaded in the selected printer, per nozzle, and its AMS slots. Empty
+// when no multi-nozzle printer that fits the profile is selected, or it has no spools.
+struct GroupingSpools
+{
+    std::vector<std::vector<DynamicPrintConfig>> filaments;
+    std::vector<std::string>                     ams_count;
+};
+static GroupingSpools grouping_spools(DynamicPrintConfig full_config, size_t profile_nozzles)
+{
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+    if (!obj || !obj->is_multi_extruders())
+        return {};
+    int ec = 0;
+    if (!full_config.support_different_extruders(ec))
+        return {};
+    // The edited printer preset first: a Print only carries the map after its first apply, and a default [0] there would
+    // silently turn the conversion off.
+    std::vector<int> physical_extruder_map;
+    if (const auto* pem = full_config.option<ConfigOptionInts>("physical_extruder_map"))
+        physical_extruder_map = pem->values;
+    if (auto* pem = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionInts>("physical_extruder_map"))
+        physical_extruder_map = pem->values;
+    GroupingSpools spools;
+    spools.filaments = ultra_build_extruder_filament_info_from_ams(obj, physical_extruder_map, &spools.ams_count);
+    // "A live AMS" means an AMS with filaments in it: a machine whose AMS list is present but
+    // empty (fresh LAN connection, no spool data yet) produced one empty list per nozzle,
+    // which passed the size check and sent match mode an empty machine list - a hard
+    // "Empty ams filament in For-Match mode" slice error on the H2C (2026-09-06).
+    size_t loaded = 0;
+    for (const auto& v : spools.filaments)
+        loaded += v.size();
+    if (spools.filaments.empty())
+        return {};
+    if (spools.filaments.size() != profile_nozzles || loaded == 0) {
+        BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice SKIPPED: device nozzles=" << spools.filaments.size()
+                                   << " != profile nozzles=" << profile_nozzles << " (wrong device type for this profile)";
+        return {};
+    }
+    std::string acs;
+    for (const auto& s : spools.ams_count)
+        acs += "[" + s + "]";
+    BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice (config-bypass): match mode, " << spools.filaments.size()
+                               << " nozzles, " << loaded << " loaded filaments, ams_count=" << acs;
+    return spools;
+}
+
+void Plater::set_grouping_spools(Print &print, const DynamicPrintConfig &full_config)
+{
+    DynamicPrintConfig sized = full_config;
+    apply_nozzle_diameter_override(sized);
+    const auto  *diameters = sized.option<ConfigOptionFloats>("nozzle_diameter");
+    const size_t nozzles   = diameters != nullptr ? diameters->values.size() : 0;
+    if (!print.is_BBL_printer() || !automatic_map_before_cut(sized, nozzles))
+        return;
+    GroupingSpools spools = grouping_spools(std::move(sized), nozzles);
+    const bool     match  = !spools.filaments.empty();
+    if (print.get_ultra_ams_count() != spools.ams_count)
+        print.set_ultra_ams_count(match ? spools.ams_count : std::vector<std::string>());
+    if (print.get_ultra_force_match_mode() != match)
+        print.set_ultra_force_match_mode(match);
+    if (match)
+        print.set_extruder_filament_info(spools.filaments);
+}
+
 // Restart background processing thread based on a bitmask of UpdateBackgroundProcessReturnState.
 bool Plater::priv::restart_background_process(unsigned int state)
 {
@@ -18744,33 +18809,18 @@ bool Plater::priv::restart_background_process(unsigned int state)
     // matching multi-nozzle printer is selected, carry the live AMS filaments + slot budget + a force-match
     // flag on the Print; the grouping reads them. Any other case clears the flag so a re-slice reverts to
     // flush. The gcode filament_map write (Phase 6, proven safe) still happens.
+    // Not for a plate whose map apply() decided: it was decided with the spools of that moment (set_grouping_spools()).
     if (this->printer_technology == ptFFF && !this->background_process.empty()) {
-        if (Slic3r::Print* print = this->background_process.fff_print()) {
+        if (Slic3r::Print* print = this->background_process.fff_print(); print != nullptr && !print->filament_map_decided()) {
             print->set_ultra_force_match_mode(false);
             print->set_ultra_ams_count({});
-            DeviceManager* dev = wxGetApp().getDeviceManager();
-            MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
-            if (obj && obj->is_multi_extruders() && print->is_BBL_printer()) {
-                int ec = 0;
-                bool dual_nozzle_profile = const_cast<DynamicPrintConfig&>(print->full_print_config()).support_different_extruders(ec);
-                std::vector<std::string> ams_count;
-                // The edited printer preset, not print->config(): the Print only carries the map after
-                // its first apply, and a default [0] there would silently turn the conversion off.
-                std::vector<int> physical_extruder_map = print->config().physical_extruder_map.values;
-                if (auto* pem = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionInts>("physical_extruder_map"))
-                    physical_extruder_map = pem->values;
-                auto infos = ultra_build_extruder_filament_info_from_ams(obj, physical_extruder_map, &ams_count);
-                const size_t profile_nozzles = print->config().nozzle_diameter.values.size();
-                // "A live AMS" means an AMS with filaments in it: a machine whose AMS list is present but
-                // empty (fresh LAN connection, no spool data yet) produced one empty list per nozzle,
-                // which passed the size check and sent match mode an empty machine list - a hard
-                // "Empty ams filament in For-Match mode" slice error on the H2C (2026-09-06).
-                size_t loaded = 0; for (auto& v : infos) loaded += v.size();
-                if (dual_nozzle_profile && !infos.empty() && infos.size() == profile_nozzles && loaded > 0) {
+            if (print->is_BBL_printer()) {
+                const GroupingSpools spools = grouping_spools(print->full_print_config(), print->config().nozzle_diameter.values.size());
+                if (!spools.filaments.empty()) {
                     // Upstream Orca #17195: a changed inventory takes back the grouping steps, so a plate sliced
                     // before the spools changed is grouped again. Installed here, after apply(), where this fork
                     // reads the live AMS; an unchanged inventory or a first one leaves the slice alone.
-                    print->set_extruder_filament_info(infos);
+                    print->set_extruder_filament_info(spools.filaments);
                     if (print->install_pending_extruder_filament_info()) {
                         this->background_process.get_current_plate()->update_slice_result_valid_state(false);
                         if (preview != nullptr) {
@@ -18778,15 +18828,8 @@ bool Plater::priv::restart_background_process(unsigned int state)
                             preview->reload_print();
                         }
                     }
-                    print->set_ultra_ams_count(ams_count);
+                    print->set_ultra_ams_count(spools.ams_count);
                     print->set_ultra_force_match_mode(true);
-                    int total = 0; for (auto& v : infos) total += (int)v.size();
-                    std::string acs; for (auto& s : ams_count) acs += "[" + s + "]";
-                    BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice (config-bypass): match mode, " << infos.size()
-                                               << " nozzles, " << total << " loaded filaments, ams_count=" << acs;
-                } else if (dual_nozzle_profile && !infos.empty()) {
-                    BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice SKIPPED: device nozzles=" << infos.size()
-                                               << " != profile nozzles=" << profile_nozzles << " (wrong device type for this profile)";
                 }
             }
         }
