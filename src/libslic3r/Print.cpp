@@ -644,6 +644,9 @@ void Print::clear()
     m_object_tower_statistics.clear();
     m_tool_ordering_reach.clear();
     m_planned_unprintable_filaments.clear();
+    m_filament_map_decided = false;
+    m_decided_filament_map.clear();
+    m_filament_map_decision.reset();
     m_support_interface_temperatures = {};
     m_object_temperature_deltas      = {};
 }
@@ -3018,7 +3021,7 @@ static std::string prime_tower_reach_error(const Print &print, bool grouping_don
         return {};
     const PrintConfig &config = print.config();
     const FilamentMapMode mode = config.filament_map_mode.value;
-    if ((!grouping_done && mode != fmmManual && mode != fmmNozzleManual) || !print.has_wipe_tower())
+    if ((!grouping_done && mode != fmmManual && mode != fmmNozzleManual && !print.filament_map_decided()) || !print.has_wipe_tower())
         return {};
     // Print by object with several objects builds no tower.
     if (config.print_sequence == PrintSequence::ByObject && print.objects().size() > 1)
@@ -3167,7 +3170,7 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
     // so this is only a warning (the tower outline is an estimate too). A manual grouping names the nozzles,
     // and prime_tower_reach_error() makes it an error for the ones that cannot reach the tower.
     const FilamentMapMode map_mode = config.filament_map_mode.value;
-    if (warning && !convex_hulls_temp.empty() && map_mode != fmmManual && map_mode != fmmNozzleManual) {
+    if (warning && !convex_hulls_temp.empty() && map_mode != fmmManual && map_mode != fmmNozzleManual && !print.filament_map_decided()) {
         const ExtruderAreas areas = print.get_extruder_areas();
         if (areas.multi() && areas.has_exclusive_regions()) {
             const ExtruderAreas world = translate_extruder_areas(areas, Vec2d(plate_origin(0), plate_origin(1)));
@@ -3339,9 +3342,11 @@ static std::string extruder_reach_error(const Print &print, const ModelObject **
     }
 
     // Print by object with several objects skips the filament grouping, so the filament_map the settings carry
-    // is what the G-code uses even when the plate says "auto"; treat it as binding there too.
+    // is what the G-code uses even when the plate says "auto"; treat it as binding there too. Not a map decided before
+    // slicing: it knows what each filament prints, where this only knows whole objects.
     const FilamentMapMode mode       = print.config().filament_map_mode.value;
-    const bool            sequential = print.config().print_sequence == PrintSequence::ByObject && print.objects().size() > 1;
+    const bool            sequential = print.config().print_sequence == PrintSequence::ByObject && print.objects().size() > 1 &&
+                                       !print.filament_map_decided();
     const bool            binding    = mode == fmmManual || mode == fmmNozzleManual || sequential;
     // R1 (rack pins): a by-object plate of an automatic map prints the map the pin rules move (rack_pin_filament_map, as
     // Print::group_print_by_object writes it); check that one. The plate map itself everywhere else.
@@ -8048,25 +8053,16 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         // any of them. Telling the grouping keeps an automatic grouping off that nozzle (a project whose
         // tower sits in a strip only one nozzle reaches would otherwise be grouped onto the other one). When
         // no nozzle reaches the tower there is nothing to steer towards, and the warning/error says so.
-        if (const ExtruderAreas areas = this->get_extruder_areas(); this->has_wipe_tower() && areas.multi() && areas.has_exclusive_regions()) {
-            // Always from the estimate, also when the tower is made already: a plate that is sliced again must be grouped
-            // as a fresh slice of it, which knows no more than that. The map as it was asked for, also when it is shorter than
-            // the filament list: filament_map_input() gives the computed one then.
-            const WipeTowerFootprint estimate = this->estimate_plate_wipe_tower_footprint(true, &m_filament_map_input);
-            if (const Polygons tower = prime_tower_outline(*this, estimate.width, estimate.depth, estimate.height, estimate.brim_width); !tower.empty()) {
-                const Vec3d         origin = this->get_plate_origin();
-                const ExtruderAreas world  = translate_extruder_areas(areas, Vec2d(origin(0), origin(1)));
-                std::vector<bool>   reaches(areas.count());
-                for (size_t e = 0; e < areas.count(); ++e)
-                    reaches[e] = footprint_within(tower, world.printable[e], 0.5);
-                if (std::any_of(reaches.begin(), reaches.end(), [](bool r) { return r; }))
-                    for (size_t e = 0; e < reaches.size() && e < geometric_unprintables.size(); ++e)
-                        if (!reaches[e])
-                            for (unsigned int f : this->extruders(true))
-                                geometric_unprintables[e].insert(int(f));
-            }
-        }
-        if (const FilamentMapMode mode = m_config.filament_map_mode.value; mode != FilamentMapMode::fmmManual && mode != FilamentMapMode::fmmNozzleManual)
+        // Always from the estimate, also when the tower is made already: a plate that is sliced again must be grouped
+        // as a fresh slice of it, which knows no more than that. The map as it was asked for, also when it is shorter than
+        // the filament list: filament_map_input() gives the computed one then.
+        const std::vector<bool> reaches = this->prime_tower_reach(&m_filament_map_input);
+        for (size_t e = 0; e < reaches.size() && e < geometric_unprintables.size(); ++e)
+            if (!reaches[e])
+                for (unsigned int f : this->extruders(true))
+                    geometric_unprintables[e].insert(int(f));
+        if (const FilamentMapMode mode = m_config.filament_map_mode.value;
+            mode != FilamentMapMode::fmmManual && mode != FilamentMapMode::fmmNozzleManual && !this->filament_map_decided())
             unprintable_filaments = geometric_unprintables;
         add_support_geometric_unprintables(*this, geometric_unprintables);
         this->set_geometric_unprintable_filaments(geometric_unprintables);
@@ -9847,14 +9843,36 @@ std::vector<MixedLayeringObject> Print::mixed_layering_objects() const
     return objects;
 }
 
-WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass, const std::vector<int> *filament_map) const
+std::vector<bool> Print::prime_tower_reach(const std::vector<int> *filament_map, const PrintConfig *config) const
 {
+    const ExtruderAreas areas = this->get_extruder_areas();
+    if (!this->has_wipe_tower() || !areas.multi() || !areas.has_exclusive_regions())
+        return {};
+    const WipeTowerFootprint estimate = this->estimate_plate_wipe_tower_footprint(true, filament_map, config);
+    const Polygons           tower    = prime_tower_outline(*this, estimate.width, estimate.depth, estimate.height, estimate.brim_width);
+    if (tower.empty())
+        return {};
+    const Vec3d         origin = this->get_plate_origin();
+    const ExtruderAreas world  = translate_extruder_areas(areas, Vec2d(origin(0), origin(1)));
+    std::vector<bool>   reaches(areas.count());
+    for (size_t e = 0; e < areas.count(); ++e)
+        reaches[e] = footprint_within(tower, world.printable[e], 0.5);
+    if (std::none_of(reaches.begin(), reaches.end(), [](bool r) { return r; }))
+        return {};
+    return reaches;
+}
+
+WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass, const std::vector<int> *filament_map,
+                                                              const PrintConfig *base) const
+{
+    if (base == nullptr)
+        base = &m_config;
     std::optional<PrintConfig> mapped;
-    if (filament_map != nullptr && *filament_map != m_config.filament_map.values) {
-        mapped.emplace(m_config);
+    if (filament_map != nullptr && *filament_map != base->filament_map.values) {
+        mapped.emplace(*base);
         mapped->filament_map.values = *filament_map;
     }
-    const PrintConfig &config = mapped ? *mapped : m_config;
+    const PrintConfig &config = mapped ? *mapped : *base;
     double max_height   = 0.;
     double layer_height = std::numeric_limits<double>::max();
     for (const PrintObject *object : m_objects) {

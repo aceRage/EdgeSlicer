@@ -1,5 +1,7 @@
 #include "CurvedTops.hpp"
 #include "FilamentGroupUtils.hpp"
+#include "FilamentMapDecision.hpp"
+#include "FilamentMapDecisionCache.hpp"
 #include "MixedFilament.hpp"
 #include "Model.hpp"
 #include "Print.hpp"
@@ -1787,6 +1789,24 @@ bool Print::install_pending_extruder_filament_info()
     return this->install_pending_extruder_filament_info_unguarded();
 }
 
+// The settings of this print with nothing in them that follows a filament map, for decide_filament_map().
+static PrintConfig config_without_filament_map(DynamicPrintConfig full_config, const PrintConfig &applied)
+{
+    const auto *diameters = full_config.option<ConfigOptionFloats>("filament_diameter");
+    full_config.set_key_value("filament_map", new ConfigOptionInts(std::vector<int>(diameters != nullptr ? diameters->values.size() : 1, 1)));
+    strip_visual_only_options(full_config);
+    resolve_printer_extruder_variants(full_config);
+    apply_nozzle_diameter_override(full_config);
+    resolve_filament_nozzle_variants(full_config);
+    realign_nozzle_filament_values(full_config);
+    PrintConfig config;
+    config.apply(full_config, true);
+    // As apply() settled them.
+    config.wipe_tower_rotation_angle.value = applied.wipe_tower_rotation_angle.value;
+    config.enable_prime_tower.value        = applied.enable_prime_tower.value;
+    return config;
+}
+
 // A two-nozzle Bambu plate that prints with the map its settings carry (a manual map, or print by object) and has a map
 // shorter than its filaments, as after a filament was added: the grouping gives the missing ones the master extruder
 // (complete_manual_filament_map()). The rest of the slice reads the settings, so the map is made whole there.
@@ -1807,7 +1827,59 @@ static void complete_filament_map(DynamicPrintConfig &full_config)
     map->values        = complete_manual_filament_map(map->values, diameters->values.size(), {}, master != nullptr ? master->value : 1, 2);
 }
 
-Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_config)
+Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig full_config)
+{
+    bool before_cut = false;
+    if (has_nozzle_diameter_override(full_config)) {
+        DynamicPrintConfig sized = full_config;
+        apply_nozzle_diameter_override(sized);
+        before_cut = automatic_map_before_cut(sized, effective_nozzle_diameters(sized).size());
+    } else
+        before_cut = automatic_map_before_cut(full_config, effective_nozzle_diameters(full_config).size());
+    if (!before_cut) {
+        m_filament_map_decision.reset();
+        return this->apply_with_map(model, std::move(full_config), {});
+    }
+
+    // The nozzles differ, so the plate must be cut for the map it will print with (FilamentMapDecision.hpp). The decision
+    // needs the objects and regions apply() makes: apply with the last decided map, decide, and apply again when that gives
+    // another map. An unchanged plate takes one pass.
+    std::vector<int> asked;
+    if (const auto *map = full_config.option<ConfigOptionInts>("filament_map"))
+        asked = map->values;
+    const auto *diameters      = full_config.option<ConfigOptionFloats>("filament_diameter");
+    const bool  have_last      = diameters != nullptr && m_decided_filament_map.size() == diameters->values.size() && !diameters->values.empty();
+    const std::vector<int> last  = have_last ? m_decided_filament_map : std::vector<int>();
+    const std::vector<int> first = have_last ? last : asked;
+    const auto  with_map       = [&full_config](const std::vector<int> &map) {
+        DynamicPrintConfig config = full_config;
+        if (!map.empty())
+            config.set_key_value("filament_map", new ConfigOptionInts(map));
+        return config;
+    };
+
+    const ApplyStatus status = this->apply_with_map(model, with_map(first), last);
+    if (m_objects.empty())
+        return status;
+    if (!m_filament_map_decision)
+        m_filament_map_decision = std::make_shared<FilamentMapDecisionCache>();
+    std::vector<int> decided;
+    try {
+        decided = decide_filament_map(*this, config_without_filament_map(full_config, m_config), *m_filament_map_decision);
+    } catch (const std::exception &e) {
+        // The grouping refuses the plate; it says why when the plate is sliced.
+        BOOST_LOG_TRIVIAL(warning) << "filament map not decided before slicing: " << e.what();
+    }
+    if (decided == last)
+        return status;
+    std::vector<std::string> changed = m_last_apply_changed_keys;
+    const ApplyStatus        again   = this->apply_with_map(model, with_map(decided.empty() ? asked : decided), decided);
+    append(m_last_apply_changed_keys, std::move(changed));
+    sort_remove_duplicates(m_last_apply_changed_keys);
+    return std::max(status, again);
+}
+
+Print::ApplyStatus Print::apply_with_map(const Model &model, DynamicPrintConfig new_full_config, const std::vector<int> &decided)
 {
 #ifdef _DEBUG
     check_model_ids_validity(model);
@@ -2069,6 +2141,12 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // The following call may stop the background processing.
     if (! print_diff.empty())
         update_apply_status(this->invalidate_state_by_config_options(new_full_config, print_diff));
+    // The grouping keeps a map decided before slicing and makes its own otherwise.
+    if (m_filament_map_decided != !decided.empty()) {
+        update_apply_status(this->invalidate_steps({ psWipeTower, psSkirtBrim }));
+        m_filament_map_decided = !decided.empty();
+    }
+    m_decided_filament_map = decided;
     // EdgeSlicer print modes: the print_mode keys are in print_diff, so a change has stopped the background work above.
     // The object and region configs are built again below with the mode's one filament (as after a filament count change).
     const bool print_mode_changed = new_print_mode != m_print_mode;

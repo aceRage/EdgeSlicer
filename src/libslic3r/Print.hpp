@@ -49,6 +49,7 @@ class ModelObject;
 class ModelVolume;
 class Print;
 class PrintObject;
+struct FilamentMapDecisionCache;
 class SupportLayer;
 // BBS
 class TreeSupportData;
@@ -1700,6 +1701,7 @@ public:
     // List of existing PrintObject IDs, to remove notifications for non-existent IDs.
     std::vector<ObjectID> print_object_ids() const override;
 
+    // On a printer whose two nozzles would cut a filament's parts differently also decides the automatic filament map.
     ApplyStatus         apply(const Model &model, DynamicPrintConfig config) override;
 
     void                process(long long *time_cost_with_cache = nullptr, bool use_cache = false) override;
@@ -1813,6 +1815,9 @@ public:
     {
         return m_filament_map_input.size() == m_config.filament_map.values.size() ? m_filament_map_input : m_config.filament_map.values;
     }
+    // The automatic map of this plate was decided by apply(), before slicing, because the two nozzles would cut it
+    // differently (automatic_map_before_cut()): the slice keeps it as it keeps a manual map. filament_map_input() is it.
+    bool                    filament_map_decided() const { return m_filament_map_decided; }
     // Print config keys that differed in the last apply(), empty when nothing did.
     const std::vector<std::string>& last_apply_changed_keys() const { return m_last_apply_changed_keys; }
 
@@ -1988,7 +1993,12 @@ public:
     // (mixed_layering_shared_estimate()); false gives PR 3's box, which is never smaller. The size also depends on how
     // many nozzles the filaments are on; `filament_map`: the map to read that from instead of the config's, in which a
     // slice leaves the one it computed.
-    WipeTowerFootprint          estimate_plate_wipe_tower_footprint(bool shared_pass = true, const std::vector<int> *filament_map = nullptr) const;
+    // `config`: settings to read instead of the print's own.
+    WipeTowerFootprint          estimate_plate_wipe_tower_footprint(bool shared_pass = true, const std::vector<int> *filament_map = nullptr,
+                                                                    const PrintConfig *config = nullptr) const;
+    // Per nozzle, whether it reaches the whole prime tower, estimated like that. Empty when there is nothing to choose: one
+    // nozzle, no tower, every nozzle reaches the same bed, or no nozzle reaches it.
+    std::vector<bool>           prime_tower_reach(const std::vector<int> *filament_map, const PrintConfig *config = nullptr) const;
     // Each object's layer_height and height; for an object with a variable layer height profile or height range modifiers
     // also the layers it will print (planned_object_layering()); and on a plate whose layering differs its filaments.
     std::vector<MixedLayeringObject> mixed_layering_objects() const;
@@ -2288,6 +2298,9 @@ private:
     // Payload handed to set_extruder_filament_info(), installed by apply() or install_pending_extruder_filament_info().
     std::vector<std::vector<DynamicPrintConfig>>            m_pending_extruder_filament_info;
     bool                                                    m_extruder_filament_info_pending { false };
+    // apply() with the filament map the config carries. `decided`: the map apply() decided (filament_map_decided()), or empty.
+    ApplyStatus                                             apply_with_map(const Model &model, DynamicPrintConfig new_full_config,
+                                                                           const std::vector<int> &decided);
     // Installs the pending payload; the state mutex must be held. True when a grouping step was taken back.
     bool                                                    install_pending_extruder_filament_info_unguarded();
     std::unordered_map<int, std::unordered_map<int, double>> m_filament_print_time;
@@ -2303,6 +2316,11 @@ private:
     // dual-nozzle Bambu printer overwrites m_config.filament_map with the map it computed (ToolOrdering),
     // so apply() compares an incoming map with this, not with that output (see keep_sliced_filament_map).
     std::vector<int>                                      m_filament_map_input;
+    // See filament_map_decided(). The map (1-based, empty without one) is for apply() only; the slicing thread reads the flag,
+    // which changes with the grouping steps taken back.
+    bool                                                  m_filament_map_decided { false };
+    std::vector<int>                                      m_decided_filament_map;
+    std::shared_ptr<FilamentMapDecisionCache>             m_filament_map_decision;
     MixedPlateBedFirstLayer                               m_mixed_bed_first_layer;
     PrintModeState                                        m_print_mode;
     std::vector<double>                                   m_plate_bed_slab_nozzles;

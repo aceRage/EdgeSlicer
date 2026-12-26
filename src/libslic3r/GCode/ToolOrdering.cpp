@@ -2308,7 +2308,8 @@ FilamentGroupContext build_filament_group_context(
     context.group_info.ignore_ext_filament = ignore_ext_filament;
     context.group_info.has_filament_switcher = print_config.has_filament_switcher.value;
 
-    if (mode == FilamentMapMode::fmmManual) {
+    // A map decided before slicing is the grouping's own: no filament asks for a nozzle type.
+    if (mode == FilamentMapMode::fmmManual && !print->filament_map_decided()) {
         context.group_info.filament_volume_map = print_config.filament_volume_map.values;
         // FilamentGroup::rebuild_nozzle_unprintables indexes this with every used filament. Bambu Studio's
         // GUI keeps the project value sized to the filament count; this fork has no UI for it, so a project
@@ -2365,6 +2366,13 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::group_by_plate_map(Prin
                                          std::vector<std::set<int>>(extruders), std::map<int, std::set<NozzleVolumeType>>());
 }
 
+// The filament map is set before the grouping, by hand or by Print::apply() (FilamentMapDecision.hpp).
+static bool map_is_held(const Print &print)
+{
+    const FilamentMapMode mode = print.config().filament_map_mode.value;
+    return mode == FilamentMapMode::fmmManual || mode == FilamentMapMode::fmmNozzleManual || print.filament_map_decided();
+}
+
 // Bambu Studio 2.9.1 ByObjectPrintData::build (ByObjectPrintData.cpp:86-208, the branch without a dynamic
 // nozzle map, which is the H3C's: one extruder): the whole plate's filaments in object print order, grouped
 // by the plate's mode before the per-object tool orderings print it. The mode, the unprintable filaments,
@@ -2379,7 +2387,7 @@ void ToolOrdering::group_print_by_object_hotends(Print *print, const std::vector
     if (!used_filaments.empty()) {
         const PrintConfig    &print_config = print->config();
         const FilamentMapMode config_mode  = print_config.filament_map_mode.value;
-        const bool            manual       = config_mode == FilamentMapMode::fmmManual || config_mode == FilamentMapMode::fmmNozzleManual;
+        const bool            manual       = map_is_held(*print);
         const FilamentMapMode group_mode   = (!manual && print->get_ultra_force_match_mode()) ? FilamentMapMode::fmmAutoForMatch : config_mode;
         auto grouping = get_recommended_filament_maps(print, layer_filaments, group_mode, print->get_physical_unprintable_filaments(used_filaments),
                                                       print->get_geometric_unprintable_filaments(), print->get_filament_unprintable_flow(used_filaments));
@@ -2418,7 +2426,8 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     const std::vector<std::set<int>>&                 physical_unprintables,
     const std::vector<std::set<int>>&                 geometric_unprintables,
     const std::map<int, std::set<NozzleVolumeType>>&  unprintable_volumes,
-    const std::unordered_map<int, int>&               nozzle_status)
+    const std::unordered_map<int, int>&               nozzle_status,
+    bool                                              timed)
 {
     using namespace FilamentGroupUtils;
     using namespace MultiNozzleUtils;
@@ -2518,6 +2527,11 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
             if (has_multiple_nozzle && mode == FilamentMapMode::fmmAutoForMatch)
                 BOOST_LOG_TRIVIAL(warning) << "filament map: Auto For Match asked for but no AMS filament data is available; grouping for flush instead";
             FilamentGroup fg(context);
+            if (!timed) {
+                ClusteringBudget budget;
+                budget.timeout_ms = 0;
+                fg.set_clustering_budget(budget);
+            }
             if (!has_multiple_nozzle)
                 fg.get_custom_seq = create_custom_seq_function(print_config, false);
             ret = fg.calc_filament_group();
@@ -2536,12 +2550,7 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     return result_opt ? *result_opt : LayeredNozzleGroupResult();
 }
 
-// An automatic map that leaves a brim (BrimSkirtReach.hpp) or a free support out of reach of every filament that may print
-// it is made again, once, with filaments kept off the nozzles that do not reach them: those of the brim's object, or one
-// that may print the support. Only then: these are wishes and not limits, because the engine drops a filament's limits
-// altogether when they bar it from both nozzles (collect_unprintable_limits), so a wish among them could undo the limit its
-// own walls set. Support goes before brims: out of reach it cannot be printed, while a brim is cut at export. The new map is
-// kept when more support, or as much support and more brims, is within reach and nothing else is lost.
+// The automatic map of a plate being grouped, made again for its support and brims (regroup_to_reach).
 static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_reach(
     Print                                            &print,
     const LayerTools                                 &first_layer,
@@ -2554,7 +2563,8 @@ static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_reach(
     const std::function<MultiNozzleUtils::LayeredNozzleGroupResult(const std::vector<std::set<int>> &)> &regroup)
 {
     const PrintConfig &config = print.config();
-    // Two nozzle sizes: the lines were cut for the nozzle the map gave, so nothing here may move a filament.
+    // Two nozzle sizes: the lines were cut for the nozzle the map gave, so nothing here may move a filament. (Such a map is
+    // decided before slicing, FilamentMapDecision.hpp; it is only grouped here when that failed.)
     if (config.nozzle_diameter.size() != 2 || std::abs(config.nozzle_diameter.get_at(0) - config.nozzle_diameter.get_at(1)) > EPSILON)
         return grouping;
     // Matched to the spools in the printer: a filament moved here could land where its spool is not.
@@ -2565,7 +2575,29 @@ static MultiNozzleUtils::LayeredNozzleGroupResult steer_grouping_to_reach(
     }
     const std::vector<ReachDemand> brims = brim_reach_demands(print, first_layer);
     print.set_brim_reach_demands(brims);
-    const std::vector<int>         before = grouping.get_extruder_map(true);
+    return regroup_to_reach(config, std::move(supports), brims, std::move(grouping), physical_unprintables, geometric_unprintables,
+                            unprintable_volumes, regroup);
+}
+
+// An automatic map that leaves a brim (BrimSkirtReach.hpp) or a free support out of reach of every filament that may print
+// it is made again, once, with filaments kept off the nozzles that do not reach them: those of the brim's object, or one
+// that may print the support. Only then: these are wishes and not limits, because the engine drops a filament's limits
+// altogether when they bar it from both nozzles (collect_unprintable_limits), so a wish among them could undo the limit its
+// own walls set. Support goes before brims: out of reach it cannot be printed, while a brim is cut at export. The new map is
+// kept when more support, or as much support and more brims, is within reach and nothing else is lost.
+MultiNozzleUtils::LayeredNozzleGroupResult regroup_to_reach(
+    const PrintConfig                                &config,
+    std::vector<ReachDemand>                          supports,
+    const std::vector<ReachDemand>                   &brims,
+    MultiNozzleUtils::LayeredNozzleGroupResult        grouping,
+    const std::vector<std::set<int>>                 &physical_unprintables,
+    const std::vector<std::set<int>>                 &geometric_unprintables,
+    const std::map<int, std::set<NozzleVolumeType>>  &unprintable_volumes,
+    const std::function<MultiNozzleUtils::LayeredNozzleGroupResult(const std::vector<std::set<int>> &)> &regroup)
+{
+    if (config.nozzle_diameter.size() != 2)
+        return grouping;
+    const std::vector<int> before = grouping.get_extruder_map(true);
     // Support layers first, then brims.
     const auto out_of_reach = [&supports, &brims](const std::vector<int> &map) {
         std::pair<size_t, size_t> missed{ 0, 0 };
@@ -2901,7 +2933,9 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
             // than the config key, which we do NOT overwrite (the web device UI reads filament_map_mode).
             // A plate grouped by hand (filament_map_mode Manual from the plate config, the pre-slice
             // confirmation on a Bambu two-extruder printer) always wins over the live-AMS match mode.
-            const FilamentMapMode config_mode = print_config->filament_map_mode.value;
+            // A map decided before slicing (the nozzles differ, so the plate was cut for it) is kept the same way.
+            const bool            decided     = m_print->filament_map_decided();
+            const FilamentMapMode config_mode = decided ? FilamentMapMode::fmmManual : print_config->filament_map_mode.value;
             const bool            manual      = config_mode == FilamentMapMode::fmmManual || config_mode == FilamentMapMode::fmmNozzleManual;
             // Before the filaments are grouped: a filament no layer has gets no nozzle.
             if (manual)
@@ -3270,11 +3304,6 @@ std::vector<ReachDemand> ToolOrdering::support_reach_demands()
     return out;
 }
 
-static bool map_is_manual(const PrintConfig &config)
-{
-    const FilamentMapMode mode = config.filament_map_mode.value;
-    return mode == FilamentMapMode::fmmManual || mode == FilamentMapMode::fmmNozzleManual;
-}
 
 void ToolOrdering::schedule_reaching_parts()
 {
@@ -3293,7 +3322,7 @@ void ToolOrdering::schedule_reaching_parts()
             return;
         std::vector<unsigned int> to_try = reaching_filaments_to_try(scope, p.object, { p.own });
         // A manual map gives a nozzle to a filament no layer has yet.
-        if (map_is_manual(scope.print->config()) && ! scope.uses(p.own))
+        if (map_is_held(*scope.print) && ! scope.uses(p.own))
             to_try.insert(to_try.begin(), p.own);
         if (const auto it = std::find_if(to_try.begin(), to_try.end(), prints); it != to_try.end()) {
             p.lt.extruders.push_back(*it);
