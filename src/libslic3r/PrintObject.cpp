@@ -2,6 +2,7 @@
 #include "AutoDrop.hpp"
 #include "Exception.hpp"
 #include "Print.hpp"
+#include "ConsistentLayerTimeInfill.hpp"
 #include "DeterminismDump.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
@@ -770,6 +771,14 @@ void PrintObject::prepare_infill()
         }
     }
 
+    // Edge (consistent layer time PR 10): the bridge anchors below read the sparse infill through group_fills(). Drop the
+    // choice of the slice before, so a re-slice anchors as a fresh one does; infill() chooses again.
+    for (Layer *layer : m_layers) {
+        layer->clt_infill_lines   = 0;
+        layer->clt_infill_density = 0.f;
+        layer->clt_infill_pred    = -1.f;
+    }
+
     // Resin wells: a floor is solid whatever the shell and fill settings say.
     this->solidify_resin_well_floors();
 
@@ -827,6 +836,13 @@ void PrintObject::infill()
     if (this->set_started(posInfill)) {
         m_print->set_status(35, L("Generating infill toolpath"));
         BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - start";
+        // Edge (consistent layer time PR 10): every layer is filled with its region's own infill first; the plan below
+        // reads those fills.
+        for (Layer *layer : m_layers) {
+            layer->clt_infill_lines   = 0;
+            layer->clt_infill_density = 0.f;
+            layer->clt_infill_pred    = -1.f;
+        }
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, m_layers.size()),
             [this](const tbb::blocked_range<size_t>& range) {
@@ -837,6 +853,24 @@ void PrintObject::infill()
             }
         );
         m_print->throw_if_canceled();
+        // Edge (consistent layer time PR 10, path 1): short layers get more sparse infill (lines, then density), predicted
+        // from the fills just made; those layers are filled again with their choice.
+        // The new fills are predicted again and a layer over the aim steps down (up to three more fills).
+        ConsistentLayerTimeInfillState clt_state;
+        std::vector<size_t>            refill = consistent_layer_time_infill_apply(*this, &clt_state);
+        for (int pass = 0; !refill.empty() && pass < 4; ++pass) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, refill.size()), [this, &refill](const tbb::blocked_range<size_t> &range) {
+                for (size_t i = range.begin(); i < range.end(); ++i) {
+                    m_print->throw_if_canceled();
+                    m_layers[refill[i]]->make_fills(&m_adaptive_fill_octrees, this->m_lightning_generator.get());
+                }
+            });
+            m_print->throw_if_canceled();
+            if (pass < 3)
+                refill = consistent_layer_time_infill_verify(*this, clt_state, refill);
+            else
+                refill.clear();
+        }
         BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - end";
         /*  we could free memory now, but this would make this step not idempotent
         ### $_->fill_surfaces->clear for map @{$_->regions}, @{$object->layers};
@@ -1955,6 +1989,14 @@ bool PrintObject::invalidate_state_by_config_options(
 
     std::vector<PrintObjectStep> steps;
     bool invalidated = false;
+    // Edge (consistent layer time PR 10): with the extra infill of short layers set, the speeds and accelerations it
+    // predicts the layer times from re-make the infill (consistent_layer_time_infill_apply()).
+    if (consistent_layer_time_infill_requested(m_print->config(), nullptr) &&
+        std::any_of(opt_keys.begin(), opt_keys.end(), [](const t_config_option_key &key) {
+            return key.find("speed") != std::string::npos || key.find("acceleration") != std::string::npos ||
+                   key == "small_perimeter_threshold";
+        }))
+        steps.emplace_back(posInfill);
     // Resin wells are cut into the slices, as wide as the walls around them.
     const bool resin_wells = [this]() {
         for (size_t i = 0; i < this->num_printing_regions(); ++i)
