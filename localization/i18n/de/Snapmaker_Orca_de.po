@@ -6837,7 +6837,7 @@ msgid "Select the language"
 msgstr "Sprache wählen"
 
 msgid "Language"
-msgstr "Spache"
+msgstr "Sprache"
 
 #, c-format
 msgid "Switching EdgeSlicer to language %s failed."
@@ -41781,6 +41781,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"Unbekanntes Dateiformat. Die Eingabedatei muss die Endung .stl, .obj, .amf(."
+"xml), .glb oder .gltf haben."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""
@@ -45874,10 +45876,10 @@ msgid "(%1% parts)"
 msgstr "(%1% Teile)"
 
 msgid "Even parts"
-msgstr "Gleich große Teile"
+msgstr "Gleiche Teile"
 
 msgid "Full size first"
-msgstr "Zuerst volle Größe"
+msgstr "Volle Größe zuerst"
 
 msgid "Every part on an axis gets the same length."
 msgstr "Alle Teile auf einer Achse erhalten dieselbe Länge."

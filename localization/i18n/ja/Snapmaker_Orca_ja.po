@@ -39528,6 +39528,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"不明なファイル形式です。入力ファイルの拡張子は.stl、.obj、.amf(.xml)、.glb、."
+"gltfのいずれかである必要があります。"
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""

@@ -37029,9 +37029,11 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"未知的文件格式。输入文件的扩展名必须为 .stl、.obj、.amf(.xml)、.glb 或 ."
+"gltf。"
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
-msgstr "未知的文件格式。输入文件的扩展名必须为.3mf或.zip .amf。"
+msgstr "未知的文件格式。输入文件的扩展名必须为.3mf或.zip.amf。"
 
 msgid "Canceled"
 msgstr "已取消"

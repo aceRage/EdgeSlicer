@@ -6248,7 +6248,7 @@ msgstr "Не удалось прочитать файлов профилей: %1
 
 # ?????6 В одном месте юзается?
 msgid "Process"
-msgstr "Профиль процесса"
+msgstr "Процесс"
 
 # ?????6 В одном месте юзается?
 msgid "Filament"
@@ -10259,7 +10259,7 @@ msgid "Time"
 msgstr "Время"
 
 msgid "Preview"
-msgstr "Предпросмотр нарезки"
+msgstr "Предпросмотр"
 
 msgid "Plays the path in the view, in real time and at draft quality."
 msgstr ""
@@ -41246,6 +41246,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"Неизвестный формат файла. Входной файл должен иметь расширение .stl, .obj, ."
+"amf(.xml), .glb или .gltf."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""
@@ -45241,7 +45243,7 @@ msgid "Even parts"
 msgstr "Равные части"
 
 msgid "Full size first"
-msgstr "Сначала полный размер"
+msgstr "Сначала полные"
 
 msgid "Every part on an axis gets the same length."
 msgstr "Все части на оси получают одинаковую длину."

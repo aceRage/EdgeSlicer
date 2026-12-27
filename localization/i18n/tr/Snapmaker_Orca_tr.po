@@ -40580,6 +40580,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"Bilinmeyen dosya biçimi. Giriş dosyası .stl, .obj, .amf(.xml), .glb veya ."
+"gltf uzantılı olmalıdır."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""

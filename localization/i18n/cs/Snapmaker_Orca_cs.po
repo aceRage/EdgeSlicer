@@ -40248,6 +40248,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"Neznámý formát souboru. Vstupní soubor musí mít příponu .stl, .obj, .amf(."
+"xml), .glb nebo .gltf."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""

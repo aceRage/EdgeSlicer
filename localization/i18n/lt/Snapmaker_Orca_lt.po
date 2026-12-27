@@ -40899,6 +40899,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"Nežinomas failo formatas. Įvesties failo plėtinys turi būti .stl, .obj, ."
+"amf(.xml), .glb arba .gltf."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""
@@ -44914,7 +44916,7 @@ msgid "Even parts"
 msgstr "Vienodos dalys"
 
 msgid "Full size first"
-msgstr "Pirmiausia viso dydžio"
+msgstr "Pirma viso dydžio"
 
 msgid "Every part on an axis gets the same length."
 msgstr "Visos dalys vienoje ašyje gauna tą patį ilgį."

@@ -41593,6 +41593,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"Formato de archivo desconocido: el archivo de entrada debe tener extensión ."
+"stl, .obj, .amf(.xml), .glb o .gltf."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""
@@ -45697,7 +45699,7 @@ msgid "Even parts"
 msgstr "Piezas iguales"
 
 msgid "Full size first"
-msgstr "Tamaño completo primero"
+msgstr "Máximas primero"
 
 msgid "Every part on an axis gets the same length."
 msgstr "Todas las piezas de un eje tienen la misma longitud."

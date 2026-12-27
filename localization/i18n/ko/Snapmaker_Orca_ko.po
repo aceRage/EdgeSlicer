@@ -39217,6 +39217,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"알 수 없는 파일 형식입니다. 입력 파일의 확장자는 .stl, .obj, .amf(.xml), ."
+"glb 또는 .gltf여야 합니다."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""

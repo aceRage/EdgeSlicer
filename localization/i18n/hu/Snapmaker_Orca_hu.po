@@ -40987,6 +40987,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"Ismeretlen fájlformátum. A bemeneti fájl kiterjesztése .stl, .obj, .amf(."
+"xml), .glb vagy .gltf legyen."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""
@@ -44997,7 +44999,7 @@ msgid "(%1% parts)"
 msgstr "(%1% tárgy)"
 
 msgid "Even parts"
-msgstr "Egyenlő tárgyak"
+msgstr "Egyenlők"
 
 msgid "Full size first"
 msgstr "Előbb teljes méret"

@@ -1029,7 +1029,7 @@ msgid "Front"
 msgstr "Framifrån"
 
 msgid "Back"
-msgstr "Tillbaka"
+msgstr "Bak"
 
 #. TRN To be shown in the main menu View->Bottom
 msgid "Bottom"
@@ -1037,7 +1037,7 @@ msgstr "Botten"
 
 #. TRN To be shown in the main menu View->Top
 msgid "Top"
-msgstr "Topplager"
+msgstr "Topp"
 
 msgid "center"
 msgstr "mitten"
@@ -3329,7 +3329,7 @@ msgstr "Höger"
 
 msgctxt "Alignment"
 msgid "Top"
-msgstr "Topplager"
+msgstr "Överkant"
 
 msgctxt "Alignment"
 msgid "Middle"
@@ -3337,7 +3337,7 @@ msgstr "Mitten"
 
 msgctxt "Alignment"
 msgid "Bottom"
-msgstr "Bottenlager"
+msgstr "Underkant"
 
 msgid "Revert alignment."
 msgstr "Återställ justeringen."
@@ -6136,7 +6136,7 @@ msgid "%1% preset file(s) could not be read"
 msgstr "%1% förinställningsfil(er) kunde inte läsas"
 
 msgid "Process"
-msgstr "Bearbeta"
+msgstr "Process"
 
 msgid "Filament"
 msgstr "Filament"
@@ -40506,6 +40506,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"Okänt filformat. Indatafilen måste ha filändelsen .stl, .obj, .amf(.xml), ."
+"glb eller .gltf."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""

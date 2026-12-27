@@ -41486,6 +41486,8 @@ msgid ""
 "Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or ."
 "gltf extension."
 msgstr ""
+"Format de fitxer desconegut. El fitxer d'entrada ha de tenir l'extensió ."
+"stl, .obj, .amf(.xml), .glb o .gltf."
 
 msgid "Unknown file format. Input file must have .3mf or .zip.amf extension."
 msgstr ""
@@ -45565,7 +45567,7 @@ msgid "Even parts"
 msgstr "Peces iguals"
 
 msgid "Full size first"
-msgstr "Mida completa primer"
+msgstr "Màximes primer"
 
 msgid "Every part on an axis gets the same length."
 msgstr "Totes les peces d'un eix tenen la mateixa longitud."
