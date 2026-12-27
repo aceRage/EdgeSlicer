@@ -2265,7 +2265,7 @@ msgid "Same length both sides"
 msgstr "Stejná délka na obou stranách"
 
 msgid "Length"
-msgstr "Vzdálenost"
+msgstr "Délka"
 
 msgid "How far the pin reaches into each half, from that half's cut face."
 msgstr "Jak daleko kolíček zasahuje do každé poloviny, od její plochy řezu."

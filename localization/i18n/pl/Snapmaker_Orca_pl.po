@@ -3605,7 +3605,7 @@ msgstr "W kolejce"
 #. TRN - Input label. Be short as possible
 #. Height of one text line - Font Ascent
 msgid "Height"
-msgstr "Rozmiar"
+msgstr "Wysokość"
 
 #. TRN - Input label. Be short as possible
 #. Copy surface of model on surface of the embossed text
