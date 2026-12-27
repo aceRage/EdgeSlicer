@@ -55,6 +55,8 @@ class Line : public UndoValueUIManager
 public:
     wxString	label;
     wxString	label_tooltip;
+    // Why the line's field is greyed; shown above the label's tooltip and over the greyed field. Empty = nothing to say.
+    wxString	grey_note;
 	std::string	label_path;
     bool        undo_to_sys{false}; // BBS: object config
     bool        toggle_visible{true}; // BBS: hide some line
