@@ -346,7 +346,7 @@ void StepMeshDialog::update_mesh_number_text()
 {
     if ((m_last_linear == get_linear_defletion()) && (m_last_angle == get_angle_defletion()) && (m_mesh_number != 0))
         return;
-    wxString newText = wxString::Format(_L("Calculating, please wait..."));
+    wxString newText = _L("Calculating, please wait...");
     mesh_face_number_text->SetLabel(newText);
     stop_task();
     // The worker does not post when the cancel flag is set, so make sure the run starts with it clear.
