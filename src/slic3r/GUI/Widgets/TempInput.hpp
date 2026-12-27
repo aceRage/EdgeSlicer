@@ -108,6 +108,7 @@ public:
     void SetIconNormal();
 
    void SetReadOnly(bool ro) { m_read_only = ro; }
+   bool IsReadOnly() const { return m_read_only; }
 
     // Show a round badge with `badge` (one or two characters) after the heater icon; an empty
     // string removes it. `highlight` paints it in the accent colour (the active extruder).

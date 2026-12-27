@@ -16,6 +16,7 @@
 #include "Widgets/TextInput.hpp"
 #include "slic3r/Utils/CalibUtils.hpp"
 #include "FavoriteFilamentsUI.hpp"
+#include "AgentRegions.hpp"
 #include <memory>
 
 #define AMS_MATERIALS_SETTING_DEF_COLOUR wxColour(255, 255, 255)
@@ -32,7 +33,7 @@
 
 namespace Slic3r { namespace GUI {
 
-class ColorPicker : public wxWindow
+class ColorPicker : public wxWindow, public HasAgentRegions
 {
 public:
     wxBitmap        m_bitmap_border;
@@ -61,6 +62,9 @@ public:
     void paintEvent(wxPaintEvent& evt);
     void render(wxDC& dc);
     void doRender(wxDC& dc);
+
+    // The swatch and its colour, for the automation: of the slot, or one to pick in the popup.
+    std::vector<AgentRegion> agent_regions() const override;
 };
 
 class ColorPickerPopup : public PopupWindow

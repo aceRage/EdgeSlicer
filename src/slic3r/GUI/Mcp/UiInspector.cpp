@@ -16,7 +16,9 @@
 
 #include "slic3r/GUI/AgentRegions.hpp"
 #include "slic3r/GUI/BBLTopbar.hpp"
+#include "slic3r/GUI/Calibration.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/ExtraRenderers.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI.hpp"
@@ -25,8 +27,12 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/PretendPrinter.hpp"
+#include "slic3r/GUI/ReleaseNote.hpp"
 #include "slic3r/GUI/Showcase/ShowcaseView.hpp"
+#include "slic3r/GUI/SkipObjectsDialog.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
@@ -38,8 +44,10 @@
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
 #include "slic3r/GUI/Widgets/TabDropDown.hpp"
+#include "slic3r/GUI/Widgets/TempInput.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -333,8 +341,14 @@ std::string value_of(wxWindow* w)
         return choices->options[std::size_t(choices->selected)];
     if (holds_secret(w))
         return {};
-    if (wxTextEntry* te = text_entry(w))
-        return into_u8(te->GetValue());
+    if (wxTextEntry* te = text_entry(w)) {
+        const std::string text = into_u8(te->GetValue());
+        // A read-only field that hides its text control and draws its label in its place (a tagged spool's filament).
+        auto* field = dynamic_cast<::TextInput*>(w);
+        if (text.empty() && field != nullptr && !field->GetTextCtrl()->IsShown() && !te->IsEditable())
+            return into_u8(field->GetLabel());
+        return text;
+    }
     return {};
 }
 
@@ -1743,9 +1757,8 @@ void send_command(wxWindow* w, wxEventType type, int value = 0)
 }
 
 // What a click does to the window, by its class; empty for a class this slice does not click. Only what a real
-// click sends: a button's wxEVT_BUTTON (wxButton, Widgets/Button::sendButtonEvent(), Widgets/SideButton), and a
-// toggle's new value with its wxEVT_TOGGLEBUTTON or wxEVT_CHECKBOX.
-std::function<void(wxWindow*)> click_action(wxWindow* w)
+// click sends: a button's press (press_button()), and a toggle's new value with its wxEVT_TOGGLEBUTTON or wxEVT_CHECKBOX.
+std::function<void(wxWindow*)> click_action(wxWindow* w, const ModalTracker& modals)
 {
     if (auto* check = dynamic_cast<wxCheckBox*>(w)) {
         if (check->Is3State())
@@ -1769,7 +1782,7 @@ std::function<void(wxWindow*)> click_action(wxWindow* w)
             send_command(x, wxEVT_TOGGLEBUTTON, t->GetValue() ? 1 : 0);
         };
     if (dynamic_cast<wxButton*>(w) != nullptr || dynamic_cast<::Button*>(w) != nullptr || dynamic_cast<::SideButton*>(w) != nullptr)
-        return [](wxWindow* x) { send_command(x, wxEVT_BUTTON); };
+        return [&modals](wxWindow* x) { press_button(x, modals); };
     // Static text / Label that opens something on a click (e.g. Nozzles "Settings ›" binds LEFT_UP).
     if (dynamic_cast<wxStaticText*>(w) != nullptr)
         return [](wxWindow* x) {
@@ -1804,9 +1817,40 @@ std::function<void(wxWindow*)> click_action(wxWindow* w)
     return {};
 }
 
+// Whether `w` is on a page of the Bambu Device tab, or in a popup, dialog or window opened from one. Not the tab's own
+// strip of pages and the printer's name beside it, which give no printer a command. Some of its questions are windows
+// (DPIFrame) of the tab's book, and three kinds belong to the main window or to none: those are told by their class.
+bool on_device_page(wxWindow* w)
+{
+    MainFrame* const    frame   = wxGetApp().mainframe;
+    MonitorPanel* const monitor = frame != nullptr ? frame->m_monitor : nullptr;
+    Tabbook* const      pages   = monitor != nullptr ? monitor->get_tabpanel() : nullptr;
+    if (pages == nullptr)
+        return false;
+    wxWindow* below = nullptr;
+    for (wxWindow* at = w; at != nullptr; below = at, at = at->GetParent()) {
+        if (dynamic_cast<CalibrationDialog*>(at) != nullptr || dynamic_cast<SkipObjectsDialog*>(at) != nullptr ||
+            dynamic_cast<PrintErrorDialog*>(at) != nullptr)
+            return true;
+        if (at == pages)
+            return below != nullptr && (pages->FindPage(below) != wxNOT_FOUND || dynamic_cast<wxNonOwnedWindow*>(below) != nullptr);
+    }
+    return false;
+}
+
+PretendPrinter::ControlRefusal device_refusal(wxWindow* w)
+{
+    if (!on_device_page(w))
+        return {};
+    DeviceManager* const dev    = wxGetApp().getDeviceManager();
+    const StatusPanel*   status = wxGetApp().mainframe->m_monitor->get_status_panel();
+    return PretendPrinter::control_refusal(AgentTestMode::enabled(), dev != nullptr ? dev->pretend_printer() : nullptr,
+                                           dev != nullptr ? dev->get_selected_machine() : nullptr, status != nullptr ? status->obj : nullptr);
+}
+
 // The window of a target, for an action on it. Refused: one that is gone, hidden from automation, not shown or
-// disabled.
-wxWindow* usable_window(const UiTarget& t)
+// disabled, and, but for the wheel, which only scrolls there, a control of the Device tab without the pretend printer.
+wxWindow* usable_window(const UiTarget& t, bool wheel = false)
 {
     wxWindow* w = t.window.get();
     if (w == nullptr)
@@ -1817,6 +1861,8 @@ wxWindow* usable_window(const UiTarget& t)
         throw ToolFailure("That element is not shown", {{"code", "not_shown"}});
     if (!w->IsEnabled())
         throw ToolFailure("That element is disabled", {{"code", "disabled"}});
+    if (!wheel)
+        refuse_real_device(w);
     return w;
 }
 
@@ -1842,7 +1888,10 @@ bool bring_into_view(wxWindow* x)
 }
 
 // Whether a queued action may still run on the window it was asked for.
-bool still_usable(wxWindow* w) { return w != nullptr && w->IsShownOnScreen() && w->IsEnabled() && shown_of(w) == Shown::Visible; }
+bool still_usable(wxWindow* w, bool wheel = false)
+{
+    return w != nullptr && w->IsShownOnScreen() && w->IsEnabled() && shown_of(w) == Shown::Visible && (wheel || device_refusal(w).code.empty());
+}
 
 // Review fix 2026-12-18 (owner D3): a field bound to a setting settings_set refuses (where a printer is reached, a
 // program to run, a file to load) is refused for widget_set and for a toggle's widget_click too, with the same code
@@ -1856,6 +1905,12 @@ void refuse_refused_field(const std::string& option)
 }
 
 } // namespace
+
+void refuse_real_device(wxWindow* w)
+{
+    if (const PretendPrinter::ControlRefusal refusal = device_refusal(w); !refusal.code.empty())
+        throw ToolFailure(refusal.why, {{"code", refusal.code}});
+}
 
 const UiTarget& UiInspector::input_target(const std::string& ref)
 {
@@ -1948,7 +2003,7 @@ json UiInspector::click(const std::string& ref)
             reply["scrolled"] = true;
         return reply;
     }
-    const std::function<void(wxWindow*)> action = click_action(w);
+    const std::function<void(wxWindow*)> action = click_action(w, m_modals);
     if (!action)
         throw ToolFailure("widget_click does not click a " + (kind_of(w).empty() ? std::string("panel") : kind_of(w)) + " (" + short_class(w) +
                               ") yet; it clicks " + kSupported,
@@ -1974,12 +2029,18 @@ json UiInspector::click(const std::string& ref)
 namespace {
 
 // Hands the window's own handlers a press and a release of a mouse button at `at`, in this process. False when a menu
-// or a dialog came up in between (its loop took the release, as a real one's does) or the window went.
-bool send_mouse_click(wxWindow* w, const wxPoint& at, bool right, const ModalTracker& modals, bool* handled = nullptr)
+// or a dialog came up in between (its loop took the release, as a real one's does) or the window went. `hover` moves the
+// pointer there first, for a window that learns from the movement what is under it.
+bool send_mouse_click(wxWindow* w, const wxPoint& at, bool right, const ModalTracker& modals, bool* handled = nullptr, bool hover = false)
 {
     const wxWeakRef<wxWindow> weak(w);
     const std::uint64_t       before = modals.opened();
-    for (const wxEventType type : {right ? wxEVT_RIGHT_DOWN : wxEVT_LEFT_DOWN, right ? wxEVT_RIGHT_UP : wxEVT_LEFT_UP}) {
+    std::vector<wxEventType>  types;
+    if (hover)
+        types.push_back(wxEVT_MOTION);
+    types.push_back(right ? wxEVT_RIGHT_DOWN : wxEVT_LEFT_DOWN);
+    types.push_back(right ? wxEVT_RIGHT_UP : wxEVT_LEFT_UP);
+    for (const wxEventType type : types) {
         wxMouseEvent event(type);
         event.SetEventObject(w);
         event.SetId(w->GetId());
@@ -2017,7 +2078,7 @@ json UiInspector::click_region(const UiTarget& t, bool right)
         if (m_modals.held() || !still_usable(still))
             return;
         if (const std::optional<AgentRegion> now = find_region(t); now && region_shown(still, *now) == Shown::Visible)
-            send_mouse_click(still, now->at, right, m_modals);
+            send_mouse_click(still, now->at, right, m_modals, nullptr, now->hover);
     });
     return {{"queued", true}, {"clicked", into_u8(region->label)}, {"kind", region->kind}, {"button", right ? "right" : "left"}};
 }
@@ -2259,7 +2320,7 @@ json UiInspector::turn_wheel(const std::string& ref, int notches, const std::sha
     if (t.kind == UiTarget::Kind::ImGuiItem || t.kind == UiTarget::Kind::MenuItem)
         throw ToolFailure("widget_click turns the wheel over a control; canvas_click {at, button:\"wheel\"} does in the 3D view",
                           {{"code", "unsupported"}});
-    wxWindow* const w        = usable_window(t);
+    wxWindow* const w        = usable_window(t, true);
     const bool      scrolled = bring_into_view(w);
     const wxRect    part     = visible_part(w);
     if (part.IsEmpty())
@@ -2287,7 +2348,7 @@ json UiInspector::turn_wheel(const std::string& ref, int notches, const std::sha
     wxGetApp().CallAfter([this, weak, weak_over, at, notches, sent] {
         const Finished  finished{*sent};
         wxWindow* const still = weak.get();
-        if (m_modals.held() || !still_usable(still) || weak_over.get() == nullptr ||
+        if (m_modals.held() || !still_usable(still, true) || weak_over.get() == nullptr ||
             (m_modals.top() != nullptr && owning_window(still) != m_modals.top())) {
             sent->result["stopped"] = "the control changed or a dialog opened before the wheel turned";
             return;
@@ -2453,6 +2514,13 @@ void type_text(wxWindow* field, wxTextEntry* entry, const wxString& text, bool c
 }
 
 // The field text is typed into, and the control it is typed through; null for a control that takes no text.
+// A temperature the printer only reports: its text control could be written, but the field takes no click of a person.
+bool read_only_temperature(const wxWindow* w)
+{
+    const auto* temp = dynamic_cast<const ::TempInput*>(w->GetParent());
+    return temp != nullptr && temp->IsReadOnly();
+}
+
 std::pair<wxWindow*, wxTextEntry*> text_field(wxWindow* w)
 {
     if (auto* spin = dynamic_cast<::SpinInput*>(w)) {
@@ -2513,7 +2581,7 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
             };
             (void) radio;
         } else {
-            action = click_action(w); // the toggle a click is
+            action = click_action(w, m_modals); // the toggle a click is
             if (!action)
                 throw unsupported("widget_set does not set a " + kind + " with three states (" + short_class(w) + ")");
         }
@@ -2664,7 +2732,7 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
     } else if (const auto [field, entry] = text_field(w); field != nullptr) {
         if (holds_secret(w))
             throw unsupported("That field holds a secret (a password, an access code, a key): widget_set types none");
-        if (!entry->IsEditable())
+        if (!entry->IsEditable() || read_only_temperature(field))
             throw ToolFailure("That field is read-only", {{"code", "read_only"}});
         const std::optional<std::string> text = wanted_text(value);
         if (!text)

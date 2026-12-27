@@ -373,3 +373,38 @@ void FanSwitchButton::sendButtonEvent()
     event.SetEventObject(this);
     GetEventHandler()->ProcessEvent(event);
 }
+
+void ImageSwitchButton::SetAgentPart(const char* kind, const wxString& label)
+{
+    m_agent_kind  = kind;
+    m_agent_label = label;
+}
+
+std::vector<Slic3r::GUI::AgentRegion> ImageSwitchButton::agent_regions() const
+{
+    if (*m_agent_kind == 0)
+        return {};
+    const wxString&          text = labels[m_on_off ? 0 : 1];
+    Slic3r::GUI::AgentRegion region;
+    region.kind  = m_agent_kind;
+    region.label = m_agent_label.empty() ? text : m_agent_label;
+    if (m_agent_label.empty())
+        region.checked = m_on_off ? 1 : 0;
+    else
+        region.value = text;
+    region.rect = wxRect(GetClientSize());
+    region.at   = wxPoint(region.rect.width / 2, region.rect.height / 2);
+    return {region};
+}
+
+std::vector<Slic3r::GUI::AgentRegion> FanSwitchButton::agent_regions() const
+{
+    Slic3r::GUI::AgentRegion region;
+    region.kind    = "device_fan";
+    region.label   = labels[m_on_off ? 0 : 1];
+    region.value   = wxString::Format("%d%%", m_speed);
+    region.checked = m_on_off ? 1 : 0;
+    region.rect    = wxRect(GetClientSize());
+    region.at      = wxPoint(region.rect.width / 2, region.rect.height / 2);
+    return {region};
+}

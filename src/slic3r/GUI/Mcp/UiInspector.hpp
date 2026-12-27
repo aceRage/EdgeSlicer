@@ -201,6 +201,9 @@ std::vector<wxWindow*> popups_of(wxWindow* top);
 // Whether a person could see `w` in its window (Shown): every window above it, up to its top-level window or
 // popup, lets some of it through. A window or popup itself is Visible. Says nothing of IsShownOnScreen().
 Shown shown_of(wxWindow* w);
+// Throws unless `w` may be worked from here: a control on the Bambu Device tab, or in a popup or dialog opened from it, gives
+// a printer its command, so it takes one only in agent test mode and while the pretend printer is selected.
+void refuse_real_device(wxWindow* w);
 // The same for a rectangle in screen coordinates that `parent` draws or holds.
 Shown shown_in(wxWindow* parent, const wxRect& on_screen);
 // Scrolls the panels above `w` that scroll so `w` lies inside them, by their own scrolling (no pointer, no key).
