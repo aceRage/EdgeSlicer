@@ -5,7 +5,9 @@
 #include <catch2/catch.hpp>
 
 #include <functional>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <boost/filesystem.hpp>
@@ -161,6 +163,40 @@ TEST_CASE("Exporting again without the G-code file: the same file and the same w
         plate.check_warned_once(text);
     }
 }
+
+#ifdef NDEBUG
+// A debug build stops at the assert instead.
+TEST_CASE("A slicing warning with no active step is not stored and not reported", "[ExportAgain]")
+{
+    using State = PrintState<PrintStep, psCount>;
+    std::mutex mutex;
+    const auto go_on = []() {};
+    const auto count = [&mutex](const State &state) {
+        size_t n = 0;
+        for (int step = 0; step < int(psCount); ++step)
+            n += state.state_with_warnings(PrintStep(step), mutex).warnings.size();
+        return n;
+    };
+    const auto warn = [&mutex](State &state) {
+        return state.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, "text", int(PrintStateBase::SlicingInfillVibration), mutex);
+    };
+
+    State state;
+    CHECK_FALSE(warn(state).second);
+    CHECK(count(state) == 0);
+
+    REQUIRE(state.set_started(psGCodeExport, mutex, go_on));
+    const std::pair<PrintStep, bool> added = warn(state);
+    CHECK(added.first == psGCodeExport);
+    CHECK(added.second);
+    state.set_done(psGCodeExport, mutex, go_on);
+
+    // A finished step does not start again, and takes no more warnings.
+    CHECK_FALSE(state.set_started(psGCodeExport, mutex, go_on));
+    CHECK_FALSE(warn(state).second);
+    CHECK(count(state) == 1);
+}
+#endif
 
 TEST_CASE("Exporting again without the G-code file: a failed or cancelled export, then another one", "[ExportAgain][GCode]")
 {

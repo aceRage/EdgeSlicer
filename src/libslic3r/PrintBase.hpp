@@ -483,6 +483,7 @@ public:
     // Update list of warnings of the current milestone with a new warning.
     // The warning may already exist in the list, marked as current or not current.
     // If it already exists, mark it as current.
+    // With no active milestone (a fault of the caller) there is no list to update: the warning only goes to the log.
     // Return value:
     // 		Current milestone (StepType).
     // 		bool indicates whether the UI has to be updated or not.
@@ -490,6 +491,10 @@ public:
     {
         std::scoped_lock<std::mutex> lock(mtx);
         assert(m_step_active != -1);
+        if (m_step_active == -1) {
+            BOOST_LOG_TRIVIAL(error) << "Slicing warning raised with no active step: " << message;
+            return std::make_pair(static_cast<StepType>(0), false);
+        }
         StateWithWarnings &state = m_state[m_step_active];
         assert(state.state == STARTED);
         std::pair<StepType, bool> retval(static_cast<StepType>(m_step_active), true);
