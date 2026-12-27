@@ -5,6 +5,7 @@
 #include "../I18N.hpp"
 #include "../Model.hpp"
 #include "../Print.hpp"
+#include "../ToolSlots.hpp"
 #include "../format.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -289,7 +290,10 @@ void check_gcode_extruder_reach(const Print &print, const GCodeProcessorResult &
         if (miss.part == ReachPart::Skirt)
             text += _u8L("Move the objects toward the middle of the plate, set the skirt type to Per object, or turn the skirt off.");
         else
-            text += Slic3r::format(_u8L("Move the object into the area the %1% nozzle reaches, or assign the filament to the other nozzle."), nozzle);
+            text += Slic3r::format(tied_to_rack_nozzle(print.config(), unsigned(miss.filament), size_t(miss.extruder)) ?
+                                       _u8L("Move the object into the area the %1% nozzle reaches, or remove the filament's rack nozzle size.") :
+                                       _u8L("Move the object into the area the %1% nozzle reaches, or assign the filament to the other nozzle."),
+                                   nozzle);
     }
     throw Slic3r::SlicingError(text, object_id);
 }
