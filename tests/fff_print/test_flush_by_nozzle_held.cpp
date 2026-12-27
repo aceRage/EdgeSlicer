@@ -1402,7 +1402,7 @@ TEST_CASE("H2C: the preview shows each filament's nozzle temperature on the firs
     GCodeProcessor::s_IsBBLPrinter = true;
     GCodeProcessor processor;
     processor.process_file(file.string());
-    const GCodeProcessorResult opened = processor.extract_result();
+    const GCodeProcessorResult &opened = processor.get_result();
 
     // The outer walls of layer 1. The nozzle is pre-cooled during the last moves before a change (opened file only), so the
     // first wall move of each filament is compared.
