@@ -151,6 +151,15 @@ void NotificationManager::SlicingProgressNotification::set_print_info(const std:
 	}
 }
 
+std::vector<NotificationManager::ShownButton> NotificationManager::SlicingProgressNotification::shown_buttons() const
+{
+	if (m_sp_state == SlicingProgressState::SP_PROGRESS)
+		return {{"cancel", _u8L("Cancel"), "job_cancel stops a slice"}};
+	if (m_sp_state == SlicingProgressState::SP_CANCELLED || m_sp_state == SlicingProgressState::SP_COMPLETED)
+		return {{"close", _u8L("Close"), {}}};
+	return {};
+}
+
 void NotificationManager::SlicingProgressNotification::set_sidebar_collapsed(bool collapsed)
 {
 	m_sidebar_collapsed = collapsed;

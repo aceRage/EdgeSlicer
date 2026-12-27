@@ -10,6 +10,7 @@ add_executable(${_TEST_NAME}_tests
     mcp_reach_tools_tests.cpp
     mcp_canvas_tools_tests.cpp
     mcp_preview_tools_tests.cpp
+    mcp_problem_tools_tests.cpp
     mcp_held_tests.cpp
     mcp_web_tools_tests.cpp
     post_processor_tests.cpp

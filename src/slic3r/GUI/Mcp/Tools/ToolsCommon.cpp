@@ -11,6 +11,7 @@
 
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Model.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -154,6 +156,23 @@ NativeCommand change_tool(std::string name, std::string title, std::string group
 }
 
 void fail(const std::string& code, const std::string& message) { throw ToolFailure(message, {{"code", code}}); }
+
+ObjectLookup object_lookup(Plater& plater)
+{
+    return [&plater](std::size_t object_id, std::size_t instance_id) -> std::optional<NamedObject> {
+        const ModelObjectPtrs& objects = plater.model().objects;
+        for (std::size_t i = 0; i < objects.size(); ++i) {
+            if (objects[i]->id().id != object_id)
+                continue;
+            NamedObject found{int(i), objects[i]->name, -1};
+            for (std::size_t n = 0; instance_id != 0 && n < objects[i]->instances.size(); ++n)
+                if (objects[i]->instances[n]->id().id == instance_id)
+                    found.instance = int(n);
+            return found;
+        }
+        return std::nullopt;
+    };
+}
 
 Plater& ui_plater()
 {
