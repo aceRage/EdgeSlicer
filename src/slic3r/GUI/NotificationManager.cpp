@@ -3183,6 +3183,7 @@ std::string NotificationManager::link_refusal(NotificationType type, int sub_msg
 	case NotificationType::SimplifySuggestion:
 	case NotificationType::DualNozzleArrangementNeeded:
 	case NotificationType::MixedSublayerBambuImport:
+	case NotificationType::RemovedSettingIgnored:
 	// Change the project, as the link says.
 	case NotificationType::BBLObjectInfo:
 	case NotificationType::ProjectValuesReset:
@@ -3256,6 +3257,7 @@ const char* NotificationManager::type_name(NotificationType type)
 	case NotificationType::MixedSublayerVariableLayerHeight: return "mixed_sublayer_layer_height";
 	case NotificationType::MixedSublayerBambuImport:         return "mixed_sublayer_import";
 	case NotificationType::FlushVolumesRepaired:             return "flush_volumes_repaired";
+	case NotificationType::RemovedSettingIgnored:            return "removed_setting_ignored";
 	default:                                                 return "other";
 	}
 }

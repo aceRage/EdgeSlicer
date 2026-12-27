@@ -3977,7 +3977,7 @@ void TabPrint::build()
         // Edge: layer-time speed smoothing. S1 UI stub — visibility of A/B vs C fields
         // is toggled in ConfigManipulation::toggle_print_fff_options.
         // Plan: 09-concept-layer-time-speed-smoothing.md
-        // Edge: "Layer time control" (was "Layer time smoothing") also holds the minimum layer time pause.
+        // Edge: "Layer time control" (was "Layer time smoothing") also holds consistent layer time.
         optgroup = page->new_optgroup(L("Layer time control"), L"param_speed", 15);
         optgroup->append_single_option_line("layer_time_speed_smoothing");
         optgroup->append_single_option_line("layer_time_speed_max_variation");
@@ -4006,10 +4006,6 @@ void TabPrint::build()
         // Edge (consistent layer time PR 10): more sparse infill on short layers.
         optgroup->append_single_option_line("consistent_layer_time_infill_lines_max");
         optgroup->append_single_option_line("consistent_layer_time_infill_density_max");
-        optgroup->append_single_option_line("min_layer_time_pause");
-        optgroup->append_single_option_line("min_layer_time_pause_park");
-        optgroup->append_single_option_line("min_layer_time_pause_park_x");
-        optgroup->append_single_option_line("min_layer_time_pause_park_y");
 
         optgroup = page->new_optgroup(L("Travel speed"), L"param_travel_speed", 15);
         optgroup->append_single_option_line("travel_speed", "speed_settings_travel");

@@ -278,6 +278,9 @@ struct ConfigSubstitutionContext
     ForwardCompatibilitySubstitutionRule 	rule;
     ConfigSubstitutions					    substitutions;
     std::vector<std::string>                unrecogized_keys;
+    // EdgeSlicer: a value above 0 of the removed min_layer_time_pause was read, whether global or an object's, a part's or
+    // a height range's.
+    bool                                    had_min_layer_time_pause { false };
     // Bambu Studio override semantics for "nil" slots (per-object / per-part / layer-range
     // settings in a 3MF). While non-empty, the values being deserialized are overrides, and a nil
     // slot inherits the same slot of these parent configs, searched from the back (nearest) to

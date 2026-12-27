@@ -106,7 +106,8 @@ TEST_CASE("reading a plate's problems and the notifications changes nothing", "[
 TEST_CASE("an agent follows only links known to stay in the app", "[Mcp][McpProblems]")
 {
     using Type = NotificationType;
-    for (const Type type : {Type::ValidateError, Type::ValidateWarning, Type::SlicingError, Type::SlicingWarning, Type::SlicingSeriousWarning})
+    for (const Type type : {Type::ValidateError, Type::ValidateWarning, Type::SlicingError, Type::SlicingWarning, Type::SlicingSeriousWarning,
+                            Type::RemovedSettingIgnored})
         CHECK(NotificationManager::link_refusal(type, -1).empty());
     for (const Type type : {Type::CustomNotification, Type::ExportFinished, Type::NewAppAvailable, Type::BBLUserPresetExceedLimit,
                             Type::PresetUpdateAvailable, Type::BBLPluginUpdateAvailable, Type::BBLPrinterConfigUpdateAvailable,

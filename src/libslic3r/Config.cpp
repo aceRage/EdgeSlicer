@@ -668,6 +668,8 @@ bool ConfigBase::set_deserialize_nothrow(const t_config_option_key &opt_key_src,
         auto iter = std::find(substitutions_ctxt.unrecogized_keys.begin(), substitutions_ctxt.unrecogized_keys.end(), opt_key_src);
         if (iter == substitutions_ctxt.unrecogized_keys.end())
             substitutions_ctxt.unrecogized_keys.push_back(opt_key_src);
+        if (opt_key_src == "min_layer_time_pause" && atof_decimal_point(value_src) > 0.)
+            substitutions_ctxt.had_min_layer_time_pause = true;
         return true;
     }
     // Orca: Bambu Studio's Global monotonic line is Monotonic line with global fill.

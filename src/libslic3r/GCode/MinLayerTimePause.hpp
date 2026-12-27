@@ -1,14 +1,13 @@
 #ifndef slic3r_GCode_MinLayerTimePause_hpp_
 #define slic3r_GCode_MinLayerTimePause_hpp_
 
-// Edge: minimum layer time pause (process option min_layer_time_pause).
+// Edge: the park-and-return block of consistent layer time's wait ("Wait for the rest"). It was written for the
+// minimum layer time pause, a setting consistent layer time replaced, and keeps its names and tags.
 //
-// The filament's cooling slowdown stretches a short layer only down to its minimum print speed, so a very
-// small layer (the tip of a thin spike) can still finish too early. With min_layer_time_pause > 0, the
-// G-code generator ends every eligible layer with a park-and-return block between the markers below; the
-// CoolingBuffer, which knows the layer time after its slowdown, either fills the dwell (G4 P<ms> for the
-// time still missing) or removes the block. The block leaves the writer state as it found it, so removing it
-// leaves the G-code as it would have been without it.
+// The G-code generator ends every eligible layer with a park-and-return block between the markers below; the
+// CoolingBuffer, which knows the layer time, either fills the dwell (G4 P<ms> for the time still missing) or
+// removes the block. The block leaves the writer state as it found it, so removing it leaves the G-code as it
+// would have been without it.
 
 #include "../libslic3r.h"
 #include "../BoundingBox.hpp"
@@ -54,12 +53,10 @@ struct Sites
     std::vector<std::pair<size_t, BoundingBoxf>> object_towers;
 };
 
-// Where to park. `from` is the head position. `current_object` is the footprint of the object printed now
-// when printing by object, else null: then "away" stays beside that object, as finished objects may be
-// taller than the head. `reachable` tells whether the active extruder reaches a point (null: everywhere).
-// Empty when no free spot was found.
-std::optional<Vec2d> park_point(const Sites &sites, MinLayerTimePausePark mode, const Vec2d &custom, const Vec2d &from,
-                                const BoundingBoxf *current_object, const std::function<bool(const Vec2d &)> &reachable);
+// Away from the print: the free point of the bed's edge or corners nearest to `from`, the head position (else one beside
+// the print). `reachable` tells whether the active extruder reaches a point (null: everywhere). Empty when no free spot
+// was found. Not when printing by object, where finished objects may be taller than the head: wait_point_beside().
+std::optional<Vec2d> park_point(const Sites &sites, const Vec2d &from, const std::function<bool(const Vec2d &)> &reachable);
 
 // Edge (consistent layer time PR 3, wait "over the prime tower"): the middle of the prime tower's footprint, so
 // what oozes during the wait falls on the tower. Empty without a tower, or when the middle is off the bed or out of
@@ -87,7 +84,7 @@ std::string dwell_gcode(float target, float layer_time);
 // mode's own on a print it cannot even out the speeds of. The CoolingBuffer treats the layer as with the mode off, then
 // writes short_layer_wait_gcode() for DWELL_TAG.
 inline constexpr const char *WAIT_ARG = " WAIT ";
-// The tolerance of a START_TAG line, or -1 when it is a minimum layer time pause's.
+// The tolerance of a START_TAG line, or -1 without one.
 float parse_wait_tolerance(std::string_view start_line);
 // The comment and the G4 for the time a layer of `layer_time` seconds lacks of `target`, as dwell_gcode() counts it. Empty
 // when the layer is within `tolerance` of the target (and not under `floor`, its filaments' minimum layer time), or the
