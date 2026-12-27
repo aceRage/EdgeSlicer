@@ -2502,10 +2502,10 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
             auto manual_filament_map = manual_one_based;
             std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
             // R1: a by-object plate of an automatic map is grouped on its own map (group_by_plate_map); the filaments the pin rules
-            // bar from their extruder there move, exactly as Print::group_print_by_object and the reach check move them (rack_pin_filament_map
-            // over the print's filaments). A no-op on a hand-set map, without pins and on printers without a rack.
+            // bar from their extruder there move, exactly as Print::group_print_by_object and the reach check move them. A no-op on a
+            // map decided before the cut (the pins and the reach are in it already), on a hand-set map and without pins.
             if (rack_pins_follow_grouping(print_config)) {
-                std::vector<int> one_based = rack_pin_filament_map(print_config, print->extruders(), manual_one_based);
+                std::vector<int> one_based = print->rack_pin_map(manual_one_based);
                 if (one_based.size() == manual_filament_map.size())
                     std::transform(one_based.begin(), one_based.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
             }
@@ -2620,6 +2620,15 @@ MultiNozzleUtils::LayeredNozzleGroupResult regroup_to_reach(
                 return true;
         return false;
     };
+    // What the rack pins ask of the other filaments: a wish may not put a second nozzle size on the rack.
+    std::vector<std::set<int>> kept_off_by_pins(2);
+    if (const std::vector<unsigned int> used = grouping.get_used_filaments(); has_used_rack_pins(config, used)) {
+        for (const auto *limits : { &physical_unprintables, &geometric_unprintables })
+            for (size_t nozzle = 0; nozzle < std::min<size_t>(limits->size(), 2); ++nozzle)
+                kept_off_by_pins[nozzle].insert((*limits)[nozzle].begin(), (*limits)[nozzle].end());
+        if (!bar_rack_pin_extruders(config, used, kept_off_by_pins).empty())
+            kept_off_by_pins.assign(2, {});
+    }
     const auto tied_by_flow = [&unprintable_volumes](int filament) {
         const auto it = unprintable_volumes.find(filament);
         return it != unprintable_volumes.end() && !it->second.empty();
@@ -2640,9 +2649,17 @@ MultiNozzleUtils::LayeredNozzleGroupResult regroup_to_reach(
             if (std::any_of(demand.may_lay.begin(), demand.may_lay.end(),
                             [&](unsigned int filament) { return kept_off[size_t(off)].count(int(filament)) > 0; }))
                 continue;
-            auto it = std::find_if(demand.may_lay.begin(), demand.may_lay.end(), [&](unsigned int filament) { return there(filament) && can(filament); });
-            if (it == demand.may_lay.end())
-                it = std::find_if(demand.may_lay.begin(), demand.may_lay.end(), can);
+            // Support that cannot be printed otherwise goes before the pins' wishes.
+            auto it = demand.may_lay.end();
+            for (const bool heed_pins : { true, false }) {
+                const auto may = [&](unsigned int filament) {
+                    return can(filament) && !(heed_pins && kept_off_by_pins[size_t(1 - off)].count(int(filament)) > 0);
+                };
+                if (it == demand.may_lay.end())
+                    it = std::find_if(demand.may_lay.begin(), demand.may_lay.end(), [&](unsigned int filament) { return there(filament) && may(filament); });
+                if (it == demand.may_lay.end())
+                    it = std::find_if(demand.may_lay.begin(), demand.may_lay.end(), may);
+            }
             if (it != demand.may_lay.end())
                 kept_off[size_t(off)].insert(int(*it));
         }
@@ -2651,7 +2668,8 @@ MultiNozzleUtils::LayeredNozzleGroupResult regroup_to_reach(
         if (demand.reached_by[0] != demand.reached_by[1]) {
             const int off = demand.reached_by[0] ? 1 : 0;
             for (const unsigned int filament : demand.own)
-                if (!barred(int(filament), 1 - off) && !tied_by_flow(int(filament)) && kept_off[size_t(1 - off)].count(int(filament)) == 0)
+                if (!barred(int(filament), 1 - off) && !tied_by_flow(int(filament)) && kept_off[size_t(1 - off)].count(int(filament)) == 0 &&
+                    kept_off_by_pins[size_t(1 - off)].count(int(filament)) == 0)
                     brim_wishes[size_t(off)].insert(int(filament));
         }
     std::vector<std::set<int>> limits = geometric_unprintables;
@@ -2671,7 +2689,10 @@ MultiNozzleUtils::LayeredNozzleGroupResult regroup_to_reach(
         return grouping;
     }
     const std::vector<int> after = steered.get_extruder_map(true);
-    if (after.size() != before.size() || out_of_reach(after) >= missed || !check_rack_nozzle_diameters(config, steered).empty())
+    if (after.size() != before.size() || out_of_reach(after) >= missed)
+        return grouping;
+    // A map made before the cut sets the sizes itself.
+    if (!automatic_map_before_cut(config, 2) && !check_rack_nozzle_diameters(config, steered).empty())
         return grouping;
     for (size_t filament = 0; filament < after.size(); ++filament)
         if (after[filament] != before[filament] && (barred(int(filament), after[filament]) || tied_by_flow(int(filament))))

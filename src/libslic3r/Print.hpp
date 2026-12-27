@@ -1825,6 +1825,13 @@ public:
     // The automatic map of this plate was decided by apply(), before slicing, because the two nozzles would cut it
     // differently (automatic_map_before_cut()): the slice keeps it as it keeps a manual map. filament_map_input() is it.
     bool                    filament_map_decided() const { return m_filament_map_decided; }
+    // The map a by-object plate prints: a decided map as it is, else `map` with the filaments moved that the rack pins keep off
+    // their nozzle (rack_pin_filament_map()). `map` itself without rack pins or when set by hand.
+    std::vector<int>        rack_pin_map(const std::vector<int> &map) const;
+    // Why the plate has no map its rack pins allow, or empty: a filament must stay on the rack, which another one's pin puts on
+    // another nozzle size. Only by object with several objects: a plate printed by layer gets a warning about the two sizes.
+    // `object`: one to move.
+    std::string             rack_pin_conflict_error(const ModelObject **object = nullptr) const;
     // Print config keys that differed in the last apply(), empty when nothing did.
     const std::vector<std::string>& last_apply_changed_keys() const { return m_last_apply_changed_keys; }
 
