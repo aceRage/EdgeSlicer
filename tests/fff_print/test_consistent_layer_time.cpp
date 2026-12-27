@@ -1137,7 +1137,7 @@ bool has_warning(const std::vector<StringObjectException> &warnings, const char 
 
 } // namespace
 
-TEST_CASE("Consistent layer time does nothing on a multi-filament print", "[ConsistentLayerTime][GCode][slow]")
+TEST_CASE("Consistent layer time only waits on a multi-filament print", "[ConsistentLayerTime][GCode][slow]")
 {
     const DynamicPrintConfig off = two_filament_config(base_config());
     std::vector<StringObjectException> off_warnings;
@@ -1145,17 +1145,39 @@ TEST_CASE("Consistent layer time does nothing on a multi-filament print", "[Cons
     REQUIRE(!reference.empty());
     // Two filaments really print.
     REQUIRE(reference.find("\nT1") != std::string::npos);
-    CHECK_FALSE(has_warning(off_warnings, "works with one filament"));
+    CHECK_FALSE(has_warning(off_warnings, "Consistent layer time"));
 
+    // The waits themselves: test_consistent_layer_time_wait_only.cpp. With the wait off nothing is left of the mode.
     DynamicPrintConfig on = off;
-    on.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "6" } });
+    on.set_deserialize_strict({ { "consistent_layer_time", "1" }, { "consistent_layer_time_target", "6" }, { "consistent_layer_time_wait", "off" } });
     std::vector<StringObjectException> on_warnings;
     const std::string gcode = slice_pyramid_warnings(on, on_warnings);
     INFO(first_difference(reference, gcode));
     CHECK(gcode == reference);
     CHECK(gcode.find("CONSISTENT_LAYER_TIME") == std::string::npos);
     CHECK(gcode.find(CLT_FIXED_SPEED_MARKER) == std::string::npos);
-    CHECK(has_warning(on_warnings, "works with one filament"));
+    CHECK(has_warning(on_warnings, "Consistent layer time does nothing in this print"));
+
+    // With it on: waits, and none of the mode's speed records.
+    on.set_deserialize_strict({ { "consistent_layer_time_wait", "prime_tower" } });
+    on_warnings.clear();
+    const std::string waiting = slice_pyramid_warnings(on, on_warnings);
+    CHECK(waiting.find(MinLayerTimePause::WAIT_COMMENT_TAG) != std::string::npos);
+    CHECK(waiting.find("CONSISTENT_LAYER_TIME t_raw") == std::string::npos);
+    CHECK(waiting.find(CLT_FIXED_SPEED_MARKER) == std::string::npos);
+    CHECK(has_warning(on_warnings, "wait away from the print"));
+
+    // The automatic target: the filaments' minimum layer time (2 s here), and the notice says so.
+    on.set_deserialize_strict({ { "consistent_layer_time_target", "0" } });
+    on_warnings.clear();
+    slice_pyramid_warnings(on, on_warnings);
+    CHECK(has_warning(on_warnings, "shorter than 2.0 s wait away from the print"));
+    CHECK(has_warning(on_warnings, "the longest minimum layer time of its filaments"));
+    // None has one: nothing waits.
+    on.set_deserialize_strict({ { "slow_down_for_layer_cooling", "0,0" } });
+    on_warnings.clear();
+    CHECK(slice_pyramid_warnings(on, on_warnings).find(MinLayerTimePause::WAIT_COMMENT_TAG) == std::string::npos);
+    CHECK(has_warning(on_warnings, "no filament has a minimum layer time to use instead"));
 }
 
 TEST_CASE("Consistent layer time leaves a layer it cannot bring to the target untouched", "[ConsistentLayerTime][GCode][slow]")
@@ -1219,7 +1241,9 @@ TEST_CASE("Layer time speed smoothing still works while consistent layer time do
     DynamicPrintConfig off = smoothing(case_ == "two filaments" ? two_filament_config(base_config()) : base_config());
     const std::string  reference = slice_pyramid_warnings(off, warnings);
     DynamicPrintConfig on        = off;
+    // (Two filaments with the wait on: a layer that waits is left alone by the smoothing.)
     on.set_deserialize_strict({ { "consistent_layer_time", "1" },
+                                { "consistent_layer_time_wait", low_ram ? "prime_tower" : "off" },
                                 { "consistent_layer_time_target", low_ram ? "0" : "6" } });
     const std::string gcode = slice_pyramid_warnings(on, warnings);
     INFO(first_difference(reference, gcode));
@@ -1314,15 +1338,17 @@ std::vector<std::pair<ExtrusionRole, ExtrusionRole>> first_last_roles(const std:
 
 TEST_CASE("The time tower is never printed on a multi-filament print", "[ConsistentLayerTime][GCode][slow]")
 {
-    const TowerPrint off = slice_tower_print(two_slot_tower_config(2, false));
-    const TowerPrint on  = slice_tower_print(two_slot_tower_config(2, true));
+    const TowerPrint   off       = slice_tower_print(two_slot_tower_config(2, false));
+    DynamicPrintConfig on_config = two_slot_tower_config(2, true);
+    on_config.set_deserialize_strict("consistent_layer_time_wait", "off");
+    const TowerPrint on = slice_tower_print(on_config);
     REQUIRE(off.gcode.find("\nT1") != std::string::npos);
     CHECK_FALSE(on.time_tower);
     // The normal multi-filament tower.
     CHECK(on.wipe_tower);
     CHECK(on.gcode.find("CLT_PACE") == std::string::npos);
     CHECK(on.gcode.find("CLT_CONDITIONING_LOOP") == std::string::npos);
-    CHECK(has_warning(on.warnings, "works with one filament"));
+    CHECK(has_warning(on.warnings, "Consistent layer time does nothing in this print"));
     const std::string a = without_config(off.gcode), b = without_config(on.gcode);
     INFO(first_difference(a, b));
     CHECK(a == b);
@@ -1770,6 +1796,7 @@ TEST_CASE("The Type 2 time tower is never printed on a multi-filament print", "[
     DynamicPrintConfig off_config = two_slot_tower_config(2, false), on_config = two_slot_tower_config(2, true);
     off_config.set_deserialize_strict("wipe_tower_type", "type2");
     on_config.set_deserialize_strict("wipe_tower_type", "type2");
+    on_config.set_deserialize_strict("consistent_layer_time_wait", "off");
     const TowerPrint off = slice_tower_print(off_config);
     const TowerPrint on  = slice_tower_print(on_config);
     REQUIRE(off.gcode.find("\nT1") != std::string::npos);

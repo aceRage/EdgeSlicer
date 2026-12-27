@@ -125,6 +125,58 @@ std::optional<Vec2d> tower_wait_point(const Sites &sites, const std::function<bo
     return p;
 }
 
+std::optional<Vec2d> wait_point_beside(const Sites &sites, size_t current, double head_clearance, const Vec2d &from,
+                                       const std::function<bool(const Vec2d &)> &reachable)
+{
+    if (current >= sites.objects.size() || !sites.objects[current].defined)
+        return std::nullopt;
+    const std::vector<Vec2d> candidates = ring(sites.objects[current].inflated(OBJECT_MARGIN));
+    // The distance to the nearest other copy or its tower. The copy's own tower is no taller than the copy is now.
+    auto clearance = [&sites, current](const Vec2d &p) {
+        double out = std::numeric_limits<double>::max();
+        auto   add = [&out, &p](const BoundingBoxf &b) {
+            if (b.defined)
+                out = std::min(out, (p - p.cwiseMax(b.min).cwiseMin(b.max)).norm());
+        };
+        for (size_t i = 0; i < sites.objects.size(); ++i)
+            if (i != current)
+                add(sites.objects[i]);
+        for (const auto &[owner, box] : sites.object_towers)
+            if (owner != current)
+                add(box);
+        return out;
+    };
+    std::vector<Vec2d>   clear;
+    std::optional<Vec2d> furthest;
+    double               furthest_clearance = -1.;
+    for (const Vec2d &p : candidates) {
+        const double c = clearance(p);
+        if (c >= head_clearance)
+            clear.push_back(p);
+        if (c > furthest_clearance + EPSILON && free_spot(sites, p, reachable)) {
+            furthest           = p;
+            furthest_clearance = c;
+        }
+    }
+    if (std::optional<Vec2d> p = nearest_free(sites, clear, from, reachable))
+        return p;
+    return furthest;
+}
+
+float parse_wait_tolerance(std::string_view start_line)
+{
+    const size_t at = start_line.find(WAIT_ARG);
+    return at == std::string_view::npos ? -1.f : float(atof_decimal_point(start_line.substr(at + std::strlen(WAIT_ARG))));
+}
+
+std::string short_layer_wait_gcode(float target, float tolerance, float floor, float layer_time)
+{
+    const float missing = target - std::max(0.f, layer_time);
+    if (!(missing >= MIN_PAUSE_S) || !(missing >= tolerance || layer_time < floor - MIN_PAUSE_S))
+        return {};
+    return wait_gcode(missing);
+}
+
 std::string wait_gcode(float seconds)
 {
     const long ms = std::lround(double(std::max(0.f, seconds)) * 1000.);
