@@ -92,26 +92,8 @@ std::optional<Vec2d> away_from_print(const Sites &sites, const Vec2d &from, cons
 
 } // namespace
 
-std::optional<Vec2d> park_point(const Sites &sites, MinLayerTimePausePark mode, const Vec2d &custom, const Vec2d &from,
-                                const BoundingBoxf *current_object, const std::function<bool(const Vec2d &)> &reachable)
+std::optional<Vec2d> park_point(const Sites &sites, const Vec2d &from, const std::function<bool(const Vec2d &)> &reachable)
 {
-    if (mode == mltpCustom) {
-        if (!sites.bed.defined)
-            return custom;
-        const Vec2d p = custom.cwiseMax(sites.bed.min).cwiseMin(sites.bed.max);
-        if (!reachable || reachable(p))
-            return p;
-        // Out of the active extruder's reach: fall through to the automatic choice.
-    }
-    if (current_object != nullptr && current_object->defined) {
-        // By object: finished objects may stand taller than the head, so stay beside the one being printed.
-        // Printing by object keeps the objects much further apart than OBJECT_MARGIN.
-        return nearest_free(sites, ring(current_object->inflated(OBJECT_MARGIN)), from, reachable);
-    }
-    if (mode == mltpPrimeTower && sites.tower && sites.tower->defined) {
-        if (std::optional<Vec2d> p = nearest_free(sites, ring(sites.tower->inflated(OBJECT_MARGIN)), from, reachable))
-            return p;
-    }
     return away_from_print(sites, from, reachable);
 }
 

@@ -616,7 +616,7 @@ TEST_CASE("The extra wait retraction is taken and given back at the park positio
     CHECK_THAT(e_moves[3].first, WithinAbs(0.8, 1e-6));
     CHECK_THAT(e_moves[3].second.x(), WithinAbs(50., 1e-6));
 
-    SECTION("no extra: the minimum layer time pause's block as before")
+    SECTION("no extra: the plain block")
     {
         auto [there0, back0] = writer.park_and_return(Vec2d(5., 5.), 1., 0.);
         CHECK(there0.find("extra") == std::string::npos);

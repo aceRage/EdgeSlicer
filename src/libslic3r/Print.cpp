@@ -1272,11 +1272,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_c
         "consistent_layer_time_tower_min_speed",
         // Edge (consistent layer time PR 10): chosen at slice time; they re-make the infill (below).
         "consistent_layer_time_infill_lines_max",
-        "consistent_layer_time_infill_density_max",
-        // Edge: minimum layer time pause position (G-code export only).
-        "min_layer_time_pause_park",
-        "min_layer_time_pause_park_x",
-        "min_layer_time_pause_park_y"
+        "consistent_layer_time_infill_density_max"
     };
 
     static std::unordered_set<std::string> steps_ignore;

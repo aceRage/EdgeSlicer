@@ -15126,6 +15126,20 @@ static void notify_bambu_mixed_import(NotificationManager *notifications, const 
                                      });
 }
 
+// The project used the minimum layer time pause, which consistent layer time replaced; its values were ignored.
+static void notify_removed_min_layer_time_pause(NotificationManager *notifications)
+{
+    if (notifications == nullptr)
+        return;
+    notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                     _u8L("This project uses \"Minimum layer time (pause)\". That setting was removed and is ignored. "
+                                          "Use \"Consistent layer time\" instead (Process > Speed > Layer time control)."),
+                                     _u8L("Show setting"), [](wxEvtHandler *) {
+                                         wxGetApp().sidebar().jump_to_option("consistent_layer_time", Preset::TYPE_PRINT, L"");
+                                         return true;
+                                     });
+}
+
 #ifdef SLIC3R_TEXTURE_IMPORT
 // Both callers (load_files and reload_from_disk) open the dialog only through here.
 // Returns false only when the user cancelled the import; result.skipped / fallback_to_geometry_only
@@ -15711,6 +15725,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // became EdgeSlicer mixed rows (P1, bbs_3mf.cpp) and whether its mixed color sublayer key is on.
                     if (from_bambu_studio && load_config)
                         notify_bambu_mixed_import(notification_manager.get(), config_loaded, config_substitutions.substitutions);
+                    if (config_substitutions.had_min_layer_time_pause)
+                        notify_removed_min_layer_time_pause(notification_manager.get());
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
                                             << boost::format(", plate_data.size %1%, project_preset.size %2%, is_bbs_3mf %3%, file_version %4% \n") % plate_data.size() %
                                                    project_presets.size() % (en_3mf_file_type == En3mfType::From_BBS) % file_version.to_string();

@@ -425,13 +425,6 @@ static t_config_enum_values s_keys_map_LayerTimeSlowdownScope {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(LayerTimeSlowdownScope)
 
-static t_config_enum_values s_keys_map_MinLayerTimePausePark {
-    { "away",          mltpAway },
-    { "prime_tower",   mltpPrimeTower },
-    { "custom",        mltpCustom }
-};
-CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(MinLayerTimePausePark)
-
 static t_config_enum_values s_keys_map_ConsistentLayerTimeWait {
     { "off",           cltwOff },
     { "prime_tower",   cltwPrimeTower },
@@ -8180,7 +8173,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionPercent(100));
 
     // Edge: consistent layer time PR 3. A layer still short of the target after the inner-feature slowdown waits
-    // for the rest: the minimum layer time pause's park-and-return block, filled in from the solved layer time.
+    // for the rest: a park-and-return block (GCode/MinLayerTimePause.hpp), filled in from the solved layer time.
     def = this->add("consistent_layer_time_wait", coEnum);
     def->label = L("Wait for the rest");
     def->category = L("Speed");
@@ -8189,8 +8182,8 @@ void PrintConfigDef::init_fff_params()
                      "there, waits with the fan running, then comes back and carries on; the outer wall is not "
                      "changed. Over the prime tower: above the middle of the prime tower, so ooze falls on the "
                      "tower, not the part; without a prime tower it waits away from the print. Away from the "
-                     "print: where the minimum layer time pause would park (its \"Pause position\" settings). "
-                     "When printing by object, the head always waits beside the current object. "
+                     "print: the nearest free bed edge or corner, clear of the objects, the prime tower and "
+                     "excluded areas. When printing by object, the head always waits beside the current object. "
                      "Off: no wait; a short layer is slowed down to the filament's minimum layer time where its "
                      "inner features allow it and otherwise stays short. Not after the last layer.");
     def->enum_keys_map = &ConfigOptionEnum<ConsistentLayerTimeWait>::get_enum_values();
@@ -8313,54 +8306,6 @@ void PrintConfigDef::init_fff_params()
     def->max = 100;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionPercent(0));
-
-    // Edge: minimum layer time pause. The filament's cooling slowdown cannot stretch a very small layer
-    // (a thin spike) past its minimum print speed; this parks the head and waits for the rest.
-    def = this->add("min_layer_time_pause", coFloat);
-    def->label = L("Minimum layer time (pause)");
-    def->category = L("Speed");
-    def->tooltip = L("If a layer still takes less than this after the filament's cooling slowdown, the head "
-                     "retracts, lifts, parks and waits for the rest of the time with the fan running, then "
-                     "carries on. For tiny layers such as thin spikes. Not on the first layer or in spiral vase "
-                     "mode. 0 turns it off.");
-    def->sidetext = "s";
-    def->min = 0;
-    def->max = 600;
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionFloat(0));
-
-    def = this->add("min_layer_time_pause_park", coEnum);
-    def->label = L("Pause position");
-    def->category = L("Speed");
-    def->tooltip = L("Where the head waits during a minimum layer time pause. Away from the print: the nearest "
-                     "free bed edge or corner, clear of the objects, the prime tower and excluded areas (beside "
-                     "the current object when printing by object). Next to the prime tower: beside the tower, "
-                     "or away from the print without one. Custom: the X/Y below.");
-    def->enum_keys_map = &ConfigOptionEnum<MinLayerTimePausePark>::get_enum_values();
-    def->enum_values.push_back("away");
-    def->enum_values.push_back("prime_tower");
-    def->enum_values.push_back("custom");
-    def->enum_labels.push_back(L("Away from the print"));
-    def->enum_labels.push_back(L("Next to the prime tower"));
-    def->enum_labels.push_back(L("Custom X/Y"));
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<MinLayerTimePausePark>(mltpAway));
-
-    def = this->add("min_layer_time_pause_park_x", coFloat);
-    def->label = L("Pause position X");
-    def->category = L("Speed");
-    def->tooltip = L("X of the custom pause position, in bed coordinates.");
-    def->sidetext = "mm";
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionFloat(0));
-
-    def = this->add("min_layer_time_pause_park_y", coFloat);
-    def->label = L("Pause position Y");
-    def->category = L("Speed");
-    def->tooltip = L("Y of the custom pause position, in bed coordinates.");
-    def->sidetext = "mm";
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionFloat(0));
 
 
 
@@ -14991,7 +14936,10 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         std::string copy_value = value;
         copy_value.erase(std::remove(copy_value.begin(), copy_value.end(), '\"'), copy_value.end()); // remove '"' in string
         std::set<std::string> split_keys = SplitStringAndRemoveDuplicateElement(copy_value, ";");
-        for (std::string split_key : split_keys) {
+        // Last first, so a key that another one starts with (min_layer_time_pause, min_layer_time_pause_park) is not
+        // replaced inside the longer one.
+        for (auto it = split_keys.rbegin(); it != split_keys.rend(); ++it) {
+            const std::string &split_key = *it;
             std::string copy_key = split_key, copy_value = "";
             handle_legacy(copy_key, copy_value);
             if (copy_key != split_key) {
@@ -15121,6 +15069,9 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         "extruder_type",
         "internal_bridge_support_thickness", "top_area_threshold", "reduce_wall_solid_infill","filament_load_time","filament_unload_time",
         "smooth_coefficient", "overhang_totally_speed", "silent_mode",
+        // EdgeSlicer: the minimum layer time pause, removed for consistent layer time (its wait). Not converted; an opened
+        // project that used it gets a notice (ConfigSubstitutionContext::had_min_layer_time_pause).
+        "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
     };
 
     if (ignore.find(opt_key) != ignore.end()) {

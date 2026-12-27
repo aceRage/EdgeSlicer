@@ -370,10 +370,10 @@ TEST_CASE("Beside the current object the wait keeps the head away from the other
 
     SECTION("not the nearest point when the head would reach the other copy there")
     {
-        // The pause parks between the two.
-        const auto pause = MinLayerTimePause::park_point(sites, mltpAway, Vec2d::Zero(), Vec2d(135., 120.), &sites.objects[1], everywhere);
-        REQUIRE(pause);
-        CHECK(pause->x() == Approx(120.));
+        // The nearest, between the two: 60 mm from the other copy.
+        const auto nearest = MinLayerTimePause::wait_point_beside(sites, 1, 60., Vec2d(135., 120.), everywhere);
+        REQUIRE(nearest);
+        CHECK(nearest->x() == Approx(120.));
         const auto wait = MinLayerTimePause::wait_point_beside(sites, 1, 68., Vec2d(135., 120.), everywhere);
         REQUIRE(wait);
         CHECK(distance(sites.objects[0], *wait) >= 68.);
