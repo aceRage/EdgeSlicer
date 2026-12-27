@@ -111,6 +111,7 @@ TEST_CASE("Preset and config files with the minimum layer time pause load", "[Co
         CHECK(config.load_from_json(path, context, true, key_values, reason) == 0);
         boost::filesystem::remove(path);
         CHECK(reason.empty());
+        REQUIRE(config.has("layer_height"));
         CHECK(config.opt_float("layer_height") == Approx(0.24));
         CHECK(context.substitutions.empty());
         CHECK(context.had_min_layer_time_pause);
@@ -118,11 +119,10 @@ TEST_CASE("Preset and config files with the minimum layer time pause load", "[Co
     }
     SECTION("INI")
     {
-        const std::string path = scratch_file("removed_pause.ini");
-        write_file(path, "layer_height = 0.24\nmin_layer_time_pause = 8\nmin_layer_time_pause_park = custom\nmin_layer_time_pause_park_x = 20\n");
         DynamicPrintConfig config;
-        CHECK(config.load(path, ForwardCompatibilitySubstitutionRule::Disable).empty());
-        boost::filesystem::remove(path);
+        CHECK(config.load_from_ini_string("layer_height = 0.24\nmin_layer_time_pause = 8\nmin_layer_time_pause_park = custom\nmin_layer_time_pause_park_x = 20\n",
+                                          ForwardCompatibilitySubstitutionRule::Disable).empty());
+        REQUIRE(config.has("layer_height"));
         CHECK(config.opt_float("layer_height") == Approx(0.24));
         check_gone(config);
     }

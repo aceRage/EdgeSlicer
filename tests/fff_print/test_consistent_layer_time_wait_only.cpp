@@ -1,6 +1,6 @@
 // EDGE (consistent layer time, wait only): with more than one filament, or printing by object, the mode cannot even out
 // the speeds, but a layer shorter than the target still waits for the rest. On real printer presets:
-//  - the same dwell on the same layers as the minimum layer time pause with the same seconds;
+//  - each short layer waits for the rest of the target, for the same time as the removed minimum layer time pause;
 //  - every extrusion, its feed rate and the fan are as with the mode off;
 //  - the wait stands over the prime tower (Type 1 and Type 2), never below its top, else clear of the print; by object
 //    beside the copy being printed, with room for the head next to the other copies and their towers.
@@ -89,8 +89,7 @@ DynamicPrintConfig machine_config(const Machine &m, bool tower)
         { "wipe_tower_rotation_angle", 0 },
         { "layer_time_speed_smoothing", "off" },
         { "consistent_layer_time", 0 },
-        { "min_layer_time_pause", 0 },
-        // The smallest tolerance: the pause's own half second.
+        // Tolerance 0.5 s: as short as the shortest wait.
         { "consistent_layer_time_tolerance", "0.5" },
     });
     return cfg;
@@ -118,7 +117,7 @@ struct Sliced
     std::vector<BoundingBoxf>          footprints;
     std::vector<BoundingBoxf>          object_towers;
     double                             head_clearance { 0. };
-    // Read from the G-code: the waits (either feature's), the tower's extrusions and, per extruding move, the line, the
+    // Read from the G-code: the waits, the tower's extrusions and, per extruding move, the line, the
     // feed rate and the part fan in force.
     std::vector<Wait>                  waits;
     BoundingBoxf                       tower;
@@ -165,7 +164,7 @@ void read_gcode(Sliced &out)
             role = ExtrusionEntity::string_to_role(line.substr(6));
         else if (starts_with(line, "; FEATURE: "))
             role = ExtrusionEntity::string_to_role(line.substr(11));
-        else if (starts_with(line, MinLayerTimePause::WAIT_COMMENT_TAG) || starts_with(line, MinLayerTimePause::COMMENT_TAG))
+        else if (starts_with(line, MinLayerTimePause::WAIT_COMMENT_TAG))
             tagged = true;
         else if (starts_with(line, "G4 ") && tagged && word(line, 'P', v)) {
             out.waits.push_back({ layer, v / 1000., pos });
@@ -240,19 +239,18 @@ std::string first_difference(const std::vector<std::string> &a, const std::vecto
     return std::to_string(a.size()) + " and " + std::to_string(b.size()) + " extrusions";
 }
 
-// The same dwells on the same layers, nothing else changed, and the waits in the time estimate.
-void check_same_dwells(const Sliced &off, const Sliced &pause, const Sliced &wait)
+// `dwells` seconds of wait, layer by layer, nothing else changed, and the waits in the time estimate.
+void check_dwells(const Sliced &off, const std::vector<double> &dwells, const Sliced &wait)
 {
     CHECK(off.waits.empty());
     REQUIRE(!wait.waits.empty());
-    REQUIRE(wait.waits.size() == pause.waits.size());
-    double total = 0.;
-    for (size_t i = 0; i < wait.waits.size(); ++i) {
-        CAPTURE(i, wait.waits[i].layer, pause.waits[i].layer);
-        CHECK(wait.waits[i].layer == pause.waits[i].layer);
-        CHECK_THAT(wait.waits[i].seconds, WithinAbs(pause.waits[i].seconds, 1e-9));
-        total += wait.waits[i].seconds;
+    double              total = 0.;
+    std::vector<double> seconds;
+    for (const Wait &w : wait.waits) {
+        seconds.push_back(w.seconds);
+        total += w.seconds;
     }
+    CHECK_THAT(seconds, Catch::Matchers::Approx(dwells).margin(0.05));
     INFO(first_difference(off.extrusions, wait.extrusions));
     REQUIRE(!off.extrusions.empty());
     CHECK(wait.extrusions == off.extrusions);
@@ -267,20 +265,19 @@ void check_same_dwells(const Sliced &off, const Sliced &pause, const Sliced &wai
 
 } // namespace
 
-TEST_CASE("A multi-filament print waits like the minimum layer time pause", "[ConsistentLayerTime][WaitOnly][GCode][slow]")
+TEST_CASE("A multi-filament print waits for the rest of the target", "[ConsistentLayerTime][WaitOnly][GCode][slow]")
 {
     const Machine &m     = GENERATE(as<const Machine *>(), &X1C, &U1)[0];
     const bool     tower = GENERATE(true, false);
     CAPTURE(m.printer, tower);
     const DynamicPrintConfig base   = machine_config(m, tower);
     const std::vector<Vec2d> center = { 0.5 * m.bed };
-    Sliced off, pause, wait;
+    Sliced off, wait;
     slice(off, m, base, 2, center);
-    slice(pause, m, with(base, { { "min_layer_time_pause", 120 } }), 2, center);
     slice(wait, m, with(base, { { "consistent_layer_time", 1 }, { "consistent_layer_time_target", 120 }, { "consistent_layer_time_wait", "prime_tower" } }), 2, center);
     REQUIRE(off.gcode.find("\nT1") != std::string::npos);
     REQUIRE(off.tower.defined == tower);
-    check_same_dwells(off, pause, wait);
+    check_dwells(off, {}, wait);
     // Every layer but the first and the last: also with the tower and the filament changes none takes 120 s by itself.
     CHECK(wait.waits.size() == size_t(wait.layers - 2));
     for (const Wait &w : wait.waits) {
@@ -334,11 +331,10 @@ TEST_CASE("A print by object waits beside each object", "[ConsistentLayerTime][W
     CAPTURE(m.printer, filaments);
     const DynamicPrintConfig base    = with(machine_config(m, filaments == 2), { { "print_sequence", "by object" }, { "prime_tower_per_object", filaments == 2 ? 1 : 0 } });
     const std::vector<Vec2d> centers = { 0.5 * m.bed - Vec2d(55., 0.), 0.5 * m.bed + Vec2d(55., 0.) };
-    Sliced off, pause, wait;
+    Sliced off, wait;
     slice(off, m, base, filaments, centers);
-    slice(pause, m, with(base, { { "min_layer_time_pause", 120 } }), filaments, centers);
     slice(wait, m, with(base, { { "consistent_layer_time", 1 }, { "consistent_layer_time_target", 120 } }), filaments, centers);
-    check_same_dwells(off, pause, wait);
+    check_dwells(off, {}, wait);
     REQUIRE(wait.footprints.size() == 2);
     CHECK((wait.object_towers[0].defined && wait.object_towers[1].defined) == (filaments == 2));
     // Both copies wait on every layer but their first and last.
