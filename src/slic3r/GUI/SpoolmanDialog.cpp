@@ -2,6 +2,7 @@
 #include "slic3r/GUI/AgentMenu.hpp"
 
 #include "I18N.hpp"
+#include "format.hpp"
 #include "GUI_App.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
