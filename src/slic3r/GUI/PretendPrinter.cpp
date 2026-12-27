@@ -178,6 +178,23 @@ const char* const X1C_MADE_UP_PRINT = R"({
     "tag_uid":"0000000000000000","nozzle_temp_min":"220","nozzle_temp_max":"260","remain":0}
 })";
 
+// Made up: an A1 with an AMS lite (type 2). Slots 1 and 3 hold Bambu spools, slot 2 another brand's, slot 4 is empty.
+const char* const A1_MADE_UP_PRINT = R"({
+  "ams":{"ams_exist_bits":"1","tray_exist_bits":"7","tray_is_bbl_bits":"5","tray_read_done_bits":"7",
+    "tray_now":"255","tray_tar":"255","version":3,
+    "ams":[
+      {"id":"0","info":"2","humidity":"5","temp":"0.0","dry_time":0,"tray":[
+        {"id":"0","tray_type":"PLA","tray_sub_brands":"PLA Matte","tray_info_idx":"GFA01","tray_color":"FFFFFFFF",
+         "tag_uid":"1234567890ABCDEF","nozzle_temp_min":"190","nozzle_temp_max":"230","remain":70},
+        {"id":"1","tray_type":"PETG","tray_info_idx":"GFG99","tray_color":"0A2CA5FF",
+         "tag_uid":"0000000000000000","nozzle_temp_min":"220","nozzle_temp_max":"260","remain":-1},
+        {"id":"2","tray_type":"PLA","tray_sub_brands":"PLA Basic","tray_info_idx":"GFA00","tray_color":"C12E1FFF",
+         "tag_uid":"1234567890ABCDEF","nozzle_temp_min":"190","nozzle_temp_max":"230","remain":25},
+        {"id":"3"}]}
+    ]},
+  "vt_tray":{"id":"254","tray_type":"","tray_info_idx":"","tray_color":"00000000","tag_uid":"0000000000000000"}
+})";
+
 // What every sample says besides its AMS: idle, cold, 0.4 mm nozzle, an SD card. Made up.
 const char* const IDLE_PRINT = R"({
   "gcode_state":"IDLE","mc_percent":0,"mc_remaining_time":0,"print_error":0,"subtask_name":"","print_type":"local",
@@ -234,7 +251,8 @@ void drop_links(json& value, const std::string& path, std::vector<std::string>& 
 const char* const DETAIL_KEYS[] = {"ams_id",          "slot_id",         "tray_id",   "tray_info_idx", "tray_color", "tray_type",
                                    "nozzle_temp_min", "nozzle_temp_max", "target",    "curr_temp",     "tar_temp",   "extruder_id",
                                    "cali_idx",        "k_value",         "led_node",  "led_mode",      "control",    "fan_index",
-                                   "speed",           "temp",            "duration",  "filament",      "nozzle_diameter"};
+                                   "speed",           "temp",            "duration",  "filament",      "nozzle_diameter",
+                                   "ctt_val",         "option"};
 constexpr std::size_t MAX_DETAIL_TEXT = 40;
 
 } // namespace
@@ -243,6 +261,8 @@ const std::vector<Sample>& samples()
 {
     static const std::vector<Sample> list = {
         {"x1c", "BL-P001", "PRETEND-X1C-0001", "Pretend X1 Carbon", "192.0.2.11", "made up: one AMS, an external spool"},
+        {"a1", "N2S", "PRETEND-A1-0001", "Pretend A1", "192.0.2.14",
+         "made up: an AMS lite, its bed moves front to back, no chamber and no auxiliary fan"},
         {"h2d", "O1D", "PRETEND-H2D-0001", "Pretend H2D", "192.0.2.12",
          "made up: an AMS 2 Pro and an AMS on the right extruder, an AMS HT on the left one, both external spools"},
         {"h3c", "N10", "PRETEND-H3C-0001", "Pretend H3C", "192.0.2.13",
@@ -277,7 +297,7 @@ json sample_report(const Sample& sample)
         print["cfg"] = print["fun"] = print["stat"] = "";
         print["aux"]                                = "1000";
     } else
-        merge_report(print, json::parse(X1C_MADE_UP_PRINT));
+        merge_report(print, json::parse(key == "a1" ? A1_MADE_UP_PRINT : X1C_MADE_UP_PRINT));
     print["command"]     = "push_status";
     print["msg"]         = 0;
     print["sequence_id"] = "1";
@@ -376,8 +396,8 @@ std::string CommandLog::note(const std::string& payload, bool secured)
                     (value.is_string() && value.get_ref<const std::string&>().size() <= MAX_DETAIL_TEXT))
                     detail[key] = value;
             }
-            // Heating, fans and moves go out as G-code: the line says which.
-            if (command == "gcode_line" && it->contains("param") && (*it)["param"].is_string())
+            // Heating, fans and moves go out as G-code: the line says which. A speed is its level, 1 to 4.
+            if ((command == "gcode_line" || command == "print_speed") && it->contains("param") && (*it)["param"].is_string())
                 detail["param"] = (*it)["param"].get<std::string>().substr(0, 80);
             break;
         }
@@ -395,7 +415,10 @@ std::string CommandLog::note(const std::string& payload, bool secured)
     ++found->count;
     found->last    = m_total;
     found->secured = secured;
-    found->detail  = std::move(detail);
+    found->detail  = detail;
+    if (m_recent.size() >= MAX_RECENT)
+        m_recent.erase(m_recent.begin());
+    m_recent.push_back(Noted{m_total, kind, std::move(detail)});
     return kind;
 }
 
@@ -405,6 +428,12 @@ std::vector<Command> CommandLog::list() const
     std::vector<Command>        out = m_commands;
     std::sort(out.begin(), out.end(), [](const Command& a, const Command& b) { return a.last > b.last; });
     return out;
+}
+
+std::vector<Noted> CommandLog::recent() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return std::vector<Noted>(m_recent.rbegin(), m_recent.rend());
 }
 
 int CommandLog::total() const
@@ -417,6 +446,7 @@ void CommandLog::clear()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_commands.clear();
+    m_recent.clear();
     m_total = 0;
 }
 
@@ -424,6 +454,18 @@ CommandLog& command_log()
 {
     static CommandLog log;
     return log;
+}
+
+ControlRefusal control_refusal(bool test_mode, const void* pretend, const void* selected, const void* shown)
+{
+    if (!test_mode)
+        return {"not_test_mode", "The Device tab's controls give a printer its command at once: they are worked in agent test mode only"};
+    if (pretend == nullptr || selected != pretend)
+        return {"not_pretend_printer", "The Device tab's controls are worked only while the pretend printer is selected: "
+                                       "pretend_printer_load first"};
+    if (shown != pretend)
+        return {"not_pretend_printer", "The Device tab does not show the pretend printer yet: it follows within a second"};
+    return {};
 }
 
 }}} // namespace Slic3r::GUI::PretendPrinter

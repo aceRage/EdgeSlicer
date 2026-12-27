@@ -12,6 +12,7 @@
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/PretendPrinter.hpp"
+#include "slic3r/GUI/Widgets/AxisCtrlButton.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
 
@@ -265,7 +266,8 @@ TEST_CASE("Pretend printer: the samples are obviously made up and are read as th
         int         units, loaded;
         bool        two_extruders;
     };
-    for (const Expected& e : {Expected{"x1c", 1, 3, false}, Expected{"h2d", 3, 8, true}, Expected{"h3c", 1, 2, false}}) {
+    for (const Expected& e : {Expected{"x1c", 1, 3, false}, Expected{"a1", 1, 3, false}, Expected{"h2d", 3, 8, true},
+                              Expected{"h3c", 1, 2, false}}) {
         INFO(e.key);
         const PretendPrinter::Sample* s = PretendPrinter::find_sample(e.key);
         REQUIRE(s != nullptr);
@@ -362,11 +364,94 @@ TEST_CASE("Pretend printer: the list of commands counts by kind and is bounded",
     CHECK(log.list().front().kind == "print/kind_199");
 }
 
+// Moves, fans and heating are all print/gcode_line: each press must be readable by itself.
+TEST_CASE("Pretend printer: the latest commands are kept one by one, moves with their distance", "[PretendPrinter]")
+{
+    const AgentTestMode::ScopedForTests on;
+    DeviceManager                       dev(nullptr);
+    MachineObject*                      obj = add(dev, "x1c");
+    REQUIRE(obj != nullptr);
+    PretendPrinter::CommandLog& log = PretendPrinter::command_log();
+    log.clear();
+    CHECK(log.recent().empty());
+
+    CHECK(obj->command_axis_control("X", 1.0, -10.0, 3000) == -1);
+    CHECK(obj->command_axis_control("X", 1.0, 1.0, 3000) == -1);
+    CHECK(obj->command_axis_control("E", 1.0, 10.0, 900) == -1);
+    CHECK(obj->command_control_fan_val(MachineObject::COOLING_FAN, 127) == -1);
+    CHECK(obj->command_go_home() == -1);
+    CHECK(log.list().size() == 1);
+    const std::vector<PretendPrinter::Noted> recent = log.recent();
+    REQUIRE(recent.size() == 5);
+    const char* const expected[] = {"G28", "M106 P1 S127", "G0 E10.0 F900", "G1 X1.0 F3000", "G1 X-10.0 F3000"};
+    for (std::size_t i = 0; i < 5; ++i) {
+        INFO(expected[i]);
+        CHECK(recent[i].kind == "print/gcode_line");
+        CHECK(recent[i].number == int(5 - i));
+        CHECK(recent[i].detail.value("param", std::string()).find(expected[i]) != std::string::npos);
+    }
+
+    CHECK(obj->command_set_printing_speed(PrintingSpeedLevel::SPEED_LEVEL_RAPID) == -1);
+    CHECK(log.recent().front().kind == "print/print_speed");
+    CHECK(log.recent().front().detail.value("param", std::string()) == "3");
+    CHECK(obj->command_set_chamber(45) == -1);
+    CHECK(log.recent().front().detail.value("ctt_val", 0) == 45);
+
+    for (int i = 0; i < 50; ++i)
+        log.note(R"({"print":{"command":"pause"}})", false);
+    CHECK(log.recent().size() == 20);
+    CHECK(log.recent().front().number == 57);
+    log.clear();
+    CHECK(log.recent().empty());
+}
+
+TEST_CASE("The Device tab's controls are worked in agent test mode and on the pretend printer only", "[PretendPrinter][Mcp]")
+{
+    using PretendPrinter::control_refusal;
+    const int   pretend = 0, real = 0;
+    const void* none = nullptr;
+    // Outside test mode, whatever is selected.
+    CHECK(control_refusal(false, &pretend, &pretend, &pretend).code == "not_test_mode");
+    CHECK(control_refusal(false, none, &real, &real).code == "not_test_mode");
+    CHECK(control_refusal(false, none, none, none).code == "not_test_mode");
+    // In it: no printer, a real one, and a pretend one that is loaded but not selected or not on the page yet.
+    CHECK(control_refusal(true, none, none, none).code == "not_pretend_printer");
+    CHECK(control_refusal(true, none, &real, &real).code == "not_pretend_printer");
+    CHECK(control_refusal(true, &pretend, &real, &real).code == "not_pretend_printer");
+    CHECK(control_refusal(true, &pretend, &real, &pretend).code == "not_pretend_printer");
+    CHECK(control_refusal(true, &pretend, none, &pretend).code == "not_pretend_printer");
+    CHECK(control_refusal(true, &pretend, &pretend, &real).code == "not_pretend_printer");
+    CHECK(control_refusal(true, &pretend, &pretend, none).code == "not_pretend_printer");
+    CHECK(control_refusal(true, &pretend, &pretend, &pretend).code.empty());
+    CHECK_FALSE(control_refusal(true, none, none, none).why.empty());
+}
+
+TEST_CASE("The move dial: a press on each part's own point is that part", "[PretendPrinter][AxisDial]")
+{
+    // The dial's own sizes at 100 % and at 175 %.
+    for (const double scale : {1.0, 1.75}) {
+        const AxisDial::Rings rings{105 * scale, 58 * scale, 24 * scale, 23 * scale, 4 * scale};
+        for (int part = 0; part < AxisDial::PARTS; ++part) {
+            INFO(part);
+            const wxPoint at = AxisDial::part_centre(rings, part);
+            CHECK(AxisDial::part_at(rings, at.x, at.y) == part);
+            CHECK_FALSE(std::string(AxisDial::part_name(part)).empty());
+        }
+        CHECK(AxisDial::part_at(rings, 0, -106 * scale) == AxisDial::NONE);
+        CHECK(AxisDial::part_at(rings, 50 * scale, 50 * scale) == AxisDial::NONE); // a gap
+        CHECK(AxisDial::part_at(rings, 23.5 * scale, 0) == AxisDial::KEEP);
+    }
+    CHECK(std::string(AxisDial::part_name(0)) == "Y +10");
+    CHECK(std::string(AxisDial::part_name(5)) == "X -1");
+    CHECK(std::string(AxisDial::part_name(AxisDial::NONE)).empty());
+}
+
 TEST_CASE("Pretend printer: its commands are registered as three changes and a read", "[PretendPrinter][Mcp]")
 {
     for (const char* name : {"pretend_printer_load", "pretend_printer_report", "pretend_printer_remove"}) {
         INFO(name);
-        CHECK(tool(name).guard == GuardClass::Mutate);
+        // A report arrives under an open dialog, as a printer's does.
+        CHECK(tool(name).guard == (std::string(name) == "pretend_printer_report" ? GuardClass::Recover : GuardClass::Mutate));
         CHECK_FALSE(tool(name).read_only);
     }
     CHECK(tool("pretend_printer_state").guard == GuardClass::Inspect);

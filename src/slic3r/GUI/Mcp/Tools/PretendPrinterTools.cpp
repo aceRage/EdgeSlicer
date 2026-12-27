@@ -2,7 +2,9 @@
 // pretend_printer_state, pretend_printer_remove. Agent test mode only, checked here and again where the printer is
 // made (DeviceManager::add_pretend_printer) and where its commands end (MachineObject::publish_json).
 
+#include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
@@ -108,6 +110,14 @@ json commands_json()
     return out;
 }
 
+json recent_json()
+{
+    json out = json::array();
+    for (const PretendPrinter::Noted& c : PretendPrinter::command_log().recent())
+        out.push_back({{"n", c.number}, {"would_have_sent", c.kind}, {"detail", c.detail}});
+    return out;
+}
+
 json state_json(DeviceManager& dev)
 {
     json           out;
@@ -148,6 +158,7 @@ json state_json(DeviceManager& dev)
                           {"external_spools", std::move(spools)}};
     }
     out["commands"]       = commands_json();
+    out["recent"]         = recent_json();
     out["commands_total"] = PretendPrinter::command_log().total();
     out["refused_total"]  = AgentTestMode::refused_count();
     return out;
@@ -162,7 +173,7 @@ ToolResult load(const json& args, ToolContext& ctx)
     const std::string             key    = arg_string(args, "sample");
     const PretendPrinter::Sample* sample = PretendPrinter::find_sample(key);
     if (sample == nullptr)
-        fail("invalid_argument", "sample is x1c, h2d or h3c, not " + key);
+        fail("invalid_argument", "sample is x1c, a1, h2d or h3c, not " + key);
     return ToolResult::ok(ctx.run_ui([sample]() -> json {
         DeviceManager& dev = devices();
         MachineObject* obj = dev.add_pretend_printer(sample->dev_id, sample->dev_name, sample->dev_ip, sample->printer_type);
@@ -192,7 +203,12 @@ ToolResult report(const json& args, ToolContext& ctx)
     const PretendPrinter::ReportCheck check = PretendPrinter::check_report(args.contains("report") ? args["report"] : json());
     if (!check.ok)
         fail("invalid_argument", check.why);
-    return ToolResult::ok(ctx.run_ui([check]() -> json {
+    return ToolResult::ok(ctx.run_ui([check, &ctx]() -> json {
+        // A real printer reports whatever is open. A held menu or picker is no such place: the app waits inside it. With
+        // no dialog open a report is a change like any other.
+        AutomationRuntime& runtime = ctx.runtime();
+        runtime.modals().require_not_held();
+        runtime.core().guard_input_target(runtime.modals().in_dialog());
         MachineObject& obj = need_printer();
         json           next = full_report();
         PretendPrinter::merge_report(next, check.report);
@@ -244,7 +260,8 @@ void register_pretend_printer_tools(CommandCatalog& catalog)
     catalog.add(change_tool(
         "pretend_printer_load", L("Load a pretend Bambu printer"), "The GUI",
         "Puts a pretend Bambu printer in the Device tab and selects it, so its AMS panel, slot dialog and controls can be "
-        "opened, read and pictured without a printer. `sample`: x1c (made up: one AMS, an external spool), h2d (made up: an "
+        "opened, read and pictured without a printer. `sample`: x1c (made up: one AMS, an external spool), a1 (made up: an "
+        "AMS lite, a bed that moves front to back, one fan), h2d (made up: an "
         "AMS 2 Pro, an AMS and an AMS HT over two extruders) or h3c (an AMS 3H with nine slots and the nozzle rack, from a "
         "real report with every serial and name replaced). It takes the place of an earlier one and empties the list of "
         "commands. It has no connection of any kind: what the app would send it is refused and listed in `commands` "
@@ -252,10 +269,15 @@ void register_pretend_printer_tools(CommandCatalog& catalog)
         "comes to the front if a Bambu printer preset is selected (vendor_list, preset_add_system, preset_select); without "
         "one `device_page` is false and only the sidebar has it. Then `widget_list {query:\"ams_slot\"}` lists the slots, "
         "`{query:\"ams_slot_edit\"}` their pencils (a click opens the slot's dialog: `app_wait {for:\"dialog\"}`, "
-        "`widget_list {target:\"dialog\"}`) and `{query:\"ams_unit\"}` the pages of a two-extruder or AMS 3H panel. The "
+        "`widget_list {target:\"dialog\"}`) and `{query:\"ams_unit\"}` the pages of a two-extruder or AMS 3H panel. "
+        "widget_click works the page's controls while it is selected, and only then (`not_pretend_printer`): `device_speed` and "
+        "`device_fan` open a popup (`widget_list {target:\"popup\"}`: `step`, one step towards the one clicked and only while "
+        "the printer prints; `fan_switch`, `fan_minus`, `fan_plus`, which work from the page's next update on), `device_lamp` "
+        "switches, `device_axis` moves, as do the buttons named z_up_10 ... extruder_down; an axis that is not at home then "
+        "asks to go home first. The camera's own buttons are not listed. The "
         "Prepare tab's plate arrangement leaves a pretend printer out.",
-        object_schema({{"sample", enum_prop({"x1c", "h2d", "h3c"}, "Which printer")}}, {"sample"}), load));
-    catalog.add(change_tool(
+        object_schema({{"sample", enum_prop({"x1c", "a1", "h2d", "h3c"}, "Which printer")}}, {"sample"}), load));
+    NativeCommand push = change_tool(
         "pretend_printer_report", L("Send a report from the pretend printer"), "The GUI",
         "Has the pretend printer report again, as if a push_status had arrived. `report` is {\"print\": {...}} with the "
         "fields that changed; the rest stays as last reported. Lists whose entries have an \"id\" (print.ams.ams, a unit's "
@@ -263,13 +285,17 @@ void register_pretend_printer_tools(CommandCatalog& catalog)
         "\"tray\":[{\"id\":\"2\",\"tray_type\":\"PLA\",\"tray_info_idx\":\"GFA00\",\"tray_color\":\"00AE42FF\"}]}]}}}. "
         "Which slots hold a spool is print.ams.tray_exist_bits (hex, four bits per AMS). print.fun \"20000000\" turns "
         "Developer Mode off, \"0\" on. Only status reports are taken, up to 256 KB; addresses and links are taken out and "
-        "named in `dropped`. The Device tab follows within a second. Replies as pretend_printer_state.",
-        object_schema({{"report", prop("object", "{\"print\": {the fields that changed}}")}}, {"report"}), report));
+        "named in `dropped`. The Device tab follows within a second. Works while a dialog is open too, as a printer's "
+        "report does (not while a menu or a file picker waits). Replies as pretend_printer_state.",
+        object_schema({{"report", prop("object", "{\"print\": {the fields that changed}}")}}, {"report"}), report);
+    push.guard = GuardClass::Recover; // it must arrive under an open dialog; without one report() asks as a change does
+    catalog.add(push);
     catalog.add(inspect_tool(
         "pretend_printer_state", L("Read the pretend printer"),
         "The pretend printer as the app understood its reports (selected, extruders, AMS units with their slots, external "
         "spools) and `commands`: what the app would have sent to it since it was loaded, the latest first, one entry per "
-        "kind with its count and the harmless fields of the latest (slot, colour, temperatures, a G-code line). Some come "
+        "kind with its count and the harmless fields of the latest (slot, colour, temperatures, a G-code line), and `recent`: "
+        "the last 20 one by one, since moves, fans and heating all go out as print/gcode_line. Some come "
         "from the app itself, such as pushing/pushall; `secured` marks one a printer without Developer Mode drops. "
         "Works while a dialog is open.",
         object_schema({}), state));

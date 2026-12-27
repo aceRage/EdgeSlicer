@@ -3862,9 +3862,15 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     GCodeWriter::full_gcode_comment = print->config().gcode_comments;
     CNumericLocalesSetter locales_setter;
 
-    // Does the file exist? If so, we hope that it is still valid.
-    if (print->is_step_done(psGCodeExport) && boost::filesystem::exists(boost::filesystem::path(path)))
-        return;
+    if (print->is_step_done(psGCodeExport)) {
+        // Does the file exist? If so, we hope that it is still valid.
+        if (boost::filesystem::exists(boost::filesystem::path(path)))
+            return;
+        // EDGE: the file is gone, so export again. set_started() leaves a finished step alone: no step would be active and
+        // the warnings below would have no step to go to. Take back this step only. This is the thread that slices, so not
+        // with the cancel callback, which waits for it.
+        print->invalidate_gcode_export_from_worker();
+    }
 
     BOOST_LOG_TRIVIAL(info) << boost::format("Will export G-code to %1% soon") % path;
     GCodeProcessor::s_IsBBLPrinter = print->is_BBL_printer();

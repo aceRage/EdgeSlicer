@@ -1424,6 +1424,18 @@ void ColorPicker::msw_rescale()
     Refresh();
 }
 
+std::vector<AgentRegion> ColorPicker::agent_regions() const
+{
+    AgentRegion region;
+    region.kind    = "color_swatch";
+    region.label   = m_show_full ? "Color" : "Pick"; // the slot's own, or one offered by the popup
+    region.value   = m_is_empty ? wxString("none") : m_colour.GetAsString(wxC2S_HTML_SYNTAX);
+    region.checked = m_show_full ? -1 : (m_selected ? 1 : 0);
+    region.rect    = wxRect(GetClientSize());
+    region.at      = wxPoint(region.rect.width / 2, region.rect.height / 2);
+    return {region};
+}
+
 void ColorPicker::set_color(wxColour col)
 {
     if (m_colour != col && col.Alpha() != 0 && col.Alpha() != 255 && col.Alpha() != 254) {

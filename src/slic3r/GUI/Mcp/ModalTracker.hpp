@@ -169,6 +169,11 @@ int resolve_dialog_button(wxDialog* dialog, const std::string& button);
 // The shown button with `id` in `dialog`, or nullptr. UI thread only.
 wxWindow* find_dialog_button(wxDialog* dialog, int id);
 
+// Presses a button as a person does, by handing it the events of the press, in this process: a wxButton its click
+// event; our own Widgets/Button the mouse button going down and up in its middle, from which it makes the click event
+// itself. Some of ours act on the mouse going down and never see a click event. UI thread only.
+void press_button(wxWindow* button, const ModalTracker& modals);
+
 // What press_dialog_button() did.
 enum class DialogPress
 {
@@ -182,7 +187,7 @@ enum class DialogPress
 // Presses the button with `id` in `dialog` by handing its click event to its own handler, in this process: no
 // pointer moves and no key is sent. Without such a button, cancel and close ask a modal dialog to close as its
 // close box does. A disabled button is not pressed: the dialog disabled it on purpose. UI thread only.
-DialogPress press_dialog_button(wxDialog* dialog, int id);
+DialogPress press_dialog_button(wxDialog* dialog, int id, const ModalTracker& modals);
 
 #ifdef __APPLE__
 // macOS: an open system message box (NSAlert) runs none of wx's events, so no UI call can press it. This presses

@@ -29,6 +29,49 @@ END_EVENT_TABLE()
 #define BLANK_SIZE      FromDIP(24)
 #define GAP_SIZE        FromDIP(4)
 
+namespace AxisDial {
+
+int part_at(const Rings& rings, double x, double y)
+{
+    const double r     = x * x + y * y;
+    const auto   within = [r](double radius) { return r <= radius * radius; };
+    if (!within(rings.outer))
+        return NONE;
+    if (within(rings.blank))
+        return within(rings.home) ? 8 : KEEP;
+    const int ring = within(rings.inner) ? 4 : 0;
+    if (y < x - rings.gap && y < -x - rings.gap)
+        return ring;
+    if (y > x + rings.gap && y < -x - rings.gap)
+        return ring + 1;
+    if (y > x + rings.gap && y > -x + rings.gap)
+        return ring + 2;
+    if (y < x - rings.gap && y > -x + rings.gap)
+        return ring + 3;
+    return NONE;
+}
+
+wxPoint part_centre(const Rings& rings, int part)
+{
+    if (part < 0 || part >= 8)
+        return {0, 0};
+    const int r = int(part < 4 ? (rings.outer + rings.inner) / 2 : (rings.inner + rings.blank) / 2);
+    switch (part % 4) {
+    case 0: return {0, -r};
+    case 1: return {-r, 0};
+    case 2: return {0, r};
+    default: return {r, 0};
+    }
+}
+
+const char* part_name(int part)
+{
+    static const char* const names[PARTS] = {"Y +10", "X -10", "Y -10", "X +10", "Y +1", "X -1", "Y -1", "X +1", "home"};
+    return part >= 0 && part < PARTS ? names[part] : "";
+}
+
+} // namespace AxisDial
+
 AxisCtrlButton::AxisCtrlButton(wxWindow *parent, ScalableBitmap &icon, long stlye)
     : wxWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, stlye)
     , r_outer(OUTER_SIZE)
@@ -309,58 +352,30 @@ void AxisCtrlButton::mouseMoving(wxMouseEvent& event)
         return;
 	wxPoint mouse_pos(event.GetX(), event.GetY());
 	wxPoint transformed_mouse_pos = mouse_pos - center;
-	double r_temp = transformed_mouse_pos.x * transformed_mouse_pos.x + transformed_mouse_pos.y * transformed_mouse_pos.y;
-	if (r_temp > r_outer * r_outer) {
-		current_pos = CurrentPos::UNDEFINED;
-	}
-	else if (r_temp > r_inner * r_inner) {
-		if (transformed_mouse_pos.y < transformed_mouse_pos.x - gap && transformed_mouse_pos.y < -transformed_mouse_pos.x - gap)
-		{
-			current_pos = CurrentPos::OUTER_UP;
-		}
-		else if (transformed_mouse_pos.y > transformed_mouse_pos.x + gap && transformed_mouse_pos.y < -transformed_mouse_pos.x - gap)
-		{
-			current_pos = CurrentPos::OUTER_LEFT;
-		}
-		else if (transformed_mouse_pos.y > transformed_mouse_pos.x + gap && transformed_mouse_pos.y > -transformed_mouse_pos.x + gap)
-		{
-			current_pos = CurrentPos::OUTER_DOWN;
-		}
-		else if (transformed_mouse_pos.y < transformed_mouse_pos.x - gap && transformed_mouse_pos.y > -transformed_mouse_pos.x + gap)
-		{
-			current_pos = CurrentPos::OUTER_RIGHT;
-		}
-        else {
-            current_pos = CurrentPos::UNDEFINED;
-        }
-	}
-	else if (r_temp > r_blank * r_blank) {
-		if (transformed_mouse_pos.y < transformed_mouse_pos.x - gap && transformed_mouse_pos.y < -transformed_mouse_pos.x - gap)
-		{
-			current_pos = CurrentPos::INNER_UP;
-		}
-		else if (transformed_mouse_pos.y > transformed_mouse_pos.x + gap && transformed_mouse_pos.y < -transformed_mouse_pos.x - gap)
-		{
-			current_pos = CurrentPos::INNER_LEFT;
-		}
-		else if (transformed_mouse_pos.y > transformed_mouse_pos.x + gap && transformed_mouse_pos.y > -transformed_mouse_pos.x + gap)
-		{
-			current_pos = CurrentPos::INNER_DOWN;
-		}
-		else if (transformed_mouse_pos.y < transformed_mouse_pos.x - gap && transformed_mouse_pos.y > -transformed_mouse_pos.x + gap)
-		{
-			current_pos = CurrentPos::INNER_RIGHT;
-		}
-        else {
-            current_pos = CurrentPos::UNDEFINED;
-        }
-    } else if (r_temp <= r_home * r_home) {
-        current_pos = INNER_HOME;
-    }
+    const int part = AxisDial::part_at({r_outer, r_inner, r_blank, r_home, gap}, transformed_mouse_pos.x, transformed_mouse_pos.y);
+    if (part != AxisDial::KEEP)
+        current_pos = (unsigned char) part;
 	if (last_pos != current_pos) {
 		last_pos = current_pos;
 		Refresh();
 	}
+}
+
+std::vector<Slic3r::GUI::AgentRegion> AxisCtrlButton::agent_regions() const
+{
+    const AxisDial::Rings                 rings{r_outer, r_inner, r_blank, r_home, gap};
+    std::vector<Slic3r::GUI::AgentRegion> out;
+    for (int part = 0; part < AxisDial::PARTS; ++part) {
+        const int                half = int(part < 4 ? (r_outer - r_inner) / 2 : part < 8 ? (r_inner - r_blank) / 2 : r_home);
+        Slic3r::GUI::AgentRegion region;
+        region.kind  = "device_axis";
+        region.label = AxisDial::part_name(part);
+        region.at    = center + AxisDial::part_centre(rings, part);
+        region.rect  = wxRect(region.at - wxPoint(half, half), wxSize(2 * half, 2 * half));
+        region.hover = true; // mouseMoving() says which part a press is for
+        out.push_back(std::move(region));
+    }
+    return out;
 }
 
 void AxisCtrlButton::sendButtonEvent()
