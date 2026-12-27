@@ -13416,6 +13416,7 @@ struct Plater::priv
     bool                          in_slice_request {false};
     // The Print::validate() error in the 3D view, by which sync_validation_error_notification() closes it. Empty = none.
     std::string                   last_validation_error;
+    std::string                   last_validation_plate; // PartPlate::plate_key() of the plate that outcome is about
     void begin_slice_request();
     void note_run_started();
     void note_run_rejected(const std::string& error, const Ops::ProblemTarget& target = {});
@@ -17941,6 +17942,8 @@ void Plater::priv::sync_validation_error_notification(const StringObjectExceptio
     if (!last_validation_error.empty() && last_validation_error != error.string)
         notification_manager->close_validate_error_notification(last_validation_error);
     last_validation_error = error.string;
+    if (const PartPlate *plate = partplate_list.get_curr_plate(); plate != nullptr)
+        last_validation_plate = plate->plate_key();
     if (!error.string.empty())
         notification_manager->push_validate_error_notification(error);
 }
@@ -18203,7 +18206,12 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         }
     }
 
-    if ((invalidated != Print::APPLY_STATUS_UNCHANGED || force_validation) && ! background_process.empty()) {
+    // Undo and redo can make another plate current whose own Print is as it was: the message shown is not about it.
+    const PartPlate *validated_plate = partplate_list.get_curr_plate();
+    const bool       other_plate     = validated_plate != nullptr && validated_plate == background_process.get_current_plate() &&
+                                       validated_plate->plate_key() != last_validation_plate;
+
+    if ((invalidated != Print::APPLY_STATUS_UNCHANGED || force_validation || other_plate) && ! background_process.empty()) {
         // The delayed error message is no more valid.
         delayed_error_message.clear();
         // The state of the Print changed, and it is non-zero. Let's validate it and give the user feedback on errors.
