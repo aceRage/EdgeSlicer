@@ -15126,12 +15126,16 @@ static void notify_bambu_mixed_import(NotificationManager *notifications, const 
                                      });
 }
 
-// The project used the minimum layer time pause, which consistent layer time replaced; its values were ignored.
-static void notify_removed_min_layer_time_pause(NotificationManager *notifications)
+// The minimum layer time pause was replaced by consistent layer time: says so when the project used it (its values were
+// ignored), and drops what it said about the project before.
+static void notify_removed_min_layer_time_pause(NotificationManager *notifications, bool used)
 {
     if (notifications == nullptr)
         return;
-    notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+    notifications->close_notification_of_type(NotificationType::RemovedSettingIgnored);
+    if (!used)
+        return;
+    notifications->push_notification(NotificationType::RemovedSettingIgnored, NotificationManager::NotificationLevel::ImportantNotificationLevel,
                                      _u8L("This project uses \"Minimum layer time (pause)\". That setting was removed and is ignored. "
                                           "Use \"Consistent layer time\" instead (Process > Speed > Layer time control)."),
                                      _u8L("Show setting"), [](wxEvtHandler *) {
@@ -15725,8 +15729,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // became EdgeSlicer mixed rows (P1, bbs_3mf.cpp) and whether its mixed color sublayer key is on.
                     if (from_bambu_studio && load_config)
                         notify_bambu_mixed_import(notification_manager.get(), config_loaded, config_substitutions.substitutions);
-                    if (config_substitutions.had_min_layer_time_pause)
-                        notify_removed_min_layer_time_pause(notification_manager.get());
+                    if (load_config || config_substitutions.had_min_layer_time_pause)
+                        notify_removed_min_layer_time_pause(notification_manager.get(), config_substitutions.had_min_layer_time_pause);
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
                                             << boost::format(", plate_data.size %1%, project_preset.size %2%, is_bbs_3mf %3%, file_version %4% \n") % plate_data.size() %
                                                    project_presets.size() % (en_3mf_file_type == En3mfType::From_BBS) % file_version.to_string();
@@ -23207,6 +23211,8 @@ void Plater::reset_project_dirty_after_save()
     get_notification_manager()->close_notification_of_type(NotificationType::ProjectValuesReset);
     // A new project, or the repaired flushing volumes are saved: the repair notice has done its job.
     get_notification_manager()->close_notification_of_type(NotificationType::FlushVolumesRepaired);
+    // Saved without the removed setting, or a new project.
+    get_notification_manager()->close_notification_of_type(NotificationType::RemovedSettingIgnored);
 }
 void Plater::reset_project_dirty_initial_presets() { p->reset_project_dirty_initial_presets(); }
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW
