@@ -18958,6 +18958,13 @@ bool Plater::priv::restart_background_process(unsigned int state)
             if (!DualNozzle::allow_slice_start(q, this->background_process.get_current_plate(), explicit_request)) {
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: held back by the filament arrangement gate, state=%2%")%__LINE__%state;
                 note_request_refused("The slice was held back: the filament arrangement of this plate was not confirmed");
+                // An export or upload that needed this slice ends here. Left scheduled, it would run with a later slice.
+                if ((state & UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT) != 0 && !this->background_process.running()) {
+                    this->background_process.reset_export();
+                    notification_manager->stop_delayed_notifications_of_type(NotificationType::ExportOngoing);
+                    notification_manager->close_notification_of_type(NotificationType::ExportOngoing);
+                    exporting_status = ExportingStatus::NOT_EXPORTING;
+                }
                 return false;
             }
             if (DualNozzle::preset_is_dual_nozzle_bambu())
