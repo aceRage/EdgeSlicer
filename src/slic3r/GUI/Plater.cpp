@@ -32557,7 +32557,8 @@ bool Plater::check_gcode_file_missing(int plate_index)
     PartPlate *plate = p->partplate_list.get_plate(plate_index);
     if (plate == nullptr || !plate->gcode_file_missing())
         return false;
-    if (plate->drop_slice_without_gcode_file() && plate == p->partplate_list.get_curr_plate())
+    // Taking back a finished export cancels what the background process does, on whichever plate.
+    if (!p->background_process.running() && plate->drop_slice_without_gcode_file() && plate == p->partplate_list.get_curr_plate())
         p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, p->can_current_plate_be_sliced());
     return true;
 }
@@ -32609,7 +32610,8 @@ int Plater::select_plate(int plate_index, bool need_slice)
 
         PartPlate* part_plate = p->partplate_list.get_curr_plate();
         // Selecting a plate whose G-code file was deleted enables its Slice button again.
-        part_plate->drop_slice_without_gcode_file();
+        if (!p->background_process.running())
+            part_plate->drop_slice_without_gcode_file();
         bool result_valid = part_plate->is_slice_result_valid();
         PrintBase* print = nullptr;
         GCodeResult* gcode_result = nullptr;
