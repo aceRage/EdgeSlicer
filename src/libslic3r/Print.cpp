@@ -3450,18 +3450,17 @@ StringObjectException Print::check_multi_filament_valid(const Print& print)
 // to its own height (extruder_printable_height). A filament tied to one nozzle must only print what that nozzle
 // reaches; Bambu Studio refuses such a plate, so does this. Returns an empty string for everything that cannot
 // be affected: one nozzle, no declared areas (the U1), or nozzles that reach the same bed to the same height.
-static std::string extruder_reach_error(const Print &print, const ModelObject **first_object)
+// What each nozzle reaches of every copy of every object. Empty when nothing is out of reach of any.
+static std::vector<ObjectReach> object_reaches(const Print &print, const ExtruderAreas &areas, std::vector<const ModelObject*> &owners)
 {
-    const ExtruderAreas areas = print.get_extruder_areas();
+    std::vector<ObjectReach> reaches;
     if (!areas.multi() || (!areas.has_exclusive_regions() && !areas.has_height_limits()))
-        return {};
+        return reaches;
 
     // Print instances sit in the plate grid; the areas are plate-local like printable_area.
     const Vec3d origin = print.get_plate_origin();
     const Point shift(scaled(origin.x()), scaled(origin.y()));
 
-    std::vector<ObjectReach>        reaches;
-    std::vector<const ModelObject*> owners; // ObjectReach::id -> the model object
     for (const PrintObject *object : print.objects()) {
         const ModelObject *model_object = object->model_object();
         std::vector<int>   filaments;
@@ -3480,6 +3479,74 @@ static std::string extruder_reach_error(const Print &print, const ModelObject **
             reaches.push_back(std::move(reach));
         }
     }
+    return reaches;
+}
+
+static std::string nozzle_side_name(size_t extruder) { return extruder == 0 ? _u8L("left") : _u8L("right"); }
+
+std::vector<int> Print::rack_pin_map(const std::vector<int> &map) const
+{
+    if (m_filament_map_decided || !rack_pins_follow_grouping(m_config))
+        return map;
+    const std::vector<unsigned int> used = this->extruders();
+    if (!has_used_rack_pins(m_config, used))
+        return map;
+    std::vector<std::set<int>> out_of_reach;
+    // Several objects print the map as it is, and extruder_reach_error() judges them as wholes.
+    if (m_objects.size() > 1) {
+        const ExtruderAreas             areas = this->get_extruder_areas();
+        std::vector<const ModelObject*> owners;
+        out_of_reach.resize(areas.count());
+        for (const ObjectReach &object : object_reaches(*this, areas, owners))
+            for (size_t e = 0; e < std::min(object.reach.size(), out_of_reach.size()); ++e)
+                if (!object.reach[e])
+                    out_of_reach[e].insert(object.filaments.begin(), object.filaments.end());
+    }
+    return rack_pin_filament_map(m_config, used, map, out_of_reach);
+}
+
+std::string Print::rack_pin_conflict_error(const ModelObject **object) const
+{
+    if (m_config.print_sequence != PrintSequence::ByObject || m_objects.size() < 2 || !rack_pins_follow_grouping(m_config))
+        return {};
+    const std::vector<unsigned int> used = this->extruders();
+    if (!has_used_rack_pins(m_config, used))
+        return {};
+    const std::vector<RackPinConflict> conflicts = rack_pin_conflicts(m_config, used, this->rack_pin_map(this->filament_map_input()));
+    if (conflicts.empty())
+        return {};
+    std::vector<const ModelObject*> owners;
+    const std::vector<ObjectReach>  reaches = object_reaches(*this, this->get_extruder_areas(), owners);
+    std::string                     text;
+    for (const RackPinConflict &conflict : conflicts) {
+        const size_t       other = 1 - conflict.extruder;
+        const ModelObject *held  = nullptr;
+        for (const ObjectReach &reach : reaches)
+            if (held == nullptr && other < reach.reach.size() && !reach.reach[other] &&
+                std::find(reach.filaments.begin(), reach.filaments.end(), int(conflict.filament)) != reach.filaments.end())
+                held = owners[size_t(reach.id)];
+        if (object != nullptr && *object == nullptr)
+            *object = held;
+        if (!text.empty())
+            text += "\n";
+        text += Slic3r::format(_u8L("Filament %1% has to print with the %2% nozzle (%3% mm), because the %4% nozzle does not reach %5%. "
+                                    "Filament %6% is pinned to a %7% mm rack nozzle, and the printer cannot change between two rack nozzle "
+                                    "sizes during a print. Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
+                                    "filament %6%."),
+                               conflict.filament + 1, nozzle_side_name(conflict.extruder), format_diameter_to_str(conflict.size),
+                               nozzle_side_name(other), held != nullptr ? held->name : _u8L("everything it prints, or the prime tower"),
+                               conflict.pinned + 1, format_diameter_to_str(conflict.pinned_size));
+    }
+    return text;
+}
+
+static std::string extruder_reach_error(const Print &print, const ModelObject **first_object)
+{
+    const ExtruderAreas             areas = print.get_extruder_areas();
+    std::vector<const ModelObject*> owners; // ObjectReach::id -> the model object
+    const std::vector<ObjectReach>  reaches = object_reaches(print, areas, owners);
+    if (reaches.empty())
+        return {};
 
     // Print by object with several objects skips the filament grouping, so the filament_map the settings carry
     // is what the G-code uses even when the plate says "auto"; treat it as binding there too. Not a map decided before
@@ -3488,11 +3555,10 @@ static std::string extruder_reach_error(const Print &print, const ModelObject **
     const bool            sequential = print.config().print_sequence == PrintSequence::ByObject && print.objects().size() > 1 &&
                                        !print.filament_map_decided();
     const bool            binding    = mode == fmmManual || mode == fmmNozzleManual || sequential;
-    // R1 (rack pins): a by-object plate of an automatic map prints the map the pin rules move (rack_pin_filament_map, as
+    // R1 (rack pins): a by-object plate of an automatic map prints the map the pin rules move (as
     // Print::group_print_by_object writes it); check that one. The plate map itself everywhere else.
-    const std::vector<int> map = print.config().print_sequence == PrintSequence::ByObject ?
-                                     rack_pin_filament_map(print.config(), print.extruders(), print.filament_map_input()) :
-                                     print.filament_map_input();
+    const std::vector<int> map = print.config().print_sequence == PrintSequence::ByObject ? print.rack_pin_map(print.filament_map_input()) :
+                                                                                            print.filament_map_input();
     const std::vector<ReachViolation> violations = find_reach_violations(reaches, areas.count(), map, binding);
     if (violations.empty())
         return {};
@@ -3524,8 +3590,11 @@ static std::string extruder_reach_error(const Print &print, const ModelObject **
         if (*first_object == nullptr && !v.object_ids.empty())
             *first_object = owners[size_t(v.object_ids.front())];
         if (v.extruder >= 0)
-            text += Slic3r::format(_u8L("Filament %1% is assigned to the %2% nozzle, but %3% is outside what that nozzle can reach (%4%). "
-                                        "Move the object into the area the %2% nozzle reaches, or assign the filament to the other nozzle."),
+            text += Slic3r::format(tied_to_rack_nozzle(print.config(), unsigned(v.filament), size_t(v.extruder)) ?
+                                       _u8L("Filament %1% is assigned to the %2% nozzle, but %3% is outside what that nozzle can reach (%4%). "
+                                            "Move the object into the area the %2% nozzle reaches, or remove the filament's rack nozzle size.") :
+                                       _u8L("Filament %1% is assigned to the %2% nozzle, but %3% is outside what that nozzle can reach (%4%). "
+                                            "Move the object into the area the %2% nozzle reaches, or assign the filament to the other nozzle."),
                                    v.filament + 1, nozzle_name(v.extruder), object_names(v.object_ids), range_text(v.extruder));
         else
             text += Slic3r::format(_u8L("No nozzle can print everything filament %1% is used for: %2% are outside what some nozzle can reach. "
@@ -4135,6 +4204,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     {
         const ModelObject *offending = nullptr;
         std::string        reach_error = extruder_reach_error(*this, &offending);
+        if (reach_error.empty())
+            reach_error = this->rack_pin_conflict_error(&offending);
         if (!reach_error.empty())
             return { reach_error, offending, "" };
         // The prime tower is printed by the nozzles the used filaments are mapped to, so it has to be inside their reach too.
@@ -7616,14 +7687,17 @@ void Print::group_print_by_object()
         }
         // As ToolOrdering does for a plate printed by layer. Before the pin rules' map is written below: the plate was cut for
         // the one it had, and a refused plate keeps that one for the next slice.
-        if (grouping)
+        if (grouping) {
             if (const std::string mismatch = check_rack_nozzle_diameters(print.config(), *grouping, &print.full_print_config()); !mismatch.empty())
                 throw Slic3r::SlicingError(mismatch);
+            if (const std::string conflict = print.rack_pin_conflict_error(); !conflict.empty())
+                throw Slic3r::SlicingError(conflict);
+        }
         // R1 (rack pins, review of PR 1163): on an automatic map the pin rules can move a filament off the plate map's extruder
-        // (rack_pin_filament_map; the reach check and the grouping read the same). The moved map is the slice's map: write it
+        // (rack_pin_map; the reach check and the grouping read the same). The moved map is the slice's map: write it
         // where the header, the logical extruders, the temperatures and the start G-code read filament_map, as
         // ToolOrdering::reorder_extruders_for_minimum_flush_volume does for a by-layer plate. Unchanged without pins.
-        if (const std::vector<int> moved = rack_pin_filament_map(print.config(), print.extruders(), print.filament_map_input());
+        if (const std::vector<int> moved = print.rack_pin_map(print.filament_map_input());
             moved != print.filament_map_input()) {
             const_cast<PrintConfig &>(print.config()).filament_map.values = moved;
             if (auto *opt = const_cast<DynamicPrintConfig &>(print.full_print_config()).option<ConfigOptionInts>("filament_map", true))
