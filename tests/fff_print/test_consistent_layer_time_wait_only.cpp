@@ -276,12 +276,12 @@ TEST_CASE("A multi-filament print waits like the minimum layer time pause", "[Co
     const std::vector<Vec2d> center = { 0.5 * m.bed };
     Sliced off, pause, wait;
     slice(off, m, base, 2, center);
-    slice(pause, m, with(base, { { "min_layer_time_pause", 60 } }), 2, center);
-    slice(wait, m, with(base, { { "consistent_layer_time", 1 }, { "consistent_layer_time_target", 60 }, { "consistent_layer_time_wait", "prime_tower" } }), 2, center);
+    slice(pause, m, with(base, { { "min_layer_time_pause", 120 } }), 2, center);
+    slice(wait, m, with(base, { { "consistent_layer_time", 1 }, { "consistent_layer_time_target", 120 }, { "consistent_layer_time_wait", "prime_tower" } }), 2, center);
     REQUIRE(off.gcode.find("\nT1") != std::string::npos);
     REQUIRE(off.tower.defined == tower);
     check_same_dwells(off, pause, wait);
-    // Every layer but the first and the last.
+    // Every layer but the first and the last: also with the tower and the filament changes none takes 120 s by itself.
     CHECK(wait.waits.size() == size_t(wait.layers - 2));
     for (const Wait &w : wait.waits) {
         const Vec2d p(w.park.x(), w.park.y());
@@ -336,8 +336,8 @@ TEST_CASE("A print by object waits beside each object", "[ConsistentLayerTime][W
     const std::vector<Vec2d> centers = { 0.5 * m.bed - Vec2d(55., 0.), 0.5 * m.bed + Vec2d(55., 0.) };
     Sliced off, pause, wait;
     slice(off, m, base, filaments, centers);
-    slice(pause, m, with(base, { { "min_layer_time_pause", 60 } }), filaments, centers);
-    slice(wait, m, with(base, { { "consistent_layer_time", 1 }, { "consistent_layer_time_target", 60 } }), filaments, centers);
+    slice(pause, m, with(base, { { "min_layer_time_pause", 120 } }), filaments, centers);
+    slice(wait, m, with(base, { { "consistent_layer_time", 1 }, { "consistent_layer_time_target", 120 } }), filaments, centers);
     check_same_dwells(off, pause, wait);
     REQUIRE(wait.footprints.size() == 2);
     CHECK((wait.object_towers[0].defined && wait.object_towers[1].defined) == (filaments == 2));
