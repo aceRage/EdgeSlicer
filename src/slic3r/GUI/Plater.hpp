@@ -1072,6 +1072,9 @@ public:
     int select_plate(int plate_index, bool need_slice = false);
     //BBS: update progress result
     void apply_background_progress();
+    // For an export or a send of a sliced plate: true if its G-code file is missing. The plate is then turned unsliced and
+    // the Slice button enabled (PartPlate::drop_slice_without_gcode_file()).
+    bool check_gcode_file_missing(int plate_index);
     //BBS: select the plate by hover_id
     int select_plate_by_hover_id(int hover_id, bool right_click = false, bool isModidyPlateName = false);
     //BBS: delete the plate, index= -1 means the current plate

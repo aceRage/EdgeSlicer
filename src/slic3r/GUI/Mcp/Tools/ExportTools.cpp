@@ -116,6 +116,9 @@ void register_export_tools(CommandCatalog& catalog)
                 if (!plate->is_slice_result_ready_for_export())
                     fail("not_sliced", "Plate " + std::to_string(index) +
                                            " is not ready to export: call plate_slice first and fix any slice errors");
+                // Before an old file of that name is removed.
+                if (plater.check_gcode_file_missing(index))
+                    fail("not_sliced", "The G-code file of plate " + std::to_string(index) + " is gone: call plate_slice first");
                 boost::system::error_code ig;
                 // Review fix: checked again here, right before the write, and the target must be a plain file or
                 // nothing. An existing file is removed before an overwrite, so a hard or symbolic link at the name

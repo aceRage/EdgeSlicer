@@ -18931,6 +18931,15 @@ bool Plater::priv::restart_background_process(unsigned int state)
         }
     }
 
+    // Slicing or exporting a plate whose G-code file was deleted makes the G-code again.
+    if ((state & (UPDATE_BACKGROUND_PROCESS_FORCE_RESTART | UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT)) != 0 &&
+        (state & UPDATE_BACKGROUND_PROCESS_INVALID) == 0 && !this->background_process.running())
+        if (PartPlate *cur_plate = this->background_process.get_current_plate(); cur_plate != nullptr && cur_plate->drop_slice_without_gcode_file())
+            if (preview != nullptr) {
+                reset_gcode_toolpaths();
+                preview->reload_print();
+            }
+
     if ( ! this->background_process.empty() &&
          (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID) == 0 &&
          ( ((state & UPDATE_BACKGROUND_PROCESS_FORCE_RESTART) != 0 && ! this->background_process.finished()) ||
@@ -18949,6 +18958,13 @@ bool Plater::priv::restart_background_process(unsigned int state)
             if (!DualNozzle::allow_slice_start(q, this->background_process.get_current_plate(), explicit_request)) {
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: held back by the filament arrangement gate, state=%2%")%__LINE__%state;
                 note_request_refused("The slice was held back: the filament arrangement of this plate was not confirmed");
+                // An export or upload that needed this slice ends here. Left scheduled, it would run with a later slice.
+                if ((state & UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT) != 0 && !this->background_process.running()) {
+                    this->background_process.reset_export();
+                    notification_manager->stop_delayed_notifications_of_type(NotificationType::ExportOngoing);
+                    notification_manager->close_notification_of_type(NotificationType::ExportOngoing);
+                    exporting_status = ExportingStatus::NOT_EXPORTING;
+                }
                 return false;
             }
             if (DualNozzle::preset_is_dual_nozzle_bambu())
@@ -27945,7 +27961,10 @@ void Plater::send_to_bambu_connect(bool all_plates)
     boost::system::error_code ec;
     if (ret < 0 || !fs::exists(output_path, ec)) {
         EDGE_LIFECYCLE_ONLY(bambu_connect_finished(false, "export failed");)
-        show_error(this, _L("Failed to export the sliced file for Bambu Connect."));
+        wxString message = _L("Failed to export the sliced file for Bambu Connect.");
+        if (!p->last_export_error.empty())
+            message += wxString(wxT("\n")) + from_u8(p->last_export_error);
+        show_error(this, message);
         return;
     }
 
@@ -28767,6 +28786,7 @@ void publish(Model &model, SaveStrategy strategy) {
 int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy strategy, int export_plate_idx, Export3mfProgressFn proFn, BambuExport::Report* bambu_report)
 {
     int ret = 0;
+    p->last_export_error.clear();
     //if (p->model.objects.empty()) {
     //    MessageDialog dialog(nullptr, _L("No objects to export."), _L("Save project"), wxYES);
     //    if (dialog.ShowModal() == wxYES)
@@ -28805,6 +28825,28 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
                 plate_indices.push_back(i);
         else
             plate_indices.push_back(export_plate_idx == PLATE_CURRENT_IDX ? p->partplate_list.get_curr_plate_index() : export_plate_idx);
+        // A sliced file without its G-code is no sliced file: the G-code is a temporary file, which can be gone. "All plates"
+        // takes the plates that are sliced; a plate asked for by its index has to be.
+        std::string missing;
+        bool        any_gcode = false;
+        for (int idx = 0; idx < p->partplate_list.get_plate_count(); ++idx) {
+            const bool sliced = p->partplate_list.get_plate(idx)->is_slice_result_valid();
+            const bool lost   = check_gcode_file_missing(idx);
+            if (std::find(plate_indices.begin(), plate_indices.end(), idx) == plate_indices.end())
+                continue;
+            if (lost || (!sliced && export_plate_idx != PLATE_ALL_IDX))
+                missing += (missing.empty() ? "" : "\n") + _u8L("Plate") + " " + std::to_string(idx + 1) + ": " +
+                           _u8L("Print file not found. Please slice again.");
+            else if (sliced)
+                any_gcode = true;
+        }
+        if (!any_gcode && missing.empty())
+            missing = _u8L("Print file not found. Please slice again.");
+        if (!missing.empty()) {
+            p->last_export_error = missing;
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": not exported, a plate has no G-code file: " << missing;
+            return -1;
+        }
         bool any_sliced = false, all_zeroed = true;
         for (int idx : plate_indices) {
             PartPlate *plate = p->partplate_list.get_plate(idx);
@@ -32539,6 +32581,17 @@ void Plater::apply_background_progress()
     }
 }
 
+bool Plater::check_gcode_file_missing(int plate_index)
+{
+    PartPlate *plate = p->partplate_list.get_plate(plate_index);
+    if (plate == nullptr || !plate->gcode_file_missing())
+        return false;
+    // Taking back a finished export cancels what the background process does, on whichever plate.
+    if (!p->background_process.running() && plate->drop_slice_without_gcode_file() && plate == p->partplate_list.get_curr_plate())
+        p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, p->can_current_plate_be_sliced());
+    return true;
+}
+
 //BBS: select Plate
 // Preferences > Slicing > Memory use while slicing, as it is now (a slice reads it again when it starts).
 static bool low_ram_mode_from_config()
@@ -32585,6 +32638,9 @@ int Plater::select_plate(int plate_index, bool need_slice)
         p->sidebar->request_nozzle_strip_refresh();
 
         PartPlate* part_plate = p->partplate_list.get_curr_plate();
+        // Selecting a plate whose G-code file was deleted enables its Slice button again.
+        if (!p->background_process.running())
+            part_plate->drop_slice_without_gcode_file();
         bool result_valid = part_plate->is_slice_result_valid();
         PrintBase* print = nullptr;
         GCodeResult* gcode_result = nullptr;

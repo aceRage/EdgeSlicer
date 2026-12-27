@@ -3501,6 +3501,34 @@ bool PartPlate::reload_released_moves()
     return false;
 }
 
+bool PartPlate::gcode_file_missing() const
+{
+    if (!m_slice_result_valid || m_gcode_result == nullptr || m_gcode_result->filename.empty())
+        return false;
+    // Only a file that is not there counts, not one that cannot be looked at right now.
+    boost::system::error_code ec;
+    return boost::filesystem::status(m_gcode_result->filename, ec).type() == boost::filesystem::file_not_found;
+}
+
+bool PartPlate::drop_slice_without_gcode_file()
+{
+    if (m_print == nullptr || !m_print->finished() || m_print->empty())
+        return false;
+    if (m_plater != nullptr && (m_plater->only_gcode_mode() || m_plater->using_exported_file()))
+        return false;
+    if (!gcode_file_missing())
+        return false;
+    BOOST_LOG_TRIVIAL(warning) << "Plate " << (m_plate_index + 1) << ": its G-code file is gone, it needs slicing again";
+    m_gcode_result->moves_released = false;
+    m_print->set_gcode_file_invalidated();
+    // No setting changed, so a filament grouping the user confirmed stays confirmed.
+    const bool group_dirty = m_partplate_list != nullptr && m_partplate_list->is_filament_group_dirty();
+    update_slice_result_valid_state(false);
+    if (m_partplate_list != nullptr)
+        m_partplate_list->set_filament_group_dirty(group_dirty);
+    return true;
+}
+
 //update current slice context into backgroud slicing process
 void PartPlate::update_slice_context(BackgroundSlicingProcess & process)
 {

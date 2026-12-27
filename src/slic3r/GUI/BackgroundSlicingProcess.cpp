@@ -250,6 +250,9 @@ void BackgroundSlicingProcess::process_fff()
 		wxQueueEvent(this->owner(), evt.Clone());
 
 		m_temp_output_path = this->get_current_plate()->get_tmp_gcode_path();
+		// Only a plate with nothing to slice from gets here without its file (PartPlate::drop_slice_without_gcode_file()).
+		if (! boost::filesystem::exists(m_temp_output_path))
+			throw Slic3r::ExportError(_u8L("Print file not found. Please slice again."));
 		if (! m_export_path.empty()) {
 			BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: export gcode from %2% directly to %3%")%__LINE__%m_temp_output_path %m_export_path;
 		}
