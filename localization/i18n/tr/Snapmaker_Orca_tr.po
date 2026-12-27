@@ -21726,16 +21726,16 @@ msgid "Cool Plate"
 msgstr "Soğuk plaka"
 
 msgid "Textured Cool Plate"
-msgstr "Textured Cool Plate"
+msgstr "Dokulu soğuk plaka"
 
 msgid "Engineering Plate"
-msgstr "Engineering Plate"
+msgstr "Mühendislik plakası"
 
 msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Smooth PEI Plate / High Temp Plate"
+msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"
 
 msgid "Textured PEI Plate"
-msgstr "Textured PEI Plate"
+msgstr "Dokulu PEI plaka"
 
 msgid "Volumetric speed limitation"
 msgstr "Hacimsel Hız Sınırlaması"
@@ -26033,10 +26033,10 @@ msgid "Bed types supported by the printer."
 msgstr "Yazıcının desteklediği yatak türleri."
 
 msgid "Smooth Cool Plate"
-msgstr "Smooth Cool Plate"
+msgstr "Pürüzsüz soğuk plaka"
 
 msgid "Smooth High Temp Plate"
-msgstr "Smooth High Temp Plate"
+msgstr "Pürüzsüz yüksek sıcaklık plakası"
 
 msgid "Default bed type"
 msgstr "Varsayılan yatak türü"
@@ -27776,7 +27776,7 @@ msgid "Line pattern of top surface infill."
 msgstr "Üst yüzey dolgusunun çizgi deseni."
 
 msgid "Monotonic"
-msgstr "Monotonic"
+msgstr "Monotonik"
 
 msgid "Monotonic line"
 msgstr "Monotonik çizgi"
@@ -35735,7 +35735,7 @@ msgid "Default (Grid/Organic)"
 msgstr "Varsayılan (Izgara/Organik)"
 
 msgid "Snug"
-msgstr "Snug"
+msgstr "Sıkı"
 
 msgid "Organic"
 msgstr "Organik"

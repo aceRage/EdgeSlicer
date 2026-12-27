@@ -14120,7 +14120,7 @@ msgid "Project"
 msgstr "Проект"
 
 msgid "Home"
-msgstr "Home"
+msgstr "Главная"
 
 msgid "Layerling"
 msgstr "Layerling"
@@ -19787,7 +19787,7 @@ msgstr ""
 "запись Bambu."
 
 msgid "New Bambu LiveView"
-msgstr "New Bambu LiveView"
+msgstr "Новый Bambu LiveView"
 
 msgid ""
 "Play Bambu printer cameras on the Device tab through EdgeSlicer's own camera "

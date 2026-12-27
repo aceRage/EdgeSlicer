@@ -19939,7 +19939,7 @@ msgstr ""
 "una cuenta Bambu."
 
 msgid "New Bambu LiveView"
-msgstr "New Bambu LiveView"
+msgstr "Nuevo LiveView de Bambu"
 
 msgid ""
 "Play Bambu printer cameras on the Device tab through EdgeSlicer's own camera "

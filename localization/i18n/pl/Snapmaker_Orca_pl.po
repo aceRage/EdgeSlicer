@@ -21905,16 +21905,16 @@ msgid "Cool Plate"
 msgstr "Cool Plate / PLA Plate"
 
 msgid "Textured Cool Plate"
-msgstr "Textured Cool Plate"
+msgstr "Teksturowana płyta Cool Plate"
 
 msgid "Engineering Plate"
-msgstr "Engineering Plate"
+msgstr "Płyta inżynieryjna"
 
 msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Smooth PEI Plate / High Temp Plate"
+msgstr "Gładka płyta PEI / płyta wysokotemperaturowa"
 
 msgid "Textured PEI Plate"
-msgstr "Textured PEI Plate"
+msgstr "Teksturowana płyta PEI"
 
 msgid "Volumetric speed limitation"
 msgstr "Ograniczenie prędkości przepływu"
@@ -26271,10 +26271,10 @@ msgid "Bed types supported by the printer."
 msgstr "Rodzaje płyt roboczych obsługiwanych przez drukarkę"
 
 msgid "Smooth Cool Plate"
-msgstr "Smooth Cool Plate"
+msgstr "Gładka płyta Cool Plate"
 
 msgid "Smooth High Temp Plate"
-msgstr "Smooth High Temp Plate"
+msgstr "Gładka płyta wysokotemperaturowa"
 
 msgid "Default bed type"
 msgstr "Domyślny typ stołu"

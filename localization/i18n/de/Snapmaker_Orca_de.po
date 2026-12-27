@@ -20075,7 +20075,7 @@ msgstr ""
 "sich bei einem Bambu-Konto anzumelden."
 
 msgid "New Bambu LiveView"
-msgstr "New Bambu LiveView"
+msgstr "Neues Bambu-LiveView"
 
 msgid ""
 "Play Bambu printer cameras on the Device tab through EdgeSlicer's own camera "

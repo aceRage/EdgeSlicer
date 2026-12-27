@@ -19229,7 +19229,7 @@ msgstr ""
 "して問題ありません。Bambuアカウントにサインインするには無効にしてください。"
 
 msgid "New Bambu LiveView"
-msgstr "New Bambu LiveView"
+msgstr "新しいBambu LiveView"
 
 msgid ""
 "Play Bambu printer cameras on the Device tab through EdgeSlicer's own camera "

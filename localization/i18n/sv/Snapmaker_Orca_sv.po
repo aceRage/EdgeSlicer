@@ -1136,7 +1136,7 @@ msgid "L"
 msgstr "L"
 
 msgid "Custom"
-msgstr "Custom"
+msgstr "Anpassad"
 
 msgid "Flat"
 msgstr "Plan"
@@ -8290,7 +8290,7 @@ msgid "Shadow only"
 msgstr "Endast skugga"
 
 msgid "Grid"
-msgstr "Grid"
+msgstr "Rutnät"
 
 msgid "Photo"
 msgstr "Foto"
@@ -40695,7 +40695,7 @@ msgid "Result can be read by human eyes."
 msgstr "Resultatet kan läsas av mänskliga ögon."
 
 msgid "Auto-Calibration"
-msgstr "Auto-Calibration"
+msgstr "Autokalibrering"
 
 msgid "We would use Lidar to read the calibration result"
 msgstr "Vi vill använda Lidar för att läsa av kalibrerings resultatet"
