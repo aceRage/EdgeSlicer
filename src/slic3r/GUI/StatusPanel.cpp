@@ -2376,7 +2376,7 @@ void StatusPanel::update(MachineObject *obj)
 
 void StatusPanel::show_recenter_dialog() {
     RecenterDialog dlg(this);
-    if (dlg.ShowModal() == wxID_OK)
+    if (dlg.ShowModal() == wxID_OK && obj) // the printer can go while the question is open
         obj->command_go_home();
 }
 
@@ -3730,23 +3730,8 @@ void StatusPanel::reset_printing_values()
 void StatusPanel::on_axis_ctrl_xy(wxCommandEvent &event)
 {
     if (!obj) return;
-    if (event.GetInt() == 0) { obj->command_axis_control("Y", 1.0, 10.0f, 3000); }
-    if (event.GetInt() == 1) { obj->command_axis_control("X", 1.0, -10.0f, 3000); }
-    if (event.GetInt() == 2) { obj->command_axis_control("Y", 1.0, -10.0f, 3000); }
-    if (event.GetInt() == 3) { obj->command_axis_control("X", 1.0, 10.0f, 3000); }
-    if (event.GetInt() == 4) { obj->command_axis_control("Y", 1.0, 1.0f, 3000); }
-    if (event.GetInt() == 5) { obj->command_axis_control("X", 1.0, -1.0f, 3000); }
-    if (event.GetInt() == 6) { obj->command_axis_control("Y", 1.0, -1.0f, 3000); }
-    if (event.GetInt() == 7) { obj->command_axis_control("X", 1.0, 1.0f, 3000); }
-    if (event.GetInt() == 8) {
-        if (obj->is_support_command_homing) {
-            obj->command_go_home2();
-        } else {
-            obj->command_go_home();
-        }
-    }
 
-    //check is at home
+    //check is at home: ask first and leave the move out, as Bambu Studio does
     if (event.GetInt() == 1
         || event.GetInt() == 3
         || event.GetInt() == 5
@@ -3767,6 +3752,22 @@ void StatusPanel::on_axis_ctrl_xy(wxCommandEvent &event)
             return;
         }
     }
+
+    if (event.GetInt() == 0) { obj->command_axis_control("Y", 1.0, 10.0f, 3000); }
+    if (event.GetInt() == 1) { obj->command_axis_control("X", 1.0, -10.0f, 3000); }
+    if (event.GetInt() == 2) { obj->command_axis_control("Y", 1.0, -10.0f, 3000); }
+    if (event.GetInt() == 3) { obj->command_axis_control("X", 1.0, 10.0f, 3000); }
+    if (event.GetInt() == 4) { obj->command_axis_control("Y", 1.0, 1.0f, 3000); }
+    if (event.GetInt() == 5) { obj->command_axis_control("X", 1.0, -1.0f, 3000); }
+    if (event.GetInt() == 6) { obj->command_axis_control("Y", 1.0, -1.0f, 3000); }
+    if (event.GetInt() == 7) { obj->command_axis_control("X", 1.0, 1.0f, 3000); }
+    if (event.GetInt() == 8) {
+        if (obj->is_support_command_homing) {
+            obj->command_go_home2();
+        } else {
+            obj->command_go_home();
+        }
+    }
 }
 
 bool StatusPanel::check_axis_z_at_home(MachineObject* obj)
@@ -3785,36 +3786,36 @@ bool StatusPanel::check_axis_z_at_home(MachineObject* obj)
 void StatusPanel::on_axis_ctrl_z_up_10(wxCommandEvent &event)
 {    
     if (obj) {
-        obj->command_axis_control("Z", 1.0, -10.0f, 900);
         if (!check_axis_z_at_home(obj))
             return;
+        obj->command_axis_control("Z", 1.0, -10.0f, 900);
     }
 }
 
 void StatusPanel::on_axis_ctrl_z_up_1(wxCommandEvent &event)
 {
     if (obj) {
-        obj->command_axis_control("Z", 1.0, -1.0f, 900);
         if (!check_axis_z_at_home(obj))
             return;
+        obj->command_axis_control("Z", 1.0, -1.0f, 900);
     }
 }
 
 void StatusPanel::on_axis_ctrl_z_down_1(wxCommandEvent &event)
 {
     if (obj) {
-        obj->command_axis_control("Z", 1.0, 1.0f, 900);
         if (!check_axis_z_at_home(obj))
             return;
+        obj->command_axis_control("Z", 1.0, 1.0f, 900);
     }
 }
 
 void StatusPanel::on_axis_ctrl_z_down_10(wxCommandEvent &event)
 {
     if (obj) {
-        obj->command_axis_control("Z", 1.0, 10.0f, 900);
         if (!check_axis_z_at_home(obj))
             return;
+        obj->command_axis_control("Z", 1.0, 10.0f, 900);
     }
 }
 
@@ -4557,7 +4558,7 @@ void StatusPanel::on_switch_speed(wxCommandEvent &event)
     }
     step->SelectItem(selected_item);
 
-    if (!obj->is_in_printing()) {
+    if (!obj || !obj->is_in_printing()) {
         step->Bind(wxEVT_LEFT_DOWN, [](auto& e) {
             return; });
     }

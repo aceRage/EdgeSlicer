@@ -460,7 +460,8 @@ void AMSMaterialsSetting::enable_confirm_button(bool en)
 
     // As Bambu Studio's update_filament_editing: while printing (en false) the filament list, Confirm
     // and Reset are offered only when the firmware allows slot edits while printing.
-    const bool editable = en || obj->is_support_filament_setting_inprinting;
+    // Nor is there anything to set once the spool was taken out: an empty slot does not open this dialog either.
+    const bool editable = (en || obj->is_support_filament_setting_inprinting) && obj->slot_has_spool(ams_id, slot_id);
     m_button_confirm->Show(editable);
     m_button_reset->Show(editable);
     m_comboBox_filament->Enable(editable);
@@ -481,6 +482,23 @@ void AMSMaterialsSetting::enable_confirm_button(bool en)
         m_tip_readonly->Show(!en);
     }
     Layout();
+
+    // The text takes as many lines as its language needs, so the dialog grows (and shrinks back) with it.
+    const wxSize size = GetSize();
+    Fit();
+    if (IsShown() && GetSize() != size)
+        keep_on_screen();
+}
+
+void AMSMaterialsSetting::keep_on_screen()
+{
+    int display = wxDisplay::GetFromWindow(this);
+    if (display == wxNOT_FOUND && GetParent())
+        display = wxDisplay::GetFromWindow(GetParent());
+    const wxRect area = wxDisplay(display == wxNOT_FOUND ? 0u : unsigned(display)).GetClientArea();
+    const wxRect placed = AmsDialogPlacement::clamp_to_area(GetRect(), area);
+    if (placed.GetPosition() != GetPosition())
+        Move(placed.GetPosition());
 }
 
 void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
@@ -821,6 +839,11 @@ void AMSMaterialsSetting::on_clr_picker(wxMouseEvent &event)
         }
     }
 
+    // On Windows the popup closes on any change of the keyboard focus. A report can hide Confirm and Reset or disable
+    // the filament list while it is open (a print starts, the spool is taken out), and the one with the focus would
+    // then lose it. The swatch stays, so it gets the focus before the popup opens.
+    m_clr_picker->SetFocus();
+
     wxPoint img_pos = m_clr_picker->ClientToScreen(wxPoint(0, 0));
     wxPoint popup_pos(img_pos.x - m_color_picker_popup.GetSize().x - FromDIP(95), img_pos.y - FromDIP(65));
     m_color_picker_popup.Position(popup_pos, wxSize(0, 0));
@@ -1133,15 +1156,7 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
 
     // Keep the whole dialog on a screen: the caller places it by the AMS panel, with the size it had
     // the last time it was open. A dialog moved off every display opens where nobody sees it.
-    {
-        int display = wxDisplay::GetFromWindow(this);
-        if (display == wxNOT_FOUND && GetParent())
-            display = wxDisplay::GetFromWindow(GetParent());
-        const wxRect area = wxDisplay(display == wxNOT_FOUND ? 0u : unsigned(display)).GetClientArea();
-        const wxRect placed = AmsDialogPlacement::clamp_to_area(GetRect(), area);
-        if (placed.GetPosition() != GetPosition())
-            Move(placed.GetPosition());
-    }
+    keep_on_screen();
 
     const wxRect rect = GetRect();
     BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: ams " << ams_id << " slot " << slot_id << ", " << (m_is_third ? "editable" : "read-only RFID spool")
