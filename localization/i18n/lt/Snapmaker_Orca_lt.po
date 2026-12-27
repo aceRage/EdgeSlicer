@@ -24632,6 +24632,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Perkelkite objektą į sritį, kurią pasiekia %1% purkštukas, arba pašalinkite "
+"gijos stovo purkštuko dydį."
 
 #, boost-format
 msgid ""
@@ -24896,9 +24898,13 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Gija %1% turi būti spausdinama %2% purkštuku (%3% mm), nes %4% purkštukas "
+"nepasiekia: %5%. Gija %6% priskirta %7% mm stovo purkštukui, o spausdintuvas "
+"spausdindamas negali keisti dviejų stovo purkštukų dydžių. Perkelkite ten, "
+"kur pasiekia %4% purkštukas, arba pašalinkite gijos %6% stovo purkštuko dydį."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "viskas, ką ji spausdina, arba valymo bokštas"
 
 #, boost-format
 msgid ""
@@ -24906,6 +24912,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Gija %1% priskirta %2% purkštukui, bet %3% yra už šio purkštuko pasiekiamos "
+"srities (%4%). Perkelkite objektą į sritį, kurią pasiekia %2% purkštukas, "
+"arba pašalinkite gijos stovo purkštuko dydį."
 
 #, boost-format
 msgid ""

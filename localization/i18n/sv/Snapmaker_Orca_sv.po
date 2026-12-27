@@ -24377,6 +24377,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Flytta objektet till det område som nozzeln %1% når, eller ta bort "
+"filamentets nozzelstorlek i nozzelstället."
 
 #, boost-format
 msgid ""
@@ -24641,9 +24643,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Filament %1% måste skrivas ut med nozzeln %2% (%3% mm), eftersom nozzeln %4% "
+"inte når: %5%. Filament %6% är låst till en nozzel på %7% mm i "
+"nozzelstället, och skrivaren kan inte växla mellan två nozzelstorlekar i "
+"nozzelstället under en utskrift. Flytta det dit nozzeln %4% når, eller ta "
+"bort nozzelstorleken i nozzelstället för filament %6%."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "allt som det skriver ut, eller prime tornet"
 
 #, boost-format
 msgid ""
@@ -24651,6 +24658,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Filament %1% är tilldelat nozzeln %2%, men %3% ligger utanför vad den "
+"nozzeln når (%4%). Flytta objektet till det område som nozzeln %2% når, "
+"eller ta bort filamentets nozzelstorlek i nozzelstället."
 
 #, boost-format
 msgid ""

@@ -24724,6 +24724,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Переместите модель в зону досягаемости сопла «%1%» или уберите у прутка "
+"размер сопла стойки."
 
 #, boost-format
 msgid ""
@@ -24998,9 +25000,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Пруток %1% должен печататься соплом «%2%» (%3% мм), потому что сопло «%4%» "
+"не достаёт до следующего: %5%. Пруток %6% закреплён за соплом стойки %7% мм, "
+"а принтер не может во время печати переключаться между двумя размерами сопел "
+"стойки. Переместите модель туда, куда достаёт сопло «%4%», или уберите у "
+"прутка %6% размер сопла стойки."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "всё, что им печатается, или черновая башня"
 
 #, boost-format
 msgid ""
@@ -25008,6 +25015,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Пруток %1% назначен соплу «%2%», но объект «%3%» находится вне зоны "
+"досягаемости этого сопла (%4%). Переместите модель в зону досягаемости сопла "
+"«%2%» или уберите у прутка размер сопла стойки."
 
 #, boost-format
 msgid ""

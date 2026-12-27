@@ -24919,6 +24919,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Sposta l'oggetto nell'area raggiunta dall'ugello %1%, oppure togli la "
+"dimensione dell'ugello del rack del filamento."
 
 #, boost-format
 msgid ""
@@ -25198,9 +25200,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Il filamento %1% deve essere stampato con l'ugello %2% (%3% mm), perché "
+"l'ugello %4% non raggiunge: %5%. Il filamento %6% è fissato a un ugello del "
+"rack da %7% mm e la stampante non può passare tra due dimensioni di ugello "
+"del rack durante una stampa. Spostalo dove arriva l'ugello %4%, oppure togli "
+"la dimensione dell'ugello del rack del filamento %6%."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "tutto ciò che stampa, o la torre di spurgo"
 
 #, boost-format
 msgid ""
@@ -25208,6 +25215,10 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Il filamento %1% è assegnato all'ugello %2%, ma %3% è fuori da ciò che "
+"quell'ugello può raggiungere (%4%). Sposta l'oggetto nell'area raggiunta "
+"dall'ugello %2%, oppure togli la dimensione dell'ugello del rack del "
+"filamento."
 
 #, boost-format
 msgid ""

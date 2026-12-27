@@ -24896,6 +24896,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Verplaats het object naar het gebied dat het mondstuk %1% bereikt, of "
+"verwijder de rekmondstukgrootte van het filament."
 
 #, boost-format
 msgid ""
@@ -25176,9 +25178,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Filament %1% moet met het mondstuk %2% (%3% mm) printen, omdat het mondstuk "
+"%4% dit niet bereikt: %5%. Filament %6% is vastgezet op een rekmondstuk van "
+"%7% mm, en de printer kan tijdens een print niet wisselen tussen twee "
+"rekmondstukgroottes. Verplaats het naar waar het mondstuk %4% komt, of "
+"verwijder de rekmondstukgrootte van filament %6%."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "alles wat het print, of de prime toren"
 
 #, boost-format
 msgid ""
@@ -25186,6 +25193,10 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Filament %1% is toegewezen aan het mondstuk %2%, maar %3% ligt buiten wat "
+"dat mondstuk kan bereiken (%4%). Verplaats het object naar het gebied dat "
+"het mondstuk %2% bereikt, of verwijder de rekmondstukgrootte van het "
+"filament."
 
 #, boost-format
 msgid ""

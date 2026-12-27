@@ -24865,6 +24865,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Moveu l'objecte a l'àrea que abasta el broquet %1%, o traieu la mida del "
+"broquet del rack del filament."
 
 #, boost-format
 msgid ""
@@ -25137,9 +25139,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"El filament %1% s'ha d'imprimir amb el broquet %2% (%3% mm), perquè el "
+"broquet %4% no arriba a: %5%. El filament %6% està fixat a un broquet del "
+"rack de %7% mm, i la impressora no pot canviar entre dues mides de broquet "
+"del rack durant una impressió. Moveu-lo on arriba el broquet %4%, o traieu "
+"la mida del broquet del rack del filament %6%."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "tot el que imprimeix, o la torre de purga"
 
 #, boost-format
 msgid ""
@@ -25147,6 +25154,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"El filament %1% està assignat al broquet %2%, però %3% és fora del que "
+"aquest broquet pot abastar (%4%). Moveu l'objecte a l'àrea que abasta el "
+"broquet %2%, o traieu la mida del broquet del rack del filament."
 
 #, boost-format
 msgid ""

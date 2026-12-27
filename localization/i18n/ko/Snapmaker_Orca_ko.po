@@ -23804,6 +23804,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"객체를 %1% 노즐이 도달하는 영역으로 옮기거나 필라멘트의 랙 노즐 크기를 제거하"
+"세요."
 
 #, boost-format
 msgid ""
@@ -24062,9 +24064,13 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"%4% 노즐이 다음에 도달하지 못하므로 필라멘트 %1%은(는) %2% 노즐(%3% mm)로 출"
+"력해야 합니다: %5%. 필라멘트 %6%은(는) %7% mm 랙 노즐에 고정되어 있으며, 프린"
+"터는 출력 중에 두 가지 랙 노즐 크기 사이를 전환할 수 없습니다. %4% 노즐이 도"
+"달하는 곳으로 옮기거나 필라멘트 %6%의 랙 노즐 크기를 제거하세요."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "이 필라멘트로 출력하는 모든 것 또는 프라임 타워"
 
 #, boost-format
 msgid ""
@@ -24072,6 +24078,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"필라멘트 %1%은(는) %2% 노즐에 지정되어 있지만 %3%이(가) 그 노즐이 도달할 수 "
+"있는 영역(%4%)을 벗어납니다. 객체를 %2% 노즐이 도달하는 영역으로 옮기거나 필"
+"라멘트의 랙 노즐 크기를 제거하세요."
 
 #, boost-format
 msgid ""

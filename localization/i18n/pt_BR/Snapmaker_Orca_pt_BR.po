@@ -24714,6 +24714,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Mova o objeto para a área que o bico %1% alcança ou remova o tamanho de bico "
+"do rack do filamento."
 
 #, boost-format
 msgid ""
@@ -24984,9 +24986,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"O filamento %1% precisa imprimir com o bico %2% (%3% mm), porque o bico %4% "
+"não alcança: %5%. O filamento %6% está fixado a um bico do rack de %7% mm, e "
+"a impressora não pode trocar entre dois tamanhos de bico do rack durante uma "
+"impressão. Mova-o para onde o bico %4% alcança ou remova o tamanho de bico "
+"do rack do filamento %6%."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "tudo o que ele imprime, ou a torre de preparo"
 
 #, boost-format
 msgid ""
@@ -24994,6 +25001,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"O filamento %1% está atribuído ao bico %2%, mas %3% está fora do que esse "
+"bico alcança (%4%). Mova o objeto para a área que o bico %2% alcança ou "
+"remova o tamanho de bico do rack do filamento."
 
 #, boost-format
 msgid ""

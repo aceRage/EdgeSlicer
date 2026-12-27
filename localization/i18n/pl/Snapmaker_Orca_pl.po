@@ -24634,6 +24634,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Przesuń obiekt w obszar zasięgu dyszy (%1%) lub usuń rozmiar dyszy ze "
+"stojaka przypisany do filamentu."
 
 #, boost-format
 msgid ""
@@ -24905,9 +24907,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Filament %1% musi być drukowany dyszą (%2%, %3% mm), ponieważ dysza (%4%) "
+"nie sięga do: %5%. Filament %6% jest przypisany do dyszy ze stojaka %7% mm, "
+"a drukarka nie może podczas druku przełączać się między dwoma rozmiarami "
+"dysz ze stojaka. Przesuń go tam, gdzie sięga dysza (%4%), lub usuń rozmiar "
+"dyszy ze stojaka dla filamentu %6%."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "wszystko, co drukuje, lub wieża czyszcząca"
 
 #, boost-format
 msgid ""
@@ -24915,6 +24922,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Filament %1% przypisano do dyszy (%2%), ale poza jej zasięgiem (%4%) "
+"znajduje się: %3%. Przesuń obiekt w obszar zasięgu dyszy (%2%) lub usuń "
+"rozmiar dyszy ze stojaka przypisany do filamentu."
 
 #, boost-format
 msgid ""

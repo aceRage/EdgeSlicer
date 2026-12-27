@@ -22764,7 +22764,7 @@ msgstr "請將物件移向列印板中央、將 Skirt 類型設為「逐件」�
 msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
-msgstr ""
+msgstr "請將物件移到 %1% 噴嘴可及的區域，或移除該線材的噴嘴架噴嘴尺寸。"
 
 #, boost-format
 msgid ""
@@ -23009,9 +23009,12 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"線材 %1% 必須使用 %2% 噴嘴（%3% mm）列印，因為 %4% 噴嘴無法到達%5%。線材 %6% "
+"固定到 %7% mm 噴嘴架噴嘴，而列印設備無法在一次列印中切換兩種噴嘴架噴嘴尺寸。"
+"請將其移到 %4% 噴嘴可及的位置，或移除線材 %6% 的噴嘴架噴嘴尺寸。"
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "它列印的所有內容或換料塔"
 
 #, boost-format
 msgid ""
@@ -23019,6 +23022,8 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"線材 %1% 指派給 %2% 噴嘴，但 %3% 超出該噴嘴可及範圍（%4%）。請將物件移到 %2% "
+"噴嘴可及的區域，或移除該線材的噴嘴架噴嘴尺寸。"
 
 #, boost-format
 msgid ""

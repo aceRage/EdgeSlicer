@@ -24414,6 +24414,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Nesneyi %1% nozulun eriştiği alana taşıyın veya filamentin raf nozulu "
+"boyutunu kaldırın."
 
 #, boost-format
 msgid ""
@@ -24679,9 +24681,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"%1% filamenti %2% nozulla (%3% mm) yazdırılmak zorunda, çünkü %4% nozul "
+"şuraya erişemiyor: %5%. %6% filamenti %7% mm'lik bir raf nozuluna "
+"sabitlenmiş ve yazıcı baskı sırasında iki raf nozulu boyutu arasında geçiş "
+"yapamaz. Nesneyi %4% nozulun eriştiği yere taşıyın veya %6% filamentinin raf "
+"nozulu boyutunu kaldırın."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "yazdırdığı her şey veya prime kulesi"
 
 #, boost-format
 msgid ""
@@ -24689,6 +24696,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"%1% numaralı filament %2% nozula atanmış, ancak %3% bu nozulun erişebileceği "
+"alanın dışında (%4%). Nesneyi %2% nozulun eriştiği alana taşıyın veya "
+"filamentin raf nozulu boyutunu kaldırın."
 
 #, boost-format
 msgid ""

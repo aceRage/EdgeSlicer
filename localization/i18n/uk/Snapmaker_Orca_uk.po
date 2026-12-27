@@ -24602,6 +24602,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Перемістіть об'єкт в область, якої досягає сопло %1%, або приберіть у "
+"філамента розмір сопла стійки."
 
 #, boost-format
 msgid ""
@@ -24872,9 +24874,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Філамент %1% має друкуватися соплом %2% (%3% мм), бо сопло %4% не досягає "
+"такого: %5%. Філамент %6% прив'язано до сопла стійки %7% мм, а принтер не "
+"може під час друку перемикатися між двома розмірами сопел стійки. "
+"Перемістіть об'єкт туди, куди досягає сопло %4%, або приберіть у філамента "
+"%6% розмір сопла стійки."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "усе, що ним друкується, або підготовча вежа"
 
 #, boost-format
 msgid ""
@@ -24882,6 +24889,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Філамент %1% призначено соплу %2%, але %3% лежить поза досяжністю цього "
+"сопла (%4%). Перемістіть об'єкт в область, якої досягає сопло %2%, або "
+"приберіть у філамента розмір сопла стійки."
 
 #, boost-format
 msgid ""

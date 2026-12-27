@@ -25081,6 +25081,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Verschieben Sie das Objekt in den Bereich, den die Düse %1% erreicht, oder "
+"entfernen Sie die Magazindüsengröße des Filaments."
 
 #, boost-format
 msgid ""
@@ -25358,9 +25360,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Filament %1% muss mit der Düse %2% (%3% mm) drucken, weil die Düse %4% "
+"Folgendes nicht erreicht: %5%. Filament %6% ist auf eine %7%-mm-Magazindüse "
+"festgelegt, und der Drucker kann während eines Drucks nicht zwischen zwei "
+"Magazindüsengrößen wechseln. Verschieben Sie es dorthin, wo die Düse %4% "
+"hinkommt, oder entfernen Sie die Magazindüsengröße von Filament %6%."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "alles, was es druckt, oder den Reinigungsturm"
 
 #, boost-format
 msgid ""
@@ -25368,6 +25375,10 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Filament %1% ist der Düse %2% zugewiesen, aber %3% liegt außerhalb dessen, "
+"was diese Düse erreichen kann (%4%). Verschieben Sie das Objekt in den "
+"Bereich, den die Düse %2% erreicht, oder entfernen Sie die Magazindüsengröße "
+"des Filaments."
 
 #, boost-format
 msgid ""

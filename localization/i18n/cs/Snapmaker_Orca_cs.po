@@ -24342,6 +24342,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Přesuňte objekt do oblasti, kam dosáhne tryska %1%, nebo filamentu odeberte "
+"velikost trysky ze stojanu."
 
 #, boost-format
 msgid ""
@@ -24602,9 +24604,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Filament %1% se musí tisknout tryskou %2% (%3% mm), protože tryska %4% "
+"nedosáhne na: %5%. Filament %6% je připnut k trysce %7% mm ze stojanu a "
+"tiskárna nemůže během tisku přecházet mezi dvěma velikostmi trysek ze "
+"stojanu. Přesuňte jej tam, kam dosáhne tryska %4%, nebo filamentu %6% "
+"odeberte velikost trysky ze stojanu."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "vše, co se jím tiskne, nebo čistící věž"
 
 #, boost-format
 msgid ""
@@ -24612,6 +24619,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Filament %1% je přiřazen k trysce %2%, ale %3% je mimo dosah této trysky "
+"(%4%). Přesuňte objekt do oblasti, kam dosáhne tryska %2%, nebo filamentu "
+"odeberte velikost trysky ze stojanu."
 
 #, boost-format
 msgid ""

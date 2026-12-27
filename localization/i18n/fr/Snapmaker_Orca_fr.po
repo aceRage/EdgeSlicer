@@ -25094,6 +25094,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Déplacez l’objet dans la zone que la buse %1% atteint, ou retirez la taille "
+"de buse de rack du filament."
 
 #, boost-format
 msgid ""
@@ -25376,9 +25378,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"Le filament %1% doit s’imprimer avec la buse %2% (%3% mm), car la buse %4% "
+"n’atteint pas : %5%. Le filament %6% est épinglé à une buse de rack de %7% "
+"mm, et l’imprimante ne peut pas passer d’une taille de buse de rack à une "
+"autre pendant une impression. Déplacez-le là où la buse %4% peut "
+"l’atteindre, ou retirez la taille de buse de rack du filament %6%."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "tout ce qu’il imprime, ou la tour d’amorçage"
 
 #, boost-format
 msgid ""
@@ -25386,6 +25393,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"Le filament %1% est attribué à la buse %2%, mais %3% est hors de ce que "
+"cette buse peut atteindre (%4%). Déplacez l’objet dans la zone que la buse "
+"%2% atteint, ou retirez la taille de buse de rack du filament."
 
 #, boost-format
 msgid ""

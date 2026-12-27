@@ -22719,7 +22719,7 @@ msgstr "请将对象移向盘中间，将Skirt类型设为“按对象”，或�
 msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
-msgstr ""
+msgstr "请将对象移到%1%喷嘴可达区域内，或移除该耗材丝的架上喷嘴尺寸。"
 
 #, boost-format
 msgid ""
@@ -22963,9 +22963,12 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"耗材丝 %1% 必须使用%2%喷嘴（%3% mm）打印，因为%4%喷嘴无法到达%5%。耗材丝 %6% "
+"固定到 %7% mm架上喷嘴，而打印机无法在一次打印中切换两种架上喷嘴尺寸。请将其移"
+"到%4%喷嘴可达的位置，或移除耗材丝 %6% 的架上喷嘴尺寸。"
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "它打印的所有内容或擦拭塔"
 
 #, boost-format
 msgid ""
@@ -22973,6 +22976,8 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"耗材丝 %1% 分配给了%2%喷嘴，但%3%超出了该喷嘴可达范围（%4%）。请将对象移到%2%"
+"喷嘴可达区域内，或移除该耗材丝的架上喷嘴尺寸。"
 
 #, boost-format
 msgid ""

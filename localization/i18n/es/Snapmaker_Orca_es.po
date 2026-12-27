@@ -24915,6 +24915,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Mueva el objeto a la zona que alcanza la boquilla %1%, o quite el tamaño de "
+"boquilla del rack del filamento."
 
 #, boost-format
 msgid ""
@@ -25190,9 +25192,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"El filamento %1% tiene que imprimirse con la boquilla %2% (%3% mm), porque "
+"la boquilla %4% no alcanza: %5%. El filamento %6% está fijado a una boquilla "
+"del rack de %7% mm, y la impresora no puede cambiar entre dos tamaños de "
+"boquilla del rack durante una impresión. Muévalo adonde alcance la boquilla "
+"%4%, o quite el tamaño de boquilla del rack del filamento %6%."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "todo lo que imprime, o la torre de purga"
 
 #, boost-format
 msgid ""
@@ -25200,6 +25207,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"El filamento %1% está asignado a la boquilla %2%, pero %3% está fuera de lo "
+"que esa boquilla puede alcanzar (%4%). Mueva el objeto a la zona que alcanza "
+"la boquilla %2%, o quite el tamaño de boquilla del rack del filamento."
 
 #, boost-format
 msgid ""

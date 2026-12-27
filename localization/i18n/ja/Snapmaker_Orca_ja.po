@@ -23982,6 +23982,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"オブジェクトを%1%ノズルが届く領域に移動するか、フィラメントのラックノズルサイ"
+"ズを解除してください。"
 
 #, boost-format
 msgid ""
@@ -24241,9 +24243,13 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"%4%ノズルが%5%に届かないため、フィラメント%1%は%2%ノズル（%3% mm）で造形する"
+"必要があります。フィラメント%6%は%7% mmのラックノズルに固定されており、プリン"
+"ターは造形中に2種類のラックノズルサイズを切り替えられません。%4%ノズルが届く"
+"場所に移動するか、フィラメント%6%のラックノズルサイズを解除してください。"
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "このフィラメントで造形するすべて、またはプライムタワー"
 
 #, boost-format
 msgid ""
@@ -24251,6 +24257,9 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"フィラメント%1%は%2%ノズルに割り当てられていますが、%3%はそのノズルの到達範囲"
+"（%4%）の外にあります。オブジェクトを%2%ノズルが届く領域に移動するか、フィラ"
+"メントのラックノズルサイズを解除してください。"
 
 #, boost-format
 msgid ""

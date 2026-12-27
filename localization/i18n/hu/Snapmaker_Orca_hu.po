@@ -24636,6 +24636,8 @@ msgid ""
 "Move the object into the area the %1% nozzle reaches, or remove the "
 "filament's rack nozzle size."
 msgstr ""
+"Mozgasd az objektumot arra a területre, amelyet a(z) %1% fúvóka elér, vagy "
+"töröld a filament tartóbeli fúvókaméretét."
 
 #, boost-format
 msgid ""
@@ -24915,9 +24917,14 @@ msgid ""
 "Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
 "filament %6%."
 msgstr ""
+"A(z) %1%. filamentnek a(z) %2% fúvókával (%3% mm) kell nyomtatnia, mert a(z) "
+"%4% fúvóka ezt nem éri el: %5%. A(z) %6%. filament %7% mm-es tartóbeli "
+"fúvókához van rögzítve, és a nyomtató nyomtatás közben nem tud két tartóbeli "
+"fúvókaméret között váltani. Mozgasd oda, ahol a(z) %4% fúvóka eléri, vagy "
+"töröld a(z) %6%. filament tartóbeli fúvókaméretét."
 
 msgid "everything it prints, or the prime tower"
-msgstr ""
+msgstr "minden, amit nyomtat, vagy a törlőtorony"
 
 #, boost-format
 msgid ""
@@ -24925,6 +24932,10 @@ msgid ""
 "nozzle can reach (%4%). Move the object into the area the %2% nozzle "
 "reaches, or remove the filament's rack nozzle size."
 msgstr ""
+"A(z) %1%. filament a(z) %2% fúvókához van rendelve, de a következő kívül "
+"esik azon, amit az a fúvóka elér: %3% (%4%). Mozgasd az objektumot a(z) %2% "
+"fúvóka által elérhető területre, vagy töröld a filament tartóbeli "
+"fúvókaméretét."
 
 #, boost-format
 msgid ""
