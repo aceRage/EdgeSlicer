@@ -13414,6 +13414,7 @@ struct Plater::priv
     std::deque<uint64_t>          interrupted_slice_requests; // requests another request came in on while slicing
     // Inside on_action_slice_plate / on_action_slice_all, or Slice all moving to its next plate.
     bool                          in_slice_request {false};
+    // The Print::validate() error in the 3D view, by which sync_validation_error_notification() closes it. Empty = none.
     std::string                   last_validation_error;
     void begin_slice_request();
     void note_run_started();
@@ -13773,6 +13774,7 @@ struct Plater::priv
 
     void process_validation_warning(StringObjectException const &warning) const;
     void process_validation_warnings(const std::vector<StringObjectException> &warnings) const;
+    void sync_validation_error_notification(const StringObjectException &error);
     void notify_filament_compatibility_after_apply();
     bool has_incompatible_mixed_filament_in_use() const;
     bool can_current_plate_be_sliced() const;
@@ -17508,6 +17510,8 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     // The nozzle-HRC toast manages its own lifecycle (its type is not part of
     // the slicing warning sweep) and must not outlive the project it described.
     notification_manager->close_notification_of_type(NotificationType::NozzleHrcWarning);
+    // Nor must the validation error, whose "Jump to" names an object of that project.
+    sync_validation_error_notification({});
 
     set_project_filename("");
     m_opened_from_zip = false;
@@ -17929,6 +17933,18 @@ void Plater::priv::process_validation_warnings(const std::vector<StringObjectExc
             process_validation_warning(warning);
 }
 
+// Shows the error Print::validate() ended with (without a text: none) in place of the one it ended with before. As the
+// app's own checks (filament temperatures, flow ratio, cold plate) it closes only its own message, by the text it was
+// raised with. Call it before their sync_*_notification(), which raise theirs again should the texts be the same.
+void Plater::priv::sync_validation_error_notification(const StringObjectException &error)
+{
+    if (!last_validation_error.empty() && last_validation_error != error.string)
+        notification_manager->close_validate_error_notification(last_validation_error);
+    last_validation_error = error.string;
+    if (!error.string.empty())
+        notification_manager->push_validate_error_notification(error);
+}
+
 void Plater::priv::notify_filament_compatibility_after_apply()
 {
     if (printer_technology != ptFFF)
@@ -18201,7 +18217,7 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         // update string by type
         q->post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%")%err.string%warnings.size();
-        last_validation_error = err.string;
+        sync_validation_error_notification(err);
         note_validation(err, warnings);
 
         if (err.string.empty()) {
@@ -18218,13 +18234,10 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
             if (filament_ok && cold_ok) {
                 this->partplate_list.get_curr_plate()->update_apply_result_invalid(false);
                 notification_manager->set_all_slicing_errors_gray(true);
-                notification_manager->close_notification_of_type(NotificationType::ValidateError);
             }
             else {
                 return_state |= UPDATE_BACKGROUND_PROCESS_INVALID;
             }
-            // flow_ratio_zero sync MUST run after the blanket close_notification_of_type
-            // (ValidateError) above - otherwise our banner gets closed immediately.
             // Its return value gates UPDATE_BACKGROUND_PROCESS_INVALID so that
             // restart_background_process() refuses to start the slice when the
             // plate is blocked (Preview-tab switch / reslice path).
@@ -18243,8 +18256,6 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         else {
             this->partplate_list.get_curr_plate()->update_apply_result_invalid(true);
             // The print is not valid.
-            // Show error as notification.
-            notification_manager->push_validate_error_notification(err);
             //also update the warnings
             process_validation_warnings(warnings);
             q->sync_filament_temp_mixing_notification();
@@ -18273,6 +18284,8 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         if (checked_plate != nullptr)
             checked_plate->problems().clear_slice_error(); // the error was about the state before this change
         if (background_process.empty()) {
+            // Nothing is validated on an empty plate, so nothing below would take the last error away.
+            sync_validation_error_notification({});
             process_validation_warning({});
             if (checked_plate != nullptr)
                 checked_plate->problems().clear(content_revision);
@@ -32577,8 +32590,9 @@ int Plater::select_plate(int plate_index, bool need_slice)
                         p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, false, true);
                     }
                 }
-                else {// from multiple slice's next
-                    //do nothing
+                else {// from multiple slice's next, or a plate picked by the phone or a command
+                    // The slice stays; only the messages of the plate that was left have to go.
+                    validate_current_plate(model_fits, validate_err);
                 }
             }
             else
@@ -32739,22 +32753,12 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
         // update string by type
         post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%, model_fits %3%")%err.string%warnings.size() %model_fits;
-        p->last_validation_error = err.string;
+        p->sync_validation_error_notification(err);
         p->note_validation(err, warnings);
 
         if (err.string.empty()) {
-            // Print::validate() passed, but GUI-layer blockers (filament temp
-            // mixing, cold plate incompatibility) may still be active. Their
-            // ValidateError notifications must survive this close-all — gate it.
-            const int curr_plate_idx = p->partplate_list.get_curr_plate_index();
-            const bool blocked_by_mixing = is_plate_blocked_by_filament_temp_mixing(curr_plate_idx);
-            const bool blocked_by_cold    = is_plate_blocked_by_cold_plate(curr_plate_idx);
-
             p->partplate_list.get_curr_plate()->update_apply_result_invalid(false);
             p->notification_manager->set_all_slicing_errors_gray(true);
-            if (!blocked_by_mixing && !blocked_by_cold) {
-                p->notification_manager->close_notification_of_type(NotificationType::ValidateError);
-            }
 
             // Pass the warnings from validation and either show notifications,
             // or hide the old ones.
@@ -32766,8 +32770,6 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
         else {
             // The print is not valid.
             p->partplate_list.get_curr_plate()->update_apply_result_invalid(true);
-            // Show error as notification.
-            p->notification_manager->push_validate_error_notification(err);
             p->process_validation_warnings(warnings);
             //model_fits = false;
             validate_error = true;
