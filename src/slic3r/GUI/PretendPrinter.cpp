@@ -395,8 +395,8 @@ std::string CommandLog::note(const std::string& payload, bool secured)
                     (value.is_string() && value.get_ref<const std::string&>().size() <= MAX_DETAIL_TEXT))
                     detail[key] = value;
             }
-            // Heating, fans and moves go out as G-code: the line says which.
-            if (command == "gcode_line" && it->contains("param") && (*it)["param"].is_string())
+            // Heating, fans and moves go out as G-code: the line says which. A speed is its level, 1 to 4.
+            if ((command == "gcode_line" || command == "print_speed") && it->contains("param") && (*it)["param"].is_string())
                 detail["param"] = (*it)["param"].get<std::string>().substr(0, 80);
             break;
         }

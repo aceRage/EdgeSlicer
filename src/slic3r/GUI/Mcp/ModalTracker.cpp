@@ -6,6 +6,7 @@
 #include "MenuWalk.hpp"
 #include "UiInvoker.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/Widgets/Button.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
 
@@ -23,6 +24,7 @@
 #include <wx/string.h>
 #include <wx/textentry.h>
 #include <wx/utils.h>
+#include <wx/weakref.h>
 #include <wx/window.h>
 
 #include <boost/log/trivial.hpp>
@@ -672,7 +674,37 @@ int resolve_dialog_button(wxDialog* dialog, const std::string& button)
     return wxID_NONE;
 }
 
-DialogPress press_dialog_button(wxDialog* dialog, int id)
+void press_button(wxWindow* button, const ModalTracker& modals)
+{
+    if (dynamic_cast<::Button*>(button) == nullptr) {
+        wxCommandEvent event(wxEVT_BUTTON, button->GetId());
+        event.SetEventObject(button);
+        button->GetEventHandler()->ProcessEvent(event);
+        return;
+    }
+    const wxWeakRef<wxWindow> weak(button);
+    const std::uint64_t       before = modals.opened();
+    const wxSize              size   = button->GetSize();
+    for (const wxEventType type : {wxEVT_LEFT_DOWN, wxEVT_LEFT_UP}) {
+        wxMouseEvent event(type);
+        event.SetEventObject(button);
+        event.SetId(button->GetId());
+        event.m_x        = size.x / 2;
+        event.m_y        = size.y / 2;
+        event.m_leftDown = type == wxEVT_LEFT_DOWN;
+        button->GetEventHandler()->ProcessEvent(event);
+        if (weak.get() == nullptr)
+            return;
+        // A dialog or menu that came up meanwhile took the release, as it does from a real mouse.
+        if (modals.opened() != before) {
+            if (button->HasCapture())
+                button->ReleaseMouse();
+            return;
+        }
+    }
+}
+
+DialogPress press_dialog_button(wxDialog* dialog, int id, const ModalTracker& modals)
 {
     if (dialog == nullptr)
         return DialogPress::Missing;
@@ -681,10 +713,7 @@ DialogPress press_dialog_button(wxDialog* dialog, int id)
     if (wxWindow* button = find_dialog_button(dialog, id)) {
         if (!button->IsEnabled())
             return DialogPress::Disabled;
-        // The click as the button itself sends it (wxButton, and Widgets/Button::sendButtonEvent()).
-        wxCommandEvent event(wxEVT_BUTTON, id);
-        event.SetEventObject(button);
-        button->GetEventHandler()->ProcessEvent(event);
+        press_button(button, modals);
         return DialogPress::Pressed;
     }
     if ((id == wxID_CANCEL || id == wxID_CLOSE) && dialog->IsModal() && !is_native_dialog(dialog)) {

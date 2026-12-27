@@ -16,6 +16,7 @@
 
 #include "slic3r/GUI/AgentRegions.hpp"
 #include "slic3r/GUI/BBLTopbar.hpp"
+#include "slic3r/GUI/Calibration.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/ExtraRenderers.hpp"
@@ -29,7 +30,9 @@
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/PretendPrinter.hpp"
+#include "slic3r/GUI/ReleaseNote.hpp"
 #include "slic3r/GUI/Showcase/ShowcaseView.hpp"
+#include "slic3r/GUI/SkipObjectsDialog.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
@@ -1753,9 +1756,8 @@ void send_command(wxWindow* w, wxEventType type, int value = 0)
 }
 
 // What a click does to the window, by its class; empty for a class this slice does not click. Only what a real
-// click sends: a button's wxEVT_BUTTON (wxButton, Widgets/Button::sendButtonEvent(), Widgets/SideButton), and a
-// toggle's new value with its wxEVT_TOGGLEBUTTON or wxEVT_CHECKBOX.
-std::function<void(wxWindow*)> click_action(wxWindow* w)
+// click sends: a button's press (press_button()), and a toggle's new value with its wxEVT_TOGGLEBUTTON or wxEVT_CHECKBOX.
+std::function<void(wxWindow*)> click_action(wxWindow* w, const ModalTracker& modals)
 {
     if (auto* check = dynamic_cast<wxCheckBox*>(w)) {
         if (check->Is3State())
@@ -1779,7 +1781,7 @@ std::function<void(wxWindow*)> click_action(wxWindow* w)
             send_command(x, wxEVT_TOGGLEBUTTON, t->GetValue() ? 1 : 0);
         };
     if (dynamic_cast<wxButton*>(w) != nullptr || dynamic_cast<::Button*>(w) != nullptr || dynamic_cast<::SideButton*>(w) != nullptr)
-        return [](wxWindow* x) { send_command(x, wxEVT_BUTTON); };
+        return [&modals](wxWindow* x) { press_button(x, modals); };
     // Static text / Label that opens something on a click (e.g. Nozzles "Settings ›" binds LEFT_UP).
     if (dynamic_cast<wxStaticText*>(w) != nullptr)
         return [](wxWindow* x) {
@@ -1814,8 +1816,9 @@ std::function<void(wxWindow*)> click_action(wxWindow* w)
     return {};
 }
 
-// Whether `w` is on a page of the Bambu Device tab, or in a popup or dialog opened from one. Not the tab's own strip of
-// pages and the printer's name beside it, which give no printer a command.
+// Whether `w` is on a page of the Bambu Device tab, or in a popup, dialog or window opened from one. Not the tab's own
+// strip of pages and the printer's name beside it, which give no printer a command. Some of its questions are windows
+// (DPIFrame) of the tab's book, and three kinds belong to the main window or to none: those are told by their class.
 bool on_device_page(wxWindow* w)
 {
     MainFrame* const    frame   = wxGetApp().mainframe;
@@ -1824,9 +1827,13 @@ bool on_device_page(wxWindow* w)
     if (pages == nullptr)
         return false;
     wxWindow* below = nullptr;
-    for (wxWindow* at = w; at != nullptr; below = at, at = at->GetParent())
+    for (wxWindow* at = w; at != nullptr; below = at, at = at->GetParent()) {
+        if (dynamic_cast<CalibrationDialog*>(at) != nullptr || dynamic_cast<SkipObjectsDialog*>(at) != nullptr ||
+            dynamic_cast<PrintErrorDialog*>(at) != nullptr)
+            return true;
         if (at == pages)
-            return below != nullptr && (pages->FindPage(below) != wxNOT_FOUND || dynamic_cast<wxDialog*>(below) != nullptr);
+            return below != nullptr && (pages->FindPage(below) != wxNOT_FOUND || dynamic_cast<wxNonOwnedWindow*>(below) != nullptr);
+    }
     return false;
 }
 
@@ -1995,7 +2002,7 @@ json UiInspector::click(const std::string& ref)
             reply["scrolled"] = true;
         return reply;
     }
-    const std::function<void(wxWindow*)> action = click_action(w);
+    const std::function<void(wxWindow*)> action = click_action(w, m_modals);
     if (!action)
         throw ToolFailure("widget_click does not click a " + (kind_of(w).empty() ? std::string("panel") : kind_of(w)) + " (" + short_class(w) +
                               ") yet; it clicks " + kSupported,
@@ -2566,7 +2573,7 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
             };
             (void) radio;
         } else {
-            action = click_action(w); // the toggle a click is
+            action = click_action(w, m_modals); // the toggle a click is
             if (!action)
                 throw unsupported("widget_set does not set a " + kind + " with three states (" + short_class(w) + ")");
         }

@@ -437,6 +437,7 @@ TempInput *ToolTempList::make_row(const ToolTempEntry &e, TempInput::RowMode mod
     auto *c = new TempInput(m_box, wxWindow::NewControlId(), BLANK_STR, BLANK_STR, wxString("monitor_nozzle_temp"), wxString("monitor_nozzle_temp_active"),
                             wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
     c->SetMinSize(m_box->FromDIP(min_dip));
+    c->GetTextCtrl()->SetName("tool_temp_" + wxString::FromUTF8(e.badge)); // shown to the automation only: the field has no label
     c->SetMinTemp(m_min_temp);
     c->SetMaxTemp(m_max_temp);
     c->SetBorderWidth(m_box->FromDIP(2));

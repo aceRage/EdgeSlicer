@@ -329,6 +329,8 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
 
     m_button_abort = new ScalableButton(m_panel_progress, wxID_ANY, "print_control_stop", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true);
     m_button_abort->SetToolTip(_L("Stop"));
+    m_button_pause_resume->SetName("pause_resume"); // shown to the automation only: neither has a label
+    m_button_abort->SetName("stop_print");
 
     m_button_abort->Bind(wxEVT_ENTER_WINDOW, [this](auto &e) {
         m_button_abort->SetBitmap_("print_control_stop_hover");
@@ -1308,6 +1310,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     wxWindowID nozzle_id = wxWindow::NewControlId();
     m_tempCtrl_nozzle    = new TempInput(parent, nozzle_id, TEMP_BLANK_STR, TEMP_BLANK_STR, wxString("monitor_nozzle_temp"), wxString("monitor_nozzle_temp_active"),
                                       wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
+    m_tempCtrl_nozzle->GetTextCtrl()->SetName("nozzle_temp"); // shown to the automation only: the field has no label
     m_tempCtrl_nozzle->SetMinSize(TEMP_CTRL_MIN_SIZE);
     m_tempCtrl_nozzle->SetMinTemp(nozzle_temp_range[0]);
     m_tempCtrl_nozzle->SetMaxTemp(nozzle_temp_range[1]);
@@ -1324,6 +1327,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     wxWindowID nozzle_deputy_id = wxWindow::NewControlId();
     m_tempCtrl_nozzle_deputy    = new TempInput(parent, nozzle_deputy_id, TEMP_BLANK_STR, TEMP_BLANK_STR, wxString("monitor_nozzle_temp"),
                                              wxString("monitor_nozzle_temp_active"), wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
+    m_tempCtrl_nozzle_deputy->GetTextCtrl()->SetName("nozzle_temp_left"); // shown to the automation only: the field has no label
     m_tempCtrl_nozzle_deputy->SetMinSize(TEMP_CTRL_MIN_SIZE);
     m_tempCtrl_nozzle_deputy->SetMinTemp(nozzle_temp_range[0]);
     m_tempCtrl_nozzle_deputy->SetMaxTemp(nozzle_temp_range[1]);
@@ -1348,6 +1352,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     wxWindowID bed_id = wxWindow::NewControlId();
     m_tempCtrl_bed    = new TempInput(parent, bed_id, TEMP_BLANK_STR, TEMP_BLANK_STR, wxString("monitor_bed_temp"), wxString("monitor_bed_temp_active"), wxDefaultPosition,
                                    wxDefaultSize, wxALIGN_CENTER);
+    m_tempCtrl_bed->GetTextCtrl()->SetName("bed_temp"); // shown to the automation only: the field has no label
     m_tempCtrl_bed->SetMinTemp(bed_temp_range[0]);
     m_tempCtrl_bed->SetMaxTemp(bed_temp_range[1]);
     m_tempCtrl_bed->SetMinSize(TEMP_CTRL_MIN_SIZE);
@@ -1363,6 +1368,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     wxWindowID frame_id = wxWindow::NewControlId();
     m_tempCtrl_chamber    = new TempInput(parent, frame_id, TEMP_BLANK_STR, TEMP_BLANK_STR, wxString("monitor_frame_temp"), wxString("monitor_frame_temp_active"), wxDefaultPosition,
                                      wxDefaultSize, wxALIGN_CENTER);
+    m_tempCtrl_chamber->GetTextCtrl()->SetName("chamber_temp"); // shown to the automation only: the field has no label
     m_tempCtrl_chamber->SetReadOnly(true);
     m_tempCtrl_chamber->SetMinTemp(nozzle_chamber_range[0]);
     m_tempCtrl_chamber->SetMaxTemp(nozzle_chamber_range[1]);

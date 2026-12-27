@@ -263,14 +263,14 @@ void register_gui_tools(CommandCatalog& catalog)
                 if (box) {
                     // Pressed here: the press is itself a message queued to the box's window, so nothing runs before the
                     // reply, and wx does not count a system box as modal, which the queued press below asks about.
-                    if (press_dialog_button(dialog, id) != DialogPress::Pressed)
+                    if (press_dialog_button(dialog, id, modals) != DialogPress::Pressed)
                         return {{"box_not_shown", true}, {"title", title}, {"buttons", buttons}};
                 } else {
                     // Queued: the handler may open another modal dialog, whose loop would hold this call's reply.
                     wxWeakRef<wxDialog> weak(dialog);
-                    wxGetApp().CallAfter([weak, id] {
+                    wxGetApp().CallAfter([weak, id, &modals] {
                         if (wxDialog* still = weak.get(); still != nullptr && still->IsModal())
-                            press_dialog_button(still, id);
+                            press_dialog_button(still, id, modals);
                     });
                 }
                 return {{"queued", true},
