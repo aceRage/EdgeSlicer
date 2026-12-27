@@ -51,6 +51,7 @@ public:
     // EdgeSlicer streamer mode: draw the progress bar without the daily tips panel under it.
     void                set_hide_dailytips(bool hide) { m_hide_dailytips = hide; }
     void                on_change_color_mode(bool is_dark) override;
+    std::vector<ShownButton> shown_buttons() const override;
 protected:
     void        init() override;
     void        render(GLCanvas3D& canvas, float initial_y, bool move_from_overlay, float overlay_width, float right_margin) override;

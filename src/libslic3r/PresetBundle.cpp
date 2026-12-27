@@ -1810,9 +1810,7 @@ void PresetBundle::remove_users_preset(AppConfig &config, std::map<std::string, 
 //BBS: add json related logic, load system presets from json
 const std::vector<std::string>& PresetBundle::printer_host_address_keys()
 {
-    static const std::vector<std::string> keys{"print_host",      "print_host_webui", "printhost_apikey", "printhost_user",
-                                               "printhost_password", "printhost_cafile", "printhost_port", "flashforge_serial_number"};
-    return keys;
+    return printer_identity_keys();
 }
 
 size_t PresetBundle::blank_system_printer_hosts()
@@ -3571,13 +3569,7 @@ DynamicPrintConfig PresetBundle::full_config_secure() const
 {
     DynamicPrintConfig config = this->full_config();
     //FIXME legacy, the keys should not be there after conversion to a Physical Printer profile.
-    config.erase("print_host");
-    config.erase("print_host_webui");
-    config.erase("printhost_apikey");
-    config.erase("printhost_cafile");    
-    config.erase("printhost_user");    
-    config.erase("printhost_password");    
-    config.erase("printhost_port");    
+    erase_printer_identity(config);
     return config;
 }
 

@@ -1625,8 +1625,17 @@ const std::vector<std::string>& part_support_keys();
 const std::set<std::string>& visual_only_option_keys();
 inline bool is_visual_only_option(const std::string &key) { return visual_only_option_keys().count(key) != 0; }
 
-// Keys GCode::append_full_config omits from the G-code config block (print-host
-// credentials, compatible_* lists, filament_colour_type). PluginHostClient::config_snapshot
+// The printer settings that say which printer this is, where it is reached, or who may use it: its address, its web page,
+// its serial number, the key, the user, the password, the certificate file and the port or queue. They stay in the
+// printer preset. No file made to be passed on carries them (G-code, .gcode.3mf, project 3MF, --export-settings, an
+// exported preset bundle), and a project never brings them in. A new connection setting belongs in this list, or in the
+// list of plain switches in tests/libslic3r/test_printer_identity_keys.cpp, which fails until it is in one of the two.
+const std::vector<std::string>& printer_identity_keys();
+bool is_printer_identity_key(const std::string &key);
+void erase_printer_identity(DynamicPrintConfig &config);
+
+// Keys GCode::append_full_config omits from the G-code config block (printer_identity_keys(),
+// compatible_* lists, filament_colour_type). PluginHostClient::config_snapshot
 // uses the same list. Visual-only keys are banned too via is_gcode_full_config_banned().
 const std::set<std::string_view>& gcode_full_config_banned_keys();
 inline bool is_gcode_full_config_banned(const std::string &key)

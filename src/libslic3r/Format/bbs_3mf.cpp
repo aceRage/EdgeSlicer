@@ -11884,24 +11884,36 @@ bool store_bbs_3mf(StoreParams& store_params)
     if (store_params.path.empty() || store_params.model == nullptr)
         return false;
 
-    // Sliced-plate file without filament prices: write stripped copies, leave the caller's own alone.
+    // What must not go into this file - filament prices (a sliced-plate file with them off) and what names the user's
+    // printer (any file but this session's own) - is left out of copies; the caller's config and presets stay as they are.
     DynamicPrintConfig* const   caller_config  = store_params.config;
     const std::vector<Preset*>  caller_presets = store_params.project_presets;
     DynamicPrintConfig          stripped_config;
     std::vector<std::unique_ptr<Preset>> stripped_presets;
-    if (store_params.strip_filament_prices) {
-        if (caller_config != nullptr) {
-            stripped_config = *caller_config;
-            CostOverrides::strip_prices(stripped_config);
-            store_params.config = &stripped_config;
-        }
-        for (Preset*& preset : store_params.project_presets)
-            if (preset != nullptr && (preset->type == Preset::TYPE_FILAMENT || preset->type == Preset::TYPE_PRINTER)) {
-                stripped_presets.emplace_back(std::make_unique<Preset>(*preset));
-                CostOverrides::strip_prices(stripped_presets.back()->config);
-                preset = stripped_presets.back().get();
-            }
+    const bool strip_prices   = store_params.strip_filament_prices;
+    const bool strip_identity = !(store_params.strategy & SaveStrategy::KeepPrinterIdentity);
+    auto       has_identity   = [](const DynamicPrintConfig &config) {
+        const std::vector<std::string> &keys = printer_identity_keys();
+        return std::any_of(keys.begin(), keys.end(), [&config](const std::string &key) { return config.has(key); });
+    };
+    auto strip = [strip_prices, strip_identity](DynamicPrintConfig &config) {
+        if (strip_prices)
+            CostOverrides::strip_prices(config);
+        if (strip_identity)
+            erase_printer_identity(config);
+    };
+    if (caller_config != nullptr && (strip_prices || (strip_identity && has_identity(*caller_config)))) {
+        stripped_config = *caller_config;
+        strip(stripped_config);
+        store_params.config = &stripped_config;
     }
+    for (Preset*& preset : store_params.project_presets)
+        if (preset != nullptr && ((strip_prices && (preset->type == Preset::TYPE_FILAMENT || preset->type == Preset::TYPE_PRINTER)) ||
+                                  (strip_identity && has_identity(preset->config)))) {
+            stripped_presets.emplace_back(std::make_unique<Preset>(*preset));
+            strip(stripped_presets.back()->config);
+            preset = stripped_presets.back().get();
+        }
 
     _BBS_3MF_Exporter exporter;
     bool res = exporter.save_model_to_file(store_params);
