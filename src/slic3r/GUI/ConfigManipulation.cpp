@@ -696,7 +696,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
 
     // BBS
     // Orca #17655: the brim filament is a physical tool as well; a slot above the physical count is reset.
-    static const char* keys[] = { "support_filament", "support_interface_filament", "brim_filament_id"};
+    static const char* keys[] = { "support_filament", "support_interface_filament", "brim_filament_id", "obj_override_filament"};
     for (int i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         std::string key = std::string(keys[i]);
         auto* opt = dynamic_cast<ConfigOptionInt*>(config->option(key, false));
@@ -986,7 +986,11 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                 config->option<ConfigOptionPercent>("top_surface_density")->value < 100 && config->opt_int("top_shell_layers") > 2);
     toggle_field("bottom_surface_pattern", has_bottom_shell);
     toggle_field("top_surface_density", has_top_shell_layers);
-    toggle_line("resin_rim_wall_loops", config->opt_int("resin_rim_layers") > 0);
+    {
+        const ResinWellMode wells = config->opt_enum<ResinWellMode>("resin_well_mode");
+        toggle_field("resin_rim_layers", wells == ResinWellMode::LowerHighest || wells == ResinWellMode::LowerBackdrop || wells == ResinWellMode::LowerAll);
+        toggle_field("resin_rim_wall_loops", wells != ResinWellMode::Off);
+    }
     toggle_field("bottom_surface_density", has_bottom_shell);
     toggle_field("top_layer_direction", has_top_shell);
     toggle_field("bottom_layer_direction", has_bottom_shell);
@@ -1033,9 +1037,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("top_surface_global_fill", has_top_shell && can_fill_globally("top_surface_pattern", "top_surface_fill_order"));
     toggle_line("bottom_surface_global_fill", has_bottom_shell && can_fill_globally("bottom_surface_pattern", "bottom_surface_fill_order"));
 
-    const bool bridge_has_loops = is_centered_fill(config->opt_enum<InfillPattern>("bridge_pattern"));
-    toggle_line("bridge_fill_order", bridge_has_loops);
-    toggle_line("bridge_global_fill", ! bridge_has_loops);
+    const InfillPattern bridge_pattern = config->opt_enum<InfillPattern>("bridge_pattern");
+    InfillPattern cantilever_pattern = config->opt_enum<InfillPattern>("cantilever_bridge_pattern");
+    if (bridge_pattern == ipAuto || cantilever_pattern == ipSame)
+        cantilever_pattern = bridge_pattern;
+    toggle_line("cantilever_bridge_pattern", bridge_pattern != ipAuto);
+    toggle_line("bridge_fill_order", is_centered_fill(bridge_pattern) || is_centered_fill(cantilever_pattern));
+    toggle_line("bridge_global_fill", bridge_pattern == ipAuto || bridge_pattern == ipRectilinear || cantilever_pattern == ipRectilinear);
+    auto can_be_wave = [](InfillPattern p) { return p == ipAuto || is_wave_pattern(p); };
+    toggle_line("wave_bridge_speed", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern));
+    toggle_line("thick_wave_bridges", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern));
 
     for (auto el : { "infill_direction", "sparse_infill_line_width", "gap_fill_target","filter_out_gap_fill","infill_wall_overlap",
         "sparse_infill_speed", "bridge_speed", "internal_bridge_speed", "bridge_angle", "internal_bridge_angle", "relative_bridge_angle", "bridge_expansion_extra",
@@ -1059,7 +1070,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     bool have_default_acceleration = process_flow_float("default_acceleration", 0) > 0;
 
     for (auto el : {"outer_wall_acceleration", "inner_wall_acceleration", "initial_layer_acceleration",
-        "first_layer_travel_acceleration", "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
+        "first_layer_travel_acceleration", "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "overhang_ramp_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
         toggle_field(el, have_default_acceleration);
 
     // Marlin 2 plans with the junction deviation once the printer's machine value is above zero: the
@@ -1795,6 +1806,24 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     bool lightning_options = config->opt_enum<InfillPattern>("sparse_infill_pattern") == InfillPattern::ipLightning && have_infill;
     for (auto el : { "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle" })
         toggle_line(el, lightning_options);
+
+    // Object filament overrides PR 6: grey out the override values that cannot act. With firmware retraction the printer
+    // keeps the retraction length and speeds (D12); wipe set Off leaves the wipe values unused; z-hop 0 leaves the lift
+    // type and heights unused. Greyed, not hidden, so the values stay visible.
+    {
+        const auto *fw = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("use_firmware_retraction");
+        const bool  own_retraction = fw == nullptr || !fw->value;
+        for (auto el : { "obj_retraction_length", "obj_retraction_speed", "obj_deretraction_speed" })
+            toggle_field(el, own_retraction);
+        const ConfigOption *wipe     = config->option("obj_wipe");
+        const bool          wipe_off = wipe != nullptr && wipe->getInt() == int(FilamentOverrideSwitch::Off);
+        for (auto el : { "obj_wipe_distance", "obj_retract_before_wipe" })
+            toggle_field(el, !wipe_off);
+        const ConfigOption *z_hop     = config->option("obj_z_hop");
+        const bool          z_hop_off = z_hop != nullptr && z_hop->getFloat() == 0.;
+        for (auto el : { "obj_z_hop_types", "obj_retract_lift_above", "obj_retract_lift_below" })
+            toggle_field(el, !z_hop_off);
+    }
 }
 
 void ConfigManipulation::update_print_sla_config(DynamicPrintConfig* config, const bool is_global_config/* = false*/)

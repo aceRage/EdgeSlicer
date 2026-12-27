@@ -32,10 +32,13 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/MixedFilamentCliGates.hpp"
+#include "libslic3r/NozzleProcess.hpp"
+#include "libslic3r/PrintMode.hpp"
 
 #include "I18N.hpp"
 #include "GUI_App.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/ConsistentLayerTime.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "Widgets/Label.hpp"
@@ -47,6 +50,7 @@
 #include "Camera.hpp"
 #include "GUI_Colors.hpp"
 #include "GUI_ObjectList.hpp"
+#include "NotificationManager.hpp"
 #include "Tab.hpp"
 #include "format.hpp"
 #include "slic3r/GUI/GUI.hpp"
@@ -3788,6 +3792,23 @@ void PartPlate::print() const
 	return;
 }
 
+Ops::PlateProblems& PartPlate::problems()
+{
+    static Ops::PlateProblems nowhere; // a plate outside a list has none to keep
+    if (m_partplate_list == nullptr || m_history_key.empty())
+        return nowhere = {};
+    return m_partplate_list->m_plate_problems[m_history_key];
+}
+
+const Ops::PlateProblems& PartPlate::problems() const
+{
+    static const Ops::PlateProblems none;
+    if (m_partplate_list == nullptr || m_history_key.empty())
+        return none;
+    const auto it = m_partplate_list->m_plate_problems.find(m_history_key);
+    return it == m_partplate_list->m_plate_problems.end() ? none : it->second;
+}
+
 // ---- print history ----------------------------------------------------------------------------
 
 const PlateHistory::History& PartPlate::print_history() const
@@ -3905,6 +3926,14 @@ bool PartPlate::reset_filament_routing()
     m_dual_nozzle_confirm.clear();
     clear_dual_nozzle_sliced_for();
     return changed;
+}
+
+bool PartPlate::fit_filament_map(size_t filament_count, size_t extruder_count)
+{
+    auto *map = m_config.option<ConfigOptionInts>("filament_map");
+    if (map == nullptr)
+        return false;
+    return Slic3r::fit_filament_map(map->values, filament_count, extruder_count);
 }
 
 std::vector<int> PartPlate::get_manual_filament_map() const
@@ -4395,6 +4424,75 @@ void PartPlateList::set_default_wipe_tower_pos_for_plate(int plate_idx)
     dynamic_cast<ConfigOptionFloats *>(proj_cfg.option("wipe_tower_y"))->set_at(&wt_y_opt, plate_idx, 0);
 }
 
+bool PartPlateList::fit_wipe_tower_to_plate(int plate_id, const DynamicPrintConfig &full_config, DynamicPrintConfig &project_config,
+                                            WipeTowerRelocation *relocation)
+{
+    PartPlate *plate = get_plate(plate_id);
+    if (printer_technology != ptFFF || plate == nullptr)
+        return false;
+
+    // Does this plate print a tower? The tests of GLCanvas3D::reload_scene(), which draws it.
+    const auto *enabled = full_config.option<ConfigOptionBool>("enable_prime_tower");
+    // Single, Copy and Mirror print with one filament and no tower (Print::apply).
+    if (enabled == nullptr || !enabled->value || resolve_print_mode(full_config).forced())
+        return false;
+    const auto *colours = full_config.option<ConfigOptionStrings>("filament_colour");
+    if (colours == nullptr)
+        return false;
+    if (colours->values.size() <= 1) {
+        const auto *timelapse = full_config.option<ConfigOptionEnum<TimelapseType>>("timelapse_type");
+        const bool  smooth    = timelapse != nullptr && timelapse->value == TimelapseType::tlSmooth;
+        if (!smooth && !(consistent_layer_time_tower_requested(full_config) && consistent_layer_time_tower_possible(full_config, 1)))
+            return false;
+    }
+    PrintSequence sequence = plate->get_print_seq();
+    if (sequence == PrintSequence::ByDefault)
+        if (const auto *global_sequence = full_config.option<ConfigOptionEnum<PrintSequence>>("print_sequence"))
+            sequence = global_sequence->value;
+    // By object there is a tower with one object only.
+    if (sequence == PrintSequence::ByObject && plate->printable_instance_size() != 1)
+        return false;
+    if (plate->get_objects_on_this_plate().empty())
+        return false;
+
+    auto *tower_x = project_config.option<ConfigOptionFloats>("wipe_tower_x");
+    auto *tower_y = project_config.option<ConfigOptionFloats>("wipe_tower_y");
+    if (tower_x == nullptr || tower_y == nullptr || !full_config.has("wipe_tower_x") || !full_config.has("wipe_tower_y"))
+        return false;
+
+    WipeTowerRelocation local_relocation;
+    Vec3d               pos, size;
+    plate->estimate_wipe_tower_polygon(full_config, plate_id, pos, size, 0, false, relocation != nullptr ? relocation : &local_relocation);
+    // An empty estimate is a plate that prints no tower.
+    if (size.y() <= 0.)
+        return false;
+    ConfigOptionFloat x(float(pos.x())), y(float(pos.y()));
+    if (std::abs(float(tower_x->get_at(plate_id)) - float(x.value)) <= EPSILON && std::abs(float(tower_y->get_at(plate_id)) - float(y.value)) <= EPSILON)
+        return false;
+    tower_x->set_at(&x, plate_id, 0);
+    tower_y->set_at(&y, plate_id, 0);
+    return true;
+}
+
+bool PartPlateList::settle_wipe_tower(int plate_id, const DynamicPrintConfig &full_config)
+{
+    WipeTowerRelocation relocation;
+    if (!fit_wipe_tower_to_plate(plate_id, full_config, wxGetApp().preset_bundle->project_config, &relocation))
+        return false;
+    // Orca #16728: the stored position changes once, so this is shown once per move.
+    if (NotificationManager *notifications = wxGetApp().notification_manager(); notifications != nullptr && relocation.moved) {
+        if (relocation.overlaps_objects)
+            notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                // TRN %1% is the plate number.
+                format(_u8L("The prime tower on plate %1% no longer fits where it was placed. There is no free space left on the plate for it, so it was moved onto an object."), plate_id + 1));
+        else
+            notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                // TRN %1% is the plate number.
+                format(_u8L("The prime tower on plate %1% no longer fits where it was placed, so it was moved to free space on the plate."), plate_id + 1));
+    }
+    return true;
+}
+
 //this may be happened after machine changed
 void PartPlateList::reset_size(int width, int depth, int height, bool reload_objects, bool update_shapes, bool move_instances)
 {
@@ -4533,6 +4631,7 @@ void PartPlateList::reinit()
 {
 	clear(true, true);
 	m_print_histories.clear();
+	m_plate_problems.clear();
 
 	init();
 
@@ -6644,6 +6743,7 @@ int PartPlateList::load_from_3mf_structure(PlateDataPtrs& plate_data_list)
 	clear(true, true);
 	// A different project: nothing of the previous one's print history carries over.
 	m_print_histories.clear();
+	m_plate_problems.clear();
 	for (unsigned int i = 0; i < (unsigned int)plate_data_list.size(); ++i)
 	{
 		int index = create_plate(false);
@@ -7097,6 +7197,17 @@ void PartPlateList::on_filament_deleted(int filament_count, int filament_id)
         m_plate_list[i]->on_filament_deleted(filament_count, filament_id);
     }
     BOOST_LOG_TRIVIAL(info) << boost::format("%1%: filament_count=%2%, filament_id=%3%") % __FUNCTION__ % filament_count % filament_id;
+}
+
+void PartPlateList::fit_filament_maps(size_t filament_count, size_t extruder_count)
+{
+    for (PartPlate *plate : m_plate_list) {
+        if (plate == nullptr || !plate->fit_filament_map(filament_count, extruder_count))
+            continue;
+        plate->update_slice_result_valid_state(false);
+        BOOST_LOG_TRIVIAL(info) << "plate " << plate->get_index() + 1 << ": filament_map fitted to " << filament_count << " filaments and "
+                                << extruder_count << " extruder(s)";
+    }
 }
 
 

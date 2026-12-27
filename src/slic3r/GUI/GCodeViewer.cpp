@@ -18,6 +18,7 @@
 #include "libslic3r/Geometry/ConvexHull.hpp"
 
 #include "GUI_App.hpp"
+#include "GUI_Colors.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
 #include "Camera.hpp"
@@ -779,21 +780,21 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         auto precision = max_value > 9999 ? "%.1f" : max_value > 999 ? "%.2f" : "%.3f";
 
         char xBuf[32];
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(xBuf, precision, pos[0]);
         ImGui::Text("%s", xBuf);
 
         char yBuf[32];
         ImGui::SameLine(axes_width + axes_spacing_x);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(yBuf, precision, pos[1]);
         ImGui::Text("%s", yBuf);
 
         char zBuf[32];
         ImGui::SameLine(2.0f * (axes_width + axes_spacing_x));
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(zBuf, precision, pos[2]);
         ImGui::Text("%s", zBuf);
@@ -834,21 +835,21 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         const float axes_width = ImGui::CalcTextSize("X 999.999sp").x;
 
         char xBuf[32];
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(xBuf, precision, pos.x());
         ImGui::Text("%s", xBuf);
 
         char yBuf[32]; 
         ImGui::SameLine(axes_width);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(yBuf, precision, pos.y());
         ImGui::Text("%s", yBuf);
 
         char zBuf[32];
         ImGui::SameLine(axes_width * 2);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(zBuf, precision, pos.z());
         ImGui::Text("%s", zBuf);
@@ -1373,6 +1374,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     }
 
     m_preview_lights_applied = false;   // glow G1: the palette set below is the real one again
+    update_ranges_colors();
 
     // EDGE (Low RAM mode PR 3, D6): in Low RAM the toolpaths leave travel out while travel is hidden (about two
     // vertices per travel move). Normal mode loads as before.
@@ -2490,6 +2492,18 @@ void GCodeViewer::update_layers_slider_mode()
     }
 
     // TODO m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder);
+}
+
+void GCodeViewer::update_ranges_colors()
+{
+    // recolors the whole preview, so only on change
+    if (m_ui_color_set == ui_color_set())
+        return;
+    m_ui_color_set = ui_color_set();
+
+    // view types without a range ignore it
+    for (std::size_t type = 0; type < libvgcode::VIEW_TYPES_COUNT; ++type)
+        m_viewer.set_color_range_palette(static_cast<libvgcode::EViewType>(type), ui_colors().ranges);
 }
 
 void GCodeViewer::set_layers_z_range(const std::array<unsigned int, 2>& layers_z_range)

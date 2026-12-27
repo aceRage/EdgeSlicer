@@ -6,6 +6,7 @@
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Preset.hpp>
 #include <libslic3r/PresetBundle.hpp>
+#include <libslic3r/PrintConfig.hpp>
 #include <libslic3r/TriangleMesh.hpp>
 
 #include <boost/beast/core/detail/base64.hpp>
@@ -202,11 +203,8 @@ void filter_paths(json& node, const std::function<std::string(const std::string&
 bool is_secret_config_key(const std::string& key)
 {
     // PresetBundle::full_config_secure() erases these; a hosted plugin never sees them either.
-    static const char* const k_exact[] = {"print_host", "print_host_webui", "printhost_apikey", "printhost_cafile",
-                                          "printhost_user", "printhost_password", "printhost_port"};
-    for (const char* k : k_exact)
-        if (key == k)
-            return true;
+    if (is_printer_identity_key(key))
+        return true;
     static const char* const k_parts[] = {"password", "apikey", "api_key", "token", "secret", "access_code"};
     for (const char* part : k_parts)
         if (key.find(part) != std::string::npos)

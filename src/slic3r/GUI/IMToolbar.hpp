@@ -7,6 +7,7 @@
 
 #include "GLTexture.hpp"
 #include "Event.hpp"
+#include "PlateButtons.hpp"
 #include <imgui/imgui.h>
 
 #define DEFAULT_TOOLBAR_BUTTON_WIDTH    80.0f
@@ -18,25 +19,20 @@ namespace GUI {
 class IMToolbarItem
 {
 public:
-    enum SliceState {
-        UNSLICED = 0,
-        SLICING = 1,
-        SLICED = 2,
-        SLICE_FAILED = 3,
-    };
+    using SliceState = PlateButtons::SliceState;
 
     bool selected{ false };
-    float percent;
+    float percent{ -1.0f };
     GLTexture image_stats;
     GLTexture image_slicing;
     GLTexture image_idle;
     GLTexture image_failed;
-    SliceState slice_state;
+    SliceState slice_state{ SliceState::UNSLICED };
 
     ImTextureID texture_id { 0 };
     std::vector<unsigned char> image_data;
-    unsigned int image_width;
-    unsigned int image_height;
+    unsigned int image_width{ 0 };
+    unsigned int image_height{ 0 };
 
     bool generate_texture();
     ~IMToolbarItem();
@@ -62,6 +58,10 @@ public:
 
     IMToolbarItem* m_all_plates_stats_item = nullptr;
     std::vector<IMToolbarItem*> m_items;
+    // Edge: the plate each of m_items was made for. The list is out of date when the project's plates are others, or
+    // when needs_rebuild says that their pictures were drawn again.
+    std::vector<PlateButtons::Button> m_item_plates;
+    bool needs_rebuild{ false };
     float fontScale;
 
     bool is_enabled() const { return m_enabled; }

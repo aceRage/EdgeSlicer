@@ -754,6 +754,7 @@ struct NamedPresets
                 cfg.load_from_json(entry.path().string(), ForwardCompatibilitySubstitutionRule::EnableSilent, key_values, reason);
                 if (!reason.empty()) return false;
                 std::string inherits = key_values.count(BBL_JSON_KEY_INHERITS) ? key_values[BBL_JSON_KEY_INHERITS] : "";
+                const Preset* parent = nullptr;
                 if (inherits.empty()) {
                     // ConfigBase::load_from_json()'s 4-argument form passes load_inherits_to_config=true,
                     // so "inherits" lands in the CONFIG and never in key_values (Config.cpp:962). Without
@@ -764,7 +765,7 @@ struct NamedPresets
                         inherits = opt->serialize();
                 }
                 if (!inherits.empty()) {
-                    const Preset* parent = find_system(inherits, t);
+                    parent = find_system(inherits, t);
                     if (!parent) { BOOST_LOG_TRIVIAL(error) << "presets by name: parent '" << inherits << "' of user preset '" << name << "' not found"; return false; }
                     out = parent->config;
                     out.apply(cfg, true);
@@ -774,6 +775,15 @@ struct NamedPresets
                     out = cfg;
                 }
                 if (key_values.count(BBL_JSON_KEY_FILAMENT_ID)) filament_id = key_values[BBL_JSON_KEY_FILAMENT_ID];
+                if (t == Preset::TYPE_FILAMENT) {
+                    // The id 2.x saved may be the parent's setting_id (PresetCollection::resolve_filament_id).
+                    const auto*   printers = cfg.option<ConfigOptionStrings>("compatible_printers");
+                    PresetBundle* bundle   = parent != nullptr ? bundle_with(parent->name, t) :
+                                             printers != nullptr && !printers->values.empty() ?
+                                                                 bundle_with(printers->values.front(), Preset::TYPE_PRINTER) : nullptr;
+                    if (bundle != nullptr)
+                        filament_id = bundle->filaments.resolve_saved_filament_id(filament_id, parent, cfg);
+                }
                 return true;
             }
         }
@@ -2085,6 +2095,7 @@ int CLI::run(int argc, char **argv)
         // MCP port: main() already refused a start that may not serve (common::mcp_launch_refusal()).
         params.mcp      = common::mcp_requested();
         params.mcp_port = common::mcp_port();
+        params.private_hub = common::private_hub_requested();
 
         std::vector<std::string>    gcode_files;
         std::vector<std::string>    non_gcode_files;
@@ -4098,6 +4109,22 @@ int CLI::run(int argc, char **argv)
                 else
                     item_iter++;
             }
+        }
+    }
+
+    // A project saved with 2.x can hold a Bambu preset's setting_id ("GFSA00", "GFL52_10") where the filament's own id
+    // belongs (PresetCollection::resolve_filament_id). The app takes the id from the preset; here the project's is used.
+    // Bambu's bundle is loaded only for an id that looks like one.
+    if (auto *ids = is_bbl_3mf ? m_print_config.option<ConfigOptionStrings>("filament_ids") : nullptr) {
+        const auto old_id = [](const std::string &id) {
+            return boost::starts_with(id, "GF") &&
+                   ((id.size() > 3 && id[2] == 'S' && id[3] >= 'A' && id[3] <= 'Z') || id.find('_') != std::string::npos);
+        };
+        if (std::any_of(ids->values.begin(), ids->values.end(), old_id)) {
+            named_presets().build_index();
+            if (const PresetBundle *bundle = named_presets().vendor_bundle("BBL"))
+                for (std::string &id : ids->values)
+                    id = bundle->bambu_filament_id(id);
         }
     }
 
@@ -6310,9 +6337,12 @@ int CLI::run(int argc, char **argv)
             // or better save fff_print_config vs. sla_print_config
             //m_print_config.save(m_config.opt_string("save"));
             const std::string &settings_file = m_config.opt_string(opt_key);
+            // A settings file is made to be passed on, as a project is: no printer address, key or serial number.
+            DynamicPrintConfig exported_settings = m_print_config;
+            erase_printer_identity(exported_settings);
             if (settings_file == "-")
-                m_print_config.save_to_json(boost::nowide::cout, "project_settings", "project", Snapmaker_VERSION, /*replace_invalid_utf8=*/true);
-            else if (!m_print_config.save_to_json(settings_file, std::string("project_settings"), std::string("project"), std::string(Snapmaker_VERSION))) {
+                exported_settings.save_to_json(boost::nowide::cout, "project_settings", "project", Snapmaker_VERSION, /*replace_invalid_utf8=*/true);
+            else if (!exported_settings.save_to_json(settings_file, std::string("project_settings"), std::string("project"), std::string(Snapmaker_VERSION))) {
                 BOOST_LOG_TRIVIAL(error) << "Failed to export settings to " << settings_file;
                 record_exit_reson(outfile_dir, CLI_EXPORT_CACHE_WRITE_FAILED, 0, "Failed to export settings.", sliced_info);
                 flush_and_exit(CLI_EXPORT_CACHE_WRITE_FAILED);
@@ -7068,6 +7098,8 @@ int CLI::run(int argc, char **argv)
                                         if (status.message_type == PrintStateBase::SlicingPreciseSeamWarning || status.message_type == PrintStateBase::SlicingRackMixedDiameter || status.message_type == PrintStateBase::SlicingHeadCollision ||
                                             status.message_type == PrintStateBase::SlicingCurvedTopsHeadCheck ||
                                             status.message_type == PrintStateBase::SlicingByObjectGantryReach ||
+                                            status.message_type == PrintStateBase::SlicingBrimCutToReach ||
+                                            status.message_type == PrintStateBase::SlicingSkirtCutToReach ||
                                             status.message_type == PrintStateBase::SlicingInfillVibration) {
                                             sliced_plate_info.warning_message = status.text;
                                             sliced_plate_info.warnings.push_back(status.text);
@@ -7201,7 +7233,9 @@ int CLI::run(int argc, char **argv)
                                 BOOST_LOG_TRIVIAL(error) << "found slicing or export error for partplate "<<index+1 << std::endl;
                                 boost::nowide::cerr << ex.what() << std::endl;
                                 //continue;
-                                record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                                // error_detail: which rule stopped the plate, as printed above.
+                                record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info,
+                                                  { { "error_detail", ex.what() } });
                                 flush_and_exit(CLI_SLICING_ERROR);
                             }
                         }

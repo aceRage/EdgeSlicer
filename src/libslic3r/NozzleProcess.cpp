@@ -5,6 +5,7 @@
 
 #include "I18N.hpp"
 #include "LocalesUtils.hpp"
+#include "MultiNozzleUtils.hpp"
 #include "PrintConfig.hpp"
 #include "Preset.hpp"
 #include "ToolSlots.hpp"
@@ -146,6 +147,22 @@ bool reset_filament_routing(DynamicConfig &project_config, size_t filament_count
         project_config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(FilamentMapMode::fmmAutoForFlush));
         changed = true;
     }
+    return changed;
+}
+
+bool fit_filament_map(std::vector<int> &filament_map, size_t filament_count, size_t extruder_count)
+{
+    bool changed = false;
+    if (filament_map.size() < filament_count) {
+        filament_map.resize(filament_count, 1);
+        changed = true;
+    }
+    const int top = int(std::max<size_t>(extruder_count, 1));
+    for (int &extruder : filament_map)
+        if (extruder < 1 || extruder > top) {
+            extruder = 1;
+            changed  = true;
+        }
     return changed;
 }
 
@@ -450,9 +467,138 @@ void stamp_nozzle_line_widths(PrintObjectConfig &c)
     stamp_width(c.support_line_width, c.nozzle_support_line_width, c.support_filament.value);
 }
 
+namespace {
+
+// (array key, plate key) of every per-filament width array fill_nozzle_line_widths() writes.
+std::vector<std::pair<std::string, std::string>> filament_width_arrays()
+{
+    std::vector<std::pair<std::string, std::string>> arrays = nozzle_line_width_keys();
+    arrays.emplace_back("nozzle_initial_layer_line_width", "initial_layer_line_width");
+    arrays.emplace_back("nozzle_line_width", "line_width");
+    return arrays;
+}
+
+// nozzle_tool_values: what a filament on each extruder of a Bambu grouping printer takes from the per-nozzle processes. One
+// text per extruder: "@source = 1" when it has a process of its own, "@<array> = <width>" for each width array and
+// nozzle_layer_height, then its nozzle_region_values lines.
+constexpr const char *TOOL_VALUES_SOURCE = "@source";
+constexpr const char *TOOL_VALUES_HEIGHT = "@nozzle_layer_height";
+
+std::string tool_value_text(const FloatOrPercent &value)
+{
+    return shortest_float_to_string_decimal_point(value.value) + (value.percent ? "%" : "");
+}
+
+struct ToolValues
+{
+    bool                                  source{ false };
+    std::map<std::string, FloatOrPercent> widths; // by array key
+    FloatOrPercent                        height{ 0., false };
+    std::string                           regions;
+};
+
+// Empty when the job has none, or not one per extruder.
+std::vector<ToolValues> read_tool_values(const DynamicPrintConfig &config)
+{
+    const auto *opt     = config.option<ConfigOptionStrings>("nozzle_tool_values");
+    const auto *nozzles = dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_diameter"));
+    if (opt == nullptr || nozzles == nullptr || opt->values.empty() || opt->values.size() != nozzles->size())
+        return {};
+    std::vector<ToolValues> out(opt->values.size());
+    for (size_t e = 0; e < out.size(); ++e) {
+        std::istringstream lines(opt->values[e]);
+        for (std::string line; std::getline(lines, line);) {
+            const size_t eq = line.find(" = ");
+            if (line.empty() || line.front() != '@' || eq == std::string::npos) {
+                out[e].regions += (out[e].regions.empty() ? "" : "\n") + line;
+                continue;
+            }
+            const std::string key  = line.substr(0, eq);
+            std::string       text = line.substr(eq + 3);
+            FloatOrPercent    value{ 0., !text.empty() && text.back() == '%' };
+            if (value.percent)
+                text.pop_back();
+            value.value = string_to_double_decimal_point(text);
+            if (key == TOOL_VALUES_SOURCE)
+                out[e].source = value.value > 0.;
+            else if (key == TOOL_VALUES_HEIGHT)
+                out[e].height = value;
+            else
+                out[e].widths[key.substr(1)] = value;
+        }
+    }
+    return out;
+}
+
+// The map can still change after the fill (the plate's own map, or an automatic map that Print::apply() decides), to a
+// nozzle no filament was on. So keep what the fill gives a filament on each extruder.
+void record_tool_values(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &sources)
+{
+    config.set_key_value("nozzle_tool_values", new ConfigOptionStrings());
+    const auto *nozzles = dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_diameter"));
+    if (nozzles == nullptr || nozzles->size() != 2 || !is_bambu_grouping_machine(config, 2))
+        return;
+    // The same fill with one filament on each extruder.
+    DynamicPrintConfig probe = config;
+    for (const char *key : { "filament_nozzle_assignment", "filament_rack_nozzle_diameter", "filament_rack_nozzle_slot", "filament_side_pin" })
+        probe.erase(key);
+    probe.set_key_value("filament_diameter", new ConfigOptionFloats{ 1.75, 1.75 });
+    probe.set_key_value("filament_map", new ConfigOptionInts{ 1, 2 });
+    probe.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+    fill_nozzle_line_widths(probe, sources);
+    fill_nozzle_region_values(probe, sources);
+    fill_nozzle_layer_heights(probe, sources);
+    std::vector<std::string> out(2);
+    for (size_t e = 0; e < 2; ++e) {
+        out[e] = std::string(TOOL_VALUES_SOURCE) + (e < sources.size() && sources[e] != nullptr ? " = 1" : " = 0");
+        for (const auto &entry : filament_width_arrays())
+            if (const auto *widths = probe.option<ConfigOptionFloatsOrPercents>(entry.first); widths != nullptr && widths->values.size() == 2)
+                out[e] += "\n@" + entry.first + " = " + tool_value_text(widths->values[e]);
+        if (const auto *heights = probe.option<ConfigOptionFloatsOrPercents>("nozzle_layer_height"); heights != nullptr && heights->values.size() == 2)
+            out[e] += "\n" + std::string(TOOL_VALUES_HEIGHT) + " = " + tool_value_text(heights->values[e]);
+        if (const auto *regions = probe.option<ConfigOptionStrings>("nozzle_region_values"); regions != nullptr && regions->values.size() == 2)
+            out[e] += "\n" + regions->values[e];
+    }
+    config.set_key_value("nozzle_tool_values", new ConfigOptionStrings(std::move(out)));
+}
+
+// The per-filament arrays as the fill writes them when filament f prints on extruder tools[f]. For a job without rack tools.
+bool refill_from_tool_values(DynamicPrintConfig &config, const std::vector<ToolValues> &values, const std::vector<size_t> &tools)
+{
+    const bool any_source = std::any_of(tools.begin(), tools.end(), [&values](size_t e) { return values[e].source; });
+    bool       changed    = false;
+    const auto store      = [&config, &changed](const std::string &key, ConfigOption *opt) {
+        const ConfigOption *before = config.option(key);
+        changed |= before == nullptr || !(*before == *opt);
+        config.set_key_value(key, opt);
+    };
+    for (const auto &entry : filament_width_arrays()) {
+        auto *opt = new ConfigOptionFloatsOrPercents();
+        if (any_source)
+            for (const size_t e : tools)
+                if (const auto it = values[e].widths.find(entry.first); it != values[e].widths.end())
+                    opt->values.push_back(it->second);
+        store(entry.first, opt);
+    }
+    auto *regions = new ConfigOptionStrings();
+    if (std::any_of(values.begin(), values.end(), [](const ToolValues &v) { return !v.regions.empty(); }))
+        for (const size_t e : tools)
+            regions->values.push_back(values[e].regions);
+    store("nozzle_region_values", regions);
+    auto *heights = new ConfigOptionFloatsOrPercents();
+    if (std::any_of(tools.begin(), tools.end(), [&values](size_t e) { return values[e].height.value > EPSILON; }))
+        for (const size_t e : tools)
+            heights->values.push_back(values[e].height);
+    store("nozzle_layer_height", heights);
+    return changed;
+}
+
+} // namespace
+
 bool fill_nozzle_process_slots(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &sources,
                                const std::vector<const DynamicPrintConfig *> *filament_sources)
 {
+    config.set_key_value("nozzle_tool_values", new ConfigOptionStrings());
     // P9: the per-filament internal key is rewritten on every fill (a stale one would point into an old layout).
     config.set_key_value("nozzle_filament_process_slot", new ConfigOptionInts());
     // Chip-scope fix: so are the tool record and, when nothing fills them below, the per-filament widths and region values: a
@@ -683,6 +829,9 @@ bool fill_nozzle_process_slots(DynamicPrintConfig &config, const std::vector<con
             tools[f] = nozzle_filament_tool_id(config, unsigned(f + 1));
         config.set_key_value("nozzle_filament_tool", new ConfigOptionStrings(std::move(tools)));
     }
+    // A rack whose slots have processes of their own keeps to the values of the filaments on them.
+    if (filament_sources == nullptr)
+        record_tool_values(config, sources);
     return true;
 }
 
@@ -736,6 +885,15 @@ bool realign_nozzle_filament_values(DynamicPrintConfig &config)
     }
     if (!moved)
         return false;
+    if (const std::vector<ToolValues> values = read_tool_values(config); !values.empty()) {
+        std::vector<size_t> tools(count);
+        for (size_t f = 0; f < count; ++f)
+            tools[f] = std::min(nozzle_for_filament(config, unsigned(f + 1)), values.size() - 1);
+        const bool changed = refill_from_tool_values(config, values, tools);
+        BOOST_LOG_TRIVIAL(info) << "per-nozzle process: the filament map changed after the fill, the per-nozzle values follow it";
+        config.set_key_value("nozzle_filament_tool", new ConfigOptionStrings(now));
+        return changed;
+    }
     // Per moved filament: another filament whose entries were worked out for the tool it prints on now (-1 = none).
     std::vector<int> donor(count, -1);
     for (size_t f = 0; f < count; ++f) {
@@ -750,10 +908,7 @@ bool realign_nozzle_filament_values(DynamicPrintConfig &config)
     bool changed = false;
     // Widths: the donor's, else the plate's width for the nozzle it prints on now (rules 2-4 of nozzle_width_for, as
     // fill_nozzle_line_widths gives a filament on a nozzle without a process of its own).
-    std::vector<std::pair<std::string, std::string>> arrays = nozzle_line_width_keys();
-    arrays.emplace_back("nozzle_initial_layer_line_width", "initial_layer_line_width");
-    arrays.emplace_back("nozzle_line_width", "line_width");
-    for (const auto &[array_key, width_key] : arrays) {
+    for (const auto &[array_key, width_key] : filament_width_arrays()) {
         auto *opt = config.option<ConfigOptionFloatsOrPercents>(array_key);
         if (opt == nullptr || opt->values.size() != count)
             continue;
@@ -2125,6 +2280,76 @@ size_t nozzle_for_filament(const ConfigBase &config, unsigned int filament_id)
     // Rack pins (R1/R2): on an automatic map a pinned filament prints on the extruder its pin needs, so it takes that extruder's
     // process (its rack size's tool). The filament map everywhere else.
     return rack_pin_extruder(config, filament_id, mapped_nozzle_for_filament(config, filament_id));
+}
+
+// ---- Safety net: the grouping and the nozzle the walls were cut for ----------------------------------------------
+
+namespace {
+// Whether 0-based `filament` would have been cut with other values for `extruder`, a nozzle of the same size as its own.
+// Told from what the job keeps for each nozzle (nozzle_tool_values). A rack whose sizes have processes of their own keeps
+// nothing: there from a filament that was cut for that nozzle, and without one nothing is reported, because a manual map
+// would not bring the nozzle's values in either (realign_nozzle_filament_values falls back to the plate's).
+bool cut_with_other_values(const PrintConfig &config, const ConfigBase &full_config, unsigned int filament, size_t extruder)
+{
+    if (const auto *tools = dynamic_cast<const ConfigOptionStrings *>(full_config.option("nozzle_tool_values")); tools != nullptr && tools->values.size() == 2)
+        return nozzles_cut_differently(config.nozzle_diameter.values, full_config);
+    std::vector<std::string> keys { "nozzle_region_values", "nozzle_initial_layer_line_width", "nozzle_line_width" };
+    for (const auto &entry : nozzle_line_width_keys())
+        keys.push_back(entry.first);
+    for (unsigned int f = 0; f < config.filament_diameter.values.size(); ++f) {
+        if (nozzle_for_filament(config, f + 1) != extruder ||
+            !same_nozzle_diameter(nozzle_diameter_for_filament(config, f + 1), config.nozzle_diameter.get_at(extruder)))
+            continue;
+        return std::any_of(keys.begin(), keys.end(), [&](const std::string &key) {
+            const auto *opt = dynamic_cast<const ConfigOptionVectorBase *>(full_config.option(key));
+            if (opt == nullptr || opt->size() <= std::max(f, filament))
+                return false;
+            const std::vector<std::string> values = opt->vserialize();
+            return values[f] != values[filament];
+        });
+    }
+    return false;
+}
+} // namespace
+
+std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBase &full_config,
+                                      const MultiNozzleUtils::LayeredNozzleGroupResult &group)
+{
+    if (config.nozzle_diameter.values.size() != 2)
+        return {};
+    const int layers = std::max(1, int(group.get_layer_count()));
+    for (unsigned int f : group.get_used_filaments()) {
+        const size_t cut = nozzle_for_filament(config, f + 1);
+        std::set<size_t> seen { cut };
+        for (int layer = 0; layer < layers; ++layer) {
+            const auto nozzle = group.get_nozzle_for_filament(int(f), group.get_layer_count() == 0 ? -1 : layer);
+            if (!nozzle || nozzle->extruder_id < 0 || nozzle->extruder_id > 1 || !seen.insert(size_t(nozzle->extruder_id)).second)
+                continue;
+            const size_t      extruder = size_t(nozzle->extruder_id);
+            const std::string names[]  = { L("left"), L("right") };
+            const double      own_size = config.nozzle_diameter.get_at(extruder);
+            double            cut_size = config.nozzle_diameter.get_at(cut);
+            double            size     = own_size;
+            if (has_mixed_rack_diameters(config)) { // the rack nozzles', not the extruders' own
+                cut_size = nozzle_diameter_for_filament(config, f + 1);
+                if (const double d = string_to_double_decimal_point(nozzle->diameter); d > 0.)
+                    size = d;
+            }
+            std::string       reason;
+            if (!same_nozzle_diameter(cut_size, size))
+                reason = (boost::format(L("Filament %1% was sliced for the %2% nozzle (%3% mm), but the filament grouping "
+                                          "prints it with the %4% nozzle (%5% mm).")) %
+                          (f + 1) % names[cut] % format_diameter_to_str(cut_size) % names[extruder] % format_diameter_to_str(size)).str();
+            else if (same_nozzle_diameter(size, own_size) && cut_with_other_values(config, full_config, f, extruder))
+                reason = (boost::format(L("Filament %1% was sliced with the process of the %2% nozzle, but the filament grouping "
+                                          "prints it with the %3% nozzle, which has another process.")) %
+                          (f + 1) % names[cut] % names[extruder]).str();
+            if (!reason.empty())
+                return reason + " " + L("Set the filament map to manual: choose the nozzle in the filament's menu (Print on: Left or "
+                                        "Right), then slice again.");
+        }
+    }
+    return {};
 }
 
 } // namespace Slic3r

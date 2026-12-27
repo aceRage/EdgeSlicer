@@ -12,6 +12,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectConfigFill.hpp"
+#include "libslic3r/ProjectSwapGuard.hpp"
 #include "libslic3r/Semver.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Utils.hpp"
@@ -404,6 +405,146 @@ TEST_CASE("A printer saved to the project comes back and keeps its project on it
 
     const std::vector<std::string> lost = bundle->project_presets_lost_on_printer(H2D);
     CHECK(std::find(lost.begin(), lost.end(), PROJ_X1C) != lost.end());
+}
+
+// Printer identity (printer_identity_keys()): the address, the keys and the serial number of the user's printer stay in
+// the printer preset. They are not in a 3MF, whoever stores it, and one that has them (an older file) changes nothing.
+namespace {
+
+const std::string MADE_UP = "MADEUP4711-";
+
+void set_identity(DynamicPrintConfig &config, const std::string &prefix)
+{
+    for (const std::string &key : printer_identity_keys())
+        config.set_key_value(key, new ConfigOptionString(prefix + key));
+}
+
+// The names of the archive's files that hold `text`.
+std::vector<std::string> entries_with(const std::string &zip_path, const std::string &text)
+{
+    std::vector<std::string> out;
+    mz_zip_archive archive;
+    mz_zip_zero_struct(&archive);
+    REQUIRE(open_zip_reader(&archive, zip_path));
+    std::vector<std::string> names;
+    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&archive); ++i) {
+        mz_zip_archive_file_stat stat;
+        REQUIRE(mz_zip_reader_file_stat(&archive, i, &stat));
+        names.emplace_back(stat.m_filename);
+    }
+    close_zip_reader(&archive);
+    REQUIRE(names.size() > 3);
+    for (const std::string &name : names)
+        if (zip_entry(zip_path, name).find(text) != std::string::npos)
+            out.push_back(name);
+    return out;
+}
+
+// One cube, `config` and one printer preset saved inside the project, stored with `strategy`.
+void store_with_identity(const std::string &path, DynamicPrintConfig &config, Preset &printer, SaveStrategy strategy, bool bambu)
+{
+    Model model;
+    ModelObject *object = model.add_object();
+    object->name        = "cube";
+    object->add_volume(make_cube(20., 20., 20.))->name = "cube";
+    object->add_instance()->set_offset({ 100., 100., 0. });
+    object->ensure_on_bed();
+    PlateData *plate   = new PlateData();
+    plate->plate_index = 0;
+    plate->objects_and_instances.emplace_back(0, 0);
+
+    StoreParams sp;
+    sp.path            = path.c_str();
+    sp.model           = &model;
+    sp.config          = &config;
+    sp.plate_data_list = { plate };
+    sp.project_presets = { &printer };
+    sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary | strategy;
+    sp.bambu_compat    = bambu;
+    const bool ok = store_bbs_3mf(sp);
+    release_PlateData_list(sp.plate_data_list);
+    REQUIRE(ok);
+    // The caller's own settings are untouched.
+    CHECK(config.opt_string("flashforge_serial_number") == MADE_UP + "flashforge_serial_number");
+    CHECK(printer.config.opt_string("flashforge_serial_number") == MADE_UP + "flashforge_serial_number");
+}
+
+} // namespace
+
+TEST_CASE("A 3MF carries no printer address, key or serial number", "[Preset][Bundle][ProjectPreset][PrinterIdentity]")
+{
+    auto bundle = bbl_bundle();
+    select_machine(*bundle, X1C, X1C_PROC, X1C_PLA);
+    DynamicPrintConfig config = bundle->full_config();
+    set_identity(config, MADE_UP);
+    Preset printer(Preset::TYPE_PRINTER, "Project X1C");
+    printer.is_project_embedded = true;
+    printer.config.set_key_value("inherits", new ConfigOptionString(X1C));
+    printer.config.set_key_value("printer_settings_id", new ConfigOptionString("Project X1C"));
+    set_identity(printer.config, MADE_UP);
+
+    const std::string path = project_path("identity.3mf");
+    SECTION("a project or an exported plate") {
+        store_with_identity(path, config, printer, SaveStrategy::Default, false);
+        REQUIRE(zip_entry(path, "Metadata/machine_settings_1.config").find("Project X1C") != std::string::npos);
+        REQUIRE(zip_entry(path, "Metadata/project_settings.config").find("\"layer_height\"") != std::string::npos);
+        CHECK(entries_with(path, MADE_UP).empty());
+    }
+    SECTION("the Bambu Studio flavour") {
+        store_with_identity(path, config, printer, SaveStrategy::Default, true);
+        CHECK(entries_with(path, MADE_UP).empty());
+    }
+    SECTION("the session's own files keep what a printer preset inside the project needs") {
+        CHECK((int(SaveStrategy::Backup) & int(SaveStrategy::KeepPrinterIdentity)) != 0);
+        CHECK((int(project_park_save_strategy()) & int(SaveStrategy::KeepPrinterIdentity)) != 0);
+        store_with_identity(path, config, printer, SaveStrategy::KeepPrinterIdentity, false);
+        CHECK(zip_entry(path, "Metadata/machine_settings_1.config").find(MADE_UP + "print_host") != std::string::npos);
+    }
+}
+
+TEST_CASE("Opening a project leaves the printer's own address and serial number alone", "[Preset][Bundle][ProjectPreset][PrinterIdentity]")
+{
+    const std::string MY_X1C = "My X1C";
+    // A user printer made from the X1C whose identity values start with `prefix`.
+    auto with_printer = [&MY_X1C](const std::string &prefix) {
+        auto bundle = bbl_bundle();
+        select_machine(*bundle, X1C, X1C_PROC, X1C_PLA);
+        DynamicPrintConfig config = bundle->printers.get_selected_preset().config;
+        config.set_key_value("inherits", new ConfigOptionString(X1C));
+        config.set_key_value("printer_settings_id", new ConfigOptionString(MY_X1C));
+        set_identity(config, prefix);
+        // As reading the preset from its file does: "50x50" becomes "50x50/PNG".
+        PrintConfigDef::handle_legacy_composite(config);
+        bundle->printers.load_preset(std::string(), MY_X1C, config);
+        bundle->update_compatible(PresetSelectCompatibleType::Never);
+        REQUIRE(bundle->printers.get_selected_preset_name() == MY_X1C);
+        REQUIRE(bundle->printers.current_dirty_options() == std::vector<std::string>{});
+        return bundle;
+    };
+
+    const std::string path = project_path("own_printer.3mf");
+    SECTION("the user's own project, saved now: without the serial number") {
+        store_project(*with_printer("OWN-"), path);
+        CHECK(entries_with(path, "OWN-").empty());
+    }
+    SECTION("an older project of someone else: with their address and serial number") {
+        DynamicPrintConfig config = with_printer(MADE_UP)->full_config();
+        Preset their_printer(Preset::TYPE_PRINTER, "Their printer");
+        their_printer.config.set_key_value("printer_settings_id", new ConfigOptionString("Their printer"));
+        set_identity(their_printer.config, MADE_UP);
+        store_with_identity(path, config, their_printer, SaveStrategy::KeepPrinterIdentity, false);
+        REQUIRE(zip_entry(path, "Metadata/project_settings.config").find(MADE_UP + "flashforge_serial_number") != std::string::npos);
+    }
+
+    auto bundle = with_printer("OWN-");
+    open_project(*bundle, path);
+    CHECK(bundle->printers.get_selected_preset_name() == MY_X1C);
+    // Nothing to save or discard, and sending reads the user's own values.
+    CHECK(bundle->printers.current_dirty_options() == std::vector<std::string>{});
+    for (const std::string &key : printer_identity_keys()) {
+        INFO(key);
+        CHECK(bundle->printers.get_edited_preset().config.opt_string(key) == "OWN-" + key);
+    }
 }
 
 // The owner's choice on PR #357 (option B): "Use for every printer" next to "Preset Inside Project"

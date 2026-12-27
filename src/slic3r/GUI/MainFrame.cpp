@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "PrintSelectKeys.hpp"
 
@@ -4077,10 +4078,10 @@ void MainFrame::init_menubar_as_editor()
 
 #ifndef __APPLE__
         // Orca #16722: Ctrl+Q quits on Windows and Linux (macOS has the system Cmd+Q).
-        append_menu_item(fileMenu, wxID_EXIT, _L("Quit") + sep + ctrl_t + "Q", wxString::Format(_L("Quit")),
+        append_menu_item(fileMenu, wxID_EXIT, _L("Quit") + sep + ctrl_t + "Q", _L("Quit"),
             [this](wxCommandEvent&) { request_quit(false); }, "menu_exit", nullptr);
 #else
-        append_menu_item(fileMenu, wxID_EXIT, _L("Quit"), wxString::Format(_L("Quit")),
+        append_menu_item(fileMenu, wxID_EXIT, _L("Quit"), _L("Quit"),
             [this](wxCommandEvent&) { request_quit(false); }, "", nullptr);
 #endif
     }
@@ -5091,13 +5092,14 @@ void MainFrame::load_config_file()
     //BBS do not load config file
  //   if (!wxGetApp().check_and_save_current_preset_changes(_L("Loading profile file"), "", false))
  //       return;
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Presets, "presets");
     wxFileDialog dlg(this, _L("Select profile to load:"),
         from_u8(!m_last_config.IsEmpty() ? get_dir_name(m_last_config) : wxGetApp().app_config->get_last_dir()),
         "config.json", "Config files (*.json;*.zip;*.orca_printer;*.orca_filament)|*.json;*.zip;*.orca_printer;*.orca_filament", wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
      wxArrayString files;
     if (dlg.ShowModal() != wxID_OK)
         return;
-    dlg.GetPaths(files);
+    AgentPicker::picked_paths(dlg, files);
     std::vector<std::string> cfiles;
     for (auto file : files) {
         cfiles.push_back(into_u8(file));
@@ -5144,6 +5146,7 @@ void MainFrame::load_config_file()
 // Ultra: import the config block embedded in a sliced G-code file (PrusaSlicer-style).
 void MainFrame::import_config_from_gcode()
 {
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Program, "settings read from a G-code file, which may name programs to run");
     wxFileDialog dlg(this, _L("Select a sliced G-code file to import settings from:"),
         from_u8(wxGetApp().app_config->get_last_dir()), "",
         "G-code files (*.gcode;*.g;*.ngc)|*.gcode;*.g;*.ngc", wxFD_OPEN | wxFD_FILE_MUST_EXIST);

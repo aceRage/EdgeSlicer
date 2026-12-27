@@ -20,6 +20,7 @@ namespace Slic3r {
 
 class ConfigBase;
 class DynamicPrintConfig;
+namespace MultiNozzleUtils { class LayeredNozzleGroupResult; }
 
 // The non-empty entries of nozzle_process_presets, or an empty list when it names none.
 std::vector<std::string> nozzle_process_preset_names(const ConfigBase &config);
@@ -53,6 +54,11 @@ int filament_nozzle_assignment_value(size_t filament, int tool, size_t filament_
 std::string filament_routing_layout(const ConfigBase &printer_config);
 // Back to the defaults for `filament_count` filaments: what a fresh project has on any printer. Returns whether anything changed.
 bool reset_filament_routing(DynamicConfig &project_config, size_t filament_count);
+// A plate's or project's filament_map made before a filament was added or for another printer (an H2C map on a P3C):
+// grows it to `filament_count` with the new filaments on extruder 1 (BambuStudio PartPlate::on_filament_added; never
+// shrinks, a deleted filament's entry is erased where it is deleted) and turns a value outside 1..extruder_count into 1,
+// as Print::apply does for the slice. Returns whether the map changed.
+bool fit_filament_map(std::vector<int> &filament_map, size_t filament_count, size_t extruder_count);
 
 // Copy each extruder's chosen process into that extruder's slots of per_nozzle_process_options() in
 // `config` (a full print config). sources[e] is extruder e's process, nullptr for the plate's process.
@@ -83,8 +89,10 @@ bool fill_nozzle_process_slots(DynamicPrintConfig &config, const std::vector<con
 // had then, and record per filament the tool they were for (nozzle_filament_tool). The GUI and the CLI apply the plate's own
 // map (a manual grouping, the dual-nozzle confirm) only afterwards, so a filament the plate puts on another nozzle kept the
 // widths of the old one (a 0.82 mm wall on the left 0.4 nozzle, refused by Print::validate; the project could never slice).
-// This moves each such filament's entries to its tool now: those of another filament worked out for that tool, else the
-// plate's widths for its nozzle (nozzle_width_for, scaled to its size), the plate's region values and its extruder's slots.
+// This gives such a job the values the fill works out for the map it has now, from nozzle_tool_values (each extruder's, kept
+// by the fill). A rack with slot processes has none; there each moved filament takes the entries of another filament worked
+// out for its tool, else the plate's widths for its nozzle (nozzle_width_for, scaled to its size), the plate's region values
+// and its extruder's slots.
 // Returns whether an entry changed. Called by Print::apply() with the final config. Without sources the fill also empties the
 // per-filament arrays (a project file carries those of the fill it was saved with).
 bool realign_nozzle_filament_values(DynamicPrintConfig &config);
@@ -405,6 +413,17 @@ std::map<std::string, std::string> nozzle_slot_process_names(const ConfigBase &c
 std::vector<std::string>           serialize_nozzle_slot_process_names(const std::map<std::string, std::string> &names);
 // A size tool's version of nozzle_process_missing_error().
 std::string nozzle_size_group_missing_error(const ConfigBase &config, size_t extruder, double diameter);
+
+// ---- Safety net: the grouping and the nozzle the walls were cut for ----
+//
+// The slice's grouping must print each filament with the nozzle its walls were cut for. An automatic map is decided before the
+// cut for that (Print::apply(), FilamentMapDecision.hpp), but the two can still differ: Nozzle Manual without rack pins, which
+// is regrouped after the cut; a filament pinned to a rack nozzle size both extruders have, which is cut for the left one
+// (rack_pin_extruder); a plate printed by object whose rack pins move another filament (rack_pin_filament_map, which does not
+// look at what the nozzles reach); an early decision that failed. Returns a message when the nozzle that prints has another size, or a
+// process that would have cut other lines; empty otherwise. `full_config` holds the per-filament values the slice was cut with.
+std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBase &full_config,
+                                      const MultiNozzleUtils::LayeredNozzleGroupResult &group);
 
 } // namespace Slic3r
 

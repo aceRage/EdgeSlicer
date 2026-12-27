@@ -204,6 +204,50 @@ TEST_CASE("Auto-Drop: split pieces inherit the parent's flag (D12)", "[AutoDrop]
     }
 }
 
+TEST_CASE("Auto-Drop: a move the drop takes back is no change", "[AutoDrop]")
+{
+    Model model;
+    // add_cube() puts the instance so that the cube's lowest point is at its z offset
+    auto moved_by = [](const ModelObject &object, const Vec3d &by) {
+        Transform3d t = object.instances.front()->get_matrix();
+        t.translation() += by;
+        return t;
+    };
+    SECTION("resting, moved up or down in z: dropped back")
+    {
+        const ModelObject *object = add_cube(model, 0.);
+        CHECK(auto_drop_undoes_move(*object, 0, moved_by(*object, Vec3d(0., 0., 7.))));
+        // pushed into the bed it stays sinking, so that one is a change
+        CHECK_FALSE(auto_drop_undoes_move(*object, 0, moved_by(*object, Vec3d(0., 0., -3.))));
+        // not moved at all
+        CHECK(auto_drop_undoes_move(*object, 0, moved_by(*object, Vec3d::Zero())));
+    }
+    SECTION("moved in x or y as well: a change")
+    {
+        const ModelObject *object = add_cube(model, 0.);
+        CHECK_FALSE(auto_drop_undoes_move(*object, 0, moved_by(*object, Vec3d(1., 0., 7.))));
+        CHECK_FALSE(auto_drop_undoes_move(*object, 0, moved_by(*object, Vec3d(0., -1., 7.))));
+    }
+    SECTION("turned as well: a change")
+    {
+        const ModelObject *object = add_cube(model, 0.);
+        Transform3d        t      = moved_by(*object, Vec3d(0., 0., 7.));
+        t.rotate(Eigen::AngleAxisd(0.3, Vec3d::UnitZ()));
+        CHECK_FALSE(auto_drop_undoes_move(*object, 0, t));
+    }
+    SECTION("Auto-Drop off: the object keeps its new height")
+    {
+        const ModelObject *object = add_cube(model, 0., false);
+        CHECK_FALSE(auto_drop_undoes_move(*object, 0, moved_by(*object, Vec3d(0., 0., 7.))));
+    }
+    SECTION("floating before the move: the drop takes it to the bed, which is a change")
+    {
+        const ModelObject *object = add_cube(model, 5.);
+        CHECK_FALSE(auto_drop_undoes_move(*object, 0, moved_by(*object, Vec3d(0., 0., 7.))));
+        CHECK_FALSE(auto_drop_undoes_move(*object, 0, moved_by(*object, Vec3d::Zero())));
+    }
+}
+
 TEST_CASE("Auto-Drop: a merged object has the flag off only when every source has it off (D13)", "[AutoDrop]")
 {
     Model              model;

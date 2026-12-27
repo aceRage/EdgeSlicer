@@ -258,6 +258,13 @@ public:
 			return e_length;
 		}
 		bool force_travel = false;
+        // Orca #18464: set by WipeTower2 when a travel of its own across the tower, between the tool change and a
+        // layer finish (or band fill), needs a retraction; WipeTowerIntegration::append_tcr2 (GCode.cpp) fills in
+        // the placeholders around it. Edge: one flag per side of the change, each with its own placeholders, because
+        // a banded tower (wipe_tower_material_blocks) can join a result both in front of its change and behind it,
+        // and each crossing retracts the filament loaded there.
+        bool crossing_before_change = false; // [wipe_tower_crossing_(de)retraction_before_change], the old filament
+        bool crossing_after_change  = false; // [wipe_tower_crossing_(de)retraction_after_change], the new filament
 
         // Edge: with wall gaps on (WipeTower2), a point in the tower level with the gap the wall leaves
         // for this tool change, on the gap's side; in the frame of start_pos. The gap is cut at the
@@ -470,6 +477,11 @@ public:
     const Polygon &get_first_layer_wall() const { return m_first_layer_wall; }
     // Extruded outer walls (and brim loops) per print_z, in the tower frame (rib wall only).
     const std::map<float, Polylines> &get_outer_wall() const { return m_outer_wall; }
+    // The same for a wall without ribs, without its brim. The conflict checker reads it; the object brim does not.
+    const std::map<float, Polylines> &get_plain_wall() const { return m_plain_wall; }
+    // The outermost line on the bed, in the tower frame: the last brim loop, or the wall without a brim, of the lowest
+    // layer that is printed. What the object brims keep to.
+    const Polyline &get_bed_outline() const { return m_bed_outline; }
 
 	void set_last_layer_extruder_fill(bool extruder_fill) {
         if (!m_plan.empty()) {
@@ -773,6 +785,9 @@ private:
     Vec2f           m_rib_footprint             = Vec2f::Zero();
     Polygon         m_first_layer_wall;
     std::map<float, Polylines> m_outer_wall;
+    std::map<float, Polylines> m_plain_wall;
+    Polyline                   m_bed_outline; // see get_bed_outline()
+    float                      m_bed_outline_z = 0.f;
 
     // Tower interface options. A run-in crosses the wall through a gap on the interface layer and the
     // layers below it (m_interface_gaps, per plan layer, tower-local); the brim loops get those gaps too.
@@ -903,6 +918,8 @@ private:
     // Records an extruded wall / brim loop (tower-local) for the fake tower the conflict checker and
     // the object brim use.
     void    record_outer_wall(const Polygon &wall);
+    // Keeps the outermost wall / brim loop of the lowest printed layer (get_bed_outline()).
+    void    record_bed_outline(const Polygon &loop);
     // Measures the first printed layer's wall and sets m_rib_offset / m_rib_footprint from it.
     void    set_rib_offset();
     // Bambu Studio 2.9.1 calc_tower_feedrate(): the tower speed of tool's extrusions at the tower flow. First layer: the

@@ -6,7 +6,12 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
+
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Model.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -14,6 +19,8 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,11 +42,17 @@ const CommandCatalog& edge_commands()
         register_scene_tools(*built);
         register_height_range_tools(*built);
         register_plate_tools(*built);
+        register_preview_tools(*built);
         register_export_tools(*built);
         register_painting_tools(*built);
         register_preset_tools(*built);
         register_reach_tools(*built);
         register_sample_tools(*built);
+        register_pretend_printer_tools(*built);
+        register_private_hub_tools(*built);
+        register_web_tools(*built);
+        register_held_tools(*built);
+        register_canvas_tools(*built);
         built->seal();
         return built;
     }();
@@ -82,8 +95,50 @@ NativeCommand inspect_tool(std::string name, std::string title, std::string desc
     return d;
 }
 
+GcodeViewerRule gcode_viewer_rule(const std::string& command)
+{
+    // What the app itself still offers then: its windows and controls, the presets, another project.
+    static const std::set<std::string> runs{
+        "job_cancel", "app_quit", "widget_click", "widget_set", "widget_key", "dialog_answer", "menu_choose", "canvas_click", "canvas_drag",
+        "canvas_key", "canvas_field_set", "window_set", "view_set", "web_click", "web_set", "web_scroll", "layer_command", "plate_select",
+        "preset_add_system", "preset_select", "settings_set", "settings_page_select", "project_new", "project_open", "project_select",
+        "project_close", "skip_objects_sample", "pretend_printer_load", "pretend_printer_report", "pretend_printer_remove",
+        "private_hub_printers", "private_hub_request"};
+    static const std::set<std::string> refused{
+        "project_import", "project_save", "undo", "redo", "project_set_settings", "add_shape", "add_volume", "transform_objects",
+        "set_instance_count", "delete_objects", "add_height_range", "move_height_range", "delete_height_ranges", "set_layer_height_profile",
+        "object_select", "object_menu", "object_menu_click", "paint_facets", "clear_painting", "plate_slice", "plate_arrange", "export_gcode"};
+    return runs.count(command) != 0 ? GcodeViewerRule::Runs : refused.count(command) != 0 ? GcodeViewerRule::Refused : GcodeViewerRule::Unlisted;
+}
+
+void refuse_in_gcode_viewer()
+{
+    if (Plater* plater = wxGetApp().plater(); plater != nullptr && plater->only_gcode_mode())
+        fail("gcode_viewer", "A .gcode file is open in the G-code viewer, which has no project to work on: project_new or project_open first");
+}
+
+const GCodeProcessorResult* plate_gcode(Plater& plater, int index)
+{
+    PartPlateList& plates = plater.get_partplate_list();
+    PartPlate*     plate  = index >= 0 && index < plates.get_plate_count() ? plates.get_plate(index) : nullptr;
+    if (plate == nullptr || plate->get_slice_result() == nullptr)
+        return nullptr;
+    const GCodeProcessorResult* result = plate->get_slice_result();
+    const bool viewed = plater.only_gcode_mode() && index == plates.get_curr_plate_index() && !result->moves.empty();
+    return viewed || plate->is_slice_result_valid() ? result : nullptr;
+}
+
 NativeCommand change_tool(std::string name, std::string title, std::string group, std::string description, json schema, CommandFn handler)
 {
+    if (gcode_viewer_rule(name) != GcodeViewerRule::Runs)
+        handler = [inner = std::move(handler)](const json& args, ToolContext& ctx) {
+            if (AgentTestMode::enabled())
+                ctx.run_ui([] {
+                    refuse_in_gcode_viewer();
+                    return json();
+                });
+            return inner(args, ctx);
+        };
     NativeCommand d;
     d.key          = std::move(name);
     d.title        = std::move(title);
@@ -101,6 +156,23 @@ NativeCommand change_tool(std::string name, std::string title, std::string group
 }
 
 void fail(const std::string& code, const std::string& message) { throw ToolFailure(message, {{"code", code}}); }
+
+ObjectLookup object_lookup(Plater& plater)
+{
+    return [&plater](std::size_t object_id, std::size_t instance_id) -> std::optional<NamedObject> {
+        const ModelObjectPtrs& objects = plater.model().objects;
+        for (std::size_t i = 0; i < objects.size(); ++i) {
+            if (objects[i]->id().id != object_id)
+                continue;
+            NamedObject found{int(i), objects[i]->name, -1};
+            for (std::size_t n = 0; instance_id != 0 && n < objects[i]->instances.size(); ++n)
+                if (objects[i]->instances[n]->id().id == instance_id)
+                    found.instance = int(n);
+            return found;
+        }
+        return std::nullopt;
+    };
+}
 
 Plater& ui_plater()
 {

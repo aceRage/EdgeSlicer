@@ -1,4 +1,5 @@
 #include "libslic3r/Technologies.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
@@ -1072,6 +1073,13 @@ struct FileWildcards {
     std::vector<std::string_view> file_extensions;
 };
 
+// .fbx (Texture-to-Multicolor, Assimp) is offered only when the importer is built in.
+#ifdef SLIC3R_TEXTURE_IMPORT
+#define EDGE_FBX_WILDCARD ".fbx"sv,
+#else
+#define EDGE_FBX_WILDCARD
+#endif
+
 static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
     /* FT_STEP */ {"STEP files"sv, {".stp"sv, ".step"sv}},
     /* FT_STL */ {"STL files"sv, {".stl"sv}},
@@ -1084,11 +1092,11 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
 #ifdef __APPLE__
     /* FT_MODEL — keep in sync with zip_model_extensions() plus .zip */
     {"Supported files"sv,
-     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".drc"sv, ".usd"sv, ".usda"sv, ".usdc"sv,
+     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, EDGE_FBX_WILDCARD ".glb"sv, ".gltf"sv, ".drc"sv, ".usd"sv, ".usda"sv, ".usdc"sv,
       ".usdz"sv, ".abc"sv, ".ply"sv, ".zip"sv}},
 #else
     /* FT_MODEL — keep in sync with zip_model_extensions() plus .zip */
-    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".drc"sv, ".zip"sv}},
+    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, EDGE_FBX_WILDCARD ".glb"sv, ".gltf"sv, ".drc"sv, ".zip"sv}},
 #endif
     /* FT_ZIP */ {"ZIP files"sv, {".zip"sv}},
     /* FT_PROJECT */ {"Project files"sv, {".3mf"sv}},
@@ -1099,6 +1107,7 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
     /* FT_TEX */ {"Texture"sv, {".png"sv, ".svg"sv}},
     /* FT_SL1 */ {"Masked SLA files"sv, {".sl1"sv, ".sl1s"sv}},
 };
+#undef EDGE_FBX_WILDCARD
 
 // This function produces a Win32 file dialog file template mask to be consumed by wxWidgets on all platforms.
 // The function accepts a custom extension parameter. If the parameter is provided, the custom extension
@@ -2798,7 +2807,7 @@ void GUI_App::init_networking_callbacks()
                                     if (msg == "5") {
                                         obj->set_access_code("");
                                         obj->erase_user_access_code();
-                                        text = wxString::Format(_L("Incorrect password"));
+                                        text = _L("Incorrect password");
                                         wxGetApp().show_dialog(text);
                                     } else {
                                         text = wxString::Format(_L("Connect %s failed! [SN:%s, code=%s]"), from_u8(obj->dev_name), obj->dev_id, msg);
@@ -3465,6 +3474,8 @@ int GUI_App::OnExit()
 
     // Ultra: drop this instance from the hub's list (the hub itself lives on).
     RemoteAccess::get().stop();
+    // ...except a test copy's own hub, which ends with it. Does nothing without one.
+    RemoteHub::PrivateHub::stop();
 
     stop_sync_user_preset();
     // Orca #17682: its threads read the app config and the plater, which ~GUI_App deletes before the updater.
@@ -6167,7 +6178,7 @@ void GUI_App::import_model(wxWindow *parent, wxArrayString& input_files) const
         file_wildcards(FT_MODEL), wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
 
     if (dialog.ShowModal() == wxID_OK)
-        dialog.GetPaths(input_files);
+        AgentPicker::picked_paths(dialog, input_files);
 }
 
 void GUI_App::import_zip(wxWindow* parent, wxString& input_file) const
@@ -8981,6 +8992,11 @@ bool GUI_App::show_modal_ip_address_enter_dialog(wxString title)
     if (!dev) return false;
     if (!dev->get_selected_machine()) return false;
     auto obj = dev->get_selected_machine();
+    // A pretend printer has no address to correct, and what is entered here is saved under its serial.
+    if (obj->is_pretend()) {
+        Slic3r::AgentTestMode::refuse("connecting to the pretend printer");
+        return false;
+    }
 
     InputIpAddressDialog dlg(nullptr);
     dlg.set_machine_obj(obj);

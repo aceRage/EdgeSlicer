@@ -23,8 +23,12 @@ set(SLIC3R_AUTOMATION_SOURCES
     CommandTypes.hpp
     Mcp/FollowedThreads.cpp
     Mcp/FollowedThreads.hpp
+    Mcp/GcodeText.cpp
+    Mcp/GcodeText.hpp
     Mcp/JobRegistry.cpp
     Mcp/JobRegistry.hpp
+    Mcp/LayerCommandRules.cpp
+    Mcp/LayerCommandRules.hpp
     Mcp/McpArguments.cpp
     Mcp/McpArguments.hpp
     Mcp/McpCore.cpp
@@ -45,8 +49,12 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpLogTail.hpp
     Mcp/McpOptions.hpp
     Mcp/PollUntil.hpp
+    Mcp/ProblemText.cpp
+    Mcp/ProblemText.hpp
     Mcp/McpPaths.cpp
     Mcp/McpPaths.hpp
+    Mcp/McpPickerRules.cpp
+    Mcp/McpPickerRules.hpp
     Mcp/McpProtocol.cpp
     Mcp/McpProtocol.hpp
     Mcp/McpReach.cpp
@@ -59,9 +67,18 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpToken.cpp
     Mcp/McpToken.hpp
     Mcp/UiInvoker.cpp
+    Operations/PlateProblems.cpp
+    Operations/PlateProblems.hpp
     Operations/RunStatus.cpp
     Operations/RunStatus.hpp
     Mcp/UiInvoker.hpp
+    Mcp/CanvasRules.cpp
+    Mcp/CanvasRules.hpp
+    Mcp/KeyRules.cpp
+    Mcp/KeyRules.hpp
+    Mcp/WebPageRules.cpp
+    Mcp/WebPageRules.hpp
+    Mcp/WebPageScript.cpp
     Mcp/WindowNames.hpp
 )
 

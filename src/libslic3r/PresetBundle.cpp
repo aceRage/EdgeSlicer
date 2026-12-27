@@ -1484,6 +1484,8 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
         // lost its base_id and was saved whole instead of as its difference.
         inherit_preset     = collection->find_preset2(inherits_value, false); // pointer maybe wrong after insert, redo find
         if (inherit_preset) preset.base_id = inherit_preset->setting_id;
+        if (collection->type() == Preset::TYPE_FILAMENT)
+            preset.filament_id = collection->resolve_saved_filament_id(preset.filament_id, inherit_preset, preset.config);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " " << __LINE__ << preset.name << " have filament_id: " << preset.filament_id << " and base_id: " << preset.base_id;
         Preset::normalize(preset.config);
         // Report configuration fields, which are misplaced into a wrong group.
@@ -1808,9 +1810,7 @@ void PresetBundle::remove_users_preset(AppConfig &config, std::map<std::string, 
 //BBS: add json related logic, load system presets from json
 const std::vector<std::string>& PresetBundle::printer_host_address_keys()
 {
-    static const std::vector<std::string> keys{"print_host",      "print_host_webui", "printhost_apikey", "printhost_user",
-                                               "printhost_password", "printhost_cafile", "printhost_port", "flashforge_serial_number"};
-    return keys;
+    return printer_identity_keys();
 }
 
 size_t PresetBundle::blank_system_printer_hosts()
@@ -3206,6 +3206,11 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
     update_multi_material_filament_presets(size_t(-1), remap_old);
 }
 
+std::string PresetBundle::bambu_filament_id(const std::string &id) const
+{
+    return filaments.resolve_filament_id(id, [](const Preset &f) { return f.vendor != nullptr && f.vendor->id == "BBL"; });
+}
+
 unsigned int PresetBundle::sync_ams_list(unsigned int &unknowns)
 {
     std::vector<std::string> filament_presets;
@@ -3564,13 +3569,7 @@ DynamicPrintConfig PresetBundle::full_config_secure() const
 {
     DynamicPrintConfig config = this->full_config();
     //FIXME legacy, the keys should not be there after conversion to a Physical Printer profile.
-    config.erase("print_host");
-    config.erase("print_host_webui");
-    config.erase("printhost_apikey");
-    config.erase("printhost_cafile");    
-    config.erase("printhost_user");    
-    config.erase("printhost_password");    
-    config.erase("printhost_port");    
+    erase_printer_identity(config);
     return config;
 }
 
@@ -4043,7 +4042,9 @@ std::vector<size_t> PresetBundle::filament_nozzles() const
     // (filament_map_decides_extruder; the mode is the project's, the variants the printer's).
     const auto  *mode         = this->project_config.option("filament_map_mode");
     const bool   manual       = mode != nullptr && (mode->getInt() == int(fmmManual) || mode->getInt() == int(fmmNozzleManual));
-    const bool   grouping     = manual && is_bambu_grouping_machine(printer, nozzle_count);
+    // The same for an automatic map that is decided before the plate is cut (automatic_map_before_cut()).
+    const bool   grouping     = (manual || (mode != nullptr && nozzles_cut_differently(this->effective_nozzle_diameters(), this->project_config))) &&
+                                is_bambu_grouping_machine(printer, nozzle_count);
     std::vector<size_t> out(count, 0);
     for (size_t f = 0; f < count; ++f)
         out[f] = physical_extruder_for_filament(nozzle_count, count, fmap != nullptr ? fmap->values : none, unsigned(f + 1),
@@ -6427,18 +6428,6 @@ std::pair<PresetsConfigSubstitutions, size_t> PresetBundle::load_vendor_configs_
             auto filament_it = key_values.find(BBL_JSON_KEY_FILAMENT_ID);
             if (filament_it != key_values.end())
                 filament_id = filament_it->second;
-            if (filament_id.empty() &&
-                presets_collection->type() == Preset::TYPE_FILAMENT &&
-                flags.has(LoadConfigBundleAttribute::LoadSystem) &&
-                !setting_id.empty())
-            {
-                // Some system bundles only provide setting_id for filaments. Treat it as a stable fallback
-                // instead of aborting the entire vendor import and losing all dependent presets.
-                filament_id = setting_id;
-                // BOOST_LOG_TRIVIAL(warning) << __FUNCTION__
-                //                            << ": missing filament_id for " << preset_name
-                //                            << ", falling back to setting_id " << setting_id;
-            }
             //check whether it inherits other preset or not
             auto it1 = key_values.find(BBL_JSON_KEY_INHERITS);
             if (it1 != key_values.end()) {
@@ -6479,6 +6468,18 @@ std::pair<PresetsConfigSubstitutions, size_t> PresetBundle::load_vendor_configs_
                     default_config = &presets_collection->default_preset_for(config_src).config;
                 else
                     default_config = &presets_collection->default_preset().config;
+            }
+            if (filament_id.empty() &&
+                presets_collection->type() == Preset::TYPE_FILAMENT &&
+                flags.has(LoadConfigBundleAttribute::LoadSystem) &&
+                !setting_id.empty())
+            {
+                // Some system bundles only provide setting_id for filaments. Treat it as a stable fallback
+                // instead of aborting the entire vendor import and losing all dependent presets.
+                // Only after the inheritance above: setting_id names one preset for one printer, filament_id the
+                // material, which is what a Bambu AMS reports and expects ("Bambu PLA Basic @BBL X1C" is GFSA00,
+                // its material GFA00 comes from "Bambu PLA Basic @base").
+                filament_id = setting_id;
             }
             const auto prof_t1 = prof_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             config = *default_config;
@@ -7481,11 +7482,22 @@ bool print_carry_is_printer_coupled(const std::string &key)
            boost::starts_with(key, "wipe_tower_") || boost::starts_with(key, "prime_tower_");
 }
 
+// Options whose 0 means "off" and that no shipped profile turns on. Switched on, they follow the user to every
+// printer; switched off, they leave a printer's own preset alone (it may have them on).
+static bool print_carry_is_opt_in(const std::string &key) { return key == "overhang_ramp_acceleration"; }
+
+static bool print_carry_opt_in_is_on(const ConfigOption &opt)
+{
+    const auto *values = dynamic_cast<const ConfigOptionFloatsOrPercents *>(&opt);
+    return values != nullptr && std::any_of(values->values.begin(), values->values.end(), [](const FloatOrPercent &v) { return v.value > 0.; });
+}
+
 bool print_carry_is_motion_key(const std::string &key)
 {
     static const std::set<std::string> travel { "travel_speed", "travel_speed_z", "initial_layer_travel_speed", "travel_jerk",
                                                 "first_layer_travel_jerk" };
-    return boost::ends_with(key, "_acceleration") || travel.count(key) > 0;
+    // "Acceleration near overhangs" is off in every shipped profile: a choice of the user, not a value of the machine.
+    return (boost::ends_with(key, "_acceleration") && !print_carry_is_opt_in(key)) || travel.count(key) > 0;
 }
 
 bool print_carry_is_nozzle_geometry(const std::string &key)
@@ -7714,6 +7726,11 @@ std::vector<std::string> carry_print_settings(DynamicPrintConfig &dst, const Dyn
             keep(key, "nozzle geometry, nozzle size changed");
             continue;
         }
+        const bool opt_in = print_carry_is_opt_in(key);
+        if (opt_in && !print_carry_opt_in_is_on(*src_opt)) {
+            keep(key, "off on the previous printer (opt-in setting)");
+            continue;
+        }
         if (dst_opt == nullptr) {
             keep(key, "not in the matched profile");
             continue;
@@ -7753,6 +7770,8 @@ std::vector<std::string> carry_print_settings(DynamicPrintConfig &dst, const Dyn
                 }
                 if (it != src_labels.end())
                     dst_vec->set_at(src_opt, j, size_t(it - src_labels.begin()));
+                else if (opt_in)
+                    dst_vec->set_at(src_opt, j, 0); // a flow type the previous printer lacks: on as well, not back to 0
                 else
                     unmatched += (unmatched.empty() ? "" : ", ") +
                                  (dst_labels[j][0] == '?' ? "entry " + std::to_string(j) + " (layout unknown)" : dst_labels[j]);

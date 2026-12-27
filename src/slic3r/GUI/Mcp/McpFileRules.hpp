@@ -27,6 +27,8 @@ struct FileRefusal
 enum class FileUse {
     OpenProject, // project_open: a project file
     ImportModel, // project_import: a model file, read for its geometry
+    ViewGcode,   // project_open in agent test mode: a .gcode file, shown in the G-code viewer
+    PickedFile,  // dialog_answer: any type but a program; the picker's own filters say which (McpPickerRules.hpp)
 };
 
 #ifdef _WIN32
@@ -35,9 +37,11 @@ inline constexpr bool kWindowsPaths = true;
 inline constexpr bool kWindowsPaths = false;
 #endif
 
-// The extensions (lower case, with the dot) each use takes. Left out on purpose: .obj (its mtllib line names another
-// file, which the reader looks for wherever the line says, another machine included), .zip and .zip.amf (archives),
-// .gcode and .gcode.3mf (sliced files, which open the G-code viewer), .svg, .glb and .gltf (not needed yet).
+// The extensions (lower case, with the dot) each use takes. Models: .stl .3mf .amf .step .stp .obj .gltf .glb, and
+// .fbx when the build has Assimp (SLIC3R_TEXTURE_IMPORT). An .obj, .gltf or .fbx names other files (mtl, image,
+// buffer, texture); their readers take only files inside the model's own folder, so no named file is looked for on
+// another machine. Left out on purpose: .zip and .zip.amf (archives), .gcode and .gcode.3mf (sliced files, which
+// open the G-code viewer; ViewGcode takes the first), .svg.
 const std::vector<std::string>& read_extensions(FileUse use);
 
 // Is this UTF-8 text a path the command may hand to the file system? Codes: empty_path, invalid_path (a control
@@ -46,6 +50,10 @@ const std::vector<std::string>& read_extensions(FileUse use);
 // unsupported_type (the extension; a sliced file such as x.gcode.3mf is one). `windows` picks the rules of the
 // platform, for tests.
 FileRefusal check_read_path(const std::string& path, FileUse use, bool windows = kWindowsPaths);
+
+// What project_open reads `path` as: a .gcode file for the G-code viewer in agent test mode, else a project, for which
+// a .gcode path is refused like any other type.
+FileUse project_open_use(const std::string& path, bool agent_test_mode);
 
 // A name for project_save: letters, digits, space, '-', '_' and '.', at most 80 bytes, with or without ".3mf"; no
 // separator, no leading dot, no trailing dot or space, no device name, and not a sliced file's name (x.gcode.3mf).
@@ -59,6 +67,10 @@ FileRefusal check_export_gcode_name(const std::string& name, std::string& file_n
 // True when `name` (one path component, without its directory) is a Windows device name such as NUL, CON or COM1,
 // with or without an extension.
 bool is_device_name(const std::string& name);
+
+// True for a file name of a type the system runs or that starts something when opened (.exe, .bat, .ps1, .lnk, .url,
+// .sh, .app ...).
+bool is_program_name(const std::string& name);
 
 // A vendor id for preset_add_system, which uses it as a file and folder name under the app's resources and the data
 // folder's system folder. Taken only when it is, byte for byte, one of `known` (the ids vendor_list enumerates: the

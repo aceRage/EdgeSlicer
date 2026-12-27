@@ -1736,6 +1736,14 @@ TEST_CASE("CrealityPrint: CFS boxsInfo parser and start commands", "[CrealityPri
         CHECK(match_filament_preset(presets, "Creality", "", "PLA") == "GPLA");
         CHECK(match_filament_preset(presets, "Creality", "Hyper PLA", "PETG") == "GPETG");
         CHECK(match_filament_preset(presets, "", "", "TPU").empty());
+        // Creality gives many PLAs one filament_id: the matched preset says which one, its id does not.
+        const std::vector<FilamentPresetRef> shared = {
+            {"CR-Silk @K2", "GFL99", "PLA", "Creality", true, true, true},
+            {"Hyper PLA @K2", "GFL99", "PLA", "Creality", true, true, true},
+        };
+        const FilamentPresetRef *match = match_filament_preset_ref(shared, "Creality", "Hyper PLA", "PLA");
+        REQUIRE(match != nullptr);
+        CHECK(match->name == "Hyper PLA @K2");
     }
 
     SECTION("color_match_from_positions is byte-identical to the old wxChoice loop") {

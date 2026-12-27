@@ -33,6 +33,7 @@
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/I18N.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -41,6 +42,7 @@
 #include <wx/dialog.h>
 #include <wx/popupwin.h>
 #include <wx/toplevel.h>
+#include <wx/weakref.h>
 #ifdef _WIN32
 #include <wx/msw/wrapwin.h>
 #endif
@@ -131,6 +133,8 @@ json view_state()
     const bool preview   = on_screen == MainFrame::tpPreview;
     out["tab"]           = preview ? "preview" : on_screen == MainFrame::tp3DEditor ? "prepare" : "other";
     out["user_mode"]     = wxGetApp().get_mode_str();
+    if (plater->only_gcode_mode())
+        out["gcode_viewer"] = true;
     const Camera& camera  = plater->get_camera();
     const Vec3d   forward = camera.get_dir_forward();
     out["camera"]         = {{"type", camera.get_type_as_string()}, {"zoom", camera.get_zoom()}, {"forward", {forward.x(), forward.y(), forward.z()}}};
@@ -162,7 +166,7 @@ void register_view_tools(CommandCatalog& catalog)
         "(normal, maximized, minimized, fullscreen) and `resizable`. A dialog the system draws has `native: true` and "
         "nothing else. A popup open from a window (a drop-down list, a popup panel: what widget_list lists for the "
         "target popup) follows that window: `kind` popup, `owner` (the window's title), `class`, `ref`, position and "
-        "size; it has no state, and window_screenshot does not take its ref. A menu the system draws is not listed. "
+        "size; it has no state, and window_screenshot takes its ref. A menu the system draws is not listed. "
         "It only reads.",
         object_schema({}), [](const json&, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
@@ -175,7 +179,9 @@ void register_view_tools(CommandCatalog& catalog)
         "window_set", L("Move or resize a window"), "The view",
         "Moves or resizes a top-level window the app draws, or sets its `state`. `target`: main (default) or a "
         "window's `ref` from window_list (not a popup, not a system-drawn dialog). `state`: normal (restore from "
-        "maximized/minimized), maximized, or minimized. `x` and `y` are the screen position in pixels; `width` and "
+        "maximized/minimized), maximized, minimized, or closed: a window other than main that is no modal dialog (the Material "
+        "or Printer settings window, say) is asked to close as its close box asks it, and a popup as a click outside it does, right after the reply; its own handler may "
+        "ask something first, so follow with app_state. closed takes no geometry; main is app_quit's and a modal dialog dialog_answer's. `x` and `y` are the screen position in pixels; `width` and "
         "`height` the size — give both of a pair. Geometry applies after a restore when the window was maximized or "
         "minimized; with `state` maximized or minimized it is not applied (`after` shows what the window has). `width` / `height` are 320..16384 and `x` / `y` -32768..32767 (invalid_argument outside); a size "
         "larger than the display is fitted to it by the system (`after` says what it got). The window is not "
@@ -185,7 +191,7 @@ void register_view_tools(CommandCatalog& catalog)
         "system dialog, a window hidden from automation, no geometry and no state, and on macOS `minimized` "
         "(`unsupported`: a minimized window of the hidden test copy could show in the Dock).",
         object_schema({{"target", prop("string", "main (default) or a window's ref from window_list")},
-                       {"state", enum_prop({"normal", "maximized", "minimized"}, "Window state; omit to leave it")},
+                       {"state", enum_prop({"normal", "maximized", "minimized", "closed"}, "Window state; omit to leave it")},
                        {"x", {{"type", "integer"}, {"minimum", kWindowMinPos}, {"maximum", kWindowMaxPos}, {"description", "Screen x of the top-left corner"}}},
                        {"y", {{"type", "integer"}, {"minimum", kWindowMinPos}, {"maximum", kWindowMaxPos}, {"description", "Screen y of the top-left corner"}}},
                        {"width", {{"type", "integer"}, {"minimum", kWindowMinSize}, {"maximum", kWindowMaxSize}, {"description", "Outer width in pixels"}}},
@@ -201,8 +207,12 @@ void register_view_tools(CommandCatalog& catalog)
                 fail("invalid_argument", "Give x and y together, and width and height together");
             if (state.empty() && !has_x && !has_w)
                 fail("invalid_argument", "Give state and/or a position (x,y) and/or a size (width,height)");
-            if (!state.empty() && state != "normal" && state != "maximized" && state != "minimized")
-                fail("invalid_argument", "state is normal, maximized or minimized");
+            if (!state.empty() && state != "normal" && state != "maximized" && state != "minimized" && state != "closed")
+                fail("invalid_argument", "state is normal, maximized, minimized or closed");
+            if (state == "closed" && (target == "main" || has_x || has_w))
+                fail("invalid_argument", target == "main" ? "app_quit closes the main window" : "closed takes no position and no size");
+            if (state == "closed" && !Slic3r::AgentTestMode::enabled())
+                fail("not_test_mode", "A window is closed in agent test mode only");
 #ifdef __WXOSX__
             // Owner D2 (2026-12-18): not on macOS, where minimizing the hidden test copy's window is unverified.
             if (state == "minimized")
@@ -222,6 +232,21 @@ void register_view_tools(CommandCatalog& catalog)
                 in_range("height", kWindowMinSize, kWindowMaxSize);
             }
             AutomationRuntime& runtime = ctx.runtime();
+            // A popup (the settings search's list) has no close box and closes as when a click lands outside it.
+            if (state == "closed" && ctx.run_ui([&runtime, target]() -> json {
+                    auto* popup = dynamic_cast<wxPopupTransientWindow*>(runtime.inspector().window_or_popup(target));
+                    if (popup == nullptr)
+                        return false;
+                    if (!Slic3r::AgentTestMode::enabled())
+                        fail("not_test_mode", "A window is closed in agent test mode only");
+                    const wxWeakRef<wxWindow> weak(popup);
+                    wxGetApp().CallAfter([weak] {
+                        if (auto* still = dynamic_cast<wxPopupTransientWindow*>(weak.get()); still != nullptr && still->IsShown() && !still->Close())
+                            still->Dismiss();
+                    });
+                    return true;
+                }).get<bool>())
+                return ToolResult::ok(json{{"target", target}, {"queued", true}, {"closing", "popup"}});
             return ToolResult::ok(ctx.run_ui([&runtime, target, state, has_x, has_y, has_w, has_h, args] {
                 wxTopLevelWindow* tlw = nullptr;
                 if (target == "main") {
@@ -237,6 +262,21 @@ void register_view_tools(CommandCatalog& catalog)
                 }
                 if (hidden_from_automation(tlw))
                     fail("hidden", "That window is hidden from automation");
+                if (state == "closed") {
+                    // A press of a button in the app: the same limits as a click.
+                    if (!Slic3r::AgentTestMode::enabled())
+                        fail("not_test_mode", "A window is closed in agent test mode only");
+                    if (runtime.modals().any_open())
+                        throw ToolFailure("Something is waiting for an answer; answer it first", {{"code", "dialog_open"}, {"dialogs", runtime.modals().snapshot()}});
+                    if (!tlw->HasFlag(wxCLOSE_BOX) || tlw == static_cast<wxTopLevelWindow*>(wxGetApp().mainframe))
+                        fail("unsupported", "That window has no close box");
+                    const wxWeakRef<wxWindow> weak(tlw);
+                    wxGetApp().CallAfter([weak, &runtime] {
+                        if (wxWindow* still = weak.get(); still != nullptr && still->IsShown() && !runtime.modals().any_open())
+                            still->Close();
+                    });
+                    return json{{"target", target}, {"queued", true}, {"closing", std::string(tlw->GetTitle().ToUTF8().data())}};
+                }
 
                 json before{{"x", tlw->GetScreenPosition().x},
                             {"y", tlw->GetScreenPosition().y},
@@ -288,14 +328,14 @@ void register_view_tools(CommandCatalog& catalog)
         "the 3D view is drawn into an off-screen buffer and a window prints itself into memory. The screen, the "
         "desktop and other programs' windows are never read, so the picture shows the window whole even when "
         "something covers it. Not in a window's picture: open menus, drop-down lists and tooltips, and other windows "
-        "of the app lying over it. Refused: a minimized or hidden window, a window hidden from automation, a dialog "
+        "of the app lying over it (an open drop-down list has a ref of its own in window_list). Refused: a minimized or hidden window, a window hidden from automation, a dialog "
         "the system draws (a message or colour box), and the Showcase view. Window pictures are made on Windows "
         "and macOS; elsewhere only canvas works and the others answer `unsupported`. The app writes no file: save the "
         "image on your side. The reply's text gives `width` and `height` of the capture, `image_width` and "
         "`image_height` of the picture sent, `source` (framebuffer, print_window on Windows or cache_display on macOS) and, when a part may differ "
         "from the window, `approximate` with a `note`. A picture shows field values as the window does, including "
         "ones widget_list leaves out.",
-        object_schema({{"target", prop("string", "main (default), canvas, dialog, or a window's ref from window_list")},
+        object_schema({{"target", prop("string", "main (default), canvas, dialog, or a window's or popup's ref from window_list")},
                        {"max_dim", {{"type", "integer"},
                                     {"minimum", ImageLimits::kMinMaxDim},
                                     {"maximum", ImageLimits::kMaxMaxDim},
@@ -315,7 +355,7 @@ void register_view_tools(CommandCatalog& catalog)
                         throw ToolFailure("No 3D view is shown; switch to the Prepare or Preview tab first", {{"code", "not_shown"}});
                     ok = capture_canvas(*canvas, *capture, err, code);
                 } else {
-                    wxTopLevelWindow* window = nullptr;
+                    wxNonOwnedWindow* window = nullptr;
                     if (target == "main") {
                         window = wxGetApp().mainframe;
                         if (window == nullptr)
@@ -329,7 +369,7 @@ void register_view_tools(CommandCatalog& catalog)
                                               {{"code", "native_dialog"}, {"title", std::string(top->GetTitle().ToUTF8().data())}});
                         window = top;
                     } else {
-                        window = runtime.inspector().top_level(target);
+                        window = runtime.inspector().window_or_popup(target);
                     }
                     if (hidden_from_automation(window))
                         throw ToolFailure("That window is hidden from automation", {{"code", "hidden"}});
@@ -369,7 +409,8 @@ void register_view_tools(CommandCatalog& catalog)
         "Set up what the main window shows; only the fields given change. `tab` shows the Prepare tab (the 3D editor) or "
         "the Preview tab (the sliced plate's toolpaths), as a click on the tab does. Showing the Preview is refused with "
         "code not_sliced while the current plate has no slice result, because the tab would start a slice by itself: "
-        "call plate_slice first. Without `tab`, the tab on screen (Prepare or Preview) is the one set up, and a layer "
+        "call plate_slice first. While a .gcode file is open in the G-code viewer (`gcode_viewer` in the reply) the Prepare "
+        "tab is refused with that code. Without `tab`, the tab on screen (Prepare or Preview) is the one set up, and a layer "
         "or view_type field shows the Preview.\n"
         "- Camera, on the tab shown: `camera` turns it to a view preset as the View menu does (iso, top, bottom, front, "
         "rear, left, right); `fit` then frames the selection (Prepare only), the current plate, the bed or all objects; "
@@ -386,7 +427,9 @@ void register_view_tools(CommandCatalog& catalog)
         "- `user_mode` switches Simple / Advanced / Developer (the Process tab's pages), as Preferences does. develop "
         "turns Preferences > Developer mode on (from Simple it also picks Advanced, where the Developer lines show); "
         "simple and advanced turn Developer mode off. It may be given alone and reads back simple, advanced or develop.\n"
-        "- On Prepare, `gizmo` opens the Move, Rotate or Scale tool on the selection (`none` closes the open tool).\n"
+        "- On Prepare, `gizmo` opens a tool of the 3D view on the selection as its toolbar button does (supports, seam, color and "
+        "fuzzy_skin are the painting tools; `none` closes the open tool); refused where the button is grey. canvas_state reads its "
+        "handles, canvas_drag uses it, widget_list lists its panel. The Text, SVG and Paint Split tools have no name here.\n"
         "The reply reads the view back as app_state's `view` gives it: tab, user_mode, camera (type, zoom) and on the "
         "Preview view_type plus layers [first, last, count] with z [bottom, top] in mm. The 3D view draws a moment later: "
         "`app_wait {for:\"idle\"}`, then `window_screenshot {target:\"canvas\"}` pictures it.",
@@ -397,7 +440,9 @@ void register_view_tools(CommandCatalog& catalog)
                        {"zoom_at", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}, {"minItems", 2}, {"maxItems", 2},
                                     {"description", "With zoom: zoom toward this point of the 3D view, [x, y] as fractions of its width and height "
                                                     "from the top left ([0.5, 0.5] = the middle), as the wheel does with Zoom to mouse position."}}},
-                       {"gizmo", enum_prop({"none", "move", "rotate", "scale"}, "Prepare only: the tool to open on the selection.")},
+                       {"gizmo", enum_prop({"none", "move", "rotate", "scale", "lay_on_face", "cut", "mesh_boolean", "supports", "seam", "fuzzy_skin",
+                                            "color", "texture", "measure", "assembly", "simplify", "brim_ears", "sculpt", "edit", "split_to_fit"},
+                                           "Prepare only: the tool to open on the selection.")},
                        {"view_type", preview_view_type_enum_prop()},
                        {"user_mode", enum_prop({"simple", "advanced", "develop"}, "App user mode: Simple, Advanced or Developer (Process pages).")},
                        {"layer", {{"type", "integer"}, {"minimum", 1}, {"description", "Preview: show layers up to this one (1-based)."}}},
@@ -495,13 +540,16 @@ void register_view_tools(CommandCatalog& catalog)
                     else
                         fail("not_shown", "Neither Prepare nor Preview is shown: give tab");
                 }
+                // The app asks to close the file when a person clicks the Prepare tab then.
+                if (shown == "prepare" && on_screen != MainFrame::tp3DEditor)
+                    refuse_in_gcode_viewer();
                 if (shown == "preview") {
                     if (!gizmo.empty())
                         fail("invalid_argument", "gizmo applies to the Prepare tab only");
                     if (fit == "selection")
                         fail("invalid_argument", "fit selection applies to the Prepare tab");
                     PartPlate* plate = plater.get_partplate_list().get_curr_plate();
-                    if (on_screen != MainFrame::tpPreview && (plate == nullptr || !plate->is_slice_result_valid()))
+                    if (on_screen != MainFrame::tpPreview && !plater.only_gcode_mode() && (plate == nullptr || !plate->is_slice_result_valid()))
                         fail("not_sliced", "The current plate is not sliced, and the Preview tab would slice it: call plate_slice first");
                     if (on_screen != MainFrame::tpPreview)
                         frame->select_tab(MainFrame::tpPreview);
@@ -554,15 +602,12 @@ void register_view_tools(CommandCatalog& catalog)
                 // Edge: a picture of the Move / Rotate / Scale tool up close (gui-self-check); no mouse needed.
                 if (!gizmo.empty()) {
                     GLGizmosManager& gizmos = canvas->get_gizmos_manager();
-                    const GLGizmosManager::EType type = gizmo == "move"   ? GLGizmosManager::Move :
-                                                        gizmo == "rotate" ? GLGizmosManager::Rotate :
-                                                        gizmo == "scale"  ? GLGizmosManager::Scale :
-                                                                            GLGizmosManager::Undefined;
+                    const GLGizmosManager::EType type = GLGizmosManager::EType(canvas_tool_type(gizmo));
                     // open_gizmo() closes a tool that is already open; leave it open instead.
                     if (gizmos.get_current_type() != type) {
                         if (type == GLGizmosManager::Undefined)
                             gizmos.reset_all_states();
-                        else if (!gizmos.open_gizmo(type))
+                        else if (const GLGizmoBase* tool = gizmos.get_gizmo(type); tool == nullptr || !tool->is_selectable() || !gizmos.open_gizmo(type))
                             fail("invalid_argument", "The " + gizmo + " tool cannot open on this selection");
                     }
                     out["gizmo"] = gizmo;

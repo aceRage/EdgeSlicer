@@ -376,10 +376,13 @@ void DropDown::render(wxDC &dc)
             pt.y += (rcContent.height - textSize.y) / 2;
             dc.SetFont(GetFont());
             const bool row_disabled = IsItemDisabled(i);
+            const bool row_coloured = text_colours && i < int(text_colours->size()) && (*text_colours)[i].IsOk();
             if (row_disabled)
                 dc.SetTextForeground(disabled_text);
+            else if (row_coloured)
+                dc.SetTextForeground(StateColor::darkModeColorFor((*text_colours)[i]));
             dc.DrawText(text, pt);
-            if (row_disabled)
+            if (row_disabled || row_coloured)
                 dc.SetTextForeground(normal_text);
         }
         rcContent.y += rowSize.y;

@@ -6,7 +6,8 @@ MCP port phase 2 (OrcaSlicer #17819; tests/design_orca_mcp_port.md, sections 4.2
 What it does, and never more than this:
 
 * starts ``EdgeSlicer.exe --mcp --datadir <scratch>`` on a private Win32 desktop that is never shown, so no window
-  of the copy reaches the visible desktop, takes the focus or sees a mouse or a key;
+  of the copy reaches the visible desktop, takes the focus or sees a mouse or a key; the sandboxed Python plugin
+  helper gets one right on that desktop (``let_plugin_helpers_in``), without which Windows does not start it there;
 * puts the copy in a job object that ends with this script, so nothing it started outlives the run;
 * refuses a data folder inside ``%APPDATA%`` or the portable ``data_dir`` next to the executable (the app refuses
   the same on its side, before it reads anything);
@@ -224,6 +225,7 @@ if IS_WINDOWS:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
 
     HANDLE = wintypes.HANDLE
@@ -282,6 +284,15 @@ if IS_WINDOWS:
     GetForegroundWindow = _proto(user32, "GetForegroundWindow", wintypes.HWND)
     GetCursorPos = _proto(user32, "GetCursorPos", wintypes.BOOL, ctypes.POINTER(wintypes.POINT))
     PostMessageW = _proto(user32, "PostMessageW", wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    GetUserObjectSecurity = _proto(user32, "GetUserObjectSecurity", wintypes.BOOL, HANDLE, ctypes.POINTER(wintypes.DWORD),
+                                   ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    SetUserObjectSecurity = _proto(user32, "SetUserObjectSecurity", wintypes.BOOL, HANDLE, ctypes.POINTER(wintypes.DWORD),
+                                   ctypes.c_void_p)
+    SecurityToText = _proto(advapi32, "ConvertSecurityDescriptorToStringSecurityDescriptorW", wintypes.BOOL, ctypes.c_void_p,
+                            wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    TextToSecurity = _proto(advapi32, "ConvertStringSecurityDescriptorToSecurityDescriptorW", wintypes.BOOL, wintypes.LPCWSTR,
+                            wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    LocalFree = _proto(kernel32, "LocalFree", ctypes.c_void_p, ctypes.c_void_p)
     CreateCompatibleDC = _proto(gdi32, "CreateCompatibleDC", HANDLE, HANDLE)
     CreateCompatibleBitmap = _proto(gdi32, "CreateCompatibleBitmap", HANDLE, HANDLE, ctypes.c_int, ctypes.c_int)
     SelectObject = _proto(gdi32, "SelectObject", HANDLE, HANDLE, HANDLE)
@@ -313,6 +324,60 @@ if IS_WINDOWS:
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     WM_CLOSE = 0x0010
     PW_RENDERFULLCONTENT = 2
+    DESKTOP_WRITEOBJECTS = 0x0080
+    OWNER_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION = 0x1, 0x4, 0x10
+
+
+# The capability every sandboxed plugin helper has in its token and no other program uses: k_shared_runtime_capability
+# in src/slic3r/plugin/ipc/PluginSandboxWin.cpp.
+PLUGIN_HELPER_CAPABILITY = "edgeSlicerPluginRuntime"
+
+
+def capability_sid(name):
+    """The SID Windows derives from a capability's name (DeriveCapabilitySidsFromName): the SHA-256 of the upper-case
+    name in UTF-16, as eight numbers."""
+    digest = hashlib.sha256(name.upper().encode("utf-16-le")).digest()
+    return "S-1-15-3-1024-" + "-".join(str(part) for part in struct.unpack("<8I", digest))
+
+
+def object_security(handle, information=0x4):
+    """A window station's or desktop's security descriptor as text (SDDL); its access list only, unless told more."""
+    wanted, size = wintypes.DWORD(information), wintypes.DWORD(0)
+    GetUserObjectSecurity(handle, ctypes.byref(wanted), None, 0, ctypes.byref(size))
+    buffer, text = ctypes.create_string_buffer(size.value or 1), ctypes.c_void_p()
+    if (not GetUserObjectSecurity(handle, ctypes.byref(wanted), buffer, len(buffer), ctypes.byref(size)) or
+            not SecurityToText(buffer, 1, information, ctypes.byref(text), None)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return ctypes.wstring_at(text)
+    finally:
+        LocalFree(text)
+
+
+def let_plugin_helpers_in(desktop):
+    """Adds one entry to the access list of `desktop`, the private one made for a copy: DESKTOP_WRITEOBJECTS for the
+    capability of EdgeSlicer's sandboxed plugin helpers.
+
+    The helper runs in an AppContainer and inherits the copy's desktop. As soon as a process loads user32.dll, Windows
+    opens its desktop, and that needs DESKTOP_READOBJECTS and DESKTOP_WRITEOBJECTS. A new desktop already gives every
+    AppContainer the first (with ENUMERATE and SWITCHDESKTOP, taken over from the window station), but not the second,
+    so the helper ended with 0xC0000142 before its first line. The visible desktop gives every AppContainer all rights
+    but SWITCHDESKTOP; here the helper may still not create a window or a menu, set a hook, or record or play back input, any other
+    AppContainer gets nothing new, and the helper's own job object keeps it from using the copy's windows.
+
+    The window station and the visible desktop are not touched, and the entry goes with the desktop."""
+    sid = capability_sid(PLUGIN_HELPER_CAPABILITY)
+    current = object_security(desktop)
+    if sid in current:
+        return
+    changed = ctypes.c_void_p()
+    if not TextToSecurity("%s(A;;0x%x;;;%s)" % (current, DESKTOP_WRITEOBJECTS, sid), 1, ctypes.byref(changed), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not SetUserObjectSecurity(desktop, ctypes.byref(wintypes.DWORD(DACL_SECURITY_INFORMATION)), changed):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        LocalFree(changed)
 
 
 def write_png(path, bgra, width, height):
@@ -432,6 +497,33 @@ def image_name(pid):
         kernel32.CloseHandle(handle)
 
 
+# ---- the private phone hub ----------------------------------------------------------------------
+
+# What the app looks for before it runs a phone hub of its own (src/common_func/PrivateHubGuard.hpp): the first line,
+# then the folder's own path, so that a copy of the folder does not count.
+PRIVATE_HUB_MARKER = "edge_mcp_private_hub.txt"
+PRIVATE_HUB_FIRST_LINE = "made by edge_mcp.py start --private-hub"
+
+
+def private_hub_folder(datadir, exe):
+    """Makes `datadir` a data folder a private hub may live in: a new or empty one gets the marker, one this made
+    before is used again. Raises ValueError for any other, and writes nothing then."""
+    if not IS_WINDOWS:
+        raise ValueError("--private-hub works on Windows only")
+    datadir = check_datadir(datadir, exe).resolve()
+    marker = datadir / PRIVATE_HUB_MARKER
+    if marker.is_file():
+        lines = marker.read_text(encoding="utf-8", errors="replace").splitlines()
+        if len(lines) >= 2 and lines[0] == PRIVATE_HUB_FIRST_LINE and Path(lines[1]).is_absolute() and _key(lines[1]) == _key(datadir):
+            return datadir
+        raise ValueError("--private-hub: %s is a copy of another data folder; name a new one" % datadir)
+    if datadir.exists() and (not datadir.is_dir() or any(datadir.iterdir())):
+        raise ValueError("--private-hub: %s was not made by edge_mcp.py start --private-hub; name a new folder" % datadir)
+    datadir.mkdir(parents=True, exist_ok=True)
+    marker.write_text("%s\n%s\n" % (PRIVATE_HUB_FIRST_LINE, datadir), encoding="utf-8", newline="\n")
+    return datadir
+
+
 def loopback(address):
     return address.startswith("127.") or address in ("::1", "0.0.0.0", "::")
 
@@ -451,6 +543,7 @@ class TestCopy:
         self.ended_by = ""
         self._tasks, self._wake, self._worker = [], threading.Condition(), None
         self._remote, self._images, self._sampling = {}, {}, False
+        self.private_hub = False
 
     # -- start --------------------------------------------------------------------------------
 
@@ -463,6 +556,10 @@ class TestCopy:
         self.desktop = CreateDesktopW(name, None, None, 0, GENERIC_ALL, None)
         if not self.desktop:
             raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            let_plugin_helpers_in(self.desktop)
+        except OSError as err:
+            self.log("sandboxed plugin helpers will not start in this copy (0xC0000142): %s" % err)
         self.job = CreateJobObjectW(None, None)
         limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -472,9 +569,13 @@ class TestCopy:
         command = ['"%s"' % self.exe, "--mcp", "--datadir", '"%s"' % self.datadir, "--no-hub"]
         if self.port:
             command += ["--mcp-port", str(self.port)]
+        if self.private_hub:
+            command.append("--private-hub")
         command += ['"%s"' % a if " " in a else a for a in self.args]
         env = dict(os.environ)
-        env["EDGESLICER_NO_HUB"] = "1"
+        env["EDGESLICER_NO_HUB"] = "1"  # also with a private hub: it is the app's --private-hub that allows that one
+        if self.private_hub:
+            env["EDGE_WORKLIST_NO_DISPATCH"] = "1"  # the hub's own switch: it hands no job to a window to send
         # Its own WebView2 folder in the scratch data folder. Without it this copy uses the copy's folder
         # (WebView2Copies/<install dir>), which the owner's own run of the same install also uses. WebView2 lets
         # a second process into a folder only with the same browser options, and ours differ (the switches
@@ -1312,7 +1413,7 @@ def check_inspect(copy, client, report):
     except McpError:
         no_dialog_refused = True
     # Counters that tick on their own (refusals of background work) are not the inspector's doing.
-    volatile = {"agent_test_mode", "jobs"}
+    volatile = {"agent_test_mode", "jobs", "memory", "notifications", "notifications_left_out"}  # notifications fade
     changed = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
     text = tree.get("tree", "")
     result = {"nodes": tree.get("nodes"), "omitted": tree.get("omitted", 0), "menu_items": menu_items.get("nodes"),
@@ -1356,7 +1457,7 @@ def _ref_of(client, query, text, target="all"):
 
 def check_click(copy, client, report):
     """widget_click acts inside the app, and what it leads to stays cut: File > Import asks for a file picker, which
-    is cancelled as it opens (one refusal more, no dialog left), a disabled element and a stale ref are refused, and
+    waits without being drawn: it says what it asks for, refuses a network path and is cancelled. A disabled element and a stale ref are refused, and
     the visible desktop's foreground window is not the copy's."""
     before = client.call("app_state")
     desk_before = copy.visible_desktop()
@@ -1369,6 +1470,16 @@ def check_click(copy, client, report):
     time.sleep(2)
     after = client.call("app_state")
     result["dialogs_after"] = after["dialogs"]
+    picker = after["dialogs"][-1].get("picker", {}) if after["dialogs"] else {}
+    try:
+        client.call("dialog_answer", {"path": "//192.0.2.1/share/cube.stl"})
+        result["network_path_refused"] = False
+    except McpError as e:
+        result["network_path_refused"] = "network_path" in str(e) or "another machine" in str(e)
+    if picker:
+        client.call("dialog_answer", {"button": "cancel"})
+        client.call("app_wait", {"for": "no_dialog", "timeout_s": 10})
+    result["dialogs_at_end"] = client.call("app_state")["dialogs"]
     result["refused_before"] = before["agent_test_mode"]["refused"]
     result["refused_after"] = after["agent_test_mode"]["refused"]
     result["picker_log"] = [l for l in client.call("app_log", {"lines": 200, "level": "warning"})["lines"] if "picker" in l][-2:]
@@ -1912,7 +2023,7 @@ def check_commands(copy, client, report, out, with_printer=False):
     * settings_set a process value and read it back with settings_get;
     * plate_slice, wait for done, view_set preview, a canvas picture of the Preview;
     * project_save into <datadir>/mcp/out, project_new, project_open of the saved file;
-    * the file rules: a path on another machine, an address, a sliced file, a relative path and .obj are refused
+    * the file rules: a path on another machine, an address, a sliced file, a relative path, an .svg and a .zip are refused
       before anything is opened; a save takes a name only; a file opened from outside the data folder is not written
       by the app's own File > Save;
     * settings_set refuses the keys of a printer's address, a program and a file; a dialog met inside a command
@@ -1969,10 +2080,15 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("open_file_url", "project_open", {"path": "file:///" + str(benchy).replace("\\", "/")}, "url"),
             ("open_relative", "project_open", {"path": "cube.3mf"}, "relative_path"),
             ("open_sliced", "project_open", {"path": str(out / "plate_1.gcode.3mf")}, "unsupported_type"),
+            ("open_missing_gcode", "project_open", {"path": str(out / "no_such_file.gcode")}, "no_such_file"),
+            ("open_gcode_unc", "project_open", {"path": unc.replace(".3mf", ".gcode")}, "network_path"),
+            ("layer_command_unshown", "layer_command", {"action": "add", "layer": 2, "type": "pause"}, "not_shown"),
+            ("gcode_text_unsliced", "get_gcode_text", {}, "not_sliced"),
+            ("notification_gone", "widget_click", {"ref": "n999999999.close"}, "stale_ref"),
             ("open_stl_as_project", "project_open", {"path": str(out / "cube.stl")}, "unsupported_type"),
             ("open_missing", "project_open", {"path": str(out / "no_such_file.3mf")}, "no_such_file"),
             ("import_unc", "project_import", {"path": unc.replace(".3mf", ".stl")}, "network_path"),
-            ("import_obj", "project_import", {"path": str(out / "cube.obj")}, "unsupported_type"),
+            ("import_svg", "project_import", {"path": str(out / "cube.svg")}, "unsupported_type"),
             ("import_zip", "project_import", {"path": str(out / "cube.zip")}, "unsupported_type"),
             ("save_path", "project_save", {"name": str(out / "never.3mf")}, "invalid_name"),
             ("save_up", "project_save", {"name": "..\\never"}, "invalid_name"),
@@ -2868,6 +2984,12 @@ def command_stop(args):
 def command_start(args):
     """Starts a copy as `run` does and holds it: returns when the copy has ended. The copy's job object belongs to
     this process, so the copy ends with it whatever way this process ends."""
+    if args.private_hub:  # before anything is written, --out included: that may be inside the data folder
+        try:
+            private_hub_folder(args.datadir, args.exe)
+        except ValueError as err:
+            print("FAILED: %s" % err, flush=True)
+            return EXIT_USAGE
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     log_path = out / "run.log"
@@ -2892,6 +3014,7 @@ def command_start(args):
     except RuntimeError as err:
         log("FAILED: %s" % err)
         return EXIT_USAGE
+    copy.private_hub = args.private_hub
     note = session_file(copy.datadir)
     client, code, failed = None, None, False
     try:
@@ -2958,6 +3081,10 @@ def main(argv=None):
     b.add_argument("--seed-printer", action="store_true",
                    help="before the start, select the Snapmaker J1 system printer in the scratch data folder (a printer "
                         "with limits, no host)")
+    b.add_argument("--private-hub", action="store_true",
+                   help="give the copy a phone hub of its own, inside its process and on 127.0.0.1 only, so the Work "
+                        "List can be changed (private_hub_state, private_hub_printers, private_hub_request). --datadir "
+                        "must not exist yet, be empty, or have been made this way. Windows only")
     b.add_argument("--start-timeout", type=int, default=180)
     b.add_argument("--window", type=parse_window, default=WINDOW_DEFAULT, metavar="WxH",
                    help="the main window's size, set in the scratch data folder's EdgeSlicer.conf before the start "

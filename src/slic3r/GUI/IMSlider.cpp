@@ -1,4 +1,5 @@
 #include "IMSlider.hpp"
+#include "CanvasInput.hpp"
 #include "libslic3r/GCode.hpp"
 #include "GUI_App.hpp"
 #include "NotificationManager.hpp"
@@ -8,6 +9,7 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #endif
 #include <imgui/imgui_internal.h>
+#include <imgui/imgui_stdlib.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1308,16 +1310,21 @@ bool IMSlider::render(int canvas_width, int canvas_height)
         ImVec2 size  = ImVec2(canvas_width - 2 * std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width), HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale);
         imgui.set_next_window_pos(0.5f * static_cast<float>(canvas_width), canvas_height, ImGuiCond_Always, 0.5f, 1.0f);
         imgui.begin(std::string("moves_slider"), windows_flag);
+        imgui.name_window("Moves slider");
         int value = GetHigherValue();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
         if (horizontal_slider("moves_slider", &value, GetMinValue(), GetMaxValue(), size, scale)) {
             result = true;
             SetHigherValue(value);
         }
+        imgui.record_named_item("Moves slider", "slider", at, at + size, -1, std::to_string(GetHigherValue()));
         imgui.end();
     } else {
         ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, 0.8f * canvas_height);
         imgui.set_next_window_pos(canvas_width, 0.5f * static_cast<float>(canvas_height), ImGuiCond_Always, 1.0f, 0.5f);
         imgui.begin(std::string("laysers_slider"), windows_flag);
+        imgui.name_window("Layers slider");
+        const ImVec2 at = ImGui::GetCursorScreenPos();
 
         int higher_value = GetHigherValue();
         int lower_value = GetLowerValue();
@@ -1333,19 +1340,23 @@ bool IMSlider::render(int canvas_width, int canvas_height)
                 SetLowerValue(lower_value);
             result = true;
         }
+        imgui.record_named_item("Layers slider", "slider", at, at + size, -1, lower_label + "-" + higher_label);
         render_menu();
         imgui.end();
 
         imgui.set_next_window_pos(canvas_width, canvas_height, ImGuiCond_Always, 1.0f, 1.0f);
         ImGui::SetNextWindowSize((ONE_LAYER_BUTTON_SIZE + ONE_LAYER_MARGIN) * m_scale, 0);
         imgui.begin(std::string("one_layer_button"), windows_flag);
+        imgui.name_window("One layer mode");
         ImTextureID normal_id = m_is_dark ?
             is_one_layer() ? m_one_layer_on_dark_id : m_one_layer_off_dark_id :
             is_one_layer() ? m_one_layer_on_id : m_one_layer_off_id;
         ImTextureID hover_id  = m_is_dark ?
             is_one_layer() ? m_one_layer_on_hover_dark_id : m_one_layer_off_hover_dark_id :
             is_one_layer() ? m_one_layer_on_hover_id : m_one_layer_off_hover_id;
-        if (ImGui::ImageButton3(normal_id, hover_id, ONE_LAYER_BUTTON_SIZE * m_scale)) {
+        const bool one_layer_clicked = ImGui::ImageButton3(normal_id, hover_id, ONE_LAYER_BUTTON_SIZE * m_scale);
+        imgui.record_named_item("One layer mode", "button", is_one_layer() ? 1 : 0);
+        if (one_layer_clicked) {
             switch_one_layer_mode();
         }
         imgui.end();
@@ -1356,9 +1367,12 @@ bool IMSlider::render(int canvas_width, int canvas_height)
             imgui.set_next_window_pos(canvas_width, canvas_height - stack_off, ImGuiCond_Always, 1.0f, 1.0f);
             ImGui::SetNextWindowSize((ONE_LAYER_BUTTON_SIZE + ONE_LAYER_MARGIN) * m_scale, 0);
             imgui.begin(std::string("slice_compare_button"), windows_flag);
+            imgui.name_window("Compare slices");
             ImTextureID cmp_normal = m_is_dark ? m_compare_dark_id : m_compare_id;
             ImTextureID cmp_hover  = m_is_dark ? m_compare_hover_dark_id : m_compare_hover_id;
-            if (ImGui::ImageButton3(cmp_normal, cmp_hover, ONE_LAYER_BUTTON_SIZE * m_scale)) {
+            const bool compare_clicked = ImGui::ImageButton3(cmp_normal, cmp_hover, ONE_LAYER_BUTTON_SIZE * m_scale);
+            imgui.record_named_item("Compare slices");
+            if (compare_clicked) {
                 open_slice_compare_frame(wxGetApp().GetTopWindow(), false);
             }
             if (ImGui::IsItemHovered())
@@ -1373,7 +1387,26 @@ bool IMSlider::render(int canvas_width, int canvas_height)
     return result;
 }
 
-void IMSlider::render_input_custom_gcode(std::string custom_gcode)
+bool IMSlider::custom_gcode_field(std::string& text, const ImVec2& size)
+{
+    return ImGui::InputTextMultiline("##text", &text, size);
+}
+
+std::string IMSlider::custom_gcode_in_field(const std::string& text)
+{
+    std::vector<ImWchar> wide(text.size() + 1); // never more characters than bytes
+    const int            count = ImTextStrFromUtf8(wide.data(), int(wide.size()), text.c_str(), text.c_str() + text.size());
+    std::string          out(size_t(count) * 4 + 5, '\0'); // at most 4 bytes each; ImGui wants room for one more
+    out.resize(size_t(ImTextStrToUtf8(out.data(), int(out.size()), wide.data(), wide.data() + count)));
+    return out;
+}
+
+const std::string& IMSlider::custom_gcode_to_store(const std::string& in_field, const std::string& of_layer)
+{
+    return in_field == custom_gcode_in_field(of_layer) ? of_layer : in_field;
+}
+
+void IMSlider::render_input_custom_gcode(const std::string& custom_gcode)
 {
     if (m_show_custom_gcode_window)
         ImGui::OpenPopup((_u8L("Custom G-code")).c_str());
@@ -1405,25 +1438,25 @@ void IMSlider::render_input_custom_gcode(std::string custom_gcode)
         if (set_focus && !ImGui::IsAnyItemActive() && !ImGui::IsMouseClicked(0)) {
             wxGetApp().plater()->get_current_canvas3D()->force_set_focus();
             ImGui::SetKeyboardFocusHere(0);
-            strcpy(m_custom_gcode, custom_gcode.c_str());
+            m_custom_gcode = custom_gcode_in_field(custom_gcode);
         }
         const int text_height = 6;
 
-        ImGui::InputTextMultiline("##text", m_custom_gcode, sizeof(m_custom_gcode), ImVec2(-1, ImGui::GetTextLineHeight() * text_height));
+        custom_gcode_field(m_custom_gcode, ImVec2(-1, ImGui::GetTextLineHeight() * text_height));
 
         ImGui::NewLine();
         ImGui::SameLine(ImGui::GetStyle().WindowPadding.x * 14);
         imgui.push_confirm_button_style();
 
         bool disable_button = false;
-        if (strlen(m_custom_gcode) == 0)
+        if (m_custom_gcode.empty())
             disable_button = true;
         if (disable_button) {
             ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
             imgui.push_button_disable_style();
         }
         if (imgui.bbl_button(_L("OK"))) {
-            add_custom_gcode(m_custom_gcode);
+            add_custom_gcode(custom_gcode_to_store(m_custom_gcode, custom_gcode));
             m_show_custom_gcode_window = false;
             ImGui::CloseCurrentPopup();
             set_focus = true;
@@ -1562,6 +1595,50 @@ void IMSlider::render_menu() {
     render_go_to_layer_dialog();
 }
 
+Mcp::LayerMenu IMSlider::layer_menu(int layer) const
+{
+    Mcp::LayerMenu menu;
+    menu.enabled             = m_menu_enable;
+    menu.by_object           = !can_add_to_layer();
+    menu.has_template        = !gcode(Template).empty();
+    menu.can_change_filament = m_can_change_color;
+    menu.filaments           = int(m_extruder_colors.size());
+    if (const auto it = m_ticks.ticks.find(TickCode{layer}); it != m_ticks.ticks.end())
+        menu.item = it->type;
+    return menu;
+}
+
+Mcp::LayerCommandRefusal IMSlider::apply_layer_command(int layer, const Mcp::LayerCommand& command)
+{
+    if (layer < m_min_value || layer > m_max_value || size_t(layer) >= m_values.size())
+        return {"out_of_range", "No such layer"};
+    if (Mcp::LayerCommandRefusal refusal = Mcp::check_layer_command(command, layer_menu(layer)))
+        return refusal;
+
+    // The functions below act on the layer of the selected handle.
+    const SelectedSlider selection = m_selection;
+    const int            higher    = m_higher_value;
+    m_selection                    = ssHigher;
+    m_higher_value                 = layer;
+    const auto it                  = m_ticks.ticks.find(TickCode{layer});
+    const Type type                = command.action == Mcp::LayerCommand::Action::Add ? command.type : it->type;
+    const bool           pending   = m_is_need_post_tick_changed_event;
+    m_is_need_post_tick_changed_event = false;
+    if (command.action == Mcp::LayerCommand::Action::Remove)
+        delete_tick(*it);
+    else if (type == Custom)
+        add_custom_gcode(command.gcode);
+    else
+        add_code_as_tick(type, type == ToolChange ? command.filament : -1);
+    m_selection    = selection;
+    m_higher_value = higher;
+    if (!m_is_need_post_tick_changed_event) {
+        m_is_need_post_tick_changed_event = pending;
+        return {"not_changed", "The slider did not take it"};
+    }
+    return {};
+}
+
 void IMSlider::render_add_menu()
 {
     int extruder_num = m_extruder_colors.size();
@@ -1571,7 +1648,7 @@ void IMSlider::render_add_menu()
         m_show_menu = false;
     }
     if (ImGui::BeginPopup("slider_add_menu_popup")) {
-        bool menu_item_enable = m_draw_mode != dmSequentialFffPrint;
+        bool menu_item_enable = can_add_to_layer();
         bool hovered = false;
         {
             if (menu_item_with_icon(_u8L("Add Pause").c_str(), "", ImVec2(0, 0), 0, false, menu_item_enable, &hovered)) {
@@ -1701,14 +1778,14 @@ void IMSlider::on_mouse_wheel(wxMouseEvent& evt) {
     wheel = wheel > 0 ? 1.0f : -1.0f;
 
 #ifdef __WXOSX__
-    if (wxGetKeyState(WXK_SHIFT)) {
+    if (canvas_key_down(WXK_SHIFT)) {
         wheel *= -5;
     }
     else if (wxGetKeyState(WXK_RAW_CONTROL)) {
         wheel *= 5;
     } 
 #else
-    if (wxGetKeyState(WXK_COMMAND) || wxGetKeyState(WXK_SHIFT))
+    if (canvas_key_down(WXK_COMMAND) || canvas_key_down(WXK_SHIFT))
         wheel *= 5;
 #endif
     if (is_horizontal()) {

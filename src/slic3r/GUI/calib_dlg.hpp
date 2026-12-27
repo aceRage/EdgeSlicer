@@ -15,6 +15,7 @@
 #include "wx/hyperlink.h"
 #include <wx/radiobox.h>
 #include "libslic3r/calib.hpp"
+#include "libslic3r/MaxFlowTest.hpp"
 
 namespace Slic3r { namespace GUI {
 
@@ -72,6 +73,17 @@ public:
     MaxVolumetricSpeed_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater);
     ~MaxVolumetricSpeed_Test_Dlg();
     void on_dpi_changed(const wxRect& suggested_rect) override;
+    bool Show(bool show = true) override;
+
+private:
+    // Edge: the layer height, and what the printer reaches with it.
+    bool        read_layer_height(double& layer_height) const;
+    MaxFlowTest plan(double start, double end, double step, double layer_height) const;
+    void        update_reach();
+    double      m_nozzle{ 0. };
+    double      m_min_layer_height{ 0. };
+    TextInput*  m_tiLayerHeight{ nullptr };
+    Label*      m_reach{ nullptr };
 
 protected:
 

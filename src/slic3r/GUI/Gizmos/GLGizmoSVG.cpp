@@ -1,4 +1,5 @@
 #include "GLGizmoSVG.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
@@ -818,8 +819,12 @@ void GLGizmoSVG::on_render() {
         glsafe(::glClear(GL_DEPTH_BUFFER_BIT));
         // while one of them is dragged, only that one is drawn
         const bool is_handle_dragging = m_handles.is_handle_dragging();
-        if (!is_handle_dragging)
+        if (!is_handle_dragging) {
+            // the color set can change while the gizmo is open, see update_handles_visibility()
+            if (m_handles.is_visible())
+                m_rotate_gizmo.set_highlight_color(axis_color(2));
             m_rotate_gizmo.render();
+        }
         if (!m_dragging || is_handle_dragging)
             m_handles.render();
     }
@@ -1047,7 +1052,7 @@ void GLGizmoSVG::update_handles_visibility()
                          selection.volumes_count() == 1 && selection.get_mode() == Selection::Volume;
     m_handles.set_visible(visible);
     // Together with the handles the in-plane ring is the blue Z ring of the three.
-    m_rotate_gizmo.set_highlight_color(visible ? AXES_COLOR[2] : ColorRGBA(.6f, .6f, .6f, .3f));
+    m_rotate_gizmo.set_highlight_color(visible ? axis_color(2) : ColorRGBA(.6f, .6f, .6f, .3f));
 }
 
 void GLGizmoSVG::on_handles_drag_finished(const EmbossTransformHandles::Result &result)
@@ -3284,7 +3289,7 @@ std::string choose_svg_file()
     }
 
     wxArrayString input_files;
-    dialog.GetPaths(input_files);
+    AgentPicker::picked_paths(dialog, input_files);
     if (input_files.IsEmpty()) {
         BOOST_LOG_TRIVIAL(warning) << "SVG file dialog result is empty.";
         return {};

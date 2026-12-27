@@ -57,6 +57,9 @@ struct MeshSlicingParamsEx : public MeshSlicingParams
 // slice_mesh_slabs() thus projects an upward facing horizontal slice to the slicing plane,
 // while slice_mesh_slabs() projects a downward facing horizontal slice to the slicing plane above if it exists.
 
+// The vertices as slice_mesh() slices them: XY scaled, Z unscaled, all in float. A slice at z holds what is below a top face at z.
+std::vector<stl_vertex>         transform_mesh_vertices_for_slicing(const indexed_triangle_set &mesh, const Transform3d &trafo);
+
 std::vector<Polygons>           slice_mesh(
     const indexed_triangle_set       &mesh,
     const std::vector<float>         &zs,

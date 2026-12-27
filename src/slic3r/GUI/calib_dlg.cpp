@@ -14,6 +14,8 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
 #include "FlowTypeHelper.hpp"
+#include "MaxFlowResultDialog.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -578,7 +580,8 @@ MaxVolumetricSpeed_Test_Dlg::MaxVolumetricSpeed_Test_Dlg(wxWindow* parent, wxWin
     wxString start_vol_str = _L("Start volumetric speed: ");
     wxString end_vol_str   = _L("End volumetric speed: ");
     wxString vol_step_str  = _L("Step") + ": ";
-    int text_max = GetTextMax(this, std::vector<wxString>{start_vol_str, end_vol_str, vol_step_str});
+    wxString layer_height_str = _L("Layer height") + ": ";
+    int text_max = GetTextMax(this, std::vector<wxString>{start_vol_str, end_vol_str, vol_step_str, layer_height_str});
 
     auto st_size = FromDIP(wxSize(text_max, -1));
     auto ti_size = FromDIP(wxSize(120, -1));
@@ -587,6 +590,15 @@ MaxVolumetricSpeed_Test_Dlg::MaxVolumetricSpeed_Test_Dlg(wxWindow* parent, wxWin
     wxStaticBoxSizer* settings_sizer = new wxStaticBoxSizer(stb, wxVERTICAL);
 
     settings_sizer->AddSpacer(FromDIP(5));
+
+    // Edge: layer height
+    auto layer_height_sizer = new wxBoxSizer(wxHORIZONTAL);
+    auto layer_height_text  = new wxStaticText(this, wxID_ANY, layer_height_str, wxDefaultPosition, st_size, wxALIGN_LEFT);
+    m_tiLayerHeight         = new TextInput(this, wxEmptyString, _L("mm"), "", wxDefaultPosition, ti_size);
+    m_tiLayerHeight->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
+    layer_height_sizer->Add(layer_height_text, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
+    layer_height_sizer->Add(m_tiLayerHeight  , 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
+    settings_sizer->Add(layer_height_sizer, 0, wxLEFT, FromDIP(3));
 
     // start vol
     auto start_vol_sizer = new wxBoxSizer(wxHORIZONTAL);
@@ -616,13 +628,38 @@ MaxVolumetricSpeed_Test_Dlg::MaxVolumetricSpeed_Test_Dlg(wxWindow* parent, wxWin
     vol_step_sizer->Add(m_tiStep     , 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
     settings_sizer->Add(vol_step_sizer, 0, wxLEFT, FromDIP(3));
 
+    m_reach = new Label(this, Label::Body_13, wxEmptyString);
+    settings_sizer->Add(m_reach, 0, wxALL, FromDIP(5));
+
     v_sizer->Add(settings_sizer, 0, wxTOP | wxRIGHT | wxLEFT | wxEXPAND, FromDIP(10));
     v_sizer->AddSpacer(FromDIP(5));
+
+    // Edge: what to print and what to look for, and the way back once it is printed.
+    auto help_text = new Label(this, Label::Body_13,
+        _L("The flow rises with the height of the wall. Print it at two or three layer heights, for example 0.08, 0.2 and 0.28 mm. "
+           "Where the filament cannot keep up, the wall turns rough and thin, with gaps or a dull surface. Measure the height where "
+           "that starts, from the bed."));
+    help_text->Wrap(FromDIP(380));
+    v_sizer->Add(help_text, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
 
     auto help_link = new wxHyperlinkCtrl(this, wxID_ANY, _L("Wiki Guide: Volumetric Speed Calibration"),
         "https://github.com/SoftFever/OrcaSlicer/wiki/volumetric-speed-calib");
     help_link->SetForegroundColour(wxColour("#1890FF"));
     v_sizer->Add(help_link, 0, wxALL, FromDIP(10));
+
+    auto save_sizer = new wxBoxSizer(wxHORIZONTAL);
+    save_sizer->Add(new Label(this, _L("Already printed?")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
+    auto save_btn = new Button(this, _L("Save result") + dots);
+    save_btn->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    save_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { MaxFlowResultDialog::show(this); });
+    save_sizer->Add(save_btn, 0, wxALIGN_CENTER_VERTICAL);
+    v_sizer->Add(save_sizer, 0, wxLEFT | wxRIGHT, FromDIP(10));
+
+    for (TextInput* field : { m_tiLayerHeight, m_tiStart, m_tiEnd, m_tiStep })
+        field->GetTextCtrl()->Bind(wxEVT_TEXT, [this](wxCommandEvent& e) {
+            e.Skip();
+            update_reach();
+        });
 
     auto dlg_btns = new DialogButtons(this, {"OK"});
     v_sizer->Add(dlg_btns , 0, wxEXPAND);
@@ -650,12 +687,85 @@ void MaxVolumetricSpeed_Test_Dlg::on_start(wxCommandEvent& event) {
         msg_dlg.ShowModal();
         return;
     }
+    // Edge: the layer height, within what the nozzle and the printer print; and a start the printer reaches with it.
+    wxString error;
+    if (!read_layer_height(m_params.max_flow_layer_height))
+        error = format_wxstr(_L("The layer height must be between %1% and %2% mm."), float_to_string_decimal_point(m_min_layer_height, 2),
+                             float_to_string_decimal_point(max_flow_test_default_layer_height(m_nozzle), 2));
+    else if (const MaxFlowTest test = plan(m_params.start, m_params.end, m_params.step, m_params.max_flow_layer_height);
+             test.top_flow() < m_params.start + m_params.step)
+        error = m_reach->GetLabel();
+    if (!error.empty()) {
+        MessageDialog(this, error, wxEmptyString, wxICON_WARNING | wxOK).ShowModal();
+        return;
+    }
 
     m_params.mode = CalibMode::Calib_Vol_speed_Tower;
     if (Plater *plater = calib_plater())
         plater->calib_max_vol_speed(m_params);
     EndModal(wxID_OK);
 
+}
+
+bool MaxVolumetricSpeed_Test_Dlg::Show(bool show)
+{
+    // The dialog is kept: the printer may have changed since it was last open.
+    if (show && wxGetApp().preset_bundle != nullptr) {
+        const DynamicPrintConfig& printer = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        const auto*               nozzles = printer.option<ConfigOptionFloats>("nozzle_diameter");
+        const double              nozzle  = nozzles != nullptr && !nozzles->values.empty() ? nozzles->values.front() : 0.4;
+        m_min_layer_height                = max_flow_test_min_layer_height(printer, nozzle);
+        if (nozzle != m_nozzle) {
+            m_nozzle = nozzle;
+            m_tiLayerHeight->GetTextCtrl()->ChangeValue(wxString::FromCDouble(max_flow_test_default_layer_height(nozzle), 2));
+        }
+        update_reach();
+    }
+    return DPIDialog::Show(show);
+}
+
+bool MaxVolumetricSpeed_Test_Dlg::read_layer_height(double& layer_height) const
+{
+    wxString text = m_tiLayerHeight->GetTextCtrl()->GetValue();
+    text.Replace(",", ".");
+    return text.ToCDouble(&layer_height) && layer_height >= m_min_layer_height - 1e-6 &&
+           layer_height <= max_flow_test_default_layer_height(m_nozzle) + 1e-6;
+}
+
+MaxFlowTest MaxVolumetricSpeed_Test_Dlg::plan(double start, double end, double step, double layer_height) const
+{
+    const PresetBundle& bundle = *wxGetApp().preset_bundle;
+    // The test prints with filament slot 1, which need not be the preset open in the Filament tab.
+    const Preset* filament = bundle.filament_presets.empty() ? nullptr : bundle.filaments.find_preset(bundle.filament_presets.front());
+    if (filament == nullptr)
+        filament = &bundle.filaments.get_edited_preset();
+    return plan_max_flow_test(bundle.printers.get_edited_preset().config, bundle.prints.get_edited_preset().config,
+                              filament->config, FlowType::synced_filament_volume_type(0), start, end, step, layer_height);
+}
+
+void MaxVolumetricSpeed_Test_Dlg::update_reach()
+{
+    double   layer_height = 0., start = 0., end = 0., step = 0.;
+    wxString text;
+    if (read_layer_height(layer_height) && m_tiStart->GetTextCtrl()->GetValue().ToDouble(&start) &&
+        m_tiEnd->GetTextCtrl()->GetValue().ToDouble(&end) && m_tiStep->GetTextCtrl()->GetValue().ToDouble(&step) && start > 0. && step > 0.) {
+        const MaxFlowTest test = plan(start, end, step, layer_height);
+        const wxString    lh = wxString::FromCDouble(layer_height, 2), flow = wxString::FromCDouble(test.reachable, 0);
+        if (!(test.reachable > 0.))
+            text.clear();
+        else if (test.top_flow() < start + step)
+            text = format_wxstr(_L("At %1% mm layers this printer reaches about %2% mm³/s. Choose a lower start."), lh, flow);
+        else if (test.capped)
+            text = format_wxstr(_L("At %1% mm layers this printer reaches about %2% mm³/s. The test stops there."), lh, flow);
+        else
+            text = format_wxstr(_L("At %1% mm layers this printer reaches about %2% mm³/s."), lh, flow);
+    }
+    if (m_reach->GetLabel() == text)
+        return;
+    m_reach->SetLabel(text);
+    m_reach->Wrap(FromDIP(360));
+    Layout();
+    Fit();
 }
 
 void MaxVolumetricSpeed_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {

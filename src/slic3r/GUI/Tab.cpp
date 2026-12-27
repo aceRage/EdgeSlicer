@@ -69,6 +69,7 @@
 
 #include "Widgets/Label.hpp"
 #include "Widgets/TabCtrl.hpp"
+#include "Widgets/TabDropDown.hpp"
 #include "MarkdownTip.hpp"
 #include "Search.hpp"
 #include "BedShapeDialog.hpp"
@@ -82,6 +83,7 @@
 // "Use Bambu defaults" on the Prime tower group.
 #include "libslic3r/PrimeTowerDefaults.hpp"
 #include "libslic3r/FineDetail.hpp"
+#include "libslic3r/ResinWells.hpp"
 // The row's label, also its handle: a widget-only row has no option key for get_line() (TabPrint::tower_defaults_line).
 static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "GUI_Factories.hpp"
@@ -95,7 +97,8 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "libslic3r/NozzleStripModel.hpp"
 #include "FlowVariantEdit.hpp"
 #include "FlowTableField.hpp"
-#include "libslic3r/Flow.hpp"
+#include "MaxFlowResultDialog.hpp"
+#include "libslic3r/MaxFlowTest.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
@@ -415,6 +418,7 @@ void Tab::create_preset_tab()
     //StateColor::darkModeColorFor(wxColour(238, 238, 238)), wxDefaultPosition, wxSize(m_top_panel->GetSize().GetWidth(), 3 * wxGetApp().em_unit()), 8);
     auto search_sizer = new wxBoxSizer(wxHORIZONTAL);
     m_search_input = new TextInput(m_search_item, wxEmptyString, wxEmptyString, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0 | wxBORDER_NONE);
+    m_search_input->SetName("Search in preset"); // what the automation lists it as
     m_search_input->SetBackgroundColour(wxColour(238, 238, 238));
     m_search_input->SetForegroundColour(wxColour(43, 52, 54));
     m_search_input->SetFont(wxGetApp().bold_font());
@@ -588,8 +592,14 @@ void Tab::create_preset_tab()
     m_hsizer->Add(m_left_sizer, 0, wxEXPAND | wxLEFT | wxTOP | wxBOTTOM, 3);
 #endif
     // tree
-    m_tabctrl = new TabCtrl(panel, wxID_ANY, wxDefaultPosition, wxSize(20 * m_em_unit, -1),
-        wxTR_NO_BUTTONS | wxTR_HIDE_ROOT | wxTR_SINGLE | wxTR_NO_LINES | wxBORDER_NONE | wxWANTS_CHARS | wxTR_FULL_ROW_HIGHLIGHT);
+    // Edge: the sidebar's settings pages (process, object, part, layer range, plate) are picked from a drop-down
+    // list: they no longer fit in a row at the sidebar's usual width. The preset dialogs keep the row of tabs.
+    const long page_style = wxTR_NO_BUTTONS | wxTR_HIDE_ROOT | wxTR_SINGLE | wxTR_NO_LINES | wxBORDER_NONE | wxWANTS_CHARS | wxTR_FULL_ROW_HIGHLIGHT;
+    const bool in_dialog  = m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_SLA_MATERIAL || m_type == Preset::TYPE_PRINTER;
+    if (in_dialog)
+        m_tabctrl = new TabCtrl(panel, wxID_ANY, wxDefaultPosition, wxSize(20 * m_em_unit, -1), page_style);
+    else
+        m_tabctrl = new TabDropDown(panel, wxID_ANY, wxDefaultPosition, wxSize(20 * m_em_unit, -1), page_style);
     m_tabctrl->Bind(wxEVT_RIGHT_DOWN, [this](auto &e) {}); // disable right select
     m_tabctrl->SetFont(Label::Body_14);
     //m_left_sizer->Add(m_tabctrl, 1, wxEXPAND);
@@ -2526,6 +2536,7 @@ void Tab::sys_color_changed()
     for (ScalableBitmap& bmp : m_scaled_icons_list)
         //m_icons->Add(bmp.bmp());
     m_tabctrl->AssignImageList(m_icons);
+    m_tabctrl->Rescale(); // the drop-down's arrow and check mark have a dark twin
 
     // Colors for ui "decoration"
     update_label_colours();
@@ -2711,6 +2722,14 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             new_conf.apply(changes);
             m_config_manipulation.apply(m_config, &new_conf);
         }
+    }
+
+    // Resin wells: a stored depth of 0 is from when it meant off; choosing a mode shows the depth it is cut with.
+    if (opt_key == "resin_well_mode" && dynamic_cast<TabPrint*>(this) != nullptr && m_config->opt_int("resin_rim_layers") <= 0 &&
+        m_config->opt_enum<ResinWellMode>("resin_well_mode") != ResinWellMode::Off) {
+        DynamicPrintConfig new_conf = *m_config;
+        new_conf.set_key_value("resin_rim_layers", new ConfigOptionInt(ResinWells::DEFAULT_DEPTH));
+        m_config_manipulation.apply(m_config, &new_conf);
     }
 
     if (opt_key == "gcode_flavor" && m_type == Preset::TYPE_PRINTER) {
@@ -3402,6 +3421,13 @@ void Tab::on_presets_changed()
                     plater->sidebar().update_filament_tool_buttons();
             });
         }
+        // Whatever the layout check decided (a project opened for another printer keeps its plates' maps): no plate map
+        // may name an extruder this printer lacks or miss a filament (an H2C manual map on a P3C, user report on 2.4.9.14).
+        {
+            PresetBundle &bundle  = *wxGetApp().preset_bundle;
+            const auto   *nozzles = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+            wxGetApp().plater()->get_partplate_list().fit_filament_maps(bundle.filament_presets.size(), nozzles != nullptr ? nozzles->values.size() : 1);
+        }
         // Per-nozzle process P7 first: the processes that fit a nozzle depend on the size it carries in this project.
         // Owner bugs 2026-11-06: another printer model (startup included) gets its remembered nozzles back (rack slots, sizes,
         // flow types). The sidebar was updated above, before they were back: the nozzle UI, filament lists and Tabs follow.
@@ -3770,11 +3796,13 @@ void TabPrint::build()
         optgroup->append_single_option_line("bridge_density", "quality_settings_bridging#bridge-density");
         optgroup->append_single_option_line("internal_bridge_density", "quality_settings_bridging#bridge-density");
         optgroup->append_single_option_line("bridge_pattern", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("cantilever_bridge_pattern", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("bridge_fill_order", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("bridge_global_fill", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("bridge_expansion_extra");
         optgroup->append_single_option_line("thick_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("thick_internal_bridges", "quality_settings_bridging#thick-bridges");
+        optgroup->append_single_option_line("thick_wave_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("enable_extra_bridge_layer", "quality_settings_bridging#extra-bridge-layers");
         optgroup->append_single_option_line("dont_filter_internal_bridges", "quality_settings_bridging#filter-out-small-internal-bridges");
         optgroup->append_single_option_line("counterbore_hole_bridging", "quality_settings_bridging#bridge-counterbore-hole");
@@ -3806,6 +3834,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("undertop_surface_pattern", "fill-patterns#Infill of the top surface and bottom surface");
         optgroup->append_single_option_line("top_shell_layers");
         optgroup->append_single_option_line("top_shell_thickness");
+        optgroup->append_single_option_line("resin_well_mode");
         optgroup->append_single_option_line("resin_rim_layers");
         optgroup->append_single_option_line("resin_rim_wall_loops");
         optgroup->append_single_option_line("top_layer_direction", "strength_settings_infill#top-direction");
@@ -3943,6 +3972,7 @@ void TabPrint::build()
         line.append_option(optgroup->get_option("bridge_speed"));
         line.append_option(optgroup->get_option("internal_bridge_speed"));
         optgroup->append_line(line);
+        optgroup->append_single_option_line("wave_bridge_speed", "speed_settings_overhang_speed#bridge-speed");
 
         // Edge: layer-time speed smoothing. S1 UI stub — visibility of A/B vs C fields
         // is toggled in ConfigManipulation::toggle_print_fff_options.
@@ -3989,6 +4019,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("outer_wall_acceleration", "speed_settings_acceleration#outer-wall");
         optgroup->append_single_option_line("inner_wall_acceleration", "speed_settings_acceleration#inner-wall");
         optgroup->append_single_option_line("bridge_acceleration", "speed_settings_acceleration#bridge");
+        optgroup->append_single_option_line("overhang_ramp_acceleration");
         optgroup->append_single_option_line("sparse_infill_acceleration", "speed_settings_acceleration#sparse-infill");
         optgroup->append_single_option_line("internal_solid_infill_acceleration", "speed_settings_acceleration#internal-solid-infill");
         optgroup->append_single_option_line("initial_layer_acceleration", "speed_settings_acceleration#initial-layer");
@@ -4458,6 +4489,59 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         option.opt.full_width = true;
         option.opt.height = 25;//250;
         optgroup->append_single_option_line(option, "others_settings_notes");
+
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): the filament travel values for
+    // every object (the Process tab) or for one (the object's settings). -1 / Follow filament = the filament's own.
+    page = add_options_page(L("Filament"), "custom-gcode_setting_override"); // ORCA: icon only visible on placeholders; short title, the object-list category and badge keep "Filament overrides"
+        // The filament selector is object level only: on the Process tab the overrides apply to every filament.
+        if (m_type == Preset::TYPE_MODEL) {
+            optgroup = page->new_optgroup(L("Applies to"), L"param_retraction");
+            optgroup->append_single_option_line("obj_override_filament");
+        }
+        optgroup = page->new_optgroup(L("Z-hop"), L"param_retraction");
+        optgroup->append_single_option_line("obj_z_hop");
+        optgroup->append_single_option_line("obj_z_hop_types");
+        optgroup->append_single_option_line("obj_retract_lift_above");
+        optgroup->append_single_option_line("obj_retract_lift_below");
+        optgroup = page->new_optgroup(L("Retraction"), L"param_retraction");
+        optgroup->append_single_option_line("obj_retraction_length");
+        optgroup->append_single_option_line("obj_retraction_speed");
+        optgroup->append_single_option_line("obj_deretraction_speed");
+        optgroup->append_single_option_line("obj_retraction_minimum_travel");
+        optgroup = page->new_optgroup(L("Wipe"), L"param_retraction");
+        optgroup->append_single_option_line("obj_wipe");
+        optgroup->append_single_option_line("obj_wipe_distance");
+        optgroup->append_single_option_line("obj_retract_before_wipe");
+        // PR 2 (Developer mode): the flow cap and a fixed pressure advance.
+        optgroup = page->new_optgroup(L("Flow and pressure advance"), L"param_retraction");
+        optgroup->append_single_option_line("obj_filament_max_volumetric_speed");
+        optgroup->append_single_option_line("obj_pressure_advance");
+        // PR 3 (Advanced mode): the part cooling fan and the auxiliary fans.
+        optgroup = page->new_optgroup(L("Cooling"), L"param_cooling_fan");
+        optgroup->append_single_option_line("obj_fan_min_speed");
+        optgroup->append_single_option_line("obj_fan_max_speed");
+        optgroup->append_single_option_line("obj_fan_cooling_layer_time");
+        optgroup->append_single_option_line("obj_additional_cooling_fan_speed");
+        optgroup->append_single_option_line("obj_optional_cooling_fan_speed");
+        // PR 4: role fan speeds and the first layers' fan (Advanced), the layer-time slowdown (Developer).
+        // PR 6: in a group of their own, so the part and auxiliary fans read as one block.
+        optgroup = page->new_optgroup(L("Role fans and first layers"), L"param_cooling_fan");
+        optgroup->append_single_option_line("obj_overhang_fan_threshold");
+        optgroup->append_single_option_line("obj_overhang_fan_speed");
+        optgroup->append_single_option_line("obj_internal_bridge_fan_speed");
+        optgroup->append_single_option_line("obj_support_material_interface_fan_speed");
+        optgroup->append_single_option_line("obj_ironing_fan_speed");
+        optgroup->append_single_option_line("obj_close_fan_the_first_x_layers");
+        optgroup->append_single_option_line("obj_full_fan_speed_layer");
+        optgroup = page->new_optgroup(L("Layer time slowdown"), L"param_cooling_fan");
+        optgroup->append_single_option_line("obj_slow_down_layer_time");
+        optgroup->append_single_option_line("obj_slow_down_min_speed");
+        optgroup->append_single_option_line("obj_dont_slow_down_outer_wall");
+        optgroup->append_single_option_line("obj_slow_down_for_layer_cooling");
+        // PR 5: the nozzle temperature delta (Advanced) and the in-layer opt-in (Developer).
+        optgroup = page->new_optgroup(L("Temperature"), L"param_temperature");
+        optgroup->append_single_option_line("obj_nozzle_temperature_delta");
+        optgroup->append_single_option_line("obj_temperature_change_in_layers");
 
     // Orca: hide the dependencies tab for process for now. The UI is not ready yet.
     // page = add_options_page(L("Dependencies"), "param_profile_dependencies"); // icons ready
@@ -6418,6 +6502,7 @@ PageShp TabFilament::add_filament_overrides_page()
 
         line.near_label_widget = [this, optgroup_wk = ConfigOptionsGroupWkp(optgroup), opt_key](wxWindow* parent) {
             auto check_box = new ::CheckBox(parent); // ORCA modernize checkboxes
+            check_box->SetName("override " + opt_key); // what the automation lists it as
             check_box->Bind(wxEVT_TOGGLEBUTTON, [this, optgroup_wk, opt_key](wxCommandEvent& evt) {
                 const bool is_checked = evt.IsChecked();
                 const int option_index = is_filament_flow_variant_option(opt_key)
@@ -7216,11 +7301,7 @@ void TabFilament::update_adaptive_flow_table()
     const auto*               nozzles = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
     const double              nozzle  = nozzles != nullptr && !nozzles->values.empty() ? nozzles->values.front() : 0.4;
     FlowTableField::Context   context;
-    for (const char* key : { "outer_wall_line_width", "line_width" })
-        if (context.line_width <= 0. && print.has(key))
-            context.line_width = print.get_abs_value(key, nozzle);
-    if (context.line_width <= 0.)
-        context.line_width = Flow::auto_extrusion_width(frExternalPerimeter, float(nozzle));
+    context.line_width = process_outer_wall_line_width(print, nozzle);
     if (const auto* ratio = m_config->option<ConfigOptionFloats>("filament_flow_ratio"); ratio != nullptr && !ratio->values.empty())
         context.flow_ratio = ratio->get_at(variant);
     if (!(context.flow_ratio > 0.))
@@ -7231,6 +7312,10 @@ void TabFilament::update_adaptive_flow_table()
                                                   max_flow != nullptr && !max_flow->values.empty() ? max_flow->get_at(variant) : 0.,
                                                   print.has("layer_height") ? print.opt_float("layer_height") : 0.2, context.line_width, nozzle);
     field->set_context(context);
+    field->on_from_test = [this]() {
+        // A row measured with Calibration > Max flowrate goes into the preset that is open here.
+        MaxFlowResultDialog::show(this, m_preset_bundle->filaments.get_edited_preset().name);
+    };
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.

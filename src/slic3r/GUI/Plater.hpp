@@ -26,6 +26,7 @@
 #include "Jobs/Worker.hpp"
 #include "Search.hpp"
 #include "PartPlate.hpp"
+#include "Operations/PlateProblems.hpp"
 #include "GUI_App.hpp"
 #include "Jobs/PrintJob.hpp"
 #include "Jobs/SendJob.hpp"
@@ -510,6 +511,9 @@ public:
     void extract_config_from_project();
     void load_gcode();
     void load_gcode(const wxString& filename);
+    // Edge MCP (project_open with a .gcode in agent test mode): load_gcode() without asking about unsaved changes, which
+    // the caller has settled: they are dropped. False when the file is not on screen afterwards. The 3D view must be up.
+    bool load_gcode_unprompted(const wxString& filename);
     void reload_gcode_from_disk();
     void refresh_print();
 
@@ -522,6 +526,8 @@ public:
     bool is_flowrate_calib() const;
     void calib_temp(const Calib_Params& params);
     void calib_max_vol_speed(const Calib_Params& params);
+    // Opens filament slot 1's preset in the Filament tab, asking about unsaved edits of another slot first. False = cancelled.
+    bool calib_bind_filament_tab_to_slot_1();
     void calib_retraction(const Calib_Params& params);
     void calib_temp_retraction(const Calib_Params& params);
     void calib_VFA(const Calib_Params& params);
@@ -1086,10 +1092,18 @@ public:
     // can tell how the slice it asked for ended (Operations/RunStatus.hpp). UI thread. Export runs are not recorded.
     // What the Slice plate / Slice all button does.
     void request_slice(bool all_plates);
+    // project_set_settings {plate}: gives the plate a filament map of its own (`map`, 1-based extruders), or with an
+    // empty one takes it away, so that the plate is grouped automatically again. As the filament's "Print on" menu does
+    // it; the caller takes the undo snapshot. Agent test mode only: false, and nothing changed, outside it.
+    bool set_plate_filament_map_for_agent(int plate, const std::vector<int>& map);
+    // The spools of the selected two-nozzle printer, for a plate whose filament map is decided when it is applied
+    // (automatic_map_before_cut()). Every other plate gets them when its slice starts.
+    void set_grouping_spools(Print &print, const DynamicPrintConfig &full_config);
     // Slicing, about to (an update of the background process is scheduled), or an automatic reslice is pending.
     bool is_slicing_any() const;
-    // Why `plate` cannot be sliced as configured (its validation error), or "" when nothing holds it back.
-    std::string plate_validation_error(int plate) const;
+    // Why `plate` cannot be sliced as configured (its validation error, with what it points at), or nothing when
+    // nothing holds it back.
+    std::optional<Ops::PlateProblem> plate_validation_error(int plate) const;
     // A background run, or a slice request refused before running (recorded finished, with the error).
     struct SliceRun
     {
@@ -1105,8 +1119,10 @@ public:
         // automatic slicing, or an export, also runs under the latest request number but is not that request's.
         bool        for_request           = false;
         int         plate                 = -1;
+        Ops::ProblemTarget target; // what `error` points at, as its notification's "Jump to" does
     };
     uint64_t                project_revision() const;
+    uint64_t                content_revision() const; // for PlateProblems::revision()
     uint64_t                slice_request_seq() const;
     // Whether a later request came while request `request_seq` was still slicing.
     bool                    slice_request_interrupted(uint64_t request_seq) const;

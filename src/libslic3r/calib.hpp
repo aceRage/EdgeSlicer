@@ -72,6 +72,9 @@ struct Calib_Params
     // nozzle knocks tall towers over more easily). True sets z_hop and filament_z_hop to 0 for the test.
     bool   disable_z_hop       = false;
 
+    // Edge: the max flowrate test's layer height (0 = its default, 0.8 x nozzle).
+    double max_flow_layer_height = 0.0;
+
     CalibMode mode { CalibMode::Calib_None }; // Review F8
 };
 

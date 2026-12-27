@@ -383,6 +383,10 @@ public:
     // and a topped-up filament_presets list must not invent extra slots (Orca #15728 adapt).
     size_t          num_physical_filaments() const;
     unsigned int sync_ams_list(unsigned int & unknowns);
+    // The filament a Bambu printer means by an id it reports (an AMS slot's tray_info_idx, a flow dynamics record).
+    // EdgeSlicer 2.x sent a preset's setting_id (GFSA00) where the filament's own id (GFA00) belongs, so slots and
+    // records set with those versions still carry one. Any other id comes back as it is.
+    std::string bambu_filament_id(const std::string &id) const;
     //BBS: check whether this is the only edited filament
     bool is_the_only_edited_filament(unsigned int filament_index);
 
@@ -575,7 +579,8 @@ public:
 
     // Edge, agent test mode (owner D2, 2026-12-18): the printer preset keys that hold an address, a URL, a credential,
     // a file on this computer or what names one printer: print_host, print_host_webui, printhost_apikey,
-    // printhost_user, printhost_password, printhost_cafile, printhost_port, flashforge_serial_number. Kept: host_type,
+    // printhost_user, printhost_password, printhost_cafile, printhost_port, flashforge_serial_number
+    // (printer_identity_keys(), PrintConfig.hpp). Kept: host_type,
     // printhost_authorization_type, printhost_ssl_ignore_revoke, bbl_use_printhost (a kind, a switch: no destination).
     static const std::vector<std::string>& printer_host_address_keys();
     // Empties those keys in every loaded system printer preset (their configs are resolved, so a value a preset got

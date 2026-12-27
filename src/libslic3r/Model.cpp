@@ -14,9 +14,13 @@
 #include "Airbrush/AirbrushBake.hpp"
 
 #include "Format/AMF.hpp"
+#ifdef SLIC3R_TEXTURE_IMPORT
+#include "Format/AssimpImport.hpp"
+#endif
 #include "Format/DRC.hpp"
 #include "Format/GLTF.hpp"
 #include "Format/svg.hpp"
+#include "TexturePainting.hpp"
 // BBS
 #include "ImageFill.hpp"
 #include "FaceDetector.hpp"
@@ -128,6 +132,7 @@ Model& Model::assign_copy(const Model &rhs)
     // Image Fill (Phase 2): a plain value member, so it copies like any other. Costs no id.
     this->image_assets = rhs.image_assets;
     this->showcase     = rhs.showcase;
+    this->texture_mesh = rhs.texture_mesh;
 
     return *this;
 }
@@ -178,6 +183,7 @@ Model& Model::assign_copy(Model &&rhs)
     rhs.image_assets.clear();
     this->showcase = std::move(rhs.showcase);
     rhs.showcase.clear();
+    this->texture_mesh = std::move(rhs.texture_mesh);
     return *this;
 }
 
@@ -257,6 +263,29 @@ Model Model::read_from_step(const std::string&                                  
 
     return model;
 }
+
+#ifdef SLIC3R_TEXTURE_IMPORT
+// Build a plain geometry ModelObject from a textured mesh. The texture itself is carried
+// separately on Model::texture_mesh and consumed by the texture import dialog (FBX path).
+static void add_textured_mesh_to_model(Model& model, const TexturedMesh& tex_mesh, const std::string& input_file)
+{
+    std::string object_name = boost::filesystem::path(input_file).filename().string();
+
+    indexed_triangle_set its;
+    its.vertices.resize(tex_mesh.vertices.size());
+    for (size_t i = 0; i < tex_mesh.vertices.size(); ++i)
+        its.vertices[i] = Vec3f(tex_mesh.vertices[i][0], tex_mesh.vertices[i][1], tex_mesh.vertices[i][2]);
+    its.indices.resize(tex_mesh.indices.size());
+    for (size_t i = 0; i < tex_mesh.indices.size(); ++i)
+        its.indices[i] = Vec3i32(tex_mesh.indices[i][0], tex_mesh.indices[i][1], tex_mesh.indices[i][2]);
+
+    its_merge_vertices(its);
+    its_remove_degenerate_faces(its);
+    its_compactify_vertices(its);
+
+    model.add_object(object_name.c_str(), input_file.c_str(), TriangleMesh(std::move(its)));
+}
+#endif // SLIC3R_TEXTURE_IMPORT
 
 // BBS: add part plate related logic
 // BBS: backup & restore
@@ -462,8 +491,26 @@ Model Model::read_from_file(const std::string&                                  
                 message = _L("The colours in this glTF file could not be applied to the model.");
         }
     }
+#ifdef SLIC3R_TEXTURE_IMPORT
+    else if (boost::algorithm::iends_with(input_file, ".fbx")) {
+        // FBX goes through Assimp into TextureImportDialog. glTF/GLB stay on the cgltf +
+        // ObjColorDialog / ImageFill path above — do not route them through Assimp in v1.
+        auto tex_mesh = std::make_shared<TexturedMesh>();
+        result = load_assimp_textured_model(input_file, *tex_mesh, &message);
+        if (result) {
+            model.texture_mesh = tex_mesh;
+            add_textured_mesh_to_model(model, *tex_mesh, input_file);
+        } else if (!message.empty()) {
+            BOOST_LOG_TRIVIAL(error) << "Assimp: failed to load model: " << message
+                                     << ", path=" << input_file;
+        }
+    }
+    else
+        throw Slic3r::RuntimeError(_L("Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb, .gltf or .fbx extension."));
+#else
     else
         throw Slic3r::RuntimeError(_L("Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or .gltf extension."));
+#endif
 
     if (is_cb_cancel) {
         Model empty_model;
@@ -798,6 +845,7 @@ void Model::clear_objects()
     this->objects.clear();
     object_backup_id_map.clear();
     next_object_backup_id = 1;
+    texture_mesh.reset();
 }
 
 // BBS: backup, reuse objects
@@ -1373,6 +1421,7 @@ void Model::set_backup_path(std::string const& path)
 
 void Model::load_from(Model& model)
 {
+    this->texture_mesh.reset();
     set_backup_path(model.get_backup_path());
     model.backup_path.clear();
     object_backup_id_map = model.object_backup_id_map;

@@ -4,8 +4,15 @@ add_executable(${_TEST_NAME}_tests
     printhost_devices_tests.cpp
     agent_test_mode_http_tests.cpp
     mcp_ui_refs_tests.cpp
+    mcp_imgui_record_tests.cpp
     mcp_setting_rules_tests.cpp
+    message_dialog_style_tests.cpp
     mcp_reach_tools_tests.cpp
+    mcp_canvas_tools_tests.cpp
+    mcp_preview_tools_tests.cpp
+    mcp_problem_tools_tests.cpp
+    mcp_held_tests.cpp
+    mcp_web_tools_tests.cpp
     post_processor_tests.cpp
     creality_discovery_tests.cpp
     qidi_send_policy_tests.cpp
@@ -71,6 +78,7 @@ add_executable(${_TEST_NAME}_tests
     hub_home_tests.cpp
     hub_mosaic_tests.cpp
     hub_handover_tests.cpp
+    private_hub_tests.cpp
     hub_quit_tests.cpp
     hub_pairing_tests.cpp
     web_load_retry_tests.cpp
@@ -156,6 +164,7 @@ add_executable(${_TEST_NAME}_tests
     plate_cut_membership_tests.cpp
     plate_duplicate_tests.cpp
     plate_custom_gcode_remap_tests.cpp
+    plate_tower_first_slice_tests.cpp
     preset_mirror_tests.cpp
     preset_mirror_skip_tests.cpp
     vendor_install_stamp_tests.cpp
@@ -198,6 +207,7 @@ add_executable(${_TEST_NAME}_tests
     skip_objects_tests.cpp
     skip_objects_desk_tests.cpp
     skip_objects_fetch_tests.cpp
+    pretend_printer_tests.cpp
     skip_objects_sample_tests.cpp
     chamber_lights_tests.cpp
     filament_commands_tests.cpp
@@ -216,6 +226,7 @@ add_executable(${_TEST_NAME}_tests
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
+    tab_drop_down_tests.cpp
     bambu_send_diagnosis_tests.cpp
     birdseye_camera_tests.cpp
     ams_match_tests.cpp
@@ -228,6 +239,8 @@ add_executable(${_TEST_NAME}_tests
     imgui_font_ranges_tests.cpp
     imgui_tooltip_utf8_tests.cpp
     imgui_decimal_separator_tests.cpp
+    custom_gcode_field_tests.cpp
+    plate_buttons_tests.cpp
     emboss_style_preview_tests.cpp
     printers_monitor_tests.cpp
     profile_description_tests.cpp
@@ -262,6 +275,7 @@ add_executable(${_TEST_NAME}_tests
     flushing_volumes_dialog_tests.cpp
     streamer_mode_tests.cpp
     selection_highlight_style_tests.cpp
+    ui_color_set_tests.cpp
     # The crash-report scrubber is plain C++ with no library of its own; the test compiles
     # the very file the app does.
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/sentry_wrapper/SentryScrub.cpp

@@ -117,6 +117,9 @@ public:
     void update_triangles_per_patch();
 
     void set_ebt_colors(const std::vector<ColorRGBA> ebt_colors) { m_ebt_colors = ebt_colors; }
+    // Brush slots 1 and 2 follow the color set; extra Edge states keep m_ebt_colors.
+    void set_live_brush_colors(bool live) { m_live_brush_colors = live; }
+    ColorRGBA state_color(size_t idx) const;
     void set_filter_state(bool is_filter_state);
 
     constexpr static float GapAreaMin = 0.f;
@@ -172,6 +175,7 @@ protected:
     std::vector<unsigned int>   m_triangle_indices_VBO_ids;
 
     std::vector<ColorRGBA> m_ebt_colors;
+    bool                   m_live_brush_colors { false };
 
     bool                        m_filter_state = false;
 

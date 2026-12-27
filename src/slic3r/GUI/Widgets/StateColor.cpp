@@ -69,6 +69,19 @@ static std::map<wxColour, wxColour> gDarkColors{
     {"#FEFEFE", "#FEFEFE"}, // rgb(254, 254, 254)   Near-white text (segment btn selected, confirm btn)
     {"#E9E9E9", "#34343A"}, // rgb(233, 233, 233)  Segmented pill container background
     {"#DDDDDD", "#40404A"}, // rgb(221, 221, 221)  Segmented pill inactive-segment hover fill
+    // TextureImportDialog dark mode (SM v2.5.0-alpha, 2026-11). Dark values deliberately differ
+    // by one step from look-alike entries above so revert()'s reverse map stays unambiguous.
+    {"#18181B", "#E4E4E8"}, // rgb(24, 24, 27)     Primary text (Figma zinc-900)
+    {"#71717A", "#8A8A96"}, // rgb(113, 113, 122)  Muted text / section headers / hex labels
+    {"#949494", "#A1A1AB"}, // rgb(148, 148, 148)  Chip chevron strokes / disabled fg
+    {"#9A9A9A", "#818184"}, // rgb(154, 154, 154)  Add-filament pill disabled text
+    {"#DEDEE0", "#4A4A53"}, // rgb(222, 222, 224)  Mapping chip / dialog borders
+    {"#E1E1E1", "#45454C"}, // rgb(225, 225, 225)  Teal toggle hover/pressed track
+    {"#F3F3F3", "#36363E"}, // rgb(243, 243, 243)  Step pill / inactive fills
+    {"#BEE1DB", "#223C3D"}, // rgb(190, 225, 219)  Popup row hover fill
+    {"#7B8282", "#8A8A97"}, // rgb(123, 130, 130)  Popup check glyph
+    {"#FFF4E8", "#452A1B"}, // rgb(255, 244, 232)  Orange hint band background
+    {"#FF8400", "#FF9F44"}, // rgb(255, 132, 0)    Mix-ratio warning text / icon
     // Bambu Device page (BambuDevicePalette.hpp): Bambu Studio's own dark twins of its brand green
     {"#00AE42", "#21A452"}, // rgb(0, 174, 66)     Bambu green: buttons, percent text
     {"#3DCB73", "#37B865"}, // rgb(61, 203, 115)   Bambu green, hovered

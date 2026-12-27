@@ -27,6 +27,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include "libslic3r/ExtruderAreas.hpp"
 #include "libslic3r/PlatePrintHistory.hpp"
+#include "Operations/PlateProblems.hpp"
 
 class GLUquadric;
 typedef class GLUquadric GLUquadricObject;
@@ -324,11 +325,21 @@ public:
     // The printer changed to another filament routing layout (PresetBundle::update_filament_routing_for_printer): the plate's
     // map, manual grouping and dual-nozzle confirmation were made for the old printer's extruders. Returns whether any was set.
     bool reset_filament_routing();
+    // Keeps this plate's filament_map usable after a filament was added or the printer changed: a map shorter than
+    // filament_count gets the new filaments on extruder 1 (BambuStudio PartPlate::on_filament_added), and a value
+    // outside 1..extruder_count (an H2C map on a P3C) becomes 1. The mode is kept. Returns whether the map changed.
+    bool fit_filament_map(size_t filament_count, size_t extruder_count);
     // Empty unless this plate is in manual grouping.
     std::vector<int> get_manual_filament_map() const;
     // DualNozzleSync::Confirmation JSON (saved in the project; empty = never confirmed).
     const std::string& dual_nozzle_confirm() const { return m_dual_nozzle_confirm; }
     void set_dual_nozzle_confirm(const std::string& json) { m_dual_nozzle_confirm = json; }
+
+    // What the app told the person about this plate (MCP commands). Kept beside the print history, for the same reason.
+    Ops::PlateProblems&       problems();
+    const Ops::PlateProblems& problems() const;
+    // Names this plate for as long as the project is open, through moves and undo.
+    const std::string& plate_key() const { return m_history_key; }
 
     // ---- print history (PlatePrintHistory.hpp) ----
     // When, where and on which machine this plate was sent. Persisted per plate in the project 3MF.
@@ -758,6 +769,8 @@ class PartPlateList : public ObjectBase
     // Every plate's print history, by PartPlate::m_history_key. Not part of the undo snapshot and
     // not cleared by undo/redo's reset(false): only a new or reloaded project empties it.
     std::map<std::string, PlateHistory::History> m_print_histories;
+    // Every plate's problems, by the same key and emptied with them. Not saved.
+    std::map<std::string, Ops::PlateProblems> m_plate_problems;
 
     void init();
     //compute the origin for printable plate with index i
@@ -779,6 +792,17 @@ class PartPlateList : public ObjectBase
     friend class PartPlate;
 
 public:
+    // Puts the prime tower of a plate where it fits: when the plate prints one, and the position project_config stores for
+    // it does not hold the tower the plate needs now, a position that does is stored there. A tower that fits stays where
+    // it is, and one no position holds is left for Print::validate to refuse. full_config is the project's full config
+    // (it carries the same position). Returns true when the stored position changed. Reads and writes nothing else.
+    bool fit_wipe_tower_to_plate(int plate_id, const DynamicPrintConfig &full_config, DynamicPrintConfig &project_config,
+                                 WipeTowerRelocation *relocation = nullptr);
+    // The same for the open project, with the notice for a tower that had to be placed elsewhere. For the scene, and
+    // before every Print::apply() that is validated: a filament change added in the preview gives a plate a tower without
+    // a scene reload, and the check then met the position no tower had used yet.
+    bool settle_wipe_tower(int plate_id, const DynamicPrintConfig &full_config);
+
     class BedTextureInfo {
     public:
         class TexturePart {
@@ -1072,6 +1096,8 @@ public:
     void set_filament_count(int filament_count);
     void on_filament_deleted(int filament_count, int filament_id);
     void on_filament_added(int filament_count);
+    // PartPlate::fit_filament_map on every plate; a plate whose map changed loses its slice result.
+    void fit_filament_maps(size_t filament_count, size_t extruder_count);
 
     BedTextureInfo bed_texture_info[btCount];
     BedTextureInfo cali_texture_info;

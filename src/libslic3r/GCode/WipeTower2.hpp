@@ -324,6 +324,7 @@ public:
 		float               filament_minimal_purge_on_wipe_tower = 0.f;
         float               retract_length;
         float               retract_speed;
+        float               retract_min_travel;
         float               flat_iron_area;
         // The filament's own pressure advance, when its profile sets one (enable_pressure_advance).
         bool                pressure_advance_enabled = false;
@@ -355,6 +356,12 @@ public:
     };
 
     const std::map<float, Polylines>& get_outer_wall() const { return m_outer_wall; }
+    // The wall and the brim loops of every layer that is printed, where the G-code lays them in the tower's frame. The
+    // conflict checker reads it; the object brim does not.
+    const std::map<float, Polylines>& get_printed_wall() const { return m_printed_wall; }
+    // The outermost line on the bed, in the tower's frame: the last brim loop, or the wall without a brim, of the lowest
+    // layer that is printed. What the object brims keep to.
+    const Polyline& get_bed_outline() const { return m_bed_outline; }
 
 private:
     struct WipeTowerInfo;
@@ -471,6 +478,8 @@ private:
 
     bool   m_enable_arc_fitting           = false;
     std::map<float, Polylines> m_outer_wall; // for wipe tower out wall and brim
+    std::map<float, Polylines> m_printed_wall; // see get_printed_wall()
+    Polyline                   m_bed_outline;  // see get_bed_outline()
 
 	// G-code generator parameters.
     float           m_cooling_tube_retraction   = 0.f;
@@ -483,6 +492,7 @@ private:
     bool            m_set_extruder_trimpot      = false;
     bool            m_adhesion                  = true;
     GCodeFlavor     m_gcode_flavor;
+    bool            m_use_firmware_retraction   = false;
 
     // Bed properties
     enum {

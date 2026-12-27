@@ -1,4 +1,5 @@
 #include "LayerlingPanel.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "LayerlingBrowser.hpp"
@@ -1421,7 +1422,7 @@ void LayerlingPanel::Impl::on_send_button()
                          _L("On: a design of several bodies becomes one object with a part per body (each keeps its filament). "
                             "Off: each body becomes an object of its own."))
         ->Check(send_as_one_object());
-    const int chosen = toolbar->GetPopupMenuSelectionFromUser(menu, btn_send->GetPosition() + wxPoint(0, btn_send->GetSize().y));
+    const int chosen = popup_menu_selection(toolbar, menu, btn_send->GetPosition() + wxPoint(0, btn_send->GetSize().y));
     if (chosen == again && has_last)
         send_to_plate(last_export, last_export_name, last_export_link);
     else if (chosen == edit)
@@ -1446,7 +1447,7 @@ void LayerlingPanel::Impl::on_support_button()
         menu.Append(id, from_u8(l.label));
     }
     const wxPoint where  = btn_support->GetPosition() + wxPoint(0, btn_support->GetSize().y);
-    const int     chosen = toolbar->GetPopupMenuSelectionFromUser(menu, where);
+    const int     chosen = popup_menu_selection(toolbar, menu, where);
     auto          it     = urls.find(chosen);
     if (it != urls.end() && untrusted::is_safe_to_open_externally(it->second))
         Slic3r::GUI::launch_default_browser(from_u8(it->second));
@@ -1479,7 +1480,7 @@ void LayerlingPanel::Impl::on_about_button()
     auto *reset = menu.Append(id_reset, _L("Reset Layerling data..."));
     reset->Enable(browser != nullptr && browser->can_clear_data());
     const wxPoint where  = btn_about->GetPosition() + wxPoint(0, btn_about->GetSize().y);
-    const int     chosen = toolbar->GetPopupMenuSelectionFromUser(menu, where);
+    const int     chosen = popup_menu_selection(toolbar, menu, where);
     if (chosen == id_source)
         Slic3r::GUI::launch_default_browser(layerling::REPO_URL);
     else if (chosen == id_licence)

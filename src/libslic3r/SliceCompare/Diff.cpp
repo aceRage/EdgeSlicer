@@ -1,5 +1,6 @@
 #include "Diff.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,7 +31,8 @@ bool is_volatile_key(const std::string& key)
         return true;
     if (key.rfind("printhost_", 0) == 0)
         return true;
-    return false;
+    // The Flashforge serial number: only files exported before it left the settings block still have it.
+    return is_printer_identity_key(key);
 }
 
 struct RoleAccum { double sec = 0.0, mm = 0.0, len = 0.0; };

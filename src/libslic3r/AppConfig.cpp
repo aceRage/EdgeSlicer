@@ -142,6 +142,10 @@ void AppConfig::set_defaults()
         if (get("drop_project_action").empty())
             set_bool("drop_project_action", true);
 
+        // Color set for the preview heatmap, painting, measure, cut, axes and grabbers.
+        if (get("ui_color_set").empty())
+            set("ui_color_set", "default");
+
 #ifdef _WIN32
         if (get("associate_3mf").empty())
             set_bool("associate_3mf", false);

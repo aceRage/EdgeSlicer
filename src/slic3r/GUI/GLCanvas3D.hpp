@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 
+#include "AgentPointer.hpp"
 #include "GLToolbar.hpp"
 #include "Event.hpp"
 #include "Selection.hpp"
@@ -927,6 +928,7 @@ public:
     // Showcase canvas: draws every frame of this canvas (owned by ShowcaseView).
     ShowcaseRenderer* m_showcase_renderer{ nullptr };
     friend class ShowcaseRenderer;
+    bool m_agent_sending{ false }; // inside agent_send_mouse()
 public:
     explicit GLCanvas3D(wxGLCanvas* canvas, Bed3D &bed);
     ~GLCanvas3D();
@@ -1288,6 +1290,29 @@ public:
     Size get_canvas_size() const;
     Vec2d get_local_mouse_position() const;
 
+    // Edge: agent test mode only, for the canvas commands (Mcp/Tools/CanvasTools.cpp); outside it nothing is sent and
+    // the answer is false. A mouse or key event for this canvas with what `state` holds (AgentPointer.hpp).
+    bool agent_send_mouse(wxEventType type, const AgentPointer::State& state);
+    // `taken`: whether the view kept a pressed key to itself; the system sends the character of one it did not keep.
+    bool agent_send_key(int key, bool down, const AgentPointer::State& state, bool* taken = nullptr);
+    bool agent_send_char(int key, int unicode, const AgentPointer::State& state);
+    // One notch of the wheel, away from the hand (+1) or towards it (-1).
+    bool agent_send_wheel(int notch, const AgentPointer::State& state);
+    // The view loses the keyboard focus, as when another window is clicked: a text field of a panel is left.
+    bool agent_leave_focus();
+    // What a press at this canvas pixel meets, without moving anything: an icon of a toolbar, else the handle, part or
+    // plate the picking would hover (in a painting tool, the surface its brush would touch). ImGui windows are not asked.
+    struct AgentProbe
+    {
+        std::string            toolbar;     // main, assemble, collapse, gizmos; empty: none
+        std::string            button;      // its item's name; empty between two items
+        int                    gizmo = -1;  // toolbar gizmos: the tool's GLGizmosManager::EType
+        SceneRaycaster::EType  type = SceneRaycaster::EType::None;
+        int                    id   = -1;   // Volume: index into get_volumes(); Gizmo: the handle; Bed: plate * GRABBER_COUNT + icon
+        Vec3d                  position = Vec3d::Zero(), normal = Vec3d::Zero(); // world
+    };
+    AgentProbe agent_probe(const Vec2d& pos) const;
+
     // store opening position of menu
     std::optional<Vec2d> m_popup_menu_positon; // position of mouse right click
     void  set_popup_menu_position(const Vec2d &position) { m_popup_menu_positon = position; }
@@ -1301,6 +1326,9 @@ public:
     // fix_flying_instances = false skips the pass that drops an instance floating above the bed
     // back onto it (the alignment tools use that to let one object rest on top of another).
     void do_move(const std::string& snapshot_type, bool force_volume_move = false, bool fix_flying_instances = true);
+    // Whether do_move() would leave the model as it is: whole objects moved only in Z (or not at all) that
+    // Auto-Drop puts straight back. Ask before it, to skip the undo step.
+    bool move_changes_nothing() const;
     void do_rotate(const std::string& snapshot_type);
     void do_scale(const std::string& snapshot_type);
     void do_center();
@@ -1626,7 +1654,8 @@ private:
     // Edge: quick view options (eye button + flyout) next to the view cube.
     struct ViewOption
     {
-        wxString              label;
+        std::string           name;  // untranslated, the same in every UI language: MCP widget_list names it by this
+        wxString              label; // translated, shown
         wxString              tooltip;
         std::string           shortcut; // shown in the tooltip when not empty
         std::function<bool()> active;

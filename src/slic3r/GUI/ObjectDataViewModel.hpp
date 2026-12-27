@@ -104,6 +104,8 @@ class ObjectDataViewModelNode
     wxBitmap                        m_visibility_icon;
     std::string                     m_warning_icon_name{ "" };
     bool                            m_has_lock{false};  // for cut object icon
+    // Object filament overrides PR 6: the object sets its own filament overrides (spool badge, objects only).
+    bool                            m_has_filament_overrides{false};
 
     std::string                     m_action_icon_name = "";
     ModelVolumeType                 m_volume_type = ModelVolumeType(-1);
@@ -245,6 +247,7 @@ public:
     void            SetExtruder(const wxString &extruder) { m_extruder = extruder; }
     void            SetWarningIconName(const std::string& warning_icon_name) { m_warning_icon_name = warning_icon_name; }
     void            SetLock(bool has_lock)                                   { m_has_lock = has_lock; }
+    void            SetFilamentOverrides(bool has)                           { m_has_filament_overrides = has; }
     const wxBitmap& GetBitmap() const         { return m_bmp; }
     const wxString& GetName() const                 { return m_name; }
     ItemType        GetType() const                 { return m_type; }
@@ -338,6 +341,7 @@ public:
     bool        has_warning_icon() const { return !m_warning_icon_name.empty(); }
     std::string warning_icon_name() const { return m_warning_icon_name; }
     bool        has_lock() const { return m_has_lock; }
+    bool        has_filament_overrides() const { return m_has_filament_overrides; }
 
 private:
     friend class ObjectDataViewModel;
@@ -363,6 +367,7 @@ class ObjectDataViewModel :public wxDataViewModel
     wxBitmap                              m_warning_bmp;
     wxBitmap                              m_warning_manifold_bmp;
     wxBitmap                              m_lock_bmp;
+    wxBitmap                              m_filament_overrides_bmp;
 
     ObjectDataViewModelNode*                    m_plate_outside;
 
@@ -540,6 +545,8 @@ public:
     void        DeleteWarningIcon(const wxDataViewItem& item, const bool unmark_object = false);
     void        UpdateWarningIcon(const wxDataViewItem& item, const std::string& warning_name);
     void        UpdateCutObjectIcon(const wxDataViewItem &item, bool has_cut_icon);
+    // Object filament overrides PR 6: the spool badge on an object row.
+    void        UpdateFilamentOverridesIcon(const wxDataViewItem &item, bool has_overrides);
     bool        HasWarningIcon(const wxDataViewItem& item) const;
     t_layer_height_range    GetLayerRangeByItem(const wxDataViewItem& item) const;
 
