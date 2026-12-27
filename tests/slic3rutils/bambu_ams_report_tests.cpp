@@ -861,3 +861,81 @@ TEST_CASE("A failed PA table answer settles the cali version, so it is not asked
     obj.last_cali_version = -1;
     CHECK(obj.pa_tab_request_due());
 }
+
+TEST_CASE("A slot has a spool until a report says it was taken out", "[BambuAmsReport][AmsFilamentSetting]")
+{
+    MachineObject obj { nullptr, "fake-x1", "FAKEX100000010", "192.0.2.10" };
+    json print;
+    print["ams"] = {
+        { "ams", json::array({ unit("0", "3", 4, 4), unit("128", "104", 1, 1) }) },
+        { "ams_exist_bits", "11" },
+        { "tray_exist_bits", "1000f" },
+    };
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+    for (int slot = 0; slot < 4; ++slot)
+        CHECK(obj.slot_has_spool(0, slot));
+    CHECK(obj.slot_has_spool(128, 0));
+
+    // Slot 3 and the AMS HT's one slot are emptied.
+    print["ams"]["tray_exist_bits"] = "b";
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+    CHECK(obj.slot_has_spool(0, 0));
+    CHECK(obj.slot_has_spool(0, 1));
+    CHECK_FALSE(obj.slot_has_spool(0, 2));
+    CHECK(obj.slot_has_spool(0, 3));
+    CHECK_FALSE(obj.slot_has_spool(128, 0));
+
+    // A slot or a unit the printer does not list.
+    CHECK_FALSE(obj.slot_has_spool(0, 4));
+    CHECK_FALSE(obj.slot_has_spool(1, 0));
+
+    // A spool holder cannot tell.
+    CHECK(obj.slot_has_spool(254, 0));
+    CHECK(obj.slot_has_spool(255, 0));
+
+    // The unit is unplugged.
+    print["ams"]["ams_exist_bits"] = "10";
+    print["ams"]["ams"]            = json::array({ unit("128", "104", 1, 1) });
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+    CHECK_FALSE(obj.slot_has_spool(0, 0));
+}
+
+TEST_CASE("The AMS 3H's slots and the H3C's spool holders say whether they can be set up", "[BambuAmsReport][AmsFilamentSetting]")
+{
+    MachineObject obj { nullptr, "fake-h3c", "FAKEN100000010", "192.0.2.11" };
+    parse_h3c(obj);
+    REQUIRE(obj.has_rack_ams());
+    int rack = -1;
+    for (const auto& kv : obj.amsList)
+        if (kv.second->is_rack())
+            rack = std::atoi(kv.first.c_str());
+    REQUIRE(rack >= 0);
+    // tray_exist_bits F0000000: the first four of the nine slots hold a spool.
+    for (int slot = 0; slot < 4; ++slot)
+        CHECK(obj.slot_has_spool(rack, slot));
+    CHECK_FALSE(obj.slot_has_spool(rack, 4));
+    for (int holder = 247; holder <= 255; ++holder)
+        CHECK(obj.slot_has_spool(holder, 0));
+}
+
+TEST_CASE("An axis is at home when the printer says so or says nothing", "[BambuAmsReport][DeviceControls]")
+{
+    MachineObject obj { nullptr, "fake-x1", "FAKEX100000011", "192.0.2.12" };
+    const std::vector<std::string> axes { "X", "Y", "Z" };
+
+    // Nothing reported yet, or a printer that leaves the field at 0 (Bambu Studio's rule).
+    for (int flag : { -1, 0 }) {
+        obj.home_flag = flag;
+        for (const std::string& axis : axes)
+            CHECK(obj.is_axis_at_home(axis));
+    }
+
+    obj.home_flag = 256 | 2; // only Y
+    CHECK_FALSE(obj.is_axis_at_home("X"));
+    CHECK(obj.is_axis_at_home("Y"));
+    CHECK_FALSE(obj.is_axis_at_home("Z"));
+
+    obj.home_flag = 256 | 7;
+    for (const std::string& axis : axes)
+        CHECK(obj.is_axis_at_home(axis));
+}

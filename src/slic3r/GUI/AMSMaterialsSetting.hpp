@@ -109,6 +109,7 @@ public:
     void input_max_finish();
     void update();
     void enable_confirm_button(bool en);
+    void keep_on_screen();
     bool Show(bool show) override;
     void Popup(wxString filament = wxEmptyString, wxString sn = wxEmptyString,
                wxString temp_min = wxEmptyString, wxString temp_max = wxEmptyString,

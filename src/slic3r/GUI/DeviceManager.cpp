@@ -1509,7 +1509,9 @@ bool MachineObject::check_pa_result_validation(PACalibResult& result)
 
 bool MachineObject::is_axis_at_home(std::string axis)
 {
-    if (home_flag < 0)
+    // Not known. As Bambu Studio, that includes 0: a printer that never fills this field in could otherwise not be
+    // moved at all, now that a move waits for its axis to be at home.
+    if (home_flag <= 0)
         return true;
 
     if (axis == "X") {
@@ -7043,6 +7045,15 @@ bool MachineObject::slot_reported(int ams_id, int slot_id) const
         if (t.id == std::to_string(ams_id))
             return true;
     return false;
+}
+
+bool MachineObject::slot_has_spool(int ams_id, int slot_id) const
+{
+    auto it = amsList.find(std::to_string(ams_id));
+    if (it == amsList.end() || !it->second)
+        return GUI::AmsTypes::is_rack_virtual_slot(ams_id); // 254 and 255 are in that range too
+    auto tray = it->second->trayList.find(std::to_string(slot_id));
+    return it->second->is_exists && tray != it->second->trayList.end() && tray->second && tray->second->is_exists;
 }
 
 std::vector<std::pair<int, int>> MachineObject::rack_bound_slots() const

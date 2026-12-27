@@ -5,6 +5,7 @@
 #include <wx/textctrl.h>
 #include <wx/stattext.h>
 #include "StaticBox.hpp"
+#include "TempFinishOnce.hpp"
 
 wxDECLARE_EVENT(wxCUSTOMEVT_SET_TEMP_FINISH, wxCommandEvent);
 
@@ -27,6 +28,8 @@ class TempInput : public wxNavigationEnabled<StaticBox>
     int  max_temp     = 0;
     int  min_temp     = 0;
     bool warning_mode = false;
+
+    TempFinishOnce m_finish_once;
 
     int              padding_left    = 0;
 

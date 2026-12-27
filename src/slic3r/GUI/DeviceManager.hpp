@@ -1473,6 +1473,8 @@ public:
     bool decode_tray_index(int tray_index, std::string& ams_id, std::string& slot_id) const;
     // Whether the printer reports that slot (Bambu Studio get_tray: a spool holder ignores the slot).
     bool slot_reported(int ams_id, int slot_id) const;
+    // Whether a spool is in that slot, as the AMS panel shows it. A spool holder has no sensor: always true.
+    bool slot_has_spool(int ams_id, int slot_id) const;
     // The slot each rack nozzle is fed from (GUI::AmsTypes::bound_slot): what the send mapping may
     // map to on a rack printer. A spool holder comes back as (holder id, 0).
     std::vector<std::pair<int, int>> rack_bound_slots() const;

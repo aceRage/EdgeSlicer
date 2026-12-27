@@ -1042,6 +1042,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/TabCtrl.hpp
     GUI/Widgets/TabDropDown.cpp
     GUI/Widgets/TabDropDown.hpp
+    GUI/Widgets/TempFinishOnce.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
     GUI/Widgets/ToolTempList.cpp
