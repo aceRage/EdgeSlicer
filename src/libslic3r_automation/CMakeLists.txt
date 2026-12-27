@@ -49,6 +49,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpLogTail.hpp
     Mcp/McpOptions.hpp
     Mcp/PollUntil.hpp
+    Mcp/ProblemText.cpp
+    Mcp/ProblemText.hpp
     Mcp/McpPaths.cpp
     Mcp/McpPaths.hpp
     Mcp/McpPickerRules.cpp
@@ -65,6 +67,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpToken.cpp
     Mcp/McpToken.hpp
     Mcp/UiInvoker.cpp
+    Operations/PlateProblems.cpp
+    Operations/PlateProblems.hpp
     Operations/RunStatus.cpp
     Operations/RunStatus.hpp
     Mcp/UiInvoker.hpp

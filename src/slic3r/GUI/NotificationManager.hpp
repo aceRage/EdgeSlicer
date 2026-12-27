@@ -9,12 +9,14 @@
 #include "I18N.hpp"
 #include "Jobs/ProgressIndicator.hpp"
 #include "Downloader.hpp"
+#include "Operations/PlateProblems.hpp"
 
 #include <libslic3r/ObjectID.hpp>
 #include <libslic3r/Technologies.hpp>
 
 #include <wx/time.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <deque>
@@ -42,6 +44,8 @@ class ImGuiWrapper;
 // ORCA #12122: select model instances (object id, instance id pairs) in the object list. Returns
 // false when none of them has a list item, so the caller can fall back to selecting the object.
 bool select_model_instances(const std::vector<std::pair<ObjectID, ObjectID>>& obj_inst_ids);
+// What a validation's error or warning points at, as the "Jump to" link of its notification does.
+Ops::ProblemTarget problem_target(const StringObjectException& problem);
 enum class InfoItemType;
 
 #define BBL_NOTICE_PLATEINFO_OBJID      1024+1
@@ -226,7 +230,8 @@ public:
 	// Push a NotificationType::CustomNotification with provided notification level and 10s for RegularNotificationLevel.
 	// ErrorNotificationLevel are never faded out.
     void push_notification(NotificationType type, NotificationLevel level, const std::string& text, const std::string& hypertext = "",
-                           std::function<bool(wxEvtHandler*)> callback = std::function<bool(wxEvtHandler*)>(), int timestamp = 0);
+                           std::function<bool(wxEvtHandler*)> callback = std::function<bool(wxEvtHandler*)>(), int timestamp = 0,
+                           const Ops::ProblemTarget& target = {});
 	// Pushes basic_notification with delay. See push_delayed_notification_data.
 	void push_delayed_notification(const NotificationType type, std::function<bool(void)> condition_callback, int64_t initial_delay, int64_t delay_interval);
 	// EdgeSlicer: the crash-report offer. It asks a question, so it does not fade out; closing it
@@ -362,6 +367,40 @@ public:
 	// returns number of all notifications shown
 	size_t get_notification_count() const;
 
+	// EdgeSlicer: the notifications on screen, for the MCP commands (app_state, widget_click).
+	struct ShownButton
+	{
+		std::string id;      // "link", "more", "minimize", "close", "cancel", "eject"
+		std::string label;   // as drawn; an icon's name
+		std::string refused; // why an agent may not press it; empty: it may
+	};
+	struct ShownNotification
+	{
+		// Names this notification with this text and link: another number once either changes.
+		uint64_t                 serial { 0 };
+		NotificationType         type { NotificationType::CustomNotification };
+		NotificationLevel        level { NotificationLevel::RegularNotificationLevel };
+		std::string              text;
+		bool                     withheld { false };  // the text may hold a printer's address or a download link: left out
+		bool                     gray { false };      // about a state that has changed since
+		bool                     collapsed { false }; // only two lines are drawn, with "More"
+		Ops::ProblemTarget       target;              // what its link jumps to
+		std::string              plate_key;           // PartPlate::plate_key() of the plate it was raised for, empty for none
+		std::vector<ShownButton> buttons;
+	};
+	// From the top of the screen down. Changes nothing.
+	std::vector<ShownNotification> shown_notifications() const;
+	// Does what a click on that button does. False when no such notification or button is on screen any more, or the
+	// button is one an agent may not press.
+	bool press_notification(uint64_t serial, const std::string& button);
+	// Why an agent may not follow the link of such a notification ("" when it may): only links known to stay in the
+	// app and to store no preference are followed. Pure, so slic3rutils_tests can check it.
+	static std::string link_refusal(NotificationType type, int sub_msg_id);
+	// Whether its text is kept out of replies. Pure.
+	static bool withholds_text(NotificationType type);
+	// "validate_error", "slicing_warning" ...; "other" for a type without a name of its own. Pure.
+	static const char* type_name(NotificationType type);
+
 
 	//BBS Notice
 
@@ -431,6 +470,8 @@ private:
 		int                      sub_msg_id {-1};
 		std::string        ori_text;
         bool                use_warn_color { false };
+		// EdgeSlicer: what the hypertext jumps to, for shown_notifications().
+		Ops::ProblemTarget       target;
 	};
 
 	// Cache of IDs to identify and reuse ImGUI windows.
@@ -498,6 +539,13 @@ private:
 		// set start of notification to now. Used by delayed notifications
 		void                   reset_timer() { m_notification_start = GLCanvas3D::timestamp_now(); m_state = EState::Shown; }
         void set_Multiline(bool Multi) { m_multiline = Multi; }
+		// EdgeSlicer: for shown_notifications() / press_notification().
+		uint64_t               serial() const { return m_serial; }
+		const std::string&     plate_key() const { return m_plate_key; }
+		void                   set_plate_key(const std::string& key) { m_plate_key = key; }
+		bool                   is_collapsed() const { return !m_multiline && m_lines_count > 2; }
+		virtual std::vector<ShownButton> shown_buttons() const;
+		void                   press(const std::string& button);
 		virtual void on_change_color_mode(bool is_dark);
 		void set_scale(float scale) { m_scale = scale; }
 
@@ -530,6 +578,8 @@ private:
 		virtual void render_left_sign(ImGuiWrapper& imgui);
 		virtual void render_minimize_button(ImGuiWrapper& imgui,
 			                                const float win_pos_x, const float win_pos_y);
+		// What the x does beside closing it.
+		virtual void closed_by_user() {}
 		// Hypertext action, returns true if notification should close.
 		// Action is stored in NotificationData::callback as std::function<bool(wxEvtHandler*)>
 		virtual bool on_text_click();
@@ -638,6 +688,10 @@ private:
 		wxEvtHandler*    m_evt_handler;
 
 		float m_scale = 1.0f;
+
+		static uint64_t  next_serial() { static uint64_t last = 0; return ++last; } // UI thread
+		uint64_t         m_serial{ next_serial() };
+		std::string      m_plate_key;
 	};
 
 
@@ -653,6 +707,7 @@ private:
 		// EdgeSlicer: called when the user closes the notification with its x, not when the program closes it.
 		std::function<void()> on_closed_by_user;
 	protected:
+		void closed_by_user() override { if (on_closed_by_user) on_closed_by_user(); }
 		void render_close_button(ImGuiWrapper& imgui, const float win_size_x, const float win_size_y,
 		                         const float win_pos_x, const float win_pos_y) override
 		{
@@ -680,6 +735,7 @@ private:
 		ProgressBarNotification(const NotificationData& n, NotificationIDProvider& id_provider, wxEvtHandler* evt_handler) : PopNotification(n, id_provider, evt_handler) { }
 		virtual void set_percentage(float percent) { m_percentage = percent; }
         float get_percentage() const { return m_percentage; }
+		std::vector<ShownButton> shown_buttons() const override;
 	protected:
 		virtual void init() override;
 		virtual void	render_text(ImGuiWrapper& imgui,
@@ -726,6 +782,7 @@ private:
         void	set_paused(bool paused) { m_download_paused = paused; }
         void    set_error_message(const std::string& message) { m_error_message = message; }
         bool    compare_text(const std::string& text) const override { return false; };
+        std::vector<ShownButton> shown_buttons() const override;
     protected:
         void	render_close_button(ImGuiWrapper& imgui,
                                     const float win_size_x, const float win_size_y,
@@ -855,6 +912,7 @@ private:
 		bool        m_to_removable;
 		std::string m_export_path;
 		std::string m_export_dir_path;
+		std::vector<ShownButton> shown_buttons() const override;
 	protected:
 		// Reserves space on right for more buttons
 		void count_spaces() override;

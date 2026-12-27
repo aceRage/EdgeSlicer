@@ -579,7 +579,8 @@ public:
 
     // Edge, agent test mode (owner D2, 2026-12-18): the printer preset keys that hold an address, a URL, a credential,
     // a file on this computer or what names one printer: print_host, print_host_webui, printhost_apikey,
-    // printhost_user, printhost_password, printhost_cafile, printhost_port, flashforge_serial_number. Kept: host_type,
+    // printhost_user, printhost_password, printhost_cafile, printhost_port, flashforge_serial_number
+    // (printer_identity_keys(), PrintConfig.hpp). Kept: host_type,
     // printhost_authorization_type, printhost_ssl_ignore_revoke, bbl_use_printhost (a kind, a switch: no destination).
     static const std::vector<std::string>& printer_host_address_keys();
     // Empties those keys in every loaded system printer preset (their configs are resolved, so a value a preset got

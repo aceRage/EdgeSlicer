@@ -1325,6 +1325,7 @@ static std::vector<std::string> s_Preset_print_options {
      "consistent_layer_time_wait", "consistent_layer_time_wait_retract",
      "consistent_layer_time_dip", "consistent_layer_time_dip_min_wait",
      "consistent_layer_time_tower", "consistent_layer_time_tower_loops", "consistent_layer_time_tower_min_speed",
+     "consistent_layer_time_infill_lines_max", "consistent_layer_time_infill_density_max",
      "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
      // Object filament overrides PR 1: the Process-tab (global) level. obj_override_filament is not on the Process
      // tab (there the overrides apply to every filament); it is listed so the full config always has it.
@@ -2841,13 +2842,9 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
     // Load the preset over a default preset, so that the missing fields are filled in from the default preset.
     DynamicPrintConfig cfg(this->default_preset_for(combined_config).config);
     // SoftFever: ignore print connection info from project
+    // Edge: the serial number too. A project from someone else replaced the user's own, and one without it emptied it.
     auto        keys = cfg.keys();
-    keys.erase(std::remove_if(keys.begin(), keys.end(),
-                              [](std::string &val) {
-                                return val == "print_host" || val == "print_host_webui" || val == "printhost_apikey" ||
-                                       val == "printhost_cafile" || val == "printhost_user" || val == "printhost_password" || val == "printhost_port";
-                              }),
-               keys.end());
+    keys.erase(std::remove_if(keys.begin(), keys.end(), is_printer_identity_key), keys.end());
     cfg.apply_only(combined_config, keys, true);
     std::string                 &inherits = Preset::inherits(cfg);
 

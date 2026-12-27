@@ -195,6 +195,7 @@ add_executable(${_TEST_NAME}_tests
 	test_layer_time_smoothing_filament.cpp
 	test_layer_time_spread_gcode.cpp
 	test_consistent_layer_time.cpp
+	test_consistent_layer_time_infill.cpp
 	test_convex_hull_cache.cpp
 	test_consistent_layer_time_dip.cpp
 	)

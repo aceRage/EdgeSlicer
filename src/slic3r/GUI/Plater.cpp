@@ -13404,6 +13404,9 @@ struct Plater::priv
     // asked for ended (Operations/RunStatus.hpp). Bookkeeping only: nothing here changes what slices or when.
     static constexpr size_t       kKeepSliceRuns = 1024;
     uint64_t                      project_revision {0};  // bumped by every change a slice result depends on
+    // The same without the snapshots that change nothing in the project (a selection), so that a plate that is not
+    // current stays known as checked while someone only clicks around.
+    uint64_t                      content_revision {0};
     uint64_t                      slice_request_seq {0}; // Slice plate / Slice all requests
     uint64_t                      slice_run_seq {0};     // background runs, and requests refused before one
     uint64_t                      slice_cancel_seq {0};  // cancel_slicing() calls
@@ -13414,13 +13417,19 @@ struct Plater::priv
     std::string                   last_validation_error;
     void begin_slice_request();
     void note_run_started();
-    void note_run_rejected(const std::string& error);
-    void note_request_refused(const std::string& reason)
+    void note_run_rejected(const std::string& error, const Ops::ProblemTarget& target = {});
+    void note_request_refused(const std::string& reason, const Ops::ProblemTarget& target = {})
     {
         if (in_slice_request)
-            note_run_rejected(reason);
+            note_run_rejected(reason, target);
     }
-    void note_process_completed(bool cancelled, bool success, const std::string& error);
+    void note_process_completed(bool cancelled, bool success, const std::string& error, const Ops::ProblemTarget& target);
+    // Notes on the current plate what a validation found, as its notifications say it.
+    void note_validation(const StringObjectException& error, const std::vector<StringObjectException>& warnings);
+    // Notes on the current plate one of the app's own checks beside the validation; an empty text clears it.
+    void note_plate_check(const char* name, bool error, const std::string& text);
+    // Why `plate` cannot be sliced as configured, once it is known that it cannot.
+    Ops::PlateProblem plate_blocker(int plate) const;
     // Orca #11407: auto slice after changes
     bool auto_reslice_pending {false};
     bool auto_reslice_after_cancel {false};
@@ -13799,6 +13808,10 @@ struct Plater::priv
     };
     // returns bit mask of UpdateBackgroundProcessReturnState
     unsigned int update_background_process(bool force_validation = false, bool postpone_error_messages = false, bool switch_print = true);
+    // The project's full config, after the plate's prime tower was put where it fits (adds REFRESH_SCENE when it moved).
+    DynamicPrintConfig full_config_with_fitted_tower(PartPlate *plate, unsigned int &return_state);
+    // Print::apply() for a plate that was just selected: the caller validates it without update_background_process().
+    Print::ApplyStatus apply_selected_plate(PartPlate *plate);
     // Restart background processing thread based on a bitmask of UpdateBackgroundProcessReturnState.
     bool restart_background_process(unsigned int state);
     // returns bit mask of UpdateBackgroundProcessReturnState
@@ -14449,6 +14462,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
             }
             set_plater_dirty(true);
             ++project_revision;
+            ++content_revision;
 
             preview->on_tick_changed(tick_event_type);
 
@@ -17467,6 +17481,7 @@ void Plater::priv::delete_all_objects_from_model()
 void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
 {
     ++project_revision;
+    ++content_revision;
     // As in Orca: the snapshot and load_current_presets() below can flip the aggregate dirty state
     // back and forth before it settles; coalesce those into one ProjectDirtyChanged.
     EDGE_LIFECYCLE_ONLY(ProjectDirtyStateManager::NotificationSuppressor dirty_notify_suppressor(dirty_state);)
@@ -17900,7 +17915,7 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
         notification_manager->push_notification(
             NotificationType::ValidateWarning,
             NotificationManager::NotificationLevel::WarningNotificationLevel,
-            _u8L("WARNING:") + "\n" + text, hypertext, action_fn
+            _u8L("WARNING:") + "\n" + text, hypertext, action_fn, 0, problem_target(warning)
         );
     }
 }
@@ -17971,8 +17986,10 @@ void Plater::priv::notify_filament_compatibility_after_apply()
             NotificationType::FilamentIncompatibleMixed,
             NotificationManager::NotificationLevel::ErrorNotificationLevel,
             into_u8(_L("Mixed filaments contain incompatible material types. Please correct the mixed filaments settings before slicing.")));
+        note_plate_check("mixed_filaments", true, into_u8(_L("Mixed filaments contain incompatible material types. Please correct the mixed filaments settings before slicing.")));
     } else {
         notification_manager->close_notification_of_type(NotificationType::FilamentIncompatibleMixed);
+        note_plate_check("mixed_filaments", true, {});
     }
 
 }
@@ -18059,6 +18076,34 @@ bool Plater::priv::can_current_plate_be_sliced() const
 }
 
 
+// The project's full config for a Print::apply() that is validated afterwards, with the plate's prime tower put where it
+// fits first. A filament change added in the preview (or by a command) gives the plate a tower without a scene reload, and
+// the reload was the only place that corrected its position: the first slice failed with "Prime Tower is partially outside
+// the printable area", the reload after it moved the tower, and the second slice worked.
+DynamicPrintConfig Plater::priv::full_config_with_fitted_tower(PartPlate *plate, unsigned int &return_state)
+{
+    PresetBundle      *bundle = wxGetApp().preset_bundle;
+    DynamicPrintConfig config = bundle->full_config();
+    if (plate != nullptr && partplate_list.settle_wipe_tower(plate->get_index(), config)) {
+        return_state |= UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE;
+        config = bundle->full_config(); // with the new position
+    }
+    return config;
+}
+
+Print::ApplyStatus Plater::priv::apply_selected_plate(PartPlate *plate)
+{
+    unsigned int             state  = 0;
+    const DynamicPrintConfig config = full_config_with_fitted_tower(plate, state);
+    // Selecting a plate can come from the canvas' own mouse handling: draw the moved tower afterwards.
+    if (state & UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE)
+        q->CallAfter([this]() {
+            if (q->is_active_project() && !q->is_shutting_down())
+                view3D->reload_scene(false);
+        });
+    return background_process.apply(this->model, config);
+}
+
 // Update background processing thread from the current config and Model.
 // Returns a bitmask of UpdateBackgroundProcessReturnState.
 unsigned int Plater::priv::update_background_process(bool force_validation, bool postpone_error_messages, bool switch_print)
@@ -18094,7 +18139,8 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         this->partplate_list.update_slice_context_to_current_plate(background_process);
         this->preview->update_gcode_result(partplate_list.get_current_slice_result());
     }
-    Print::ApplyStatus invalidated = background_process.apply(this->model, wxGetApp().preset_bundle->full_config());
+    // Not always the plate shown: with switch_print off this is the plate being sliced.
+    Print::ApplyStatus invalidated = background_process.apply(this->model, full_config_with_fitted_tower(background_process.get_current_plate(), return_state));
     notify_filament_compatibility_after_apply();
 
     // Per-object prime towers (PR 5): re-plan the current plate's towers for the 3D view while nothing slices (the plan
@@ -18156,6 +18202,7 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         q->post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%")%err.string%warnings.size();
         last_validation_error = err.string;
+        note_validation(err, warnings);
 
         if (err.string.empty()) {
             // Pass the warnings from validation and either show notifications,
@@ -18222,8 +18269,13 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
 
     //actualizate warnings
     if (invalidated != Print::APPLY_STATUS_UNCHANGED || background_process.empty()) {
+        PartPlate* checked_plate = partplate_list.get_curr_plate();
+        if (checked_plate != nullptr)
+            checked_plate->problems().clear_slice_error(); // the error was about the state before this change
         if (background_process.empty()) {
             process_validation_warning({});
+            if (checked_plate != nullptr)
+                checked_plate->problems().clear(content_revision);
             q->sync_filament_temp_mixing_notification();
             q->sync_flow_ratio_zero_notification();
             q->sync_cold_plate_notification();
@@ -18255,8 +18307,10 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         this->main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, false);
 
         process_completed_with_error = partplate_list.get_curr_plate_index();
-        if (in_slice_request)
-            note_run_rejected(delayed_error_message.empty() ? last_validation_error : delayed_error_message);
+        if (in_slice_request) {
+            const Ops::PlateProblem blocker = plate_blocker(partplate_list.get_curr_plate_index());
+            note_run_rejected(blocker.text, blocker.target);
+        }
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: set to process_completed_with_error, return_state=%2%")%__LINE__%return_state;
     }
     else
@@ -20689,6 +20743,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     this->background_process.reset_export();
     // This bool stops showing export finished notification even when process_completed_with_error is false
     bool has_error = false;
+    Ops::ProblemTarget error_target; // the objects the error's notification names
     EDGE_LIFECYCLE_ONLY(std::string lifecycle_error_msg;)
     if (evt.error()) {
         auto message = evt.format_error_message();
@@ -20709,6 +20764,8 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
                 const PrintObject *print_object = this->background_process.m_fff_print->get_object(ObjectID(oid));
                 if (print_object) { ptrs.push_back(print_object->model_object()); }
             }
+            for (const ModelObject *object : ptrs)
+                error_target.objects.push_back(object->id().id);
             notification_manager->push_slicing_error_notification(message.first, ptrs);
         }
         if (evt.invalidate_plater())
@@ -20721,6 +20778,9 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
 #endif
             process_completed_with_error = partplate_list.get_curr_plate_index();;
         }
+        if (!evt.export_failed())
+            if (PartPlate *failed_plate = partplate_list.get_curr_plate(); failed_plate != nullptr)
+                failed_plate->problems().set_slice_error({true, message.first, error_target});
         has_error = true;
         is_finished = true;
     }
@@ -20863,7 +20923,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         }
     }
 
-    note_process_completed(evt.cancelled(), evt.success(), evt.error() ? evt.format_error_message().first : std::string());
+    note_process_completed(evt.cancelled(), evt.success(), evt.error() ? evt.format_error_message().first : std::string(), error_target);
     exporting_status = ExportingStatus::NOT_EXPORTING;
 
 
@@ -22616,6 +22676,8 @@ void Plater::priv::sync_model_wipe_tower_from_config()
 void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRedo::SnapshotType snapshot_type)
 {
     ++project_revision;
+    if (snapshot_modifies_project(snapshot_type) && (snapshot_name.empty() || snapshot_name.back() != '!'))
+        ++content_revision;
     if (m_prevent_snapshots > 0)
         return;
     assert(m_prevent_snapshots >= 0);
@@ -22771,6 +22833,7 @@ bool Plater::priv::up_to_date(bool saved, bool backup)
 void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator it_snapshot)
 {
     ++project_revision;
+    ++content_revision;
     // Make sure that no updating function calls take_snapshot until we are done.
     SuppressSnapshots snapshot_supressor(q);
 
@@ -22945,6 +23008,8 @@ void Plater::priv::update_after_undo_redo(const UndoRedo::Snapshot& snapshot, bo
         this->view3D->get_canvas3d()->get_gizmos_manager().update_after_undo_redo(snapshot);
 
     wxGetApp().obj_list()->update_after_undo_redo();
+    // The objects' own settings may have come back or gone: the Process page's fields and mark that depend on them.
+    wxGetApp().params_panel()->notify_object_config_changed();
 
     if (wxGetApp().get_mode() == comSimple && model_has_advanced_features(this->model)) {
         // If the user jumped to a snapshot that require user interface with advanced features, switch to the advanced mode without asking.
@@ -25582,7 +25647,7 @@ void Plater::load_gcode(const wxString& filename)
         MessageDialog(this,
             _L("The selected file") + ":\n" + filename + "\n" + _L("does not exist."),
             wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"),
-            wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
+            wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
         return;
     }
 
@@ -25740,7 +25805,7 @@ void Plater::load_gcode(const wxString& filename)
     if (p->preview->get_canvas3d()->get_gcode_layers_zs().empty()) {
         unload_file_settings();
         MessageDialog(this, _L("The selected file") + ":\n" + filename + "\n" + _L("does not contain valid G-code."),
-            wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"), wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
+            wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"), wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
         set_project_filename(DEFAULT_PROJECT_NAME);
     } else {
         set_project_filename(filename);
@@ -29031,7 +29096,8 @@ bool Plater::reslice()
     if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
     {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": process_completed_with_error, return directly");
-        p->note_request_refused(plate_validation_error(p->partplate_list.get_curr_plate_index()));
+        const Ops::PlateProblem blocker = p->plate_blocker(p->partplate_list.get_curr_plate_index());
+        p->note_request_refused(blocker.text, blocker.target);
         reset_gcode_toolpaths();
         return true;
     }
@@ -30815,6 +30881,7 @@ bool Plater::sync_filament_temp_mixing_notification()
         // Filament temp mixing is compatible — only clear our own notification,
         // do NOT touch m_apply_invalid. Bed type mismatch or other validation
         // errors must not be cleared by the filament temp mixing system.
+        p->note_plate_check("filament_temperatures", false, {});
         slicing_allowed = true;
         break;
     case FilamentTempMixingState::AllowedWarning: {
@@ -30829,6 +30896,7 @@ bool Plater::sync_filament_temp_mixing_notification()
             NotificationManager::NotificationLevel::WarningNotificationLevel,
             tr_u8("WARNING:") + "\n" + warning_body);
         p->filament_temp_mixing_last_warning_text = warning_body;
+        p->note_plate_check("filament_temperatures", false, warning_body);
         slicing_allowed = true;
         break;
     }
@@ -30838,6 +30906,7 @@ bool Plater::sync_filament_temp_mixing_notification()
         err.string = filament_temp_mixing_error_text(detail);
         nm->push_validate_error_notification(err);
         p->filament_temp_mixing_last_error_text = err.string;
+        p->note_plate_check("filament_temperatures", true, err.string);
         // Blocking is enforced through get_enable_slice_status() / find_next_sliceable_plate_for_slice_all()
         // which independently check is_plate_blocked_by_filament_temp_mixing().
         // Do NOT set m_apply_invalid - that flag belongs to the background validation system.
@@ -30962,6 +31031,7 @@ bool Plater::sync_flow_ratio_zero_notification()
     //    independently by get_enable_slice_status() / find_next_sliceable_plate_for_slice_all()
     //    via is_plate_blocked_by_flow_ratio_zero(), so we do NOT touch m_apply_invalid
     //    (that flag belongs to the background validation system).
+    p->note_plate_check("flow_ratio", true, blocked ? flow_ratio_zero_error_text(detail) : std::string());
     if (blocked) {
         StringObjectException err;
         err.type   = STRING_EXCEPT_FLOW_RATIO_ZERO;
@@ -31090,6 +31160,7 @@ bool Plater::sync_cold_plate_notification()
         p->cold_plate_last_serious_warning_text.clear();
     }
 
+    p->note_plate_check("cold_plate", false, {});
     switch (state)
     {
     case ColdPlateCompatState::Compatible:
@@ -31100,6 +31171,7 @@ bool Plater::sync_cold_plate_notification()
         const std::string text = cold_plate_serious_warning_text(compat.tpu_slots_1_based);
         get_notification_manager()->push_slicing_serious_warning_notification(text, std::vector<ModelObject const*>());
         p->cold_plate_last_serious_warning_text = text;
+        p->note_plate_check("cold_plate", false, text);
         slicing_allowed = true;
         break;
     }
@@ -31110,6 +31182,7 @@ bool Plater::sync_cold_plate_notification()
         err.string = cold_plate_error_text(compat.unsupported_slots_1_based);
         get_notification_manager()->push_validate_error_notification(err);
         p->cold_plate_last_error_text = err.string;
+        p->note_plate_check("cold_plate", true, err.string);
         slicing_allowed = false;
         break;
     }
@@ -31413,6 +31486,7 @@ void Plater::notify_filament_usage_changed()
 void Plater::on_config_change(const DynamicPrintConfig &config)
 {
     ++p->project_revision;
+    ++p->content_revision; // always: p->config, which the diff below looks at, has only some of the keys
     bool update_scheduled = false;
     bool bed_shape_changed = false;
     bool print_sequence_changed = false;
@@ -32442,6 +32516,9 @@ int Plater::select_plate(int plate_index, bool need_slice)
         p->project_revision = revision;
     }
     PartPlate* const plate_left = p->partplate_list.get_curr_plate();
+    // Whatever changed so far was checked for the plate that was current, unless a check is still to come.
+    if (plate_left != nullptr && !is_background_process_update_scheduled())
+        plate_left->problems().confirm(p->content_revision);
     ret = p->partplate_list.select_plate(plate_index);
     if (!ret) {
         if (is_view3D_shown())
@@ -32473,7 +32550,7 @@ int Plater::select_plate(int plate_index, bool need_slice)
         part_plate->get_print(&print, &gcode_result, NULL);
 
         //always apply the current plate's print
-        invalidated = p->background_process.apply(this->model(), wxGetApp().preset_bundle->full_config());
+        invalidated = p->apply_selected_plate(part_plate);
         p->notify_filament_compatibility_after_apply();
         bool model_fits, validate_err;
 
@@ -32665,6 +32742,7 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
         post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%, model_fits %3%")%err.string%warnings.size() %model_fits;
         p->last_validation_error = err.string;
+        p->note_validation(err, warnings);
 
         if (err.string.empty()) {
             // Print::validate() passed, but GUI-layer blockers (filament temp
@@ -32834,7 +32912,7 @@ int Plater::select_plate_by_hover_id(int hover_id, bool right_click, bool isModi
 
             part_plate->get_print(&print, &gcode_result, NULL);
             //always apply the current plate's print
-            invalidated = p->background_process.apply(this->model(), wxGetApp().preset_bundle->full_config());
+            invalidated = p->apply_selected_plate(part_plate);
             p->notify_filament_compatibility_after_apply();
             bool model_fits, validate_err;
             validate_current_plate(model_fits, validate_err);
@@ -33153,6 +33231,7 @@ bool Plater::is_slicing_any() const
 }
 
 uint64_t Plater::project_revision() const { return p->project_revision; }
+uint64_t Plater::content_revision() const { return p->content_revision; }
 uint64_t Plater::slice_request_seq() const { return p->slice_request_seq; }
 
 bool Plater::slice_request_interrupted(uint64_t request_seq) const
@@ -33164,12 +33243,41 @@ bool Plater::slice_request_interrupted(uint64_t request_seq) const
 uint64_t Plater::slice_run_seq() const { return p->slice_run_seq; }
 uint64_t Plater::slice_cancel_seq() const { return p->slice_cancel_seq; }
 
-std::string Plater::plate_validation_error(int plate) const
+std::optional<Ops::PlateProblem> Plater::plate_validation_error(int plate) const
 {
     if (p->process_completed_with_error != plate)
-        return {};
-    const std::string& error = p->delayed_error_message.empty() ? p->last_validation_error : p->delayed_error_message;
-    return error.empty() ? std::string("The plate cannot be sliced as configured") : error;
+        return std::nullopt;
+    return p->plate_blocker(plate);
+}
+
+Ops::PlateProblem Plater::priv::plate_blocker(int plate) const
+{
+    if (!delayed_error_message.empty())
+        return {true, delayed_error_message};
+    if (plate >= 0 && plate < partplate_list.get_plate_count())
+        if (std::optional<Ops::PlateProblem> blocker = partplate_list.get_plate(plate)->problems().blocker())
+            return *blocker;
+    return {true, last_validation_error.empty() ? std::string("The plate cannot be sliced as configured") : last_validation_error};
+}
+
+void Plater::priv::note_validation(const StringObjectException& error, const std::vector<StringObjectException>& warnings)
+{
+    PartPlate* plate = partplate_list.get_curr_plate();
+    if (plate == nullptr)
+        return;
+    std::vector<Ops::PlateProblem> noted;
+    for (const StringObjectException& warning : warnings) {
+        StringObjectException processed = warning; // the text as process_validation_warning() shows it
+        q->post_process_string_object_exception(processed);
+        noted.push_back({false, processed.string, problem_target(warning)});
+    }
+    plate->problems().set_validation({true, error.string, problem_target(error)}, std::move(noted), content_revision);
+}
+
+void Plater::priv::note_plate_check(const char* name, bool error, const std::string& text)
+{
+    if (PartPlate* plate = partplate_list.get_curr_plate(); plate != nullptr)
+        plate->problems().set_check(name, {error, text, {}});
 }
 
 std::optional<Plater::SliceRun> Plater::slice_run(uint64_t seq) const
@@ -33204,12 +33312,14 @@ void Plater::priv::note_run_started()
     run.request_seq_at_start = slice_request_seq;
     run.for_request          = in_slice_request;
     run.plate                = partplate_list.get_curr_plate_index();
+    if (PartPlate* plate = partplate_list.get_curr_plate(); plate != nullptr)
+        plate->problems().clear_slice_error();
     slice_runs.push_back(run);
     while (slice_runs.size() > kKeepSliceRuns)
         slice_runs.pop_front();
 }
 
-void Plater::priv::note_run_rejected(const std::string& error)
+void Plater::priv::note_run_rejected(const std::string& error, const Ops::ProblemTarget& target)
 {
     Plater::SliceRun run;
     run.seq                   = ++slice_run_seq;
@@ -33220,12 +33330,13 @@ void Plater::priv::note_run_rejected(const std::string& error)
     run.request_seq_at_start  = slice_request_seq;
     run.for_request           = true;
     run.plate                 = partplate_list.get_curr_plate_index();
+    run.target                = target;
     slice_runs.push_back(run);
     while (slice_runs.size() > kKeepSliceRuns)
         slice_runs.pop_front();
 }
 
-void Plater::priv::note_process_completed(bool cancelled, bool success, const std::string& error)
+void Plater::priv::note_process_completed(bool cancelled, bool success, const std::string& error, const Ops::ProblemTarget& target)
 {
     for (auto it = slice_runs.rbegin(); it != slice_runs.rend(); ++it)
         if (!it->finished) {
@@ -33233,6 +33344,7 @@ void Plater::priv::note_process_completed(bool cancelled, bool success, const st
             it->cancelled             = cancelled;
             it->ok                    = success && !cancelled && error.empty();
             it->error                 = error;
+            it->target                = target;
             it->revision_at_finish    = project_revision;
             it->request_seq_at_finish = slice_request_seq;
             break;

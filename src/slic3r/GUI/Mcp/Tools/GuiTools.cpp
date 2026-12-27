@@ -16,6 +16,8 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/NotificationManager.hpp"
+#include "slic3r/GUI/Plater.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -77,6 +79,40 @@ ToolResult send_and_read(ToolContext& ctx, const std::function<json(UiInspector&
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
+}
+
+// Edge (mcp gaps PR-17): a click on a button of a notification (app_state's `notifications`), queued as any click is.
+// What the button leads to was judged when it was listed (NotificationManager::link_refusal) and is judged again here.
+ToolResult press_notification(ToolContext& ctx, const NotificationRef& ref)
+{
+    if (!AgentTestMode::enabled())
+        fail("not_test_mode", "A notification's buttons are pressed only in agent test mode");
+    AutomationRuntime& runtime = ctx.runtime();
+    return ToolResult::ok(ctx.run_ui([&runtime, ref]() -> json {
+        runtime.modals().require_not_held();
+        if (runtime.modals().in_dialog())
+            fail("dialog_open", "A modal dialog is open; only its own elements can be clicked");
+        runtime.core().guard_input_target(false);
+        const NotificationManager* manager = ui_plater().get_notification_manager();
+        const NotificationManager::ShownButton* found = nullptr;
+        const auto shown = manager != nullptr ? manager->shown_notifications() : std::vector<NotificationManager::ShownNotification>();
+        for (const auto& one : shown)
+            if (one.serial == ref.serial)
+                for (const auto& button : one.buttons)
+                    if (button.id == ref.button)
+                        found = &button;
+        if (found == nullptr)
+            fail("stale_ref", "No such notification button is on screen any more; read app_state again");
+        if (!found->refused.empty())
+            fail("refused_link", found->refused);
+        wxGetApp().CallAfter([&runtime, ref] {
+            if (runtime.modals().any_open()) // a dialog or a menu opened between the reply and this
+                return;
+            if (Plater* plater = wxGetApp().plater(); plater != nullptr && plater->get_notification_manager() != nullptr)
+                plater->get_notification_manager()->press_notification(ref.serial, ref.button);
+        });
+        return {{"queued", true}, {"clicked", reply_text(found->label, 200)}, {"kind", "notification_button"}};
+    }));
 }
 
 } // namespace
@@ -267,7 +303,7 @@ void register_gui_tools(CommandCatalog& catalog)
         });
     NativeCommand click = inspect_tool(
         "widget_click", L("Click an element"),
-        "Clicks one element by its `ref` from widget_list: a menu item, a button, a checkbox, switch or toggle, a "
+        "Clicks one element by its `ref` from widget_list, or a notification's button by its `ref` from app_state's notifications: a menu item, a button, a checkbox, switch or toggle, a "
         "notebook tab, or a static text / Label that listens for a mouse click (e.g. the Nozzles row's \"Settings ›\"), "
         "or a combo box of the app's own kind or the sidebar's page list (its list opens, or closes; widget_set picks a row). "
         "The click happens inside the app: the element's own click event is handed to its handler. No "
@@ -296,13 +332,20 @@ void register_gui_tools(CommandCatalog& catalog)
         "`moved: false` when nothing did; the 3D view's wheel is canvas_click's, a web page's web_scroll. A combo_button \"Edit preset\" (the pencil in the sidebar's printer box) opens the Printer settings "
         "window, \"Edit\" in a filament row's menu the Filament one: its pages are its TabCtrl selector, its rows take widget_set, and "
         "window_set {state: \"closed\"} closes it. The button \"Search in preset\" there opens the search field: widget_set types in it, and its "
-        "search_result rows are clicked.",
-        object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")},
+        "search_result rows are clicked. A notification's button (n12.link, n12.more, n12.minimize, n12.close; agent test mode only) does "
+        "what a click on it does: \"Jump to\" selects the object and opens the setting. One listed with `refused` (it opens a web page or a "
+        "folder, stores a preference, starts an update, ...) is refused with refused_link; the ref is stale once the text changes.",
+        object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7, or a notification button's from app_state, for example n12.link")},
                        {"button", enum_prop({"left", "right", "wheel"}, "The mouse button; default left")},
                        {"notches", prop("integer", "Needed with button wheel: 1 to 50 up, -1 to -50 down")}},
                       {"ref"}),
         [](const json& args, ToolContext& ctx) {
             const std::string  ref     = arg_string(args, "ref");
+            if (const std::optional<NotificationRef> notification = parse_notification_ref(ref)) {
+                if (arg_string(args, "button", "left") != "left" || args.contains("notches"))
+                    fail("invalid_argument", "A notification's button takes a left click only");
+                return press_notification(ctx, *notification);
+            }
             if (arg_string(args, "button", "left") == "wheel") {
                 const int notches = arg_int(args, "notches", 0);
                 if (!valid_notches(notches))

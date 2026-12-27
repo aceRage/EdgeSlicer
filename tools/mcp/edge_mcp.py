@@ -1413,7 +1413,7 @@ def check_inspect(copy, client, report):
     except McpError:
         no_dialog_refused = True
     # Counters that tick on their own (refusals of background work) are not the inspector's doing.
-    volatile = {"agent_test_mode", "jobs"}
+    volatile = {"agent_test_mode", "jobs", "memory", "notifications", "notifications_left_out"}  # notifications fade
     changed = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
     text = tree.get("tree", "")
     result = {"nodes": tree.get("nodes"), "omitted": tree.get("omitted", 0), "menu_items": menu_items.get("nodes"),
@@ -2084,6 +2084,7 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("open_gcode_unc", "project_open", {"path": unc.replace(".3mf", ".gcode")}, "network_path"),
             ("layer_command_unshown", "layer_command", {"action": "add", "layer": 2, "type": "pause"}, "not_shown"),
             ("gcode_text_unsliced", "get_gcode_text", {}, "not_sliced"),
+            ("notification_gone", "widget_click", {"ref": "n999999999.close"}, "stale_ref"),
             ("open_stl_as_project", "project_open", {"path": str(out / "cube.stl")}, "unsupported_type"),
             ("open_missing", "project_open", {"path": str(out / "no_such_file.3mf")}, "no_such_file"),
             ("import_unc", "project_import", {"path": unc.replace(".3mf", ".stl")}, "network_path"),
