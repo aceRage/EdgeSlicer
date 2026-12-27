@@ -846,13 +846,42 @@ size_t rack_pin_extruder(const ConfigBase &config, unsigned int filament_id, siz
 {
     if (!rack_pins_follow_grouping(config))
         return map_extruder;
+    const std::vector<bool> can = rack_pin_extruders(config, filament_id);
+    // The map decided before the cut is the one that prints.
+    if (map_extruder < can.size() && can[map_extruder] && automatic_map_before_cut(config, can.size()))
+        return map_extruder;
     // R2: the lowest extruder that can take the pin, whatever the saved map says (the only one for a FORCED pin; for a FREE
     // pin every candidate has the pinned size, and the grouping picks among them).
-    const std::vector<bool> can = rack_pin_extruders(config, filament_id);
     for (size_t e = 0; e < can.size(); ++e)
         if (can[e])
             return e;
     return map_extruder; // no pin, or no extruder can take it: validate_rack_nozzle_diameters refuses the slice
+}
+
+// The size 0-based `f` is pinned to; a slot pin reads it on its slot's extruder `e`. 0 when it has no pin.
+static double rack_pin_size(const ConfigBase &config, const std::vector<std::vector<RackNozzle>> &racks, unsigned int f, size_t e)
+{
+    const unsigned int id = nozzle_filament_of_impl(config, f + 1);
+    if (const int slot = filament_rack_slot_pin(config, id); slot > 0)
+        return e < racks.size() && size_t(slot) <= racks[e].size() ? racks[e][size_t(slot - 1)].diameter : 0.;
+    const std::vector<double> pins = floats_of(config, "filament_rack_nozzle_diameter");
+    return id >= 1 && id <= pins.size() && pins[id - 1] > 0. ? pins[id - 1] : 0.;
+}
+
+std::map<unsigned int, double> rack_sizes_on_extruder(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
+                                                      const std::vector<int> &map, size_t extruder)
+{
+    std::map<unsigned int, double>             out;
+    const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
+    const std::vector<double>                  own   = effective_nozzle_diameters(config);
+    if (extruder >= own.size() || extruder >= racks.size() || racks[extruder].empty())
+        return out;
+    for (unsigned int f : used_filaments)
+        if (f < map.size() && map[f] == int(extruder) + 1) {
+            const double pin = rack_pin_size(config, racks, f, extruder);
+            out[f]           = pin > 0. ? pin : own[extruder];
+        }
+    return out;
 }
 
 std::string bar_rack_pin_extruders(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
@@ -864,14 +893,6 @@ std::string bar_rack_pin_extruders(const ConfigBase &config, const std::vector<u
     if (unprintable.size() < extruders)
         unprintable.resize(extruders);
     const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
-    // The size 0-based `f` is pinned to; a slot pin reads it on its slot's extruder `e`. 0 when it has no pin.
-    const auto pin_size = [&](unsigned int f, size_t e) {
-        const unsigned int id = nozzle_filament_of_impl(config, f + 1);
-        if (const int slot = filament_rack_slot_pin(config, id); slot > 0)
-            return e < racks.size() && size_t(slot) <= racks[e].size() ? racks[e][size_t(slot - 1)].diameter : 0.;
-        const std::vector<double> pins = floats_of(config, "filament_rack_nozzle_diameter");
-        return id >= 1 && id <= pins.size() && pins[id - 1] > 0. ? pins[id - 1] : 0.;
-    };
     // P: each pinned filament barred from the extruders that cannot take its pin.
     // pinned[f]: (forced: exactly one extruder can take it, that extruder, the pinned size).
     struct Pin
@@ -901,7 +922,7 @@ std::string bar_rack_pin_extruders(const ConfigBase &config, const std::vector<u
             return Slic3r::format(_u8L("Filament %1% is pinned to a %2% mm rack nozzle, but no extruder that has one can print it."), f + 1,
                                   format_diameter_to_str(filament_rack_pin(config, f + 1)));
         }
-        pinned[f] = { candidates == 1, first, pin_size(f, first) };
+        pinned[f] = { candidates == 1, first, rack_pin_size(config, racks, f, first) };
     }
     // P2 (owner 2026-11-22): H2C firmware refuses a change between rack nozzles of two sizes during a print. An extruder that
     // FORCED pins put on exactly one size d keeps every other used filament that would print there with another size off it
@@ -934,18 +955,28 @@ std::string bar_rack_pin_extruders(const ConfigBase &config, const std::vector<u
     return {};
 }
 
-std::vector<int> rack_pin_filament_map(const ConfigBase &config, const std::vector<unsigned int> &used_filaments, std::vector<int> map)
+std::vector<int> rack_pin_filament_map(const ConfigBase &config, const std::vector<unsigned int> &used_filaments, std::vector<int> map,
+                                       const std::vector<std::set<int>> &out_of_reach)
 {
     // R1: a plate grouped on its own map (print by object) on an automatic map: every used filament the pin rules bar from its
     // map extruder goes to the lowest extruder they leave it. One function, so the reach check, the G-code and the grouping
     // read the same map.
     if (!rack_pins_follow_grouping(config) || !has_used_rack_pins(config, used_filaments))
         return map;
-    std::vector<std::set<int>> barred;
-    if (!bar_rack_pin_extruders(config, used_filaments, barred).empty())
-        return map; // the grouping refuses it
+    std::vector<std::set<int>> barred = out_of_reach;
+    if (!bar_rack_pin_extruders(config, used_filaments, barred).empty()) {
+        // A pinned filament's extruder does not reach what it prints: the pin still decides, and the reach check refuses the plate.
+        barred.clear();
+        if (!bar_rack_pin_extruders(config, used_filaments, barred).empty())
+            return map; // the grouping refuses it
+    }
+    // Without the reach. Cannot fail where the call above did not.
+    std::vector<std::set<int>> by_pins;
+    bar_rack_pin_extruders(config, used_filaments, by_pins);
     for (unsigned int f : used_filaments) {
-        if (f >= map.size() || map[f] < 1 || size_t(map[f]) > barred.size() || barred[size_t(map[f] - 1)].count(int(f)) == 0)
+        // Off its nozzle's reach only: the reach check refuses it, as without pins.
+        if (f >= map.size() || map[f] < 1 || size_t(map[f]) > barred.size() || barred[size_t(map[f] - 1)].count(int(f)) == 0 ||
+            by_pins[size_t(map[f] - 1)].count(int(f)) == 0)
             continue;
         for (size_t e = 0; e < barred.size(); ++e)
             if (barred[e].count(int(f)) == 0) {
@@ -954,6 +985,33 @@ std::vector<int> rack_pin_filament_map(const ConfigBase &config, const std::vect
             }
     }
     return map;
+}
+
+bool tied_to_rack_nozzle(const ConfigBase &config, unsigned int filament, size_t extruder)
+{
+    const std::vector<bool> can = rack_pin_extruders(config, filament + 1);
+    return extruder < can.size() && can[extruder] && std::count(can.begin(), can.end(), true) == 1;
+}
+
+std::vector<RackPinConflict> rack_pin_conflicts(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
+                                                const std::vector<int> &map)
+{
+    std::vector<RackPinConflict> out;
+    std::vector<std::set<int>>   barred;
+    if (!rack_pins_follow_grouping(config) || !has_used_rack_pins(config, used_filaments) ||
+        !bar_rack_pin_extruders(config, used_filaments, barred).empty())
+        return out;
+    for (size_t e = 0; e < barred.size(); ++e) {
+        const std::map<unsigned int, double> sizes = rack_sizes_on_extruder(config, used_filaments, map, e);
+        // The filament whose pin sets the extruder's size: P2 bars none of those.
+        const auto pinned = std::find_if(sizes.begin(), sizes.end(), [&](const auto &s) { return tied_to_rack_nozzle(config, s.first, e); });
+        if (pinned == sizes.end())
+            continue;
+        for (const auto &[f, size] : sizes)
+            if (barred[e].count(int(f)) != 0 && !same_nozzle_diameter(size, pinned->second))
+                out.push_back({ f, e, size, pinned->first, pinned->second });
+    }
+    return out;
 }
 
 std::string validate_rack_nozzle_diameters(const PrintConfig &config, const std::vector<unsigned int> &used_filaments)

@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 21:14-0600\n"
+"POT-Creation-Date: 2026-12-26 22:03-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -22717,6 +22717,12 @@ msgstr "请将对象移向盘中间，将Skirt类型设为“按对象”，或�
 
 #, boost-format
 msgid ""
+"Move the object into the area the %1% nozzle reaches, or remove the "
+"filament's rack nozzle size."
+msgstr ""
+
+#, boost-format
+msgid ""
 "Move the object into the area the %1% nozzle reaches, or assign the filament "
 "to the other nozzle."
 msgstr "请将对象移到%1%喷嘴可达区域内，或将耗材丝分配给另一个喷嘴。"
@@ -22948,6 +22954,25 @@ msgid ""
 "during printing."
 msgstr ""
 "不能将温度差异过大的材料一起打印。否则挤出机和喷嘴在打印中可能被堵塞或损坏"
+
+#, boost-format
+msgid ""
+"Filament %1% has to print with the %2% nozzle (%3% mm), because the %4% "
+"nozzle does not reach %5%. Filament %6% is pinned to a %7% mm rack nozzle, "
+"and the printer cannot change between two rack nozzle sizes during a print. "
+"Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
+"filament %6%."
+msgstr ""
+
+msgid "everything it prints, or the prime tower"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but %3% is outside what that "
+"nozzle can reach (%4%). Move the object into the area the %2% nozzle "
+"reaches, or remove the filament's rack nozzle size."
+msgstr ""
 
 #, boost-format
 msgid ""

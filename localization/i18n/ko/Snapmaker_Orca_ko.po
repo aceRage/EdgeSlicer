@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 21:14-0600\n"
+"POT-Creation-Date: 2026-12-26 22:03-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -23801,6 +23801,12 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Move the object into the area the %1% nozzle reaches, or remove the "
+"filament's rack nozzle size."
+msgstr ""
+
+#, boost-format
+msgid ""
 "Move the object into the area the %1% nozzle reaches, or assign the filament "
 "to the other nozzle."
 msgstr ""
@@ -24047,6 +24053,25 @@ msgid ""
 msgstr ""
 "온도 차이가 큰 필라멘트를 여러 개 함께 출력할 수 없습니다. 그렇지 않으면 출"
 "력 중에 압출기와 노즐이 막히거나 손상될 수 있습니다"
+
+#, boost-format
+msgid ""
+"Filament %1% has to print with the %2% nozzle (%3% mm), because the %4% "
+"nozzle does not reach %5%. Filament %6% is pinned to a %7% mm rack nozzle, "
+"and the printer cannot change between two rack nozzle sizes during a print. "
+"Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
+"filament %6%."
+msgstr ""
+
+msgid "everything it prints, or the prime tower"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but %3% is outside what that "
+"nozzle can reach (%4%). Move the object into the area the %2% nozzle "
+"reaches, or remove the filament's rack nozzle size."
+msgstr ""
 
 #, boost-format
 msgid ""
