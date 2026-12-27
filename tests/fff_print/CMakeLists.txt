@@ -136,6 +136,7 @@ add_executable(${_TEST_NAME}_tests
 	test_tree_support_determinism.cpp
 	test_slicing_thread_cap.cpp
 	test_low_ram_release.cpp
+	test_export_again.cpp
 	test_post_process_after_slicing.cpp
 	test_tree_support.cpp
 	test_tree_support_path_anchors.cpp
