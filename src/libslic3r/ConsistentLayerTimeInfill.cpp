@@ -262,9 +262,10 @@ std::string clt_pattern_label(InfillPattern pattern)
     return {};
 }
 
-std::string clt_with_pattern(const char *text, InfillPattern pattern)
+// text: translated by the caller. L() is not safe here: another file of the unity build may define it as a macro.
+std::string clt_with_pattern(const std::string &text, InfillPattern pattern)
 {
-    return (boost::format(_u8L(text)) % clt_pattern_label(pattern)).str();
+    return (boost::format(text) % clt_pattern_label(pattern)).str();
 }
 
 // The settings consistent_layer_time_infill_region_blocks() reads.
@@ -432,8 +433,8 @@ std::string consistent_layer_time_infill_field_note(ConsistentLayerTimeInfillBlo
     case CltBlock::InfillCombination: return _u8L("Greyed out: it does not work with \"Infill combination\".");
     case CltBlock::AdaptiveDensity: return _u8L("Greyed out: it does not work with \"Adaptive density\".");
     case CltBlock::Pattern:
-        return density ? clt_with_pattern(L("Greyed out: %1% can't change density per layer."), pattern) :
-                         clt_with_pattern(L("Greyed out: %1% takes no extra lines."), pattern);
+        return density ? clt_with_pattern(_u8L("Greyed out: %1% can't change density per layer."), pattern) :
+                         clt_with_pattern(_u8L("Greyed out: %1% takes no extra lines."), pattern);
     case CltBlock::RotationTemplate: return _u8L("Greyed out: the density can't change per layer with a rotation template.");
     default: return {};
     }
@@ -463,24 +464,24 @@ ConsistentLayerTimeInfillNotice consistent_layer_time_infill_region_notice(const
     // Only the density was raised, and the pattern takes lines.
     if (blocks.lines == CltBlock::None)
         return { clt_with_pattern(blocks.density == CltBlock::RotationTemplate ?
-                                  L("%1% with a rotation template can't change density per layer. Raise \"Up to this many infill lines\" "
+                                  _u8L("%1% with a rotation template can't change density per layer. Raise \"Up to this many infill lines\" "
                                     "instead.") :
-                                  L("%1% can't change density per layer. Raise \"Up to this many infill lines\" instead."),
+                                  _u8L("%1% can't change density per layer. Raise \"Up to this many infill lines\" instead."),
                               pattern),
                  CLT_LINES_KEY };
     // Only the lines were raised, and the pattern takes density.
     if (blocks.density == CltBlock::None)
-        return { clt_with_pattern(L("%1% takes no extra lines. Raise \"Up to this infill density\" instead."), pattern), CLT_DENSITY_KEY };
+        return { clt_with_pattern(_u8L("%1% takes no extra lines. Raise \"Up to this infill density\" instead."), pattern), CLT_DENSITY_KEY };
     // Neither: a template is in the way of the density, of this pattern or of the one to change to.
     if (blocks.density == CltBlock::RotationTemplate)
-        return { clt_with_pattern(L("%1% with a rotation template takes neither extra lines nor a higher density. Remove the template for "
+        return { clt_with_pattern(_u8L("%1% with a rotation template takes neither extra lines nor a higher density. Remove the template for "
                                 "density, or use Cross Hatch for lines."),
                               pattern),
                  "sparse_infill_rotate_template" };
     return { clt_with_pattern(clt_has_rotation_template(region) ?
-                              L("%1% takes neither extra lines nor a higher density. Use Cross Hatch for lines, or Rectilinear without the "
+                              _u8L("%1% takes neither extra lines nor a higher density. Use Cross Hatch for lines, or Rectilinear without the "
                                 "rotation template for both.") :
-                              L("%1% takes neither extra lines nor a higher density. Use Cross Hatch for lines, or Rectilinear for both."),
+                              _u8L("%1% takes neither extra lines nor a higher density. Use Cross Hatch for lines, or Rectilinear for both."),
                           pattern),
              "sparse_infill_pattern" };
 }
