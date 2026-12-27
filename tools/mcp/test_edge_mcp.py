@@ -895,10 +895,16 @@ class SetCheck(unittest.TestCase):
 
 
 class OutboundTools(unittest.TestCase):
-    """The commands check's no_export_or_send_tool rule: export_gcode alone is allowed (owner D1, 2026-12-18)."""
+    """The commands check's no_export_or_send_tool rule: of the tools that write or send, export_gcode alone is allowed
+    (owner D1, 2026-12-18). The pretend printer and the private hub reach nothing outside the copy."""
 
     def test_export_gcode_alone_is_allowed(self):
         self.assertEqual(edge_mcp.outbound_tools(["project_save", "plate_slice", "export_gcode", "preset_list"]), [])
+
+    def test_the_pretend_printer_and_the_private_hub_are_no_way_out(self):
+        self.assertEqual(edge_mcp.outbound_tools(["pretend_printer_load", "pretend_printer_report", "pretend_printer_state",
+                                                  "pretend_printer_remove", "private_hub_printers"]), [])
+        self.assertEqual(edge_mcp.outbound_tools(["pretend_printer_send", "printer_load"]), ["pretend_printer_send", "printer_load"])
 
     def test_every_other_export_send_print_or_upload_tool_is_caught(self):
         for name in ("export_3mf", "export_stl", "export_gcode_to_printer", "gcode_export", "send_print", "plate_send",

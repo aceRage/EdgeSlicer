@@ -257,6 +257,9 @@ void register_gui_tools(CommandCatalog& catalog)
                         label = b["label"].get<std::string>();
                 if (button != nullptr && !button->IsEnabled())
                     throw ToolFailure("That button is disabled", {{"code", "button_disabled"}, {"title", title}, {"buttons", buttons}});
+                // A dialog of the Device tab may ask before it sends a command ("not at home"); closing one sends nothing.
+                if (id != wxID_CANCEL && id != wxID_CLOSE && id != wxID_NO)
+                    refuse_real_device(dialog);
                 if (box) {
                     // Pressed here: the press is itself a message queued to the box's window, so nothing runs before the
                     // reply, and wx does not count a system box as modal, which the queued press below asks about.
@@ -322,6 +325,8 @@ void register_gui_tools(CommandCatalog& catalog)
         "for none does nothing (the reply still says queued), and a link label cannot open a page, since every "
         "browser launch goes through the app's one launcher, which refuses in this mode (link controls are not "
         "clicked at all). "
+        "A control of the Bambu Device tab is clicked only while the pretend printer is selected (`not_pretend_printer`; "
+        "pretend_printer_load lists them), and what it would send is read in pretend_printer_state. "
         "What a click leads to is still under the test copy's cuts: sends to printers, printer control, cloud "
         "sign-in, downloads and browser launches are refused. A popup menu it opens waits for menu_choose, a file picker for "
         "dialog_answer {path}. `button: \"right\"` sends a right-click instead: to a project_tile or nozzle_tile, a preset "

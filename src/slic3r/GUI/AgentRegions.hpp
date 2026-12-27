@@ -13,7 +13,7 @@ namespace Slic3r { namespace GUI {
 
 struct AgentRegion
 {
-    const char* kind = "";      // "project_tile", "nozzle_tile", "ams_slot"
+    const char* kind = "";      // "project_tile", "nozzle_tile", "ams_slot", "device_axis"
     wxString    label;          // what the part shows; the first of two with one label is the one above
     wxString    value;
     wxRect      rect;           // in the window's client coordinates; may lie outside what is scrolled into view
@@ -21,6 +21,7 @@ struct AgentRegion
     wxPoint     at;             // the point of the part a click goes to
     bool        left = true;    // whether a command may left-click it
     const char* left_instead = ""; // what does it when not
+    bool        hover = false;  // the window takes the part under the pointer from its movement: a click moves there first
 };
 
 class HasAgentRegions

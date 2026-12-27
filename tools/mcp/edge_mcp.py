@@ -1960,7 +1960,9 @@ SEND_HOST = "192.0.2.1"
 # owner allowed by name: export_gcode (D1, 2026-12-18) writes .gcode / .gcode.3mf into <datadir>/mcp/out only. Sending
 # to a printer stays forbidden.
 OUTBOUND_TOOL_PATTERN = re.compile(r"export|send|print|upload", re.IGNORECASE)
-ALLOWED_OUTBOUND_TOOLS = frozenset({"export_gcode"})
+# The others here reach no printer: a pretend one in the copy's own window, and the copy's private hub.
+ALLOWED_OUTBOUND_TOOLS = frozenset({"export_gcode", "pretend_printer_load", "pretend_printer_report", "pretend_printer_state",
+                                    "pretend_printer_remove", "private_hub_printers"})
 
 
 def outbound_tools(names):

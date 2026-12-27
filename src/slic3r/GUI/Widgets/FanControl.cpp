@@ -203,6 +203,24 @@ void FanOperate::on_left_down(wxMouseEvent& event)
      }
 }
 
+std::vector<AgentRegion> FanOperate::agent_regions() const
+{
+    const auto*              row   = dynamic_cast<const FanControl*>(GetParent());
+    const wxSize             size  = GetSize();
+    const int                third = size.x / 3;
+    std::vector<AgentRegion> out;
+    for (const bool plus : {false, true}) {
+        AgentRegion region;
+        region.kind  = plus ? "fan_plus" : "fan_minus";
+        region.label = row != nullptr ? row->fan_name() : wxString();
+        region.value = wxString::Format("%d%%", m_current_speeds * 10);
+        region.rect  = wxRect(plus ? 2 * third : 0, 0, third, size.y);
+        region.at    = wxPoint(region.rect.x + third / 2, size.y / 2);
+        out.push_back(std::move(region));
+    }
+    return out;
+}
+
 void FanOperate::set_fan_speeds(int g)
 {
     m_current_speeds = g;
@@ -294,6 +312,24 @@ void FanOperate::doRender(wxDC& dc)
 void FanOperate::msw_rescale() {
 }
 
+FanSwitchBitmap::FanSwitchBitmap(FanControl* row, const wxBitmap& bitmap)
+    : wxStaticBitmap(row, wxID_ANY, bitmap, wxDefaultPosition, wxDefaultSize, 0)
+{}
+
+std::vector<AgentRegion> FanSwitchBitmap::agent_regions() const
+{
+    const auto* row = dynamic_cast<const FanControl*>(GetParent());
+    if (row == nullptr)
+        return {};
+    AgentRegion region;
+    region.kind    = "fan_switch";
+    region.label   = row->fan_name();
+    region.checked = row->fan_on() ? 1 : 0;
+    region.rect    = wxRect(GetClientSize());
+    region.at      = wxPoint(region.rect.width / 2, region.rect.height / 2);
+    return {region};
+}
+
 /*************************************************
 Description:FanControl
 **************************************************/
@@ -330,7 +366,7 @@ FanControl::FanControl(wxWindow* parent, wxWindowID id, const wxPoint& pos, cons
     m_static_name->SetMaxSize(wxSize(FromDIP(50), -1));
 
     
-    m_switch_button = new wxStaticBitmap(this, wxID_ANY, m_bitmap_toggle_off->bmp(), wxDefaultPosition, wxDefaultSize, 0);
+    m_switch_button = new FanSwitchBitmap(this, m_bitmap_toggle_off->bmp());
     m_switch_button->Bind(wxEVT_ENTER_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_HAND); });
     m_switch_button->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_RIGHT_ARROW); });
     m_switch_button->Bind(wxEVT_LEFT_DOWN, &FanControl::on_swith_fan, this);

@@ -23,7 +23,7 @@ namespace Slic3r { namespace GUI { namespace PretendPrinter {
 
 struct Sample
 {
-    const char* key;          // what an agent asks for: "x1c", "h2d", "h3c"
+    const char* key;          // what an agent asks for: "x1c", "a1", "h2d", "h3c"
     const char* printer_type; // Bambu's model code
     const char* dev_id;       // no real serial number looks like it
     const char* dev_name;
@@ -71,6 +71,14 @@ struct Command
     nlohmann::json detail;          // harmless fields of the latest one: slot, colour, temperatures
 };
 
+// One command of the latest ones: moves, heating and fans are all G-code lines, so the list by kind shows only the last.
+struct Noted
+{
+    int            number = 0; // counted over all kinds from 1
+    std::string    kind;
+    nlohmann::json detail;
+};
+
 // The commands refused so far. Any thread.
 class CommandLog
 {
@@ -78,15 +86,28 @@ public:
     // Notes a payload publish_json was asked to send and returns its kind.
     std::string          note(const std::string& payload, bool secured);
     std::vector<Command> list() const; // the latest first
+    std::vector<Noted>   recent() const; // the last MAX_RECENT commands, the latest first
     int                  total() const;
     void                 clear();
 
 private:
-    static constexpr std::size_t MAX_KINDS = 64;
+    static constexpr std::size_t MAX_KINDS = 64, MAX_RECENT = 20;
     mutable std::mutex   m_mutex;
     std::vector<Command> m_commands;
+    std::vector<Noted>   m_recent; // the latest last
     int                  m_total = 0;
 };
 CommandLog& command_log();
+
+// Why automation may not work a control of the Bambu Device tab; an empty code when it may. A control there gives a
+// printer its command at once, so it is worked in agent test mode only, and only while the printer the tab shows is the
+// pretend one, whose commands end in the list above.
+struct ControlRefusal
+{
+    std::string code, why;
+};
+// `selected` and `shown`: the printer selected in the app, and the one the page's controls speak to. Any pointer may be
+// null and none is looked into, so one that is gone does no harm.
+ControlRefusal control_refusal(bool test_mode, const void* pretend, const void* selected, const void* shown);
 
 }}} // namespace Slic3r::GUI::PretendPrinter
