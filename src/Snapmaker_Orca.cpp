@@ -4246,8 +4246,8 @@ int CLI::run(int argc, char **argv)
         // own (chosen in nozzle_slot_process_presets, else the plate's or the one picked for the slot's size), and each filament
         // on such an extruder prints with its slot's.
         const std::vector<NozzleToolEntry> slot_tools = nozzle_slot_tools(m_print_config);
-        std::vector<const DynamicPrintConfig *> filament_sources;
-        std::vector<DynamicPrintConfig>         slot_store(slot_tools.size());
+        std::vector<NozzleToolSource>   rack_sources;
+        std::vector<DynamicPrintConfig> slot_store(slot_tools.size());
         if (!slot_tools.empty()) {
             const std::map<std::string, std::string> slot_names = nozzle_slot_process_names(m_print_config);
             std::vector<const DynamicPrintConfig *>  slot_sources(slot_tools.size(), nullptr);
@@ -4263,21 +4263,10 @@ int CLI::run(int argc, char **argv)
                     slot_sources[i] = &slot_store[i];
             }
             m_print_config.set_key_value("nozzle_slot_process_missing", new ConfigOptionStrings(slot_missing));
-            const auto  *filament_opt = dynamic_cast<const ConfigOptionVectorBase *>(m_print_config.option("filament_diameter"));
-            const size_t filaments    = filament_opt != nullptr ? filament_opt->size() : 0;
-            filament_sources.assign(filaments, nullptr);
-            for (size_t f = 0; f < filaments; ++f) {
-                const size_t      e  = nozzle_for_filament(m_print_config, unsigned(f + 1));
-                const std::string id = nozzle_filament_group_id(m_print_config, unsigned(f + 1)); // its rack size's tool
-                filament_sources[f] = e < nozzle_process_sources.size() ? nozzle_process_sources[e] : nullptr;
-                for (size_t i = 0; !id.empty() && i < slot_tools.size(); ++i)
-                    if (nozzle_tool_entry_id(slot_tools[i]) == id) {
-                        filament_sources[f] = slot_sources[i];
-                        break;
-                    }
-            }
+            for (size_t i = 0; i < slot_tools.size(); ++i)
+                rack_sources.push_back({ nozzle_tool_entry_id(slot_tools[i]), slot_sources[i] });
         }
-        if (fill_nozzle_process_slots(m_print_config, nozzle_process_sources, slot_tools.empty() ? nullptr : &filament_sources))
+        if (fill_nozzle_process_slots(m_print_config, nozzle_process_sources, nullptr, slot_tools.empty() ? nullptr : &rack_sources))
             BOOST_LOG_TRIVIAL(info) << "per-nozzle process: filled the extruder slots of the process keys";
     }
 

@@ -935,7 +935,7 @@ bool nozzles_cut_differently(const std::vector<double> &nozzle_diameters, const 
     // Filled in, and no nozzle has a process of its own (one chosen by name can be the plate's): both cut alike.
     if (const auto *tools = dynamic_cast<const ConfigOptionStrings *>(settings.option("nozzle_filament_tool")); tools != nullptr && tools->values.empty())
         return false;
-    // Project settings, or a rack with a process per slot: the preset chosen for each nozzle, "" or none for the plate's.
+    // Project settings: the preset chosen for each nozzle, "" or none for the plate's.
     if (entry("nozzle_process_presets", 0) != entry("nozzle_process_presets", 1))
         return true;
     // "T1" or "T2" on the first line, then that nozzle's changes.
@@ -6174,8 +6174,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionStrings {});
     def->cli = ConfigOptionDef::nocli;
 
-    // Filled by fill_nozzle_process_slots() on a Bambu grouping printer. Per extruder, what a filament on it takes from the
-    // per-nozzle processes, so realign_nozzle_filament_values() can move a filament to a nozzle no other one was on. Internal.
+    // Filled by fill_nozzle_process_slots() on a Bambu grouping printer. Per extruder, then per other rack size, what a
+    // filament on it takes from the per-nozzle processes, so realign_nozzle_filament_values() can move a filament to
+    // a nozzle no other one was on. Written again by every fill; a version that knows only the extruders' entries ignores a
+    // longer list. Internal.
     def = this->add("nozzle_tool_values", coStrings);
     def->label = "Per-nozzle values per extruder";
     def->tooltip = "The widths and settings a filament takes from each extruder's process (internal).";
