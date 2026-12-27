@@ -935,7 +935,7 @@ bool nozzles_cut_differently(const std::vector<double> &nozzle_diameters, const 
     // Filled in, and no nozzle has a process of its own (one chosen by name can be the plate's): both cut alike.
     if (const auto *tools = dynamic_cast<const ConfigOptionStrings *>(settings.option("nozzle_filament_tool")); tools != nullptr && tools->values.empty())
         return false;
-    // Project settings, or a rack with a process per slot: the preset chosen for each nozzle, "" or none for the plate's.
+    // Project settings: the preset chosen for each nozzle, "" or none for the plate's.
     if (entry("nozzle_process_presets", 0) != entry("nozzle_process_presets", 1))
         return true;
     // "T1" or "T2" on the first line, then that nozzle's changes.
@@ -6174,8 +6174,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionStrings {});
     def->cli = ConfigOptionDef::nocli;
 
-    // Filled by fill_nozzle_process_slots() on a Bambu grouping printer. Per extruder, what a filament on it takes from the
-    // per-nozzle processes, so realign_nozzle_filament_values() can move a filament to a nozzle no other one was on. Internal.
+    // Filled by fill_nozzle_process_slots() on a Bambu grouping printer. Per extruder, then per other rack size, what a
+    // filament on it takes from the per-nozzle processes, so realign_nozzle_filament_values() can move a filament to
+    // a nozzle no other one was on. Written again by every fill; a version that knows only the extruders' entries ignores a
+    // longer list. Internal.
     def = this->add("nozzle_tool_values", coStrings);
     def->label = "Per-nozzle values per extruder";
     def->tooltip = "The widths and settings a filament takes from each extruder's process (internal).";
@@ -7110,7 +7112,7 @@ void PrintConfigDef::init_fff_params()
                     "Arachne will not produce more than twice \"Wall loops\" loops in any region, "
                     "so depth beyond that prints as painted solid/sparse infill). If you want an "
                     "exact thickness in millimeters, use \"Limited by distance\" instead.");
-    def->sidetext = "walls";
+    def->sidetext = L("walls");
     def->min      = 1;
     def->category = L("Advanced");
     def->mode     = comAdvanced;
@@ -7716,10 +7718,10 @@ void PrintConfigDef::init_fff_params()
             def->category = L("Machine limits");
             def->readonly = false;
             def->tooltip  = (boost::format("Maximum speed of %1% axis") % axis_upper).str();
-            (void)L("Maximum X speed");
-            (void)L("Maximum Y speed");
-            (void)L("Maximum Z speed");
-            (void)L("Maximum E speed");
+            (void)L("Maximum speed of X axis");
+            (void)L("Maximum speed of Y axis");
+            (void)L("Maximum speed of Z axis");
+            (void)L("Maximum speed of E axis");
             def->sidetext = "mm/s";	// milimeters per second, don't need translation
             def->min = 0;
             def->mode = comSimple;
@@ -8281,6 +8283,36 @@ void PrintConfigDef::init_fff_params()
     def->max = 100;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(10));
+
+    // Edge: consistent layer time PR 10 (design 6.7, path 1): spend a short layer's missing time on more sparse
+    // infill instead of the tower or a wait. Decided per layer at slice time from a prediction of the layer's time.
+    def = this->add("consistent_layer_time_infill_lines_max", coInt);
+    def->label = L("Up to this many infill lines");
+    def->category = L("Speed");
+    def->tooltip = L("On layers that print faster than the target layer time, print each sparse infill line as up to "
+                     "this many lines side by side, on the same centres as the other layers, so the layer takes "
+                     "longer and the tower or the wait has less time to fill. The lines never stack differently "
+                     "from layer to layer, but a layer with more infill lines is stronger and heavier. 1 or the "
+                     "infill's own \"Fill Multiline\" = off. Needs a target layer time above 0 and one object on "
+                     "the plate; works with the Grid, Rectilinear, Aligned Rectilinear, Cubic, Tri-hexagon, Honeycomb, "
+                     "Gyroid, TPMS and Cross Hatch patterns.");
+    def->min = 1;
+    def->max = 5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(1));
+
+    def = this->add("consistent_layer_time_infill_density_max", coPercent);
+    def->label = L("Up to this infill density");
+    def->category = L("Speed");
+    def->tooltip = L("On layers that are still short of the target layer time after the extra infill lines, raise "
+                     "the sparse infill density up to this value, by at most 5 percentage points from one layer to "
+                     "the next. Only for the Rectilinear and Line patterns without a rotation template, whose lines "
+                     "cross the layer below, so a change of density does not break how the lines stack. 0 or the infill's own density = off.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
 
     // Edge: minimum layer time pause. The filament's cooling slowdown cannot stretch a very small layer
     // (a thin spike) past its minimum print speed; this parks the head and waits for the rest.

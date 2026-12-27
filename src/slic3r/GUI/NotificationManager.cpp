@@ -1575,9 +1575,7 @@ void NotificationManager::PrintHostUploadNotification::render_bar(ImGuiWrapper& 
 	{
 		ProgressBarNotification::render_bar(imgui, win_size_x, win_size_y, win_pos_x, win_pos_y);
 		float uploaded = m_file_size * m_percentage;
-		std::stringstream stream;
-		stream << std::fixed << std::setprecision(2) << (int)(m_percentage * 100) << "% - " << uploaded << " of " << m_file_size << "MB uploaded";
-		text = stream.str();
+		text = (boost::format(_u8L("%1%%% - %2$.2f of %3$.2fMB uploaded")) % (int)(m_percentage * 100) % uploaded % m_file_size).str();
 		ImGui::SetCursorPosX(m_left_indentation);
 		ImGui::SetCursorPosY(win_size_y / 2 + win_size_y / 6 - (m_multiline ? 0 : m_line_height / 4));
 		break;

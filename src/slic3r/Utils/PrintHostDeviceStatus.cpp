@@ -20,6 +20,11 @@
 #include <string>
 #include <vector>
 
+// Marks a text for translation without GUI/I18N.hpp (wx). The text stays English here; the PC app translates it where it shows it.
+#ifndef L
+#define L(s) s
+#endif
+
 namespace Slic3r {
 namespace PrintHostDevices {
 
@@ -273,23 +278,23 @@ bool can_probe(const std::string& host_type_key)
 std::string no_filament_note(const std::string& host_type_key)
 {
     if (host_type_key == "crealityprint")
-        return "This Creality printer did not report CFS slots, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        return L("This Creality printer did not report CFS slots, so there is nothing to map. The plate is sent exactly as it was sliced.");
     if (host_type_key == "elegoolink")
         // A Centauri Carbon 1 with a CANVAS reports its trays (ElegooCanvas.hpp); anything else on
         // Elegoo Link - or a CC1 without a CANVAS, or one that did not answer - has nothing to map.
-        return "Elegoo Link reports no CANVAS slot data, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        return L("Elegoo Link reports no CANVAS slot data, so there is nothing to map. The plate is sent exactly as it was sliced.");
     if (PrusaLinkStatus::speaks_prusalink(host_type_key))
         // Measured against the API, not guessed: PrusaLink's /api/v1/status reports the printer's
         // state and its two heaters, and /api/v1/job the file it is on. Neither says what filament
         // is loaded - a Buddy board has no filament-identity story at all (the MMU's slots are not
         // in this API), so there is nothing to map.
-        return "PrusaLink reports the printer's state and temperatures but not what filament is "
-               "loaded, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        return L("PrusaLink reports the printer's state and temperatures but not what filament is "
+                 "loaded, so there is nothing to map. The plate is sent exactly as it was sliced.");
     if (speaks_moonraker(host_type_key))
-        return "This printer answered, but did not say what is loaded in it. The plate is sent "
-               "exactly as it was sliced.";
-    return "This host type does not report its loaded filaments, so there is nothing to map. The "
-           "plate is sent exactly as it was sliced.";
+        return L("This printer answered, but did not say what is loaded in it. The plate is sent "
+                 "exactly as it was sliced.");
+    return L("This host type does not report its loaded filaments, so there is nothing to map. The "
+             "plate is sent exactly as it was sliced.");
 }
 
 // ------------------------------------------------------------------- the probe ----
@@ -701,7 +706,7 @@ static Status fill_from_status(const json& status, const std::string& host_type_
 {
     Status st;
     if (!status.is_object() || status.empty()) {
-        st.note = "this printer answered, but not as a Moonraker printer.";
+        st.note = L("this printer answered, but not as a Moonraker printer.");
         return st;
     }
     st.online = true;
@@ -779,7 +784,7 @@ static Status probe_prusalink(const Device& d, int timeout_s)
     st.error  = pl.error;
     if (!pl.answered) {
         st.note = pl.authorized ? ("this printer did not answer" + (pl.error.empty() ? std::string() : (": " + pl.error))) :
-                                  "this printer refused the API key or password in its preset.";
+                                  L("this printer refused the API key or password in its preset.");
         return st;
     }
     st.online = true;
@@ -797,7 +802,7 @@ Status status_from_canvas(const CanvasQueryResult& r)
     st.state  = r.print_state; // what Cmd 0 said, CANVAS or not
     if (!r.ok) {
         if (r.no_canvas)
-            st.note = "The printer reports no CANVAS attached, so there is nothing to map. The plate is sent exactly as it was sliced.";
+            st.note = L("The printer reports no CANVAS attached, so there is nothing to map. The plate is sent exactly as it was sliced.");
         else if (!r.reached)
             st.note = "this printer did not answer" + (r.error.empty() ? std::string() : (": " + r.error));
         else
@@ -827,7 +832,7 @@ Status status_from_canvas(const CanvasQueryResult& r)
         st.slots.push_back(std::move(s));
     }
     if (!st.slots_have_filaments)
-        st.note = "The CANVAS reports no loaded trays, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        st.note = L("The CANVAS reports no loaded trays, so there is nothing to map. The plate is sent exactly as it was sliced.");
     return st;
 }
 
@@ -875,7 +880,7 @@ Status status_from_cfs(const std::string& boxs_info_json)
     if (!st.cfs)
         st.note = no_filament_note("crealityprint");
     else if (!st.slots_have_filaments)
-        st.note = "The CFS reports no loaded slots, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        st.note = L("The CFS reports no loaded slots, so there is nothing to map. The plate is sent exactly as it was sliced.");
     return st;
 }
 
@@ -904,7 +909,7 @@ static Status probe_creality(const Device& d, int timeout_s)
     std::string info_err;
     const std::string host = d.address;
     if (host.empty()) {
-        st.note = "this device has no address";
+        st.note = L("this device has no address");
         return st;
     }
     const int wait = std::max(1, timeout_s);
@@ -951,7 +956,7 @@ Status probe(const Device& d, int timeout_s)
 {
     Status st;
     if (d.address.empty()) {
-        st.note = "this device has no address";
+        st.note = L("this device has no address");
         return st;
     }
     if (!can_probe(d.host_type)) {
@@ -1000,7 +1005,7 @@ Status probe(const Device& d, int timeout_s)
         j = json::parse(body);
     } catch (...) {
         st.error = "the answer was not JSON";
-        st.note  = "this printer answered something this slicer could not read.";
+        st.note  = L("this printer answered something this slicer could not read.");
         return st;
     }
     json   status = j.is_object() ? j.value("result", json::object()).value("status", json::object()) : json::object();

@@ -5,6 +5,7 @@
 #include "GcodeArchive.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "format.hpp"
 #include "RemoteAccess.hpp"
 #include "RemoteHub.hpp"
 #include "slic3r/GUI/Widgets/WebView.hpp"
@@ -59,7 +60,7 @@ static std::string error_of(const std::pair<int, std::string>& res)
 {
     const json j = parse_body(res.second);
     if (j.is_object() && j.contains("error") && j["error"].is_string()) return j["error"].get<std::string>();
-    return res.first == 0 || res.first == 502 ? "The phone hub did not answer." : "The hub refused (" + std::to_string(res.first) + ").";
+    return res.first == 0 || res.first == 502 ? _u8L("The phone hub did not answer.") : GUI::format(_u8L("The hub refused (%1%)."), res.first);
 }
 
 namespace {
@@ -352,7 +353,7 @@ void WorkListPanel::add_paths(const std::vector<std::string>& paths, const std::
 {
     if (RemoteHub::no_hub()) {
         BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): refused, this copy does not own the hub";
-        json a = WLP::add_outcome(0, std::max<size_t>(paths.size(), 1), 0, "The Work List belongs to the main EdgeSlicer install; this copy can only show it.", false);
+        json a = WLP::add_outcome(0, std::max<size_t>(paths.size(), 1), 0, _u8L("The Work List belongs to the main EdgeSlicer install; this copy can only show it."), false);
         a["code"] = "read_only";
         RunPageScript("__worklistDone", a);
         return;
@@ -367,7 +368,7 @@ void WorkListPanel::add_paths(const std::vector<std::string>& paths, const std::
         long long rev = WorkListAdd::read_rev(hub);
         for (const std::string& path : paths) {
             if (rev < 0) {
-                first_error = "The phone hub did not answer.";
+                first_error = _u8L("The phone hub did not answer.");
                 break;
             }
             const WLP::FileMeta meta = WLP::read_file_meta(path);
@@ -375,7 +376,7 @@ void WorkListPanel::add_paths(const std::vector<std::string>& paths, const std::
             if (printer_id.empty() && meta.printer_model.empty()) {
                 ++skipped;
                 if (first_error.empty())
-                    first_error = "The printer model of a file could not be read; add it from a printer's lane instead.";
+                    first_error = _u8L("The printer model of a file could not be read; add it from a printer's lane instead.");
                 continue;
             }
             const auto res = WorkListAdd::post_job(hub, [&](long long r) { return WLP::add_body(path, meta, printer_id, r); }, rev);

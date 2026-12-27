@@ -751,7 +751,7 @@ void SMPhysicalPrinterDialog::OnOK(wxEvent& event)
 
             MessageDialog msg_window(nullptr,
                                      host->get_host() + _L(" The target machine model has not been detected. Please bind manually. "),
-                                     L("Machine Bind"), wxICON_QUESTION | wxOK);
+                                     _L("Machine Bind"), wxICON_QUESTION | wxOK);
             msg_window.ShowModal();
             auto dialog        = WebPresetDialog(&wxGetApp());
             dialog.m_device_id = host->get_host();
@@ -774,7 +774,7 @@ void SMPhysicalPrinterDialog::OnOK(wxEvent& event)
         json data = devices;
         wxGetApp().device_card_notify(data);
 
-        MessageDialog msg_window_connected(nullptr, host->get_host() + _L(" connected sucessfully !\n"), L("Machine Connected"),
+        MessageDialog msg_window_connected(nullptr, host->get_host() + _L(" connected sucessfully !\n"), _L("Machine Connected"),
                                            wxICON_QUESTION | wxOK);
         msg_window_connected.ShowModal();
 

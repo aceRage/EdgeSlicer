@@ -13,6 +13,8 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "GUI.hpp"
+#include "I18N.hpp"
+#include "format.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/StateColor.hpp"
 #include "Widgets/StaticBox.hpp"
@@ -71,7 +73,7 @@ static bool read_spec(const fs::path& dir, ThemePack::Spec& spec, std::string& e
 {
     std::string text;
     if (!read_text(dir / "theme.json", MAX_THEME_JSON, text)) {
-        error = "no readable theme.json (at most 256 KB)";
+        error = _u8L("no readable theme.json (at most 256 KB)");
         return false;
     }
     return ThemePack::parse(text, spec, error);
@@ -280,7 +282,7 @@ const wxBitmap& banner()
 bool read(const std::string& id, ThemePack::Spec& spec, fs::path& dir, bool& builtin, std::string& error)
 {
     if (!locate(id, dir, builtin)) {
-        error = "the theme \"" + id + "\" is not there";
+        error = GUI::format(_u8L("the theme \"%1%\" is not there"), id);
         return false;
     }
     return read_spec(dir, spec, error);
@@ -301,7 +303,7 @@ bool shipped(const std::string& id)
 bool remove(const std::string& id, std::string& error)
 {
     if (!installed(id)) {
-        error = "only installed themes can be deleted";
+        error = _u8L("only installed themes can be deleted");
         return false;
     }
     boost::system::error_code ec;
@@ -340,7 +342,7 @@ static bool unzip(const fs::path& zip_path, const fs::path& into, std::string& e
     mz_zip_archive zip;
     mz_zip_zero_struct(&zip);
     if (!open_zip_reader(&zip, zip_path.string())) {
-        error = "not a readable .zip file";
+        error = _u8L("not a readable .zip file");
         return false;
     }
     struct Item { mz_uint index; std::string name; uintmax_t size; };
@@ -366,7 +368,7 @@ static bool unzip(const fs::path& zip_path, const fs::path& into, std::string& e
         prefix = folders.front();
     if (!at_top && folders.size() != 1) {
         close_zip_reader(&zip);
-        error = "the zip has no theme.json at its top or in its one top folder";
+        error = _u8L("the zip has no theme.json at its top or in its one top folder");
         return false;
     }
     uintmax_t total = 0;
@@ -382,18 +384,18 @@ static bool unzip(const fs::path& zip_path, const fs::path& into, std::string& e
         }
         total += item.size;
         if (++files > MAX_PACK_FILES || total > MAX_PACK_BYTES) {
-            error = "the theme is too big (at most 500 files and 64 MB)";
+            error = _u8L("the theme is too big (at most 500 files and 64 MB)");
             ok    = false;
             break;
         }
         std::string data(size_t(item.size), '\0');
         if (!data.empty() && !mz_zip_reader_extract_to_mem(&zip, item.index, data.data(), data.size(), 0)) {
-            error = "could not unpack \"" + rel + "\"";
+            error = GUI::format(_u8L("could not unpack \"%1%\""), rel);
             ok    = false;
             break;
         }
         if (!write_file(into / fs::path(rel).make_preferred(), data)) {
-            error = "could not write \"" + rel + "\"";
+            error = GUI::format(_u8L("could not write \"%1%\""), rel);
             ok    = false;
             break;
         }
@@ -422,18 +424,18 @@ static bool copy_folder(const fs::path& from, const fs::path& into, std::string&
             continue;
         total += fs::file_size(it->path(), ec);
         if (++files > MAX_PACK_FILES || total > MAX_PACK_BYTES) {
-            error = "the theme is too big (at most 500 files and 64 MB)";
+            error = _u8L("the theme is too big (at most 500 files and 64 MB)");
             return false;
         }
         fs::create_directories((into / rel).parent_path(), ec);
         fs::copy_file(it->path(), into / fs::path(rel).make_preferred(), fs::copy_options::overwrite_existing, ec);
         if (ec) {
-            error = "could not copy \"" + rel + "\": " + ec.message();
+            error = GUI::format(_u8L("could not copy \"%1%\": %2%"), rel, ec.message());
             return false;
         }
     }
     if (ec) {
-        error = "could not read the folder: " + ec.message();
+        error = GUI::format(_u8L("could not read the folder: %1%"), ec.message());
         return false;
     }
     return true;
@@ -447,13 +449,13 @@ static bool replace_with(const fs::path& staging, const std::string& id, std::st
     if (fs::exists(target, ec)) {
         fs::remove_all(target, ec);
         if (ec) {
-            error = "could not replace the installed copy: " + ec.message();
+            error = GUI::format(_u8L("could not replace the installed copy: %1%"), ec.message());
             return false;
         }
     }
     fs::rename(staging, target, ec);
     if (ec) {
-        error = "could not move the theme into place: " + ec.message();
+        error = GUI::format(_u8L("could not move the theme into place: %1%"), ec.message());
         return false;
     }
     return true;
@@ -465,7 +467,7 @@ static fs::path make_staging(std::string& error)
     const fs::path staging = user_dir() / (".install-" + fs::unique_path("%%%%%%%%").string());
     fs::create_directories(staging, ec);
     if (ec) {
-        error = "could not create " + staging.string() + ": " + ec.message();
+        error = GUI::format(_u8L("could not create %1%: %2%"), staging.string(), ec.message());
         return {};
     }
     return staging;
@@ -475,7 +477,7 @@ bool save(const std::string& id, const ThemePack::Spec& spec, const fs::path& so
           const std::map<std::string, fs::path>& imports, std::string& error)
 {
     if (!ThemePack::valid_id(id)) {
-        error = "\"" + id + "\" cannot be a theme folder name";
+        error = GUI::format(_u8L("\"%1%\" cannot be a theme folder name"), id);
         return false;
     }
     // Built next to the installed themes and moved into place at the end, like an install.
@@ -492,19 +494,19 @@ bool save(const std::string& id, const ThemePack::Spec& spec, const fs::path& so
         const uintmax_t   max  = (ext == ".ttf" || ext == ".otf") ? MAX_FONT_FILE : MAX_IMAGE_FILE;
         const uintmax_t   size = fs::file_size(from, ec);
         if (!ThemePack::safe_relative_path(rel) || !allowed_file(rel) || ec || size > max) {
-            error = "could not add \"" + from.string() + "\" (missing, too big or not a font or image)";
+            error = GUI::format(_u8L("could not add \"%1%\" (missing, too big or not a font or image)"), from.string());
             return fail();
         }
         const fs::path to = staging / fs::path(rel).make_preferred();
         fs::create_directories(to.parent_path(), ec);
         fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
         if (ec) {
-            error = "could not copy \"" + from.string() + "\": " + ec.message();
+            error = GUI::format(_u8L("could not copy \"%1%\": %2%"), from.string(), ec.message());
             return fail();
         }
     }
     if (!write_file(staging / "theme.json", ThemePack::to_json(spec))) {
-        error = "could not write theme.json";
+        error = _u8L("could not write theme.json");
         return fail();
     }
     ThemePack::Spec check;
@@ -521,7 +523,7 @@ std::string install(const fs::path& source, bool overwrite, bool& exists, std::s
     const bool is_zip = fs::is_regular_file(source, ec) &&
                         boost::algorithm::to_lower_copy(source.extension().string()) == ".zip";
     if (!is_zip && !fs::is_directory(source, ec)) {
-        error = "pick a theme folder or a .zip file";
+        error = _u8L("pick a theme folder or a .zip file");
         return {};
     }
 

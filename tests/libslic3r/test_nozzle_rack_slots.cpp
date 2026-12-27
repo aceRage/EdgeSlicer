@@ -782,6 +782,56 @@ TEST_CASE("On a two-nozzle Bambu printer the per-filament values follow any map 
         }
 }
 
+TEST_CASE("On an H2C with several rack sizes the per-filament values follow any map as if they were filled for it", "[NozzleRackSlots][ChipScope][RackDecision]")
+{
+    // Left and right size, and what filament 3 is pinned to: a size only the rack has, one both sides have, or nothing.
+    struct Case { double left, right, pin; };
+    const Case c = GENERATE(Case{ 0.4, 0.4, 0.6 }, Case{ 0.6, 0.4, 0.6 }, Case{ 0.4, 0.4, 0.4 }, Case{ 0.2, 0.4, 0. });
+    // Whether the left nozzle, the right one and the rack's 0.6 have a process of their own.
+    const int own = GENERATE(range(1, 8));
+    DYNAMIC_SECTION(c.left << "/" << c.right << ", pin " << c.pin << ", processes " << own)
+    {
+        const auto machine = [&c](const std::vector<int> &map) {
+            DynamicPrintConfig cfg = left04_right08(map.size(), map);
+            cfg.set_key_value("nozzle_diameter", new ConfigOptionFloats({ c.left, c.right }));
+            cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionIntsNullable({ 1, 6 }));
+            cfg.set_key_value("extruder_rack_nozzle_diameter", new ConfigOptionStrings({ "", "0.4,0.4,0.6" }));
+            cfg.set_key_value("extruder_variant_list", new ConfigOptionStrings({ "Direct Drive Standard,Direct Drive High Flow",
+                                                                                "Direct Drive Standard,Direct Drive High Flow" }));
+            cfg.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+            cfg.set_key_value("filament_rack_nozzle_diameter", new ConfigOptionFloats({ 0., 0., c.pin }));
+            return cfg;
+        };
+        std::vector<std::vector<int>> maps;
+        for (int i = 0; i < 8; ++i)
+            maps.push_back({ 1 + (i & 1), 1 + ((i >> 1) & 1), 1 + ((i >> 2) & 1) });
+        const auto process = [&](int walls, double width, double speed) {
+            DynamicPrintConfig cfg = machine(maps.front());
+            cfg.set_key_value("wall_loops", new ConfigOptionInt(walls));
+            cfg.set_key_value("outer_wall_line_width", new ConfigOptionFloatOrPercent(width, false));
+            cfg.option<ConfigOptionFloats>("outer_wall_speed", true)->values = { speed };
+            return cfg;
+        };
+        const DynamicPrintConfig left = process(3, 0.45, 90.), right = process(4, 0.47, 80.), coarse = process(5, 0.66, 70.);
+        const std::vector<const DynamicPrintConfig *> sources{ own & 1 ? &left : nullptr, own & 2 ? &right : nullptr };
+        const std::vector<NozzleToolSource>           rack{ { "T2:0.6", own & 4 ? &coarse : nullptr } };
+        for (const std::vector<int> &from : maps)
+            for (const std::vector<int> &to : maps) {
+                INFO("filled for " << from[0] << from[1] << from[2] << ", printed on " << to[0] << to[1] << to[2]);
+                DynamicPrintConfig moved = machine(from), exact = machine(to);
+                const bool         filled = fill_nozzle_process_slots(moved, sources, nullptr, &rack);
+                CHECK(fill_nozzle_process_slots(exact, sources, nullptr, &rack) == filled);
+                moved.option<ConfigOptionInts>("filament_map")->values = to;
+                realign_nozzle_filament_values(moved);
+                CHECK(moved.diff(exact) == t_config_option_keys());
+                if (own == 7 && c.pin == 0.6 && to[2] == 2)
+                    CHECK(outer_wall_speed_of(moved, 2) == Approx(70.));
+                if (own == 7 && to[0] == 2)
+                    CHECK(outer_wall_speed_of(moved, 0) == Approx(80.));
+            }
+    }
+}
+
 TEST_CASE("A filament the plate moves to the 0.4 nozzle validates with the 0.4's widths", "[NozzleRackSlots][ChipScope][Validate]")
 {
     // Filled for the global map (filament 3 on the right 0.8), sliced with the plate's (filament 3 on the left 0.4). Three

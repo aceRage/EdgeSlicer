@@ -16096,7 +16096,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format("%1%: %2%")%it->first %it->second;
                             //
                             NotificationManager *notify_manager = q->get_notification_manager();
-                            std::string error_message = L("Invalid values found in the 3mf:");
+                            std::string error_message = _u8L("Invalid values found in the 3mf:");
                             error_message += "\n";
                             bool any_entry = false;
                             for (std::map<std::string, std::string>::iterator it=validity.begin(); it!=validity.end(); ++it) {
@@ -16121,7 +16121,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             }
                             if (any_entry && wxGetApp().app_config->get("skip_settings_mapping_warnings") != "true") {
                                 error_message += "\n";
-                                error_message += L("Please correct them in the param tabs");
+                                error_message += _u8L("Please correct them in the param tabs");
                                 notify_manager->bbl_show_3mf_warn_notification(error_message);
                             }
                         }
@@ -23008,6 +23008,8 @@ void Plater::priv::update_after_undo_redo(const UndoRedo::Snapshot& snapshot, bo
         this->view3D->get_canvas3d()->get_gizmos_manager().update_after_undo_redo(snapshot);
 
     wxGetApp().obj_list()->update_after_undo_redo();
+    // The objects' own settings may have come back or gone: the Process page's fields and mark that depend on them.
+    wxGetApp().params_panel()->notify_object_config_changed();
 
     if (wxGetApp().get_mode() == comSimple && model_has_advanced_features(this->model)) {
         // If the user jumped to a snapshot that require user interface with advanced features, switch to the advanced mode without asking.
@@ -25643,7 +25645,7 @@ void Plater::load_gcode(const wxString& filename)
     {
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": file does not exist: " << filename;
         MessageDialog(this,
-            _L("The selected file") + ":\n" + filename + "\n" + _L("does not exist."),
+            format_wxstr(_L("The selected file:\n%1%\ndoes not exist."), filename),
             wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"),
             wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
         return;
@@ -25802,9 +25804,9 @@ void Plater::load_gcode(const wxString& filename)
 
     if (p->preview->get_canvas3d()->get_gcode_layers_zs().empty()) {
         unload_file_settings();
-        MessageDialog(this, _L("The selected file") + ":\n" + filename + "\n" + _L("does not contain valid G-code."),
+        MessageDialog(this, format_wxstr(_L("The selected file:\n%1%\ndoes not contain valid G-code."), filename),
             wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"), wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
-        set_project_filename(DEFAULT_PROJECT_NAME);
+        set_project_filename(_L(DEFAULT_PROJECT_NAME));
     } else {
         set_project_filename(filename);
     }
@@ -33920,7 +33922,7 @@ void Plater::apply_image_fill(const wxString &image_path)
     // correct, if coarser, result).
     const ImageFillResult res = image_fill_apply(*volume, params, model().image_assets, colors, ids);
     if (!res.ok) {
-        show_error(this, from_u8(res.error.empty() ? "The image could not be applied." : res.error));
+        show_error(this, res.error.empty() ? _L("The image could not be applied.") : _(res.error));
         return;
     }
 

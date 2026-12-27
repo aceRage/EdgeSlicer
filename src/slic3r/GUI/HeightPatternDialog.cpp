@@ -783,7 +783,7 @@ void HeightPatternDialog::update_preview()
     if (pv.ok()) {
         // One short wrapped line (two lines are always reserved, so the dialog does not jump) and the
         // per-band detail in the scrolling list below it.
-        hcp_set_wrapped(m_result_text, from_u8(height_pattern_short_summary(pv.expansion)), w, 2);
+        hcp_set_wrapped(m_result_text, _(height_pattern_short_summary(pv.expansion)), w, 2);
         // Say so when snapping moved the start, in the unit the user typed it in.
         const HeightColourPattern typed = height_pattern_from_input(in, m_ctx.layer_height, m_ctx.layer_tops);
         if (in.snap_to_layers && !pv.expansion.ranges.empty() && std::abs(pv.expansion.ranges.front().lo - typed.start_z) > 0.005)
@@ -794,7 +794,7 @@ void HeightPatternDialog::update_preview()
         hcp_set_wrapped(m_result_text, wxEmptyString, w, 2);
         m_strip->clear();
         m_band_list->clear();
-        error = from_u8(pv.error);
+        error = _(pv.error);
     }
     if (m_all_cb != nullptr && m_all_cb->GetValue() && m_ctx.other_heights_differ) {
         if (!note.empty())

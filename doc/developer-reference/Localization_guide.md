@@ -43,7 +43,9 @@ auto msg = L("This message to be localized")
 ```
 
 To get translated text use one of needed macro/function (`_(s)` or `_CHB(s)` ).
-If you add new file resource, add it to the list of files containing macro `L()`
+Only a literal inside the macro is found: `_L(some_variable)` translates a text that has to be marked with `L("...")` where it is written.
+
+`scripts/run_gettext.sh --full` (Windows: `scripts\run_gettext.bat --full`) then brings the list of source files (`localization/i18n/list.txt`), the template and every language's .po file up to date. No translation is lost: a text that is gone from the sources stays in the .po files as an obsolete entry. A file whose texts nobody sees goes into `localization/i18n/list_excluded.txt` with the reason. `python scripts/i18n_catalog.py check` reports a file that is in neither list.
 
 ### Scenario 4. How do I use GNUgettext to localize my own application taking OrcaSlicer as an example
 
