@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -48,6 +49,9 @@ struct Sites
     std::vector<BoundingBoxf>  objects;        // footprint of every object instance
     std::optional<BoundingBoxf> tower;         // prime tower footprint (brim included)
     std::vector<BoundingBoxf>  exclusions;     // bed_exclude_area
+    // Per-object prime towers: the index in `objects` of the copy each stands beside, and its footprint. Only
+    // wait_point_beside() looks at them.
+    std::vector<std::pair<size_t, BoundingBoxf>> object_towers;
 };
 
 // Where to park. `from` is the head position. `current_object` is the footprint of the object printed now
@@ -62,6 +66,12 @@ std::optional<Vec2d> park_point(const Sites &sites, MinLayerTimePausePark mode, 
 // the active extruder's reach (the caller then parks away from the print).
 std::optional<Vec2d> tower_wait_point(const Sites &sites, const std::function<bool(const Vec2d &)> &reachable);
 
+// Edge (consistent layer time, wait only): printing by object, the wait beside objects[current]: the nearest free point
+// round it that keeps the other copies and their prime towers `head_clearance` away (a finished copy may stand taller
+// than the head), else the free point furthest from them. Empty when no point round it is free.
+std::optional<Vec2d> wait_point_beside(const Sites &sites, size_t current, double head_clearance, const Vec2d &from,
+                                       const std::function<bool(const Vec2d &)> &reachable);
+
 // Edge (consistent layer time PR 3): the comment written before the G4 of a consistent layer time wait.
 inline constexpr const char *WAIT_COMMENT_TAG = ";CONSISTENT_LAYER_TIME_WAIT";
 
@@ -72,6 +82,17 @@ std::string wait_gcode(float seconds);
 // The G-code that stands for DWELL_TAG when the layer took `layer_time` seconds of `target`: the comment
 // and G4 for the shortfall, or empty when there is none worth stopping for (the caller drops the block).
 std::string dwell_gcode(float target, float layer_time);
+
+// Edge (consistent layer time, wait only): a START_TAG line may go on with " WAIT <tolerance>": the block is then the
+// mode's own on a print it cannot even out the speeds of. The CoolingBuffer treats the layer as with the mode off, then
+// writes short_layer_wait_gcode() for DWELL_TAG.
+inline constexpr const char *WAIT_ARG = " WAIT ";
+// The tolerance of a START_TAG line, or -1 when it is a minimum layer time pause's.
+float parse_wait_tolerance(std::string_view start_line);
+// The comment and the G4 for the time a layer of `layer_time` seconds lacks of `target`, as dwell_gcode() counts it. Empty
+// when the layer is within `tolerance` of the target (and not under `floor`, its filaments' minimum layer time), or the
+// shortfall is under MIN_PAUSE_S.
+std::string short_layer_wait_gcode(float target, float tolerance, float floor, float layer_time);
 
 // Edge (consistent layer time PR 5, design D10): a wait spent as a slow travel back and forth with no extrusion (the
 // U1 tower pre-cool's travel, WipeTower2::precool_travel_moves(), whose maths this is). `passes` (even, 2 to

@@ -8087,8 +8087,9 @@ void PrintConfigDef::init_fff_params()
                      "filament's fan settings give for the target time. Layers that cannot reach the target are "
                      "left as close as the limits allow and reported in the G-code. Overhang, small perimeter and "
                      "curled perimeter slowdowns still change outer-wall speed by geometry. While this is on, "
-                     "layer time speed smoothing is ignored. Not in spiral vase mode or when printing by object. "
-                     "Recommended with the inner/outer wall order.");
+                     "layer time speed smoothing is ignored. With more than one filament, or when printing by object, "
+                     "speeds are not evened out: layers shorter than the target only wait (\"Wait for the rest\"). "
+                     "Not in spiral vase mode. Recommended with the inner/outer wall order.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -8099,7 +8100,8 @@ void PrintConfigDef::init_fff_params()
                      "(\"Slow printing down for better layer cooling\") of the filaments in use. 0 = automatic: the "
                      "shortest time that the share of layers set in \"Automatic target covers\" can reach, within "
                      "\"Max print time increase\". Not in Low RAM mode, which refuses the automatic target (the mode "
-                     "then does nothing).");
+                     "then does nothing). With more than one filament, or when printing by object, 0 uses the longest "
+                     "minimum layer time of the filaments.");
     def->sidetext = "s";
     def->min = 0;
     def->max = 600;
@@ -8188,6 +8190,7 @@ void PrintConfigDef::init_fff_params()
                      "changed. Over the prime tower: above the middle of the prime tower, so ooze falls on the "
                      "tower, not the part; without a prime tower it waits away from the print. Away from the "
                      "print: where the minimum layer time pause would park (its \"Pause position\" settings). "
+                     "When printing by object, the head always waits beside the current object. "
                      "Off: no wait; a short layer is slowed down to the filament's minimum layer time where its "
                      "inner features allow it and otherwise stays short. Not after the last layer.");
     def->enum_keys_map = &ConfigOptionEnum<ConsistentLayerTimeWait>::get_enum_values();
@@ -8263,8 +8266,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Loops printed inside the prime tower's wall on every layer of a single-filament print. More "
                      "loops can take up more time without waiting, at the cost of filament. The wall and all loops "
                      "but the last are slowed down as the layer needs; the last loop keeps the outer wall's flow "
-                     "rate. On a print with several filaments only the tower's wall is slowed down (the purge lines "
-                     "never are) and this setting is not used.");
+                     "rate. Not used on a print with several filaments.");
     def->min = 0;
     def->max = 10;
     def->mode = comAdvanced;

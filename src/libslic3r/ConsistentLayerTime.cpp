@@ -23,6 +23,19 @@ float consistent_layer_time_effective_target(const PrintConfig &config, const st
     return std::max(float(config.consistent_layer_time_target.value), consistent_layer_time_cooling_floor(config, filaments));
 }
 
+bool consistent_layer_time_wait_only(const PrintConfig &config, const std::vector<unsigned int> &filaments)
+{
+    return config.consistent_layer_time.value && !config.spiral_mode.value &&
+           (config.print_sequence.value == PrintSequence::ByObject || filaments.size() > 1);
+}
+
+float consistent_layer_time_wait_target(const PrintConfig &config, const std::vector<unsigned int> &filaments)
+{
+    if (!consistent_layer_time_wait_only(config, filaments) || config.consistent_layer_time_wait.value == cltwOff)
+        return 0.f;
+    return std::max({ 0.f, float(config.consistent_layer_time_target.value), consistent_layer_time_cooling_floor(config, filaments) });
+}
+
 float consistent_layer_time_cooling_floor(const PrintConfig &config, const std::vector<unsigned int> &filaments)
 {
     double floor = 0.;

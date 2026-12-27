@@ -1607,9 +1607,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         toggle_field("consistent_layer_time_dip_min_wait", dip && config->opt_int("consistent_layer_time_dip") > 0);
     }
     if (config->has("layer_time_speed_smoothing")) {
-        // Greyed only while the mode acts by these settings: in spiral vase, printing by object or with the automatic
-        // target (0) in Low RAM mode it does nothing and the smoothing works as set. (A multi-filament plate, where the
-        // mode does nothing too, is not known here; the slicing warning says so.)
+        // Greyed only while the mode evens out the speeds by these settings: in spiral vase, printing by object (short
+        // layers only wait) or with the automatic target (0) in Low RAM mode the smoothing works as set. (A multi-filament
+        // plate, where the mode only waits too, is not known here; the slicing warning says so.)
         const bool clt_acts = consistent_layer_time && config->has("consistent_layer_time_target") &&
                               !consistent_layer_time_auto_refused_low_ram(*config) &&
                               !(config->has("spiral_mode") && config->opt_bool("spiral_mode")) &&
