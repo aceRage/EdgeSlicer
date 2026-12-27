@@ -44,6 +44,7 @@
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
 #include "slic3r/GUI/Widgets/TabDropDown.hpp"
+#include "slic3r/GUI/Widgets/TempInput.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
@@ -2513,6 +2514,13 @@ void type_text(wxWindow* field, wxTextEntry* entry, const wxString& text, bool c
 }
 
 // The field text is typed into, and the control it is typed through; null for a control that takes no text.
+// A temperature the printer only reports: its text control could be written, but the field takes no click of a person.
+bool read_only_temperature(const wxWindow* w)
+{
+    const auto* temp = dynamic_cast<const ::TempInput*>(w->GetParent());
+    return temp != nullptr && temp->IsReadOnly();
+}
+
 std::pair<wxWindow*, wxTextEntry*> text_field(wxWindow* w)
 {
     if (auto* spin = dynamic_cast<::SpinInput*>(w)) {
@@ -2724,7 +2732,7 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
     } else if (const auto [field, entry] = text_field(w); field != nullptr) {
         if (holds_secret(w))
             throw unsupported("That field holds a secret (a password, an access code, a key): widget_set types none");
-        if (!entry->IsEditable())
+        if (!entry->IsEditable() || read_only_temperature(field))
             throw ToolFailure("That field is read-only", {{"code", "read_only"}});
         const std::optional<std::string> text = wanted_text(value);
         if (!text)

@@ -394,11 +394,13 @@ TEST_CASE("Pretend printer: the latest commands are kept one by one, moves with 
     CHECK(obj->command_set_printing_speed(PrintingSpeedLevel::SPEED_LEVEL_RAPID) == -1);
     CHECK(log.recent().front().kind == "print/print_speed");
     CHECK(log.recent().front().detail.value("param", std::string()) == "3");
+    CHECK(obj->command_set_chamber(45) == -1);
+    CHECK(log.recent().front().detail.value("ctt_val", 0) == 45);
 
     for (int i = 0; i < 50; ++i)
         log.note(R"({"print":{"command":"pause"}})", false);
     CHECK(log.recent().size() == 20);
-    CHECK(log.recent().front().number == 56);
+    CHECK(log.recent().front().number == 57);
     log.clear();
     CHECK(log.recent().empty());
 }

@@ -251,7 +251,8 @@ void drop_links(json& value, const std::string& path, std::vector<std::string>& 
 const char* const DETAIL_KEYS[] = {"ams_id",          "slot_id",         "tray_id",   "tray_info_idx", "tray_color", "tray_type",
                                    "nozzle_temp_min", "nozzle_temp_max", "target",    "curr_temp",     "tar_temp",   "extruder_id",
                                    "cali_idx",        "k_value",         "led_node",  "led_mode",      "control",    "fan_index",
-                                   "speed",           "temp",            "duration",  "filament",      "nozzle_diameter"};
+                                   "speed",           "temp",            "duration",  "filament",      "nozzle_diameter",
+                                   "ctt_val",         "option"};
 constexpr std::size_t MAX_DETAIL_TEXT = 40;
 
 } // namespace
